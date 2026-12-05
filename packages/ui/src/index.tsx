@@ -26,10 +26,10 @@ type Tone = 'primary' | 'neutral' | 'quiet' | 'danger'
 const buttonTones: Record<Tone, string> = {
   primary: 'border-transparent bg-[var(--tb-accent)] text-[var(--tb-accent-fg)] shadow-[var(--tb-shadow-xs)] enabled:hover:bg-[var(--tb-accent-hover)]',
   neutral: 'border-[var(--tb-border-strong)] bg-[var(--tb-surface)] text-[var(--tb-text)] shadow-[var(--tb-shadow-xs)] enabled:hover:bg-[var(--tb-surface-2)]',
-  quiet: 'border-transparent bg-transparent text-[var(--tb-muted)] enabled:hover:bg-[var(--tb-surface-2)] enabled:hover:text-[var(--tb-text)]',
+  quiet: 'border-transparent bg-transparent text-[var(--tb-muted)] enabled:hover:bg-[var(--tb-nav-hover)] enabled:hover:text-[var(--tb-text)]',
   danger: 'border-[var(--tb-border-strong)] bg-[var(--tb-surface)] text-[var(--tb-danger)] enabled:hover:border-[var(--tb-danger)] enabled:hover:bg-[var(--tb-danger-surface)]',
 }
-const button = 'tb-button box-border inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 border border-solid font-[inherit] text-[13px] font-medium transition-colors duration-150 motion-reduce:transition-none disabled:cursor-default disabled:opacity-45 ' + focus
+const button = 'tb-button box-border inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 border border-solid font-[inherit] text-[13px] font-medium transition-colors duration-150 motion-reduce:transition-none disabled:cursor-default disabled:opacity-38 ' + focus
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { tone?: Tone }
 
@@ -59,11 +59,12 @@ export function Checkbox({ children, className, shape = 'square', ...props }: Om
 }) {
   const radius = shape === 'circle' ? 'rounded-full' : 'rounded-[5px]'
   const size = shape === 'circle' ? 'size-[17px]' : 'size-4'
+  const fill = shape === 'circle' ? 'bg-transparent' : 'bg-[var(--tb-surface)]'
   return <label className={classes('inline-flex cursor-pointer items-center gap-2.5 text-[13.5px] has-disabled:cursor-default', className)}>
     <span className={classes('relative inline-flex shrink-0', size)}>
       <input {...props} type="checkbox" className={classes(
-        'peer m-0 cursor-inherit appearance-none border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] transition-colors duration-150 motion-reduce:transition-none hover:border-[var(--tb-muted)] checked:border-[var(--tb-accent)] checked:bg-[var(--tb-accent)] indeterminate:border-[var(--tb-accent)] indeterminate:bg-[var(--tb-accent)] disabled:opacity-50 forced-colors:appearance-auto',
-        size, radius, focus,
+        'peer m-0 cursor-inherit appearance-none border border-solid border-[var(--tb-control-border)] transition-colors duration-150 motion-reduce:transition-none hover:border-[var(--tb-text)]/60 checked:border-[var(--tb-accent)] checked:bg-[var(--tb-accent)] indeterminate:border-[var(--tb-accent)] indeterminate:bg-[var(--tb-accent)] disabled:opacity-50 forced-colors:appearance-auto',
+        fill, size, radius, focus,
       )} />
       <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round"
         className={classes('pointer-events-none absolute inset-0 hidden text-[var(--tb-accent-fg)] peer-checked:block peer-indeterminate:hidden peer-disabled:opacity-55 forced-colors:invisible', size)}>
@@ -109,13 +110,13 @@ export function Tabs({ label, items, value, onChange }: {
     event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[nextIndex]?.focus()
   }
   return <>
-    <div role="tablist" aria-label={label} className="inline-flex w-fit max-w-full flex-wrap gap-0.5 rounded-[9px] bg-[var(--tb-surface-2)] p-[3px]">
+    <div role="tablist" aria-label={label} className="inline-flex w-fit max-w-full flex-wrap gap-0.5 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-segment-track)] p-[3px]">
       {items.map((tab, index) => {
         const selected = tab === active
         return <button key={tab.id} id={uid + '-tab-' + tab.id} type="button" role="tab" aria-selected={selected}
           aria-controls={selected ? uid + '-content-' + tab.id : undefined} tabIndex={selected ? 0 : -1}
           className={classes('min-h-[28px] cursor-pointer rounded-[6.5px] border-0 px-3 py-1 font-[inherit] text-[13px] transition-colors duration-150 motion-reduce:transition-none', focus,
-            selected ? 'bg-[var(--tb-surface)] font-medium text-[var(--tb-text)] shadow-[var(--tb-shadow-xs)]' : 'bg-transparent font-normal text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}
+            selected ? 'bg-[var(--tb-segment-active)] font-medium text-[var(--tb-text)] shadow-[var(--tb-shadow-xs)]' : 'bg-transparent font-normal text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}
           onClick={() => onChange(tab.id)} onKeyDown={event => move(event, index)}>{tab.label}</button>
       })}
     </div>

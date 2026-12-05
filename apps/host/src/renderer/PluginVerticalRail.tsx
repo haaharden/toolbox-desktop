@@ -6,7 +6,7 @@ const icons = new Map([
   ['code', Code2], ['file-text', FileText], ['puzzle', Puzzle], ['sparkles', Sparkles], ['timer', Timer], ['wrench', Wrench],
 ])
 
-const railButton = 'relative mx-auto grid size-9 shrink-0 cursor-pointer place-items-center rounded-[9px] border-0 bg-transparent p-0 font-[inherit] text-[var(--tb-muted)] transition-colors duration-150 motion-reduce:transition-none hover:bg-[var(--tb-surface-2)] hover:text-[var(--tb-text)] focus-visible:outline-offset-1 aria-pressed:bg-[var(--tb-surface)] aria-pressed:text-[var(--tb-text)] aria-pressed:shadow-[var(--tb-shadow-xs)] aria-pressed:before:absolute aria-pressed:before:inset-y-2.5 aria-pressed:before:-left-2 aria-pressed:before:w-[2.5px] aria-pressed:before:rounded-r-full aria-pressed:before:bg-[var(--tb-warm)]'
+const railButton = 'relative mx-auto grid size-9 shrink-0 cursor-pointer place-items-center rounded-[9px] border-0 bg-transparent p-0 font-[inherit] text-[var(--tb-muted)] transition-colors duration-150 motion-reduce:transition-none hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] focus-visible:outline-offset-1 aria-pressed:bg-[var(--tb-nav-active)] aria-pressed:text-[var(--tb-text)]'
 
 export function PluginIcon({ plugin, size = 17 }: { plugin: InstalledPlugin; size?: number }) {
   const Icon = icons.get(plugin.icon) ?? Puzzle

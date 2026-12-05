@@ -70,13 +70,13 @@ export function Plans({ state, call, open }: ViewProps) {
   const { roots, subplansByParentId, progressById } = useMemo(() => indexPlans(data), [data])
   return <div className="grid min-w-0 gap-5">
     <PageTitle>规划</PageTitle>
-    <Card className="min-w-0 !border-l-[3px] !border-l-[var(--tb-warm)] !px-5 !py-4">
+    <Card className="relative min-w-0 overflow-hidden !py-4 !pr-5 !pl-7 before:absolute before:inset-y-3.5 before:left-3.5 before:w-[3px] before:rounded-full before:bg-[var(--tb-warm)]">
       <div className="flex min-w-0 items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="m-0 text-[12px] font-semibold tracking-[0.01em] text-[var(--tb-warm)]">阶段聚焦</h3>
           <p className="m-0 mt-1.5 whitespace-pre-wrap font-[family-name:var(--tb-display)] text-[17px] leading-snug font-medium tracking-[-0.015em] text-[var(--tb-text)] [overflow-wrap:anywhere] min-[840px]:text-[19px]">{data.stageFocus.text || '还没有阶段重点'}</p>
         </div>
-        <Button tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[12.5px]" onClick={() => open({ type: 'focus' })}><Icon name="edit" />编辑重点</Button>
+        <Button tone="quiet" className="shrink-0 !min-h-7 !gap-1 !px-2 !text-[12.5px]" onClick={() => open({ type: 'focus' })}><Icon name="edit" />编辑重点</Button>
       </div>
     </Card>
     {roots.length ? <div data-plan-grid className="grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-2">
@@ -118,7 +118,7 @@ const isWideReader = () => matchMedia(readerQuery).matches
 
 function Star({ item, call }: { item: ReadingEntry; call: Call }) {
   return <IconButton label={item.pinned ? '取消星标' : '星标'} aria-pressed={item.pinned}
-    className={item.pinned ? '!text-[var(--tb-warm)]' : ''} onClick={() => { void call('saveThought', { id: item.id, pinned: !item.pinned }) }}>
+    className={item.pinned ? '!text-[var(--tb-warm)]' : '!text-[var(--tb-subtle)] hover:!text-[var(--tb-text)]'} onClick={() => { void call('saveThought', { id: item.id, pinned: !item.pinned }) }}>
     <Icon name="star" filled={item.pinned} />
   </IconButton>
 }
@@ -143,8 +143,8 @@ function ReadingDetail({ item, call, open }: { item: ReadingEntry; call: Call; o
         <Button tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[12.5px]" onClick={() => open({ type: item.kind, id: item.id })}><Icon name="edit" />编辑</Button>
       </div>
     </div>
-    <h3 className="m-0 mt-3 font-[family-name:var(--tb-display)] text-[21px] leading-snug font-semibold tracking-[-0.02em] text-[var(--tb-text)] min-[900px]:text-[25px]">{item.title}</h3>
-    <p className="m-0 mt-5 whitespace-pre-wrap text-[14.5px] leading-[1.8] text-[var(--tb-text)]/90">{item.content || '还没有正文'}</p>
+    <h3 className="m-0 mt-3 border-0 border-b border-solid border-[var(--tb-border)] pb-4 font-[family-name:var(--tb-display)] text-[21px] leading-snug font-semibold tracking-[-0.02em] text-[var(--tb-text)] min-[900px]:text-[24px]">{item.title}</h3>
+    <p className="m-0 mt-5 whitespace-pre-wrap text-[14.5px] leading-[1.85] text-[var(--tb-text)]/88">{item.content || '还没有正文'}</p>
   </article>
 }
 
@@ -173,7 +173,7 @@ export function Thinking({ state, call, open, mode, onMode }: ViewProps & { mode
   function indexRow(item: ReadingEntry) {
     const active = current?.id === item.id
     return <div key={item.id} className="min-w-0 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] min-[900px]:rounded-none min-[900px]:border-0 min-[900px]:bg-transparent">
-      <div className={'flex min-w-0 items-start gap-1 rounded-[8px] p-1 transition-colors duration-150 ' + (active ? 'bg-[var(--tb-surface-2)]' : 'hover:bg-[var(--tb-surface-subtle)]')}>
+      <div className={'flex min-w-0 items-start gap-1 rounded-[8px] p-1 transition-colors duration-150 ' + (active ? 'bg-[var(--tb-nav-active)]' : 'hover:bg-[var(--tb-nav-hover)]')}>
         <button type="button" aria-pressed={wide ? active : undefined} aria-expanded={!wide ? active : undefined}
           onClick={() => setSelected(value => ({ ...value, [kind]: active ? '' : item.id }))}
           className="flex min-w-0 flex-1 cursor-pointer items-start gap-1.5 rounded-[7px] border-0 bg-transparent px-2 py-2 text-left font-[inherit] text-[var(--tb-text)]">
@@ -191,14 +191,14 @@ export function Thinking({ state, call, open, mode, onMode }: ViewProps & { mode
   }
   const pane = <div className="grid min-w-0 items-start gap-4 min-[900px]:grid-cols-[300px_minmax(0,1fr)] min-[900px]:gap-5">
     {!wide && journalMode && <JournalTemplates open={open} />}
-    <div data-thinking-index className="grid min-w-0 gap-2 min-[900px]:max-h-[min(68dvh,46rem)] min-[900px]:overflow-y-auto min-[900px]:rounded-[var(--tb-radius)] min-[900px]:border min-[900px]:border-solid min-[900px]:border-[var(--tb-border)] min-[900px]:bg-[var(--tb-surface)] min-[900px]:p-2 min-[900px]:shadow-[var(--tb-shadow-sm)]">
+    <div data-thinking-index className="grid min-w-0 content-start gap-2 min-[900px]:min-h-[460px] min-[900px]:max-h-[min(70dvh,46rem)] min-[900px]:overflow-y-auto min-[900px]:rounded-[var(--tb-radius)] min-[900px]:border min-[900px]:border-solid min-[900px]:border-[var(--tb-border)] min-[900px]:bg-[var(--tb-surface)] min-[900px]:p-2 min-[900px]:shadow-[var(--tb-shadow-sm)]">
       {records.size === 0 ? <p className={muted + ' p-3'}>{journalMode ? '还没有日记' : '还没有思考主题'}</p> : journalMode
         ? [...journals.journalsByMonth].map(([month, entries]) => <section className="grid min-w-0 gap-2 min-[900px]:gap-0.5" key={month}>
           <h3 className="m-0 px-2.5 pt-2 pb-1 text-[11.5px] font-semibold text-[var(--tb-subtle)] tabular-nums">{month}</h3>
           <div className="grid min-w-0 gap-2 min-[900px]:gap-0.5">{entries.map(indexRow)}</div>
         </section>) : <div className="grid min-w-0 gap-2 min-[900px]:gap-0.5">{thoughts.map(indexRow)}</div>}
     </div>
-    {wide && <Card data-thinking-reader className="grid min-h-[380px] min-w-0 content-start gap-5 !p-6 min-[1200px]:!p-9">
+    {wide && <Card data-thinking-reader className="grid min-h-[460px] min-w-0 content-start gap-5 !p-6 min-[1200px]:!p-9">
       {journalMode && <JournalTemplates open={open} />}
       {current ? <ReadingDetail item={current} {...{ call, open }} /> : <div className="flex min-h-64 max-w-[60ch] flex-col items-start justify-center gap-3">
         <span className="grid size-9 place-items-center rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)]"><Icon name={journalMode ? 'journal' : 'thinking'} /></span>
@@ -245,7 +245,7 @@ export function Points({ state, call, open }: ViewProps) {
               </div>
               <div className="flex max-w-full shrink-0 items-center gap-2">
                 <Badge tone={rule.points < 0 ? 'danger' : 'success'}>{signed(rule.points)}</Badge>
-                {rule.triggerKind === 'manual_action' && <Button tone="quiet" className="!min-h-7 !px-2 !text-[12.5px]" disabled={!rule.enabled} onClick={() => { void call('earn', { id: rule.id }) }}>打卡</Button>}
+                {rule.triggerKind === 'manual_action' && <Button tone="neutral" className="!min-h-7 !px-2.5 !text-[12px]" disabled={!rule.enabled} onClick={() => { void call('earn', { id: rule.id }) }}>打卡</Button>}
                 <Checkbox aria-label={'启用 ' + rule.name} className="shrink-0" checked={rule.enabled}
                   onChange={event => { void call('saveRule', { id: rule.id, enabled: event.target.checked }) }} />
                 <IconButton label={'编辑 ' + rule.name} onClick={() => open({ type: 'rule', id: rule.id })}><Icon name="edit" /></IconButton>
@@ -261,7 +261,7 @@ export function Points({ state, call, open }: ViewProps) {
                 {item.note && <p className={muted + ' mt-0.5'}>{item.note}</p>}
               </div>
               <Badge tone="warm">{item.cost} 分</Badge>
-              <Button tone="quiet" className="!min-h-7 !px-2 !text-[12.5px]" disabled={!item.enabled || balance < item.cost} onClick={() => { void call('redeem', { id: item.id }) }}>兑换</Button>
+              <Button tone="neutral" className="!min-h-7 !px-2.5 !text-[12px]" disabled={!item.enabled || balance < item.cost} onClick={() => { void call('redeem', { id: item.id }) }}>兑换</Button>
               <IconButton label={'编辑 ' + item.name} onClick={() => open({ type: 'reward', id: item.id })}><Icon name="edit" /></IconButton>
             </div>)}</div> : <p className={muted}>暂无奖励</p>}
           </Section>

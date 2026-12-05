@@ -9,7 +9,7 @@ export type Open = (editor: Editor) => void
 export interface ViewProps { state: Snapshot; call: Call; open: Open }
 export const muted = 'm-0 text-[13px] leading-relaxed text-[var(--tb-muted)]'
 export const contentText = 'min-w-0 flex-1 [overflow-wrap:anywhere]'
-export const dividers = 'divide-y divide-solid divide-[var(--tb-border)]'
+export const dividers = '[&>*+*]:border-0 [&>*+*]:border-t [&>*+*]:border-solid [&>*+*]:border-[var(--tb-border)]'
 export const reveal = '[@media(hover:hover)_and_(pointer:fine)_and_(min-width:840px)]:opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-within:opacity-100'
 export const localDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' })
 export const localTime = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })

@@ -99,7 +99,7 @@ function TodoRow({ entry, context, children = noChildren, child = false }: {
   const progress = index.subtaskProgress.get(item.id)
   const closed = folded.has(item.id)
   return <article data-todo-card className="min-w-0">
-    <div data-task-row className={'group/row flex min-w-0 items-start gap-2.5 rounded-[9px] px-2 transition-colors duration-150 motion-reduce:transition-none hover:bg-[var(--tb-surface)] ' + (child ? 'py-2' : 'py-2.5')}>
+    <div data-task-row className={'group/row flex min-w-0 items-start gap-2.5 rounded-[9px] px-2 transition-colors duration-150 motion-reduce:transition-none hover:bg-[var(--tb-nav-hover)] ' + (child ? 'py-2' : 'py-2.5')}>
       <Checkbox shape="circle" className="mt-0.5 shrink-0" aria-label={'完成 ' + item.text} checked={item.done}
         onChange={event => { void call('toggleTodo', { id: item.id, done: event.target.checked }) }} />
       <div className={contentText + ' grid gap-1'}>
@@ -151,7 +151,7 @@ function TaskSheet({ title, group, context, count, folded, onFold }: {
 }) {
   const rowCount = count ?? group?.roots.length
   return <section className="min-w-0">
-    <div className="mb-1 flex items-center justify-between gap-2 border-0 border-b border-solid border-[var(--tb-border)] px-1 pb-2">
+    <div className="mb-1 flex items-center justify-between gap-2 border-0 border-b border-solid border-[var(--tb-border)] px-2 pb-2">
       {onFold ? <button type="button" aria-expanded={!folded} onClick={onFold}
         className="flex min-h-6 w-full cursor-pointer items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-0 font-[inherit] text-left text-[12.5px] font-semibold text-[var(--tb-muted)] transition-colors hover:text-[var(--tb-text)]">
         <Icon name="chevron" className={'size-3.5 transition-transform ' + (folded ? '' : 'rotate-90')} />
@@ -185,15 +185,16 @@ const QuickAddBar = memo(function QuickAddBar({ input, call, open }: { input: Re
     } catch { /* The RPC wrapper displays the message and the draft stays available. */ }
     finally { setAdding(false) }
   }
-  return <form className="col-span-full row-start-2 flex min-w-0 items-center gap-1.5 rounded-[12px] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] px-2.5 py-1.5 shadow-[var(--tb-shadow-sm)] transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none focus-within:border-[var(--tb-warm)] focus-within:ring-3 focus-within:ring-[var(--tb-warm-surface)]"
+  return <form className="col-span-full row-start-2 flex min-w-0 items-center gap-1.5 rounded-[12px] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] px-2.5 py-1.5 shadow-[var(--tb-shadow-sm)] transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none hover:border-[var(--tb-control-border)] focus-within:border-[var(--tb-warm)] focus-within:ring-3 focus-within:ring-[var(--tb-warm-surface)]"
     onSubmit={event => { void add(event) }}>
     <span aria-hidden="true" className="ml-0.5 hidden shrink-0 text-[var(--tb-subtle)] min-[420px]:inline-flex"><Icon name="plus" /></span>
     <Input ref={input} aria-label="快速添加待办" value={quick} onChange={event => update(event.target.value)} placeholder="输入待办，回车直接添加到今日…"
       className="min-w-0 flex-1 !border-0 !bg-transparent !px-1.5 !py-1 !shadow-none !ring-0 focus:!outline-none" />
-    <Button type="submit" tone="quiet" aria-label="快速添加" disabled={!quick.trim() || adding} className="!min-h-7 !gap-1 !px-1.5">
-      <kbd className="hidden rounded-[5px] border border-solid border-[var(--tb-border)] bg-[var(--tb-bg)] px-1.5 py-0.5 font-[family-name:var(--tb-mono)] text-[10.5px] font-normal text-[var(--tb-muted)] min-[420px]:inline">Enter</kbd>
+    <Button type="submit" tone="quiet" aria-label="快速添加" disabled={!quick.trim() || adding} className="!min-h-7 !gap-1 !px-1.5 disabled:!opacity-65">
+      <kbd className="hidden rounded-[5px] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-bg)] px-1.5 py-0.5 font-[family-name:var(--tb-mono)] text-[10.5px] font-normal text-[var(--tb-muted)] min-[420px]:inline">Enter</kbd>
       <Icon name="send" className="min-[420px]:hidden" />
     </Button>
+    <span aria-hidden="true" className="hidden h-4 w-px shrink-0 bg-[var(--tb-border-strong)] min-[420px]:block" />
     <Button type="button" tone="quiet" className="!min-h-7 !gap-1 !px-2 text-[var(--tb-muted)]" onClick={() => open({ type: 'todo' })}><Icon name="plus" />详细新建</Button>
   </form>
 })
@@ -237,18 +238,19 @@ function TaskContext({ state, index, call, open }: ViewProps & { index: TaskInde
             <IconButton className={reveal} label={'编辑习惯 ' + item.name} onClick={() => open({ type: 'habit', id: item.id })}><Icon name="edit" /></IconButton>
           </div>)}</div>
           {habits.length === 0 && <p className={muted}>暂无习惯</p>}
-          <div className="flex flex-wrap gap-1 pt-0.5">
+          <div className="-ml-2 flex flex-wrap gap-1 pt-0.5">
             <Button tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[12.5px]" onClick={() => open({ type: 'habit' })}><Icon name="plus" />新建习惯</Button>
             {archivedHabits.length > 0 && <Button tone="quiet" className="!min-h-7 !px-2 !text-[12.5px]" aria-pressed={showingArchive} onClick={() => setArchived(value => !value)}>{showingArchive ? '当前习惯' : '已归档'}</Button>}
           </div>
         </Section>
       </Card>
       <Card className="min-w-0 !p-4">
-        <Section title="分类管理" actions={<Button tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[12.5px]" onClick={() => open({ type: 'category' })}><Icon name="plus" />新建分类</Button>}>
+        <Section title="分类管理" actions={<Button tone="quiet" className="-mr-2 !min-h-7 !gap-1 !px-2 !text-[12.5px]" onClick={() => open({ type: 'category' })}><Icon name="plus" />新建分类</Button>}>
           <div className={dividers + ' text-[13.5px]'}>
-            <div className="flex min-h-9 items-center justify-between gap-2 py-1.5">
-              <span className="text-[var(--tb-text)]">收件箱</span>
+            <div className="flex min-h-9 items-center gap-2 py-1.5">
+              <span className={contentText + ' text-[var(--tb-text)]'}>收件箱</span>
               <span className="text-[12px] text-[var(--tb-subtle)] tabular-nums">{index.allByCategory.get(null)?.length ?? 0}</span>
+              <span aria-hidden="true" className="size-7 shrink-0" />
             </div>
             {index.categories.map(item => <div key={item.id} className="group/row flex min-w-0 items-center gap-2 py-1.5">
               <span className={contentText + ' text-[var(--tb-text)]'}>{item.name}</span>
@@ -284,7 +286,7 @@ export function Tasks({ input, state, call, open }: ViewProps & { input: RefObje
         <div className="flex flex-wrap gap-1"><Button tone="quiet" onClick={() => { void call('migrate', { destination: 'plan' }) }}>转为规划</Button>
           <Button tone="quiet" onClick={() => { void call('migrate', { destination: 'backlog' }) }}>移入收件箱</Button></div>
       </div>}
-      {!all && index.overdue.length > 0 && <div className="min-w-0 rounded-[12px] border border-solid border-[var(--tb-warning)]/20 bg-[var(--tb-warning-surface)] px-4 py-3">
+      {!all && index.overdue.length > 0 && <div className="min-w-0 rounded-[12px] border border-solid border-[var(--tb-warning)]/18 bg-[var(--tb-warning-surface)] px-2.5 py-3 [&>section>div:first-child]:px-2">
         <Section title="往日遗留" actions={<Button tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[12.5px] !text-[var(--tb-warning)]" onClick={() => { void call('postpone', { ids: index.overdue.map(({ item }) => item.id) }) }}>
           <Icon name="down" />顺延到今日
         </Button>}><TaskRows group={index.overdueGroup} context={context} /></Section>

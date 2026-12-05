@@ -56,12 +56,12 @@ function WorkspaceNav({ state, domain, choose, action, call, open }: {
         return <button key={id} data-domain={id} aria-label={title} aria-current={active ? 'page' : undefined} type="button"
           className={'flex min-h-8 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-[8px] border-0 px-1 font-[inherit] text-[12px] transition-colors duration-150 motion-reduce:transition-none min-[840px]:min-h-[34px] min-[840px]:justify-start min-[840px]:gap-2.5 min-[840px]:px-2.5 min-[840px]:text-[13.5px] ' +
             (active
-              ? 'bg-[var(--tb-surface)] font-medium text-[var(--tb-text)] shadow-[var(--tb-shadow-xs)]'
-              : 'bg-transparent font-normal text-[var(--tb-muted)] hover:bg-[var(--tb-surface-2)]/75 hover:text-[var(--tb-text)]')}
+              ? 'bg-[var(--tb-nav-active)] font-medium text-[var(--tb-text)]'
+              : 'bg-transparent font-normal text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]')}
           onClick={() => choose(id)}>
           <Icon name={id} className={'max-[399px]:hidden ' + (active ? 'text-[var(--tb-text)]' : 'text-[var(--tb-muted)]')} />
           <span className="shrink-0">{title}</span>
-          {counts && <span className={'ml-0.5 min-w-0 truncate text-[11.5px] tabular-nums min-[840px]:ml-auto ' + (active ? 'text-[var(--tb-muted)]' : 'text-[var(--tb-subtle)]')} aria-hidden="true">{counts[id]}</span>}
+          {counts && <span className={'ml-0.5 min-w-0 truncate text-[11.5px] tabular-nums min-[840px]:ml-auto ' + (active ? 'font-medium text-[var(--tb-text)]/70' : 'text-[var(--tb-subtle)]')} aria-hidden="true">{counts[id]}</span>}
         </button>
       })}
     </nav>
@@ -74,7 +74,7 @@ function WorkspaceNav({ state, domain, choose, action, call, open }: {
         <Icon name={warnings.length && !running ? 'alert' : 'sync'} className={running ? 'motion-safe:animate-spin' : ''} />
         <span className="hidden min-[840px]:inline">同步</span><span aria-hidden="true" className={'size-1.5 rounded-full min-[840px]:ml-auto ' + statusColor} />
       </Button>
-      <span role="status" className="sr-only min-[840px]:not-sr-only min-[840px]:m-0 min-[840px]:px-2.5 min-[840px]:pb-1.5 min-[840px]:text-[11px] min-[840px]:tabular-nums min-[840px]:text-[var(--tb-subtle)]">{syncStatus}</span>
+      <span role="status" className="sr-only min-[840px]:not-sr-only min-[840px]:m-0 min-[840px]:-mt-0.5 min-[840px]:px-2.5 min-[840px]:pb-1.5 min-[840px]:text-[11px] min-[840px]:tabular-nums min-[840px]:text-[var(--tb-subtle)]">{syncStatus}</span>
       <Button className={utility} tone="quiet" aria-label="待办设置" title="待办设置" disabled={!state} onClick={() => open({ type: 'settings' })}>
         <Icon name="settings" /><span className="hidden min-[840px]:inline">设置</span>
       </Button>

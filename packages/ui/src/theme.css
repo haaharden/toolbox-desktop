@@ -11,13 +11,20 @@
     --tb-surface-subtle: light-dark(#F5F3EE, #1F1F1C);
     --tb-border: light-dark(rgba(28, 25, 23, 0.075), rgba(250, 247, 240, 0.08));
     --tb-border-strong: light-dark(rgba(28, 25, 23, 0.14), rgba(250, 247, 240, 0.15));
+    --tb-control-border: light-dark(rgba(28, 25, 23, 0.24), rgba(250, 247, 240, 0.25));
     --tb-text: light-dark(#1A1918, #F2F0EA);
-    --tb-muted: light-dark(#6E6B64, #9C988F);
-    --tb-subtle: light-dark(#959188, #706D66);
+    --tb-muted: light-dark(#6E6B64, #9E9A91);
+    --tb-subtle: light-dark(#928E85, #7E7B73);
+
+    /* Quiet Codex-Style Navigation & macOS Segmented Controls */
+    --tb-nav-hover: light-dark(rgba(28, 25, 23, 0.045), rgba(250, 247, 240, 0.055));
+    --tb-nav-active: light-dark(rgba(28, 25, 23, 0.075), rgba(250, 247, 240, 0.095));
+    --tb-segment-track: light-dark(#EAE8E1, #141412);
+    --tb-segment-active: light-dark(#FFFFFF, #2F2E2A);
 
     /* Monochrome Ink Primary CTA (Codex / Claude poise) */
-    --tb-accent: light-dark(#1F1E1C, #EFECE6);
-    --tb-accent-hover: light-dark(#34322E, #FFFFFF);
+    --tb-accent: light-dark(#1F1E1C, #E8E4DC);
+    --tb-accent-hover: light-dark(#34322E, #F5F2EB);
     --tb-accent-fg: light-dark(#FAF9F6, #171715);
     --tb-accent-surface: light-dark(#ECEAE3, rgba(242, 240, 234, 0.1));
 
@@ -29,7 +36,7 @@
     --tb-success: light-dark(#227854, #4DC58D);
     --tb-success-surface: light-dark(#EBF5F0, rgba(77, 197, 141, 0.12));
     --tb-warning: light-dark(#A45C17, #E6A454);
-    --tb-warning-surface: light-dark(#FAF2E6, rgba(230, 164, 84, 0.12));
+    --tb-warning-surface: light-dark(#FCF6EB, rgba(230, 164, 84, 0.09));
     --tb-danger: light-dark(#BC3A3A, #E86B6B);
     --tb-danger-surface: light-dark(#FCEFEF, rgba(232, 107, 107, 0.12));
 
