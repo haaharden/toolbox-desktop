@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PluginUIProps } from '@toolbox/sdk'
-import { Badge, Button } from '@toolbox/ui'
+import { Button } from '@toolbox/ui'
 import { live, planDone } from '../model'
 import type { Snapshot } from '../model'
 import { Plans, Points, Thinking } from './domains'
@@ -40,26 +40,32 @@ function WorkspaceNav({ state, domain, choose, action, call, open }: {
   const lastSync = state?.settings.lastSyncAt
   const syncStatus = running ? '正在同步' : warnings.length ? '同步有警告' : !enabled ? '未启用同步'
     : lastSync != null ? `上次同步 ${localDateTime.format(lastSync)}` : '等待首次同步'
-  const statusColor = running ? 'bg-[var(--tb-accent)]' : warnings.length ? 'bg-[var(--tb-danger)]'
-    : enabled && lastSync != null ? 'bg-[var(--tb-success)]' : 'bg-[var(--tb-border-strong)]'
-  const utility = 'max-w-full !gap-1.5 !px-1.5 min-[840px]:w-full min-[840px]:!justify-start min-[840px]:!px-2.5'
-  return <aside data-todo-sidebar className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-rail)] px-3 pt-2 pb-1 min-[840px]:flex min-[840px]:w-[208px] min-[840px]:flex-col min-[840px]:items-stretch min-[840px]:gap-0 min-[840px]:border-r min-[840px]:border-b-0 min-[840px]:p-4">
-    <div className="mb-5 hidden min-w-0 items-center gap-2 px-1 py-2 min-[840px]:flex">
-      <span className="grid size-7 shrink-0 place-items-center rounded-[var(--tb-radius-sm)] bg-[var(--tb-accent-surface)] text-[var(--tb-accent)]"><Icon name="tasks" /></span>
-      <span className="truncate font-[family-name:var(--tb-display)] text-base font-semibold tracking-tight">DeskTodo</span>
+  const statusColor = running ? 'bg-[var(--tb-warm)]' : warnings.length ? 'bg-[var(--tb-danger)]'
+    : enabled && lastSync != null ? 'bg-[var(--tb-success)]' : 'bg-[var(--tb-subtle)]'
+  const utility = 'max-w-full !min-h-[30px] !gap-2 !px-2 !text-[12.5px] !font-normal min-[840px]:w-full min-[840px]:!justify-start min-[840px]:!px-2.5'
+  return <aside data-todo-sidebar className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-rail)] px-3 pt-2.5 pb-2 min-[840px]:flex min-[840px]:w-[208px] min-[840px]:flex-col min-[840px]:items-stretch min-[840px]:gap-0 min-[840px]:border-r min-[840px]:border-b-0 min-[840px]:px-3 min-[840px]:py-4">
+    <div className="mb-3.5 hidden min-w-0 items-center gap-2 px-2 py-1 min-[840px]:flex">
+      <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-[var(--tb-warm)]" />
+      <span className="truncate font-[family-name:var(--tb-display)] text-[14px] font-semibold tracking-[-0.015em] text-[var(--tb-text)]">DeskTodo</span>
     </div>
-    <Button tone="primary" className="min-w-0 justify-self-start !gap-1.5 !px-2 min-[840px]:mb-4 min-[840px]:!justify-start min-[840px]:!px-3" disabled={!state}
+    <Button tone="primary" className="min-w-0 justify-self-start !min-h-[34px] !rounded-[8px] !gap-2 !px-2.5 !text-[13px] min-[840px]:mb-4 min-[840px]:w-full min-[840px]:!justify-start min-[840px]:!px-3" disabled={!state}
       onClick={() => open({ type: action.type })}><Icon name="plus" />{action.label}</Button>
-    <nav aria-label="待办主导航" className="order-last col-span-2 grid min-w-0 grid-cols-4 gap-0.5 min-[840px]:order-none min-[840px]:grid-cols-1 min-[840px]:gap-1">
-      {domains.map(({ id, title }) => <button key={id} data-domain={id} aria-label={title} aria-current={id === domain ? 'page' : undefined} type="button"
-        className={'flex min-h-9 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-[var(--tb-radius-sm)] border-0 px-0.5 font-[inherit] text-xs font-semibold min-[840px]:min-h-10 min-[840px]:justify-start min-[840px]:gap-2.5 min-[840px]:px-2.5 min-[840px]:text-sm ' +
-          (id === domain ? 'bg-[var(--tb-accent-surface)] text-[var(--tb-accent)]' : 'bg-transparent text-[var(--tb-muted)] hover:bg-[var(--tb-surface-2)] hover:text-[var(--tb-text)]')}
-        onClick={() => choose(id)}>
-        <Icon name={id} className="max-[399px]:hidden" /><span className="shrink-0">{title}</span>
-        {counts && <span className="ml-0.5 min-w-0 truncate min-[840px]:ml-auto" aria-hidden="true"><Badge tone={id === domain ? 'accent' : 'muted'}>{counts[id]}</Badge></span>}
-      </button>)}
+    <nav aria-label="待办主导航" className="order-last col-span-2 grid min-w-0 grid-cols-4 gap-1 min-[840px]:order-none min-[840px]:grid-cols-1 min-[840px]:gap-0.5">
+      {domains.map(({ id, title }) => {
+        const active = id === domain
+        return <button key={id} data-domain={id} aria-label={title} aria-current={active ? 'page' : undefined} type="button"
+          className={'flex min-h-8 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-[8px] border-0 px-1 font-[inherit] text-[12px] transition-colors duration-150 motion-reduce:transition-none min-[840px]:min-h-[34px] min-[840px]:justify-start min-[840px]:gap-2.5 min-[840px]:px-2.5 min-[840px]:text-[13.5px] ' +
+            (active
+              ? 'bg-[var(--tb-nav-active)] font-medium text-[var(--tb-text)]'
+              : 'bg-transparent font-normal text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]')}
+          onClick={() => choose(id)}>
+          <Icon name={id} className={'max-[399px]:hidden ' + (active ? 'text-[var(--tb-text)]' : 'text-[var(--tb-muted)]')} />
+          <span className="shrink-0">{title}</span>
+          {counts && <span className={'ml-0.5 min-w-0 truncate text-[11.5px] tabular-nums min-[840px]:ml-auto ' + (active ? 'font-medium text-[var(--tb-text)]/70' : 'text-[var(--tb-subtle)]')} aria-hidden="true">{counts[id]}</span>}
+        </button>
+      })}
     </nav>
-    <div className="flex items-center gap-0.5 min-[840px]:mt-auto min-[840px]:flex-col min-[840px]:items-stretch min-[840px]:gap-1 min-[840px]:border-0 min-[840px]:border-t min-[840px]:border-solid min-[840px]:border-[var(--tb-border)] min-[840px]:pt-3">
+    <div className="flex items-center gap-0.5 min-[840px]:mt-auto min-[840px]:flex-col min-[840px]:items-stretch min-[840px]:gap-0.5 min-[840px]:border-0 min-[840px]:border-t min-[840px]:border-solid min-[840px]:border-[var(--tb-border)] min-[840px]:pt-3">
       {state?.canUndo && <Button className={utility} tone="quiet" aria-label="撤销" title="撤销完成待办" onClick={() => { void call('undoTodo') }}>
         <Icon name="undo" /><span className="hidden min-[840px]:inline">撤销</span>
       </Button>}
@@ -68,7 +74,7 @@ function WorkspaceNav({ state, domain, choose, action, call, open }: {
         <Icon name={warnings.length && !running ? 'alert' : 'sync'} className={running ? 'motion-safe:animate-spin' : ''} />
         <span className="hidden min-[840px]:inline">同步</span><span aria-hidden="true" className={'size-1.5 rounded-full min-[840px]:ml-auto ' + statusColor} />
       </Button>
-      <span role="status" className="sr-only min-[840px]:not-sr-only min-[840px]:m-0 min-[840px]:px-2.5 min-[840px]:pb-1 min-[840px]:text-[11px] min-[840px]:tabular-nums min-[840px]:text-[var(--tb-muted)]">{syncStatus}</span>
+      <span role="status" className="sr-only min-[840px]:not-sr-only min-[840px]:m-0 min-[840px]:-mt-0.5 min-[840px]:px-2.5 min-[840px]:pb-1.5 min-[840px]:text-[11px] min-[840px]:tabular-nums min-[840px]:text-[var(--tb-subtle)]">{syncStatus}</span>
       <Button className={utility} tone="quiet" aria-label="待办设置" title="待办设置" disabled={!state} onClick={() => open({ type: 'settings' })}>
         <Icon name="settings" /><span className="hidden min-[840px]:inline">设置</span>
       </Button>
@@ -123,9 +129,9 @@ export default function DeskTodo({ invoke, onEvent, toast, setBlurLock }: Plugin
   }, [invoke, toast])
   const action = createActions[domain === 'thinking' ? thinking === 'journal' ? 'journal' : 'thought' : domain]
 
-  return <div className="flex h-full min-h-full min-w-0 flex-col overflow-hidden font-[family-name:var(--tb-font)] min-[840px]:flex-row" data-desk-todo>
+  return <div className="flex h-full min-h-full min-w-0 flex-col overflow-hidden bg-[var(--tb-bg)] font-[family-name:var(--tb-font)] min-[840px]:flex-row" data-desk-todo>
     <WorkspaceNav {...{ state, domain, action, choose, call }} open={setEditor} />
-    <section ref={workspace} data-todo-workspace={domain} className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 min-[840px]:p-6 min-[1200px]:px-8">
+    <section ref={workspace} data-todo-workspace={domain} className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-[var(--tb-bg)] px-4 py-4 min-[840px]:px-8 min-[840px]:py-7 min-[1200px]:px-10">
       {error && <p role="alert" className="text-sm text-[var(--tb-danger)] [overflow-wrap:anywhere]">{error}</p>}
       {!error && !state && <p role="status" className="text-sm text-[var(--tb-muted)]">正在读取待办…</p>}
       {state && domain === 'tasks' && <Tasks {...{ state, call, input }} open={setEditor} />}
