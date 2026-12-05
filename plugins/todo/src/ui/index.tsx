@@ -1,93 +1,148 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { PluginUIProps } from '@toolbox/sdk'
-import { Button, IconButton, PluginTopBar } from '@toolbox/ui'
+import { Badge, Button } from '@toolbox/ui'
+import { live, planDone } from '../model'
 import type { Snapshot } from '../model'
 import { Plans, Points, Thinking } from './domains'
 import { Edit } from './editors'
-import type { Call, Editor } from './shared'
+import { Icon } from './icons'
+import { errorText, localDateTime } from './shared'
+import type { Call, Editor, Open } from './shared'
 import { Tasks } from './tasks'
 
 const domains = [
-  { id: 'todo', title: '待办' }, { id: 'plan', title: '规划' },
+  { id: 'tasks', title: '待办' }, { id: 'plans', title: '规划' },
   { id: 'thinking', title: '思考' }, { id: 'points', title: '积分' },
 ] as const
 type Domain = typeof domains[number]['id']
+const createActions = {
+  tasks: { type: 'todo', label: '新建待办' }, plans: { type: 'plan', label: '新建规划' },
+  thought: { type: 'thought', label: '新建主题' }, journal: { type: 'journal', label: '新建日记' },
+  points: { type: 'rule', label: '新建规则' },
+} as const
+
+// The host can remount the same UI module while the service keeps its quick-add counter.
 let handledHotkey = 0
+
+function WorkspaceNav({ state, domain, choose, action, call, open }: {
+  state?: Snapshot; domain: Domain; choose: (id: Domain) => void; action: typeof createActions[keyof typeof createActions]; call: Call; open: Open
+}) {
+  const docs = state?.docs
+  const counts = useMemo(() => docs ? {
+    tasks: docs.todos.todos.filter(item => live(item) && !item.done).length,
+    plans: docs.todos.plans.filter(item => live(item) && !planDone(item)).length,
+    thinking: docs.thoughts.thoughts.filter(live).length + docs.journals.entries.filter(live).length,
+    points: docs.rewards.rules.filter(live).length + docs.rewards.rewards.filter(live).length,
+  } : undefined, [docs])
+  const warnings = Object.values(state?.sync.warnings ?? {}).map(errorText)
+  const running = state?.sync.running ?? false
+  const enabled = state?.settings.githubSyncEnabled ?? false
+  const lastSync = state?.settings.lastSyncAt
+  const syncStatus = running ? '正在同步' : warnings.length ? '同步有警告' : !enabled ? '未启用同步'
+    : lastSync != null ? `上次同步 ${localDateTime.format(lastSync)}` : '等待首次同步'
+  const statusColor = running ? 'bg-[var(--tb-accent)]' : warnings.length ? 'bg-[var(--tb-danger)]'
+    : enabled && lastSync != null ? 'bg-[var(--tb-success)]' : 'bg-[var(--tb-border-strong)]'
+  const utility = 'max-w-full !gap-1.5 !px-1.5 min-[840px]:w-full min-[840px]:!justify-start min-[840px]:!px-2.5'
+  return <aside data-todo-sidebar className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-rail)] px-3 pt-2 pb-1 min-[840px]:flex min-[840px]:w-[208px] min-[840px]:flex-col min-[840px]:items-stretch min-[840px]:gap-0 min-[840px]:border-r min-[840px]:border-b-0 min-[840px]:p-4">
+    <div className="mb-5 hidden min-w-0 items-center gap-2 px-1 py-2 min-[840px]:flex">
+      <span className="grid size-7 shrink-0 place-items-center rounded-[var(--tb-radius-sm)] bg-[var(--tb-accent-surface)] text-[var(--tb-accent)]"><Icon name="tasks" /></span>
+      <span className="truncate font-[family-name:var(--tb-display)] text-base font-semibold tracking-tight">DeskTodo</span>
+    </div>
+    <Button tone="primary" className="min-w-0 justify-self-start !gap-1.5 !px-2 min-[840px]:mb-4 min-[840px]:!justify-start min-[840px]:!px-3" disabled={!state}
+      onClick={() => open({ type: action.type })}><Icon name="plus" />{action.label}</Button>
+    <nav aria-label="待办主导航" className="order-last col-span-2 grid min-w-0 grid-cols-4 gap-0.5 min-[840px]:order-none min-[840px]:grid-cols-1 min-[840px]:gap-1">
+      {domains.map(({ id, title }) => <button key={id} data-domain={id} aria-label={title} aria-current={id === domain ? 'page' : undefined} type="button"
+        className={'flex min-h-9 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-[var(--tb-radius-sm)] border-0 px-0.5 font-[inherit] text-xs font-semibold min-[840px]:min-h-10 min-[840px]:justify-start min-[840px]:gap-2.5 min-[840px]:px-2.5 min-[840px]:text-sm ' +
+          (id === domain ? 'bg-[var(--tb-accent-surface)] text-[var(--tb-accent)]' : 'bg-transparent text-[var(--tb-muted)] hover:bg-[var(--tb-surface-2)] hover:text-[var(--tb-text)]')}
+        onClick={() => choose(id)}>
+        <Icon name={id} className="max-[399px]:hidden" /><span className="shrink-0">{title}</span>
+        {counts && <span className="ml-0.5 min-w-0 truncate min-[840px]:ml-auto" aria-hidden="true"><Badge tone={id === domain ? 'accent' : 'muted'}>{counts[id]}</Badge></span>}
+      </button>)}
+    </nav>
+    <div className="flex items-center gap-0.5 min-[840px]:mt-auto min-[840px]:flex-col min-[840px]:items-stretch min-[840px]:gap-1 min-[840px]:border-0 min-[840px]:border-t min-[840px]:border-solid min-[840px]:border-[var(--tb-border)] min-[840px]:pt-3">
+      {state?.canUndo && <Button className={utility} tone="quiet" aria-label="撤销" title="撤销完成待办" onClick={() => { void call('undoTodo') }}>
+        <Icon name="undo" /><span className="hidden min-[840px]:inline">撤销</span>
+      </Button>}
+      <Button className={utility} tone="quiet" aria-label="同步" title={warnings.join('\n') || syncStatus} disabled={!state || running}
+        onClick={() => { if (!enabled || warnings.length) open({ type: 'settings' }); else void call('sync') }}>
+        <Icon name={warnings.length && !running ? 'alert' : 'sync'} className={running ? 'motion-safe:animate-spin' : ''} />
+        <span className="hidden min-[840px]:inline">同步</span><span aria-hidden="true" className={'size-1.5 rounded-full min-[840px]:ml-auto ' + statusColor} />
+      </Button>
+      <span role="status" className="sr-only min-[840px]:not-sr-only min-[840px]:m-0 min-[840px]:px-2.5 min-[840px]:pb-1 min-[840px]:text-[11px] min-[840px]:tabular-nums min-[840px]:text-[var(--tb-muted)]">{syncStatus}</span>
+      <Button className={utility} tone="quiet" aria-label="待办设置" title="待办设置" disabled={!state} onClick={() => open({ type: 'settings' })}>
+        <Icon name="settings" /><span className="hidden min-[840px]:inline">设置</span>
+      </Button>
+    </div>
+  </aside>
+}
 
 export default function DeskTodo({ invoke, onEvent, toast, setBlurLock }: PluginUIProps) {
   const [state, setState] = useState<Snapshot>()
-  const [domain, setDomain] = useState<Domain>('todo')
+  const [domain, setDomain] = useState<Domain>('tasks')
   const [thinking, setThinking] = useState('thought')
   const [editor, setEditor] = useState<Editor>()
   const [error, setError] = useState('')
   const input = useRef<HTMLInputElement>(null)
-  const content = useRef<HTMLDivElement>(null)
+  const workspace = useRef<HTMLElement>(null)
   const close = useCallback(() => setEditor(undefined), [])
+
+  useLayoutEffect(() => {
+    const root = workspace.current?.getRootNode()
+    if (!(root instanceof ShadowRoot)) return
+    // Give percentages inside the workbench a definite height from the host's flex layout.
+    const sizing = new CSSStyleSheet()
+    sizing.replaceSync(':host { height: 100%; }')
+    root.adoptedStyleSheets = [...root.adoptedStyleSheets, sizing]
+    return () => { root.adoptedStyleSheets = root.adoptedStyleSheets.filter(sheet => sheet !== sizing) }
+  }, [])
 
   const receive = useCallback((value: unknown) => {
     const next = value as Snapshot
-    setState(previous => !previous || next.revision >= previous.revision ? next : previous)
+    setState(previous => !previous || next.revision > previous.revision ? next : previous)
+    setError('')
   }, [])
   useEffect(() => {
     let mounted = true
     const unsubscribe = onEvent('state', receive)
-    void invoke('state').then(value => { if (mounted) receive(value) }, error => { if (mounted) setError(String(error)) })
+    void invoke('state').then(value => { if (mounted) receive(value) }, reason => { if (mounted) setError(errorText(reason)) })
     return () => { mounted = false; unsubscribe() }
   }, [invoke, onEvent, receive])
+
+  const choose = useCallback((next: Domain) => {
+    setDomain(next)
+    workspace.current?.scrollTo(0, 0)
+  }, [])
+  const quickAdd = state?.quickAdd
   useEffect(() => {
-    const count = state?.quickAdd ?? 0
-    if (count <= handledHotkey) return
+    if (quickAdd === undefined) return
+    if (quickAdd < handledHotkey) handledHotkey = 0
+    if (quickAdd === handledHotkey) return
     if (editor) close()
-    if (domain !== 'todo') setDomain('todo')
+    if (domain !== 'tasks') choose('tasks')
     else if (input.current && !editor) {
-      handledHotkey = count
+      handledHotkey = quickAdd
       input.current.focus()
       input.current.scrollIntoView({ block: 'nearest' })
     }
-  }, [state?.quickAdd, domain, editor, close])
+  }, [quickAdd, domain, editor, close, choose])
 
   const call = useCallback<Call>((method, payload) => {
     const request = invoke(method, payload)
-    void request.catch(reason => toast(reason instanceof Error ? reason.message : String(reason)))
+    void request.catch(reason => toast(errorText(reason)))
     return request
   }, [invoke, toast])
+  const action = createActions[domain === 'thinking' ? thinking === 'journal' ? 'journal' : 'thought' : domain]
 
-  function create() {
-    setEditor({ type: domain === 'thinking' ? thinking === 'journal' ? 'journal' : 'thought' : domain === 'points' ? 'rule' : domain })
-  }
-  function switchDomain(next: Domain) {
-    setDomain(next)
-    content.current?.scrollIntoView({ block: 'start' })
-  }
-  const title = domains.find(item => item.id === domain)?.title
-  const warnings = Object.values(state?.sync.warnings ?? {})
-  const syncLabel = state?.sync.running ? '正在同步' : warnings.length ? '同步有警告' : '立即同步'
-  const actions = <>
-    {state?.canUndo && domain === 'todo' && <Button tone="quiet" onClick={() => { void call('undoTodo') }}>撤销</Button>}
-    <IconButton label={syncLabel} title={warnings.length ? warnings.join('\n') : syncLabel} tone={warnings.length ? 'danger' : 'quiet'} disabled={!state || state.sync.running} onClick={() => {
-      if (!state?.settings.githubSyncEnabled || warnings.length) setEditor({ type: 'settings' })
-      else void call('sync')
-    }}><span aria-hidden="true" className={state?.sync.running ? 'motion-safe:animate-spin' : ''}>{warnings.length ? '!' : '↻'}</span></IconButton>
-    <IconButton label="待办设置" disabled={!state} onClick={() => setEditor({ type: 'settings' })}><span aria-hidden="true">⚙</span></IconButton>
-  </>
-  return <div className="flex min-h-[calc(100dvh-3rem)] min-w-0 flex-col" data-desk-todo>
-    <div ref={content} />
-    <div className="sticky top-0 z-10 bg-[var(--tb-bg)]"><PluginTopBar title={title} actions={actions} /></div>
-    <div className="mx-auto w-full max-w-3xl box-border min-w-0 flex-1 p-3 sm:p-4" data-domain={domain}>
+  return <div className="flex h-full min-h-full min-w-0 flex-col overflow-hidden font-[family-name:var(--tb-font)] min-[840px]:flex-row" data-desk-todo>
+    <WorkspaceNav {...{ state, domain, action, choose, call }} open={setEditor} />
+    <section ref={workspace} data-todo-workspace={domain} className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 min-[840px]:p-6 min-[1200px]:px-8">
       {error && <p role="alert" className="text-sm text-[var(--tb-danger)] [overflow-wrap:anywhere]">{error}</p>}
       {!error && !state && <p role="status" className="text-sm text-[var(--tb-muted)]">正在读取待办…</p>}
-      {state && domain === 'todo' && <Tasks {...{ state, call, input }} open={setEditor} />}
-      {state && domain === 'plan' && <Plans {...{ state, call }} open={setEditor} />}
+      {state && domain === 'tasks' && <Tasks {...{ state, call, input }} open={setEditor} />}
+      {state && domain === 'plans' && <Plans {...{ state, call }} open={setEditor} />}
       {state && domain === 'thinking' && <Thinking {...{ state, call }} open={setEditor} mode={thinking} onMode={setThinking} />}
       {state && domain === 'points' && <Points {...{ state, call }} open={setEditor} />}
-    </div>
-    <div className="pointer-events-none sticky bottom-0 z-10 flex min-w-0 justify-center gap-2 px-2 pt-1 pb-3">
-      <nav aria-label="待办主导航" className="pointer-events-auto flex min-w-0 items-center gap-0.5 rounded-full border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-1 shadow-sm">
-        {domains.map(item => <Button key={item.id} tone={item.id === domain ? 'primary' : 'quiet'} className="rounded-full px-2.5"
-          aria-current={item.id === domain ? 'page' : undefined} onClick={() => switchDomain(item.id)}>{item.title}</Button>)}
-      </nav>
-      <IconButton tone="primary" label="快速新建" disabled={!state} className="pointer-events-auto size-10 self-center rounded-full text-lg shadow-sm" onClick={create}>+</IconButton>
-    </div>
+    </section>
     {editor && state && <Edit key={[editor.type, editor.id, editor.parent, editor.template].join(':')}
       {...{ editor, state, call, close }} lock={setBlurLock} />}
   </div>
