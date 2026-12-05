@@ -1,0 +1,151 @@
+import type { ComponentType } from 'react'
+
+export const HOST_API_LEVEL = 1
+
+export interface PluginManifest {
+  id: string
+  name: string
+  shortLabel: string
+  version: string
+  minHostApi: number
+  icon: string
+  accentColor: string
+  order: number
+  mainEntry: string
+  uiEntry: string
+  githubRepo?: string
+}
+
+export interface PluginAction {
+  id: string
+  title: string
+  description: string
+  paramsSchema: Readonly<Record<string, unknown>>
+  execute(params: unknown, ctx: PluginHostContext): unknown | Promise<unknown>
+}
+
+export type PluginActionSpec = Omit<PluginAction, 'execute'> & { pluginId: string }
+
+export interface PluginActions {
+  listEnabledActions(): readonly PluginActionSpec[]
+  execute(id: string, params: unknown): Promise<unknown>
+  actionsFingerprint(): string
+}
+
+type ActionRegistration = {
+  enabled: boolean
+  actions: ReadonlyMap<string, PluginAction>
+  activate: () => Promise<PluginHostContext>
+}
+
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'
+  if (!value || typeof value !== 'object') return JSON.stringify(value)
+  return '{' + Object.entries(value).sort(([a], [b]) => a < b ? -1 : a === b ? 0 : 1)
+    .map(([key, item]) => JSON.stringify(key) + ':' + canonical(item)).join(',') + '}'
+}
+
+export class PluginActionBus implements PluginActions {
+  private registrations = new Map<string, ActionRegistration>()
+
+  register(pluginId: string, actions: readonly PluginAction[], activate: ActionRegistration['activate']) {
+    const entries = new Map<string, PluginAction>()
+    for (const action of actions) {
+      if (!action.id || entries.has(action.id) || typeof action.execute !== 'function') {
+        throw new Error('Invalid or duplicate action in ' + pluginId)
+      }
+      for (const [owner, registration] of this.registrations) {
+        if (owner !== pluginId && registration.actions.has(action.id)) {
+          throw new Error('Action already registered: ' + action.id)
+        }
+      }
+      entries.set(action.id, { ...action, paramsSchema: structuredClone(action.paramsSchema) })
+    }
+    this.registrations.set(pluginId, { enabled: true, actions: entries, activate })
+  }
+
+  unregister(pluginId: string) { this.registrations.delete(pluginId) }
+
+  setEnabled(pluginId: string, enabled: boolean) {
+    const registration = this.registrations.get(pluginId)
+    if (registration) registration.enabled = enabled
+  }
+
+  listEnabledActions(): readonly PluginActionSpec[] {
+    const specs: PluginActionSpec[] = []
+    for (const [pluginId, registration] of this.registrations) {
+      if (!registration.enabled) continue
+      for (const { id, title, description, paramsSchema } of registration.actions.values()) {
+        specs.push({ id, pluginId, title, description, paramsSchema: structuredClone(paramsSchema) })
+      }
+    }
+    return specs.sort((a, b) => a.id < b.id ? -1 : a.id === b.id ? 0 : 1)
+  }
+
+  actionsFingerprint() { return canonical(this.listEnabledActions()) }
+
+  async execute(id: string, params: unknown) {
+    for (const [pluginId, registration] of this.registrations) {
+      const action = registration.actions.get(id)
+      if (!registration.enabled || !action) continue
+      const ctx = await registration.activate()
+      if (registration.enabled && this.registrations.get(pluginId) === registration) {
+        return action.execute(params, ctx)
+      }
+      break
+    }
+    throw new Error('Action is unavailable: ' + id)
+  }
+}
+
+export type ThemeMode = 'system' | 'light' | 'dark'
+export type ResolvedTheme = Exclude<ThemeMode, 'system'>
+
+export interface SecretAccess {
+  get(key: string): Promise<string | undefined>
+  set(key: string, value: string): Promise<void>
+  delete(key: string): Promise<void>
+}
+
+export interface PluginWindow {
+  show(): void
+  hide(): void
+  toggle(): void
+  setPinned(pinned: boolean): void
+  focusPlugin(pluginId: string): void
+}
+
+export interface PluginHostContext {
+  pluginId: string
+  hostApiLevel: number
+  dataDir: string
+  secrets: SecretAccess
+  notify(options: { title: string; body: string; silent?: boolean; onClick?: () => void }): void
+  registerHotkey(key: string, accelerator: string, handler: () => void): boolean
+  unregisterHotkeys(): void
+  actions: PluginActions
+  window: PluginWindow
+  emit(event: string, payload: unknown): void
+}
+
+export interface DesktopPluginMain {
+  onActivate(ctx: PluginHostContext): void | Promise<void>
+  onDeactivate?(): void | Promise<void>
+  actions?: readonly PluginAction[]
+  rpc?: Readonly<Record<string, (payload: unknown, ctx: PluginHostContext) => unknown | Promise<unknown>>>
+}
+
+export interface PluginUIProps {
+  pluginId: string
+  invoke(method: string, payload?: unknown): Promise<unknown>
+  onEvent(event: string, handler: (payload: unknown) => void): () => void
+  theme: ResolvedTheme
+  toast(message: string): void
+  setBlurLock(locked: boolean): void
+  windowControls: Pick<PluginWindow, 'show' | 'hide' | 'toggle' | 'setPinned'>
+}
+
+export interface DesktopPluginUI {
+  default: ComponentType<PluginUIProps>
+  getBadge?: () => string | number | undefined | Promise<string | number | undefined>
+}
