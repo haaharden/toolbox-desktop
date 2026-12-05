@@ -1,0 +1,13 @@
+{
+  "nowMs": 1000,
+  "thoughts": {
+    "left": {"thoughts":[{"id":"b","title":"Note","content":"Alpha","pinned":true,"createdAt":20}, {"id":"a","title":"Live","createdAt":10,"updatedAt":30}]},
+    "right": {"thoughts":[{"id":"a","title":"Deleted","createdAt":10,"deletedAt":30}, {"id":"b","title":"Note","content":"Zulu","pinned":true,"createdAt":20}]},
+    "expected": {"thoughts":[{"id":"b","title":"Note","content":"Zulu","pinned":true,"createdAt":20}, {"id":"a","title":"Deleted","createdAt":10,"deletedAt":30}]}
+  },
+  "journals": {
+    "left": {"entries":[{"id":"b","dateKey":"2026-12-05","content":"Zulu","mood":"calm","createdAt":15}, {"id":"a","dateKey":"2026-12-04","title":"Live","createdAt":10,"updatedAt":30}]},
+    "right": {"entries":[{"id":"a","dateKey":"2026-12-04","title":"Deleted","createdAt":10,"deletedAt":30}, {"id":"b","dateKey":"2026-12-05","content":"Alpha","mood":"calm","createdAt":15}]},
+    "expected": {"entries":[{"id":"b","dateKey":"2026-12-05","content":"Zulu","mood":"calm","createdAt":15}, {"id":"a","dateKey":"2026-12-04","title":"Deleted","createdAt":10,"deletedAt":30}]}
+  }
+}

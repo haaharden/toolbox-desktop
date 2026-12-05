@@ -1,0 +1,12 @@
+node_modules/
+dist/
+out/
+release/
+build/
+*.tbdx
+*.tbdx.manifest.json
+.env
+.env.*
+*.log
+.DS_Store
+Thumbs.db
