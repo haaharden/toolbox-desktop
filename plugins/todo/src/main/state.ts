@@ -1,0 +1,182 @@
+import { randomUUID } from 'node:crypto'
+import { dayKey, defaultPlanReminder, isToday, matchesDay, nextOccurrence, onLocalDay } from '../dates'
+import { live, plan, planDone, todo } from '../model'
+import type { Documents, Habit, Plan, Todo } from '../model'
+import { award, revokeSource } from './rewards'
+
+export function active<T extends { id: string; deletedAt: number | null }>(items: T[], id: string) {
+  const item = items.find(value => value.id === id && live(value))
+  if (!item) throw new Error('记录不存在或已删除')
+  return item
+}
+
+function markTodo(value: Todo, done: boolean, now: number) {
+  Object.assign(value, { done, doneAt: done ? now : null, updatedAt: now })
+}
+
+export function toggleTodo(docs: Documents, id: string, now: number, zone: string, permanent = false) {
+  const values = docs.todos.todos.filter(live)
+  const task = active(values, id)
+  const day = dayKey(now, zone)
+  const complete = (value: Todo) => {
+    if (!value.done) award(docs.rewards, 'todo', value, day, now)
+    markTodo(value, true, now)
+  }
+  const reopen = (value: Todo) => {
+    revokeSource(docs.rewards, 'todo', value.id, dayKey(value.doneAt ?? now, zone), now)
+    markTodo(value, false, now)
+  }
+  const finish = (value: Todo, stop: boolean) => {
+    const children = values.filter(child => child.parentId === value.id)
+    const reminder = value.reminder
+    const pivot = Math.max(now, reminder?.lastFiredAt ?? reminder?.nextAt ?? 0)
+    const next = !stop && reminder && reminder.repeat.kind !== 'none' ? nextOccurrence(reminder, pivot) : null
+    if (next !== null && reminder) {
+      award(docs.rewards, 'todo', value, day, now)
+      const { planScope, planTarget } = value
+      if (planScope === 'day' || planScope === null) {
+        value.planScope = 'day'
+        value.planTarget = dayKey(next, zone)
+      }
+      value.reminder = { ...reminder, nextAt: next, lastFiredAt: null }
+      markTodo(value, false, now)
+      for (const child of children) {
+        if (child.reminder) continue
+        if (!child.done) award(docs.rewards, 'todo', child, day, now)
+        markTodo(child, false, now)
+        if (child.planScope === planScope && child.planTarget === planTarget) {
+          child.planScope = value.planScope
+          child.planTarget = value.planTarget
+        }
+      }
+    } else {
+      if (stop && reminder && reminder.repeat.kind !== 'none') {
+        value.reminder = { ...reminder, nextAt: null, repeat: { ...reminder.repeat, kind: 'none' } }
+      }
+      complete(value)
+      for (const child of children) if (!child.done) complete(child)
+    }
+  }
+
+  const parent = values.find(value => value.id === task.parentId)
+  if (task.done && !permanent) {
+    reopen(task)
+    if (parent?.done) reopen(parent)
+    return task
+  }
+  finish(task, permanent)
+  if (task.done && parent && !parent.done && values.every(value => value.parentId !== parent.id || value.done)) finish(parent, false)
+  return task
+}
+
+function markPlan(value: Plan, done: boolean, now: number) {
+  Object.assign(value, { done, doneAt: done ? now : null, status: done ? 'completed' : 'active', updatedAt: now })
+}
+
+export function setPlanDone(docs: Documents, id: string, done: boolean, now: number, zone: string) {
+  const values = docs.todos.plans.filter(live)
+  const item = active(values, id)
+  const day = dayKey(now, zone)
+  const complete = (value: Plan) => {
+    if (!planDone(value)) award(docs.rewards, 'plan', value, day, now)
+    markPlan(value, true, now)
+  }
+  const reopen = (value: Plan) => {
+    revokeSource(docs.rewards, 'plan', value.id, day, now)
+    markPlan(value, false, now)
+  }
+  const parent = values.find(value => value.id === item.parentId)
+  if (done) {
+    complete(item)
+    for (const child of values) if (child.parentId === id && !planDone(child)) complete(child)
+    if (parent && !planDone(parent) && values.every(value => value.parentId !== parent.id || planDone(value))) complete(parent)
+  } else {
+    reopen(item)
+    if (parent && planDone(parent)) reopen(parent)
+  }
+  return item
+}
+
+export function sendPlanToTodayTodo(data: Documents['todos'], id: string, now: number, zone: string, reminderZone: string) {
+  const item = active(data.plans, id)
+  const today = dayKey(now, zone)
+  const reminder = defaultPlanReminder(reminderZone, now)
+  const target = dayKey(reminder.nextAt ?? now, zone)
+  const title = item.title.trim()
+  if (!title) throw new Error('规划标题为空')
+  const existing = data.todos.find(value => live(value) && !value.done && value.text.trim().toLowerCase() === title.toLowerCase()
+    && (isToday(value, today, zone, now) || matchesDay(value, target, zone)))
+  if (existing) return { task: existing, reused: true }
+  const task = todo({ id: randomUUID(), text: title, createdAt: now, planScope: 'day', planTarget: target, reminder })
+  data.todos.unshift(task)
+  return { task, reused: false }
+}
+
+export function postpone(data: Documents['todos'], ids: string[], now: number, zone: string) {
+  const selected = new Set(ids)
+  const today = dayKey(now, zone)
+  for (const value of data.todos) {
+    if (!selected.has(value.id) || !live(value) || value.done) continue
+    value.planScope = 'day'
+    value.planTarget = today
+    value.updatedAt = now
+    if (value.reminder) value.reminder = onLocalDay(value.reminder, today, now, zone)
+  }
+}
+
+export function checkHabit(docs: Documents, id: string, day: string, now: number) {
+  const value = active(docs.todos.habits, id)
+  const stamp = Math.max(now, (value.checkUpdatedAt[day] ?? 0) + 1)
+  if (value.completedDates.includes(day)) {
+    value.completedDates = value.completedDates.filter(key => key !== day)
+    revokeSource(docs.rewards, 'habit', id, day, now)
+  } else {
+    value.completedDates = [...value.completedDates, day].sort()
+    award(docs.rewards, 'habit', value, day, now)
+  }
+  value.checkUpdatedAt[day] = stamp
+}
+
+export function migrateLegacy(data: Documents['todos'], destination: 'plan' | 'backlog', now: number) {
+  const legacy = data.todos.filter(value => live(value) && (value.planScope === 'week' || value.planScope === 'month'))
+  if (destination === 'backlog') {
+    for (const item of legacy) Object.assign(item, { planScope: 'backlog', planTarget: null, updatedAt: now })
+    return legacy.length
+  }
+  const ids = new Map(legacy.map(value => [value.id, randomUUID()]))
+  for (const item of legacy) {
+    const monthly = item.planScope === 'month' && item.planTarget !== null
+    const weekly = item.planScope === 'week' && item.planTarget !== null
+    const monday = weekly ? weekStart(item.planTarget!) : null
+    data.plans.push(plan({ id: ids.get(item.id), title: item.text, createdAt: item.createdAt, updatedAt: now,
+      parentId: (item.parentId && ids.get(item.parentId)) || null, done: item.done, doneAt: item.doneAt,
+      status: item.done ? 'completed' : 'active', pinned: item.pinned, horizonType: monthly ? 'month' : monday ? 'custom' : 'open',
+      periodKey: monthly ? item.planTarget : monday }))
+    item.updatedAt = item.deletedAt = now
+  }
+  return legacy.length
+}
+
+function weekStart(key: string) {
+  const match = /^(\d{4})-W(\d{2})$/.exec(key)
+  if (!match) return null
+  const jan4 = new Date(key.slice(0, 4) + '-01-04T00:00:00Z')
+  const monday = new Date(jan4.getTime() + (7 * (Number(match[2]) - 1) - (jan4.getUTCDay() + 6) % 7) * 86_400_000)
+  return monday.toISOString().slice(0, 10)
+}
+
+export function advanceReminders(data: Documents['todos'], now: number) {
+  const due: Todo[] = []
+  for (const value of data.todos) {
+    const reminder = value.reminder
+    if (!live(value) || value.done || !reminder || reminder.nextAt === null || reminder.nextAt > now) continue
+    due.push(value)
+    value.reminder = { ...reminder, lastFiredAt: now, nextAt: reminder.repeat.kind === 'none' ? null : nextOccurrence(reminder, now) }
+    value.updatedAt = now
+  }
+  return due
+}
+
+export function habitDue(value: Habit, weekday: number) {
+  return !value.archived && live(value) && (value.frequencyKind !== 'weekdays' || value.weekdays.includes(weekday))
+}

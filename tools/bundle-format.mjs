@@ -17,12 +17,13 @@ export function safeBundlePath(path) {
     && !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(segment))
 }
 
-export function validPluginMetadata({ name, shortLabel, icon, accentColor, order, githubRepo }) {
+export function validPluginMetadata({ name, shortLabel, icon, accentColor, order, githubRepo, activateOnStartup }) {
   return typeof name === 'string' && name.trim() && name.length <= 120
     && typeof shortLabel === 'string' && shortLabel.trim() && shortLabel.length <= 16
     && typeof icon === 'string' && icon.trim() && icon.length <= 16_384
     && typeof accentColor === 'string' && /^#[a-f0-9]{6}$/i.test(accentColor)
     && Number.isSafeInteger(order) && (githubRepo === undefined || typeof githubRepo === 'string')
+    && (activateOnStartup === undefined || typeof activateOnStartup === 'boolean')
 }
 
 export function validEntry(entry) {

@@ -19,7 +19,10 @@ try {
   const key = join(work, 'temporary.pem')
   const signed = join(work, 'signed')
   await writeFile(key, privateKey, { mode: 0o600 })
-  await packPlugin('tests/fixtures/sample', { key, out: signed })
+  await Promise.all([
+    packPlugin('tests/fixtures/sample', { key, out: signed }),
+    packPlugin('plugins/todo', { key, out: join(work, 'todo-baseline') }),
+  ])
   await rm(key)
   await Promise.all([
     cp('apps/host/dist/preload.cjs', join(work, 'preload.cjs')),
@@ -29,9 +32,14 @@ try {
       platform: 'node', format: 'esm', target: 'node24', external: ['electron', 'yauzl'],
       define: { SMOKE_KEY: JSON.stringify(publicKey) } }),
   ])
-  const { stdout, stderr } = await promisify(execFile)(electron, [work, '--silent'], { timeout: 30_000, windowsHide: true })
-  if (stdout) process.stdout.write(stdout)
-  if (stderr) process.stderr.write(stderr)
+  async function smoke(...args) {
+    const { stdout, stderr } = await promisify(execFile)(electron, [work, '--silent', ...args], { timeout: 30_000, windowsHide: true })
+    if (stdout) process.stdout.write(stdout)
+    if (stderr) process.stderr.write(stderr)
+  }
+  await smoke()
+  await cp(join(work, 'todo-baseline'), join(work, 'baseline_plugins'), { recursive: true })
+  await smoke('--todo-smoke')
 } catch (error) {
   if (error.stdout) process.stdout.write(error.stdout)
   if (error.stderr) process.stderr.write(error.stderr)

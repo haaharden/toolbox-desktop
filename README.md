@@ -1,6 +1,6 @@
 # Toolbox Desktop
 
-Windows 上的 Electron 插件宿主。侧栏打开已启用的插件，托盘和 `Ctrl+Alt+T` 呼出主窗。Phase 1 提供宿主、插件契约和共享组件。
+Windows 上的 Electron 插件宿主。侧栏打开已启用的插件，托盘和 `Ctrl+Alt+T` 呼出主窗。内置的 DeskTodo 提供待办、规划、思考和积分。用 `Ctrl+Alt+N` 聚焦快速添加待办。
 
 ## 构建和启动
 
@@ -13,7 +13,9 @@ npm run test:electron
 npm start
 ```
 
-`npm run test:electron` 使用上一步编译的 Preload 和渲染资源，在隐藏的真实 Electron 窗口中安装临时签名插件。测试生成的密钥和用户数据会在退出时清理。`npm start -- --silent` 只在托盘启动。
+`npm run build` 将签名的 DeskTodo 包放入 `apps/host/dist/baseline_plugins/`，使用下文的签名密钥配置。宿主启动时通过标准验签流程安装内置包，记录卸载状态，并激活清单中声明 `activateOnStartup` 的启用插件。
+
+`npm run test:electron` 使用已编译的 Preload 和渲染资源，在真实 Electron 中验证通用宿主及独立签名的 DeskTodo。测试生成的密钥和用户数据会在退出时清理。`npm start -- --silent` 只在托盘启动。
 
 ## 插件入口和样式
 

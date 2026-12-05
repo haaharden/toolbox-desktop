@@ -14,6 +14,7 @@ export interface PluginManifest {
   mainEntry: string
   uiEntry: string
   githubRepo?: string
+  activateOnStartup?: boolean
 }
 
 export interface PluginAction {

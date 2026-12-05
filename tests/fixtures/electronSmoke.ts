@@ -5,6 +5,7 @@ import { setTimeout } from 'node:timers/promises'
 import { app } from 'electron'
 import { SecretStore } from '../../apps/host/src/main/storage'
 import { desktopCipher, launch } from '../../apps/host/src/main/host'
+import { todoSmoke } from './electronTodoSmoke'
 
 declare const SMOKE_KEY: string
 
@@ -101,4 +102,5 @@ async function run() {
   app.quit()
 }
 
-void run().catch(error => { console.error(error); app.exit(1) })
+const smoke = process.argv.includes('--todo-smoke') ? () => todoSmoke(SMOKE_KEY) : run
+void smoke().catch(error => { console.error(error); app.exit(1) })

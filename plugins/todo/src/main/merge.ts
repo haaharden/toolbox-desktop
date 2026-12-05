@@ -1,0 +1,173 @@
+import { category, decodeDocument, habit, journal, ledgerEntry, memo, plan, rewardItem, rewardRule, stageFocus, thought, todo } from '../model'
+import type { Decoder, DocumentKey, Documents, Extensions, Habit, LedgerEntry } from '../model'
+
+const dayMs = 86_400_000
+export const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
+
+export function canonical(value: unknown): string {
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'
+  if (value === null || typeof value !== 'object') return JSON.stringify(value)
+  const entries = Object.entries(value).sort(([a], [b]) => compare(a, b))
+  return '{' + entries.map(([key, field]) => JSON.stringify(key) + ':' + canonical(field)).join(',') + '}'
+}
+
+function isObject(value: unknown): value is Extensions {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+// Extend surviving records by ID. Explicit nulls, dynamic check logs and membership follow the merge.
+function extensions<T>(result: T, source: unknown, known: unknown, preferSource = false): T {
+  if (Array.isArray(result) && Array.isArray(source) && Array.isArray(known)) {
+    const byId = new Map(source.filter(isObject).map(item => [item.id, item]))
+    return result.map((value, i) => isObject(value) && Object.hasOwn(value, 'id')
+      ? extensions(value, byId.get(value.id), known[i], preferSource) : value) as T
+  }
+  if (!isObject(result) || !isObject(source) || !isObject(known)) return result
+  const unknown = Object.entries(source).filter(([key]) => !Object.hasOwn(known, key))
+  const fields = Object.entries(result).map(([key, value]) => [key, key === 'checkUpdatedAt' ? value
+    : Object.hasOwn(known, key) ? extensions(value, source[key], known[key], preferSource) : value])
+  return Object.fromEntries(preferSource ? [...fields, ...unknown] : [...unknown, ...fields]) as T
+}
+
+type Identified = Extensions & { id: string }
+type Stamped = Identified & { updatedAt: number; deletedAt: number | null }
+type Created = Identified & { createdAt: number }
+const idOrder = (a: Identified, b: Identified) => compare(a.id, b.id)
+const newest = (a: Created, b: Created) => b.createdAt - a.createdAt || idOrder(a, b)
+const oldest = (a: Created, b: Created) => a.createdAt - b.createdAt || idOrder(a, b)
+const maxTimestamp = (a: number | null, b: number | null) => a === null ? b : b === null ? a : Math.max(a, b)
+
+function choose<T>(left: T, right: T, precedence: number, project: (value: T) => T): T {
+  const a = project(left), b = project(right)
+  const order = precedence || compare(canonical(a), canonical(b)) || compare(canonical(left), canonical(right))
+  return order >= 0 ? extensions(left, right, a) : extensions(right, left, b)
+}
+
+function union<T extends Identified>(left: T[], right: T[], combine: (a: T, b: T) => T) {
+  const byId = new Map(left.map(item => [item.id, item]))
+  for (const item of right) {
+    const previous = byId.get(item.id)
+    byId.set(item.id, previous ? combine(previous, item) : item)
+  }
+  return [...byId.values()]
+}
+
+function lww<T extends Stamped>(decode: Decoder<T>, project: (value: T) => T = value => value, extraTime: (value: T) => number = () => 0) {
+  const effective = (item: T) => Math.max(item.updatedAt, item.deletedAt ?? 0,
+    typeof item.createdAt === 'number' ? item.createdAt : 0, extraTime(item))
+  return (a: T, b: T) => choose(a, b, effective(a) - effective(b) || Number(a.deletedAt !== null) - Number(b.deletedAt !== null),
+    value => project(decode(value, undefined, true)))
+}
+
+const recent = <T extends Stamped>(items: T[], now: number) => items.filter(item => item.deletedAt === null || item.deletedAt >= now - 30 * dayMs)
+const pickCategory = lww(category, value => ({ ...value, collapsed: false }))
+const pickHabit = lww(habit, value => ({ ...value, completedDates: [], checkUpdatedAt: {} }))
+const pickTodo = lww(todo, undefined, value => value.doneAt ?? 0)
+const pickMemo = lww(memo, undefined, value => value.archivedAt ?? 0)
+const pickPlan = lww(plan)
+
+function checkins(a: Habit, b: Habit, now: number) {
+  const left = new Set(a.completedDates), right = new Set(b.completedDates)
+  const days = new Set([...left, ...right, ...Object.keys(a.checkUpdatedAt), ...Object.keys(b.checkUpdatedAt)])
+  const completedDates: string[] = []
+  const logs: [string, number][] = []
+  for (const day of [...days].sort(compare)) {
+    const l = a.checkUpdatedAt[day], r = b.checkUpdatedAt[day]
+    const stamp = l === undefined ? r : r === undefined ? l : Math.max(l, r)
+    const checked = l === r ? left.has(day) || right.has(day)
+      : r === undefined || (l !== undefined && l > r) ? left.has(day) : right.has(day)
+    if (checked) completedDates.push(day)
+    if (stamp !== undefined && stamp >= now - 90 * dayMs) logs.push([day, stamp])
+  }
+  return { completedDates, checkUpdatedAt: Object.fromEntries(logs) }
+}
+
+function protectLinks<T extends Identified & { planId: string | null }>(old: T[], current: T[]) {
+  const links = new Map(current.map(item => [item.id, item.planId]))
+  return old.map(item => ({ ...item, planId: item.planId ?? links.get(item.id) ?? null }))
+}
+
+function mergeTodos(a: Documents['todos'], b: Documents['todos'], now: number): Documents['todos'] {
+  const mergeCategory = (l: typeof a.categories[number], r: typeof l) => ({ ...pickCategory(l, r), collapsed: l.collapsed || r.collapsed })
+  const stage = choose(a.stageFocus, b.stageFocus, a.stageFocus.updatedAt - b.stageFocus.updatedAt, item => stageFocus(item, undefined, true))
+  const left = a.version < 6 && b.version === 6 ? { todos: protectLinks(a.todos, b.todos), habits: protectLinks(a.habits, b.habits) } : a
+  const right = b.version < 6 && a.version === 6 ? { todos: protectLinks(b.todos, a.todos), habits: protectLinks(b.habits, a.habits) } : b
+  const habits = union(left.habits, right.habits, (l, r) => ({ ...pickHabit(l, r), ...checkins(l, r, now) }))
+  const rightIds = new Set(right.habits.map(item => item.id))
+  const common = new Set(left.habits.map(item => item.id).filter(id => rightIds.has(id)))
+  return {
+    version: 6, categories: recent(union(a.categories, b.categories, mergeCategory), now).sort(idOrder),
+    todos: recent(union(left.todos, right.todos, pickTodo), now).sort(newest),
+    habits: recent(habits, now).map(value => common.has(value.id) ? value : { ...value, ...checkins(value, value, now) }).sort(newest),
+    memos: recent(union(a.memos, b.memos, pickMemo), now).sort(newest),
+    plans: recent(union(a.plans, b.plans, pickPlan), now).sort(newest), stageFocus: stage,
+    inboxCollapsed: a.inboxCollapsed || b.inboxCollapsed, memoLastTidiedAt: maxTimestamp(a.memoLastTidiedAt, b.memoLastTidiedAt),
+  }
+}
+
+function realRevocation(item: LedgerEntry) {
+  return item.sourceKey && item.revokedAt === item.createdAt ? null : item.revokedAt
+}
+
+export function mergeLedger(left: LedgerEntry[], right: LedgerEntry[]) {
+  const entries = union(left, right, (a, b) => ({
+    ...choose(a, b, a.createdAt - b.createdAt, item => ledgerEntry({ ...item, revokedAt: null }, undefined, true)),
+    revokedAt: maxTimestamp(realRevocation(a), realRevocation(b)),
+  })).sort(newest)
+  const propagation = new Map<string, number>()
+  for (const row of entries) {
+    if (row.sourceKey && row.revokedAt !== null && row.revokedAt > row.createdAt) {
+      propagation.set(row.sourceKey, Math.max(propagation.get(row.sourceKey) ?? 0, row.revokedAt))
+    }
+  }
+  const winners = new Map<string, LedgerEntry>()
+  const kept = entries.slice(0, 600).map(row => {
+    const revokeAt = row.sourceKey ? propagation.get(row.sourceKey) : undefined
+    const revokedAt = revokeAt !== undefined && row.createdAt < revokeAt
+      ? maxTimestamp(realRevocation(row), revokeAt) : realRevocation(row)
+    const item = { ...row, revokedAt }
+    if (item.sourceKey && item.revokedAt === null) {
+      const previous = winners.get(item.sourceKey)
+      if (!previous || oldest(item, previous) < 0) winners.set(item.sourceKey, item)
+    }
+    return item
+  })
+  return kept.map(row => row.sourceKey && row.revokedAt === null && winners.get(row.sourceKey) !== row
+    ? { ...row, revokedAt: row.createdAt } : row)
+}
+
+const mergers: { [K in DocumentKey]: (a: Documents[K], b: Documents[K], now: number) => Documents[K] } = {
+  todos: mergeTodos,
+  thoughts: (a, b, now) => ({ version: 1, thoughts: recent(union(a.thoughts, b.thoughts, lww(thought)), now)
+    .sort((l, r) => Number(r.pinned) - Number(l.pinned) || r.updatedAt - l.updatedAt || newest(l, r)) }),
+  journals: (a, b, now) => ({ version: 1, entries: recent(union(a.entries, b.entries, lww(journal)), now)
+    .sort((l, r) => compare(r.dateKey, l.dateKey) || r.createdAt - l.createdAt || r.updatedAt - l.updatedAt || idOrder(l, r)) }),
+  rewards: (a, b, now) => ({ version: 1, rules: recent(union(a.rules, b.rules, lww(rewardRule)), now).sort(oldest),
+    rewards: recent(union(a.rewards, b.rewards, lww(rewardItem)), now).sort(oldest), ledger: mergeLedger(a.ledger, b.ledger),
+    settledUsageDays: [...new Set([...a.settledUsageDays, ...b.settledUsageDays])].sort(compare).slice(-180) }),
+}
+
+export function merge<K extends DocumentKey>(key: K, left: unknown, right: unknown, now: number): Documents[K] {
+  const a = decodeDocument(key, left), b = decodeDocument(key, right)
+  const result = mergers[key](a, b, now)
+  // Record-level extensions were attached by their own winner. Top-level extensions have no record clock.
+  const known = decodeDocument(key, result, true)
+  const top = (value: Documents[K]) => Object.fromEntries(Object.entries(value).filter(([field]) => !Object.hasOwn(known, field)))
+  const l = top(a), r = top(b)
+  return { ...(compare(canonical(l), canonical(r)) >= 0 ? { ...r, ...l } : { ...l, ...r }), ...result }
+}
+
+export function preserveLocalFold(result: Documents['todos'], local: Documents['todos']): Documents['todos'] {
+  const folded = new Map(local.categories.map(({ id, collapsed }) => [id, collapsed]))
+  return { ...result, inboxCollapsed: local.inboxCollapsed, categories: result.categories.map(value => ({ ...value, collapsed: folded.get(value.id) ?? false })) }
+}
+
+export function forCloud<K extends DocumentKey>(key: K, result: Documents[K], remote: Documents[K]): Documents[K] {
+  const withRemoteExtensions = extensions(result, remote, decodeDocument(key, result, true), true)
+  return (key === 'todos' ? preserveLocalFold(withRemoteExtensions as Documents['todos'], remote as Documents['todos']) : withRemoteExtensions) as Documents[K]
+}
+
+export function equivalentForUpload<K extends DocumentKey>(key: K, document: Documents[K], remote: Documents[K]) {
+  return canonical(document) === canonical(key === 'todos'
+    ? preserveLocalFold(remote as Documents['todos'], document as Documents['todos']) : remote)
+}

@@ -1,5 +1,5 @@
 import { Component, useId, useLayoutEffect, useRef } from 'react'
-import type { ButtonHTMLAttributes, ComponentPropsWithoutRef, KeyboardEvent, ReactNode } from 'react'
+import type { ButtonHTMLAttributes, ComponentPropsWithRef, ComponentPropsWithoutRef, KeyboardEvent, ReactNode } from 'react'
 
 const classes = (...list: (string | undefined | false)[]) => list.filter(Boolean).join(' ')
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--tb-accent)]'
@@ -32,10 +32,10 @@ export function Button({ tone = 'neutral', type = 'button', className, ...props 
 }
 
 export function IconButton({ tone = 'quiet', type = 'button', label, className, ...props }: ButtonProps & { label: string }) {
-  return <button {...props} type={type} aria-label={label} title={label} className={classes(button, tones[tone], 'size-8 p-0', className)} />
+  return <button {...props} type={type} aria-label={label} title={props.title ?? label} className={classes(button, tones[tone], 'size-8 p-0', className)} />
 }
 
-export function Input({ className, ...props }: ComponentPropsWithoutRef<'input'>) {
+export function Input({ className, ...props }: ComponentPropsWithRef<'input'>) {
   return <input {...props} className={classes(field, className)} />
 }
 
