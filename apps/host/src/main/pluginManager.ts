@@ -9,11 +9,10 @@ import type { InstalledPlugin } from '../bridge'
 import { MAX_BUNDLE_SIZE, MAX_UNPACKED_SIZE, PLUGIN_STYLES, safeBundlePath } from '../../../../tools/bundle-format.mjs'
 import { sha256, verifyBundle } from './bundleVerifier'
 import type { VerifiedBundle } from './bundleVerifier'
-import { missing, readJson, writeAtomic } from './storage'
+import { missing, readJson, validPluginId, writeAtomic } from './storage'
 
 const signedFile = '.bundle.manifest.json'
 const archiveFile = '.bundle.tbdx'
-const pkgId = /^[a-z][a-z0-9-]{0,62}$/
 const runtime = Symbol.for('toolbox.runtime.v1')
 const shared = globalThis as Record<symbol, unknown>
 shared[runtime] ??= Object.freeze({ '@toolbox/sdk': sdk })
@@ -71,6 +70,7 @@ export class PluginManager {
   private readonly activation = new AsyncLocalStorage<Activation>()
   private readonly activating = new Map<string, Activation>()
   private readonly installed: string
+  private installedRealpath?: Promise<string>
 
   constructor(private readonly options: Options) { this.installed = join(options.root, 'installed_plugins') }
 
@@ -120,7 +120,11 @@ export class PluginManager {
   }
 
   private async confinedFile(directory: string, name: string) {
-    const root = await realpath(this.installed)
+    this.installedRealpath ??= realpath(this.installed).catch(error => {
+      this.installedRealpath = undefined
+      throw error
+    })
+    const root = await this.installedRealpath
     const linkFree = join(root, relative(this.installed, directory), name)
     const resolved = await realpath(linkFree)
     if (relative(linkFree, resolved) || !(await lstat(linkFree)).isFile()) throw new Error('插件文件路径无效')
@@ -140,7 +144,7 @@ export class PluginManager {
   async start() {
     await mkdir(this.installed, { recursive: true })
     for (const item of await readdir(this.installed, { withFileTypes: true })) {
-      if (!item.isDirectory() || !pkgId.test(item.name)) continue
+      if (!item.isDirectory() || !validPluginId(item.name)) continue
       const id = item.name
       try {
         await this.recover(id)
@@ -167,11 +171,23 @@ export class PluginManager {
       if (!missing(error)) this.warn(error)
       return []
     })
-    for (const entry of entries) {
+    const seen = new Set<string>()
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       if (!entry.isFile() || !entry.name.endsWith('.tbdx')) continue
-      try { await this.installFiles(join(directory, entry.name), undefined, true) }
-      catch (error) { this.warn(error) }
+      const path = join(directory, entry.name)
+      try {
+        const signature = (await readLimited(path + '.manifest.json', 16_384)).toString('utf8')
+        const { id } = JSON.parse(signature) ?? {}
+        if (!validPluginId(id)) throw new Error('插件标识无效')
+        if (seen.has(id)) continue
+        if (!(await this.skipBaseline(id))) await this.install(await readLimited(path, MAX_BUNDLE_SIZE), signature, true)
+        seen.add(id)
+      } catch (error) { this.warn(error) }
     }
+  }
+
+  private async skipBaseline(id: string) {
+    return this.records.has(id) || await exists(this.tombstone(id)) || await exists(this.slot(id, 'current'))
   }
 
   private async autostart(record?: RecordEntry) {
@@ -204,7 +220,7 @@ export class PluginManager {
     const id = bundle.manifest.id
     await this.queue(id, async () => {
       const existing = this.records.get(id)
-      if (baseline && (existing || await exists(this.tombstone(id)) || await exists(this.slot(id, 'current')))) return
+      if (baseline && await this.skipBaseline(id)) return
       if (existing?.state.digest === bundle.sha256) return
       const stageWrite = this.slot(id, 'stage-write')
       const staged = this.slot(id, 'staged')

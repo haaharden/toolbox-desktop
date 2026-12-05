@@ -1,15 +1,30 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { Button, Dialog, EmptyState, Input, Select, Textarea } from '@toolbox/ui'
+import { Button, ConfirmDialog, Dialog, EmptyState, Input, Select, Textarea } from '@toolbox/ui'
 import type { Snapshot } from '../model'
 
 export type Call = (method: string, payload?: unknown) => Promise<unknown>
-export type Editor = { type: 'todo' | 'habit' | 'plan' | 'focus' | 'thought' | 'journal' | 'rule' | 'reward' | 'category' | 'settings'; id?: string; parent?: string; template?: 'day' | 'stage' }
+export type Editor = { type: 'todo' | 'habit' | 'plan' | 'focus' | 'thought' | 'journal' | 'rule' | 'reward' | 'category' | 'settings'; id?: string; parent?: string; template?: 'review' | 'weekly' }
 export type Open = (editor: Editor) => void
 export interface ViewProps { state: Snapshot; call: Call; open: Open }
 export const muted = 'm-0 text-sm leading-relaxed text-[var(--tb-muted)]'
 export const contentText = 'min-w-0 flex-1 [overflow-wrap:anywhere]'
-export const surface = 'min-w-0 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)]'
+export const dividers = 'divide-y divide-solid divide-[var(--tb-border)]'
+export const reveal = '[@media(hover:hover)_and_(pointer:fine)_and_(min-width:840px)]:opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-within:opacity-100'
+export const localDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' })
+export const localTime = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+export const localDateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' })
+
+export function errorText(reason: unknown) {
+  const message = reason instanceof Error ? reason.message : String(reason)
+  return message.replace(/^(?:Error: )?Error invoking remote method '[^']+': (?:Error: )?/, '')
+}
+
+export function appendGroup<K, V>(groups: Map<K, V[]>, key: K, value: V) {
+  const group = groups.get(key)
+  if (group) group.push(value)
+  else groups.set(key, [value])
+}
 export const weekdayLabels = ['日', '一', '二', '三', '四', '五', '六']
 export { moodLabels } from '../model'
 export const statusLabels = { idea: '构想', active: '进行中', completed: '已完成', archived: '已归档' }
@@ -26,8 +41,15 @@ export function Section({ title, actions, children }: { title: string; actions?:
   </section>
 }
 
+export function PageTitle({ children, detail }: { children: ReactNode; detail?: ReactNode }) {
+  return <header className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+    <h2 className="m-0 font-[family-name:var(--tb-display)] text-[26px] leading-tight font-semibold tracking-tight min-[840px]:text-[30px]">{children}</h2>
+    {detail && <span className="text-xs text-[var(--tb-muted)] tabular-nums">{detail}</span>}
+  </header>
+}
+
 export function Blank({ title, action }: { title: string; action?: ReactNode }) {
-  return <div className="rounded-[var(--tb-radius)] border border-dashed border-[var(--tb-border)] p-4"><EmptyState {...{ title, action }} /></div>
+  return <EmptyState {...{ title, action }} />
 }
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -66,7 +88,7 @@ export function EditorDialog({ title, children, close, lock, save, remove }: {
     setBusy(true)
     setError('')
     try { await operation(); close() }
-    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    catch (reason) { setError(errorText(reason)) }
     finally { setBusy(false) }
   }
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -77,16 +99,26 @@ export function EditorDialog({ title, children, close, lock, save, remove }: {
       void finish(() => save(data, opened))
     }
   }
-  return <Dialog open title={title} onClose={busy ? () => {} : close} onBlurLock={lock}>
-    <form ref={form} className="grid gap-4" onSubmit={submit}>
-      {children}
-      {error && <p role="alert" className="m-0 text-sm text-[var(--tb-danger)] [overflow-wrap:anywhere]">{error}</p>}
-      <div className="flex flex-wrap items-center gap-2">
-        {remove && <Button tone="danger" disabled={busy} onClick={() => confirm ? void finish(remove) : setConfirm(true)}>{confirm ? '确认删除' : '删除'}</Button>}
-        <div className="ml-auto flex gap-2"><Button disabled={busy} onClick={close}>取消</Button><Button tone="primary" disabled={busy} type="submit">保存</Button></div>
-      </div>
-    </form>
-  </Dialog>
+  function dismiss() {
+    if (!busy) close()
+  }
+  return <>
+    <Dialog open title={title} onClose={dismiss} onBlurLock={lock}>
+      <form ref={form} className="grid gap-4" onSubmit={submit}>
+        {children}
+        {error && <p role="alert" className="m-0 text-sm text-[var(--tb-danger)] [overflow-wrap:anywhere]">{error}</p>}
+        <div className="flex flex-wrap items-center gap-2">
+          {remove && <Button tone="danger" disabled={busy} onClick={() => setConfirm(true)}>删除</Button>}
+          <div className="ml-auto flex gap-2"><Button disabled={busy} onClick={dismiss}>取消</Button><Button tone="primary" disabled={busy} type="submit">保存</Button></div>
+        </div>
+      </form>
+    </Dialog>
+    {remove && confirm && <ConfirmDialog open size="sm" title="确认删除" description="删除此记录？如果有子项目，也会一并删除。"
+      confirmLabel="确认删除" cancelLabel="取消" onClose={() => setConfirm(false)} onConfirm={() => {
+        setConfirm(false)
+        void finish(remove)
+      }} />}
+  </>
 }
 
 export const formText = (form: FormData, name: string) => String(form.get(name) ?? '')

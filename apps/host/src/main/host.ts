@@ -1,12 +1,12 @@
 import { join } from 'node:path'
-import { app, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, session, shell, Tray } from 'electron'
+import { app, dialog, globalShortcut, ipcMain, nativeTheme, Notification, safeStorage, session, shell } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
 import { Hotkeys } from './hotkeys'
 import { PluginManager } from './pluginManager'
 import { HOST_PAGE, installProtocols, registerSchemes } from './protocols'
 import { readJson, SecretStore, writeAtomic } from './storage'
 import { createWindow } from './window'
-import type { Destination, HostSnapshot, Panel, Settings, ToolboxHost } from '../bridge'
+import type { Destination, HostSnapshot, Settings, ToolboxHost } from '../bridge'
 
 const defaults: Settings = { theme: 'system', startOnLogin: false, accelerator: 'Ctrl+Alt+T' }
 export const desktopCipher = {
@@ -15,28 +15,12 @@ export const desktopCipher = {
   decryptString: async (bytes: Buffer) => (await safeStorage.decryptStringAsync(bytes)).result,
 }
 
-function trayIcon() {
-  const size = 32
-  const bitmap = Buffer.alloc(size * size * 4)
-  for (let y = 3; y < 29; y++) {
-    for (let x = 3; x < 29; x++) {
-      if ((x < 6 || x > 25) && (y < 6 || y > 25)) continue
-      const white = x >= 9 && x <= 22 && (y === 12 || y === 21 || x === 9 || x === 22) && y >= 12 && y <= 21
-        || x >= 13 && x <= 18 && y >= 9 && y <= 11 && (y === 9 || x === 13 || x === 18)
-        || x >= 14 && x <= 17 && y >= 16 && y <= 17
-      bitmap.set(white ? [0xf4, 0xfa, 0xff, 255] : [0x6b, 0x7f, 0, 255], (y * size + x) * 4)
-    }
-  }
-  return nativeImage.createFromBitmap(bitmap, { width: size, height: size, scaleFactor: 2 })
-}
-
 export async function launch(publicKey: string, dist = import.meta.dirname) {
   if (!app.requestSingleInstanceLock()) { app.quit(); return }
   registerSchemes()
-  let wake = false
-  let open = () => { wake = true }
-  app.on('second-instance', () => open())
-  app.on('activate', () => open())
+  let open: (() => void) | undefined
+  app.on('second-instance', () => open?.())
+  app.on('activate', () => open?.())
   await app.whenReady()
   app.setAppUserModelId('com.self.toolbox.desktop')
   session.defaultSession.setPermissionRequestHandler((_sender, _permission, callback) => callback(false))
@@ -49,8 +33,6 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
   let destination: Destination | undefined
   let destinationId = 0
   const win = await createWindow(dist, root, () => changed())
-  open = win.show
-  const tray = new Tray(trayIcon())
   const secrets = new SecretStore(join(root, 'secrets'), desktopCipher)
   const notifications = new Set<Notification>()
   const hotkeys = new Hotkeys(globalShortcut)
@@ -64,7 +46,7 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
     if (manager.list().some(item => item.id === pluginId && item.enabled)) select({ pluginId })
   }
   const manager = new PluginManager({
-    root, publicKey, changed, baselineDir: join(dist, 'baseline_plugins'),
+    root, publicKey, changed, baselineDir: join(app.isPackaged ? process.resourcesPath : dist, 'baseline_plugins'),
     services: id => ({
       secrets: secrets.forPlugin(id),
       notify: ({ onClick, ...options }) => {
@@ -89,13 +71,15 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
         void Promise.resolve().then(callback).catch(console.warn)
       }),
       unregisterHotkeys: () => hotkeys.unregister(id),
-      window: { show: win.show, hide: win.hide, toggle: win.toggle, setPinned: win.setPinned, focusPlugin: focus },
-      emit: (event, payload) => win.window.webContents.send('tb:event', id, event, payload),
+      window: { show: win.show, hide: win.minimize, toggle: win.toggle, setPinned() {}, focusPlugin: focus },
+      emit: (event, payload) => {
+        if (!win.window.isDestroyed()) win.window.webContents.send('tb:event', id, event, payload)
+      },
     }),
   })
 
   function snapshot(): HostSnapshot {
-    return { plugins: manager.list(), settings, pinned: win.isPinned(), destination, destinationId }
+    return { plugins: manager.list(), settings, dataDir: root, windowState: win.state(), destination, destinationId }
   }
   function changed() {
     if (!win.window.isDestroyed()) win.window.webContents.send('tb:snapshot', snapshot())
@@ -104,8 +88,9 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
   if (!useShortcut(settings.accelerator)) console.warn('Unable to register the Toolbox global shortcut:', settings.accelerator)
   const login = (enabled: boolean) => app.setLoginItemSettings({
     openAtLogin: enabled,
-    args: app.isPackaged ? ['--silent'] : [app.getAppPath(), '--silent'],
+    args: app.isPackaged ? [] : [app.getAppPath()],
   })
+  if (settings.startOnLogin) login(true)
   let updating = Promise.resolve()
   function updateSettings(patch: Partial<Settings>) {
     const next = updating.then(async () => {
@@ -130,33 +115,16 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
     return next
   }
 
-  function showMenu() {
-    const item = (label: string, panel: Panel) => ({ label, click: () => select({ panel }) })
-    tray.popUpContextMenu(Menu.buildFromTemplate([
-      { label: win.window.isVisible() ? '隐藏 Toolbox' : '显示 Toolbox', click: win.toggle },
-      { label: '开机自启', type: 'checkbox', checked: settings.startOnLogin,
-        click: ({ checked }) => void updateSettings({ startOnLogin: checked }).catch(console.warn) },
-      { type: 'separator' }, item('插件管理', 'plugins'), item('全局设置', 'settings'),
-      { type: 'separator' }, { label: '退出', click: () => app.quit() },
-    ]))
-  }
-  tray.setToolTip('Toolbox')
-  tray.on('click', win.toggle)
-  tray.on('right-click', showMenu)
-
   const handlers = {
     snapshot: async () => snapshot(),
     install: async () => {
-      win.setBlurLock(true)
-      try {
-        const result = await dialog.showOpenDialog(win.window, {
-          title: '安装签名插件', filters: [{ name: 'Toolbox 插件', extensions: ['tbdx'] }], properties: ['openFile'],
-        })
-        const path = result.filePaths[0]
-        if (result.canceled || !path) return false
-        await manager.installFiles(path)
-        return true
-      } finally { win.setBlurLock(false) }
+      const result = await dialog.showOpenDialog(win.window, {
+        title: '安装签名插件', filters: [{ name: 'Toolbox 插件', extensions: ['tbdx'] }], properties: ['openFile'],
+      })
+      const path = result.filePaths[0]
+      if (result.canceled || !path) return false
+      await manager.installFiles(path)
+      return true
     },
     setEnabled: (id: string, enabled: boolean) => {
       if (typeof enabled !== 'boolean') throw new Error('插件状态无效')
@@ -176,10 +144,12 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
       const error = await shell.openPath(root)
       if (error) throw new Error(error)
     },
-    show: win.show, hide: win.hide, toggle: win.toggle,
-    setPinned: (value: boolean) => win.setPinned(value === true),
-    setBlurLock: (value: boolean) => win.setBlurLock(value === true),
-  } satisfies Omit<ToolboxHost, 'subscribe' | 'subscribeEvents'>
+    show: win.show, toggle: win.toggle,
+    minimize: async () => win.minimize(),
+    toggleMaximize: async () => win.toggleMaximize(),
+    toggleFullscreen: async () => win.toggleFullscreen(),
+    close: async () => { setImmediate(win.close) },
+  } satisfies Omit<ToolboxHost, 'subscribe' | 'subscribeEvents' | 'setBlurLock'>
   for (const [method, handler] of Object.entries(handlers)) {
     ipcMain.handle('tb:' + method, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
       if (event.sender !== win.window.webContents || event.senderFrame !== win.window.webContents.mainFrame
@@ -189,6 +159,7 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
   }
 
   let exiting = false
+  app.on('window-all-closed', () => app.quit())
   app.on('before-quit', event => {
     if (exiting) return
     event.preventDefault()
@@ -197,7 +168,6 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
     const timeout = setTimeout(() => app.exit(0), 3000)
     void Promise.allSettled([manager.stop(), win.stop(), updating]).then(() => {
       clearTimeout(timeout)
-      tray.destroy()
       app.quit()
     })
   })
@@ -205,6 +175,7 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
   installProtocols(manager, join(dist, 'renderer'))
   await manager.start()
   await win.load()
-  if (wake || !process.argv.includes('--silent')) win.show()
+  open = win.show
+  win.launch()
   return { manager, win, focus }
 }

@@ -9,6 +9,7 @@ directories:
 files:
   - dist/**
   - '!dist/**/*.map'
+  - '!dist/baseline_plugins/**'
 
 extraResources:
   - from: keys/plugin-signing-public.pem
@@ -22,4 +23,5 @@ extraResources:
 afterPack: ./tools/build-release.mjs
 npmRebuild: false
 win:
+  icon: apps/host/assets/icon.ico
   target: [portable, dir]

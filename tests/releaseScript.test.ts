@@ -27,7 +27,7 @@ describe('Windows release baseline plugins', () => {
     expect(await readdir(baseline)).toEqual([])
   })
 
-  it('signs every plugin with a manifest and stages both aliases and their signature sidecars', async () => {
+  it('signs every plugin with a manifest and stages only canonical bundles and signature sidecars', async () => {
     const root = await scratch()
     const signingKey = await prepareSigning(root)
     const plugins = join(root, 'plugins')
@@ -41,13 +41,11 @@ describe('Windows release baseline plugins', () => {
     vi.stubEnv('TOOLBOX_SIGNING_KEY', signingKey)
     try {
       const baseline = await stageBaselinePlugins(root)
-      const aliases = ['sample', 'sample-1.0.0', 'second', 'second-1.0.0']
-      expect((await readdir(baseline)).sort()).toEqual(aliases.flatMap(name => [name + '.tbdx', name + '.tbdx.manifest.json']).sort())
-      for (const id of ['sample', 'second']) {
+      const ids = ['sample', 'second']
+      expect((await readdir(baseline)).sort()).toEqual(ids.flatMap(id => [id + '.tbdx', id + '.tbdx.manifest.json']))
+      for (const id of ids) {
         const archive = await readFile(join(baseline, id + '.tbdx'))
         const signature = await readFile(join(baseline, id + '.tbdx.manifest.json'), 'utf8')
-        expect(await readFile(join(baseline, id + '-1.0.0.tbdx'))).toEqual(archive)
-        expect(await readFile(join(baseline, id + '-1.0.0.tbdx.manifest.json'), 'utf8')).toBe(signature)
         const verified = await verifyBundle(archive, signature, key.publicKey)
         expect(verified.manifest.id).toBe(id)
       }

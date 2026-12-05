@@ -17,10 +17,16 @@ export interface Settings {
   accelerator: string
 }
 
+export interface WindowState {
+  maximized: boolean
+  fullscreen: boolean
+}
+
 export interface HostSnapshot {
   plugins: InstalledPlugin[]
   settings: Settings
-  pinned: boolean
+  dataDir: string
+  windowState: WindowState
   destination?: Destination
   destinationId: number
 }
@@ -37,9 +43,11 @@ export interface ToolboxHost {
   updateSettings(patch: Partial<Settings>): Promise<void>
   openDataDir(): Promise<void>
   show(): void
-  hide(): void
   toggle(): void
-  setPinned(pinned: boolean): void
+  minimize(): Promise<void>
+  toggleMaximize(): Promise<void>
+  toggleFullscreen(): Promise<void>
+  close(): Promise<void>
   setBlurLock(locked: boolean): void
 }
 

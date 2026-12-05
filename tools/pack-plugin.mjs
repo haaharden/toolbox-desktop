@@ -111,7 +111,7 @@ export function signBundle(bytes, identity, privatePem) {
   return JSON.stringify({ ...payload, signature }, null, 2) + '\n'
 }
 
-export async function packPlugin(pluginDir, { key = process.env.TOOLBOX_SIGNING_KEY, out = resolve('out') } = {}) {
+export async function packPlugin(pluginDir, { key = process.env.TOOLBOX_SIGNING_KEY, out = resolve('out'), versioned = true } = {}) {
   const directory = resolve(pluginDir)
   const manifest = JSON.parse(await readFile(join(directory, 'plugin.json'), 'utf8'))
   if (!validIdentity(manifest) || !validPluginMetadata(manifest)) throw new Error('Invalid plugin.json metadata')
@@ -126,9 +126,12 @@ export async function packPlugin(pluginDir, { key = process.env.TOOLBOX_SIGNING_
   const [main, ui, styles] = await Promise.all([
     compileEntry(join(directory, manifest.mainEntry), 'main.mjs', 'node'),
     compileEntry(join(directory, manifest.uiEntry), 'ui.mjs', 'browser'),
-    compile('@layer theme, utilities; @import "tailwindcss/theme.css" layer(theme); @import "tailwindcss/utilities.css" layer(utilities);', {
-      base: repo, onDependency() {},
-    }),
+    compile(`
+      @layer theme, utilities;
+      @import "tailwindcss/theme.css" layer(theme);
+      @import "tailwindcss/utilities.css" layer(utilities) source(none);
+      @reference "@toolbox/ui/theme.css";
+    `, { base: repo, onDependency() {} }),
   ])
   const scanner = new Scanner({ sources: [{ base: directory, pattern: '**/*', negated: false }] })
   const files = new Map([
@@ -144,7 +147,9 @@ export async function packPlugin(pluginDir, { key = process.env.TOOLBOX_SIGNING_
   const signed = signBundle(bytes, manifest, await readSigningKey(key))
   const output = resolve(out)
   await mkdir(output, { recursive: true })
-  for (const name of [manifest.id + '-' + manifest.version, manifest.id]) {
+  const names = [manifest.id]
+  if (versioned) names.push(manifest.id + '-' + manifest.version)
+  for (const name of names) {
     await writeFile(join(output, name + '.tbdx'), bytes)
     await writeFile(join(output, name + '.tbdx.manifest.json'), signed)
   }
@@ -153,9 +158,11 @@ export async function packPlugin(pluginDir, { key = process.env.TOOLBOX_SIGNING_
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
-    const { positionals, values } = parseArgs({ allowPositionals: true, options: { key: { type: 'string' }, out: { type: 'string' } } })
-    if (positionals.length !== 1) throw new Error('Usage: node tools/pack-plugin.mjs <pluginDir> [--key <pem>] [--out <dir>]')
-    const { output } = await packPlugin(positionals[0], values)
+    const { positionals, values } = parseArgs({ allowPositionals: true, options: {
+      key: { type: 'string' }, out: { type: 'string' }, 'no-versioned': { type: 'boolean' },
+    } })
+    if (positionals.length !== 1) throw new Error('Usage: node tools/pack-plugin.mjs <pluginDir> [--key <pem>] [--out <dir>] [--no-versioned]')
+    const { output } = await packPlugin(positionals[0], { key: values.key, out: values.out, versioned: !values['no-versioned'] })
     console.log('Packaged ' + basename(resolve(positionals[0])) + ' into ' + output)
   } catch (error) {
     console.error(error.message)

@@ -1,17 +1,19 @@
 import { reminder, validZone } from './model'
 import type { Reminder, Todo } from './model'
 
-export const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+export const localZone = validZone(Intl.DateTimeFormat().resolvedOptions().timeZone)
 export const dayMs = 86_400_000
 const minuteMs = 60_000
 const formatters = new Map<string, Intl.DateTimeFormat>()
 
 function wallParts(epoch: number, timeZone: string) {
-  let format = formatters.get(timeZone)
+  const zone = validZone(timeZone)
+  let format = formatters.get(zone)
   if (!format) {
-    format = new Intl.DateTimeFormat('sv-SE', { timeZone: validZone(timeZone), year: 'numeric', month: '2-digit',
+    format = new Intl.DateTimeFormat('sv-SE', { timeZone: zone, year: 'numeric', month: '2-digit',
       day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-    formatters.set(timeZone, format)
+    if (formatters.size >= 128) formatters.clear()
+    formatters.set(zone, format)
   }
   const parts = Object.fromEntries(format.formatToParts(epoch).map(({ type, value }) => [type, value]))
   return { date: [parts.year, parts.month, parts.day].join('-'), time: [parts.hour, parts.minute].join(':') }

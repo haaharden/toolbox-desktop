@@ -2,6 +2,12 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { SecretAccess } from '@toolbox/sdk'
+import { validIdentity } from '../../../../tools/bundle-format.mjs'
+
+export function validPluginId(id: unknown): id is string {
+  // Reuse the bundle identity rules for namespaces that only have an ID.
+  return validIdentity({ id, version: '0.0.0', minHostApi: 1 })
+}
 
 export function missing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException)?.code === 'ENOENT'
@@ -36,9 +42,7 @@ export class SecretStore {
   constructor(private readonly root: string, private readonly cipher: SecretCipher) {}
 
   forPlugin(id: string): SecretAccess {
-    if (!/^[a-z][a-z0-9-]{0,62}$/.test(id) || /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(id)) {
-      throw new Error('Invalid secret namespace')
-    }
+    if (!validPluginId(id)) throw new Error('Invalid secret namespace')
     const file = (key: string) => {
       if (typeof key !== 'string' || !key.length) throw new Error('Expected a secret key')
       return join(this.root, id, createHash('sha256').update(key).digest('hex'))

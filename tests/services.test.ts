@@ -79,7 +79,9 @@ it('stores ciphertext and isolates plugin namespaces and literal secret keys', a
   await a.delete('token')
   expect(await a.get('token')).toBeUndefined()
   expect(await b.get('token')).toBe('private-B')
-  expect(() => store.forPlugin('../alpha')).toThrow('namespace')
+  for (const id of ['../alpha', 'con', 'prn', 'aux', 'nul', 'com1', 'lpt9']) {
+    expect(() => store.forPlugin(id)).toThrow('namespace')
+  }
   const unavailable = new SecretStore(root, {
     isEncryptionAvailable: () => false, encryptString: vi.fn(), decryptString: vi.fn(),
   })

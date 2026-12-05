@@ -6,12 +6,13 @@ import { expect, it, vi } from 'vitest'
 import { PluginActionBus } from '@toolbox/sdk'
 import type { PluginHostContext } from '@toolbox/sdk'
 import { PluginManager } from '../apps/host/src/main/pluginManager'
-import { handlers } from '../plugins/todo/src/main/commands'
+import { dayKey } from '../plugins/todo/src/dates'
 import { GithubContents } from '../plugins/todo/src/main/github'
 import { rewardBalance } from '../plugins/todo/src/main/rewards'
 import { decodeDocument, reminder } from '../plugins/todo/src/model'
 import { TodoService } from '../plugins/todo/src/main/service'
 import { Storage } from '../plugins/todo/src/main/storage'
+import { Edit } from '../plugins/todo/src/ui/editors'
 import { bundle, keys, manifest, scratch } from './support'
 import { signBundle } from '../tools/pack-plugin.mjs'
 
@@ -28,11 +29,11 @@ function context(dataDir: string) {
   } satisfies PluginHostContext
   return { ctx, secrets }
 }
-async function withService(run: (service: TodoService, rpc: ReturnType<typeof handlers>, host: ReturnType<typeof context>) => Promise<void>, fetcher?: typeof fetch, clock = () => now) {
+async function withService(run: (service: TodoService, rpc: TodoService['rpc'], host: ReturnType<typeof context>) => Promise<void>, fetcher?: typeof fetch, clock = () => now, zone = 'UTC') {
   const host = context(await scratch())
-  const service = new TodoService(host.ctx, fetcher, clock, 'UTC')
+  const service = new TodoService(host.ctx, fetcher, clock, zone)
   await service.start()
-  try { await run(service, handlers(service), host) }
+  try { await run(service, service.rpc, host) }
   finally { await service.stop() }
 }
 
@@ -51,12 +52,11 @@ it('links Plan completion, reopens only affected rows, deduplicates promotion an
     const legacy = await rpc.saveTodo({ text: ' move A PLAN ', planScope: 'day', planTarget: '2026-12-03', planId: parent.id })
     expect((await rpc.sendPlan({ id: parent.id })).task.id).toBe(legacy.id)
     await rpc.deleteTodo({ id: legacy.id })
-    await rpc.configure({ reminderTimeZone: 'UTC' })
     await rpc.saveTodo({ text: 'Move a Plan', planScope: 'day', planTarget: '2026-12-06',
       reminder: { date: '2026-12-08', time: '09:00', timeZone: 'UTC' } })
     const [added, duplicate] = await Promise.all([rpc.sendPlan({ id: parent.id }), rpc.sendPlan({ id: parent.id })])
     expect(added).toMatchObject({ reused: false, task: { planTarget: '2026-12-06', parentId: null, planId: null,
-      reminder: { date: '2026-12-06', time: '00:16', nextAt: Date.parse('2026-12-06T00:16:00Z') } } })
+      reminder: { date: '2026-12-06', time: '00:16', timeZone: 'UTC', nextAt: Date.parse('2026-12-06T00:16:00Z') } } })
     expect(duplicate).toMatchObject({ reused: true, task: { id: added.task.id } })
     await rpc.saveHabit({ name: 'Practice', planId: parent.id })
     await rpc.deletePlan({ id: parent.id })
@@ -84,9 +84,91 @@ it('seeds deterministic mobile rules only in an empty catalog and migrates compl
     await rpc.saveRule({ id: existing.id, name: '自定义' })
     expect(await rpc.seed()).toBe(false)
     expect(svc.snapshot().docs.rewards.rules[0]?.name).toBe('自定义')
-    await rpc.configure({ reminderTimeZone: 'Mars/Olympus' })
-    expect(svc.snapshot().settings.reminderTimeZone).toBe('Asia/Shanghai')
   })
+})
+
+it('defaults new and updated reminders and habit schedules to the device zone', async () => {
+  let tick = Date.parse('2026-12-06T00:55:00Z')
+  await withService(async (svc, rpc, { ctx }) => {
+    const date = '2026-12-05'
+    const habit = await rpc.saveHabit({ name: 'Practice', frequencyKind: 'weekdays', weekdays: [6], reminderTime: '20:00' })
+    const task = await rpc.saveTodo({ text: 'Local reminder', reminder: { date, time: '20:00' } })
+    expect(svc.snapshot().today).toBe(date)
+    expect(svc.snapshot().settings).not.toHaveProperty('reminderTimeZone')
+    expect(task.reminder).toMatchObject({ timeZone: svc.zone, nextAt: Date.parse('2026-12-06T01:00:00Z') })
+
+    await svc.reminderTick()
+    expect(ctx.notify).not.toHaveBeenCalled()
+    tick = Date.parse('2026-12-06T01:02:00Z')
+    await svc.reminderTick()
+    await svc.reminderTick()
+    expect(ctx.notify.mock.calls.map(([value]) => value.body)).toEqual([task.text, habit.name])
+    expect(svc.snapshot().settings.habitRemindedOn[habit.id]).toBe(date)
+
+    const explicit = await rpc.saveTodo({ id: task.id, reminder: { date: '2026-12-06', time: '10:00', timeZone: 'UTC' } })
+    expect(explicit.reminder).toMatchObject({ timeZone: 'UTC', nextAt: Date.parse('2026-12-06T10:00:00Z') })
+    const updated = await rpc.saveTodo({ id: task.id, reminder: { date: '2026-12-06', time: '10:00' } })
+    expect(updated.reminder).toMatchObject({ timeZone: svc.zone, nextAt: Date.parse('2026-12-06T15:00:00Z') })
+    const invalidZone = await rpc.saveTodo({ text: 'Invalid timezone', reminder: { date, time: '20:00', timeZone: 'Mars/Olympus' } })
+    expect(invalidZone.reminder?.timeZone).toBe('Asia/Shanghai')
+  }, undefined, () => tick, 'America/New_York')
+})
+
+it.each([false, true])('saves a rebased weekly interval from the editor with or without a live reminder (removed: %s)', async removed => {
+  await withService(async (svc, rpc) => {
+    const task = await rpc.saveTodo({ text: 'Weekly reminder', reminder: { date: '2026-12-20', time: '18:00', timeZone: 'UTC',
+      repeat: { kind: 'weekly', interval: 1, weekdays: [0] } } })
+    expect(task.reminder?.nextAt).toBe(Date.parse('2026-12-27T18:00:00Z'))
+
+    // The open form displays Sunday 18:00 UTC as Monday 02:00 in Shanghai.
+    function form(text: string, interval: string) {
+      const data = new FormData()
+      for (const [key, value] of Object.entries({ text, hasReminder: 'yes', reminderDate: '2026-12-21', time: '02:00',
+        repeat: 'weekly', interval, weekday: '1' })) data.set(key, value)
+      return data
+    }
+    const title = removed ? 'Edited after sync' : task.text
+    const opened = form(task.text, '1')
+    if (removed) {
+      await svc.change(docs => { docs.todos.todos.find(item => item.id === task.id)!.reminder = null }, false, 'cloud')
+      expect(svc.snapshot().docs.todos.todos.find(item => item.id === task.id)?.reminder).toBeNull()
+    }
+    const editor = Edit({ editor: { type: 'todo', id: task.id }, state: svc.snapshot(), close() {}, lock() {},
+      call: (method, payload) => { expect(method).toBe('saveTodo'); return rpc.saveTodo(payload) } })
+    await editor.props.save(form(title, '2'), opened)
+
+    const updated = svc.snapshot().docs.todos.todos.find(item => item.id === task.id)!
+    expect(updated).toMatchObject({ text: title, reminder: { date: '2026-12-21', time: '02:00', timeZone: 'Asia/Shanghai',
+      repeat: { kind: 'weekly', interval: 2, weekdays: [1] }, nextAt: Date.parse('2027-01-03T18:00:00Z') } })
+    expect(dayKey(updated.reminder!.nextAt!, svc.zone)).toBe('2027-01-04')
+  }, undefined, () => Date.parse('2026-12-21T00:00:00Z'), 'Asia/Shanghai')
+})
+
+it.each([false, true])('skips idle reminders and background sync without a token when sync enabled is %s', async githubSyncEnabled => {
+  const host = context(await scratch())
+  const disk = new Storage(host.ctx.dataDir)
+  const { settings } = await disk.load()
+  await disk.commit({ settings: { ...settings, githubSyncEnabled, githubSyncRepo: 'test/private' } })
+  const fetcher = vi.fn<typeof fetch>()
+  const svc = new TodoService(host.ctx, fetcher, () => now, 'UTC')
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const clone = vi.spyOn(globalThis, 'structuredClone')
+  const commit = vi.spyOn(Storage.prototype, 'commit')
+  try {
+    await svc.start()
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(clone).not.toHaveBeenCalled()
+    expect(commit).not.toHaveBeenCalled()
+    expect(host.ctx.emit).not.toHaveBeenCalled()
+    expect(fetcher).not.toHaveBeenCalled()
+    expect(await svc.syncNow()).toMatchObject({ today: '2026-12-05', hasPat: false, sync: { running: false } })
+    expect(clone).toHaveBeenCalledTimes(1)
+  } finally {
+    await svc.stop()
+    clone.mockRestore()
+    commit.mockRestore()
+    vi.useRealTimers()
+  }
 })
 
 it('commits due reminders once, fires quick-add and reverses repeating parent and child rewards together', async () => {
@@ -323,6 +405,72 @@ it('remerges with local edits made during a PUT and performs no writes after con
   }, fetcher)
 })
 
+it('gives each GitHub request a fresh deadline and propagates the parent abort', async () => {
+  const parent = new AbortController()
+  const deadlines: AbortController[] = []
+  const requests: AbortSignal[] = []
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+    const deadline = new AbortController()
+    deadlines.push(deadline)
+    return deadline.signal
+  })
+  const fetcher: typeof fetch = async (_input, init) => {
+    const signal = init!.signal!
+    signal.throwIfAborted()
+    requests.push(signal)
+    return requests.length === 1 ? json({ private: true }) : json({}, 404)
+  }
+  try {
+    const client = new GithubContents('test/private', 'fixture', parent.signal, fetcher)
+    await client.assertPrivate()
+    deadlines[0]!.abort()
+    await expect(client.pull('todos')).resolves.toBeNull()
+    expect(timeout.mock.calls).toEqual([[60_000], [60_000]])
+    expect(requests[1]?.aborted).toBe(false)
+    parent.abort()
+    expect(requests[1]?.aborted).toBe(true)
+  } finally { timeout.mockRestore() }
+})
+
+it('starts a new sync after configuring and keeps it active when the previous run settles', async () => {
+  let finishFirst!: (response: Response) => void
+  let finishSecond!: (response: Response) => void
+  const firstRepo = new Promise<Response>(resolve => { finishFirst = resolve })
+  const secondRepo = new Promise<Response>(resolve => { finishSecond = resolve })
+  const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+    const path = new URL(String(input)).pathname
+    if (path === '/repos/test/first') return firstRepo
+    if (path === '/repos/test/second') return secondRepo
+    return json({}, init?.method === 'PUT' ? 201 : 404)
+  })
+  await withService(async (svc, rpc) => {
+    await rpc.configure({ githubSyncEnabled: true, githubSyncRepo: 'test/first', pat: 'fixture' })
+    const first = svc.syncNow()
+    try {
+      await Promise.resolve()
+      await rpc.configure({ githubSyncRepo: 'test/second' })
+      const second = svc.syncNow()
+      await Promise.resolve()
+      const repoCalls = () => fetcher.mock.calls.map(([url]) => new URL(String(url)).pathname)
+      expect(repoCalls()).toEqual(['/repos/test/first', '/repos/test/second'])
+      expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+
+      finishFirst(json({ private: true }))
+      await first
+      expect(svc.snapshot().sync.running).toBe(true)
+      const duplicate = svc.syncNow()
+      await Promise.resolve()
+      expect(repoCalls()).toEqual(['/repos/test/first', '/repos/test/second'])
+      finishSecond(json({ private: true }))
+      await expect(second).resolves.toMatchObject({ sync: { running: false, warnings: {} }, settings: { lastSyncAt: now } })
+      await duplicate
+    } finally {
+      finishFirst(json({ private: true }))
+      finishSecond(json({ private: true }))
+    }
+  }, fetcher)
+})
+
 it('requires literal private true before touching files and preserves known type errors', async () => {
   const seePublic = vi.fn<typeof fetch>(async () => json({ private: 'true' }))
   await expect(new GithubContents('a/b', 'test', undefined, seePublic).assertPrivate()).rejects.toThrow('私有仓库')
@@ -331,14 +479,50 @@ it('requires literal private true before touching files and preserves known type
   await expect(new GithubContents('a/b', 'test', undefined, malformed).pull('journals')).rejects.toThrow('mood')
 })
 
-it('rotates startup backups and recovers a corrupt document without overwriting other files', async () => {
+it('leaves canonical startup files and a recent identical backup alone and removes legacy settings', async () => {
+  const directory = await scratch()
+  const backups = join(directory, 'backups')
+  const disk = new Storage(directory)
+  const initial = await disk.load()
+  expect(await readdir(backups)).toHaveLength(0)
+  const commit = vi.spyOn(disk, 'commit')
+  await expect(disk.load()).resolves.toEqual(initial)
+  expect(await readdir(backups)).toHaveLength(1)
+  const [backup] = await readdir(backups)
+  await expect(disk.load()).resolves.toEqual(initial)
+  expect(await readdir(backups)).toEqual([backup])
+  expect(commit).not.toHaveBeenCalled()
+
+  const settingsFile = join(directory, 'settings.json')
+  await writeFile(settingsFile, JSON.stringify({ ...initial.settings, reminderTimeZone: 'UTC' }))
+  await expect(disk.load()).resolves.toEqual(initial)
+  expect(commit).toHaveBeenCalledExactlyOnceWith({ settings: initial.settings })
+  expect(JSON.parse(await readFile(settingsFile, 'utf8'))).toEqual(initial.settings)
+  expect(await readdir(backups)).toHaveLength(2)
+
+  await writeFile(join(directory, '.pending-transaction.json'), JSON.stringify({ settings: initial.settings, todos: initial.todos }))
+  await expect(disk.load()).resolves.toEqual(initial)
+  expect(commit).toHaveBeenCalledTimes(1)
+  expect(await readdir(backups)).toHaveLength(3)
+  expect(await readdir(directory)).not.toContain('.pending-transaction.json')
+})
+
+it('rotates distinct startup backups and recovers a corrupt document without overwriting other files', async () => {
   const directory = await scratch()
   const disk = new Storage(directory)
   const initial = await disk.load()
-  await disk.commit({ todos: { ...initial.todos, stageFocus: { text: 'Preserved', updatedAt: now } } })
-  for (let index = 0; index < 11; index++) await disk.load()
+  const journals = decodeDocument('journals', { entries: [{ id: 'local', dateKey: '2026-12-05', content: 'Keep this' }] })
+  await disk.commit({ journals })
+  for (let index = 0; index < 11; index++) {
+    await disk.commit({ todos: { ...initial.todos, stageFocus: { text: 'Focus ' + index, updatedAt: now + index } } })
+    await disk.load()
+  }
   await writeFile(join(directory, 'todos.json'), '{"partial":')
-  expect((await disk.load()).todos.stageFocus.text).toBe('Preserved')
+  const commit = vi.spyOn(disk, 'commit')
+  const recovered = await disk.load()
+  expect(recovered.todos.stageFocus.text).toBe('Focus 10')
+  expect(recovered.journals).toEqual(journals)
+  expect(commit).toHaveBeenCalledExactlyOnceWith({ todos: recovered.todos })
   expect(await readdir(join(directory, 'backups'))).toHaveLength(10)
   expect((await readdir(directory)).some(name => name.startsWith('todos.json.corrupt-'))).toBe(true)
 })

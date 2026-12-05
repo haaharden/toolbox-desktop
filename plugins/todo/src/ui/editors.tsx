@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { Badge, Button, Checkbox, Select } from '@toolbox/ui'
-import { dayKey } from '../dates'
+import { dayKey, dayMs, wallToEpoch } from '../dates'
 import { live } from '../model'
 import type { Habit, Snapshot, Todo } from '../model'
-import { EditorDialog, Field, Options, TextField, formCheck, formNumber, formOptional, formText, horizonLabels, moodLabels,
+import { EditorDialog, Field, Options, TextField, errorText, formCheck, formNumber, formOptional, formText, horizonLabels, localDateTime, localTime, moodLabels,
   muted, recurrenceLabels, statusLabels, triggerLabels, weekdayLabels } from './shared'
 import type { Call, Editor } from './shared'
 
@@ -38,17 +38,23 @@ function todoForm(form: FormData) {
   return { text: formText(form, 'text'), planId: formOptional(form, 'planId'), categoryId: formOptional(form, 'categoryId'),
     pinned: formCheck(form, 'pinned'), planScope: formOptional(form, 'planScope'), planTarget: formOptional(form, 'planTarget'),
     strongAlert: formCheck(form, 'strongAlert'),
-    reminder: formCheck(form, 'hasReminder') ? { date: formText(form, 'reminderDate'), time: formText(form, 'time'), timeZone: formText(form, 'timeZone'),
+    reminder: formCheck(form, 'hasReminder') ? { date: formText(form, 'reminderDate'), time: formText(form, 'time'),
       repeat: { kind: formText(form, 'repeat'), interval: formNumber(form, 'interval') ?? 1, weekdays: weekdays(form) } } : null }
 }
 
 function TodoFields({ item: current, parent: currentParent, state }: { item?: Todo; parent?: Todo; state: Snapshot }) {
-  const [{ item, parent, today, zone, reminderDay }] = useState(() => ({ item: current, parent: currentParent, today: state.today,
-    zone: state.settings.reminderTimeZone, reminderDay: dayKey(Date.now(), state.settings.reminderTimeZone) }))
+  const [{ item, parent, today, reminderAt }] = useState(() => {
+    const reminder = current?.reminder
+    return { item: current, parent: currentParent, today: state.today,
+      reminderAt: reminder ? wallToEpoch(reminder.date, reminder.time, reminder.timeZone) : null }
+  })
   const [hasReminder, setHasReminder] = useState(Boolean(item?.reminder))
   const [recurrence, setRecurrence] = useState(item?.reminder?.repeat.kind ?? 'none')
   const [scope, setScope] = useState(item?.planScope ?? parent?.planScope ?? (item || parent ? '' : 'day'))
   const initial = item?.reminder
+  const reminderDate = reminderAt === null ? initial?.date ?? today : dayKey(reminderAt)
+  const weekdayShift = initial ? (Date.parse(reminderDate) - Date.parse(initial.date)) / dayMs : 0
+  const reminderWeekdays = initial?.repeat.weekdays.map(day => (day + weekdayShift + 7) % 7) ?? []
   const categories = state.docs.todos.categories.filter(live)
   const categoryId = item?.categoryId ?? parent?.categoryId ?? ''
   return <>
@@ -67,12 +73,13 @@ function TodoFields({ item: current, parent: currentParent, state }: { item?: To
       <Checkbox checked={hasReminder} onChange={event => setHasReminder(event.target.checked)}>设置提醒</Checkbox></div>
     {hasReminder && <>
       <input type="hidden" name="hasReminder" value="yes" />
-      <div className="grid min-w-0 grid-cols-2 gap-2"><TextField name="reminderDate" label="提醒日期" value={initial?.date ?? reminderDay} type="date" required />
-        <TextField name="time" label="提醒时间" value={initial?.time ?? '19:00'} type="time" required /></div>
-      <TextField name="timeZone" label="提醒时区" value={initial?.timeZone ?? zone} />
+      <div className="grid min-w-0 grid-cols-2 gap-2">
+        <TextField name="reminderDate" label="提醒日期" value={reminderDate} type="date" required />
+        <TextField name="time" label="提醒时间" value={reminderAt === null ? initial?.time ?? '19:00' : localTime.format(reminderAt)} type="time" required />
+      </div>
       <Options name="repeat" label="重复" value={recurrence} choices={recurrenceLabels} onChange={setRecurrence} />
       {recurrence !== 'none' && <TextField name="interval" type="number" min={1} label="重复间隔" value={initial?.repeat.interval ?? 1} required />}
-      {recurrence === 'weekly' && <Days value={initial?.repeat.weekdays ?? []} />}
+      {recurrence === 'weekly' && <Days value={reminderWeekdays} />}
       <Checkbox name="strongAlert" defaultChecked={item?.strongAlert}>强提醒（播放通知声音）</Checkbox>
     </>}
   </>
@@ -113,11 +120,10 @@ function SettingsFields({ state, call }: { state: Snapshot; call: Call }) {
       <Button disabled={!s.githubSyncEnabled || state.sync.running} onClick={() => { void call('sync') }}>立即同步</Button>
       {verified && <Badge tone="accent">连接成功</Badge>}
     </div>
-    {s.lastSyncAt !== null && <p className={muted}>上次成功同步 {new Date(s.lastSyncAt).toLocaleString('zh-CN')}</p>}
+    {s.lastSyncAt !== null && <p className={muted + ' tabular-nums'}>上次成功同步 {localDateTime.format(s.lastSyncAt)}</p>}
     {Object.values(state.sync.warnings).length > 0 && <div role="status" className="grid gap-1 text-sm text-[var(--tb-warning)]">
-      {Object.entries(state.sync.warnings).map(([key, value]) => <p key={key} className="m-0 [overflow-wrap:anywhere]">{value}</p>)}
+      {Object.entries(state.sync.warnings).map(([key, value]) => <p key={key} className="m-0 [overflow-wrap:anywhere]">{errorText(value)}</p>)}
     </div>}
-    <TextField name="reminderTimeZone" label="默认提醒时区" value={s.reminderTimeZone} />
     <Checkbox name="showDone" defaultChecked={s.showDone}>显示已完成待办</Checkbox>
   </>
 }
@@ -176,7 +182,7 @@ export function Edit({ editor, state, call, close, lock }: { editor: Editor; sta
       break
     }
     case 'focus':
-      title = '编辑阶段重点'
+      title = '编辑阶段聚焦'
       children = <TextField name="text" label="当前重点" value={data.todos.stageFocus.text} area autoFocus />
       save = form => call('saveFocus', { text: formText(form, 'text') })
       break
@@ -184,15 +190,15 @@ export function Edit({ editor, state, call, close, lock }: { editor: Editor; sta
       const item = data.thoughts.thoughts.find(value => value.id === id)
       title = item ? '编辑思考主题' : '新建思考主题'
       children = <><TextField name="title" label="主题标题" value={item?.title} required autoFocus />
-        <TextField name="content" label="正文" value={item?.content} area /><Checkbox name="pinned" defaultChecked={item?.pinned}>置顶</Checkbox></>
+        <TextField name="content" label="正文" value={item?.content} area /><Checkbox name="pinned" defaultChecked={item?.pinned}>星标</Checkbox></>
       save = form => call('saveThought', { id, title: formText(form, 'title'), content: formText(form, 'content'), pinned: formCheck(form, 'pinned') })
       if (id) remove = () => call('deleteThought', { id })
       break
     }
     case 'journal': {
       const item = data.journals.entries.find(value => value.id === id)
-      const suggested = template === 'day' ? { title: '日小结', body: '今天完成了什么？\n\n遇到什么困难？\n\n明天先做哪一件事？\n' }
-        : template === 'stage' ? { title: '阶段复盘', body: '这一阶段的目标\n\n实际进展与收获\n\n下一阶段要调整的事\n' } : null
+      const suggested = template === 'review' ? { title: '复盘', body: '计划与实际进展\n\n遇到的困难\n\n下一步怎么做\n' }
+        : template === 'weekly' ? { title: '周报', body: '本周完成\n\n本周收获与问题\n\n下周重点\n' } : null
       title = item ? '编辑日记' : '新建日记'
       children = <><TextField name="title" label="标题" value={item?.title ?? suggested?.title} autoFocus />
         <div className="grid min-w-0 grid-cols-2 gap-2"><TextField name="dateKey" label="日期" value={item?.dateKey ?? state.today} type="date" required />
@@ -245,18 +251,20 @@ export function Edit({ editor, state, call, close, lock }: { editor: Editor; sta
       if (id) remove = () => call('deleteReward', { id })
       break
     }
-    case 'category':
-      title = '新建分类'
-      children = <TextField name="name" label="分类名称" required autoFocus />
-      save = form => call('saveCategory', { name: formText(form, 'name') })
+    case 'category': {
+      const item = data.todos.categories.find(value => value.id === id)
+      title = item ? '编辑分类' : '新建分类'
+      children = <TextField name="name" label="分类名称" value={item?.name} required autoFocus />
+      save = form => call('saveCategory', { id, name: formText(form, 'name') })
       break
+    }
     case 'settings':
       title = '待办设置'
       children = <SettingsFields {...{ state, call }} />
       save = form => {
         const disconnect = formCheck(form, 'clearPat')
         return call('configure', { githubSyncEnabled: !disconnect && formCheck(form, 'githubSyncEnabled'),
-          githubSyncRepo: formText(form, 'githubSyncRepo'), reminderTimeZone: formText(form, 'reminderTimeZone'), showDone: formCheck(form, 'showDone'),
+          githubSyncRepo: formText(form, 'githubSyncRepo'), showDone: formCheck(form, 'showDone'),
           pat: disconnect ? null : formText(form, 'pat') || undefined })
       }
       break

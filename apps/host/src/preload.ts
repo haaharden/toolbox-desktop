@@ -1,6 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { HostSnapshot, ToolboxHost } from './bridge'
 
+const eventListeners = new Set<Parameters<ToolboxHost['subscribeEvents']>[0]>()
+ipcRenderer.on('tb:event', (_event, id: string, name: string, payload: unknown) => {
+  for (const listener of eventListeners) listener(id, name, payload)
+})
+
 const host: ToolboxHost = {
   snapshot: () => ipcRenderer.invoke('tb:snapshot'),
   subscribe: listener => {
@@ -9,9 +14,8 @@ const host: ToolboxHost = {
     return () => ipcRenderer.off('tb:snapshot', handler)
   },
   subscribeEvents: listener => {
-    const handler = (_event: Electron.IpcRendererEvent, id: string, event: string, payload: unknown) => listener(id, event, payload)
-    ipcRenderer.on('tb:event', handler)
-    return () => ipcRenderer.off('tb:event', handler)
+    eventListeners.add(listener)
+    return () => { eventListeners.delete(listener) }
   },
   install: () => ipcRenderer.invoke('tb:install'),
   setEnabled: (id, enabled) => ipcRenderer.invoke('tb:setEnabled', id, enabled),
@@ -21,9 +25,11 @@ const host: ToolboxHost = {
   updateSettings: patch => ipcRenderer.invoke('tb:updateSettings', patch),
   openDataDir: () => ipcRenderer.invoke('tb:openDataDir'),
   show: () => { void ipcRenderer.invoke('tb:show') },
-  hide: () => { void ipcRenderer.invoke('tb:hide') },
   toggle: () => { void ipcRenderer.invoke('tb:toggle') },
-  setPinned: pinned => { void ipcRenderer.invoke('tb:setPinned', pinned) },
-  setBlurLock: locked => { void ipcRenderer.invoke('tb:setBlurLock', locked) },
+  minimize: () => ipcRenderer.invoke('tb:minimize'),
+  toggleMaximize: () => ipcRenderer.invoke('tb:toggleMaximize'),
+  toggleFullscreen: () => ipcRenderer.invoke('tb:toggleFullscreen'),
+  close: () => ipcRenderer.invoke('tb:close'),
+  setBlurLock: () => {},
 }
 contextBridge.exposeInMainWorld('toolboxHost', host)

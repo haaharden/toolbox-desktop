@@ -1,130 +1,284 @@
-import { useState } from 'react'
+import { useMemo, useState, useSyncExternalStore } from 'react'
 import { Badge, Button, Card, Checkbox, IconButton, Tabs } from '@toolbox/ui'
 import { live, planDone } from '../model'
-import type { Plan } from '../model'
-import { Blank, Section, contentText, horizonLabels, moodLabels, muted, statusLabels, surface, triggerLabels } from './shared'
-import type { ViewProps } from './shared'
+import type { Journal, Plan, Snapshot, Thought } from '../model'
+import { Icon } from './icons'
+import { Blank, PageTitle, Section, appendGroup, contentText, dividers, horizonLabels, localDate, moodLabels, muted, reveal, statusLabels, triggerLabels } from './shared'
+import type { Call, Open, ViewProps } from './shared'
 
-function PlanRow({ plan, props, child }: { plan: Plan; props: ViewProps; child?: boolean }) {
-  const { call, open } = props
+function indexPlans(data: Snapshot['docs']['todos']) {
+  const plans = data.plans.filter(live).sort((a, b) => Number(b.pinned) - Number(a.pinned) || Number(planDone(a)) - Number(planDone(b)) || b.createdAt - a.createdAt)
+  const ids = new Set(plans.map(item => item.id))
+  const roots: Plan[] = []
+  const subplansByParentId = new Map<string, Plan[]>()
+  for (const plan of plans) {
+    if (plan.parentId && plan.parentId !== plan.id && ids.has(plan.parentId)) appendGroup(subplansByParentId, plan.parentId, plan)
+    else roots.push(plan)
+  }
+  const linkedTasks = new Map<string, { done: number; total: number }>()
+  for (const task of data.todos) {
+    if (!live(task) || task.parentId || !task.planId) continue
+    const progress = linkedTasks.get(task.planId) ?? { done: 0, total: 0 }
+    progress.total++
+    if (task.done) progress.done++
+    linkedTasks.set(task.planId, progress)
+  }
+  const progressById = new Map<string, number>()
+  for (const plan of plans) {
+    const tasks = linkedTasks.get(plan.id)
+    const subplans = subplansByParentId.get(plan.id) ?? []
+    const total = (tasks?.total ?? 0) + subplans.length + plan.milestones.length
+    const complete = (tasks?.done ?? 0) + subplans.filter(planDone).length + plan.milestones.filter(item => item.done).length
+    progressById.set(plan.id, planDone(plan) ? 100 : total ? Math.floor(complete * 100 / total) : Math.min(100, Math.max(0, plan.manualProgress ?? 0)))
+  }
+  return { roots, subplansByParentId, progressById }
+}
+
+function PlanRow({ plan, progress, call, open, child }: { plan: Plan; progress: number; call: Call; open: Open; child?: boolean }) {
   const done = planDone(plan)
-  const completedText = done ? '已完成' : statusLabels[plan.status]
-  return <div className={'grid min-w-0 gap-2 ' + (child ? 'border-0 border-l border-solid border-[var(--tb-border)] pl-3' : '')}>
+  return <div className={'grid min-w-0 gap-2 ' + (child ? 'py-3' : '')}>
     <div data-plan-row className="flex min-w-0 items-start gap-2.5">
       <Checkbox className="mt-0.5 shrink-0" checked={done} aria-label={'完成规划 ' + plan.title}
         onChange={event => { void call('togglePlan', { id: plan.id, done: event.target.checked }) }} />
       <div className={contentText}>
-        <h3 data-plan-title className="m-0 min-w-0 text-sm leading-snug font-semibold [overflow-wrap:anywhere]">{plan.title}</h3>
+        <h3 data-plan-title className={'m-0 min-w-0 leading-snug font-semibold [overflow-wrap:anywhere] ' + (child ? 'text-sm' : 'text-base')}>{plan.title}</h3>
         {plan.note && <p className={muted + ' mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]'}>{plan.note}</p>}
       </div>
-      <div data-plan-tags className="flex max-w-[42%] shrink-0 flex-wrap justify-end gap-1 text-right">
-        <Badge tone={done ? 'muted' : 'accent'}>{completedText}</Badge><Badge>{horizonLabels[plan.horizonType]}</Badge>
+      <div data-plan-tags className="flex max-w-[45%] shrink-0 flex-wrap justify-end gap-1">
+        <Badge tone={done ? 'success' : plan.status === 'active' ? 'accent' : 'muted'}>{done ? '已完成' : statusLabels[plan.status]}</Badge>
+        <Badge>{horizonLabels[plan.horizonType]}</Badge>
+        {plan.periodKey && <Badge><span className="[overflow-wrap:anywhere]">{plan.periodKey}</span></Badge>}
       </div>
     </div>
-    {plan.periodKey && <div className="ml-6 text-xs text-[var(--tb-muted)] [overflow-wrap:anywhere]">{plan.periodKey}</div>}
-    <div data-plan-actions className="ml-6 flex min-w-0 flex-wrap items-center gap-1">
-      <Button tone="quiet" onClick={() => { void call('sendPlan', { id: plan.id }) }}>放进今日</Button>
-      {!child && <Button tone="quiet" onClick={() => open({ type: 'plan', parent: plan.id })}>添加子规划</Button>}
-      <Button tone="quiet" onClick={() => open({ type: 'plan', id: plan.id })}>编辑</Button>
+    <div className="ml-6 flex items-center gap-2 text-xs text-[var(--tb-muted)] tabular-nums">
+      <div role="progressbar" aria-label={plan.title + ' 完成进度'} aria-valuenow={progress} className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--tb-surface-2)]">
+        <div className={'h-full rounded-full ' + (done ? 'bg-[var(--tb-success)]' : 'bg-[var(--tb-accent)]')} style={{ width: `${progress}%` }} />
+      </div>
+      <span aria-hidden="true">{progress}%</span>
+    </div>
+    <div data-plan-actions className="ml-5 flex min-w-0 flex-wrap items-center gap-0.5">
+      <Button tone="quiet" className="!gap-1 !px-1.5" onClick={() => { void call('sendPlan', { id: plan.id }) }}><Icon name="send" />发到今日</Button>
+      {!child && !plan.parentId && <Button tone="quiet" className="!gap-1 !px-1.5" onClick={() => open({ type: 'plan', parent: plan.id })}><Icon name="plus" />子规划</Button>}
+      <Button tone="quiet" className="!gap-1 !px-1.5" onClick={() => open({ type: 'plan', id: plan.id })}><Icon name="edit" />编辑</Button>
     </div>
   </div>
 }
 
-export function Plans(props: ViewProps) {
-  const { state, open } = props
+export function Plans({ state, call, open }: ViewProps) {
   const data = state.docs.todos
-  const plans = data.plans.filter(live).sort((a, b) => Number(b.pinned) - Number(a.pinned) || Number(planDone(a)) - Number(planDone(b)) || b.createdAt - a.createdAt)
-  const ids = new Set(plans.map(item => item.id))
+  const { roots, subplansByParentId, progressById } = useMemo(() => indexPlans(data), [data])
   return <div className="grid min-w-0 gap-4">
-    <Card className="min-w-0 border-l-4 border-l-[var(--tb-accent)]">
-      <Section title="阶段重点" actions={<Button tone="quiet" onClick={() => open({ type: 'focus' })}>编辑重点</Button>}>
-        <p className={muted + ' whitespace-pre-wrap [overflow-wrap:anywhere]'}>{data.stageFocus.text || '还没有阶段重点'}</p>
-      </Section>
+    <PageTitle>规划</PageTitle>
+    <Card className="min-w-0 !border-l-[3px] !border-l-[var(--tb-accent)] !bg-[var(--tb-accent-surface)] min-[840px]:!px-5">
+      <div className="flex min-w-0 items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="m-0 font-[family-name:var(--tb-display)] text-sm font-semibold text-[var(--tb-accent)]">阶段聚焦</h3>
+          <p className="m-0 mt-2 whitespace-pre-wrap font-[family-name:var(--tb-display)] text-[19px] leading-snug font-medium [overflow-wrap:anywhere]">{data.stageFocus.text || '还没有阶段重点'}</p>
+        </div>
+        <Button tone="quiet" className="!gap-1 !px-1.5" onClick={() => open({ type: 'focus' })}><Icon name="edit" />编辑重点</Button>
+      </div>
     </Card>
-    {plans.length ? <div className="grid min-w-0 gap-3">
-      {plans.filter(item => !item.parentId || !ids.has(item.parentId)).map(plan => <Card className="grid min-w-0 gap-3" key={plan.id} data-plan-card>
-        <PlanRow plan={plan} props={props} />
-        {plans.filter(value => value.parentId === plan.id).map(value => <div key={value.id} className="ml-5 min-w-0"><PlanRow plan={value} props={props} child /></div>)}
-      </Card>)}
-    </div> : <Blank title="还没有规划" action={<Button onClick={() => open({ type: 'plan' })}>新建规划</Button>} />}
+    {roots.length ? <div data-plan-grid className="grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-2">
+      {roots.map(plan => {
+        const children = subplansByParentId.get(plan.id)
+        return <Card key={plan.id} data-plan-card className="min-w-0 !p-3 min-[840px]:!p-4">
+          <PlanRow {...{ plan, call, open }} progress={progressById.get(plan.id) ?? 0} />
+          {children && <div className={'mt-2 border-0 border-t border-solid border-[var(--tb-border)] pl-4 ' + dividers}>
+            {children.map(child => <PlanRow key={child.id} plan={child} {...{ call, open }} progress={progressById.get(child.id) ?? 0} child />)}
+          </div>}
+        </Card>
+      })}
+    </div> : <Blank title="还没有规划" action={<Button onClick={() => open({ type: 'plan' })}><Icon name="plus" />新建规划</Button>} />}
   </div>
+}
+
+type ReadingEntry = {
+  id: string; kind: 'thought' | 'journal'; title: string; content: string; preview: string; date: string; dateTime: string
+  pinned?: boolean; mood?: Journal['mood']
+}
+
+const preview = (body: string) => body.slice(0, 160).trim().replace(/\s+/g, ' ')
+function thoughtEntry(item: Thought): ReadingEntry {
+  const timestamp = new Date(item.updatedAt)
+  const validDate = Number.isFinite(timestamp.getTime())
+  return { id: item.id, kind: 'thought', title: item.title, content: item.content, preview: preview(item.content), pinned: item.pinned,
+    date: validDate ? localDate.format(timestamp) : '', dateTime: validDate ? timestamp.toISOString() : '' }
+}
+const journalEntry = (item: Journal): ReadingEntry => ({ id: item.id, kind: 'journal', title: item.title || '无标题日记', content: item.content,
+  preview: preview(item.content), date: item.dateKey, dateTime: item.dateKey, mood: item.mood })
+
+const readerQuery = '(min-width: 900px)'
+function subscribeReader(listener: () => void) {
+  const query = matchMedia(readerQuery)
+  query.addEventListener('change', listener)
+  return () => query.removeEventListener('change', listener)
+}
+const isWideReader = () => matchMedia(readerQuery).matches
+
+function Star({ item, call }: { item: ReadingEntry; call: Call }) {
+  return <IconButton label={item.pinned ? '取消星标' : '星标'} aria-pressed={item.pinned}
+    className={item.pinned ? '!text-[var(--tb-accent)]' : ''} onClick={() => { void call('saveThought', { id: item.id, pinned: !item.pinned }) }}>
+    <Icon name="star" filled={item.pinned} />
+  </IconButton>
+}
+
+function JournalTemplates({ open }: { open: Open }) {
+  return <div aria-label="日记模板" className="flex min-w-0 flex-wrap gap-1.5">
+    <Button onClick={() => open({ type: 'journal', template: 'review' })}>复盘</Button>
+    <Button onClick={() => open({ type: 'journal', template: 'weekly' })}>周报</Button>
+    <Button onClick={() => open({ type: 'journal' })}><Icon name="plus" />自由记录</Button>
+  </div>
+}
+
+function ReadingDetail({ item, call, open }: { item: ReadingEntry; call: Call; open: Open }) {
+  return <article className="max-w-[68ch] min-w-0 [overflow-wrap:anywhere]">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-[var(--tb-muted)] tabular-nums">
+        {item.date && <time dateTime={item.dateTime}>{item.date}</time>}{item.mood && <Badge tone="accent">{moodLabels[item.mood]}</Badge>}
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        {item.kind === 'thought' && <Star {...{ item, call }} />}
+        <Button tone="quiet" className="!gap-1 !px-1.5" onClick={() => open({ type: item.kind, id: item.id })}><Icon name="edit" />编辑</Button>
+      </div>
+    </div>
+    <h3 className="m-0 mt-2 font-[family-name:var(--tb-display)] text-xl leading-tight font-semibold tracking-tight min-[900px]:text-[27px]">{item.title}</h3>
+    <p className="m-0 mt-4 whitespace-pre-wrap text-sm leading-7">{item.content || '还没有正文'}</p>
+  </article>
 }
 
 export function Thinking({ state, call, open, mode, onMode }: ViewProps & { mode: string; onMode: (mode: string) => void }) {
-  const thoughts = state.docs.thoughts.thoughts.filter(live).sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt)
-  const journals = state.docs.journals.entries.filter(live).sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.createdAt - a.createdAt)
-  const months = new Set(journals.map(item => item.dateKey.slice(0, 7)))
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
-  const summary = <div className="mt-3 grid min-w-0 gap-2">
-    {thoughts.length ? thoughts.map(item => <Card key={item.id} className="grid min-w-0 gap-2">
-      <div className="flex min-w-0 items-start gap-2">
-        <button type="button" aria-expanded={Boolean(expanded[item.id])} className={contentText + ' cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-sm font-semibold text-[var(--tb-text)] focus-visible:outline-[var(--tb-accent)]'}
-          onClick={() => setExpanded(value => ({ ...value, [item.id]: !value[item.id] }))}>{expanded[item.id] ? '▾' : '▸'} {item.title}</button>
-        <IconButton label={item.pinned ? '取消置顶主题' : '置顶主题'} aria-pressed={item.pinned}
-          onClick={() => { void call('saveThought', { id: item.id, pinned: !item.pinned }) }}>{item.pinned ? '★' : '☆'}</IconButton>
-        <IconButton label={'编辑主题 ' + item.title} onClick={() => open({ type: 'thought', id: item.id })}>⋯</IconButton>
+  const thoughts = useMemo(() => state.docs.thoughts.thoughts.filter(live)
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt).map(thoughtEntry), [state.docs.thoughts.thoughts])
+  const journals = useMemo(() => {
+    const rows = state.docs.journals.entries.filter(live).sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.createdAt - a.createdAt)
+    const journalsByMonth = new Map<string, ReadingEntry[]>()
+    const entriesById = new Map<string, ReadingEntry>()
+    for (const item of rows) {
+      const entry = journalEntry(item)
+      entriesById.set(item.id, entry)
+      appendGroup(journalsByMonth, item.dateKey.slice(0, 7), entry)
+    }
+    return { journalsByMonth, entriesById }
+  }, [state.docs.journals.entries])
+  const thoughtsById = useMemo(() => new Map(thoughts.map(item => [item.id, item])), [thoughts])
+  const [selected, setSelected] = useState({ thought: '', journal: '' })
+  const kind = mode === 'journal' ? 'journal' : 'thought'
+  const journalMode = kind === 'journal'
+  const wide = useSyncExternalStore(subscribeReader, isWideReader)
+  const records = journalMode ? journals.entriesById : thoughtsById
+  const current = records.get(selected[kind])
+
+  function indexRow(item: ReadingEntry) {
+    const active = current?.id === item.id
+    return <div key={item.id} className="min-w-0 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] min-[900px]:rounded-none min-[900px]:border-0">
+      <div className={'flex min-w-0 items-start gap-1 rounded-[var(--tb-radius-sm)] p-1 ' + (active ? 'bg-[var(--tb-accent-surface)]' : 'hover:bg-[var(--tb-surface-2)]')}>
+        <button type="button" aria-pressed={wide ? active : undefined} aria-expanded={!wide ? active : undefined}
+          onClick={() => setSelected(value => ({ ...value, [kind]: active ? '' : item.id }))}
+          className="flex min-w-0 flex-1 cursor-pointer items-start gap-1.5 rounded-[var(--tb-radius-sm)] border-0 bg-transparent px-2 py-2 text-left font-[inherit] text-[var(--tb-text)]">
+          {!wide && <Icon name="chevron" className={'mt-0.5 ' + (active ? 'rotate-90' : '')} />}
+          <span className="grid min-w-0 flex-1 gap-1">
+            <span className="truncate text-sm font-semibold">{item.title}</span>
+            {item.preview && <span className="truncate text-xs text-[var(--tb-muted)]">{item.preview}</span>}
+            {item.date && <time dateTime={item.dateTime} className="text-[11px] text-[var(--tb-muted)] tabular-nums">{item.date}</time>}
+          </span>
+        </button>
+        {item.kind === 'thought' && <Star {...{ item, call }} />}
       </div>
-      {expanded[item.id] && <p className={muted + ' whitespace-pre-wrap [overflow-wrap:anywhere]'}>{item.content || '没有正文'}</p>}
-    </Card>) : <Blank title="还没有思考主题" action={<Button onClick={() => open({ type: 'thought' })}>新建主题</Button>} />}
+      {!wide && active && <div className="min-w-0 border-0 border-t border-solid border-[var(--tb-border)] p-3"><ReadingDetail {...{ item, call, open }} /></div>}
+    </div>
+  }
+  const pane = <div className="grid min-w-0 items-start gap-3 min-[900px]:grid-cols-[300px_minmax(0,1fr)] min-[900px]:gap-4">
+    {!wide && journalMode && <JournalTemplates open={open} />}
+    <div data-thinking-index className="grid min-w-0 gap-2 min-[900px]:max-h-[min(65dvh,44rem)] min-[900px]:overflow-y-auto min-[900px]:rounded-[var(--tb-radius)] min-[900px]:border min-[900px]:border-solid min-[900px]:border-[var(--tb-border)] min-[900px]:bg-[var(--tb-surface)] min-[900px]:p-2">
+      {records.size === 0 ? <p className={muted + ' p-2'}>{journalMode ? '还没有日记' : '还没有思考主题'}</p> : journalMode
+        ? [...journals.journalsByMonth].map(([month, entries]) => <section className="grid min-w-0 gap-2 min-[900px]:gap-0" key={month}>
+          <h3 className="m-0 px-2 py-1 text-xs font-semibold text-[var(--tb-muted)] tabular-nums">{month}</h3>
+          <div className={'grid min-w-0 gap-2 min-[900px]:gap-0 ' + (wide ? dividers : '')}>{entries.map(indexRow)}</div>
+        </section>) : <div className={'grid min-w-0 gap-2 min-[900px]:gap-0 ' + (wide ? dividers : '')}>{thoughts.map(indexRow)}</div>}
+    </div>
+    {wide && <Card data-thinking-reader className="grid min-h-[340px] min-w-0 content-start gap-4 !p-5 min-[1200px]:!p-7">
+      {journalMode && <JournalTemplates open={open} />}
+      {current ? <ReadingDetail item={current} {...{ call, open }} /> : <div className="flex min-h-56 max-w-[68ch] flex-col items-start justify-center gap-3">
+        <span className="grid size-9 place-items-center rounded-[var(--tb-radius-sm)] bg-[var(--tb-accent-surface)] text-[var(--tb-accent)]"><Icon name={journalMode ? 'journal' : 'thinking'} /></span>
+        <p className={muted}>{records.size ? journalMode ? '选择一篇日记开始阅读' : '选择一个主题开始阅读' : journalMode ? '可以从模板开始写日记' : '新建一个主题，记下值得思考的事'}</p>
+      </div>}
+    </Card>}
   </div>
-  const journal = <div className="mt-3 grid min-w-0 gap-4">
-    <div className="flex flex-wrap gap-2"><Button onClick={() => open({ type: 'journal', template: 'day' })}>日小结</Button>
-      <Button onClick={() => open({ type: 'journal', template: 'stage' })}>阶段复盘</Button></div>
-    {journals.length ? [...months].map(month => <Section key={month} title={month}>
-      {journals.filter(item => item.dateKey.startsWith(month)).map(item => <Card key={item.id} className="grid min-w-0 gap-2">
-        <div className="flex min-w-0 items-start gap-2">
-          <div className={contentText}><span className="text-xs text-[var(--tb-muted)]">{item.dateKey}</span>
-            {item.title && <h4 className="m-0 text-sm [overflow-wrap:anywhere]">{item.title}</h4>}</div>
-          {item.mood && <Badge tone="accent">{moodLabels[item.mood]}</Badge>}
-          <IconButton label="编辑日记" onClick={() => open({ type: 'journal', id: item.id })}>⋯</IconButton>
-        </div>
-        <p className={muted + ' whitespace-pre-wrap [overflow-wrap:anywhere]'}>{item.content}</p>
-      </Card>)}
-    </Section>) : <Blank title="还没有日记" action={<Button onClick={() => open({ type: 'journal' })}>新建日记</Button>} />}
+  return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-3 min-[900px]:grid-cols-[minmax(0,1fr)_auto_auto] [&>[role=tabpanel]]:col-span-full [&>[role=tabpanel]]:min-w-0 [&>[role=tablist]]:row-start-2 min-[900px]:[&>[role=tablist]]:row-start-1 min-[900px]:[&>[role=tablist]]:col-start-2">
+    <PageTitle>思考</PageTitle>
+    <Button className="col-start-2 justify-self-end min-[900px]:col-start-3" onClick={() => open({ type: kind })}><Icon name="plus" />新建</Button>
+    <Tabs label="思考和日记" value={mode} onChange={onMode} items={[
+      { id: 'thought', label: '主题思考', content: pane }, { id: 'journal', label: '日记', content: pane },
+    ]} />
   </div>
-  return <Tabs label="思考和日记" value={mode} onChange={onMode} items={[
-    { id: 'thought', label: '主题思考', content: summary }, { id: 'journal', label: '日记', content: journal },
-  ]} />
 }
 
+const signed = (points: number) => (points > 0 ? '+' : '') + String(points)
+
 export function Points({ state, call, open }: ViewProps) {
-  const { rules, rewards, ledger } = state.docs.rewards
-  const balance = Math.max(0, ledger.reduce((sum, row) => sum + (row.revokedAt === null ? row.pointsDelta : 0), 0))
-  return <div className="grid min-w-0 gap-5">
-    <div className="rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-accent-surface)] p-4">
-      <div className="text-sm font-semibold text-[var(--tb-accent)]">积分余额</div>
-      <div className="mt-1 text-4xl font-semibold tracking-tight text-[var(--tb-accent)] tabular-nums [overflow-wrap:anywhere]">{balance}</div>
+  const data = state.docs.rewards
+  const { rules, rewards, balance } = useMemo(() => ({ rules: data.rules.filter(live), rewards: data.rewards.filter(live),
+    balance: Math.max(0, data.ledger.reduce((sum, row) => sum + (row.revokedAt === null ? row.pointsDelta : 0), 0)),
+  }), [data])
+  return <div className="grid min-w-0 gap-4">
+    <PageTitle>积分</PageTitle>
+    <div className="grid min-w-0 items-start gap-4 min-[1020px]:grid-cols-[minmax(0,1fr)_360px]">
+      <div data-points-summary className="grid min-w-0 gap-4">
+        <Card className="flex min-w-0 flex-wrap items-end justify-between gap-3 !bg-[var(--tb-accent-surface)] !px-5 !py-4">
+          <div className="min-w-0">
+            <h3 className="m-0 text-sm font-semibold text-[var(--tb-accent)]">积分余额</h3>
+            <div className="mt-1 font-[family-name:var(--tb-display)] text-[48px] leading-none font-semibold tracking-tight text-[var(--tb-accent)] tabular-nums [overflow-wrap:anywhere]">{balance}</div>
+          </div>
+          {state.canSeed && <Button onClick={() => { void call('seed') }}>载入默认规则与奖励</Button>}
+        </Card>
+        <Card className="min-w-0 !p-3 min-[840px]:!p-4">
+          <Section title="积分规则" actions={<Badge>{rules.length}</Badge>}>
+            {rules.length ? <div className={dividers}>{rules.map(rule => <div key={rule.id} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-2">
+              <div className={contentText + ' min-w-20'}>
+                <div className="text-sm font-semibold">{rule.name}</div>
+                <div className="mt-1 text-xs text-[var(--tb-muted)]">{triggerLabels[rule.triggerKind]}{rule.dailyLimit ? '，每日 ' + rule.dailyLimit + ' 次' : ''}</div>
+              </div>
+              <div className="flex max-w-full shrink-0 items-center gap-1.5">
+                <Badge tone={rule.points < 0 ? 'danger' : 'success'}>{signed(rule.points)}</Badge>
+                {rule.triggerKind === 'manual_action' && <Button tone="quiet" className="!px-1.5" disabled={!rule.enabled} onClick={() => { void call('earn', { id: rule.id }) }}>打卡</Button>}
+                <Checkbox aria-label={'启用 ' + rule.name} className="shrink-0" checked={rule.enabled}
+                  onChange={event => { void call('saveRule', { id: rule.id, enabled: event.target.checked }) }} />
+                <IconButton label={'编辑 ' + rule.name} onClick={() => open({ type: 'rule', id: rule.id })}><Icon name="edit" /></IconButton>
+              </div>
+            </div>)}</div> : <p className={muted}>暂无积分规则</p>}
+          </Section>
+        </Card>
+        <Card className="min-w-0 !p-3 min-[840px]:!p-4">
+          <Section title="奖励兑换" actions={<Button tone="quiet" className="!gap-1 !px-1.5" onClick={() => open({ type: 'reward' })}><Icon name="plus" />新建奖励</Button>}>
+            {rewards.length ? <div className={dividers}>{rewards.map(item => <div key={item.id} className="flex min-w-0 flex-wrap items-center gap-1.5 py-2">
+              <div className={contentText}>
+                <div className="text-sm font-semibold">{item.name}</div>
+                {item.note && <p className={muted}>{item.note}</p>}
+              </div>
+              <Badge tone="accent">{item.cost} 分</Badge>
+              <Button tone="quiet" className="!px-1.5" disabled={!item.enabled || balance < item.cost} onClick={() => { void call('redeem', { id: item.id }) }}>兑换</Button>
+              <IconButton label={'编辑 ' + item.name} onClick={() => open({ type: 'reward', id: item.id })}><Icon name="edit" /></IconButton>
+            </div>)}</div> : <p className={muted}>暂无奖励</p>}
+          </Section>
+        </Card>
+      </div>
+      <Card data-points-ledger className="min-w-0 !p-3 min-[840px]:!p-4">
+        <Section title="积分明细">
+          {data.ledger.length ? <div className={dividers}>{data.ledger.map(item => <div key={item.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_54px] items-start gap-x-2 py-2.5">
+            <div className="min-w-0 [overflow-wrap:anywhere]">
+              <div className="text-sm font-semibold">{item.title}</div>
+              <time dateTime={item.dayKey} className="text-xs text-[var(--tb-muted)] tabular-nums">{item.dayKey}</time>
+              {item.detail && <div className="text-xs text-[var(--tb-muted)]">{item.detail}</div>}
+            </div>
+            <span className={'pt-1 text-right text-sm font-semibold tabular-nums ' + (item.revokedAt !== null ? 'text-[var(--tb-muted)] line-through'
+              : item.pointsDelta < 0 ? 'text-[var(--tb-danger)]' : 'text-[var(--tb-success)]')}>{signed(item.pointsDelta)}</span>
+            <div className="flex justify-end">
+              {item.revokedAt === null ? <IconButton label={'撤销 ' + item.title} onClick={() => { void call('revoke', { id: item.id }) }}><Icon name="undo" /></IconButton>
+                : <Badge>{item.sourceKey && item.revokedAt === item.createdAt ? '重复' : '已撤销'}</Badge>}
+            </div>
+          </div>)}</div> : <p className={muted}>暂无积分明细</p>}
+        </Section>
+      </Card>
     </div>
-    {state.canSeed && <Button className="justify-self-start" onClick={() => { void call('seed') }}>载入默认规则与奖励</Button>}
-    <Section title="积分规则" actions={<Button tone="quiet" onClick={() => open({ type: 'rule' })}>新增规则</Button>}>
-      {rules.filter(live).length ? rules.filter(live).map(rule => <div key={rule.id} className={surface + ' flex flex-wrap items-center gap-2 p-3'}>
-        <div className="min-w-32 flex-1 [overflow-wrap:anywhere]"><div className="text-sm font-semibold">{rule.name}</div>
-          <div className="mt-1 text-xs text-[var(--tb-muted)]">{triggerLabels[rule.triggerKind]} · +{rule.points}{rule.dailyLimit ? ' · 每日 ' + rule.dailyLimit + ' 次' : ''}</div>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-1">
-          {rule.triggerKind === 'manual_action' && <Button tone="quiet" disabled={!rule.enabled} onClick={() => { void call('earn', { id: rule.id }) }}>打卡</Button>}
-          <Checkbox aria-label={'启用 ' + rule.name} className="shrink-0" checked={rule.enabled}
-            onChange={event => { void call('saveRule', { id: rule.id, enabled: event.target.checked }) }} />
-          <IconButton label={'编辑 ' + rule.name} onClick={() => open({ type: 'rule', id: rule.id })}>⋯</IconButton>
-        </div>
-      </div>) : <p className={muted}>暂无积分规则</p>}
-    </Section>
-    <Section title="奖励池" actions={<Button tone="quiet" onClick={() => open({ type: 'reward' })}>新增奖励</Button>}>
-      {rewards.filter(live).length ? rewards.filter(live).map(item => <div key={item.id} className={surface + ' flex flex-wrap items-center gap-2 p-3'}>
-        <div className="min-w-24 flex-1 [overflow-wrap:anywhere]"><div className="text-sm font-semibold">{item.name} <span className="text-[var(--tb-accent)]">{item.cost} 分</span></div>
-          {item.note && <p className={muted}>{item.note}</p>}
-        </div>
-        <Button tone="quiet" disabled={!item.enabled || balance < item.cost} onClick={() => { void call('redeem', { id: item.id }) }}>兑换</Button>
-        <IconButton label={'编辑 ' + item.name} onClick={() => open({ type: 'reward', id: item.id })}>⋯</IconButton>
-      </div>) : <p className={muted}>暂无奖励</p>}
-    </Section>
-    <Section title="积分流水">
-      {ledger.length ? <div className={surface + ' divide-y divide-solid divide-[var(--tb-border)]'}>{ledger.map(item => <div key={item.id} className="flex min-w-0 items-center gap-2 p-3">
-        <div className={contentText}><div className="text-sm font-semibold">{item.title}</div><div className="text-xs text-[var(--tb-muted)]">{item.dayKey}{item.detail && ' · ' + item.detail}</div></div>
-        <span className="shrink-0 text-sm font-semibold tabular-nums">{item.pointsDelta > 0 ? '+' : ''}{item.pointsDelta}</span>
-        {item.revokedAt === null ? <Button tone="quiet" onClick={() => { void call('revoke', { id: item.id }) }}>撤销</Button>
-          : <Badge>{item.sourceKey && item.revokedAt === item.createdAt ? '重复' : '已撤销'}</Badge>}
-      </div>)}</div> : <p className={muted}>暂无流水</p>}
-    </Section>
   </div>
 }
