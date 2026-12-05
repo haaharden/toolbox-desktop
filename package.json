@@ -12,7 +12,8 @@
     "test": "vitest run",
     "build": "tsc -p packages/sdk && tsc -p packages/ui && node tools/build-host.mjs && vite build --config apps/host/vite.config.ts",
     "start": "electron apps/host",
-    "test:electron": "node tools/test-electron.mjs"
+    "test:electron": "node tools/test-electron.mjs",
+    "dist:win": "node tools/build-release.mjs"
   },
   "devDependencies": {
     "@tailwindcss/node": "^4.2.0",
@@ -24,6 +25,7 @@
     "@types/yauzl": "^3.4.0",
     "@types/yazl": "^3.3.1",
     "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "tailwindcss": "^4.2.0",
     "typescript": "~5.9.3",
