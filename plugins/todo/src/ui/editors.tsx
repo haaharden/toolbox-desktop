@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { Badge, Button, Checkbox, Select } from '@toolbox/ui'
-import { dayKey } from '../dates'
 import { live } from '../model'
 import type { Habit, Snapshot, Todo } from '../model'
 import { EditorDialog, Field, Options, TextField, formCheck, formNumber, formOptional, formText, horizonLabels, moodLabels,
@@ -38,13 +37,12 @@ function todoForm(form: FormData) {
   return { text: formText(form, 'text'), planId: formOptional(form, 'planId'), categoryId: formOptional(form, 'categoryId'),
     pinned: formCheck(form, 'pinned'), planScope: formOptional(form, 'planScope'), planTarget: formOptional(form, 'planTarget'),
     strongAlert: formCheck(form, 'strongAlert'),
-    reminder: formCheck(form, 'hasReminder') ? { date: formText(form, 'reminderDate'), time: formText(form, 'time'), timeZone: formText(form, 'timeZone'),
+    reminder: formCheck(form, 'hasReminder') ? { date: formText(form, 'reminderDate'), time: formText(form, 'time'),
       repeat: { kind: formText(form, 'repeat'), interval: formNumber(form, 'interval') ?? 1, weekdays: weekdays(form) } } : null }
 }
 
 function TodoFields({ item: current, parent: currentParent, state }: { item?: Todo; parent?: Todo; state: Snapshot }) {
-  const [{ item, parent, today, zone, reminderDay }] = useState(() => ({ item: current, parent: currentParent, today: state.today,
-    zone: state.settings.reminderTimeZone, reminderDay: dayKey(Date.now(), state.settings.reminderTimeZone) }))
+  const [{ item, parent, today }] = useState(() => ({ item: current, parent: currentParent, today: state.today }))
   const [hasReminder, setHasReminder] = useState(Boolean(item?.reminder))
   const [recurrence, setRecurrence] = useState(item?.reminder?.repeat.kind ?? 'none')
   const [scope, setScope] = useState(item?.planScope ?? parent?.planScope ?? (item || parent ? '' : 'day'))
@@ -67,9 +65,8 @@ function TodoFields({ item: current, parent: currentParent, state }: { item?: To
       <Checkbox checked={hasReminder} onChange={event => setHasReminder(event.target.checked)}>设置提醒</Checkbox></div>
     {hasReminder && <>
       <input type="hidden" name="hasReminder" value="yes" />
-      <div className="grid min-w-0 grid-cols-2 gap-2"><TextField name="reminderDate" label="提醒日期" value={initial?.date ?? reminderDay} type="date" required />
+      <div className="grid min-w-0 grid-cols-2 gap-2"><TextField name="reminderDate" label="提醒日期" value={initial?.date ?? today} type="date" required />
         <TextField name="time" label="提醒时间" value={initial?.time ?? '19:00'} type="time" required /></div>
-      <TextField name="timeZone" label="提醒时区" value={initial?.timeZone ?? zone} />
       <Options name="repeat" label="重复" value={recurrence} choices={recurrenceLabels} onChange={setRecurrence} />
       {recurrence !== 'none' && <TextField name="interval" type="number" min={1} label="重复间隔" value={initial?.repeat.interval ?? 1} required />}
       {recurrence === 'weekly' && <Days value={initial?.repeat.weekdays ?? []} />}
@@ -117,7 +114,6 @@ function SettingsFields({ state, call }: { state: Snapshot; call: Call }) {
     {Object.values(state.sync.warnings).length > 0 && <div role="status" className="grid gap-1 text-sm text-[var(--tb-warning)]">
       {Object.entries(state.sync.warnings).map(([key, value]) => <p key={key} className="m-0 [overflow-wrap:anywhere]">{value}</p>)}
     </div>}
-    <TextField name="reminderTimeZone" label="默认提醒时区" value={s.reminderTimeZone} />
     <Checkbox name="showDone" defaultChecked={s.showDone}>显示已完成待办</Checkbox>
   </>
 }
@@ -256,7 +252,7 @@ export function Edit({ editor, state, call, close, lock }: { editor: Editor; sta
       save = form => {
         const disconnect = formCheck(form, 'clearPat')
         return call('configure', { githubSyncEnabled: !disconnect && formCheck(form, 'githubSyncEnabled'),
-          githubSyncRepo: formText(form, 'githubSyncRepo'), reminderTimeZone: formText(form, 'reminderTimeZone'), showDone: formCheck(form, 'showDone'),
+          githubSyncRepo: formText(form, 'githubSyncRepo'), showDone: formCheck(form, 'showDone'),
           pat: disconnect ? null : formText(form, 'pat') || undefined })
       }
       break

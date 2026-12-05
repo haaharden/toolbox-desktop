@@ -165,18 +165,6 @@ function weekStart(key: string) {
   return monday.toISOString().slice(0, 10)
 }
 
-export function advanceReminders(data: Documents['todos'], now: number) {
-  const due: Todo[] = []
-  for (const value of data.todos) {
-    const reminder = value.reminder
-    if (!live(value) || value.done || !reminder || reminder.nextAt === null || reminder.nextAt > now) continue
-    due.push(value)
-    value.reminder = { ...reminder, lastFiredAt: now, nextAt: reminder.repeat.kind === 'none' ? null : nextOccurrence(reminder, now) }
-    value.updatedAt = now
-  }
-  return due
-}
-
 export function habitDue(value: Habit, weekday: number) {
   return !value.archived && live(value) && (value.frequencyKind !== 'weekdays' || value.weekdays.includes(weekday))
 }

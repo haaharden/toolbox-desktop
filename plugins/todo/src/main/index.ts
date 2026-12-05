@@ -1,5 +1,5 @@
 import type { DesktopPluginMain } from '@toolbox/sdk'
-import { handlers, pluginActions } from './commands'
+import { pluginActions } from './actions'
 import { TodoService } from './service'
 
 let service: TodoService | undefined
@@ -19,7 +19,7 @@ const entry: DesktopPluginMain = {
     await active?.stop()
   },
   actions: pluginActions(current),
-  get rpc() { return handlers(current()) },
+  get rpc() { return current().rpc },
 }
 
 export default entry

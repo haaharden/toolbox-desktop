@@ -51,10 +51,16 @@ function timestamped<S extends Record<string, Decoder<unknown>>>(fields: S) {
 const recentChecks: Decoder<Record<string, number>> = defaultTo((value, path) => Object.fromEntries(
   Object.entries(record(value, path)).map(([key, time]) => [/^\d{4}-\d{2}-\d{2}$/.test(key) ? key : invalid(path), integer(time, path)])), () => ({}))
 export const DEFAULT_ZONE = 'Asia/Shanghai'
+const validZones = new Set([DEFAULT_ZONE])
 export function validZone(value: string) {
-  if (/^[+-]/.test(value)) return DEFAULT_ZONE
-  try { new Intl.DateTimeFormat('en', { timeZone: value }); return value }
+  if (validZones.has(value)) return value
+  if (!value || /^[+-]/.test(value)) return DEFAULT_ZONE
+  try { new Intl.DateTimeFormat('en', { timeZone: value }) }
   catch { return DEFAULT_ZONE }
+  // Keep the original IANA spelling in synced records, and bound the cache for arbitrary input.
+  if (validZones.size >= 128) validZones.clear()
+  validZones.add(value)
+  return value
 }
 export const category = object({ id: string, name: string, updatedAt: zero, deletedAt: nullableInt, collapsed: flag })
 export const repeatKinds = ['none', 'daily', 'weekly', 'monthly', 'yearly'] as const
@@ -126,14 +132,12 @@ export const planDone = (value: Plan) => value.done || value.status === 'complet
 export interface Settings {
   githubSyncEnabled: boolean
   githubSyncRepo: string
-  reminderTimeZone: string
   showDone: boolean
   lastSyncAt: number | null
   collapsedTasks: string[]
   habitRemindedOn: Record<string, string>
 }
-export const settingsDecoder: Decoder<Settings> = (v, p) => object({ githubSyncEnabled: flag, githubSyncRepo: text,
-  reminderTimeZone: (zone, path) => validZone(defaultTo(string, DEFAULT_ZONE)(zone, path)), showDone: yes,
+export const settingsDecoder: Decoder<Settings> = (v, p) => object({ githubSyncEnabled: flag, githubSyncRepo: text, showDone: yes,
   lastSyncAt: nullableInt, collapsedTasks: dates, habitRemindedOn: defaultTo((value, path) => Object.fromEntries(
     Object.entries(record(value, path)).map(([id, day]) => [id, string(day, path)])), () => ({})) })(v, p, true)
 export interface SyncStatus { running: boolean; warnings: Partial<Record<DocumentKey | 'connection', string>> }
