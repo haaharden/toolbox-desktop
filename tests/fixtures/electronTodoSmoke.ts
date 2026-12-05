@@ -53,11 +53,29 @@ export async function todoSmoke(key: string) {
     })()`)
   }
   const nav = 'nav[aria-label="待办主导航"]'
-  async function show(title: string, domain: string) {
-    assert(await button(title, nav))
-    await wait('[data-domain="' + domain + '"]')
+  const sidebar = '[data-todo-sidebar]'
+  const workspace = '[data-todo-workspace]'
+  async function assertNoOverflow() {
+    const widths = await evaluate<{ width: number; content: number }[]>(`[document.querySelector('main'), ${element('[data-desk-todo]')},
+      ${element(workspace)}, ${element(nav)}].map(node => ({ width: node.clientWidth, content: node.scrollWidth }))`)
+    assert(widths.every(({ width, content }) => width > 0 && content <= width), JSON.stringify(widths))
+  }
+  async function show(domain: string) {
+    const trigger = nav + ' [data-domain="' + domain + '"]'
+    await click(trigger)
+    await wait('[data-todo-workspace="' + domain + '"]')
+    await wait(trigger, '&& ' + element(trigger) + '.getAttribute("aria-current") === "page"')
+    await assertNoOverflow()
   }
   await wait('input[aria-label="快速添加待办"]')
+  function assertSize(width: number, height: number) {
+    const { width: actualWidth, height: actualHeight } = window.getBounds()
+    // Electron can round the native minimum window size up at fractional Windows scale factors.
+    assert(Math.abs(actualWidth - width) <= 2 && Math.abs(actualHeight - height) <= 2, `${actualWidth}×${actualHeight}`)
+  }
+  assertSize(440, 540)
+  assert.equal(await evaluate(`${element(sidebar)}.getBoundingClientRect().bottom <= ${element(workspace)}.getBoundingClientRect().top`), true)
+  await assertNoOverflow()
   for (const theme of ['dark', 'light']) {
     await evaluate('window.toolboxHost.updateSettings({ theme: ' + JSON.stringify(theme) + ' })')
     await wait('[data-desk-todo]', '&& getComputedStyle(' + element('[data-desk-todo]') + ').colorScheme === ' + JSON.stringify(theme))
@@ -68,7 +86,7 @@ export async function todoSmoke(key: string) {
   await click('form button[type="submit"]')
   await wait('[data-task-title]', '&& ' + element('[data-task-title]') + '.textContent === ' + JSON.stringify(draftTitle))
   const taskId = ((await todoRpc('state') as Snapshot).docs.todos.todos.find(item => item.text === draftTitle))!.id
-  assert(await button('全部', '[data-domain="todo"]'))
+  assert(await button('全部', workspace))
   const editor = '[role="tabpanel"]:not([hidden]) button[aria-label=' + JSON.stringify('编辑 ' + draftTitle) + ']'
   await click(editor)
   await wait('dialog[open] textarea[name="text"]')
@@ -90,6 +108,7 @@ export async function todoSmoke(key: string) {
   assert(edited.strongAlert && edited.pinned)
   await click(visibleCard + ' button[aria-label=' + JSON.stringify('编辑 ' + task) + ']')
   await wait('dialog[open] input[name="hasReminder"]')
+  assert.equal(await evaluate(`${element('dialog[open]')}.textContent.includes('提醒时区')`), false)
   await evaluate(`(() => {
     const label = [...${element('dialog[open]')}.querySelectorAll('label')].find(label => label.textContent === '设置提醒');
     label.querySelector('input').click();
@@ -97,9 +116,9 @@ export async function todoSmoke(key: string) {
   await click('dialog[open] button[type="submit"]')
   await wait(visibleCard, '&& !' + element(visibleCard) + '.textContent.includes("强提醒")')
   assert.equal((await currentTask())?.reminder, null)
-  assert(await button('今日', '[data-domain="todo"]'))
+  assert(await button('今日', workspace))
   await wait(visibleTitle, '&& ' + element(visibleTitle) + '.textContent === ' + JSON.stringify(task))
-  assert(await button('添加子任务', visibleCard))
+  await click(visibleCard + ' button[aria-label="添加子任务"]')
   await wait('dialog[open] textarea[name="text"]')
   await fill('dialog textarea[name="text"]', '子任务同样左对齐')
   await click('dialog[open] button[type="submit"]')
@@ -109,24 +128,25 @@ export async function todoSmoke(key: string) {
     const row = card.querySelector('[data-task-row]');
     const check = row.querySelector('input').getBoundingClientRect();
     const title = row.querySelector('[data-task-title]');
-    const action = row.querySelector('button').getBoundingClientRect();
+    const action = row.querySelector('button[aria-label="添加子任务"]').getBoundingClientRect();
+    const lastAction = row.querySelector('button[aria-label^="编辑 "]').getBoundingClientRect();
     const rect = title.getBoundingClientRect();
     return { card: card.clientWidth, row: row.scrollWidth, check: check.width, title: rect.width, action: action.width,
-      overlap: check.right > rect.left || rect.right > action.left || action.right > card.getBoundingClientRect().right,
+      overlap: check.right > rect.left || rect.right > action.left || lastAction.right > card.getBoundingClientRect().right,
       wrapped: rect.height > 1.8 * parseFloat(getComputedStyle(title).lineHeight) };
   })()`)
   assert(taskGeometry.check >= 15 && taskGeometry.wrapped && !taskGeometry.overlap && taskGeometry.row <= taskGeometry.card, JSON.stringify(taskGeometry))
-  await show('规划', 'plan')
-  assert(await button('新建规划', '[data-domain="plan"]'))
+  await assertNoOverflow()
+  await show('plans')
+  assert(await button('新建规划', sidebar))
   await wait('dialog[open] input[name="title"]')
   const plan = '明确并持续跟进本阶段目标'.repeat(5)
   await fill('dialog input[name="title"]', plan)
   await click('dialog[open] button[type="submit"]')
   await wait('[data-plan-title]', '&& ' + element('[data-plan-title]') + '.textContent === ' + JSON.stringify(plan))
-  const planGeometry = await evaluate<{ barWidth: number; buttonWidths: number[]; overlap: boolean; sameRow: boolean; navFits: boolean }>(`(() => {
+  const planGeometry = await evaluate<{ barWidth: number; buttonWidths: number[]; overlap: boolean; sameRow: boolean }>(`(() => {
     const card = ${element('[data-plan-card]')};
     const box = card.getBoundingClientRect();
-    const nav = ${element(nav)}.getBoundingClientRect();
     const row = card.querySelector('[data-plan-row]');
     const check = row.querySelector('input').getBoundingClientRect();
     const title = row.querySelector('[data-plan-title]').getBoundingClientRect();
@@ -136,17 +156,25 @@ export async function todoSmoke(key: string) {
     return { barWidth: actions.clientWidth, buttonWidths: buttons.map(b => b.width),
       overlap: check.right > title.left || title.right > tags.left || tags.right > box.right || buttons.at(-1).right > box.right
         || buttons.some((value, index) => index > 0 && buttons[index - 1].right > value.left),
-      sameRow: buttons.every(value => value.top === buttons[0].top),
-      navFits: nav.left > box.left && nav.right <= box.right && document.querySelector('main').scrollWidth === document.querySelector('main').clientWidth };
+      sameRow: buttons.every(value => value.top === buttons[0].top) };
   })()`)
-  assert(!planGeometry.overlap && planGeometry.sameRow && planGeometry.navFits, JSON.stringify(planGeometry))
-  await show('思考', 'thinking')
+  assert(!planGeometry.overlap && planGeometry.sameRow, JSON.stringify(planGeometry))
+  await assertNoOverflow()
+  await show('thinking')
   await wait('button[role="tab"][aria-selected="true"]', '&& ' + element('button[role="tab"][aria-selected="true"]') + '.textContent === "主题思考"')
-  assert(await button('日记', '[data-domain="thinking"]'))
-  await wait('[data-domain="thinking"] [role="tabpanel"]:not([hidden]) button')
-  await show('积分', 'points')
-  assert(await button('载入默认规则与奖励', '[data-domain="points"]'))
-  await wait('[data-domain="points"] input[aria-label="启用 今日学习 25 分钟"]')
+  assert(await button('日记', workspace))
+  await wait(workspace + ' [role="tabpanel"] button')
+  assert(await button('周报', workspace))
+  await wait('dialog[open] input[name="title"]', '&& ' + element('dialog[open] input[name="title"]') + '.value === "周报"')
+  assert(await button('取消', 'dialog[open]'))
+  await assertNoOverflow()
+  await show('points')
+  assert(await button('载入默认规则与奖励', workspace))
+  await wait(workspace + ' input[aria-label="启用 今日学习 25 分钟"]')
+  await click(sidebar + ' button[aria-label="待办设置"]')
+  await wait('dialog[open] input[name="showDone"]')
+  assert.equal(await evaluate(`${element('dialog[open]')}.textContent.includes('提醒时区')`), false)
+  assert(await button('取消', 'dialog[open]'))
   const saveDirectory = join(data, 'plugins', 'todo', 'data')
   const saved = JSON.parse(await readFile(join(saveDirectory, 'todos.json'), 'utf8'))
   const savedParent = saved.todos.find((value: { text: string }) => value.text === task)
@@ -155,9 +183,85 @@ export async function todoSmoke(key: string) {
   assert(saved.plans.some((value: { title: string }) => value.title === plan))
   await win.load()
   await wait('[data-task-title]', '&& ' + element('[data-task-title]') + '.textContent === ' + JSON.stringify(task))
-  await show('规划', 'plan')
+  window.setSize(1280, 800)
+  assertSize(1280, 800)
+  await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 208')
+  async function assertColumns(leftSelector: string, rightSelector: string, fixedWidth: number, fixedSide: 'left' | 'right' = 'right') {
+    await wait(rightSelector)
+    const geometry = await evaluate<{ gap: number; top: number; width: number; left: number; right: number }>(`(() => {
+      const left = ${element(leftSelector)}.getBoundingClientRect();
+      const right = ${element(rightSelector)}.getBoundingClientRect();
+      return { gap: right.left - left.right, top: right.top - left.top, width: ${fixedSide}.width, left: left.width, right: right.width };
+    })()`)
+    assert(geometry.gap >= 0 && Math.abs(geometry.top) < 2 && Math.abs(geometry.width - fixedWidth) < 2, JSON.stringify(geometry))
+    await assertNoOverflow()
+    return geometry
+  }
+  const desktop = await assertColumns(sidebar, workspace, 208, 'left')
+  assert(desktop.right > 900, JSON.stringify(desktop))
+  await assertColumns('[data-task-stream]', '[data-task-context]', 296)
+  const wideEdit = '[data-task-row] button[aria-label=' + JSON.stringify('编辑 ' + task) + ']'
+  const actionOpacity = 'getComputedStyle(' + element(wideEdit) + '.parentElement).opacity'
+  if (await evaluate('matchMedia("(hover:hover) and (pointer:fine)").matches')) {
+    assert.equal(await evaluate(actionOpacity), '0')
+    await evaluate(element(wideEdit) + '.focus()')
+    assert.equal(await evaluate(actionOpacity), '1')
+  }
+
+  const secondPlan = '宽屏第二张规划纸'
+  await todoRpc('savePlan', { title: secondPlan })
+  await show('plans')
+  const cards = '[data-plan-grid] > [data-plan-card]'
+  await wait(cards + ':nth-child(2)')
+  const gridWidth = await evaluate<number>(`(${element('[data-plan-grid]')}.clientWidth - 16) / 2`)
+  await assertColumns(cards + ':first-child', cards + ':nth-child(2)', gridWidth)
+  const secondCard = await evaluate<number>(`[...${element('[data-plan-grid]')}.children].findIndex(card => card.textContent.includes(${JSON.stringify(secondPlan)})) + 1`)
+  assert(await button('编辑', cards + ':nth-child(' + secondCard + ')'))
+  await wait('dialog[open] form')
+  assert(await button('删除', 'dialog[open] form'))
+  const confirm = 'dialog[open]:not(:has(form))'
+  await wait(confirm)
+  assert(await button('取消', confirm))
+  await wait('dialog[open] form')
+  assert(await button('删除', 'dialog[open] form'))
+  await wait(confirm)
+  assert(await button('确认删除', confirm))
   await wait('[data-plan-title]', '&& ' + element('[data-plan-title]') + '.textContent === ' + JSON.stringify(plan))
+  const currentPlans = (await todoRpc('state') as Snapshot).docs.todos.plans
+  assert(currentPlans.some(value => value.title === secondPlan && value.deletedAt !== null))
+
+  const thought = await todoRpc('saveThought', { title: '宽屏主题', content: '在阅读区查看完整主题正文。' }) as { id: string }
+  await show('thinking')
+  await assertColumns('[data-thinking-index]', '[data-thinking-reader]', 300, 'left')
+  await click('[data-thinking-index] button[aria-pressed="false"]:not([aria-label])')
+  await wait('[data-thinking-reader] article', '&& ' + element('[data-thinking-reader] article') + '.textContent.includes("在阅读区查看完整主题正文。")')
+  await click('[data-thinking-reader] button[aria-label="星标"]')
+  await wait('[data-thinking-reader] button[aria-label="取消星标"]')
+  assert((await todoRpc('state') as Snapshot).docs.thoughts.thoughts.some(item => item.id === thought.id && item.pinned))
+  await show('points')
+  await assertColumns('[data-points-summary]', '[data-points-ledger]', 360)
+
+  // Supply the state event a global hotkey would publish without taking OS focus.
+  const snapshot = await todoRpc('state') as Snapshot
+  const hotkeyState = { ...snapshot, revision: snapshot.revision + 1, quickAdd: snapshot.quickAdd + 1 }
+  const invoke = manager.invoke
+  manager.invoke = (id, revision, method, payload) => id === installed.id && method === 'state'
+    ? Promise.resolve(hotkeyState) : invoke.call(manager, id, revision, method, payload)
+  try {
+    const quickInput = 'input[aria-label="快速添加待办"]'
+    const quickFocus = `${root}?.activeElement === ${element(quickInput)}`
+    contents.send('tb:event', installed.id, 'state', hotkeyState)
+    await wait(quickInput, '&& ' + quickFocus)
+    const hostRail = 'nav[aria-label="Toolbox 导航"]'
+    await evaluate(`document.querySelector('${hostRail} button[aria-label="全局设置"]').click()`)
+    assert.equal(await evaluate(`Boolean(${element('[data-desk-todo]')})`), false)
+    await evaluate(`document.querySelector('${hostRail} button[title="待办与规划"]').click()`)
+    await wait(quickInput)
+    assert.equal(await evaluate(quickFocus), false)
+  } finally {
+    manager.invoke = invoke
+  }
   assert.deepEqual(errors, [])
-  console.log('Electron ' + process.versions.electron + ' | Todo baseline signature and autostart, four domains, real RPC and disk persistence, concurrent reminder edits, 440px task and plan layout passed')
+  console.log('Electron ' + process.versions.electron + ' | Todo baseline signature and autostart, four domains, real RPC and disk persistence, concurrent reminder edits, local-time editors, confirmed deletion, quick-add focus across remounts, 440×540 and 1280×800 layouts passed')
   app.quit()
 }
