@@ -22,14 +22,16 @@ describe('signed .tbdx bundles', () => {
     expect(await readFile(join(out, 'sample-1.0.0.tbdx.manifest.json'), 'utf8')).toBe(json)
     const verified = await verifyBundle(archive, json, key.publicKey)
     expect(verified.manifest).toEqual(manifest)
+    expect(verified.files.get('main.mjs')?.toString()).not.toContain('node:module')
     expect(verified.files.get('ui.mjs')?.toString()).toContain('toolbox.runtime.v1')
     expect(verified.files.get('assets/toolbox-utilities.css')?.toString()).toContain('padding: 13px;')
   })
 
   it.each([
-    ['main.cjs', 'const { sep } = require("node:path"); module.exports = { onActivate() { return sep } }'],
+    ['main.cjs', 'const { sep } = require("node:path"); const { basename } = require(["node:", "path"].join("")); const suffix = require("./local.cjs"); module.exports = { onActivate() { return sep + basename(suffix) } }'],
     ['main.mjs', 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url); export const onActivate = () => require("node:path").sep'],
     ['shadowed-global.mjs', 'const globalThis = { suffix: "" }; export const onActivate = () => require("node:path").sep + globalThis.suffix'],
+    ['shim-alias.mjs', 'import { basename as __toolbox_createRequire } from "node:path"; export const onActivate = () => require("node:path").sep + __toolbox_createRequire("")'],
   ])('packages %s with Node built-in require into an importable ESM module', async (mainEntry, source) => {
     const plugin = await scratch()
     const pem = join(plugin, 'temporary.pem')
@@ -37,6 +39,7 @@ describe('signed .tbdx bundles', () => {
       writeFile(pem, key.privateKey),
       writeFile(join(plugin, 'plugin.json'), JSON.stringify({ ...manifest, mainEntry })),
       writeFile(join(plugin, mainEntry), source),
+      writeFile(join(plugin, 'local.cjs'), 'module.exports = ""'),
       writeFile(join(plugin, manifest.uiEntry), 'export default function Sample() {}'),
     ])
     const { bytes, signed } = await packPlugin(plugin, { key: pem, out: join(plugin, 'out') })

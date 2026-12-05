@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHash, createPrivateKey, sign } from 'node:crypto'
 import { lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { build } from 'esbuild'
@@ -12,6 +12,7 @@ import { canonicalPayload, isP256, MAX_BUNDLE_SIZE, MAX_ENTRIES, MAX_UNPACKED_SI
 
 const repo = fileURLToPath(new URL('../', import.meta.url))
 const relativeKey = '../mobile/keystore/pi-hot-signing-private.pem'
+const nodeRequireShim = fileURLToPath(new URL('./node-require-shim.mjs', import.meta.url))
 
 async function readSigningKey(key) {
   if (key) return readFile(key)
@@ -49,16 +50,32 @@ function sharedRuntime(platform) {
 }
 
 async function compileEntry(entry, out, platform) {
+  const options = { write: false, bundle: true, format: 'esm', platform, target: 'es2023' }
   const result = await build({
-    entryPoints: [entry], outfile: out, write: false, bundle: true,
-    format: 'esm', platform, target: 'es2023', jsx: 'automatic',
-    banner: platform === 'node' ? {
-      js: 'import { createRequire as __toolbox_createRequire } from "node:module"; const require = __toolbox_createRequire(import.meta.url);',
-    } : undefined,
+    ...options, entryPoints: [entry], outfile: out, jsx: 'automatic',
     plugins: [sharedRuntime(platform)], define: { 'process.env.NODE_ENV': '"production"' },
   })
   if (result.outputFiles.length !== 1) throw new Error('Use Tailwind utilities and place static files in assets/')
-  return result.outputFiles[0].contents
+  const [output] = result.outputFiles
+  if (platform !== 'node') return output.contents
+
+  // Bundle local requires first, then let esbuild bind the runtime helper's remaining require references.
+  const nodeBundle = await build({
+    ...options,
+    stdin: {
+      contents: 'import { require } from ' + JSON.stringify(nodeRequireShim) + ';\n' + output.text,
+      resolveDir: dirname(entry), sourcefile: out,
+    },
+    plugins: [{
+      name: 'toolbox-node-require',
+      setup(builder) {
+        builder.onResolve({ filter: /node-require-shim\.mjs$/ }, ({ path }) => {
+          if (path === nodeRequireShim) return { path, sideEffects: false }
+        })
+      },
+    }],
+  })
+  return nodeBundle.outputFiles[0].contents
 }
 
 async function collectAssets(directory, files, path = 'assets') {
