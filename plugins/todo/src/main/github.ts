@@ -27,16 +27,18 @@ export class GithubContents {
   private readonly options: RequestInit
   private readonly token: string
 
-  constructor(repo: string, pat: string, signal?: AbortSignal, private readonly fetcher = fetch) {
+  constructor(repo: string, pat: string, private readonly signal?: AbortSignal, private readonly fetcher = fetch) {
     this.token = normalizePat(pat)
     this.url = api + repositoryName(repo)
     this.options = { headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + this.token,
-      'X-GitHub-Api-Version': '2022-11-28' }, redirect: 'error', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000) }
+      'X-GitHub-Api-Version': '2022-11-28' }, redirect: 'error' }
   }
 
   private async request(path: string, options?: RequestInit) {
     try {
-      return await this.fetcher(this.url + path, { ...this.options, ...options, headers: { ...this.options.headers, ...options?.headers } })
+      const timeout = AbortSignal.timeout(60_000)
+      const signal = this.signal ? AbortSignal.any([this.signal, timeout]) : timeout
+      return await this.fetcher(this.url + path, { ...this.options, ...options, signal, headers: { ...this.options.headers, ...options?.headers } })
     } catch (error) {
       throw new Error(githubErrorMessage(error, this.token))
     }

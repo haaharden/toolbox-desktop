@@ -1,12 +1,16 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { PluginHostContext } from '@toolbox/sdk'
-import { dayKey, localZone, wallToEpoch } from '../dates'
-import { decodeDocument, documentKeys, settingsDecoder } from '../model'
+import { dayKey, localZone } from '../dates'
+import { documentKeys, settingsDecoder, validZone } from '../model'
 import type { DocumentKey, Documents, Settings, Snapshot, SyncStatus, Todo } from '../model'
-import { cloudNames, GithubContents, githubErrorMessage, normalizePat, repositoryName } from './github'
-import { canonical, equivalentForUpload, forCloud, merge, preserveLocalFold } from './merge'
+import { GithubContents, githubErrorMessage, normalizePat, repositoryName } from './github'
+import { canonical, merge } from './merge'
 import { rewardCatalogEmpty, revoke, seedRewards } from './rewards'
-import { advanceReminders, habitDue } from './state'
+import { handlers } from './rpc'
+import { advanceReminders, ReminderScheduler } from './scheduler'
 import { Storage } from './storage'
+import { syncDocuments } from './sync'
+import type { SyncUpdate } from './sync'
 
 const secretKey = 'github_pat'
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
@@ -14,13 +18,16 @@ type ChangeOrigin = 'local' | 'cloud' | 'preferences'
 type Undo = { before: Todo[]; after: Map<string, Todo>; ledger: Set<string> }
 
 export class TodoService {
+  readonly rpc = handlers(this)
+  readonly zone: string
   private readonly storage: Storage
+  private readonly reminders: ReminderScheduler
   private docs!: Documents
   private settings!: Settings
   private pat?: string
   private sync: SyncStatus = { running: false, warnings: {} }
   private chain = Promise.resolve()
-  private syncRun?: Promise<Snapshot>
+  private syncRun?: Promise<void>
   private followUpSync = false
   private connection = new AbortController()
   private debounce?: ReturnType<typeof setTimeout>
@@ -33,7 +40,9 @@ export class TodoService {
   private undo?: Undo
   private reminderBusy = false
 
-  constructor(private readonly ctx: PluginHostContext, private readonly fetcher = fetch, readonly clock = Date.now, readonly zone = localZone) {
+  constructor(private readonly ctx: PluginHostContext, private readonly fetcher = fetch, readonly clock = Date.now, zone = localZone) {
+    this.zone = validZone(zone)
+    this.reminders = new ReminderScheduler(this.zone)
     this.storage = new Storage(ctx.dataDir)
   }
 
@@ -87,16 +96,18 @@ export class TodoService {
   private async write(draft: Documents, settings: Settings, origin: ChangeOrigin, now: number) {
     const changes: Partial<Documents & { settings: Settings }> = {}
     const writeDocument = <K extends DocumentKey>(key: K) => {
-      if (canonical(this.docs[key]) === canonical(draft[key])) return
-      if (origin === 'local') draft[key] = merge(key, draft[key], draft[key], now)
-      if (canonical(this.docs[key]) !== canonical(draft[key])) changes[key] = draft[key]
+      const previous = this.docs[key], next = draft[key]
+      if (isDeepStrictEqual(previous, next)) return
+      const value = origin === 'local' ? merge(key, next, next, now) : next
+      if (origin !== 'local' || !isDeepStrictEqual(previous, value)) changes[key] = value
     }
     documentKeys.forEach(writeDocument)
-    if (canonical(this.settings) !== canonical(settings)) changes.settings = settings
+    if (!isDeepStrictEqual(this.settings, settings)) changes.settings = settings
     if (!Object.keys(changes).length) return false
     await this.storage.commit(changes)
-    this.docs = draft
-    this.settings = settings
+    const { settings: savedSettings, ...documents } = changes
+    this.docs = { ...this.docs, ...documents }
+    if (savedSettings) this.settings = savedSettings
     if (origin === 'local' && documentKeys.some(key => changes[key] !== undefined)) this.scheduleSync()
     return true
   }
@@ -130,7 +141,7 @@ export class TodoService {
     return this.locked(async () => {
       const action = this.undo
       if (!action) return
-      const draft = structuredClone(this.docs)
+      const draft = { ...this.docs, todos: structuredClone(this.docs.todos), rewards: structuredClone(this.docs.rewards) }
       const now = this.clock()
       for (const previous of action.before) {
         const index = draft.todos.todos.findIndex(row => row.id === previous.id)
@@ -170,6 +181,8 @@ export class TodoService {
       if (changed) {
         this.connection.abort()
         this.connection = new AbortController()
+        this.syncRun = undefined
+        this.followUpSync = false
         this.remoteEmpty = false
         this.sync = { running: false, warnings: {} }
         this.scheduleSync()
@@ -199,7 +212,8 @@ export class TodoService {
 
   private scheduleSync() {
     clearTimeout(this.debounce)
-    if (this.settings.githubSyncEnabled) this.debounce = setTimeout(() => {
+    this.debounce = undefined
+    if (this.settings.githubSyncEnabled && this.pat) this.debounce = setTimeout(() => {
       this.debounce = undefined
       if (this.syncRun) this.followUpSync = true
       else this.runSync()
@@ -207,29 +221,36 @@ export class TodoService {
   }
 
   private runSync() {
-    if (this.ready) void this.syncNow().catch(error => console.warn('Todo sync:', githubErrorMessage(error, this.pat)))
+    if (this.ready && this.settings.githubSyncEnabled && this.pat && !this.syncRun) {
+      const pat = this.pat
+      void this.startSync(pat).catch(error => console.warn('Todo sync:', githubErrorMessage(error, pat)))
+    }
   }
+
   private runReminders() { void this.reminderTick().catch(error => console.warn('Todo reminder:', errorMessage(error))) }
 
   async reminderTick() {
-    if (this.reminderBusy) return
+    if (!this.ready || this.reminderBusy) return
+    const now = this.clock(), date = dayKey(now, this.zone)
+    if (date === this.today && !this.reminders.hasDue(this.docs.todos, this.settings, now, date)) return
     this.reminderBusy = true
     try {
-      const due = await this.change((docs, settings, now) => {
-        const todos = advanceReminders(docs.todos, now)
-        const date = dayKey(now, settings.reminderTimeZone)
-        const weekday = new Date(date + 'T00:00:00Z').getUTCDay()
-        const habits = docs.todos.habits.filter(item => {
-          if (!item.reminderTime || !habitDue(item, weekday) || settings.habitRemindedOn[item.id] === date || item.completedDates.includes(date)) return false
-          const at = wallToEpoch(date, item.reminderTime, settings.reminderTimeZone)
-          if (at === null || at > now || now - at > 5 * 60_000) return false
-          settings.habitRemindedOn = { ...settings.habitRemindedOn, [item.id]: date }
-          return true
-        })
-        return { todos, habits }
+      const due = await this.locked(async () => {
+        const now = this.clock(), date = dayKey(now, this.zone)
+        const due = this.reminders.collect(this.docs.todos, this.settings, now, date)
+        let changed = false
+        if (due.todos.length || due.habits.length) {
+          const docs = { ...this.docs, todos: advanceReminders(this.docs.todos, due.todos, now) }
+          const settings = due.habits.length ? { ...this.settings, habitRemindedOn: { ...this.settings.habitRemindedOn,
+            ...Object.fromEntries(due.habits.map(habit => [habit.id, date])) } } : this.settings
+          changed = await this.write(docs, settings, 'local', now)
+        }
+        if (changed || date !== this.today) {
+          this.today = date
+          this.publish()
+        }
+        return due
       })
-      const today = dayKey(this.clock(), this.zone)
-      if (today !== this.today) { this.today = today; this.publish() }
       for (const task of due.todos) this.notify('待办提醒', task.text, task.strongAlert)
       for (const habit of due.habits) this.notify('习惯提醒', habit.name, habit.strongAlert === true)
     } finally { this.reminderBusy = false }
@@ -240,12 +261,17 @@ export class TodoService {
   }
 
   async syncNow(): Promise<Snapshot> {
-    if (this.syncRun) return this.syncRun
+    if (this.syncRun) await this.syncRun
+    else if (this.ready && this.settings.githubSyncEnabled && this.pat) await this.startSync(this.pat)
+    return this.snapshot()
+  }
+
+  private startSync(pat: string) {
     clearTimeout(this.debounce)
     this.debounce = undefined
-    if (!this.ready || !this.settings.githubSyncEnabled || !this.pat) return this.snapshot()
-    const signal = this.connection.signal
-    const run = this.syncAll(this.settings.githubSyncRepo, this.pat, signal).finally(() => {
+    const signal = this.connection.signal, repo = this.settings.githubSyncRepo
+    const run = Promise.resolve().then(() => this.syncAll(repo, pat, signal)).finally(() => {
+      if (this.syncRun !== run) return
       this.syncRun = undefined
       if (this.followUpSync) {
         this.followUpSync = false
@@ -257,59 +283,34 @@ export class TodoService {
   }
 
   private async syncAll(repo: string, pat: string, signal: AbortSignal) {
-    const warnings: SyncStatus['warnings'] = {}
+    if (signal.aborted) return
     this.remoteEmpty = false
-    this.sync = { running: true, warnings }
+    this.sync = { running: true, warnings: {} }
     this.publish()
+    const { warnings, remoteEmpty } = await syncDocuments(repo, pat, signal, this.fetcher, {
+      clock: this.clock,
+      docs: () => this.docs,
+      apply: (key, update) => this.applySync(key, update),
+    })
     try {
-      const client = new GithubContents(repo, pat, signal, this.fetcher)
-      await client.assertPrivate()
-      await Promise.all(documentKeys.map(async key => {
-        try { await this.syncFile(client, key, signal) }
-        catch (error) { warnings[key] = cloudNames[key] + ' · ' + githubErrorMessage(error, pat) }
-      }))
-      if (!signal.aborted && !Object.keys(warnings).length) {
-        await this.change((_docs, settings, now) => { if (!signal.aborted) settings.lastSyncAt = now }, false, 'cloud')
-      }
+      if (!signal.aborted && !Object.keys(warnings).length) await this.locked(async () => {
+        if (signal.aborted) return
+        const now = this.clock()
+        if (await this.write(this.docs, { ...this.settings, lastSyncAt: now }, 'cloud', now)) this.publish()
+      })
     } catch (error) { warnings.connection = githubErrorMessage(error, pat) }
-    finally {
-      if (!signal.aborted) {
-        this.sync = { running: false, warnings }
-        this.publish()
-      }
+    if (!signal.aborted) {
+      this.remoteEmpty = remoteEmpty
+      this.sync = { running: false, warnings }
+      this.publish()
     }
-    return this.snapshot()
   }
 
-  private async syncFile<K extends DocumentKey>(client: GithubContents, key: K, signal: AbortSignal) {
-    const candidate = (local: Documents[K], remote: Documents[K], now: number) => forCloud(key, merge(key, local, remote, now), remote)
-    for (let round = 0; round < 3; round++) {
-      signal.throwIfAborted()
-      const pulled = await client.pull(key)
-      const remote = pulled?.document ?? decodeDocument(key, {})
-      const now = this.clock()
-      const uploaded = candidate(this.docs[key], remote, now)
-      if (!pulled || !equivalentForUpload(key, uploaded, remote)) {
-        signal.throwIfAborted()
-        if (!await client.push(key, uploaded, pulled?.sha)) continue
-      }
-      const settled = await this.change(docs => {
-        signal.throwIfAborted()
-        const latest = candidate(docs[key], remote, now)
-        const unchanged = equivalentForUpload(key, latest, uploaded)
-        // Reapply the original remote snapshot to the latest local document, before either side's evidence is pruned.
-        const local = merge(key, docs[key], remote, now)
-        docs[key] = (key === 'todos' ? preserveLocalFold(local as Documents['todos'], docs.todos) : local) as Documents[K]
-        return unchanged
-      }, false, 'cloud')
-      if (settled) {
-        if (key === 'rewards') {
-          const rewards = uploaded as Documents['rewards']
-          this.remoteEmpty = rewardCatalogEmpty(rewards) && !rewards.ledger.length && !rewards.settledUsageDays.length
-        }
-        return
-      }
-    }
-    throw new Error('三轮同步后文件仍在变更，请重试')
+  private applySync<K extends DocumentKey>(key: K, update: SyncUpdate<K>) {
+    return this.locked(async () => {
+      const { document, settled } = update(this.docs[key])
+      if (await this.write({ ...this.docs, [key]: document }, this.settings, 'cloud', this.clock())) this.publish()
+      return settled
+    })
   }
 }
