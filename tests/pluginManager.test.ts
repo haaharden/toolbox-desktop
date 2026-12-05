@@ -1,11 +1,12 @@
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
+import type { PluginHostContext } from '@toolbox/sdk'
 import { PluginManager } from '../apps/host/src/main/pluginManager'
 import { bundle, key, scratch } from './support'
 
 function managerFor(root: string, warn = vi.fn()) {
-  const lifecycle = { registered: vi.fn(() => true), unregistered: vi.fn(), emitted: vi.fn() }
+  const lifecycle = { registered: vi.fn<PluginHostContext['registerHotkey']>(() => true), unregistered: vi.fn(), emitted: vi.fn() }
   const manager = new PluginManager({
     root, publicKey: key.publicKey, warn,
     services: () => ({
@@ -83,6 +84,48 @@ it('persists enable state, isolates disabled RPC/actions/assets and uninstalls t
   await reopened.uninstall(old.id)
   expect(reopened.list()).toEqual([])
   expect(await readdir(join(root, 'installed_plugins'))).toEqual([])
+})
+
+it.each([false, true])('ignores effects from RPC after disabling its activation (re-enabled: %s)', async reenable => {
+  const { manager, lifecycle } = managerFor(await scratch())
+  const { bytes, signed } = await bundle('1.0.0', `
+    export function onActivate() {}
+    export const rpc = {
+      async late({ started, resume }, ctx) {
+        started()
+        await resume
+        ctx.emit('late', 'old activation')
+        return ctx.registerHotkey('late', 'Ctrl+Alt+L', () => {})
+      }
+    }
+  `)
+  await manager.install(bytes, signed)
+  const { id, revision } = manager.list()[0]!
+  const original = await manager.activate(id, revision)
+  const hotkey = vi.fn()
+  expect(original.registerHotkey('ready', 'Ctrl+Alt+R', hotkey)).toBe(true)
+  const queued = lifecycle.registered.mock.calls[0]![2]
+  queued()
+  let signalStarted!: () => void
+  let resumeRpc!: () => void
+  const started = new Promise<void>(resolve => { signalStarted = resolve })
+  const resume = new Promise<void>(resolve => { resumeRpc = resolve })
+  const pending = manager.invoke(id, revision, 'late', { started: signalStarted, resume })
+  await started
+  await manager.setEnabled(id, false)
+  expect(lifecycle.unregistered).toHaveBeenCalledOnce()
+  if (reenable) {
+    await manager.setEnabled(id, true)
+    const next = await manager.activate(id)
+    next.emit('current', 'new activation')
+    expect(next.registerHotkey('current', 'Ctrl+Alt+R', () => {})).toBe(true)
+  }
+  resumeRpc()
+  await expect(pending).resolves.toBe(false)
+  queued()
+  expect(hotkey).toHaveBeenCalledOnce()
+  expect(lifecycle.registered.mock.calls.map(([key]) => key)).toEqual(reenable ? ['ready', 'current'] : ['ready'])
+  expect(lifecycle.emitted.mock.calls).toEqual(reenable ? [['current', 'new activation']] : [])
 })
 
 it('retains previous on upgrade and automatically rolls back after two activation failures across restarts', async () => {

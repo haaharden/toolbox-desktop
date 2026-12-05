@@ -40,6 +40,24 @@ it('discovers enabled actions, lazily activates their owner, and fingerprints sc
   expect(bus.actionsFingerprint()).toBe(empty)
 })
 
+it('executes class actions with their prototype method and original receiver', async () => {
+  class Inspect implements PluginAction {
+    readonly id = 'alpha.inspect'
+    readonly paramsSchema = { type: 'object' }
+    #prefix = 'Inspect'
+    get title() { return this.#prefix }
+    get description() { return 'Inspect alpha' }
+    execute(params: unknown, ctx: PluginHostContext) { return [this.#prefix, params, ctx.pluginId] }
+  }
+  const bus = new PluginActionBus()
+  const action = new Inspect()
+  bus.register('alpha', [action], async () => ({ pluginId: 'alpha' }) as PluginHostContext)
+  await expect(bus.execute(action.id, { item: 'sample' })).resolves.toEqual(['Inspect', { item: 'sample' }, 'alpha'])
+  expect(bus.listEnabledActions()).toEqual([{
+    id: action.id, title: 'Inspect', description: 'Inspect alpha', paramsSchema: { type: 'object' }, pluginId: 'alpha',
+  }])
+})
+
 it('stores ciphertext and isolates plugin namespaces and literal secret keys', async () => {
   const root = await scratch()
   const store = new SecretStore(root, {

@@ -316,12 +316,22 @@ export class PluginManager {
         const services = this.options.services(id)
         const dataDir = join(this.options.root, 'plugins', id, 'data')
         await mkdir(dataDir, { recursive: true })
-        const ctx: PluginHostContext = Object.freeze({ ...services, pluginId: id, hostApiLevel: sdk.HOST_API_LEVEL, dataDir, actions: this.actions })
+        const generation = record.revision
+        let valid = true
+        const isCurrent = () => valid && record.state.enabled && record.revision === generation
+        const ctx = Object.freeze<PluginHostContext>({
+          ...services, pluginId: id, hostApiLevel: sdk.HOST_API_LEVEL, dataDir, actions: this.actions,
+          registerHotkey: (key, accelerator, handler) => isCurrent() && services.registerHotkey(key, accelerator, () => {
+            if (isCurrent()) return handler()
+          }),
+          emit: (event, payload) => { if (isCurrent()) services.emit(event, payload) },
+        })
         const scope: Activation = { id, awaiting: [] }
         this.activating.set(id, scope)
         try {
           await this.activation.run(scope, () => main.onActivate(ctx))
         } catch (error) {
+          valid = false
           await Promise.resolve().then(() => main.onDeactivate?.()).catch(problem => this.warn(problem))
           ctx.unregisterHotkeys()
           throw error

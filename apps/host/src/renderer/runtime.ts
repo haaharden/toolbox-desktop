@@ -16,4 +16,15 @@ Object.defineProperty(globalThis, Symbol.for('toolbox.runtime.v1'), {
 
 export const sharedStyles = new CSSStyleSheet()
 sharedStyles.replaceSync(css)
-document.adoptedStyleSheets = [...document.adoptedStyleSheets, sharedStyles]
+const tailwindProperties = new CSSStyleSheet()
+const registeredProperties = new Set([...sharedStyles.cssRules].flatMap(rule => rule instanceof CSSPropertyRule ? [rule.name] : []))
+document.adoptedStyleSheets = [...document.adoptedStyleSheets, sharedStyles, tailwindProperties]
+
+export function registerTailwindProperties(sheet: CSSStyleSheet) {
+  // Chromium only applies @property registrations in document stylesheets.
+  for (const rule of sheet.cssRules) {
+    if (!(rule instanceof CSSPropertyRule) || !rule.name.startsWith('--tw-') || registeredProperties.has(rule.name)) continue
+    tailwindProperties.insertRule(rule.cssText, tailwindProperties.cssRules.length)
+    registeredProperties.add(rule.name)
+  }
+}

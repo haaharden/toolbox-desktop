@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process'
 import { readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { ZipFile } from 'yazl'
 import { verifyBundle } from '../apps/host/src/main/bundleVerifier'
-import { signBundle, zipFiles } from '../tools/pack-plugin.mjs'
+import { packPlugin, signBundle, zipFiles } from '../tools/pack-plugin.mjs'
 import { bundle, key, keys, manifest, scratch } from './support'
 
 const exec = promisify(execFile)
@@ -24,6 +24,31 @@ describe('signed .tbdx bundles', () => {
     expect(verified.manifest).toEqual(manifest)
     expect(verified.files.get('ui.mjs')?.toString()).toContain('toolbox.runtime.v1')
     expect(verified.files.get('assets/toolbox-utilities.css')?.toString()).toContain('padding: 13px;')
+  })
+
+  it.each([
+    ['main.cjs', 'const { sep } = require("node:path"); module.exports = { onActivate() { return sep } }'],
+    ['main.mjs', 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url); export const onActivate = () => require("node:path").sep'],
+  ])('packages %s with Node built-in require into an importable ESM module', async (mainEntry, source) => {
+    const plugin = await scratch()
+    const pem = join(plugin, 'temporary.pem')
+    await Promise.all([
+      writeFile(pem, key.privateKey),
+      writeFile(join(plugin, 'plugin.json'), JSON.stringify({ ...manifest, mainEntry })),
+      writeFile(join(plugin, mainEntry), source),
+      writeFile(join(plugin, manifest.uiEntry), 'export default function Sample() {}'),
+    ])
+    const { bytes, signed } = await packPlugin(plugin, { key: pem, out: join(plugin, 'out') })
+    const verified = await verifyBundle(bytes, signed, key.publicKey)
+    const modulePath = join(plugin, 'out', 'main.mjs')
+    await writeFile(modulePath, verified.files.get('main.mjs')!)
+    const evaluate = `
+      import { pathToFileURL } from 'node:url';
+      const entry = await import(pathToFileURL(process.argv[1]).href + '?rev=fixture');
+      process.stdout.write((entry.default ?? entry).onActivate());
+    `
+    const { stdout } = await exec(process.execPath, ['--input-type=module', '--eval', evaluate, modulePath])
+    expect(stdout).toBe(sep)
   })
 
   it('rejects tampering, wrong keys and altered signed metadata', async () => {

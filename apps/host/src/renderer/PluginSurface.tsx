@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import type { DesktopPluginUI, PluginUIProps, ResolvedTheme } from '@toolbox/sdk'
 import { Button, Card, EmptyState, ErrorBoundary } from '@toolbox/ui'
 import type { InstalledPlugin } from '../bridge'
-import { sharedStyles } from './runtime'
+import { registerTailwindProperties, sharedStyles } from './runtime'
 
 const host = window.toolboxHost
 const imports = new Map<string, { revision: string; module: Promise<DesktopPluginUI> }>()
@@ -48,7 +48,10 @@ function Surface({ plugin, theme, toast, retry }: { plugin: InstalledPlugin; the
         if (!response.ok) throw new Error('无法读取插件样式')
         const sheet = new CSSStyleSheet()
         await sheet.replace(await response.text())
-        if (live) root.adoptedStyleSheets = [sharedStyles, sheet]
+        if (live) {
+          registerTailwindProperties(sheet)
+          root.adoptedStyleSheets = [sharedStyles, sheet]
+        }
       }
       if (live) setLoaded({ component: mod.default })
     }
@@ -65,7 +68,7 @@ function Surface({ plugin, theme, toast, retry }: { plugin: InstalledPlugin; the
   }), [id, revision, theme, toast])
   if (error) throw error
   return <>
-    <div ref={anchor} className="min-h-full min-w-0" />
+    <div ref={anchor} className={loaded ? 'min-h-full min-w-0' : 'min-w-0'} />
     {root && loaded ? createPortal(<loaded.component {...props} />, root) : <p role="status" className="m-0 p-4 text-sm text-[var(--tb-muted)]">正在打开插件…</p>}
   </>
 }

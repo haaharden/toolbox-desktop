@@ -51,15 +51,19 @@ export class PluginActionBus implements PluginActions {
   register(pluginId: string, actions: readonly PluginAction[], activate: ActionRegistration['activate']) {
     const entries = new Map<string, PluginAction>()
     for (const action of actions) {
-      if (!action.id || entries.has(action.id) || typeof action.execute !== 'function') {
+      const { id, execute } = action
+      if (!id || entries.has(id) || typeof execute !== 'function') {
         throw new Error('Invalid or duplicate action in ' + pluginId)
       }
       for (const [owner, registration] of this.registrations) {
-        if (owner !== pluginId && registration.actions.has(action.id)) {
-          throw new Error('Action already registered: ' + action.id)
+        if (owner !== pluginId && registration.actions.has(id)) {
+          throw new Error('Action already registered: ' + id)
         }
       }
-      entries.set(action.id, { ...action, paramsSchema: structuredClone(action.paramsSchema) })
+      entries.set(id, {
+        id, title: action.title, description: action.description,
+        paramsSchema: structuredClone(action.paramsSchema), execute: execute.bind(action),
+      })
     }
     this.registrations.set(pluginId, { enabled: true, actions: entries, activate })
   }

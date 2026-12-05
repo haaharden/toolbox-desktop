@@ -52,6 +52,9 @@ async function compileEntry(entry, out, platform) {
   const result = await build({
     entryPoints: [entry], outfile: out, write: false, bundle: true,
     format: 'esm', platform, target: 'es2023', jsx: 'automatic',
+    banner: platform === 'node' ? {
+      js: 'const require = globalThis.process.getBuiltinModule("node:module").createRequire(import.meta.url);',
+    } : undefined,
     plugins: [sharedRuntime(platform)], define: { 'process.env.NODE_ENV': '"production"' },
   })
   if (result.outputFiles.length !== 1) throw new Error('Use Tailwind utilities and place static files in assets/')

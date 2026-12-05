@@ -11,7 +11,7 @@ export default function Sample({ invoke, onEvent, theme }: PluginUIProps) {
   const [event, setEvent] = useState('')
   useEffect(() => onEvent('sample-reply', value => setEvent(String(value))), [onEvent])
   return <Card>
-    <div data-sample className="p-[13px]" data-theme={theme}>
+    <div data-sample className="translate-x-[17px] p-[13px]" data-theme={theme}>
       <Button tone="primary" onClick={async () => {
         setCount(count + 1)
         setReply(JSON.stringify(await invoke('describe', 'reply')))

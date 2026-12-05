@@ -47,7 +47,7 @@ export async function createWindow(dist: string, root: string, changed: () => vo
     }
     window.focus()
   }
-  function hide() { blurLock = false; window.hide() }
+  function hide() { window.hide() }
 
   return {
     window, show, hide,
