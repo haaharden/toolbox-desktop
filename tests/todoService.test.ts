@@ -8,6 +8,8 @@ import type { PluginHostContext } from '@toolbox/sdk'
 import { PluginManager } from '../apps/host/src/main/pluginManager'
 import { handlers } from '../plugins/todo/src/main/commands'
 import { GithubContents } from '../plugins/todo/src/main/github'
+import { rewardBalance } from '../plugins/todo/src/main/rewards'
+import { decodeDocument, reminder } from '../plugins/todo/src/model'
 import { TodoService } from '../plugins/todo/src/main/service'
 import { Storage } from '../plugins/todo/src/main/storage'
 import { bundle, keys, manifest, scratch } from './support'
@@ -111,9 +113,109 @@ it('commits due reminders once, fires quick-add and reverses repeating parent an
   }, undefined, () => tick)
 })
 
+it('applies a Todo edit patch to the latest synced row and keeps an explicit reminder removal', async () => {
+  let tick = now
+  await withService(async (svc, rpc) => {
+    const original = await rpc.saveTodo({ text: 'Title at open' })
+    const synced = reminder({ date: '2026-12-07', time: '10:00', timeZone: 'UTC',
+      nextAt: Date.parse('2026-12-07T10:00:00Z'), syncedField: true })
+    tick += 1_000
+    await svc.change(docs => Object.assign(docs.todos.todos[0]!, { reminder: synced, strongAlert: true, pinned: true, updatedAt: tick }), false, 'cloud')
+    tick += 1_000
+    expect(await rpc.saveTodo({ id: original.id })).toMatchObject({ updatedAt: tick - 1_000 })
+    expect(await rpc.saveTodo({ id: original.id, text: 'Edited title' })).toMatchObject({ text: 'Edited title', reminder: synced, strongAlert: true, pinned: true })
+    expect(await rpc.saveTodo({ id: original.id, reminder: null })).toMatchObject({ text: 'Edited title', reminder: null, pinned: true })
+  }, undefined, () => tick)
+})
+
+it('revokes all cross-date Todo points when unchecking a child also reopens its parent', async () => {
+  let tick = now
+  await withService(async (svc, rpc) => {
+    await rpc.seed()
+    const parent = await rpc.saveTodo({ text: 'Parent' })
+    const child = await rpc.saveTodo({ text: 'Child', parentId: parent.id })
+    await rpc.toggleTodo({ id: child.id, done: true })
+    expect(rewardBalance(svc.snapshot().docs.rewards)).toBe(7)
+    // The synced completion instant maps to December 5 locally, while the other device awarded on December 6.
+    await svc.change(docs => {
+      const rows = docs.rewards.ledger.map(row => ({ ...row, dayKey: '2026-12-06', sourceKey: row.sourceKey!.replace(':2026-12-05:', ':2026-12-06:') }))
+      docs.rewards.ledger = [...rows, ...rows.map(row => ({ ...row, id: row.id + '-older', dayKey: '2026-12-04', createdAt: row.createdAt - 86_400_000,
+        sourceKey: row.sourceKey!.replace(':2026-12-06:', ':2026-12-04:') }))]
+    }, false, 'cloud')
+    expect(rewardBalance(svc.snapshot().docs.rewards)).toBe(14)
+    tick += 86_400_000
+    await rpc.toggleTodo({ id: child.id, done: false })
+    const { todos, rewards } = svc.snapshot().docs
+    expect(todos.todos.every(row => !row.done)).toBe(true)
+    expect(rewardBalance(rewards)).toBe(0)
+    expect(rewards.ledger.every(row => row.revokedAt === tick)).toBe(true)
+    await rpc.toggleTodo({ id: child.id, done: true })
+    expect(rewardBalance(svc.snapshot().docs.rewards)).toBe(7)
+  }, undefined, () => tick)
+})
+
 const asMeta = (content: string, sha: string, blob = false) => ({ type: 'file', sha, size: Buffer.byteLength(content),
   content: blob ? '' : Buffer.from(content).toString('base64'), encoding: blob ? 'none' : 'base64' })
 const json = (value: unknown, status = 200) => Response.json(value, { status })
+
+it('rejects PAT control characters before storage or fetch and redacts network errors and sync warnings', async () => {
+  const token = 'github_pat_regression_fixture'
+  const malformed = 'github_pat_unsafe\r\nline'
+  const formatError = 'Token 格式无效，不能包含换行或控制字符'
+  let failConnection = true
+  const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer ' + token)
+    const path = new URL(String(input)).pathname
+    if (path === '/repos/test/private' && !failConnection) return json({ private: true })
+    if (path.endsWith('/journals.json')) return Object.assign(json({}), { json: async () => { throw new SyntaxError('Invalid response ' + token) } })
+    throw new TypeError('Request failed for Bearer ' + token)
+  })
+  await withService(async (svc, rpc, { secrets, ctx }) => {
+    for (const unsafe of [malformed, 'control\u0000inside', 'control\u007finside']) {
+      await expect(rpc.configure({ githubSyncEnabled: true, githubSyncRepo: 'test/private', pat: unsafe })).rejects.toThrow(formatError)
+      await expect(rpc.testConnection({ repo: 'test/private', pat: unsafe })).rejects.toThrow(formatError)
+    }
+    expect(fetcher).not.toHaveBeenCalled()
+    expect(secrets.has('github_pat')).toBe(false)
+    expect(() => new GithubContents('test/private', malformed, undefined, fetcher)).toThrow(formatError)
+    await expect(rpc.testConnection({ repo: 'test/private', pat: '  ' + token + '  ' })).rejects.toThrow('Request failed for Bearer [redacted]')
+    await rpc.configure({ githubSyncEnabled: true, githubSyncRepo: 'test/private', pat: '  ' + token + '  ' })
+    expect(secrets.get('github_pat')).toBe(token)
+    expect((await svc.syncNow()).sync.warnings.connection).toBe('Request failed for Bearer [redacted]')
+    failConnection = false
+    const { sync } = await svc.syncNow()
+    expect(sync.warnings.todos).toBe('sync-data.json · Request failed for Bearer [redacted]')
+    expect(sync.warnings.journals).toBe('journals.json · Invalid response [redacted]')
+    expect(JSON.stringify(ctx.emit.mock.calls)).not.toContain(token)
+  }, fetcher)
+})
+
+it('round-trips a 5 MiB UTF-8 Contents payload through the blob API and Buffer base64', async () => {
+  const chunk = '记录🙂'
+  const content = chunk.repeat(Math.ceil(5 * 1024 * 1024 / Buffer.byteLength(chunk)))
+  const expected = decodeDocument('journals', { entries: [{ id: 'large', dateKey: '2026-12-05', content }] })
+  const text = JSON.stringify(expected)
+  const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+    const path = new URL(String(input)).pathname
+    if (init?.method === 'PUT') {
+      const data = JSON.parse(String(init.body))
+      expect(data.sha).toBe('large-blob')
+      expect(Buffer.from(data.content, 'base64').toString('utf8') === text + '\n').toBe(true)
+      return json({}, 200)
+    }
+    if (path.endsWith('/git/blobs/large-blob')) {
+      const encoded = Buffer.from(text, 'utf8').toString('base64').replace(/.{76}/g, '$&\n')
+      return json({ encoding: 'base64', content: encoded })
+    }
+    return json(asMeta(text, 'large-blob', true))
+  })
+  const client = new GithubContents('test/private', 'fixture', undefined, fetcher)
+  const result = await client.pull('journals')
+  expect(result?.sha).toBe('large-blob')
+  expect(result?.document.entries[0]?.content === content).toBe(true)
+  await expect(client.push('journals', result!.document, result!.sha)).resolves.toBe(true)
+  expect(fetcher).toHaveBeenCalledTimes(3)
+})
 
 it('syncs four independent private Contents files, uses blobs, skips malformed files, and retries SHA conflicts', async () => {
   const syncData = JSON.stringify({ topExtension: { enabled: true }, todos: [{ id: 'cloud', text: 'Cloud', createdAt: now,

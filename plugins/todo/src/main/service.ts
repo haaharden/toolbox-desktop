@@ -2,7 +2,7 @@ import type { PluginHostContext } from '@toolbox/sdk'
 import { dayKey, localZone, wallToEpoch } from '../dates'
 import { decodeDocument, documentKeys, settingsDecoder } from '../model'
 import type { DocumentKey, Documents, Settings, Snapshot, SyncStatus, Todo } from '../model'
-import { cloudNames, GithubContents, repositoryName } from './github'
+import { cloudNames, GithubContents, githubErrorMessage, normalizePat, repositoryName } from './github'
 import { canonical, equivalentForUpload, forCloud, merge, preserveLocalFold } from './merge'
 import { rewardCatalogEmpty, revoke, seedRewards } from './rewards'
 import { advanceReminders, habitDue } from './state'
@@ -148,7 +148,7 @@ export class TodoService {
     return this.locked(async () => {
       const settings = settingsDecoder({ ...this.settings, ...patch })
       if (settings.githubSyncRepo) settings.githubSyncRepo = repositoryName(settings.githubSyncRepo)
-      const pat = credential === undefined ? this.pat : credential?.trim() || undefined
+      const pat = credential === undefined ? this.pat : credential === null ? undefined : normalizePat(credential) || undefined
       if (credential === null) settings.githubSyncEnabled = false
       if (settings.githubSyncEnabled && (!settings.githubSyncRepo || !pat)) throw new Error('启用同步需要私有仓库和访问令牌')
       const previous = this.pat
@@ -180,10 +180,14 @@ export class TodoService {
   }
 
   async testConnection(repo: string, pat?: string) {
-    const token = pat?.trim() || this.pat
+    const token = (pat === undefined ? undefined : normalizePat(pat)) || this.pat
     if (!token) throw new Error('请填写 GitHub 访问令牌')
-    await new GithubContents(repo, token, this.connection.signal, this.fetcher).assertPrivate()
-    return true
+    try {
+      await new GithubContents(repo, token, this.connection.signal, this.fetcher).assertPrivate()
+      return true
+    } catch (error) {
+      throw new Error(githubErrorMessage(error, token))
+    }
   }
 
   seed() {
@@ -203,7 +207,7 @@ export class TodoService {
   }
 
   private runSync() {
-    if (this.ready) void this.syncNow().catch(error => console.warn('Todo sync:', errorMessage(error)))
+    if (this.ready) void this.syncNow().catch(error => console.warn('Todo sync:', githubErrorMessage(error, this.pat)))
   }
   private runReminders() { void this.reminderTick().catch(error => console.warn('Todo reminder:', errorMessage(error))) }
 
@@ -241,8 +245,7 @@ export class TodoService {
     this.debounce = undefined
     if (!this.ready || !this.settings.githubSyncEnabled || !this.pat) return this.snapshot()
     const signal = this.connection.signal
-    const client = new GithubContents(this.settings.githubSyncRepo, this.pat, signal, this.fetcher)
-    const run = this.syncAll(client, signal).finally(() => {
+    const run = this.syncAll(this.settings.githubSyncRepo, this.pat, signal).finally(() => {
       this.syncRun = undefined
       if (this.followUpSync) {
         this.followUpSync = false
@@ -253,21 +256,22 @@ export class TodoService {
     return run
   }
 
-  private async syncAll(client: GithubContents, signal: AbortSignal) {
+  private async syncAll(repo: string, pat: string, signal: AbortSignal) {
     const warnings: SyncStatus['warnings'] = {}
     this.remoteEmpty = false
     this.sync = { running: true, warnings }
     this.publish()
     try {
+      const client = new GithubContents(repo, pat, signal, this.fetcher)
       await client.assertPrivate()
       await Promise.all(documentKeys.map(async key => {
         try { await this.syncFile(client, key, signal) }
-        catch (error) { warnings[key] = cloudNames[key] + ' · ' + errorMessage(error) }
+        catch (error) { warnings[key] = cloudNames[key] + ' · ' + githubErrorMessage(error, pat) }
       }))
       if (!signal.aborted && !Object.keys(warnings).length) {
         await this.change((_docs, settings, now) => { if (!signal.aborted) settings.lastSyncAt = now }, false, 'cloud')
       }
-    } catch (error) { warnings.connection = errorMessage(error) }
+    } catch (error) { warnings.connection = githubErrorMessage(error, pat) }
     finally {
       if (!signal.aborted) {
         this.sync = { running: false, warnings }

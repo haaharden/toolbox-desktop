@@ -57,8 +57,8 @@ export function handlers(service: TodoService) {
       const p = args(value), data = docs.todos
       const previous = typeof p.id === 'string' ? active(data.todos, p.id) : undefined
       const patch = fields(p, ['id', 'text', 'categoryId', 'planId', 'strongAlert', 'pinned', 'parentId', 'planScope', 'planTarget'])
-      patch.text = required(p.text ?? previous?.text, '待办内容')
-      const parentId = Object.hasOwn(patch, 'parentId') ? patch.parentId : previous?.parentId
+      if (!previous || Object.hasOwn(patch, 'text')) patch.text = required(patch.text, '待办内容')
+      const parentId = patch.parentId
       if (typeof parentId === 'string') {
         const parent = active(data.todos, parentId)
         if (parent.id === previous?.id || parent.parentId || (previous && data.todos.some(task => live(task) && task.parentId === previous.id))) throw new Error('待办最多支持两层')
@@ -69,7 +69,9 @@ export function handlers(service: TodoService) {
       }
       if (!previous && !Object.hasOwn(patch, 'planScope')) Object.assign(patch, { planScope: 'day', planTarget: dayKey(now, service.zone) })
       if (patch.planScope === 'backlog') patch.planTarget = null
-      if (patch.planScope === 'day') patch.planTarget = dateKey(patch.planTarget)
+      if (patch.planScope === 'day' || !Object.hasOwn(patch, 'planScope') && previous?.planScope === 'day' && Object.hasOwn(patch, 'planTarget')) {
+        dateKey(Object.hasOwn(patch, 'planTarget') ? patch.planTarget : previous?.planTarget)
+      }
       if (Object.hasOwn(p, 'reminder')) {
         patch.reminder = null
         if (p.reminder !== null) {
@@ -85,6 +87,7 @@ export function handlers(service: TodoService) {
           patch.reminder = base
         }
       }
+      if (previous && Object.keys(patch).length === 1) return previous
       return save(data.todos, patch, todo, now)
     }),
     toggleTodo: (value: unknown) => service.change((docs, _settings, now) => {

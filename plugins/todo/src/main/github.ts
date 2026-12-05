@@ -10,18 +10,36 @@ export function repositoryName(value: string) {
   return match[0]
 }
 
+export function normalizePat(value: string) {
+  const token = value.trim()
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(token)) throw new Error('Token 格式无效，不能包含换行或控制字符')
+  return token
+}
+
+export function githubErrorMessage(error: unknown, pat?: string) {
+  const message = error instanceof Error ? error.message : String(error)
+  const token = pat?.trim()
+  return token ? message.replaceAll(token, '[redacted]') : message
+}
+
 export class GithubContents {
   private readonly url: string
   private readonly options: RequestInit
+  private readonly token: string
 
   constructor(repo: string, pat: string, signal?: AbortSignal, private readonly fetcher = fetch) {
+    this.token = normalizePat(pat)
     this.url = api + repositoryName(repo)
-    this.options = { headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + pat,
+    this.options = { headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + this.token,
       'X-GitHub-Api-Version': '2022-11-28' }, redirect: 'error', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000) }
   }
 
-  private request(path: string, options?: RequestInit) {
-    return this.fetcher(this.url + path, { ...this.options, ...options, headers: { ...this.options.headers, ...options?.headers } })
+  private async request(path: string, options?: RequestInit) {
+    try {
+      return await this.fetcher(this.url + path, { ...this.options, ...options, headers: { ...this.options.headers, ...options?.headers } })
+    } catch (error) {
+      throw new Error(githubErrorMessage(error, this.token))
+    }
   }
 
   async assertPrivate() {
@@ -44,7 +62,7 @@ export class GithubContents {
     }
     if (blob.encoding !== 'base64' || typeof blob.content !== 'string') throw new Error('远端内容编码无效')
     const base64 = blob.content.replace(/\s/g, '')
-    if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(base64)) throw new Error('远端内容编码无效')
+    if (base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) throw new Error('远端内容编码无效')
     const bytes = Buffer.from(base64, 'base64')
     if (typeof meta.size === 'number' && meta.size !== bytes.length) throw new Error('远端文件大小不符')
     return { sha: meta.sha, document: decodeBytes(key, bytes) }
@@ -53,7 +71,7 @@ export class GithubContents {
   async push<K extends DocumentKey>(key: K, document: Documents[K], sha?: string) {
     const path = cloudNames[key]
     const response = await this.request('/contents/' + path, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: 'Sync Todo: ' + path, content: Buffer.from(JSON.stringify(document) + '\n').toString('base64'), sha }) })
+      body: JSON.stringify({ message: 'Sync Todo: ' + path, content: Buffer.from(JSON.stringify(document) + '\n', 'utf8').toString('base64'), sha }) })
     if (response.ok) return true
     if (response.status === 409) return false
     if (response.status === 422) {

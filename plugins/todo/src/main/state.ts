@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { dayKey, defaultPlanReminder, isToday, matchesDay, nextOccurrence, onLocalDay } from '../dates'
 import { live, plan, planDone, todo } from '../model'
 import type { Documents, Habit, Plan, Todo } from '../model'
-import { award, revokeSource } from './rewards'
+import { award, revokeSource, revokeTodo } from './rewards'
 
 export function active<T extends { id: string; deletedAt: number | null }>(items: T[], id: string) {
   const item = items.find(value => value.id === id && live(value))
@@ -23,7 +23,7 @@ export function toggleTodo(docs: Documents, id: string, now: number, zone: strin
     markTodo(value, true, now)
   }
   const reopen = (value: Todo) => {
-    revokeSource(docs.rewards, 'todo', value.id, dayKey(value.doneAt ?? now, zone), now)
+    revokeTodo(docs.rewards, value.id, now)
     markTodo(value, false, now)
   }
   const finish = (value: Todo, stop: boolean) => {

@@ -94,7 +94,12 @@ export function revoke(data: Rewards, predicate: (item: LedgerEntry) => boolean,
   if (changes.length) data.ledger = mergeLedger(data.ledger, changes)
 }
 
-export function revokeSource(data: Rewards, kind: 'todo' | 'plan' | 'habit', id: string, day: string, now: number) {
+export function revokeTodo(data: Rewards, id: string, now: number) {
+  const prefix = 'todo:' + id + ':'
+  revoke(data, row => row.sourceKey?.startsWith(prefix) === true, now)
+}
+
+export function revokeSource(data: Rewards, kind: 'plan' | 'habit', id: string, day: string, now: number) {
   const prefix = sourcePrefix(kind, id, day)
   revoke(data, row => row.ruleId !== null && row.sourceKey === prefix + row.ruleId, now)
 }

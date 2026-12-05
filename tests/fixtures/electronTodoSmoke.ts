@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { app } from 'electron'
 import { launch } from '../../apps/host/src/main/host'
+import type { Snapshot, Todo } from '../../plugins/todo/src/model'
 
 export async function todoSmoke(key: string) {
   const data = join(import.meta.dirname, 'todo-userdata')
@@ -12,7 +13,9 @@ export async function todoSmoke(key: string) {
   const host = await launch(key)
   assert(host)
   const { manager, win } = host
-  assert.equal(manager.list().find(item => item.id === 'todo')?.status, 'active')
+  const installed = manager.list().find(item => item.id === 'todo')
+  assert.equal(installed?.status, 'active')
+  const todoRpc = (method: string, payload?: unknown) => manager.invoke(installed.id, installed.revision, method, payload)
   assert((await stat(join(data, 'installed_plugins', 'todo', 'current', '.bundle.tbdx'))).isFile())
   const window = win.window
   window.setSize(440, 540)
@@ -59,11 +62,44 @@ export async function todoSmoke(key: string) {
     await evaluate('window.toolboxHost.updateSettings({ theme: ' + JSON.stringify(theme) + ' })')
     await wait('[data-desk-todo]', '&& getComputedStyle(' + element('[data-desk-todo]') + ').colorScheme === ' + JSON.stringify(theme))
   }
-  const task = '验证可自然换行的窄窗待办：' + 'LongUnbrokenText'.repeat(6)
-  await fill('input[aria-label="快速添加待办"]', task)
+  const draftTitle = '验证可自然换行的窄窗待办：' + 'LongUnbrokenText'.repeat(6)
+  const task = draftTitle + '（已编辑）'
+  await fill('input[aria-label="快速添加待办"]', draftTitle)
   await click('form button[type="submit"]')
-  await wait('[data-task-title]', '&& ' + element('[data-task-title]') + '.textContent === ' + JSON.stringify(task))
-  assert(await button('添加子任务', '[data-todo-card]'))
+  await wait('[data-task-title]', '&& ' + element('[data-task-title]') + '.textContent === ' + JSON.stringify(draftTitle))
+  const taskId = ((await todoRpc('state') as Snapshot).docs.todos.todos.find(item => item.text === draftTitle))!.id
+  assert(await button('全部', '[data-domain="todo"]'))
+  const editor = '[role="tabpanel"]:not([hidden]) button[aria-label=' + JSON.stringify('编辑 ' + draftTitle) + ']'
+  await click(editor)
+  await wait('dialog[open] textarea[name="text"]')
+  const savedReminder = { date: '2099-01-01', time: '09:00', timeZone: 'UTC' }
+  // Deliver the same state event a sync publishes while the user is editing the title.
+  await todoRpc('saveTodo', { id: taskId, reminder: savedReminder, strongAlert: true, pinned: true })
+  const visibleCard = '[role="tabpanel"]:not([hidden]) [data-todo-card]'
+  await wait(visibleCard, '&& ' + element(visibleCard) + '.textContent.includes("强提醒")')
+  assert.equal(await evaluate(element('dialog[open] input[name="hasReminder"]') + ' === null'), true)
+  await fill('dialog textarea[name="text"]', task)
+  await click('dialog[open] button[type="submit"]')
+  const visibleTitle = visibleCard + ' [data-task-title]'
+  await wait(visibleTitle, '&& ' + element(visibleTitle) + '.textContent === ' + JSON.stringify(task))
+  const currentTask = async (): Promise<Todo | undefined> => (await todoRpc('state') as Snapshot).docs.todos.todos.find(item => item.id === taskId)
+  const edited = await currentTask()
+  assert(edited?.reminder)
+  assert.equal(edited.reminder.date, savedReminder.date)
+  assert.equal(edited.reminder.time, savedReminder.time)
+  assert(edited.strongAlert && edited.pinned)
+  await click(visibleCard + ' button[aria-label=' + JSON.stringify('编辑 ' + task) + ']')
+  await wait('dialog[open] input[name="hasReminder"]')
+  await evaluate(`(() => {
+    const label = [...${element('dialog[open]')}.querySelectorAll('label')].find(label => label.textContent === '设置提醒');
+    label.querySelector('input').click();
+  })()`)
+  await click('dialog[open] button[type="submit"]')
+  await wait(visibleCard, '&& !' + element(visibleCard) + '.textContent.includes("强提醒")')
+  assert.equal((await currentTask())?.reminder, null)
+  assert(await button('今日', '[data-domain="todo"]'))
+  await wait(visibleTitle, '&& ' + element(visibleTitle) + '.textContent === ' + JSON.stringify(task))
+  assert(await button('添加子任务', visibleCard))
   await wait('dialog[open] textarea[name="text"]')
   await fill('dialog textarea[name="text"]', '子任务同样左对齐')
   await click('dialog[open] button[type="submit"]')
@@ -122,6 +158,6 @@ export async function todoSmoke(key: string) {
   await show('规划', 'plan')
   await wait('[data-plan-title]', '&& ' + element('[data-plan-title]') + '.textContent === ' + JSON.stringify(plan))
   assert.deepEqual(errors, [])
-  console.log('Electron ' + process.versions.electron + ' | Todo baseline signature and autostart, four domains, real RPC and disk persistence, 440px task and plan layout passed')
+  console.log('Electron ' + process.versions.electron + ' | Todo baseline signature and autostart, four domains, real RPC and disk persistence, concurrent reminder edits, 440px task and plan layout passed')
   app.quit()
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { Button, Dialog, EmptyState, Input, Select, Textarea } from '@toolbox/ui'
 import type { Snapshot } from '../model'
@@ -51,11 +51,16 @@ export function TextField({ label, name, value, area = false, required = false, 
 
 export function EditorDialog({ title, children, close, lock, save, remove }: {
   title: string; children: ReactNode; close: () => void; lock: (state: boolean) => void
-  save: (data: FormData) => Promise<unknown>; remove?: () => Promise<unknown>
+  save: (data: FormData, initial: FormData) => Promise<unknown>; remove?: () => Promise<unknown>
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [confirm, setConfirm] = useState(false)
+  const form = useRef<HTMLFormElement>(null)
+  const initial = useRef<FormData>(null)
+  useLayoutEffect(() => {
+    if (form.current) initial.current = new FormData(form.current)
+  }, [])
   async function finish(operation: () => Promise<unknown>) {
     if (busy) return
     setBusy(true)
@@ -67,10 +72,13 @@ export function EditorDialog({ title, children, close, lock, save, remove }: {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
-    void finish(() => save(data))
+    if (initial.current) {
+      const opened = initial.current
+      void finish(() => save(data, opened))
+    }
   }
   return <Dialog open title={title} onClose={busy ? () => {} : close} onBlurLock={lock}>
-    <form className="grid gap-4" onSubmit={submit}>
+    <form ref={form} className="grid gap-4" onSubmit={submit}>
       {children}
       {error && <p role="alert" className="m-0 text-sm text-[var(--tb-danger)] [overflow-wrap:anywhere]">{error}</p>}
       <div className="flex flex-wrap items-center gap-2">

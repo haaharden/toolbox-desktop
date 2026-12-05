@@ -34,7 +34,17 @@ function Days({ value }: { value: number[] }) {
 }
 
 const weekdays = (form: FormData) => form.getAll('weekday').map(Number)
-function TodoFields({ item, parent, state }: { item?: Todo; parent?: Todo; state: Snapshot }) {
+function todoForm(form: FormData) {
+  return { text: formText(form, 'text'), planId: formOptional(form, 'planId'), categoryId: formOptional(form, 'categoryId'),
+    pinned: formCheck(form, 'pinned'), planScope: formOptional(form, 'planScope'), planTarget: formOptional(form, 'planTarget'),
+    strongAlert: formCheck(form, 'strongAlert'),
+    reminder: formCheck(form, 'hasReminder') ? { date: formText(form, 'reminderDate'), time: formText(form, 'time'), timeZone: formText(form, 'timeZone'),
+      repeat: { kind: formText(form, 'repeat'), interval: formNumber(form, 'interval') ?? 1, weekdays: weekdays(form) } } : null }
+}
+
+function TodoFields({ item: current, parent: currentParent, state }: { item?: Todo; parent?: Todo; state: Snapshot }) {
+  const [{ item, parent, today, zone, reminderDay }] = useState(() => ({ item: current, parent: currentParent, today: state.today,
+    zone: state.settings.reminderTimeZone, reminderDay: dayKey(Date.now(), state.settings.reminderTimeZone) }))
   const [hasReminder, setHasReminder] = useState(Boolean(item?.reminder))
   const [recurrence, setRecurrence] = useState(item?.reminder?.repeat.kind ?? 'none')
   const [scope, setScope] = useState(item?.planScope ?? parent?.planScope ?? (item || parent ? '' : 'day'))
@@ -44,7 +54,7 @@ function TodoFields({ item, parent, state }: { item?: Todo; parent?: Todo; state
   return <>
     <TextField name="text" label="待办内容" value={item?.text} required area autoFocus />
     <Options name="planScope" label="排期" value={scope} choices={scopeLabels} onChange={setScope} />
-    {scope === 'day' && <TextField name="planTarget" label="执行日期" value={item?.planTarget ?? parent?.planTarget ?? state.today} type="date" required />}
+    {scope === 'day' && <TextField name="planTarget" label="执行日期" value={item?.planTarget ?? parent?.planTarget ?? today} type="date" required />}
     {(scope === 'week' || scope === 'month') && <TextField name="planTarget" label="旧版排期" value={item?.planTarget ?? parent?.planTarget} />}
     <div className="grid min-w-0 grid-cols-2 gap-2">
       <PlanLink state={state} id={item?.planId ?? parent?.planId} />
@@ -57,9 +67,9 @@ function TodoFields({ item, parent, state }: { item?: Todo; parent?: Todo; state
       <Checkbox checked={hasReminder} onChange={event => setHasReminder(event.target.checked)}>设置提醒</Checkbox></div>
     {hasReminder && <>
       <input type="hidden" name="hasReminder" value="yes" />
-      <div className="grid min-w-0 grid-cols-2 gap-2"><TextField name="reminderDate" label="提醒日期" value={initial?.date ?? dayKey(Date.now(), state.settings.reminderTimeZone)} type="date" required />
+      <div className="grid min-w-0 grid-cols-2 gap-2"><TextField name="reminderDate" label="提醒日期" value={initial?.date ?? reminderDay} type="date" required />
         <TextField name="time" label="提醒时间" value={initial?.time ?? '19:00'} type="time" required /></div>
-      <TextField name="timeZone" label="提醒时区" value={initial?.timeZone ?? state.settings.reminderTimeZone} />
+      <TextField name="timeZone" label="提醒时区" value={initial?.timeZone ?? zone} />
       <Options name="repeat" label="重复" value={recurrence} choices={recurrenceLabels} onChange={setRecurrence} />
       {recurrence !== 'none' && <TextField name="interval" type="number" min={1} label="重复间隔" value={initial?.repeat.interval ?? 1} required />}
       {recurrence === 'weekly' && <Days value={initial?.repeat.weekdays ?? []} />}
@@ -115,18 +125,22 @@ function SettingsFields({ state, call }: { state: Snapshot; call: Call }) {
 export function Edit({ editor, state, call, close, lock }: { editor: Editor; state: Snapshot; call: Call; close: () => void; lock: (value: boolean) => void }) {
   const { type, id, parent, template } = editor
   const data = state.docs
-  let title: string, children: ReactNode, save: (form: FormData) => Promise<unknown>
+  let title: string, children: ReactNode, save: (form: FormData, initial: FormData) => Promise<unknown>
   let remove: (() => Promise<unknown>) | undefined
   switch (type) {
     case 'todo': {
       const item = data.todos.todos.find(value => value.id === id)
       const parentItem = data.todos.todos.find(value => value.id === parent)
       title = item ? '编辑待办' : parent ? '新建子任务' : '新建待办'
-      save = form => call('saveTodo', { id, text: formText(form, 'text'), parentId: item?.parentId ?? parent ?? null,
-        planId: formOptional(form, 'planId'), categoryId: formOptional(form, 'categoryId'), pinned: formCheck(form, 'pinned'),
-        planScope: formOptional(form, 'planScope'), planTarget: formOptional(form, 'planTarget'), strongAlert: formCheck(form, 'strongAlert'),
-        reminder: formCheck(form, 'hasReminder') ? { date: formText(form, 'reminderDate'), time: formText(form, 'time'), timeZone: formText(form, 'timeZone'),
-          repeat: { kind: formText(form, 'repeat'), interval: formNumber(form, 'interval') ?? 1, weekdays: weekdays(form) } } : null })
+      save = (form, initial) => {
+        const draft = todoForm(form)
+        if (id === undefined) return call('saveTodo', { ...draft, parentId: parent ?? null })
+        const opened = todoForm(initial)
+        const patch = Object.fromEntries((Object.keys(draft) as (keyof typeof draft)[])
+          .filter(key => JSON.stringify(draft[key]) !== JSON.stringify(opened[key]))
+          .map(key => [key, draft[key]]))
+        return call('saveTodo', { id, ...patch })
+      }
       children = <><TodoFields {...{ item, state }} parent={parentItem} />{item && !item.done && <div className="flex flex-wrap gap-1">
         <Button tone="quiet" onClick={() => { void call('postpone', { ids: [item.id] }).then(close, () => {}) }}>顺延今日</Button>
         {item.reminder && item.reminder.repeat.kind !== 'none' && <Button tone="quiet"
