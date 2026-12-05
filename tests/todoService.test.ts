@@ -128,7 +128,7 @@ it('applies a Todo edit patch to the latest synced row and keeps an explicit rem
   }, undefined, () => tick)
 })
 
-it('revokes all cross-date Todo points when unchecking a child also reopens its parent', async () => {
+it('revokes cross-time-zone points when unchecking a one-time child also reopens its parent', async () => {
   let tick = now
   await withService(async (svc, rpc) => {
     await rpc.seed()
@@ -138,12 +138,10 @@ it('revokes all cross-date Todo points when unchecking a child also reopens its 
     expect(rewardBalance(svc.snapshot().docs.rewards)).toBe(7)
     // The synced completion instant maps to December 5 locally, while the other device awarded on December 6.
     await svc.change(docs => {
-      const rows = docs.rewards.ledger.map(row => ({ ...row, dayKey: '2026-12-06', sourceKey: row.sourceKey!.replace(':2026-12-05:', ':2026-12-06:') }))
-      docs.rewards.ledger = [...rows, ...rows.map(row => ({ ...row, id: row.id + '-older', dayKey: '2026-12-04', createdAt: row.createdAt - 86_400_000,
-        sourceKey: row.sourceKey!.replace(':2026-12-06:', ':2026-12-04:') }))]
+      docs.rewards.ledger = docs.rewards.ledger.map(row => ({ ...row, dayKey: '2026-12-06',
+        sourceKey: row.sourceKey!.replace(':2026-12-05:', ':2026-12-06:') }))
     }, false, 'cloud')
-    expect(rewardBalance(svc.snapshot().docs.rewards)).toBe(14)
-    tick += 86_400_000
+    tick += 2 * 86_400_000
     await rpc.toggleTodo({ id: child.id, done: false })
     const { todos, rewards } = svc.snapshot().docs
     expect(todos.todos.every(row => !row.done)).toBe(true)
@@ -151,6 +149,26 @@ it('revokes all cross-date Todo points when unchecking a child also reopens its 
     expect(rewards.ledger.every(row => row.revokedAt === tick)).toBe(true)
     await rpc.toggleTodo({ id: child.id, done: true })
     expect(rewardBalance(svc.snapshot().docs.rewards)).toBe(7)
+  }, undefined, () => tick)
+})
+
+it('keeps the first two daily Todo awards when a permanently ended third occurrence is unchecked', async () => {
+  let tick = now
+  await withService(async (svc, rpc) => {
+    await rpc.seed()
+    const task = await rpc.saveTodo({ text: 'Daily task', reminder: { date: '2026-12-05', time: '23:55',
+      timeZone: 'UTC', repeat: { kind: 'daily' } } })
+    for (let day = 0; day < 3; day++) {
+      tick = now + day * 86_400_000
+      const permanent = day === 2
+      expect((await rpc.toggleTodo({ id: task.id, done: true, permanent })).done).toBe(permanent)
+    }
+    expect(rewardBalance(svc.snapshot().docs.rewards)).toBe(15)
+
+    await rpc.toggleTodo({ id: task.id, done: false })
+    const { rewards } = svc.snapshot().docs
+    expect(rewardBalance(rewards)).toBe(10)
+    expect(rewards.ledger.filter(row => row.revokedAt === null).map(row => row.dayKey)).toEqual(['2026-12-06', '2026-12-05'])
   }, undefined, () => tick)
 })
 

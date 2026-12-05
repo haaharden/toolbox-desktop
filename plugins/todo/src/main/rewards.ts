@@ -96,7 +96,12 @@ export function revoke(data: Rewards, predicate: (item: LedgerEntry) => boolean,
 
 export function revokeTodo(data: Rewards, id: string, now: number) {
   const prefix = 'todo:' + id + ':'
-  revoke(data, row => row.sourceKey?.startsWith(prefix) === true, now)
+  const active = (row: LedgerEntry) => row.revokedAt === null && row.sourceKey?.startsWith(prefix) === true
+  let latestDay: string | undefined
+  for (const row of data.ledger) {
+    if (active(row) && (latestDay === undefined || row.dayKey > latestDay)) latestDay = row.dayKey
+  }
+  if (latestDay !== undefined) revoke(data, row => active(row) && row.dayKey === latestDay, now)
 }
 
 export function revokeSource(data: Rewards, kind: 'plan' | 'habit', id: string, day: string, now: number) {
