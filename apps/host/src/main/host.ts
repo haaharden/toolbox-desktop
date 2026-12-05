@@ -64,7 +64,7 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
     if (manager.list().some(item => item.id === pluginId && item.enabled)) select({ pluginId })
   }
   const manager = new PluginManager({
-    root, publicKey, changed, baselineDir: join(dist, 'baseline_plugins'),
+    root, publicKey, changed, baselineDir: join(app.isPackaged ? process.resourcesPath : dist, 'baseline_plugins'),
     services: id => ({
       secrets: secrets.forPlugin(id),
       notify: ({ onClick, ...options }) => {

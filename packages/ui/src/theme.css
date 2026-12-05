@@ -1,21 +1,68 @@
 @layer theme {
-  .tb-theme {
-    color-scheme: light dark;
-    --tb-bg: light-dark(#f2f2f7, #09090b);
-    --tb-surface: light-dark(#ffffff, #161618);
-    --tb-surface-2: light-dark(#e5e5ea, #232326);
-    --tb-border: light-dark(#3c3c4329, #ffffff24);
-    --tb-text: light-dark(#1c1c1e, #f5f5f7);
-    --tb-muted: light-dark(#646469, #a1a1a6);
-    --tb-accent: light-dark(#007f6b, #34c7a8);
-    --tb-accent-fg: light-dark(#ffffff, #06251e);
-    --tb-accent-surface: light-dark(#ddf3ee, #10332c);
-    --tb-danger: light-dark(#b92630, #ff7880);
-    --tb-warning: light-dark(#8c5108, #ffc477);
-    --tb-overlay: #0007;
-    --tb-radius: 12px;
-    --tb-font: 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+  .tb-theme,
+  :host,
+  [data-theme='light'],
+  [data-theme='dark'] {
+    --tb-bg: light-dark(#F6F6F3, #111215);
+    --tb-rail: light-dark(#EFEFE9, #14161A);
+    --tb-surface: light-dark(#FFFFFF, #181A1F);
+    --tb-surface-2: light-dark(#EDECE8, #21242B);
+    --tb-border: light-dark(rgba(24, 24, 27, 0.08), rgba(255, 255, 255, 0.08));
+    --tb-border-strong: light-dark(rgba(24, 24, 27, 0.15), rgba(255, 255, 255, 0.15));
+    --tb-text: light-dark(#17171A, #F1F2F4);
+    --tb-muted: light-dark(#66666E, #8E939E);
+    --tb-accent: light-dark(#2F5BEA, #6389FF);
+    --tb-accent-hover: light-dark(#244BD1, #7899FF);
+    --tb-accent-fg: light-dark(#FFFFFF, #0B1120);
+    --tb-accent-surface: light-dark(#EBF0FE, rgba(99, 137, 255, 0.14));
+    --tb-success: light-dark(#16805A, #3DD69C);
+    --tb-success-surface: light-dark(#E7F6F0, rgba(61, 214, 156, 0.14));
+    --tb-warning: light-dark(#B85D00, #F5A547);
+    --tb-warning-surface: light-dark(#FEF3E6, rgba(245, 165, 71, 0.14));
+    --tb-danger: light-dark(#C82838, #F87171);
+    --tb-danger-surface: light-dark(#FDECEF, rgba(248, 113, 113, 0.14));
+    --tb-overlay: light-dark(rgba(15, 23, 42, 0.36), rgba(0, 0, 0, 0.62));
+    --tb-radius-sm: 6px;
+    --tb-radius: 10px;
+    --tb-radius-lg: 14px;
+    /* Select the shadow colors separately from the lengths. */
+    --tb-shadow-sm: 0 1px 2px light-dark(rgba(15, 23, 42, 0.04), rgba(0, 0, 0, 0.25));
+    --tb-shadow-lg: 0 18px 42px -12px light-dark(rgba(15, 23, 42, 0.18), transparent),
+      0 20px 48px -12px light-dark(transparent, rgba(0, 0, 0, 0.55));
+    --tb-font: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
+    --tb-display: 'Segoe UI Variable Display', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
+    --tb-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
+    -webkit-font-smoothing: antialiased;
   }
-  .tb-theme[data-theme='light'] { color-scheme: light; }
-  .tb-theme[data-theme='dark'] { color-scheme: dark; }
+
+  .tb-theme { color-scheme: light dark; }
+  [data-theme='light'], :host([data-theme='light']) { color-scheme: light; }
+  [data-theme='dark'], :host([data-theme='dark']) { color-scheme: dark; }
+
+  :where(.tb-theme, .tb-theme *, :host, :host *) {
+    box-sizing: border-box;
+  }
+
+  :where(.tb-theme, .tb-theme *, :host, :host *)::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  :where(.tb-theme, .tb-theme *, :host, :host *)::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  :where(.tb-theme, .tb-theme *, :host, :host *)::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: var(--tb-border-strong);
+  }
+
+  :where(.tb-theme, .tb-theme *, :host, :host *):focus-visible {
+    outline: 2px solid var(--tb-accent);
+    outline-offset: 2px;
+  }
+
+  :where(.tb-theme, :host) .tabular-nums { font-variant-numeric: tabular-nums; }
+
+  .tb-button { border-radius: var(--tb-radius-sm); }
 }

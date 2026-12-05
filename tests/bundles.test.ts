@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { describe, expect, it } from 'vitest'
@@ -11,15 +11,23 @@ import { bundle, key, keys, manifest, scratch } from './support'
 const exec = promisify(execFile)
 
 describe('signed .tbdx bundles', () => {
-  it('runs the CLI and verifies both aliases, shared runtime output and Tailwind utilities', async () => {
+  it.each([
+    { mode: 'default', args: [], names: ['sample', 'sample-1.0.0'] },
+    { mode: 'canonical', args: ['--no-versioned'], names: ['sample'] },
+  ])('verifies the CLI $mode output, shared runtime and Tailwind utilities', async ({ args, names }) => {
     const out = await scratch()
     const pem = join(out, 'temporary.pem')
     await writeFile(pem, key.privateKey)
-    await exec(process.execPath, ['tools/pack-plugin.mjs', 'tests/fixtures/sample', '--key', pem, '--out', out])
+    await exec(process.execPath, ['tools/pack-plugin.mjs', 'tests/fixtures/sample', '--key', pem, '--out', out, ...args])
+    expect((await readdir(out)).sort()).toEqual([
+      ...names.flatMap(name => [name + '.tbdx', name + '.tbdx.manifest.json']), 'temporary.pem',
+    ].sort())
     const archive = await readFile(join(out, 'sample.tbdx'))
     const json = await readFile(join(out, 'sample.tbdx.manifest.json'), 'utf8')
-    expect(await readFile(join(out, 'sample-1.0.0.tbdx'))).toEqual(archive)
-    expect(await readFile(join(out, 'sample-1.0.0.tbdx.manifest.json'), 'utf8')).toBe(json)
+    for (const name of names.slice(1)) {
+      expect(await readFile(join(out, name + '.tbdx'))).toEqual(archive)
+      expect(await readFile(join(out, name + '.tbdx.manifest.json'), 'utf8')).toBe(json)
+    }
     const verified = await verifyBundle(archive, json, key.publicKey)
     expect(verified.manifest).toEqual(manifest)
     expect(verified.files.get('main.mjs')?.toString()).not.toContain('node:module')
