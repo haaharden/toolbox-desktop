@@ -253,15 +253,21 @@ export async function todoSmoke(key: string) {
     contents.send('tb:event', installed.id, 'state', hotkeyState)
     await wait(quickInput, '&& ' + quickFocus)
     const hostRail = 'nav[aria-label="Toolbox 导航"]'
+    const surface = '[data-desk-todo]'
+    const sameSurface = `${element(surface)} === window.todoSmokeSurface`
+    const hiddenWrapper = `${root}.host.closest('[hidden]')`
+    const visible = `${element(surface)}.getClientRects().length > 0`
+    await evaluate(`window.todoSmokeSurface = ${element(surface)}; void 0`)
     await evaluate(`document.querySelector('${hostRail} button[aria-label="全局设置"]').click()`)
-    assert.equal(await evaluate(`Boolean(${element('[data-desk-todo]')})`), false)
+    await wait(surface, `&& ${sameSurface} && ${hiddenWrapper} !== null && !(${visible})
+      && document.querySelector('main #settings-heading')?.getClientRects().length > 0`)
     await evaluate(`document.querySelector('${hostRail} button[title="待办与规划"]').click()`)
-    await wait(quickInput)
-    assert.equal(await evaluate(quickFocus), false)
+    await wait(quickInput, `&& ${sameSurface} && ${hiddenWrapper} === null && ${visible}`)
+    assert.equal(await evaluate(quickFocus), false, 'returning to Todo must not replay quick-add focus')
   } finally {
     manager.invoke = invoke
   }
   assert.deepEqual(errors, [])
-  console.log('Electron ' + process.versions.electron + ' | Todo baseline signature and autostart, four domains, real RPC and disk persistence, concurrent reminder edits, local-time editors, confirmed deletion, quick-add focus across remounts, 440×540 and 1280×800 layouts passed')
+  console.log('Electron ' + process.versions.electron + ' | Todo baseline signature and autostart, four domains, real RPC and disk persistence, concurrent reminder edits, local-time editors, confirmed deletion, quick-add focus and keep-alive navigation, 440×540 and 1280×800 layouts passed')
   app.quit()
 }
