@@ -1,14 +1,14 @@
-import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import type { PluginHostContext } from '@toolbox/sdk'
 import { PluginManager } from '../apps/host/src/main/pluginManager'
 import { bundle, key, scratch } from './support'
 
-function managerFor(root: string, warn = vi.fn()) {
+function managerFor(root: string, warn = vi.fn(), baselineDir?: string) {
   const lifecycle = { registered: vi.fn<PluginHostContext['registerHotkey']>(() => true), unregistered: vi.fn(), emitted: vi.fn() }
   const manager = new PluginManager({
-    root, publicKey: key.publicKey, warn,
+    root, publicKey: key.publicKey, warn, baselineDir,
     services: () => ({
       secrets: { get: async () => undefined, set: async () => {}, delete: async () => {} },
       notify() {}, registerHotkey: lifecycle.registered, unregisterHotkeys: lifecycle.unregistered,
@@ -47,6 +47,35 @@ it('installs a signed module, discovers actions, and imports and activates it on
   expect(await manager.readRendererFile('sample', '../state.json', null)).toBeUndefined()
   expect(await manager.readRendererFile('sample', 'ui.mjs', 'stale')).toBeUndefined()
   await expect(manager.invoke('sample', plugin.revision, 'toString', null)).rejects.toThrow('不可用')
+})
+
+it('skips installed, tombstoned, and duplicate baseline archives by their manifest IDs', async () => {
+  const root = await scratch()
+  const baseline = join(root, 'baseline')
+  await mkdir(baseline)
+  const { manager } = managerFor(root)
+  const main = 'export function onActivate() {}'
+  for (const id of ['installed', 'removed']) {
+    const { bytes, signed } = await bundle('1.0.0', main, { id })
+    await manager.install(bytes, signed)
+  }
+  await manager.uninstall('removed')
+
+  for (const [file, id, useArchive] of [
+    ['another-name', 'installed', false], ['removed', 'removed', false],
+    ['sample-1', 'sample', true], ['sample-2', 'sample', false],
+  ] as const) {
+    const { bytes, signed } = await bundle('2.0.0', main, { id })
+    const archive = join(baseline, file + '.tbdx')
+    await writeFile(archive, useArchive ? bytes : Buffer.from('invalid archive'))
+    await writeFile(archive + '.manifest.json', signed)
+  }
+  const reopened = managerFor(root, vi.fn(), baseline)
+  await reopened.manager.start()
+  expect(reopened.manager.list().map(({ id, version }) => [id, version])).toEqual([
+    ['installed', '1.0.0'], ['sample', '2.0.0'],
+  ])
+  expect(reopened.warn).not.toHaveBeenCalled()
 })
 
 it('rejects circular activation when two plugins call each other’s actions concurrently', async () => {

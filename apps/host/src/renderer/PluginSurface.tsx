@@ -6,7 +6,27 @@ import type { InstalledPlugin } from '../bridge'
 import { registerTailwindProperties, sharedStyles } from './runtime'
 
 const host = window.toolboxHost
-const imports = new Map<string, { revision: string; module: Promise<DesktopPluginUI> }>()
+const imports = new Map<string, { revision: string; retry: number; module: Promise<DesktopPluginUI> }>()
+const styles = new Map<string, { id: string; revision: string; sheet: Promise<CSSStyleSheet> }>()
+const windowControls = {
+  show: host.show, hide: () => { void host.minimize() }, toggle: host.toggle, setPinned() {}, setBlurLock: host.setBlurLock,
+}
+
+type SurfaceProps = {
+  plugin: InstalledPlugin
+  theme: ResolvedTheme
+  toast: (message: string) => void
+  initialBadge: (plugin: InstalledPlugin, value: unknown) => void
+}
+
+export function evictPluginSurfaces(revisions: ReadonlyMap<string, string>) {
+  for (const [id, entry] of imports) {
+    if (revisions.get(id) !== entry.revision) imports.delete(id)
+  }
+  for (const [key, entry] of styles) {
+    if (revisions.get(entry.id) !== entry.revision) styles.delete(key)
+  }
+}
 
 function urlFor(plugin: InstalledPlugin, path: string, retry = 0) {
   const url = new URL(path, 'toolbox-plugin://' + plugin.id + '/')
@@ -15,16 +35,39 @@ function urlFor(plugin: InstalledPlugin, path: string, retry = 0) {
   return url.href
 }
 
-export function importUI(plugin: InstalledPlugin, retry = 0) {
-  const saved = imports.get(plugin.id)
-  const revision = plugin.revision + ':' + retry
-  if (saved?.revision === revision) return saved.module
-  const module: Promise<DesktopPluginUI> = import(/* @vite-ignore */ urlFor(plugin, plugin.uiEntry, retry))
-  imports.set(plugin.id, { revision, module })
+function importUI(plugin: InstalledPlugin, retry: number) {
+  const { id, revision } = plugin
+  const saved = imports.get(id)
+  if (saved?.revision === revision && saved.retry === retry) return saved.module
+  const module: Promise<DesktopPluginUI> = import(/* @vite-ignore */ urlFor(plugin, plugin.uiEntry, retry)).catch(error => {
+    if (imports.get(id)?.module === module) imports.delete(id)
+    throw error
+  })
+  imports.set(id, { revision, retry, module })
   return module
 }
 
-function Surface({ plugin, theme, toast, retry }: { plugin: InstalledPlugin; theme: ResolvedTheme; toast: (message: string) => void; retry: number }) {
+function loadStyle(plugin: InstalledPlugin, path: string) {
+  const { id, version, revision } = plugin
+  const key = id + '@' + version
+  const saved = styles.get(key)
+  if (saved?.revision === revision) return saved.sheet
+  const sheet = (async () => {
+    const response = await fetch(urlFor(plugin, path))
+    if (!response.ok) throw new Error('无法读取插件样式')
+    const parsed = new CSSStyleSheet()
+    await parsed.replace(await response.text())
+    registerTailwindProperties(parsed)
+    return parsed
+  })().catch(error => {
+    if (styles.get(key)?.sheet === sheet) styles.delete(key)
+    throw error
+  })
+  styles.set(key, { id, revision, sheet })
+  return sheet
+}
+
+function Surface({ plugin, theme, toast, initialBadge, retry }: SurfaceProps & { retry: number }) {
   const anchor = useRef<HTMLDivElement>(null)
   const [root, setRoot] = useState<ShadowRoot>()
   const [loaded, setLoaded] = useState<{ component: DesktopPluginUI['default'] }>()
@@ -41,41 +84,38 @@ function Surface({ plugin, theme, toast, retry }: { plugin: InstalledPlugin; the
     let live = true
     const load = async () => {
       await host.activate(id, revision)
-      const mod = await importUI(plugin, retry)
+      if (!live) return
+      const [mod, sheet] = await Promise.all([importUI(plugin, retry), stylePath && loadStyle(plugin, stylePath)])
+      if (!live) return
       if (!mod.default) throw new Error('插件未导出界面组件')
-      if (stylePath) {
-        const response = await fetch(urlFor(plugin, stylePath))
-        if (!response.ok) throw new Error('无法读取插件样式')
-        const sheet = new CSSStyleSheet()
-        await sheet.replace(await response.text())
-        if (live) {
-          registerTailwindProperties(sheet)
-          root.adoptedStyleSheets = [sharedStyles, sheet]
-        }
+      if (sheet) root.adoptedStyleSheets = [sharedStyles, sheet]
+      setLoaded({ component: mod.default })
+      if (mod.getBadge) {
+        void Promise.resolve().then(mod.getBadge).then(value => {
+          if (live) initialBadge(plugin, value)
+        }).catch(() => {})
       }
-      if (live) setLoaded({ component: mod.default })
     }
     void load().catch(reason => { if (live) setError(reason instanceof Error ? reason : new Error(String(reason))) })
-    return () => { live = false; host.setBlurLock(false) }
-  }, [id, revision, stylePath, root, retry])
+    return () => { live = false }
+  }, [id, revision, stylePath, root, retry, initialBadge])
 
   const props = useMemo<PluginUIProps>(() => ({
     pluginId: id, theme, toast,
     invoke: (method, data) => host.invoke(id, revision, method, data),
     onEvent: (event, handler) => host.subscribeEvents((pluginId, name, data) => { if (pluginId === id && name === event) handler(data) }),
-    setBlurLock: host.setBlurLock,
-    windowControls: { show: host.show, hide: host.hide, toggle: host.toggle, setPinned: host.setPinned },
+    setBlurLock: host.setBlurLock, windowControls,
   }), [id, revision, theme, toast])
   if (error) throw error
   return <>
-    <div ref={anchor} className={loaded ? 'min-h-full min-w-0' : 'min-w-0'} />
+    <div ref={anchor} className={loaded ? 'h-full min-h-full min-w-0' : 'min-w-0'} />
     {root && loaded ? createPortal(<loaded.component {...props} />, root) : <p role="status" className="m-0 p-4 text-sm text-[var(--tb-muted)]">正在打开插件…</p>}
   </>
 }
 
-export function PluginSurface({ plugin, theme, toast }: { plugin: InstalledPlugin; theme: ResolvedTheme; toast: (message: string) => void }) {
+export function PluginSurface(props: SurfaceProps) {
   const [retry, setRetry] = useState(0)
   return <ErrorBoundary key={retry} fallback={error => <div className="p-4"><Card>
     <EmptyState title="插件打开失败" description={error.message} action={<Button onClick={() => setRetry(value => value + 1)}>重试</Button>} />
-  </Card></div>}><Surface {...{ plugin, theme, toast, retry }} /></ErrorBoundary>
+  </Card></div>}><Surface {...props} retry={retry} /></ErrorBoundary>
 }

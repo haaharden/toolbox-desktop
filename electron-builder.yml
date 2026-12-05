@@ -23,4 +23,5 @@ extraResources:
 afterPack: ./tools/build-release.mjs
 npmRebuild: false
 win:
+  icon: apps/host/assets/icon.ico
   target: [portable, dir]
