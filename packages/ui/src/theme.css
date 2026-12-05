@@ -13,12 +13,12 @@
     --tb-border-strong: light-dark(rgba(28, 25, 23, 0.14), rgba(250, 247, 240, 0.15));
     --tb-control-border: light-dark(rgba(28, 25, 23, 0.24), rgba(250, 247, 240, 0.25));
     --tb-text: light-dark(#1A1918, #F2F0EA);
-    --tb-muted: light-dark(#6E6B64, #9E9A91);
-    --tb-subtle: light-dark(#928E85, #7E7B73);
+    --tb-muted: light-dark(#64615A, #A39F96);
+    --tb-subtle: light-dark(#757169, #8F8B82);
 
     /* Quiet Codex-Style Navigation & macOS Segmented Controls */
-    --tb-nav-hover: light-dark(rgba(28, 25, 23, 0.045), rgba(250, 247, 240, 0.055));
-    --tb-nav-active: light-dark(rgba(28, 25, 23, 0.075), rgba(250, 247, 240, 0.095));
+    --tb-nav-hover: light-dark(rgba(28, 25, 23, 0.06), rgba(255, 252, 245, 0.07));
+    --tb-nav-active: light-dark(rgba(28, 25, 23, 0.095), rgba(255, 252, 245, 0.11));
     --tb-segment-track: light-dark(#EAE8E1, #141412);
     --tb-segment-active: light-dark(#FFFFFF, #2F2E2A);
 
@@ -54,10 +54,10 @@
       0 24px 56px -12px light-dark(transparent, rgba(0, 0, 0, 0.62)),
       0 0 0 1px light-dark(rgba(26, 25, 24, 0.05), rgba(255, 252, 245, 0.06));
 
-    --tb-font: 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
-    --tb-display: 'Segoe UI Variable Display', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
+    --tb-font: 'Segoe UI Variable', 'Segoe UI', 'HarmonyOS Sans SC', 'MiSans', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
+    --tb-display: 'Segoe UI Variable', 'Segoe UI', 'HarmonyOS Sans SC', 'MiSans', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
     --tb-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
-    -webkit-font-smoothing: antialiased;
+    font-optical-sizing: auto;
   }
 
   .tb-theme { color-scheme: light dark; }
@@ -80,6 +80,25 @@
   :where(.tb-theme, .tb-theme *, :host, :host *)::-webkit-scrollbar-thumb {
     border-radius: 999px;
     background: var(--tb-border-strong);
+  }
+
+  :where(.tb-theme, .tb-theme *, :host, :host *)::-webkit-scrollbar-thumb:hover {
+    background: var(--tb-control-border);
+  }
+
+  :where(.tb-theme, :host) main,
+  :where(.tb-theme, :host) [data-todo-workspace] {
+    scrollbar-gutter: stable;
+  }
+
+  :where(.tb-theme, :host) [data-todo-workspace] {
+    scroll-behavior: smooth;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :where(.tb-theme, :host) [data-todo-workspace] {
+      scroll-behavior: auto;
+    }
   }
 
   :where(.tb-theme, .tb-theme *, :host, :host *):focus-visible {

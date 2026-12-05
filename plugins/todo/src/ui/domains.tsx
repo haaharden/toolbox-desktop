@@ -1,9 +1,9 @@
 import { useMemo, useState, useSyncExternalStore } from 'react'
-import { Badge, Button, Card, Checkbox, IconButton, Tabs } from '@toolbox/ui'
+import { Badge, Button, Card, Checkbox, EmptyState, IconButton, Tabs } from '@toolbox/ui'
 import { live, planDone } from '../model'
 import type { Journal, Plan, Snapshot, Thought } from '../model'
 import { Icon } from './icons'
-import { Blank, PageTitle, Section, appendGroup, contentText, dividers, horizonLabels, localDate, moodLabels, muted, statusLabels, triggerLabels } from './shared'
+import { PageTitle, Section, appendGroup, contentText, dividers, horizonLabels, localDate, moodLabels, muted, statusLabels, triggerLabels } from './shared'
 import type { Call, Open, ViewProps } from './shared'
 
 function indexPlans(data: Snapshot['docs']['todos']) {
@@ -41,8 +41,8 @@ function PlanRow({ plan, progress, call, open, child }: { plan: Plan; progress: 
       <Checkbox shape="circle" className="mt-0.5 shrink-0" checked={done} aria-label={'完成规划 ' + plan.title}
         onChange={event => { void call('togglePlan', { id: plan.id, done: event.target.checked }) }} />
       <div className={contentText}>
-        <h3 data-plan-title className={'m-0 min-w-0 leading-snug font-semibold tracking-[-0.015em] [overflow-wrap:anywhere] ' +
-          (child ? 'text-[14px]' : 'text-[15.5px]') + (done ? ' text-[var(--tb-muted)] line-through' : ' text-[var(--tb-text)]')}>{plan.title}</h3>
+        <h3 data-plan-title className={'m-0 min-w-0 leading-snug font-semibold [overflow-wrap:anywhere] ' +
+          (child ? 'text-[14px]' : 'text-[16px]') + (done ? ' text-[var(--tb-muted)] line-through' : ' text-[var(--tb-text)]')}>{plan.title}</h3>
         {plan.note && <p className={muted + ' mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]'}>{plan.note}</p>}
       </div>
       <div data-plan-tags className="flex max-w-[45%] shrink-0 flex-wrap justify-end gap-1">
@@ -51,16 +51,16 @@ function PlanRow({ plan, progress, call, open, child }: { plan: Plan; progress: 
         {plan.periodKey && <Badge><span className="[overflow-wrap:anywhere]">{plan.periodKey}</span></Badge>}
       </div>
     </div>
-    <div className="ml-[27px] flex items-center gap-2.5 text-[11.5px] text-[var(--tb-subtle)] tabular-nums">
+    <div className="ml-[28px] flex items-center gap-2.5 text-[12px] text-[var(--tb-subtle)] tabular-nums">
       <div role="progressbar" aria-label={plan.title + ' 完成进度'} aria-valuenow={progress} className="h-[4px] min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--tb-surface-2)]">
         <div className={'h-full rounded-full transition-[width] duration-300 ' + (done ? 'bg-[var(--tb-success)]' : 'bg-[var(--tb-warm)]')} style={{ width: `${progress}%` }} />
       </div>
       <span aria-hidden="true">{progress}%</span>
     </div>
     <div data-plan-actions className="ml-5 flex min-w-0 flex-wrap items-center gap-0.5">
-      <Button tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[12.5px] !font-normal" onClick={() => { void call('sendPlan', { id: plan.id }) }}><Icon name="send" />发到今日</Button>
-      {!child && !plan.parentId && <Button tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[12.5px] !font-normal" onClick={() => open({ type: 'plan', parent: plan.id })}><Icon name="plus" />子规划</Button>}
-      <Button tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[12.5px] !font-normal" onClick={() => open({ type: 'plan', id: plan.id })}><Icon name="edit" />编辑</Button>
+      <Button tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[13px] !font-normal" onClick={() => { void call('sendPlan', { id: plan.id }) }}><Icon name="send" />发到今日</Button>
+      {!child && !plan.parentId && <Button tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[13px] !font-normal" onClick={() => open({ type: 'plan', parent: plan.id })}><Icon name="plus" />子规划</Button>}
+      <Button tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[13px] !font-normal" onClick={() => open({ type: 'plan', id: plan.id })}><Icon name="edit" />编辑</Button>
     </div>
   </div>
 }
@@ -73,10 +73,10 @@ export function Plans({ state, call, open }: ViewProps) {
     <Card className="relative min-w-0 overflow-hidden !py-4 !pr-5 !pl-7 before:absolute before:inset-y-3.5 before:left-3.5 before:w-[3px] before:rounded-full before:bg-[var(--tb-warm)]">
       <div className="flex min-w-0 items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="m-0 text-[12px] font-semibold tracking-[0.01em] text-[var(--tb-warm)]">阶段聚焦</h3>
-          <p className="m-0 mt-1.5 whitespace-pre-wrap font-[family-name:var(--tb-display)] text-[17px] leading-snug font-medium tracking-[-0.015em] text-[var(--tb-text)] [overflow-wrap:anywhere] min-[840px]:text-[19px]">{data.stageFocus.text || '还没有阶段重点'}</p>
+          <h3 className="m-0 text-[12px] font-semibold text-[var(--tb-warm)]">阶段聚焦</h3>
+          <p className="m-0 mt-1.5 whitespace-pre-wrap font-[family-name:var(--tb-display)] text-[17px] leading-snug font-semibold text-[var(--tb-text)] [overflow-wrap:anywhere] min-[840px]:text-[19px]">{data.stageFocus.text || '还没有阶段重点'}</p>
         </div>
-        <Button tone="quiet" className="shrink-0 !min-h-7 !gap-1 !px-2 !text-[12.5px]" onClick={() => open({ type: 'focus' })}><Icon name="edit" />编辑重点</Button>
+        <Button tone="quiet" className="shrink-0 !min-h-7 !gap-1 !px-2 !text-[13px]" onClick={() => open({ type: 'focus' })}><Icon name="edit" />编辑重点</Button>
       </div>
     </Card>
     {roots.length ? <div data-plan-grid className="grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-2">
@@ -89,7 +89,7 @@ export function Plans({ state, call, open }: ViewProps) {
           </div>}
         </Card>
       })}
-    </div> : <Blank title="还没有规划" action={<Button tone="primary" onClick={() => open({ type: 'plan' })}><Icon name="plus" />新建规划</Button>} />}
+    </div> : <EmptyState title="还没有规划" action={<Button tone="primary" onClick={() => open({ type: 'plan' })}><Icon name="plus" />新建规划</Button>} />}
   </div>
 }
 
@@ -140,11 +140,11 @@ function ReadingDetail({ item, call, open }: { item: ReadingEntry; call: Call; o
       </div>
       <div className="flex shrink-0 items-center gap-1">
         {item.kind === 'thought' && <Star {...{ item, call }} />}
-        <Button tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[12.5px]" onClick={() => open({ type: item.kind, id: item.id })}><Icon name="edit" />编辑</Button>
+        <Button tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[13px]" onClick={() => open({ type: item.kind, id: item.id })}><Icon name="edit" />编辑</Button>
       </div>
     </div>
-    <h3 className="m-0 mt-3 border-0 border-b border-solid border-[var(--tb-border)] pb-4 font-[family-name:var(--tb-display)] text-[21px] leading-snug font-semibold tracking-[-0.02em] text-[var(--tb-text)] min-[900px]:text-[24px]">{item.title}</h3>
-    <p className="m-0 mt-5 whitespace-pre-wrap text-[14.5px] leading-[1.85] text-[var(--tb-text)]/88">{item.content || '还没有正文'}</p>
+    <h3 className="m-0 mt-3 border-0 border-b border-solid border-[var(--tb-border)] pb-4 font-[family-name:var(--tb-display)] text-[22px] leading-snug font-semibold text-[var(--tb-text)] min-[900px]:text-[24px]">{item.title}</h3>
+    <p className="m-0 mt-5 whitespace-pre-wrap text-[15px] leading-[1.8] text-[var(--tb-text)]/90">{item.content || '还没有正文'}</p>
   </article>
 }
 
@@ -173,15 +173,15 @@ export function Thinking({ state, call, open, mode, onMode }: ViewProps & { mode
   function indexRow(item: ReadingEntry) {
     const active = current?.id === item.id
     return <div key={item.id} className="min-w-0 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] min-[900px]:rounded-none min-[900px]:border-0 min-[900px]:bg-transparent">
-      <div className={'flex min-w-0 items-start gap-1 rounded-[8px] p-1 transition-colors duration-150 ' + (active ? 'bg-[var(--tb-nav-active)]' : 'hover:bg-[var(--tb-nav-hover)]')}>
+      <div className={'flex min-w-0 items-start gap-1 rounded-[8px] p-1 transition-[background-color,transform] duration-150 motion-reduce:transition-none active:scale-[0.99] ' + (active ? 'bg-[var(--tb-nav-active)]' : 'hover:bg-[var(--tb-nav-hover)]')}>
         <button type="button" aria-pressed={wide ? active : undefined} aria-expanded={!wide ? active : undefined}
           onClick={() => setSelected(value => ({ ...value, [kind]: active ? '' : item.id }))}
           className="flex min-w-0 flex-1 cursor-pointer items-start gap-1.5 rounded-[7px] border-0 bg-transparent px-2 py-2 text-left font-[inherit] text-[var(--tb-text)]">
           {!wide && <Icon name="chevron" className={'mt-0.5 ' + (active ? 'rotate-90' : '')} />}
           <span className="grid min-w-0 flex-1 gap-1">
-            <span className="truncate text-[13.5px] font-medium text-[var(--tb-text)]">{item.title}</span>
+            <span className="truncate text-[14px] font-semibold text-[var(--tb-text)]">{item.title}</span>
             {item.preview && <span className="truncate text-[12px] text-[var(--tb-muted)]">{item.preview}</span>}
-            {item.date && <time dateTime={item.dateTime} className="text-[11px] text-[var(--tb-subtle)] tabular-nums">{item.date}</time>}
+            {item.date && <time dateTime={item.dateTime} className="text-[12px] text-[var(--tb-subtle)] tabular-nums">{item.date}</time>}
           </span>
         </button>
         {item.kind === 'thought' && <Star {...{ item, call }} />}
@@ -194,7 +194,7 @@ export function Thinking({ state, call, open, mode, onMode }: ViewProps & { mode
     <div data-thinking-index className="grid min-w-0 content-start gap-2 min-[900px]:min-h-[460px] min-[900px]:max-h-[min(70dvh,46rem)] min-[900px]:overflow-y-auto min-[900px]:rounded-[var(--tb-radius)] min-[900px]:border min-[900px]:border-solid min-[900px]:border-[var(--tb-border)] min-[900px]:bg-[var(--tb-surface)] min-[900px]:p-2 min-[900px]:shadow-[var(--tb-shadow-sm)]">
       {records.size === 0 ? <p className={muted + ' p-3'}>{journalMode ? '还没有日记' : '还没有思考主题'}</p> : journalMode
         ? [...journals.journalsByMonth].map(([month, entries]) => <section className="grid min-w-0 gap-2 min-[900px]:gap-0.5" key={month}>
-          <h3 className="m-0 px-2.5 pt-2 pb-1 text-[11.5px] font-semibold text-[var(--tb-subtle)] tabular-nums">{month}</h3>
+          <h3 className="m-0 px-2.5 pt-2 pb-1 text-[12px] font-semibold text-[var(--tb-subtle)] tabular-nums">{month}</h3>
           <div className="grid min-w-0 gap-2 min-[900px]:gap-0.5">{entries.map(indexRow)}</div>
         </section>) : <div className="grid min-w-0 gap-2 min-[900px]:gap-0.5">{thoughts.map(indexRow)}</div>}
     </div>
@@ -228,10 +228,10 @@ export function Points({ state, call, open }: ViewProps) {
       <div data-points-summary className="grid min-w-0 gap-4">
         <Card className="flex min-w-0 flex-wrap items-end justify-between gap-4 !px-6 !py-5">
           <div className="min-w-0">
-            <h3 className="m-0 text-[12.5px] font-medium text-[var(--tb-muted)]">积分余额</h3>
+            <h3 className="m-0 text-[13px] font-semibold text-[var(--tb-muted)]">积分余额</h3>
             <div className="mt-2 flex items-baseline gap-2">
               <span className="font-[family-name:var(--tb-display)] text-[44px] leading-none font-semibold tracking-[-0.03em] text-[var(--tb-text)] tabular-nums [overflow-wrap:anywhere]">{balance}</span>
-              <span className="text-[13px] font-medium text-[var(--tb-warm)]">分</span>
+              <span className="text-[13px] font-semibold text-[var(--tb-warm)]">分</span>
             </div>
           </div>
           {state.canSeed && <Button onClick={() => { void call('seed') }}>载入默认规则与奖励</Button>}
@@ -240,7 +240,7 @@ export function Points({ state, call, open }: ViewProps) {
           <Section title="积分规则" actions={<span className="text-[12px] text-[var(--tb-subtle)] tabular-nums">{rules.length} 条</span>}>
             {rules.length ? <div className={dividers}>{rules.map(rule => <div key={rule.id} className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 py-2.5">
               <div className={contentText + ' min-w-20'}>
-                <div className="text-[13.5px] font-medium text-[var(--tb-text)]">{rule.name}</div>
+                <div className="text-[14px] font-semibold text-[var(--tb-text)]">{rule.name}</div>
                 <div className="mt-0.5 text-[12px] text-[var(--tb-muted)]">{triggerLabels[rule.triggerKind]}{rule.dailyLimit ? '，每日 ' + rule.dailyLimit + ' 次' : ''}</div>
               </div>
               <div className="flex max-w-full shrink-0 items-center gap-2">
@@ -254,10 +254,10 @@ export function Points({ state, call, open }: ViewProps) {
           </Section>
         </Card>
         <Card className="min-w-0 !p-4 min-[840px]:!p-5">
-          <Section title="奖励兑换" actions={<Button tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[12.5px]" onClick={() => open({ type: 'reward' })}><Icon name="plus" />新建奖励</Button>}>
+          <Section title="奖励兑换" actions={<Button tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[13px]" onClick={() => open({ type: 'reward' })}><Icon name="plus" />新建奖励</Button>}>
             {rewards.length ? <div className={dividers}>{rewards.map(item => <div key={item.id} className="flex min-w-0 flex-wrap items-center gap-2 py-2.5">
               <div className={contentText}>
-                <div className="text-[13.5px] font-medium text-[var(--tb-text)]">{item.name}</div>
+                <div className="text-[14px] font-semibold text-[var(--tb-text)]">{item.name}</div>
                 {item.note && <p className={muted + ' mt-0.5'}>{item.note}</p>}
               </div>
               <Badge tone="warm">{item.cost} 分</Badge>
@@ -271,11 +271,11 @@ export function Points({ state, call, open }: ViewProps) {
         <Section title="积分明细">
           {data.ledger.length ? <div className={dividers}>{data.ledger.map(item => <div key={item.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_54px] items-start gap-x-2.5 py-2.5">
             <div className="min-w-0 [overflow-wrap:anywhere]">
-              <div className="text-[13.5px] font-medium text-[var(--tb-text)]">{item.title}</div>
-              <time dateTime={item.dayKey} className="text-[11.5px] text-[var(--tb-subtle)] tabular-nums">{item.dayKey}</time>
+              <div className="text-[14px] font-semibold text-[var(--tb-text)]">{item.title}</div>
+              <time dateTime={item.dayKey} className="text-[12px] text-[var(--tb-subtle)] tabular-nums">{item.dayKey}</time>
               {item.detail && <div className="mt-0.5 text-[12px] text-[var(--tb-muted)]">{item.detail}</div>}
             </div>
-            <span className={'pt-0.5 text-right text-[13.5px] font-semibold tabular-nums ' + (item.revokedAt !== null ? 'text-[var(--tb-subtle)] line-through'
+            <span className={'pt-0.5 text-right text-[14px] font-semibold tabular-nums ' + (item.revokedAt !== null ? 'text-[var(--tb-subtle)] line-through'
               : item.pointsDelta < 0 ? 'text-[var(--tb-danger)]' : 'text-[var(--tb-success)]')}>{signed(item.pointsDelta)}</span>
             <div className="flex justify-end">
               {item.revokedAt === null ? <IconButton label={'撤销 ' + item.title} onClick={() => { void call('revoke', { id: item.id }) }}><Icon name="undo" /></IconButton>
