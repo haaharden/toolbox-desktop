@@ -63,10 +63,7 @@ export function handlers(service: TodoService) {
         patch.reminder = null
         if (p.reminder !== null) {
           const r = args(p.reminder), repeat = args(r.repeat)
-          const anchor = Object.hasOwn(r, 'repeat') && !['date', 'time', 'timeZone'].some(key => Object.hasOwn(r, key))
-            ? previous?.reminder : undefined
-          const base = reminder({ ...previous?.reminder, date: dateKey(anchor?.date ?? r.date), time: string(anchor?.time ?? r.time),
-            timeZone: anchor?.timeZone ?? r.timeZone ?? service.zone,
+          const base = reminder({ ...previous?.reminder, date: dateKey(r.date), time: string(r.time), timeZone: r.timeZone ?? service.zone,
             repeat: { ...previous?.reminder?.repeat, ...fields(repeat, ['kind', 'interval', 'weekdays']) } })
           if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(base.time) || base.repeat.interval < 1) throw new Error('提醒时间或重复间隔无效')
           if (!previous?.reminder || ['date', 'time', 'timeZone'].some(key => base[key] !== previous.reminder?.[key])

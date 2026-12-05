@@ -7,6 +7,8 @@ import { HOST_PAGE } from './protocols'
 
 const minWidth = 440
 const minHeight = 540
+const captionHeight = 36
+const minCaptionWidth = 120
 const defaultSize = { width: 1200, height: 780 }
 const backgroundColor = () => nativeTheme.shouldUseDarkColors ? '#111215' : '#F6F6F3'
 
@@ -19,6 +21,11 @@ export function restoreBounds(saved: Partial<Rectangle>): Rectangle {
     height: valid(height) && height >= minHeight ? height : defaultSize.height,
   }
   const bounds = valid(x) && valid(y) && width === size.width && height === size.height ? { x, y, ...size } : undefined
+  if (bounds && screen.getAllDisplays().some(({ workArea: area }) =>
+    bounds.y >= area.y && bounds.y + captionHeight <= area.y + area.height
+    && Math.min(bounds.x + bounds.width, area.x + area.width) - Math.max(bounds.x, area.x) >= minCaptionWidth)) {
+    return bounds
+  }
   const matched = bounds && screen.getDisplayMatching(bounds).workArea
   const intersects = bounds && matched && bounds.x < matched.x + matched.width && bounds.y < matched.y + matched.height
     && bounds.x + bounds.width > matched.x && bounds.y + bounds.height > matched.y

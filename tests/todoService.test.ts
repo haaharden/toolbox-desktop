@@ -12,6 +12,7 @@ import { rewardBalance } from '../plugins/todo/src/main/rewards'
 import { decodeDocument, reminder } from '../plugins/todo/src/model'
 import { TodoService } from '../plugins/todo/src/main/service'
 import { Storage } from '../plugins/todo/src/main/storage'
+import { Edit } from '../plugins/todo/src/ui/editors'
 import { bundle, keys, manifest, scratch } from './support'
 import { signBundle } from '../tools/pack-plugin.mjs'
 
@@ -113,15 +114,32 @@ it('defaults new and updated reminders and habit schedules to the device zone', 
   }, undefined, () => tick, 'America/New_York')
 })
 
-it('keeps the weekly anchor when a device in Shanghai edits only the interval of a UTC reminder', async () => {
+it.each([false, true])('saves a rebased weekly interval from the editor with or without a live reminder (removed: %s)', async removed => {
   await withService(async (svc, rpc) => {
     const task = await rpc.saveTodo({ text: 'Weekly reminder', reminder: { date: '2026-12-20', time: '18:00', timeZone: 'UTC',
       repeat: { kind: 'weekly', interval: 1, weekdays: [0] } } })
     expect(task.reminder?.nextAt).toBe(Date.parse('2026-12-27T18:00:00Z'))
 
-    const updated = await rpc.saveTodo({ id: task.id, reminder: { repeat: { interval: 2 } } })
-    expect(updated.reminder).toMatchObject({ date: '2026-12-20', time: '18:00', timeZone: 'UTC',
-      repeat: { kind: 'weekly', interval: 2, weekdays: [0] }, nextAt: Date.parse('2027-01-03T18:00:00Z') })
+    // The open form displays Sunday 18:00 UTC as Monday 02:00 in Shanghai.
+    function form(text: string, interval: string) {
+      const data = new FormData()
+      for (const [key, value] of Object.entries({ text, hasReminder: 'yes', reminderDate: '2026-12-21', time: '02:00',
+        repeat: 'weekly', interval, weekday: '1' })) data.set(key, value)
+      return data
+    }
+    const title = removed ? 'Edited after sync' : task.text
+    const opened = form(task.text, '1')
+    if (removed) {
+      await svc.change(docs => { docs.todos.todos.find(item => item.id === task.id)!.reminder = null }, false, 'cloud')
+      expect(svc.snapshot().docs.todos.todos.find(item => item.id === task.id)?.reminder).toBeNull()
+    }
+    const editor = Edit({ editor: { type: 'todo', id: task.id }, state: svc.snapshot(), close() {}, lock() {},
+      call: (method, payload) => { expect(method).toBe('saveTodo'); return rpc.saveTodo(payload) } })
+    await editor.props.save(form(title, '2'), opened)
+
+    const updated = svc.snapshot().docs.todos.todos.find(item => item.id === task.id)!
+    expect(updated).toMatchObject({ text: title, reminder: { date: '2026-12-21', time: '02:00', timeZone: 'Asia/Shanghai',
+      repeat: { kind: 'weekly', interval: 2, weekdays: [1] }, nextAt: Date.parse('2027-01-03T18:00:00Z') } })
     expect(dayKey(updated.reminder!.nextAt!, svc.zone)).toBe('2027-01-04')
   }, undefined, () => Date.parse('2026-12-21T00:00:00Z'), 'Asia/Shanghai')
 })

@@ -145,14 +145,6 @@ export function Edit({ editor, state, call, close, lock }: { editor: Editor; sta
         const patch = Object.fromEntries((Object.keys(draft) as (keyof typeof draft)[])
           .filter(key => JSON.stringify(draft[key]) !== JSON.stringify(opened[key]))
           .map(key => [key, draft[key]]))
-        const edited = draft.reminder, original = opened.reminder
-        if (edited?.repeat.kind === 'weekly' && original?.repeat.kind === 'weekly'
-          && edited.date === original.date && edited.time === original.time
-          && JSON.stringify(edited.repeat.weekdays) === JSON.stringify(original.repeat.weekdays)
-          && edited.repeat.interval !== original.repeat.interval) {
-          // Keep the original anchor and zone when only the weekly interval changes.
-          return call('saveTodo', { id, ...patch, reminder: { repeat: { interval: edited.repeat.interval } } })
-        }
         return call('saveTodo', { id, ...patch })
       }
       children = <><TodoFields {...{ item, state }} parent={parentItem} />{item && !item.done && <div className="flex flex-wrap gap-1">
