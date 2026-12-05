@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "plugins": [
+    {
+      "id": "todo",
+      "name": "待办与规划",
+      "type": "desktop",
+      "repo": "haaharden/toolbox-desktop",
+      "minHostApi": 1
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+appId: com.self.toolbox.desktop
+productName: ToolboxDesktop
+artifactName: ToolboxDesktop.${ext}
+
+directories:
+  app: apps/host
+  output: release
+
+files:
+  - dist/**
+  - '!dist/**/*.map'
+
+extraResources:
+  - from: keys/plugin-signing-public.pem
+    to: keys/plugin-signing-public.pem
+  - from: build/baseline_plugins
+    to: baseline_plugins
+    filter:
+      - '*.tbdx'
+      - '*.tbdx.manifest.json'
+
+afterPack: ./tools/build-release.mjs
+npmRebuild: false
+win:
+  target: [portable, dir]
