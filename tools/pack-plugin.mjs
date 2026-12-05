@@ -53,7 +53,7 @@ async function compileEntry(entry, out, platform) {
     entryPoints: [entry], outfile: out, write: false, bundle: true,
     format: 'esm', platform, target: 'es2023', jsx: 'automatic',
     banner: platform === 'node' ? {
-      js: 'const require = globalThis.process.getBuiltinModule("node:module").createRequire(import.meta.url);',
+      js: 'import { createRequire as __toolbox_createRequire } from "node:module"; const require = __toolbox_createRequire(import.meta.url);',
     } : undefined,
     plugins: [sharedRuntime(platform)], define: { 'process.env.NODE_ENV': '"production"' },
   })

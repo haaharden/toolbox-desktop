@@ -29,6 +29,7 @@ describe('signed .tbdx bundles', () => {
   it.each([
     ['main.cjs', 'const { sep } = require("node:path"); module.exports = { onActivate() { return sep } }'],
     ['main.mjs', 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url); export const onActivate = () => require("node:path").sep'],
+    ['shadowed-global.mjs', 'const globalThis = { suffix: "" }; export const onActivate = () => require("node:path").sep + globalThis.suffix'],
   ])('packages %s with Node built-in require into an importable ESM module', async (mainEntry, source) => {
     const plugin = await scratch()
     const pem = join(plugin, 'temporary.pem')
