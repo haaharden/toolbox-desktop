@@ -40,6 +40,7 @@ type Services = Omit<PluginHostContext, 'pluginId' | 'hostApiLevel' | 'dataDir' 
 interface Options {
   root: string
   publicKey: string | Buffer
+  baselineDir?: string
   services: (id: string) => Services
   changed?: () => void
   warn?: (error: unknown) => void
@@ -152,7 +153,35 @@ export class PluginManager {
         }
       } catch (error) { this.warn(error) }
     }
+    await this.installBaseline()
+    await Promise.all([...this.records.values()].map(record => this.autostart(record)))
     this.changed()
+  }
+
+  private tombstone(id: string) { return join(this.options.root, 'uninstalled_plugins', id) }
+
+  private async installBaseline() {
+    const directory = this.options.baselineDir
+    if (!directory) return
+    const entries = await readdir(directory, { withFileTypes: true }).catch(error => {
+      if (!missing(error)) this.warn(error)
+      return []
+    })
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith('.tbdx')) continue
+      try { await this.installFiles(join(directory, entry.name), undefined, true) }
+      catch (error) { this.warn(error) }
+    }
+  }
+
+  private async autostart(record?: RecordEntry) {
+    if (record?.manifest.activateOnStartup && record.state.enabled && record.main) {
+      await this.activate(record.manifest.id, record.revision).catch(async error => {
+        this.warn(error)
+        const replacement = this.records.get(record.manifest.id)
+        if (replacement !== record) await this.autostart(replacement)
+      })
+    }
   }
 
   list(): InstalledPlugin[] {
@@ -163,18 +192,19 @@ export class PluginManager {
     })).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
   }
 
-  async installFiles(bundlePath: string, manifestPath = bundlePath + '.manifest.json') {
+  async installFiles(bundlePath: string, manifestPath = bundlePath + '.manifest.json', baseline = false) {
     const [bytes, signature] = await Promise.all([readLimited(bundlePath, MAX_BUNDLE_SIZE), readLimited(manifestPath, 16_384)])
-    return this.install(bytes, signature.toString('utf8'))
+    return this.install(bytes, signature.toString('utf8'), baseline)
   }
 
-  async install(bytes: Buffer, signature: string) {
+  async install(bytes: Buffer, signature: string, baseline = false) {
     // Copy caller-owned bytes before asynchronous validation and use that snapshot for extraction and storage.
     bytes = Buffer.from(bytes)
     const bundle = await verifyBundle(bytes, signature, this.options.publicKey)
     const id = bundle.manifest.id
     await this.queue(id, async () => {
       const existing = this.records.get(id)
+      if (baseline && (existing || await exists(this.tombstone(id)) || await exists(this.slot(id, 'current')))) return
       if (existing?.state.digest === bundle.sha256) return
       const stageWrite = this.slot(id, 'stage-write')
       const staged = this.slot(id, 'staged')
@@ -207,6 +237,7 @@ export class PluginManager {
         }
         const record = this.attach(bundle, { enabled: existing?.state.enabled ?? true, failures: 0 })
         await this.save(record)
+        if (!baseline) await rm(this.tombstone(id), { force: true })
         if (record.state.enabled) await this.loadMain(record).catch(error => this.warn(error))
         await rm(retired, { recursive: true, force: true })
       } finally {
@@ -215,6 +246,7 @@ export class PluginManager {
         this.changed()
       }
     })
+    if (!baseline) await this.autostart(this.records.get(id))
     return bundle.manifest
   }
 
@@ -377,11 +409,13 @@ export class PluginManager {
       else await this.deactivate(record)
       this.changed()
     })
+    if (enabled) await this.autostart(this.records.get(id))
   }
 
   async uninstall(id: string) {
     await this.queue(id, async () => {
       const record = this.require(id)
+      await writeAtomic(this.tombstone(id), 'uninstalled\n')
       await this.deactivate(record)
       await rm(join(this.installed, id), { recursive: true, force: true })
       this.records.delete(id)

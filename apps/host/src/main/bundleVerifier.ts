@@ -17,12 +17,12 @@ export function parsePluginManifest(text: string): PluginManifest {
   if (!validIdentity(value) || value.minHostApi > HOST_API_LEVEL) {
     throw new Error('插件标识、版本或宿主 API 版本无效')
   }
-  const { id, name, shortLabel, version, minHostApi, icon, accentColor, order, mainEntry, uiEntry, githubRepo } = value
+  const { id, name, shortLabel, version, minHostApi, icon, accentColor, order, mainEntry, uiEntry, githubRepo, activateOnStartup } = value
   if (!validPluginMetadata(value) || !validEntry(mainEntry) || !validEntry(uiEntry)
     || mainEntry.toLowerCase() === uiEntry.toLowerCase()) {
     throw new Error('plugin.json 缺少必要字段，或字段格式无效')
   }
-  return { id, name, shortLabel, version, minHostApi, icon, accentColor, order, mainEntry, uiEntry, githubRepo }
+  return { id, name, shortLabel, version, minHostApi, icon, accentColor, order, mainEntry, uiEntry, githubRepo, ...(activateOnStartup === undefined ? {} : { activateOnStartup }) }
 }
 
 async function unpack(bytes: Buffer) {

@@ -1,0 +1,141 @@
+import { reminder, validZone } from './model'
+import type { Reminder, Todo } from './model'
+
+export const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+export const dayMs = 86_400_000
+const minuteMs = 60_000
+const formatters = new Map<string, Intl.DateTimeFormat>()
+
+function wallParts(epoch: number, timeZone: string) {
+  let format = formatters.get(timeZone)
+  if (!format) {
+    format = new Intl.DateTimeFormat('sv-SE', { timeZone: validZone(timeZone), year: 'numeric', month: '2-digit',
+      day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    formatters.set(timeZone, format)
+  }
+  const parts = Object.fromEntries(format.formatToParts(epoch).map(({ type, value }) => [type, value]))
+  return { date: [parts.year, parts.month, parts.day].join('-'), time: [parts.hour, parts.minute].join(':') }
+}
+
+export const dayKey = (epoch: number, zone = localZone) => wallParts(epoch, zone).date
+const dayEpoch = (date: string) => Date.parse(date + 'T00:00:00Z')
+const isoDay = (epoch: number) => new Date(epoch).toISOString().slice(0, 10)
+export const addDays = (date: string, delta: number) => isoDay(dayEpoch(date) + delta * dayMs)
+const weekday = (date: string) => new Date(dayEpoch(date)).getUTCDay()
+const weekdayOffset = (date: string) => (weekday(date) + 6) % 7
+const monthIndex = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1
+
+export function wallToEpoch(date: string, time: string, zone: string) {
+  const target = Date.parse(date + 'T' + time + ':00Z')
+  if (!Number.isFinite(target)) return null
+  // Resolve both offsets near the wall time. A fold picks the earlier instant, a gap shifts forward.
+  const clockAt = (epoch: number) => {
+    const wall = wallParts(epoch, zone)
+    return Date.parse(wall.date + 'T' + wall.time + ':00Z')
+  }
+  const candidates = [...new Set([-1, 0, 1].map(days => {
+    const probe = target + days * dayMs
+    return target - (clockAt(probe) - probe)
+  }))].sort((a, b) => a - b)
+  return candidates.find(ms => clockAt(ms) === target) ?? candidates.find(ms => clockAt(ms) > target) ?? null
+}
+
+export function nextOccurrence(value: Reminder, after: number): number | null {
+  const { date, time, timeZone: zone, repeat } = value
+  const { kind } = repeat
+  const interval = Math.max(1, repeat.interval)
+  const anchored = dayEpoch(date)
+  if (!Number.isFinite(anchored) || wallToEpoch(date, time, zone) === null) return null
+  const afterDay = dayKey(after, zone)
+  const start = date > afterDay ? date : afterDay
+  const occurs = (candidate: string) => {
+    const epoch = wallToEpoch(candidate, time, zone)
+    return epoch !== null && epoch > after ? epoch : null
+  }
+  if (kind === 'none') return occurs(date)
+  if (kind === 'daily') {
+    const step = Math.floor((dayEpoch(start) - anchored) / dayMs / interval) * interval
+    return occurs(addDays(date, step)) ?? (step + interval < 2_900_000 ? occurs(addDays(date, step + interval)) : null)
+  }
+  if (kind === 'weekly') {
+    const anchorWeek = addDays(date, -weekdayOffset(date))
+    const week = Math.floor((dayEpoch(start) - dayEpoch(anchorWeek)) / (7 * dayMs))
+    const step = Math.floor(week / interval) * interval
+    const days = (repeat.weekdays.length ? [...new Set(repeat.weekdays)] : [weekday(date)])
+      .map(day => (day + 6) % 7).sort((a, b) => a - b)
+    for (const cycle of [step, step + interval]) {
+      if (cycle * 7 > 2_900_000) break
+      for (const day of days) {
+        const candidate = addDays(anchorWeek, cycle * 7 + day)
+        if (candidate < date) continue
+        const next = occurs(candidate)
+        if (next !== null) return next
+      }
+    }
+    return null
+  }
+  const anchorMonth = monthIndex(date)
+  const period = kind === 'yearly' ? interval * 12 : interval
+  const step = Math.floor((monthIndex(start) - anchorMonth) / period) * period
+  for (const cycle of [step, step + period]) {
+    const month = (anchorMonth + cycle) % 12 + 1
+    const year = Math.floor((anchorMonth + cycle) / 12)
+    if (year > 9999) return null
+    const daysInMonth = new Date(Date.UTC(year + 400, month, 0)).getUTCDate()
+    const day = Math.min(Number(date.slice(8)), daysInMonth)
+    const candidate = [String(year).padStart(4, '0'), String(month).padStart(2, '0'), String(day).padStart(2, '0')].join('-')
+    const next = occurs(candidate)
+    if (next !== null) return next
+  }
+  return null
+}
+
+export function reminderDisplay(value: Reminder) {
+  return value.lastFiredAt ?? value.nextAt ?? wallToEpoch(value.date, value.time, value.timeZone)
+}
+
+export function isCarryover(value: Todo, today: string, zone = localZone) {
+  if (value.done || value.deletedAt !== null) return false
+  const epoch = value.reminder && reminderDisplay(value.reminder)
+  if (epoch !== null) return dayKey(epoch, zone) < today
+  if (value.planScope === 'day') return value.planTarget !== null && value.planTarget < today
+  return value.planScope === null && dayKey(value.createdAt, zone) < today
+}
+
+export function matchesDay(value: Todo, target: string, zone = localZone) {
+  if (value.reminder) {
+    const epoch = reminderDisplay(value.reminder)
+    return epoch !== null && dayKey(epoch, zone) === target
+  }
+  return value.planScope === 'day' ? value.planTarget === target : value.planScope === null && dayKey(value.createdAt, zone) === target
+}
+
+export function isToday(value: Todo, today: string, zone = localZone, now = Date.now()) {
+  if (value.done || value.deletedAt !== null) return false
+  if (isCarryover(value, today, zone) || matchesDay(value, today, zone)) return true
+  const reminder = value.reminder
+  return reminder ? reminder.lastFiredAt !== null || reminder.nextAt === null || reminder.nextAt <= now
+    : value.planScope === null && value.pinned
+}
+
+export function onLocalDay(value: Reminder, today: string, now: number, zone: string): Reminder | null {
+  const repeating = value.repeat.kind !== 'none'
+  const anchor = wallToEpoch(value.date, value.time, value.timeZone)
+  const next = value.nextAt ?? anchor
+  if (!repeating && (value.lastFiredAt !== null || (next !== null && next <= now))) return null
+  if (value.lastFiredAt === null && next !== null && next > now && dayKey(next, zone) === today) return value
+  const candidate = wallToEpoch(today, value.time, value.timeZone)
+  if (candidate === null) return value
+  const shift = Math.round((dayEpoch(today) - dayEpoch(dayKey(candidate, zone))) / dayMs)
+  const date = addDays(today, shift)
+  const scheduled = wallToEpoch(date, value.time, value.timeZone)
+  if (repeating) return { ...value, nextAt: scheduled, lastFiredAt: null }
+  return { ...value, date, nextAt: scheduled !== null && scheduled > now ? scheduled : null, lastFiredAt: null }
+}
+
+export function defaultPlanReminder(zone: string, now: number): Reminder {
+  const timeZone = validZone(zone)
+  const minimum = Math.ceil((now + 30 * minuteMs) / minuteMs) * minuteMs
+  const nextAt = Math.max(minimum, wallToEpoch(dayKey(now, timeZone), '19:00', timeZone) ?? minimum)
+  return reminder({ ...wallParts(nextAt, timeZone), timeZone, nextAt })
+}

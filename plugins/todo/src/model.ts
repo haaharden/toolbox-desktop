@@ -1,0 +1,140 @@
+export type Extensions = Record<string, unknown>
+export type Decoder<T> = (value: unknown, path?: string, knownOnly?: boolean) => T
+export type Decoded<D> = D extends Decoder<infer T> ? T : never
+
+export function invalid(path = '文档'): never { throw new Error(path + ' 格式无效') }
+export function record(value: unknown, path?: string): Extensions {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Extensions : invalid(path)
+}
+export const string: Decoder<string> = (value, path) => typeof value === 'string' ? value : invalid(path)
+export const integer: Decoder<number> = (value, path) => typeof value === 'number' && Number.isSafeInteger(value) ? value : invalid(path)
+export const boolean: Decoder<boolean> = (value, path) => typeof value === 'boolean' ? value : invalid(path)
+export const enumOf = <const T extends string>(...values: T[]): Decoder<T> => (v, p) => values.includes(v as T) ? v as T : invalid(p)
+const defaultTo = <T>(decode: Decoder<T>, value: T | (() => T)): Decoder<T> => (input, path, known) =>
+  input === undefined ? (typeof value === 'function' ? (value as () => T)() : value) : decode(input, path, known)
+const optional = <T>(decode: Decoder<T>): Decoder<T | null> => (v, p, k) => v === null || v === undefined ? null : decode(v, p, k)
+const array = <T>(decode: Decoder<T>): Decoder<T[]> => defaultTo((value, path, known) =>
+  Array.isArray(value) ? value.map((item, index) => decode(item, path + '[' + index + ']', known)) : invalid(path), () => [])
+const unique = <T extends { id: string }>(decode: Decoder<T>): Decoder<T[]> => (value, path, known) => {
+  const items = array(decode)(value, path, known)
+  if (new Set(items.map(item => item.id)).size !== items.length) invalid(path)
+  return items
+}
+function object<S extends Record<string, Decoder<unknown>>>(shape: S): Decoder<Extensions & { [K in keyof S]: Decoded<S[K]> }> {
+  return (value, path = '文档', known) => {
+    const input = record(value, path)
+    const entries = Object.entries(shape).map(([key, decode]) => [key, decode(Object.hasOwn(input, key) ? input[key] : undefined, path + '.' + key, known)])
+    return { ...(known ? {} : input), ...Object.fromEntries(entries) } as Extensions & { [K in keyof S]: Decoded<S[K]> }
+  }
+}
+const text = defaultTo(string, '')
+const flag = defaultTo(boolean, false)
+const yes = defaultTo(boolean, true)
+const zero = defaultTo(integer, 0)
+const nullableString = optional(string)
+const nullableInt = optional(integer)
+const dates = array(string)
+const weekday: Decoder<number> = (value, path) => {
+  const day = integer(value, path)
+  return day >= 0 && day <= 6 ? day : invalid(path)
+}
+const weekdays = array(weekday)
+const paint = defaultTo(string, 'pine')
+const item = { id: string, createdAt: zero, updatedAt: zero, deletedAt: nullableInt }
+function timestamped<S extends Record<string, Decoder<unknown>>>(fields: S) {
+  const decode = object({ ...fields, ...item })
+  return (value: unknown, path?: string, known?: boolean) => {
+    const input = record(value, path)
+    return decode({ ...input, updatedAt: Object.hasOwn(input, 'updatedAt') ? input.updatedAt : input.createdAt }, path, known)
+  }
+}
+const recentChecks: Decoder<Record<string, number>> = defaultTo((value, path) => Object.fromEntries(
+  Object.entries(record(value, path)).map(([key, time]) => [/^\d{4}-\d{2}-\d{2}$/.test(key) ? key : invalid(path), integer(time, path)])), () => ({}))
+export const DEFAULT_ZONE = 'Asia/Shanghai'
+export function validZone(value: string) {
+  if (/^[+-]/.test(value)) return DEFAULT_ZONE
+  try { new Intl.DateTimeFormat('en', { timeZone: value }); return value }
+  catch { return DEFAULT_ZONE }
+}
+export const category = object({ id: string, name: string, updatedAt: zero, deletedAt: nullableInt, collapsed: flag })
+export const repeatKinds = ['none', 'daily', 'weekly', 'monthly', 'yearly'] as const
+export const repeat = object({ kind: defaultTo(enumOf(...repeatKinds), 'none'), interval: defaultTo(integer, 1), weekdays })
+export const reminder = object({ date: string, time: string, timeZone: (v, p) => validZone(defaultTo(string, DEFAULT_ZONE)(v, p)),
+  repeat: defaultTo(repeat, () => repeat({})), nextAt: nullableInt, lastFiredAt: nullableInt })
+export const todo = timestamped({ text: string, done: flag, doneAt: nullableInt, categoryId: nullableString, reminder: optional(reminder),
+  strongAlert: flag, pinned: flag, parentId: nullableString, planScope: optional(enumOf('day', 'backlog', 'week', 'month')),
+  planTarget: nullableString, planId: nullableString })
+export const habitsKinds = ['daily', 'weekdays', 'weeklyCount'] as const
+export const habit = timestamped({ name: string, frequencyKind: defaultTo(enumOf(...habitsKinds), 'daily'), weekdays,
+  weeklyTarget: defaultTo(integer, 3), reminderTime: nullableString, color: paint, completedDates: dates,
+  checkUpdatedAt: recentChecks, archived: flag, planId: nullableString })
+export const memo = timestamped({ content: string, archived: flag, archivedAt: nullableInt })
+export const planStatuses = ['idea', 'active', 'completed', 'archived'] as const
+export const horizonTypes = ['open', 'month', 'quarter', 'year', 'custom'] as const
+export const plan = timestamped({ title: string, note: text, done: flag, doneAt: nullableInt, parentId: nullableString,
+  status: defaultTo(enumOf(...planStatuses), 'active'), horizonType: defaultTo(enumOf(...horizonTypes), 'open'), periodKey: nullableString,
+  color: paint, pinned: flag, manualProgress: nullableInt, milestones: unique(object({ id: string, title: string, done: flag })) })
+export const stageFocus = object({ text, updatedAt: zero })
+export const thought = timestamped({ title: string, content: text, pinned: flag })
+export const moods = ['fulfilled', 'calm', 'happy', 'tired', 'lost'] as const
+export const moodLabels = { fulfilled: '充实', calm: '平静', happy: '开心', tired: '疲惫', lost: '迷茫' }
+export const journal = timestamped({ dateKey: string, title: text, content: text, mood: optional(enumOf(...moods)) })
+export const triggers = ['manual_action', 'todo_complete', 'habit_checkin', 'plan_complete', 'phone_usage'] as const
+export const todoScopes = ['any', 'top_level', 'subtask', 'pinned'] as const
+export const planScopes = ['any', 'top_level', 'subplan'] as const
+export const usageMetrics = ['unlocks_under', 'screen_minutes_under', 'both_under'] as const
+export const rewardRule = timestamped({ name: string, points: integer, triggerKind: enumOf(...triggers), enabled: yes,
+  dailyLimit: nullableInt, iconKey: defaultTo(string, 'bolt'), todoScope: defaultTo(enumOf(...todoScopes), 'any'),
+  categoryId: nullableString, planId: nullableString, keyword: text, habitId: nullableString, planScope: defaultTo(enumOf(...planScopes), 'any'),
+  usageMetric: defaultTo(enumOf(...usageMetrics), 'unlocks_under'), maxUnlocks: defaultTo(integer, 25), maxScreenMinutes: defaultTo(integer, 120), tierGroup: yes })
+export const rewardItem = timestamped({ name: string, cost: integer, note: text, iconKey: defaultTo(string, 'gift'), enabled: yes })
+export const ledgerEntry = object({ id: string, kind: enumOf('earn', 'redeem', 'adjust'), pointsDelta: integer, title: string,
+  detail: text, ruleId: nullableString, rewardItemId: nullableString, dayKey: string, sourceKey: nullableString, createdAt: zero, revokedAt: nullableInt })
+
+const version = (latest: number): Decoder<number> => (v, p) => {
+  const n = defaultTo(integer, latest)(v, p)
+  return n >= 1 && n <= latest ? n : invalid(p)
+}
+export const documents = {
+  todos: object({ version: version(6), categories: unique(category), todos: unique(todo), habits: unique(habit), memos: unique(memo),
+    plans: unique(plan), stageFocus: defaultTo(stageFocus, () => stageFocus({})), inboxCollapsed: flag, memoLastTidiedAt: nullableInt }),
+  thoughts: object({ version: version(1), thoughts: unique(thought) }),
+  journals: object({ version: version(1), entries: unique(journal) }),
+  rewards: object({ version: version(1), rules: unique(rewardRule), rewards: unique(rewardItem), ledger: unique(ledgerEntry), settledUsageDays: dates }),
+}
+export type DocumentKey = keyof typeof documents
+export type Documents = { [K in DocumentKey]: Decoded<typeof documents[K]> }
+export type Todo = Decoded<typeof todo>
+export type Habit = Decoded<typeof habit>
+export type Plan = Decoded<typeof plan>
+export type Reminder = Decoded<typeof reminder>
+export type Thought = Decoded<typeof thought>
+export type Journal = Decoded<typeof journal>
+export type RewardRule = Decoded<typeof rewardRule>
+export type RewardItem = Decoded<typeof rewardItem>
+export type LedgerEntry = Decoded<typeof ledgerEntry>
+export const documentKeys = ['todos', 'thoughts', 'journals', 'rewards'] as const
+export function decodeDocument<K extends DocumentKey>(key: K, value: unknown, knownOnly = false): Documents[K] {
+  return documents[key](value, key, knownOnly) as Documents[K]
+}
+export function decodeBytes<K extends DocumentKey>(key: K, bytes: Uint8Array) {
+  return decodeDocument(key, JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)))
+}
+export const live = <T extends { deletedAt: number | null }>(value: T) => value.deletedAt === null
+export const planDone = (value: Plan) => value.done || value.status === 'completed'
+
+export interface Settings {
+  githubSyncEnabled: boolean
+  githubSyncRepo: string
+  reminderTimeZone: string
+  showDone: boolean
+  lastSyncAt: number | null
+  collapsedTasks: string[]
+  habitRemindedOn: Record<string, string>
+}
+export const settingsDecoder: Decoder<Settings> = (v, p) => object({ githubSyncEnabled: flag, githubSyncRepo: text,
+  reminderTimeZone: (zone, path) => validZone(defaultTo(string, DEFAULT_ZONE)(zone, path)), showDone: yes,
+  lastSyncAt: nullableInt, collapsedTasks: dates, habitRemindedOn: defaultTo((value, path) => Object.fromEntries(
+    Object.entries(record(value, path)).map(([id, day]) => [id, string(day, path)])), () => ({})) })(v, p, true)
+export interface SyncStatus { running: boolean; warnings: Partial<Record<DocumentKey | 'connection', string>> }
+export interface Snapshot { docs: Documents; settings: Settings; hasPat: boolean; sync: SyncStatus; canSeed: boolean; canUndo: boolean; today: string; quickAdd: number; revision: number }
