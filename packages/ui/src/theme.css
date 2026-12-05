@@ -3,34 +3,52 @@
   :host,
   [data-theme='light'],
   [data-theme='dark'] {
-    --tb-bg: light-dark(#F6F6F3, #111215);
-    --tb-rail: light-dark(#EFEFE9, #14161A);
-    --tb-surface: light-dark(#FFFFFF, #181A1F);
-    --tb-surface-2: light-dark(#EDECE8, #21242B);
-    --tb-border: light-dark(rgba(24, 24, 27, 0.08), rgba(255, 255, 255, 0.08));
-    --tb-border-strong: light-dark(rgba(24, 24, 27, 0.15), rgba(255, 255, 255, 0.15));
-    --tb-text: light-dark(#17171A, #F1F2F4);
-    --tb-muted: light-dark(#66666E, #8E939E);
-    --tb-accent: light-dark(#2F5BEA, #6389FF);
-    --tb-accent-hover: light-dark(#244BD1, #7899FF);
-    --tb-accent-fg: light-dark(#FFFFFF, #0B1120);
-    --tb-accent-surface: light-dark(#EBF0FE, rgba(99, 137, 255, 0.14));
-    --tb-success: light-dark(#16805A, #3DD69C);
-    --tb-success-surface: light-dark(#E7F6F0, rgba(61, 214, 156, 0.14));
-    --tb-warning: light-dark(#B85D00, #F5A547);
-    --tb-warning-surface: light-dark(#FEF3E6, rgba(245, 165, 71, 0.14));
-    --tb-danger: light-dark(#C82838, #F87171);
-    --tb-danger-surface: light-dark(#FDECEF, rgba(248, 113, 113, 0.14));
-    --tb-overlay: light-dark(rgba(15, 23, 42, 0.36), rgba(0, 0, 0, 0.62));
-    --tb-radius-sm: 6px;
-    --tb-radius: 10px;
-    --tb-radius-lg: 14px;
+    /* Warm Studio Monochrome (Anthropic × Apple × Codex Desktop) */
+    --tb-bg: light-dark(#FAF9F6, #1B1B19);
+    --tb-rail: light-dark(#F3F2EE, #151513);
+    --tb-surface: light-dark(#FFFFFF, #232320);
+    --tb-surface-2: light-dark(#EBE9E2, #2D2C28);
+    --tb-surface-subtle: light-dark(#F5F3EE, #1F1F1C);
+    --tb-border: light-dark(rgba(28, 25, 23, 0.075), rgba(250, 247, 240, 0.08));
+    --tb-border-strong: light-dark(rgba(28, 25, 23, 0.14), rgba(250, 247, 240, 0.15));
+    --tb-text: light-dark(#1A1918, #F2F0EA);
+    --tb-muted: light-dark(#6E6B64, #9C988F);
+    --tb-subtle: light-dark(#959188, #706D66);
+
+    /* Monochrome Ink Primary CTA (Codex / Claude poise) */
+    --tb-accent: light-dark(#1F1E1C, #EFECE6);
+    --tb-accent-hover: light-dark(#34322E, #FFFFFF);
+    --tb-accent-fg: light-dark(#FAF9F6, #171715);
+    --tb-accent-surface: light-dark(#ECEAE3, rgba(242, 240, 234, 0.1));
+
+    /* Whisper Terracotta Brand Highlight (harmonizes with Toolbox icon) */
+    --tb-warm: light-dark(#C4613C, #DE7E57);
+    --tb-warm-surface: light-dark(rgba(196, 97, 60, 0.095), rgba(222, 126, 87, 0.14));
+
+    /* Apple-Calibrated Muted Semantics */
+    --tb-success: light-dark(#227854, #4DC58D);
+    --tb-success-surface: light-dark(#EBF5F0, rgba(77, 197, 141, 0.12));
+    --tb-warning: light-dark(#A45C17, #E6A454);
+    --tb-warning-surface: light-dark(#FAF2E6, rgba(230, 164, 84, 0.12));
+    --tb-danger: light-dark(#BC3A3A, #E86B6B);
+    --tb-danger-surface: light-dark(#FCEFEF, rgba(232, 107, 107, 0.12));
+
+    --tb-overlay: light-dark(rgba(24, 22, 20, 0.34), rgba(0, 0, 0, 0.6));
+    --tb-radius-sm: 7px;
+    --tb-radius: 11px;
+    --tb-radius-lg: 15px;
+
     /* Select the shadow colors separately from the lengths. */
-    --tb-shadow-sm: 0 1px 2px light-dark(rgba(15, 23, 42, 0.04), rgba(0, 0, 0, 0.25));
-    --tb-shadow-lg: 0 18px 42px -12px light-dark(rgba(15, 23, 42, 0.18), transparent),
-      0 20px 48px -12px light-dark(transparent, rgba(0, 0, 0, 0.55));
-    --tb-font: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
-    --tb-display: 'Segoe UI Variable Display', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
+    --tb-shadow-xs: 0 1px 2px light-dark(rgba(26, 25, 24, 0.05), rgba(0, 0, 0, 0.28)),
+      0 0 0 1px light-dark(rgba(26, 25, 24, 0.045), rgba(255, 252, 245, 0.05));
+    --tb-shadow-sm: 0 1px 2px light-dark(rgba(26, 25, 24, 0.035), rgba(0, 0, 0, 0.24)),
+      0 2px 6px -2px light-dark(rgba(26, 25, 24, 0.03), transparent);
+    --tb-shadow-lg: 0 20px 46px -14px light-dark(rgba(26, 25, 24, 0.18), transparent),
+      0 24px 56px -12px light-dark(transparent, rgba(0, 0, 0, 0.62)),
+      0 0 0 1px light-dark(rgba(26, 25, 24, 0.05), rgba(255, 252, 245, 0.06));
+
+    --tb-font: 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
+    --tb-display: 'Segoe UI Variable Display', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
     --tb-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
     -webkit-font-smoothing: antialiased;
   }
@@ -58,7 +76,7 @@
   }
 
   :where(.tb-theme, .tb-theme *, :host, :host *):focus-visible {
-    outline: 2px solid var(--tb-accent);
+    outline: 2px solid var(--tb-warm);
     outline-offset: 2px;
   }
 

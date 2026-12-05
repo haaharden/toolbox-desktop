@@ -10,7 +10,7 @@ const minHeight = 540
 const captionHeight = 36
 const minCaptionWidth = 120
 const defaultSize = { width: 1200, height: 780 }
-const backgroundColor = () => nativeTheme.shouldUseDarkColors ? '#111215' : '#F6F6F3'
+const backgroundColor = () => nativeTheme.shouldUseDarkColors ? '#1B1B19' : '#FAF9F6'
 
 export function restoreBounds(saved: Partial<Rectangle>): Rectangle {
   const { x, y, width, height } = saved

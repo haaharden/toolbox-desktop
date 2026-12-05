@@ -27,8 +27,8 @@ function RecordSelector({ name, label, value, records }: { name: string; label: 
 const scopeLabels = { day: '安排日期', backlog: '收件箱', week: '旧周待办', month: '旧月待办', '': '未指定' }
 const habitLabels = { daily: '每天', weekdays: '指定星期', weeklyCount: '每周次数' }
 function Days({ value }: { value: number[] }) {
-  return <fieldset className="m-0 flex min-w-0 flex-wrap gap-2 rounded-lg border border-solid border-[var(--tb-border)] px-2 py-2">
-    <legend className="text-xs text-[var(--tb-muted)]">星期</legend>
+  return <fieldset className="m-0 flex min-w-0 flex-wrap gap-2.5 rounded-[var(--tb-radius-sm)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-3 py-2.5">
+    <legend className="px-1 text-[12px] text-[var(--tb-muted)]">星期</legend>
     {weekdayLabels.map((label, index) => <Checkbox key={label} name="weekday" value={index} defaultChecked={value.includes(index)}>{label}</Checkbox>)}
   </fieldset>
 }
@@ -118,7 +118,7 @@ function SettingsFields({ state, call }: { state: Snapshot; call: Call }) {
           .then(() => setVerified(true), () => {}).finally(() => setTesting(false))
       }}>{testing ? '测试中…' : '测试连接'}</Button>
       <Button disabled={!s.githubSyncEnabled || state.sync.running} onClick={() => { void call('sync') }}>立即同步</Button>
-      {verified && <Badge tone="accent">连接成功</Badge>}
+      {verified && <Badge tone="success">连接成功</Badge>}
     </div>
     {s.lastSyncAt !== null && <p className={muted + ' tabular-nums'}>上次成功同步 {localDateTime.format(s.lastSyncAt)}</p>}
     {Object.values(state.sync.warnings).length > 0 && <div role="status" className="grid gap-1 text-sm text-[var(--tb-warning)]">

@@ -7,7 +7,7 @@ export type Call = (method: string, payload?: unknown) => Promise<unknown>
 export type Editor = { type: 'todo' | 'habit' | 'plan' | 'focus' | 'thought' | 'journal' | 'rule' | 'reward' | 'category' | 'settings'; id?: string; parent?: string; template?: 'review' | 'weekly' }
 export type Open = (editor: Editor) => void
 export interface ViewProps { state: Snapshot; call: Call; open: Open }
-export const muted = 'm-0 text-sm leading-relaxed text-[var(--tb-muted)]'
+export const muted = 'm-0 text-[13px] leading-relaxed text-[var(--tb-muted)]'
 export const contentText = 'min-w-0 flex-1 [overflow-wrap:anywhere]'
 export const dividers = 'divide-y divide-solid divide-[var(--tb-border)]'
 export const reveal = '[@media(hover:hover)_and_(pointer:fine)_and_(min-width:840px)]:opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-within:opacity-100'
@@ -33,9 +33,9 @@ export const recurrenceLabels = { none: '不重复', daily: '每日', weekly: '�
 export const triggerLabels = { manual_action: '手动打卡', todo_complete: '完成待办', habit_checkin: '习惯打卡', plan_complete: '完成规划', phone_usage: '手机使用' }
 
 export function Section({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
-  return <section className="grid min-w-0 gap-2">
+  return <section className="grid min-w-0 gap-2.5">
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
-      <h3 className="m-0 text-sm font-semibold text-[var(--tb-text)]">{title}</h3>{actions}
+      <h3 className="m-0 text-[13px] font-semibold tracking-[-0.01em] text-[var(--tb-text)]">{title}</h3>{actions}
     </div>
     {children}
   </section>
@@ -43,8 +43,8 @@ export function Section({ title, actions, children }: { title: string; actions?:
 
 export function PageTitle({ children, detail }: { children: ReactNode; detail?: ReactNode }) {
   return <header className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-    <h2 className="m-0 font-[family-name:var(--tb-display)] text-[26px] leading-tight font-semibold tracking-tight min-[840px]:text-[30px]">{children}</h2>
-    {detail && <span className="text-xs text-[var(--tb-muted)] tabular-nums">{detail}</span>}
+    <h2 className="m-0 font-[family-name:var(--tb-display)] text-[24px] leading-tight font-semibold tracking-[-0.025em] text-[var(--tb-text)] min-[840px]:text-[26px]">{children}</h2>
+    {detail && <span className="text-[13px] font-normal text-[var(--tb-muted)] tabular-nums">{detail}</span>}
   </header>
 }
 
@@ -53,7 +53,7 @@ export function Blank({ title, action }: { title: string; action?: ReactNode }) 
 }
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
-  return <label className="grid min-w-0 gap-1.5 text-sm leading-tight font-semibold">{label}{children}</label>
+  return <label className="grid min-w-0 gap-1.5 text-[13px] leading-tight font-medium text-[var(--tb-text)]">{label}{children}</label>
 }
 
 export function Options<T extends string>({ label, name, value, choices, onChange }: {
@@ -106,8 +106,8 @@ export function EditorDialog({ title, children, close, lock, save, remove }: {
     <Dialog open title={title} onClose={dismiss} onBlurLock={lock}>
       <form ref={form} className="grid gap-4" onSubmit={submit}>
         {children}
-        {error && <p role="alert" className="m-0 text-sm text-[var(--tb-danger)] [overflow-wrap:anywhere]">{error}</p>}
-        <div className="flex flex-wrap items-center gap-2">
+        {error && <p role="alert" className="m-0 rounded-[8px] bg-[var(--tb-danger-surface)] px-3 py-2 text-[13px] text-[var(--tb-danger)] [overflow-wrap:anywhere]">{error}</p>}
+        <div className="mt-1 flex flex-wrap items-center gap-2 border-0 border-t border-solid border-[var(--tb-border)] pt-4">
           {remove && <Button tone="danger" disabled={busy} onClick={() => setConfirm(true)}>删除</Button>}
           <div className="ml-auto flex gap-2"><Button disabled={busy} onClick={dismiss}>取消</Button><Button tone="primary" disabled={busy} type="submit">保存</Button></div>
         </div>
