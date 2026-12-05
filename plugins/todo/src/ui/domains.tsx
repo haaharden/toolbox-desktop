@@ -171,7 +171,7 @@ export function Thinking({ state, call, open, mode, onMode }: ViewProps & { mode
   function indexRow(item: ReadingEntry) {
     const active = current?.id === item.id
     return <div key={item.id} className="min-w-0 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] min-[900px]:rounded-none min-[900px]:border-0">
-      <div className={'flex min-w-0 items-start gap-1 rounded-[var(--tb-radius-sm)] p-1 ' + (active ? 'bg-[var(--tb-accent-surface)]' : 'hover:bg-[var(--tb-bg)]')}>
+      <div className={'flex min-w-0 items-start gap-1 rounded-[var(--tb-radius-sm)] p-1 ' + (active ? 'bg-[var(--tb-accent-surface)]' : 'hover:bg-[var(--tb-surface-2)]')}>
         <button type="button" aria-pressed={wide ? active : undefined} aria-expanded={!wide ? active : undefined}
           onClick={() => setSelected(value => ({ ...value, [kind]: active ? '' : item.id }))}
           className="flex min-w-0 flex-1 cursor-pointer items-start gap-1.5 rounded-[var(--tb-radius-sm)] border-0 bg-transparent px-2 py-2 text-left font-[inherit] text-[var(--tb-text)]">

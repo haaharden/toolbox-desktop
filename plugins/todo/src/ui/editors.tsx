@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { Badge, Button, Checkbox, Select } from '@toolbox/ui'
-import { dayKey, wallToEpoch } from '../dates'
+import { dayKey, dayMs, wallToEpoch } from '../dates'
 import { live } from '../model'
 import type { Habit, Snapshot, Todo } from '../model'
 import { EditorDialog, Field, Options, TextField, errorText, formCheck, formNumber, formOptional, formText, horizonLabels, localDateTime, localTime, moodLabels,
@@ -52,6 +52,9 @@ function TodoFields({ item: current, parent: currentParent, state }: { item?: To
   const [recurrence, setRecurrence] = useState(item?.reminder?.repeat.kind ?? 'none')
   const [scope, setScope] = useState(item?.planScope ?? parent?.planScope ?? (item || parent ? '' : 'day'))
   const initial = item?.reminder
+  const reminderDate = reminderAt === null ? initial?.date ?? today : dayKey(reminderAt)
+  const weekdayShift = initial ? (Date.parse(reminderDate) - Date.parse(initial.date)) / dayMs : 0
+  const reminderWeekdays = initial?.repeat.weekdays.map(day => (day + weekdayShift + 7) % 7) ?? []
   const categories = state.docs.todos.categories.filter(live)
   const categoryId = item?.categoryId ?? parent?.categoryId ?? ''
   return <>
@@ -71,12 +74,12 @@ function TodoFields({ item: current, parent: currentParent, state }: { item?: To
     {hasReminder && <>
       <input type="hidden" name="hasReminder" value="yes" />
       <div className="grid min-w-0 grid-cols-2 gap-2">
-        <TextField name="reminderDate" label="提醒日期" value={reminderAt === null ? initial?.date ?? today : dayKey(reminderAt)} type="date" required />
+        <TextField name="reminderDate" label="提醒日期" value={reminderDate} type="date" required />
         <TextField name="time" label="提醒时间" value={reminderAt === null ? initial?.time ?? '19:00' : localTime.format(reminderAt)} type="time" required />
       </div>
       <Options name="repeat" label="重复" value={recurrence} choices={recurrenceLabels} onChange={setRecurrence} />
       {recurrence !== 'none' && <TextField name="interval" type="number" min={1} label="重复间隔" value={initial?.repeat.interval ?? 1} required />}
-      {recurrence === 'weekly' && <Days value={initial?.repeat.weekdays ?? []} />}
+      {recurrence === 'weekly' && <Days value={reminderWeekdays} />}
       <Checkbox name="strongAlert" defaultChecked={item?.strongAlert}>强提醒（播放通知声音）</Checkbox>
     </>}
   </>
@@ -142,6 +145,14 @@ export function Edit({ editor, state, call, close, lock }: { editor: Editor; sta
         const patch = Object.fromEntries((Object.keys(draft) as (keyof typeof draft)[])
           .filter(key => JSON.stringify(draft[key]) !== JSON.stringify(opened[key]))
           .map(key => [key, draft[key]]))
+        const edited = draft.reminder, original = opened.reminder
+        if (edited?.repeat.kind === 'weekly' && original?.repeat.kind === 'weekly'
+          && edited.date === original.date && edited.time === original.time
+          && JSON.stringify(edited.repeat.weekdays) === JSON.stringify(original.repeat.weekdays)
+          && edited.repeat.interval !== original.repeat.interval) {
+          // Keep the original anchor and zone when only the weekly interval changes.
+          return call('saveTodo', { id, ...patch, reminder: { repeat: { interval: edited.repeat.interval } } })
+        }
         return call('saveTodo', { id, ...patch })
       }
       children = <><TodoFields {...{ item, state }} parent={parentItem} />{item && !item.done && <div className="flex flex-wrap gap-1">

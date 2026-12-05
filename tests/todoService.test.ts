@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { PluginActionBus } from '@toolbox/sdk'
 import type { PluginHostContext } from '@toolbox/sdk'
 import { PluginManager } from '../apps/host/src/main/pluginManager'
+import { dayKey } from '../plugins/todo/src/dates'
 import { GithubContents } from '../plugins/todo/src/main/github'
 import { rewardBalance } from '../plugins/todo/src/main/rewards'
 import { decodeDocument, reminder } from '../plugins/todo/src/model'
@@ -110,6 +111,19 @@ it('defaults new and updated reminders and habit schedules to the device zone', 
     const invalidZone = await rpc.saveTodo({ text: 'Invalid timezone', reminder: { date, time: '20:00', timeZone: 'Mars/Olympus' } })
     expect(invalidZone.reminder?.timeZone).toBe('Asia/Shanghai')
   }, undefined, () => tick, 'America/New_York')
+})
+
+it('keeps the weekly anchor when a device in Shanghai edits only the interval of a UTC reminder', async () => {
+  await withService(async (svc, rpc) => {
+    const task = await rpc.saveTodo({ text: 'Weekly reminder', reminder: { date: '2026-12-20', time: '18:00', timeZone: 'UTC',
+      repeat: { kind: 'weekly', interval: 1, weekdays: [0] } } })
+    expect(task.reminder?.nextAt).toBe(Date.parse('2026-12-27T18:00:00Z'))
+
+    const updated = await rpc.saveTodo({ id: task.id, reminder: { repeat: { interval: 2 } } })
+    expect(updated.reminder).toMatchObject({ date: '2026-12-20', time: '18:00', timeZone: 'UTC',
+      repeat: { kind: 'weekly', interval: 2, weekdays: [0] }, nextAt: Date.parse('2027-01-03T18:00:00Z') })
+    expect(dayKey(updated.reminder!.nextAt!, svc.zone)).toBe('2027-01-04')
+  }, undefined, () => Date.parse('2026-12-21T00:00:00Z'), 'Asia/Shanghai')
 })
 
 it.each([false, true])('skips idle reminders and background sync without a token when sync enabled is %s', async githubSyncEnabled => {

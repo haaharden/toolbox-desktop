@@ -10,7 +10,7 @@ const minHeight = 540
 const defaultSize = { width: 1200, height: 780 }
 const backgroundColor = () => nativeTheme.shouldUseDarkColors ? '#111215' : '#F6F6F3'
 
-function restoreBounds(saved: Partial<Rectangle>): Rectangle {
+export function restoreBounds(saved: Partial<Rectangle>): Rectangle {
   const { x, y, width, height } = saved
   const valid = (value: number | undefined): value is number =>
     typeof value === 'number' && Number.isInteger(value) && Math.abs(value) < 2 ** 30
@@ -18,18 +18,19 @@ function restoreBounds(saved: Partial<Rectangle>): Rectangle {
     width: valid(width) && width >= minWidth ? width : defaultSize.width,
     height: valid(height) && height >= minHeight ? height : defaultSize.height,
   }
-  if (valid(x) && valid(y) && width === size.width && height === size.height
-    && screen.getAllDisplays().some(({ workArea: area }) =>
-      x < area.x + area.width && y < area.y + area.height && x + width > area.x && y + height > area.y)) {
-    return { x, y, ...size }
-  }
-  const { workArea: area } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-  size.width = Math.max(minWidth, Math.min(size.width, area.width))
-  size.height = Math.max(minHeight, Math.min(size.height, area.height))
+  const bounds = valid(x) && valid(y) && width === size.width && height === size.height ? { x, y, ...size } : undefined
+  const matched = bounds && screen.getDisplayMatching(bounds).workArea
+  const intersects = bounds && matched && bounds.x < matched.x + matched.width && bounds.y < matched.y + matched.height
+    && bounds.x + bounds.width > matched.x && bounds.y + bounds.height > matched.y
+  const area = intersects ? matched : screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+  const fitted = { width: Math.min(size.width, area.width), height: Math.min(size.height, area.height) }
+  const fitPosition = (position: number, start: number, space: number) => Math.min(Math.max(position, start), start + space)
+  const horizontalSpace = area.width - fitted.width
+  const verticalSpace = area.height - fitted.height
   return {
-    ...size,
-    x: area.x + Math.max(0, Math.round((area.width - size.width) / 2)),
-    y: area.y + Math.max(0, Math.round((area.height - size.height) / 2)),
+    ...fitted,
+    x: intersects ? fitPosition(bounds.x, area.x, horizontalSpace) : area.x + Math.round(horizontalSpace / 2),
+    y: intersects ? fitPosition(bounds.y, area.y, verticalSpace) : area.y + Math.round(verticalSpace / 2),
   }
 }
 

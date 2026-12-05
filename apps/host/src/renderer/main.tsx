@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Copy, Maximize2, Minimize2, Minus, PackagePlus, Square, X } from 'lucide-react'
-import { Button, Card, EmptyState, ToastHost } from '@toolbox/ui'
+import { Button, EmptyState, ToastHost } from '@toolbox/ui'
 import type { ResolvedTheme } from '@toolbox/sdk'
 import type { Destination, HostSnapshot, InstalledPlugin, Panel, WindowState } from '../bridge'
 import { GlobalSettings, Management, message } from './Management'
@@ -150,10 +150,10 @@ function App() {
           </div>)}
         {snapshot && (panel === 'plugins' ? <Management {...{ plugins, toast }} />
           : panel === 'settings' ? <GlobalSettings settings={snapshot.settings} dataDir={snapshot.dataDir} toast={toast} />
-          : !plugin && <div className="mx-auto max-w-4xl px-6 py-7"><Card>
+          : !plugin && <div className="mx-auto max-w-4xl px-6 py-7">
             <EmptyState title="打开你的工具箱" description={plugins.length ? '在插件管理中启用插件，即可从侧栏打开。' : '安装一个签名插件，即可从侧栏打开。'}
               icon={<PackagePlus size={21} />} action={<Button tone="primary" onClick={() => setSelection({ panel: 'plugins' })}>插件管理</Button>} />
-          </Card></div>)}
+          </div>)}
       </main>
     </div>
     <ToastHost {...{ messages, dismiss }} dismissLabel="关闭提示" />

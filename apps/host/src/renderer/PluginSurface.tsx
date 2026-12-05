@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { DesktopPluginUI, PluginUIProps, ResolvedTheme } from '@toolbox/sdk'
-import { Button, Card, EmptyState, ErrorBoundary } from '@toolbox/ui'
+import { Button, EmptyState, ErrorBoundary } from '@toolbox/ui'
 import type { InstalledPlugin } from '../bridge'
 import { registerTailwindProperties, sharedStyles } from './runtime'
 
@@ -115,7 +115,7 @@ function Surface({ plugin, theme, toast, initialBadge, retry }: SurfaceProps & {
 
 export function PluginSurface(props: SurfaceProps) {
   const [retry, setRetry] = useState(0)
-  return <ErrorBoundary key={retry} fallback={error => <div className="p-4"><Card>
+  return <ErrorBoundary key={retry} fallback={error =>
     <EmptyState title="插件打开失败" description={error.message} action={<Button onClick={() => setRetry(value => value + 1)}>重试</Button>} />
-  </Card></div>}><Surface {...props} retry={retry} /></ErrorBoundary>
+  }><Surface {...props} retry={retry} /></ErrorBoundary>
 }

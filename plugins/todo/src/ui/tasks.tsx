@@ -99,7 +99,7 @@ function TodoRow({ entry, context, children = noChildren, child = false }: {
   const progress = index.subtaskProgress.get(item.id)
   const closed = folded.has(item.id)
   return <article data-todo-card className="min-w-0">
-    <div data-task-row className={'group/row flex min-w-0 items-start gap-2.5 rounded-[var(--tb-radius-sm)] px-1.5 hover:bg-[var(--tb-bg)] ' + (child ? 'py-2' : 'py-2.5')}>
+    <div data-task-row className={'group/row flex min-w-0 items-start gap-2.5 rounded-[var(--tb-radius-sm)] px-1.5 hover:bg-[var(--tb-surface-2)] ' + (child ? 'py-2' : 'py-2.5')}>
       <Checkbox className="mt-1 shrink-0" aria-label={'完成 ' + item.text} checked={item.done}
         onChange={event => { void call('toggleTodo', { id: item.id, done: event.target.checked }) }} />
       <div className={contentText + ' grid gap-1.5 py-0.5'}>

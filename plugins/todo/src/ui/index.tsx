@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PluginUIProps } from '@toolbox/sdk'
 import { Badge, Button } from '@toolbox/ui'
 import { live, planDone } from '../model'
@@ -85,16 +85,6 @@ export default function DeskTodo({ invoke, onEvent, toast, setBlurLock }: Plugin
   const input = useRef<HTMLInputElement>(null)
   const workspace = useRef<HTMLElement>(null)
   const close = useCallback(() => setEditor(undefined), [])
-
-  useLayoutEffect(() => {
-    const root = workspace.current?.getRootNode()
-    if (!(root instanceof ShadowRoot)) return
-    // Give percentages inside the workbench a definite height from the host's flex layout.
-    const sizing = new CSSStyleSheet()
-    sizing.replaceSync(':host { height: 100%; }')
-    root.adoptedStyleSheets = [...root.adoptedStyleSheets, sizing]
-    return () => { root.adoptedStyleSheets = root.adoptedStyleSheets.filter(sheet => sheet !== sizing) }
-  }, [])
 
   const receive = useCallback((value: unknown) => {
     const next = value as Snapshot

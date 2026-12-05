@@ -23,24 +23,22 @@ export function Card({ className, ...props }: ComponentPropsWithoutRef<'div'>) {
 }
 
 type Tone = 'primary' | 'neutral' | 'quiet' | 'danger'
-type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger'
-const variants: Record<ButtonVariant, string> = {
+const buttonTones: Record<Tone, string> = {
   primary: 'border-transparent bg-[var(--tb-accent)] text-[var(--tb-accent-fg)] enabled:hover:bg-[var(--tb-accent-hover)]',
-  secondary: 'border-[var(--tb-border)] bg-[var(--tb-surface)] text-[var(--tb-text)] shadow-[var(--tb-shadow-sm)] enabled:hover:border-[var(--tb-border-strong)] enabled:hover:bg-[var(--tb-surface-2)]',
-  ghost: 'border-transparent bg-transparent text-[var(--tb-muted)] enabled:hover:bg-[var(--tb-surface-2)] enabled:hover:text-[var(--tb-text)]',
+  neutral: 'border-[var(--tb-border)] bg-[var(--tb-surface)] text-[var(--tb-text)] shadow-[var(--tb-shadow-sm)] enabled:hover:border-[var(--tb-border-strong)] enabled:hover:bg-[var(--tb-surface-2)]',
+  quiet: 'border-transparent bg-transparent text-[var(--tb-muted)] enabled:hover:bg-[var(--tb-surface-2)] enabled:hover:text-[var(--tb-text)]',
   danger: 'border-[var(--tb-border)] bg-[var(--tb-surface)] text-[var(--tb-danger)] enabled:hover:border-[var(--tb-danger)] enabled:hover:bg-[var(--tb-danger-surface)]',
 }
-const toneVariants: Record<Tone, ButtonVariant> = { primary: 'primary', neutral: 'secondary', quiet: 'ghost', danger: 'danger' }
 const button = 'tb-button box-border inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 border border-solid font-[inherit] text-sm font-semibold transition-colors duration-150 motion-reduce:transition-none disabled:cursor-default disabled:opacity-55 ' + focus
 
-type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { tone?: Tone; variant?: ButtonVariant }
+type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { tone?: Tone }
 
-export function Button({ tone = 'neutral', variant = toneVariants[tone], type = 'button', className, ...props }: ButtonProps) {
-  return <button {...props} type={type} className={classes(button, variants[variant], 'min-h-8 px-3 py-1 leading-5', className)} />
+export function Button({ tone = 'neutral', type = 'button', className, ...props }: ButtonProps) {
+  return <button {...props} type={type} className={classes(button, buttonTones[tone], 'min-h-8 px-3 py-1 leading-5', className)} />
 }
 
-export function IconButton({ tone = 'quiet', variant = toneVariants[tone], type = 'button', label, className, ...props }: ButtonProps & { label: string }) {
-  return <button {...props} type={type} aria-label={label} title={props.title ?? label} className={classes(button, variants[variant], 'size-8 p-0', className)} />
+export function IconButton({ tone = 'quiet', type = 'button', label, className, ...props }: ButtonProps & { label: string }) {
+  return <button {...props} type={type} aria-label={label} title={props.title ?? label} className={classes(button, buttonTones[tone], 'size-8 p-0', className)} />
 }
 
 export function Input({ className, ...props }: ComponentPropsWithRef<'input'>) {
@@ -60,11 +58,11 @@ export function Checkbox({ children, className, ...props }: Omit<ComponentPropsW
     <span className="relative inline-flex size-4 shrink-0">
       <input {...props} type="checkbox" className={'peer m-0 size-4 cursor-inherit appearance-none rounded-sm border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] checked:border-[var(--tb-accent)] checked:bg-[var(--tb-accent)] indeterminate:border-[var(--tb-accent)] indeterminate:bg-[var(--tb-accent)] disabled:opacity-55 forced-colors:appearance-auto ' + focus} />
       <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"
-        className="pointer-events-none absolute inset-0 hidden size-4 text-white peer-checked:block peer-indeterminate:hidden peer-disabled:opacity-55 forced-colors:invisible">
+        className="pointer-events-none absolute inset-0 hidden size-4 text-[var(--tb-accent-fg)] peer-checked:block peer-indeterminate:hidden peer-disabled:opacity-55 forced-colors:invisible">
         <path d="m4 8 2.5 2.5L12 5" />
       </svg>
       <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round"
-        className="pointer-events-none absolute inset-0 hidden size-4 text-white peer-indeterminate:block peer-disabled:opacity-55 forced-colors:invisible">
+        className="pointer-events-none absolute inset-0 hidden size-4 text-[var(--tb-accent-fg)] peer-indeterminate:block peer-disabled:opacity-55 forced-colors:invisible">
         <path d="M4.5 8h7" />
       </svg>
     </span>
@@ -164,7 +162,7 @@ export function ConfirmDialog({ open, title, description, confirmLabel, cancelLa
   return <Dialog {...{ open, title, onClose, onBlurLock, size }}>
     <p className="m-0 text-sm leading-relaxed text-[var(--tb-muted)]">{description}</p>
     <div className="mt-5 flex flex-wrap justify-end gap-2">
-      <Button onClick={onClose}>{cancelLabel}</Button><Button variant="danger" onClick={onConfirm}>{confirmLabel}</Button>
+      <Button onClick={onClose}>{cancelLabel}</Button><Button tone="danger" onClick={onConfirm}>{confirmLabel}</Button>
     </div>
   </Dialog>
 }
