@@ -190,6 +190,48 @@ it('rolls back a crashing baseline and skips its rejected digest on later starts
   expect(await readFile(file, 'utf8')).toBe(saved)
 })
 
+it('rolls back to previous when a later activation crashes after a prior successful launch', async () => {
+  const root = await scratch()
+  const baseline = join(root, 'baseline')
+  const trigger = join(root, 'crash-now')
+  const first = await bundle('1.0.0', active, { activateOnStartup: true })
+  const { manager } = managerFor(root)
+  await manager.install(first.bytes, first.signed, true)
+  const flaky = await bundle('1.1.0',
+    'import { existsSync } from "node:fs"; export function onActivate() { if (existsSync(' + JSON.stringify(trigger) + ')) return new Promise(() => {}) }',
+    { activateOnStartup: true })
+  await stageBaseline(baseline, 'sample', flaky)
+
+  // Launch 1 succeeds cleanly, clearing the initial trial flag while previous stays available.
+  const healthy = managerFor(root, vi.fn(), baseline)
+  await healthy.manager.start()
+  expect(healthy.manager.list()).toMatchObject([{ version: '1.1.0', status: 'active' }])
+  const stateFile = join(root, 'installed_plugins', 'sample', 'state.json')
+  expect(JSON.parse(await readFile(stateFile, 'utf8'))).toMatchObject({ failures: 0, baselineManaged: true })
+  expect(JSON.parse(await readFile(stateFile, 'utf8'))).not.toHaveProperty('trial')
+  await healthy.manager.stop()
+
+  // Simulate two abrupt process crashes mid-activation on later launches (onActivate never settles).
+  await writeFile(trigger, 'crash')
+  for (const expectedFailures of [1, 2]) {
+    const crashing = managerFor(root, vi.fn(), baseline)
+    const pending = crashing.manager.start()
+    for (let i = 0; i < 50 && JSON.parse(await readFile(stateFile, 'utf8')).failures !== expectedFailures; i++) {
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    expect(JSON.parse(await readFile(stateFile, 'utf8')).failures).toBe(expectedFailures)
+    void pending
+  }
+
+  // Next launch detects failures >= 2 and rolls back to 1.0.0 without re-installing rejected 1.1.0.
+  const recovered = managerFor(root, vi.fn(), baseline)
+  await recovered.manager.start()
+  const { sha256 } = JSON.parse(flaky.signed)
+  expect(recovered.manager.list()).toMatchObject([{ version: '1.0.0', status: 'active' }])
+  expect(JSON.parse(await readFile(stateFile, 'utf8'))).toMatchObject({ failures: 0, baselineManaged: true, rejectedBaselineDigest: sha256 })
+  await recovered.manager.stop()
+})
+
 it('rejects circular activation when two plugins call each other’s actions concurrently', async () => {
   const { manager } = managerFor(await scratch())
   for (const [id, target] of [['alpha', 'beta'], ['beta', 'alpha']] as const) {

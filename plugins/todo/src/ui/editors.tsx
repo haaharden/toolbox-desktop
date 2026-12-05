@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Badge, Button, Checkbox, IconButton, Input, Select } from '@toolbox/ui'
-import { addDays, dayKey, dayMs, wallToEpoch } from '../dates'
+import { addDays, dayKey, dayMs, isToday, wallToEpoch } from '../dates'
 import { live } from '../model'
 import type { Habit, Snapshot, Todo } from '../model'
 import { Icon } from './icons'
@@ -46,6 +46,12 @@ function todoForm(form: FormData) {
       repeat: { kind: formText(form, 'repeat'), interval: formNumber(form, 'interval') ?? 1, weekdays: weekdays(form) } } : null }
 }
 
+export function toggleSubtaskToday(sub: Todo, today: string, call: Call, zone?: string) {
+  return isToday(sub, today, zone)
+    ? call('saveTodo', { id: sub.id, planScope: 'backlog', planTarget: null })
+    : call('postpone', { ids: [sub.id] })
+}
+
 function SubtasksCard({ parentId, state, call, onEditSubtask }: {
   parentId: string; state: Snapshot; call: Call; onEditSubtask: (id: string) => void
 }) {
@@ -85,7 +91,7 @@ function SubtasksCard({ parentId, state, call, onEditSubtask }: {
     </div>
     {subtasks.length > 0 && <div className={'overflow-hidden rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] ' + dividers}>
       {subtasks.map(sub => {
-        const onToday = sub.planScope === 'day' && sub.planTarget === state.today
+        const onToday = isToday(sub, state.today)
         return <div key={sub.id} data-subtask-editor-row className="flex min-w-0 items-center gap-2 px-3 py-1.5 transition-colors duration-150 hover:bg-[var(--tb-nav-hover)]">
           <Checkbox shape="circle" className="shrink-0" aria-label={'完成 ' + sub.text} checked={sub.done}
             onChange={event => { void call('toggleTodo', { id: sub.id, done: event.target.checked }) }} />
@@ -99,7 +105,7 @@ function SubtasksCard({ parentId, state, call, onEditSubtask }: {
               (onToday
                 ? 'border-[var(--tb-warm)]/30 bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-warm)]'
                 : 'border-[var(--tb-border-strong)] bg-[var(--tb-surface-subtle)] font-normal text-[var(--tb-muted)] hover:border-[var(--tb-warm)]/40 hover:text-[var(--tb-text)]')}
-            onClick={() => { void call('saveTodo', { id: sub.id, planScope: onToday ? 'backlog' : 'day', planTarget: onToday ? null : state.today }) }}>
+            onClick={() => { void toggleSubtaskToday(sub, state.today, call) }}>
             {onToday ? '今日' : '→今日'}
           </button>}
           <IconButton label={'删除子任务 ' + sub.text} disabled={deleting === sub.id} onClick={() => { void removeSubtask(sub.id) }}>
@@ -112,7 +118,7 @@ function SubtasksCard({ parentId, state, call, onEditSubtask }: {
       <Input ref={inputRef} aria-label="添加子任务" value={draft} onChange={event => setDraft(event.target.value)}
         placeholder="输入子任务，回车添加…"
         onKeyDown={event => {
-          if (event.key === 'Enter') {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
             event.preventDefault()
             event.stopPropagation()
             void addSubtask()
@@ -123,16 +129,16 @@ function SubtasksCard({ parentId, state, call, onEditSubtask }: {
   </section>
 }
 
-function TodoFields({ item: current, parent: currentParent, state, call, onEditSubtask }: {
-  item?: Todo; parent?: Todo; state: Snapshot; call: Call; onEditSubtask: (id: string) => void
+function TodoFields({ item: current, state, call, onEditSubtask }: {
+  item?: Todo; state: Snapshot; call: Call; onEditSubtask: (id: string) => void
 }) {
-  const [{ item, parent, today, tomorrow, reminderAt }] = useState(() => {
+  const [{ item, today, tomorrow, reminderAt }] = useState(() => {
     const reminder = current?.reminder
-    return { item: current, parent: currentParent, today: state.today, tomorrow: addDays(state.today, 1),
+    return { item: current, today: state.today, tomorrow: addDays(state.today, 1),
       reminderAt: reminder ? wallToEpoch(reminder.date, reminder.time, reminder.timeZone) : null }
   })
-  const initialScope = item?.planScope ?? parent?.planScope ?? (item || parent ? '' : 'day')
-  const initialTarget = item?.planTarget ?? parent?.planTarget ?? (initialScope === 'day' ? today : '')
+  const initialScope = item?.planScope ?? (item ? '' : 'day')
+  const initialTarget = item?.planTarget ?? (initialScope === 'day' ? today : '')
   const [scope, setScope] = useState(initialScope)
   const [planTarget, setPlanTarget] = useState(initialTarget)
   const [customDate, setCustomDate] = useState(initialScope === 'day' && Boolean(initialTarget) && initialTarget !== today && initialTarget !== tomorrow)
@@ -146,7 +152,7 @@ function TodoFields({ item: current, parent: currentParent, state, call, onEditS
   const weekdayShift = initial ? (Date.parse(initialReminderDate) - Date.parse(initial.date)) / dayMs : 0
   const reminderWeekdays = initial?.repeat.weekdays.map(day => (day + weekdayShift + 7) % 7) ?? []
   const categories = state.docs.todos.categories.filter(live).map(value => ({ id: value.id, label: value.name }))
-  const categoryId = item?.categoryId ?? parent?.categoryId ?? ''
+  const categoryId = item?.categoryId ?? ''
   const isLegacyScope = scope === 'week' || scope === 'month'
 
   function pickPreset(date: string, time: string) {
@@ -188,7 +194,7 @@ function TodoFields({ item: current, parent: currentParent, state, call, onEditS
       </div>}
     </div>
     <div className="grid min-w-0 grid-cols-2 gap-2.5">
-      <PlanLink state={state} id={item?.planId ?? parent?.planId} />
+      <PlanLink state={state} id={item?.planId} />
       <RecordSelector name="categoryId" label="分类" value={categoryId} records={categories} emptyLabel="无" missingLabel="分类已删除" />
     </div>
     <div className="flex flex-wrap gap-5"><Checkbox name="pinned" defaultChecked={item?.pinned}>置顶</Checkbox>
@@ -265,9 +271,8 @@ export function Edit({ editor, state, call, close, open }: { editor: Editor; sta
   switch (type) {
     case 'todo': {
       const item = data.todos.todos.find(value => value.id === id)
-      const parentItem = data.todos.todos.find(value => value.id === parent)
       const owningParent = item?.parentId ? data.todos.todos.find(value => live(value) && value.id === item.parentId) : undefined
-      title = item ? (owningParent ? '编辑子任务' : '编辑待办') : parent ? '新建子任务' : '新建待办'
+      title = item ? (owningParent ? '编辑子任务' : '编辑待办') : '新建待办'
       const navigateTodo = (targetId: string) => {
         if (!open) return
         actionsRef.current?.saveAndThen(() => open({ type: 'todo', id: targetId }))
@@ -278,14 +283,18 @@ export function Edit({ editor, state, call, close, open }: { editor: Editor; sta
       }
       save = (form, initial) => {
         const draft = todoForm(form)
-        if (id === undefined) return call('saveTodo', { ...draft, parentId: parent ?? null })
+        if (id === undefined) return call('saveTodo', { ...draft, parentId: null })
         const opened = todoForm(initial)
         const patch = Object.fromEntries((Object.keys(draft) as (keyof typeof draft)[])
           .filter(key => JSON.stringify(draft[key]) !== JSON.stringify(opened[key]))
           .map(key => [key, draft[key]]))
+        if ('planScope' in patch || 'planTarget' in patch) {
+          patch.planScope = draft.planScope
+          patch.planTarget = draft.planTarget
+        }
         return call('saveTodo', { id, ...patch })
       }
-      children = <><TodoFields {...{ item, state, call }} parent={parentItem} onEditSubtask={navigateTodo} />{item && !item.done && <div className="flex flex-wrap gap-1">
+      children = <><TodoFields {...{ item, state, call }} onEditSubtask={navigateTodo} />{item && !item.done && <div className="flex flex-wrap gap-1">
         <Button tone="quiet" onClick={() => { void call('postpone', { ids: [item.id] }).then(close, () => {}) }}>顺延今日</Button>
         {item.reminder && item.reminder.repeat.kind !== 'none' && <Button tone="quiet"
           onClick={() => { void call('toggleTodo', { id: item.id, permanent: true }).then(close, () => {}) }}>永久结束重复</Button>}

@@ -131,7 +131,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
 
   return <div className="flex h-full min-h-full min-w-0 flex-col overflow-hidden bg-[var(--tb-bg)] font-[family-name:var(--tb-font)] min-[840px]:flex-row" data-desk-todo>
     <WorkspaceNav {...{ state, domain, action, choose, call }} open={setEditor} />
-    <section ref={workspace} data-todo-workspace={domain} className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-[var(--tb-bg)] px-4 py-4 min-[840px]:px-8 min-[840px]:py-7 min-[1200px]:px-10">
+    <section ref={workspace} data-todo-workspace={domain} className="min-h-0 min-w-0 flex-1 overflow-y-auto scroll-smooth bg-[var(--tb-bg)] px-4 py-4 [scrollbar-gutter:stable] motion-reduce:scroll-auto min-[840px]:px-8 min-[840px]:py-7 min-[1200px]:px-10">
       {error && <p role="alert" className="text-sm text-[var(--tb-danger)] [overflow-wrap:anywhere]">{error}</p>}
       {!error && !state && <p role="status" className="text-sm text-[var(--tb-muted)]">正在读取待办…</p>}
       {state && domain === 'tasks' && <Tasks {...{ state, call, input }} open={setEditor} />}

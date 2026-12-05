@@ -331,7 +331,8 @@ export class PluginManager {
 
   private async attempt<T>(record: RecordEntry, task: () => Promise<T>, activation: boolean) {
     const { failures, trial } = record.state
-    const guard = failures > 0 || trial === 'import' || (activation && trial === 'activation')
+    const hasPrevious = activation && await exists(this.slot(record.manifest.id, 'previous'))
+    const guard = failures > 0 || trial === 'import' || (activation && (trial === 'activation' || hasPrevious))
     if (guard) {
       record.state.failures = failures + 1
       try { await this.save(record) }

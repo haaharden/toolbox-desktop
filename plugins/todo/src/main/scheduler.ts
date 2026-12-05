@@ -4,7 +4,6 @@ import type { Documents, Habit, Settings, Todo } from '../model'
 import { habitDue } from './state'
 
 type TodoData = Documents['todos']
-const habitGrace = 5 * 60_000
 const hour = 60 * 60_000
 
 function todoReminderAt(todo: Todo) {
@@ -26,7 +25,7 @@ export function dueReminders(data: TodoData, settings: Settings, now: number, da
   const habitAt = habitReminderAt(date, zone, settings)
   return {
     todos: data.todos.filter(todo => { const at = todoReminderAt(todo); return at != null && at <= now }),
-    habits: data.habits.filter(habit => { const at = habitAt(habit); return at !== null && at <= now && now - at <= habitGrace }),
+    habits: data.habits.filter(habit => { const at = habitAt(habit); return at !== null && at <= now }),
   }
 }
 
@@ -40,7 +39,7 @@ export function nextReminderWakeAt(data: TodoData, settings: Settings, now: numb
   const habitAt = habitReminderAt(date, zone, settings)
   for (const habit of data.habits) {
     const at = habitAt(habit)
-    if (at !== null && now - at <= habitGrace) next = Math.min(next, at)
+    if (at !== null) next = Math.min(next, at)
   }
   return Math.max(next, now)
 }

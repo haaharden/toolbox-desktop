@@ -86,19 +86,8 @@
     background: var(--tb-control-border);
   }
 
-  :where(.tb-theme, :host) main,
-  :where(.tb-theme, :host) [data-todo-workspace] {
+  :where(.tb-theme, :host) main {
     scrollbar-gutter: stable;
-  }
-
-  :where(.tb-theme, :host) [data-todo-workspace] {
-    scroll-behavior: smooth;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    :where(.tb-theme, :host) [data-todo-workspace] {
-      scroll-behavior: auto;
-    }
   }
 
   :where(.tb-theme, .tb-theme *, :host, :host *):focus-visible {
