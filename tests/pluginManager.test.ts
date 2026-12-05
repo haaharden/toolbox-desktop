@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, stat, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import type { PluginHostContext } from '@toolbox/sdk'
@@ -12,7 +12,7 @@ function managerFor(root: string, warn = vi.fn(), baselineDir?: string) {
     services: () => ({
       secrets: { get: async () => undefined, set: async () => {}, delete: async () => {} },
       notify() {}, registerHotkey: lifecycle.registered, unregisterHotkeys: lifecycle.unregistered,
-      window: { show() {}, hide() {}, toggle() {}, setPinned() {}, focusPlugin() {} }, emit: lifecycle.emitted,
+      window: { show() {}, hide() {}, toggle() {}, focusPlugin() {} }, emit: lifecycle.emitted,
     }),
   })
   return { manager, lifecycle, warn }
@@ -47,35 +47,189 @@ it('installs a signed module, discovers actions, and imports and activates it on
   expect(await manager.readRendererFile('sample', '../state.json', null)).toBeUndefined()
   expect(await manager.readRendererFile('sample', 'ui.mjs', 'stale')).toBeUndefined()
   await expect(manager.invoke('sample', plugin.revision, 'toString', null)).rejects.toThrow('不可用')
+  // Versioned requests can only serve the bytes from the verified revision, even if extracted files change.
+  await writeFile(join(root, 'installed_plugins', 'sample', 'current', 'assets', 'readme.txt'), 'changed data')
+  expect(await manager.readRendererFile('sample', 'assets/readme.txt', plugin.revision)).toEqual(Buffer.from('sample asset'))
+  expect(await manager.readRendererFile('sample', 'assets/readme.txt', null)).toBeUndefined()
 })
 
-it('skips installed, tombstoned, and duplicate baseline archives by their manifest IDs', async () => {
+async function stageBaseline(directory: string, file: string, signed: Awaited<ReturnType<typeof bundle>>, archive = signed.bytes) {
+  const path = join(directory, file + '.tbdx')
+  await mkdir(directory, { recursive: true })
+  await Promise.all([writeFile(path, archive), writeFile(path + '.manifest.json', signed.signed)])
+}
+
+it('upgrades an installed baseline by manifest ID before importing its previous main module', async () => {
   const root = await scratch()
   const baseline = join(root, 'baseline')
-  await mkdir(baseline)
+  const trace = join(root, 'imports')
   const { manager } = managerFor(root)
-  const main = 'export function onActivate() {}'
-  for (const id of ['installed', 'removed']) {
-    const { bytes, signed } = await bundle('1.0.0', main, { id })
-    await manager.install(bytes, signed)
-  }
-  await manager.uninstall('removed')
+  const oldMain = 'import { appendFileSync } from "node:fs"; appendFileSync(' + JSON.stringify(trace) + ', "old"); export function onActivate() {}'
+  const old = await bundle('1.0.0', oldMain)
+  await manager.install(old.bytes, old.signed)
+  expect(await readFile(trace, 'utf8')).toBe('old')
+  await writeFile(trace, '')
+  const next = await bundle('1.1.0', active)
+  await stageBaseline(baseline, 'another-name', next)
+  await stageBaseline(baseline, 'duplicate', next, Buffer.from('unused archive'))
 
-  for (const [file, id, useArchive] of [
-    ['another-name', 'installed', false], ['removed', 'removed', false],
-    ['sample-1', 'sample', true], ['sample-2', 'sample', false],
-  ] as const) {
-    const { bytes, signed } = await bundle('2.0.0', main, { id })
-    const archive = join(baseline, file + '.tbdx')
-    await writeFile(archive, useArchive ? bytes : Buffer.from('invalid archive'))
-    await writeFile(archive + '.manifest.json', signed)
-  }
   const reopened = managerFor(root, vi.fn(), baseline)
   await reopened.manager.start()
-  expect(reopened.manager.list().map(({ id, version }) => [id, version])).toEqual([
-    ['installed', '1.0.0'], ['sample', '2.0.0'],
-  ])
+  expect(reopened.manager.list()).toMatchObject([{ id: 'sample', version: '1.1.0', enabled: true }])
   expect(reopened.warn).not.toHaveBeenCalled()
+  expect(await readFile(trace, 'utf8')).toBe('')
+  expect(await reopened.manager.actions.execute('sample.count', {})).toBe(1)
+})
+
+it('preserves the enabled flag and previous slot when upgrading a disabled baseline plugin', async () => {
+  const root = await scratch()
+  const baseline = join(root, 'baseline')
+  const first = await bundle('1.0.0', active)
+  const { manager } = managerFor(root)
+  await manager.install(first.bytes, first.signed, true)
+  await manager.setEnabled('sample', false)
+  await stageBaseline(baseline, 'sample', await bundle('1.1.0', 'throw new Error("should stay disabled")'))
+
+  const reopened = managerFor(root, vi.fn(), baseline)
+  await reopened.manager.start()
+  expect(reopened.manager.list()).toMatchObject([{ version: '1.1.0', enabled: false, status: 'disabled' }])
+  expect(reopened.warn).not.toHaveBeenCalled()
+  expect(await readFile(join(root, 'installed_plugins', 'sample', 'previous', '.bundle.tbdx'))).toEqual(first.bytes)
+})
+
+it('skips a baseline with an identical digest before opening its archive', async () => {
+  const root = await scratch()
+  const baseline = join(root, 'baseline')
+  const signed = await bundle('1.0.0', active)
+  const { manager } = managerFor(root)
+  await manager.install(signed.bytes, signed.signed, true)
+  await stageBaseline(baseline, 'sample', signed, Buffer.from('unreadable archive'))
+
+  const reopened = managerFor(root, vi.fn(), baseline)
+  await reopened.manager.start()
+  expect(reopened.manager.list()).toMatchObject([{ version: '1.0.0' }])
+  expect(reopened.warn).not.toHaveBeenCalled()
+})
+
+it('avoids writing state on a healthy boot after validating the entry import', async () => {
+  const root = await scratch()
+  const { manager } = managerFor(root)
+  const first = await bundle('1.0.0', active)
+  await manager.install(first.bytes, first.signed)
+  const file = join(root, 'installed_plugins', 'sample', 'state.json')
+  const fixed = new Date('2025-01-01T00:00:00Z')
+  await utimes(file, fixed, fixed)
+  const reopened = managerFor(root)
+  await reopened.manager.start()
+  expect(reopened.manager.list()).toMatchObject([{ status: 'ready' }])
+  expect((await stat(file)).mtimeMs).toBe(fixed.getTime())
+  await reopened.manager.activate('sample')
+  expect(JSON.parse(await readFile(file, 'utf8'))).not.toHaveProperty('trial')
+})
+
+it('keeps an uninstalled plugin tombstoned even when a newer baseline is available', async () => {
+  const root = await scratch()
+  const baseline = join(root, 'baseline')
+  const signed = await bundle('1.0.0', active)
+  const { manager } = managerFor(root)
+  await manager.install(signed.bytes, signed.signed, true)
+  await manager.uninstall('sample')
+  await stageBaseline(baseline, 'sample', await bundle('2.0.0', active))
+
+  const reopened = managerFor(root, vi.fn(), baseline)
+  await reopened.manager.start()
+  expect(reopened.manager.list()).toEqual([])
+  expect(await readdir(join(root, 'installed_plugins'))).toEqual([])
+})
+
+it.each([
+  { managed: true, current: '1.0.0+manual', incoming: '1.0.0+rebuild', upgraded: true },
+  { managed: false, current: '1.0.0+manual', incoming: '1.0.0+rebuild', upgraded: false },
+  { managed: false, current: '1.1.0', incoming: '1.0.9', upgraded: false },
+  { managed: false, current: '1.1.0', incoming: '1.1.0-rc.20', upgraded: false },
+  { managed: false, current: '1.1.0-rc.9', incoming: '1.1.0-rc.10', upgraded: true },
+])('compares $incoming to $current with baseline management $managed', async ({ managed, current, incoming, upgraded }) => {
+  const root = await scratch()
+  const baseline = join(root, 'baseline')
+  const signed = await bundle(current, active)
+  const { manager } = managerFor(root)
+  await manager.install(signed.bytes, signed.signed, managed)
+  const next = await bundle(incoming, active)
+  await stageBaseline(baseline, 'sample', next, upgraded ? next.bytes : Buffer.from('unused archive'))
+
+  const reopened = managerFor(root, vi.fn(), baseline)
+  await reopened.manager.start()
+  expect(reopened.manager.list()).toMatchObject([{ version: upgraded ? incoming : current }])
+  expect(reopened.warn).not.toHaveBeenCalled()
+})
+
+it('rolls back a crashing baseline and skips its rejected digest on later starts', async () => {
+  const root = await scratch()
+  const baseline = join(root, 'baseline')
+  const first = await bundle('1.0.0', active, { activateOnStartup: true })
+  const { manager } = managerFor(root)
+  await manager.install(first.bytes, first.signed, true)
+  const broken = await bundle('1.1.0', 'export function onActivate() { throw new Error("startup crash") }', { activateOnStartup: true })
+  await stageBaseline(baseline, 'sample', broken)
+
+  for (const version of ['1.1.0', '1.0.0']) {
+    const instance = managerFor(root, vi.fn(), baseline).manager
+    await instance.start()
+    expect(instance.list()).toMatchObject([{ version }])
+    await instance.stop()
+  }
+  const { sha256 } = JSON.parse(broken.signed)
+  const file = join(root, 'installed_plugins', 'sample', 'state.json')
+  const saved = await readFile(file, 'utf8')
+  expect(JSON.parse(saved)).toMatchObject({ baselineManaged: true, rejectedBaselineDigest: sha256 })
+  await stageBaseline(baseline, 'sample', broken, Buffer.from('unused archive'))
+  const reopened = managerFor(root, vi.fn(), baseline)
+  await reopened.manager.start()
+  expect(reopened.manager.list()).toMatchObject([{ version: '1.0.0', status: 'active' }])
+  expect(reopened.warn).not.toHaveBeenCalled()
+  expect(await readFile(file, 'utf8')).toBe(saved)
+})
+
+it('rolls back to previous when a later activation crashes after a prior successful launch', async () => {
+  const root = await scratch()
+  const baseline = join(root, 'baseline')
+  const trigger = join(root, 'crash-now')
+  const first = await bundle('1.0.0', active, { activateOnStartup: true })
+  const { manager } = managerFor(root)
+  await manager.install(first.bytes, first.signed, true)
+  const flaky = await bundle('1.1.0',
+    'import { existsSync } from "node:fs"; export function onActivate() { if (existsSync(' + JSON.stringify(trigger) + ')) return new Promise(() => {}) }',
+    { activateOnStartup: true })
+  await stageBaseline(baseline, 'sample', flaky)
+
+  // Launch 1 succeeds cleanly, clearing the initial trial flag while previous stays available.
+  const healthy = managerFor(root, vi.fn(), baseline)
+  await healthy.manager.start()
+  expect(healthy.manager.list()).toMatchObject([{ version: '1.1.0', status: 'active' }])
+  const stateFile = join(root, 'installed_plugins', 'sample', 'state.json')
+  expect(JSON.parse(await readFile(stateFile, 'utf8'))).toMatchObject({ failures: 0, baselineManaged: true })
+  expect(JSON.parse(await readFile(stateFile, 'utf8'))).not.toHaveProperty('trial')
+  await healthy.manager.stop()
+
+  // Simulate two abrupt process crashes mid-activation on later launches (onActivate never settles).
+  await writeFile(trigger, 'crash')
+  for (const expectedFailures of [1, 2]) {
+    const crashing = managerFor(root, vi.fn(), baseline)
+    const pending = crashing.manager.start()
+    for (let i = 0; i < 50 && JSON.parse(await readFile(stateFile, 'utf8')).failures !== expectedFailures; i++) {
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    expect(JSON.parse(await readFile(stateFile, 'utf8')).failures).toBe(expectedFailures)
+    void pending
+  }
+
+  // Next launch detects failures >= 2 and rolls back to 1.0.0 without re-installing rejected 1.1.0.
+  const recovered = managerFor(root, vi.fn(), baseline)
+  await recovered.manager.start()
+  const { sha256 } = JSON.parse(flaky.signed)
+  expect(recovered.manager.list()).toMatchObject([{ version: '1.0.0', status: 'active' }])
+  expect(JSON.parse(await readFile(stateFile, 'utf8'))).toMatchObject({ failures: 0, baselineManaged: true, rejectedBaselineDigest: sha256 })
+  await recovered.manager.stop()
 })
 
 it('rejects circular activation when two plugins call each other’s actions concurrently', async () => {

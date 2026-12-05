@@ -1,0 +1,36 @@
+const paths = {
+  box: 'M12 3 4.5 7.2v9.6L12 21l7.5-4.2V7.2L12 3Zm0 8.5L4.5 7.2M12 11.5l7.5-4.3M12 11.5V21',
+  briefcase: 'M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M4 7h16a1.5 1.5 0 0 1 1.5 1.5v10A1.5 1.5 0 0 1 20 20H4a1.5 1.5 0 0 1-1.5-1.5v-10A1.5 1.5 0 0 1 4 7Zm0 5.5h16',
+  calendar: 'M8 3v3m8-3v3M4.5 9.5h15M5 5.5h14A1.5 1.5 0 0 1 20.5 7v12a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19V7A1.5 1.5 0 0 1 5 5.5Z',
+  'check-square': 'm8.5 12.2 2.3 2.3 4.7-4.8M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z',
+  code: 'm8.5 8-4 4 4 4m7-8 4 4-4 4m-2-10-3 12',
+  'file-text': 'M14 3.5H7A1.5 1.5 0 0 0 5.5 5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V8L14 3.5Zm0 0V8h4.5M9 12.5h6M9 16h4',
+  puzzle: 'M11 3.5a2 2 0 0 1 2 2v1h4a1.5 1.5 0 0 1 1.5 1.5v3.5h-1a2 2 0 0 0 0 4h1V19a1.5 1.5 0 0 1-1.5 1.5h-4v-1a2 2 0 0 0-4 0v1H6A1.5 1.5 0 0 1 4.5 19v-3.5h1a2 2 0 0 0 0-4h-1V8A1.5 1.5 0 0 1 6 6.5h3v-1a2 2 0 0 1 2-2Z',
+  sparkles: 'm12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Zm6.5 12 .8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z',
+  timer: 'M9.5 3h5M12 6.5a7 7 0 1 1 0 14 7 7 0 0 1 0-14Zm0 4v3.5l2.5 1.5',
+  wrench: 'M14.7 6.3a4.5 4.5 0 0 0-5.8 5.8L4.2 16.8a1.8 1.8 0 0 0 2.6 2.6l4.7-4.7a4.5 4.5 0 0 0 5.8-5.8l-2.6 2.6-2.6-2.6 2.6-2.6Z',
+  settings: 'M4 7h10m4 0h2M4 17h4m4 0h8M16 5a2 2 0 1 1 0 4 2 2 0 0 1 0-4ZM10 15a2 2 0 1 1 0 4 2 2 0 0 1 0-4Z',
+  minimize: 'M5 12h14',
+  maximize: 'M5.5 5.5h13v13h-13v-13Z',
+  restore: 'M8 5.5h10.5V16M5.5 8h10.5v10.5H5.5V8Z',
+  fullscreen: 'M15 4.5h4.5V9M9 19.5H4.5V15m15-10.5L14 10M4.5 19.5 10 14',
+  exitFullscreen: 'M14 10h4.5M14 10V5.5M14 10l5.5-5.5M10 14H5.5M10 14v4.5M10 14l-5.5 5.5',
+  close: 'm6 6 12 12m0-12L6 18',
+  plus: 'M12 5v14M5 12h14',
+  trash: 'M4.5 7h15M9.5 4h5M7 7l.8 12a1.5 1.5 0 0 0 1.5 1.4h5.4a1.5 1.5 0 0 0 1.5-1.4L17 7m-6.5 4v5m3-5v5',
+  alert: 'M10.8 4.4a1.4 1.4 0 0 1 2.4 0l7 12.2a1.4 1.4 0 0 1-1.2 2.1H5a1.4 1.4 0 0 1-1.2-2.1l7-12.2ZM12 9.5v4m0 2.7h.01',
+  folder: 'M3.5 6.5A1.5 1.5 0 0 1 5 5h4.2l1.8 2H19a1.5 1.5 0 0 1 1.5 1.5V17A1.5 1.5 0 0 1 19 18.5H5A1.5 1.5 0 0 1 3.5 17V6.5Z',
+  packagePlus: 'M12 3 4.5 7.2v9.6L12 21l2.8-1.6M19.5 12V7.2L12 3m0 8.5L4.5 7.2M12 11.5l7.5-4.3M12 11.5V21m6-6v6m-3-3h6',
+  packageOpen: 'm12 12-7.5-4.2L12 3.5l7.5 4.3L12 12Zm-7.5-4.2v8.8L12 20.8l7.5-4.2V7.8M12 12v8.8',
+} as const
+
+export type HostIconName = keyof typeof paths
+
+export function HostIcon({ name, size = 16, strokeWidth = 1.7, className }: {
+  name: HostIconName; size?: number; strokeWidth?: number; className?: string
+}) {
+  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className ? 'shrink-0 ' + className : 'shrink-0'}>
+    <path d={paths[name]} />
+  </svg>
+}

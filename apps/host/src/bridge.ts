@@ -48,7 +48,6 @@ export interface ToolboxHost {
   toggleMaximize(): Promise<void>
   toggleFullscreen(): Promise<void>
   close(): Promise<void>
-  setBlurLock(locked: boolean): void
 }
 
 declare global {

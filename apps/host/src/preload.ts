@@ -30,6 +30,5 @@ const host: ToolboxHost = {
   toggleMaximize: () => ipcRenderer.invoke('tb:toggleMaximize'),
   toggleFullscreen: () => ipcRenderer.invoke('tb:toggleFullscreen'),
   close: () => ipcRenderer.invoke('tb:close'),
-  setBlurLock: () => {},
 }
 contextBridge.exposeInMainWorld('toolboxHost', host)

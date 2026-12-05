@@ -3,11 +3,15 @@ export function canonicalPayload({ id, version, minHostApi, size, sha256 }) {
   return JSON.stringify({ id, version, minHostApi, size, sha256 })
 }
 
+export function validVersion(version) {
+  return typeof version === 'string' && version.length <= 100
+    && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[a-z0-9-]+(?:\.[a-z0-9-]+)*)?(?:\+[a-z0-9-]+(?:\.[a-z0-9-]+)*)?$/i.test(version)
+}
+
 export function validIdentity(value) {
   return value && typeof value.id === 'string' && /^[a-z][a-z0-9-]{0,62}$/.test(value.id)
     && !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(value.id)
-    && typeof value.version === 'string' && value.version.length <= 100
-    && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[a-z0-9-]+(?:\.[a-z0-9-]+)*)?(?:\+[a-z0-9-]+(?:\.[a-z0-9-]+)*)?$/i.test(value.version)
+    && validVersion(value.version)
     && Number.isSafeInteger(value.minHostApi) && value.minHostApi > 0
 }
 

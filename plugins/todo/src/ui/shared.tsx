@@ -1,11 +1,12 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import type { FormEvent, ReactNode } from 'react'
-import { Button, ConfirmDialog, Dialog, EmptyState, Input, Select, Textarea } from '@toolbox/ui'
+import type { FormEvent, ReactNode, RefObject } from 'react'
+import { Button, ConfirmDialog, Dialog, Input, Select, Textarea } from '@toolbox/ui'
 import type { Snapshot } from '../model'
 
 export type Call = (method: string, payload?: unknown) => Promise<unknown>
 export type Editor = { type: 'todo' | 'habit' | 'plan' | 'focus' | 'thought' | 'journal' | 'rule' | 'reward' | 'category' | 'settings'; id?: string; parent?: string; template?: 'review' | 'weekly' }
 export type Open = (editor: Editor) => void
+export type EditorActions = { saveAndThen: (next: () => void) => void }
 export interface ViewProps { state: Snapshot; call: Call; open: Open }
 export const muted = 'm-0 text-[13px] leading-relaxed text-[var(--tb-muted)]'
 export const contentText = 'min-w-0 flex-1 [overflow-wrap:anywhere]'
@@ -35,7 +36,7 @@ export const triggerLabels = { manual_action: '手动打卡', todo_complete: '�
 export function Section({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
   return <section className="grid min-w-0 gap-2.5">
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
-      <h3 className="m-0 text-[13px] font-semibold tracking-[-0.01em] text-[var(--tb-text)]">{title}</h3>{actions}
+      <h3 className="m-0 text-[13px] font-semibold text-[var(--tb-text)]">{title}</h3>{actions}
     </div>
     {children}
   </section>
@@ -43,17 +44,13 @@ export function Section({ title, actions, children }: { title: string; actions?:
 
 export function PageTitle({ children, detail }: { children: ReactNode; detail?: ReactNode }) {
   return <header className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-    <h2 className="m-0 font-[family-name:var(--tb-display)] text-[24px] leading-tight font-semibold tracking-[-0.025em] text-[var(--tb-text)] min-[840px]:text-[26px]">{children}</h2>
+    <h2 className="m-0 font-[family-name:var(--tb-display)] text-[24px] leading-tight font-semibold text-[var(--tb-text)]">{children}</h2>
     {detail && <span className="text-[13px] font-normal text-[var(--tb-muted)] tabular-nums">{detail}</span>}
   </header>
 }
 
-export function Blank({ title, action }: { title: string; action?: ReactNode }) {
-  return <EmptyState {...{ title, action }} />
-}
-
 export function Field({ label, children }: { label: string; children: ReactNode }) {
-  return <label className="grid min-w-0 gap-1.5 text-[13px] leading-tight font-medium text-[var(--tb-text)]">{label}{children}</label>
+  return <label className="grid min-w-0 gap-1.5 text-[13px] leading-tight font-semibold text-[var(--tb-text)]">{label}{children}</label>
 }
 
 export function Options<T extends string>({ label, name, value, choices, onChange }: {
@@ -64,16 +61,19 @@ export function Options<T extends string>({ label, name, value, choices, onChang
   </Select></Field>
 }
 
-export function TextField({ label, name, value, area = false, required = false, type = 'text', min, placeholder, autoFocus }: {
-  label: string; name: string; value?: string | number | null; area?: boolean; required?: boolean; type?: string; min?: number; placeholder?: string; autoFocus?: boolean
+export function TextField({ label, name, value, area = false, rows = 5, required = false, type = 'text', min, placeholder, autoFocus }: {
+  label: string; name: string; value?: string | number | null; area?: boolean; rows?: number; required?: boolean; type?: string; min?: number; placeholder?: string; autoFocus?: boolean
 }) {
-  const props = { name, defaultValue: value ?? '', required, placeholder, autoFocus }
-  return <Field label={label}>{area ? <Textarea rows={5} {...props} /> : <Input type={type} min={min} {...props} />}</Field>
+  const props = { name, defaultValue: value ?? '', required, placeholder, autoFocus, ...(autoFocus ? { 'data-autofocus': '' } : {}) }
+  return <Field label={label}>{area ? <Textarea rows={rows} {...props} /> : <Input type={type} min={min} {...props} />}</Field>
 }
 
-export function EditorDialog({ title, children, close, lock, save, remove }: {
-  title: string; children: ReactNode; close: () => void; lock: (state: boolean) => void
+const formSignature = (form: FormData) => JSON.stringify([...form.entries()].map(([key, value]) => [key, String(value)]))
+
+export function EditorDialog({ title, leading, children, close, save, remove, actionsRef }: {
+  title: string; leading?: ReactNode; children: ReactNode; close: () => void
   save: (data: FormData, initial: FormData) => Promise<unknown>; remove?: () => Promise<unknown>
+  actionsRef?: RefObject<EditorActions | null>
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -83,13 +83,27 @@ export function EditorDialog({ title, children, close, lock, save, remove }: {
   useLayoutEffect(() => {
     if (form.current) initial.current = new FormData(form.current)
   }, [])
-  async function finish(operation: () => Promise<unknown>) {
+  async function finish(operation: () => Promise<unknown>, after: () => void = close) {
     if (busy) return
     setBusy(true)
     setError('')
-    try { await operation(); close() }
+    try { await operation(); after() }
     catch (reason) { setError(errorText(reason)) }
     finally { setBusy(false) }
+  }
+  if (actionsRef) {
+    actionsRef.current = {
+      saveAndThen: next => {
+        if (busy) return
+        const node = form.current
+        const opened = initial.current
+        if (!node || !opened) { next(); return }
+        const data = new FormData(node)
+        if (formSignature(data) === formSignature(opened)) { next(); return }
+        if (!node.reportValidity()) return
+        void finish(() => save(data, opened), next)
+      },
+    }
   }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -103,8 +117,13 @@ export function EditorDialog({ title, children, close, lock, save, remove }: {
     if (!busy) close()
   }
   return <>
-    <Dialog open title={title} onClose={dismiss} onBlurLock={lock}>
-      <form ref={form} className="grid gap-4" onSubmit={submit}>
+    <Dialog open title={title} leading={leading} onClose={dismiss}>
+      <form ref={form} className="grid gap-3.5" onSubmit={submit} onKeyDown={event => {
+        if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+          event.preventDefault()
+          form.current?.requestSubmit()
+        }
+      }}>
         {children}
         {error && <p role="alert" className="m-0 rounded-[8px] bg-[var(--tb-danger-surface)] px-3 py-2 text-[13px] text-[var(--tb-danger)] [overflow-wrap:anywhere]">{error}</p>}
         <div className="mt-1 flex flex-wrap items-center gap-2 border-0 border-t border-solid border-[var(--tb-border)] pt-4">

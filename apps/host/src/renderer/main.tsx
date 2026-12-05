@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Copy, Maximize2, Minimize2, Minus, PackagePlus, Square, X } from 'lucide-react'
 import { Button, EmptyState, ToastHost } from '@toolbox/ui'
 import type { ResolvedTheme } from '@toolbox/sdk'
 import type { Destination, HostSnapshot, InstalledPlugin, Panel, WindowState } from '../bridge'
+import { HostIcon } from './icons'
 import { GlobalSettings, Management, message } from './Management'
 import { evictPluginSurfaces, PluginSurface } from './PluginSurface'
 import { PluginVerticalRail } from './PluginVerticalRail'
@@ -36,18 +36,18 @@ function Titlebar({ panel, state }: { panel?: Panel; state: WindowState }) {
         <path fill="#D46D39" d="M5.2,7.4 C4.1,7.7 3.5,8.8 3.8,9.9 L5.7,17.3 C6.0,18.4 7.1,19.0 8.2,18.7 L12.8,17.5 L11.5,16.9 C9.6,16.4 8.5,14.5 9.0,12.6 L10.2,6.2 Z" />
         <path fill="currentColor" fillRule="evenodd" d="M10.4,4.9 L18.0,6.6 C19.3,6.9 20.1,8.2 19.8,9.5 L18.1,17.1 C17.8,18.4 16.5,19.2 15.2,18.9 L7.6,17.2 C6.3,16.9 5.5,15.6 5.8,14.3 L7.5,6.7 C7.8,5.4 9.1,4.6 10.4,4.9 Z M13.4,8.6 Q13.1,11.3 15.6,12.3 Q12.9,12.1 12.1,14.9 Q12.4,12.2 9.9,11.2 Q12.6,11.4 13.4,8.6 Z" />
       </svg>
-      <span className="text-[12.5px] font-medium tracking-[-0.01em] text-[var(--tb-text)]">Toolbox</span>
+      <span className="text-[13px] font-semibold text-[var(--tb-text)]">Toolbox</span>
       {panel && <span className="ml-1 truncate border-0 border-l border-solid border-[var(--tb-border-strong)] pl-2.5 text-[12px] text-[var(--tb-muted)]">{panelNames[panel]}</span>}
     </div>
     <div className="flex h-full shrink-0 [-webkit-app-region:no-drag]" onDoubleClick={event => event.stopPropagation()}>
       <CaptionButton label={state.fullscreen ? '退出全屏 (F11)' : '全屏 (F11)'} action={host.toggleFullscreen}>
-        {state.fullscreen ? <Minimize2 size={13} strokeWidth={1.6} /> : <Maximize2 size={13} strokeWidth={1.6} />}
+        <HostIcon name={state.fullscreen ? 'exitFullscreen' : 'fullscreen'} size={14} strokeWidth={1.65} />
       </CaptionButton>
-      <CaptionButton label="最小化" action={host.minimize}><Minus size={14} strokeWidth={1.6} /></CaptionButton>
+      <CaptionButton label="最小化" action={host.minimize}><HostIcon name="minimize" size={14} strokeWidth={1.65} /></CaptionButton>
       <CaptionButton label={state.maximized ? '还原' : '最大化'} action={host.toggleMaximize} disabled={state.fullscreen}>
-        {state.maximized ? <Copy size={12.5} strokeWidth={1.6} /> : <Square size={12} strokeWidth={1.6} />}
+        <HostIcon name={state.maximized ? 'restore' : 'maximize'} size={13} strokeWidth={1.65} />
       </CaptionButton>
-      <CaptionButton label="关闭并退出" action={host.close} close><X size={15} strokeWidth={1.6} /></CaptionButton>
+      <CaptionButton label="关闭并退出" action={host.close} close><HostIcon name="close" size={15} strokeWidth={1.65} /></CaptionButton>
     </div>
   </header>
 }
@@ -154,7 +154,7 @@ function App() {
           : panel === 'settings' ? <GlobalSettings settings={snapshot.settings} dataDir={snapshot.dataDir} toast={toast} />
           : !plugin && <div className="mx-auto max-w-2xl px-8 py-12">
             <EmptyState title="打开你的工具箱" description={plugins.length ? '在插件管理中启用插件，即可从侧栏打开。' : '安装一个签名插件，即可从侧栏打开。'}
-              icon={<PackagePlus size={19} strokeWidth={1.6} />} action={<Button tone="primary" onClick={() => setSelection({ panel: 'plugins' })}>插件管理</Button>} />
+              icon={<HostIcon name="packagePlus" size={19} strokeWidth={1.6} />} action={<Button tone="primary" onClick={() => setSelection({ panel: 'plugins' })}>插件管理</Button>} />
           </div>)}
       </main>
     </div>

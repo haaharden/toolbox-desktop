@@ -116,7 +116,6 @@ export interface PluginWindow {
   show(): void
   hide(): void
   toggle(): void
-  setPinned(pinned: boolean): void
   focusPlugin(pluginId: string): void
 }
 
@@ -146,8 +145,7 @@ export interface PluginUIProps {
   onEvent(event: string, handler: (payload: unknown) => void): () => void
   theme: ResolvedTheme
   toast(message: string): void
-  setBlurLock(locked: boolean): void
-  windowControls: Pick<PluginWindow, 'show' | 'hide' | 'toggle' | 'setPinned'>
+  windowControls: Pick<PluginWindow, 'show' | 'hide' | 'toggle'>
 }
 
 export interface DesktopPluginUI {

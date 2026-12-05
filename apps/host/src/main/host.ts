@@ -5,7 +5,7 @@ import { Hotkeys } from './hotkeys'
 import { PluginManager } from './pluginManager'
 import { HOST_PAGE, installProtocols, registerSchemes } from './protocols'
 import { readJson, SecretStore, writeAtomic } from './storage'
-import { createWindow } from './window'
+import { createWindow, readWindowBounds } from './window'
 import type { Destination, HostSnapshot, Settings, ToolboxHost } from '../bridge'
 
 const defaults: Settings = { theme: 'system', startOnLogin: false, accelerator: 'Ctrl+Alt+T' }
@@ -28,11 +28,14 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
 
   const root = app.getPath('userData')
   const file = join(root, 'settings.json')
-  let settings = { ...defaults, ...await readJson<Partial<Settings>>(file, {}).catch(() => ({})) }
+  const [savedSettings, savedWindow] = await Promise.all([
+    readJson<Partial<Settings>>(file, {}).catch(() => ({})), readWindowBounds(root),
+  ])
+  let settings = { ...defaults, ...savedSettings }
   nativeTheme.themeSource = settings.theme
   let destination: Destination | undefined
   let destinationId = 0
-  const win = await createWindow(dist, root, () => changed())
+  const win = createWindow(dist, root, savedWindow, () => changed())
   const secrets = new SecretStore(join(root, 'secrets'), desktopCipher)
   const notifications = new Set<Notification>()
   const hotkeys = new Hotkeys(globalShortcut)
@@ -71,7 +74,7 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
         void Promise.resolve().then(callback).catch(console.warn)
       }),
       unregisterHotkeys: () => hotkeys.unregister(id),
-      window: { show: win.show, hide: win.minimize, toggle: win.toggle, setPinned() {}, focusPlugin: focus },
+      window: { show: win.show, hide: win.minimize, toggle: win.toggle, focusPlugin: focus },
       emit: (event, payload) => {
         if (!win.window.isDestroyed()) win.window.webContents.send('tb:event', id, event, payload)
       },
@@ -123,20 +126,24 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
       })
       const path = result.filePaths[0]
       if (result.canceled || !path) return false
+      await startup
       await manager.installFiles(path)
       return true
     },
-    setEnabled: (id: string, enabled: boolean) => {
+    setEnabled: async (id: string, enabled: boolean) => {
       if (typeof enabled !== 'boolean') throw new Error('插件状态无效')
+      await startup
       return manager.setEnabled(id, enabled)
     },
-    uninstall: (id: string) => manager.uninstall(id),
+    uninstall: async (id: string) => { await startup; return manager.uninstall(id) },
     activate: async (id: string, revision: string) => {
       if (typeof revision !== 'string') throw new Error('缺少插件版本标识')
+      await startup
       await manager.activate(id, revision)
     },
-    invoke: (id: string, revision: string, method: string, payload: unknown) => {
+    invoke: async (id: string, revision: string, method: string, payload: unknown) => {
       if (typeof revision !== 'string' || typeof method !== 'string') throw new Error('插件调用无效')
+      await startup
       return manager.invoke(id, revision, method, payload)
     },
     updateSettings,
@@ -149,7 +156,7 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
     toggleMaximize: async () => win.toggleMaximize(),
     toggleFullscreen: async () => win.toggleFullscreen(),
     close: async () => { setImmediate(win.close) },
-  } satisfies Omit<ToolboxHost, 'subscribe' | 'subscribeEvents' | 'setBlurLock'>
+  } satisfies Omit<ToolboxHost, 'subscribe' | 'subscribeEvents'>
   for (const [method, handler] of Object.entries(handlers)) {
     ipcMain.handle('tb:' + method, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
       if (event.sender !== win.window.webContents || event.senderFrame !== win.window.webContents.mainFrame
@@ -166,16 +173,19 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
     exiting = true
     globalShortcut.unregisterAll()
     const timeout = setTimeout(() => app.exit(0), 3000)
-    void Promise.allSettled([manager.stop(), win.stop(), updating]).then(() => {
+    void Promise.allSettled([startup.catch(() => {}).then(() => manager.stop()), win.stop(), updating]).then(() => {
       clearTimeout(timeout)
       app.quit()
     })
   })
 
   installProtocols(manager, join(dist, 'renderer'))
-  await manager.start()
-  await win.load()
   open = win.show
-  win.launch()
+  const shown = new Promise<void>(resolve => win.window.once('ready-to-show', () => {
+    win.launch()
+    resolve()
+  }))
+  const startup = manager.start()
+  await Promise.all([win.load(), startup, shown])
   return { manager, win, focus }
 }

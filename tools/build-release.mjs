@@ -57,7 +57,10 @@ async function buildRelease() {
   execFileSync(process.execPath, [
     require.resolve('electron-builder/cli.js'), '--win', '--x64', '--config', 'electron-builder.yml', '--publish', 'never',
   ], options)
-  const standalone = join(projectDir, 'release', 'plugins')
+  const release = join(projectDir, 'release')
+  console.log('Windows installer: ' + join(release, 'ToolboxDesktop-Setup.exe'))
+  console.log('Unpacked desktop app: ' + join(release, 'win-unpacked', 'ToolboxDesktop.exe'))
+  const standalone = join(release, 'plugins')
   await rm(standalone, { recursive: true, force: true })
   await mkdir(standalone, { recursive: true })
   for (const manifest of await readdir(baseline)) {

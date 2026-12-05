@@ -1,18 +1,19 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { randomUUID } from 'node:crypto'
+import { createPublicKey, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as sdk from '@toolbox/sdk'
 import type { DesktopPluginMain, PluginActions, PluginHostContext, PluginManifest } from '@toolbox/sdk'
 import type { InstalledPlugin } from '../bridge'
-import { MAX_BUNDLE_SIZE, MAX_UNPACKED_SIZE, PLUGIN_STYLES, safeBundlePath } from '../../../../tools/bundle-format.mjs'
-import { sha256, verifyBundle } from './bundleVerifier'
+import { MAX_BUNDLE_SIZE, PLUGIN_STYLES, safeBundlePath, validVersion } from '../../../../tools/bundle-format.mjs'
+import { verifyBundle } from './bundleVerifier'
 import type { VerifiedBundle } from './bundleVerifier'
 import { missing, readJson, validPluginId, writeAtomic } from './storage'
 
 const signedFile = '.bundle.manifest.json'
 const archiveFile = '.bundle.tbdx'
+const baselineMarker = '.baseline'
 const runtime = Symbol.for('toolbox.runtime.v1')
 const shared = globalThis as Record<symbol, unknown>
 shared[runtime] ??= Object.freeze({ '@toolbox/sdk': sdk })
@@ -22,11 +23,14 @@ interface State {
   failures: number
   digest?: string
   warning?: string
+  baselineManaged?: boolean
+  rejectedBaselineDigest?: string
+  trial?: 'import' | 'activation'
 }
 
 type RecordEntry = {
   manifest: PluginManifest
-  files: ReadonlyMap<string, string>
+  files: ReadonlyMap<string, Buffer<ArrayBuffer>>
   state: State
   revision: string
   main?: DesktopPluginMain
@@ -58,6 +62,27 @@ async function readLimited(path: string, max: number) {
 
 function errorText(error: unknown) { return error instanceof Error ? error.message : String(error) }
 
+function compareVersions(a: string, b: string) {
+  const parts = (version: string) => {
+    const [release, prerelease] = version.split('+')[0]!.split(/-(.*)/s)
+    return [...release!.split('.'), ...(prerelease?.split('.') ?? [])]
+  }
+  const left = parts(a), right = parts(b)
+  for (let index = 0; index < Math.max(left.length, right.length); index++) {
+    const l = left[index], r = right[index]
+    if (l === r) continue
+    if (l === undefined) return index === 3 ? 1 : -1
+    if (r === undefined) return index === 3 ? -1 : 1
+    const ln = /^\d+$/.test(l), rn = /^\d+$/.test(r)
+    if (ln !== rn) return ln ? -1 : 1
+    if (ln) {
+      const difference = BigInt(l) - BigInt(r)
+      if (difference !== 0n) return difference < 0n ? -1 : 1
+    } else return l < r ? -1 : 1
+  }
+  return 0
+}
+
 export class PluginManager {
   private readonly bus = new sdk.PluginActionBus()
   readonly actions: PluginActions = Object.freeze({
@@ -71,11 +96,16 @@ export class PluginManager {
   private readonly activating = new Map<string, Activation>()
   private readonly installed: string
   private installedRealpath?: Promise<string>
+  private readonly publicKey
+  private discovering = false
 
-  constructor(private readonly options: Options) { this.installed = join(options.root, 'installed_plugins') }
+  constructor(private readonly options: Options) {
+    this.installed = join(options.root, 'installed_plugins')
+    this.publicKey = createPublicKey(options.publicKey)
+  }
 
   private slot(id: string, name: string) { return join(this.installed, id, name) }
-  private changed() { this.options.changed?.() }
+  private changed() { if (!this.discovering) this.options.changed?.() }
   private warn(error: unknown) { (this.options.warn ?? console.warn)(error) }
 
   private queue<T>(id: string, operation: () => Promise<T>): Promise<T> {
@@ -88,19 +118,25 @@ export class PluginManager {
   }
 
   private async recover(id: string) {
-    const current = this.slot(id, 'current')
-    const previous = this.slot(id, 'previous')
-    const staged = this.slot(id, 'staged')
-    const retired = this.slot(id, 'retired')
-    const rejected = this.slot(id, 'rejected')
-    await rm(this.slot(id, 'stage-write'), { recursive: true, force: true })
-    if (!(await exists(current))) {
-      if (await exists(rejected) && await exists(previous)) await rename(previous, current)
-      else if (await exists(staged)) await rename(staged, current)
-      else if (await exists(previous)) await rename(previous, current)
+    const directory = join(this.installed, id)
+    const slots = new Set(await readdir(directory).catch(error => {
+      if (missing(error)) return []
+      throw error
+    }))
+    const move = async (from: string, to: string) => {
+      await rename(this.slot(id, from), this.slot(id, to))
+      slots.delete(from)
+      slots.add(to)
     }
-    if (!(await exists(previous)) && await exists(retired)) await rename(retired, previous)
-    for (const scratch of [staged, retired, rejected]) await rm(scratch, { recursive: true, force: true })
+    if (!slots.has('current')) {
+      if (slots.has('rejected') && slots.has('previous')) await move('previous', 'current')
+      else if (slots.has('staged')) await move('staged', 'current')
+      else if (slots.has('previous')) await move('previous', 'current')
+    }
+    if (!slots.has('previous') && slots.has('retired')) await move('retired', 'previous')
+    await Promise.all(['stage-write', 'staged', 'retired', 'rejected'].filter(name => slots.has(name))
+      .map(name => rm(this.slot(id, name), { recursive: true, force: true })))
+    return slots
   }
 
   private async readSlot(id: string, slot: 'current' | 'previous') {
@@ -109,10 +145,11 @@ export class PluginManager {
     const [bytes, signed] = await Promise.all([
       readLimited(join(directory, archiveFile), MAX_BUNDLE_SIZE), readLimited(join(directory, signedFile), 16_384),
     ])
-    const bundle = await verifyBundle(bytes, signed.toString('utf8'), this.options.publicKey)
+    const bundle = await verifyBundle(bytes, signed.toString('utf8'), this.publicKey)
     if (bundle.manifest.id !== id) throw new Error('插件路径与签名标识不符')
-    // Every addressable file must still match the signed archive before it becomes executable.
+    // The current main entry is checked immediately before import. Verify every rollback file before promotion.
     for (const [name, expected] of bundle.files) {
+      if (slot === 'current' && name === bundle.manifest.mainEntry) continue
       const file = await this.confinedFile(directory, name)
       if (!(await readLimited(file, expected.length)).equals(expected)) throw new Error('已安装的插件文件与签名不符: ' + name)
     }
@@ -127,39 +164,48 @@ export class PluginManager {
     const root = await this.installedRealpath
     const linkFree = join(root, relative(this.installed, directory), name)
     const resolved = await realpath(linkFree)
-    if (relative(linkFree, resolved) || !(await lstat(linkFree)).isFile()) throw new Error('插件文件路径无效')
+    if (relative(linkFree, resolved)) throw new Error('插件文件路径无效')
     return linkFree
   }
 
-  private attach(bundle: VerifiedBundle, saved: State) {
-    const state: State = saved.digest === bundle.sha256 ? saved : { enabled: saved.enabled, failures: 0, digest: bundle.sha256 }
+  private attach(bundle: VerifiedBundle, state: State) {
     const record: RecordEntry = {
-      manifest: bundle.manifest, state, revision: randomUUID(),
-      files: new Map([...bundle.files].map(([name, value]) => [name, sha256(value)])), failed: Boolean(state.failures),
+      manifest: bundle.manifest, state, revision: randomUUID(), files: bundle.files, failed: Boolean(state.failures),
     }
     this.records.set(bundle.manifest.id, record)
     return record
   }
 
   async start() {
-    await mkdir(this.installed, { recursive: true })
-    for (const item of await readdir(this.installed, { withFileTypes: true })) {
-      if (!item.isDirectory() || !validPluginId(item.name)) continue
-      const id = item.name
-      try {
-        await this.recover(id)
-        if (!(await exists(this.slot(id, 'current')))) continue
-        const state = await readJson<State>(this.slot(id, 'state.json'), { enabled: true, failures: 0 })
-        let record = this.attach(await this.readSlot(id, 'current'), state)
-        if (record.state.enabled) {
+    this.discovering = true
+    try {
+      await mkdir(this.installed, { recursive: true })
+      const entries = await readdir(this.installed, { withFileTypes: true })
+      await Promise.all(entries.filter(item => item.isDirectory() && validPluginId(item.name)).map(async ({ name: id }) => {
+        try {
+          if (!(await this.recover(id)).has('current')) return
+          const [bundle, saved] = await Promise.all([
+            this.readSlot(id, 'current'), readJson<State>(this.slot(id, 'state.json'), { enabled: true, failures: 0 }),
+          ])
+          const state: State = saved.digest === bundle.sha256 ? saved : {
+            enabled: saved.enabled, failures: 0, digest: bundle.sha256, trial: 'import',
+            baselineManaged: await exists(join(this.slot(id, 'current'), baselineMarker)),
+            rejectedBaselineDigest: saved.rejectedBaselineDigest,
+          }
+          this.attach(bundle, state)
+        } catch (error) { this.warn(error) }
+      }))
+      await this.installBaseline()
+      await Promise.all([...this.records.values()].map(async record => {
+        if (!record.state.enabled) return
+        try {
           if (record.state.failures >= 2) record = await this.rollback(record) ?? record
           await this.loadMain(record)
-        }
-      } catch (error) { this.warn(error) }
-    }
-    await this.installBaseline()
-    await Promise.all([...this.records.values()].map(record => this.autostart(record)))
+        } catch (error) { this.warn(error) }
+      }))
+    } finally { this.discovering = false }
     this.changed()
+    await Promise.all([...this.records.values()].map(record => this.autostart(record)))
   }
 
   private tombstone(id: string) { return join(this.options.root, 'uninstalled_plugins', id) }
@@ -177,17 +223,23 @@ export class PluginManager {
       const path = join(directory, entry.name)
       try {
         const signature = (await readLimited(path + '.manifest.json', 16_384)).toString('utf8')
-        const { id } = JSON.parse(signature) ?? {}
-        if (!validPluginId(id)) throw new Error('插件标识无效')
+        const { id, version, sha256: digest } = JSON.parse(signature) ?? {}
+        if (!validPluginId(id) || !validVersion(version) || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) {
+          throw new Error('插件标识、版本或摘要无效')
+        }
         if (seen.has(id)) continue
-        if (!(await this.skipBaseline(id))) await this.install(await readLimited(path, MAX_BUNDLE_SIZE), signature, true)
+        if (await this.shouldInstallBaseline(id, version, digest)) await this.install(await readLimited(path, MAX_BUNDLE_SIZE), signature, true)
         seen.add(id)
       } catch (error) { this.warn(error) }
     }
   }
 
-  private async skipBaseline(id: string) {
-    return this.records.has(id) || await exists(this.tombstone(id)) || await exists(this.slot(id, 'current'))
+  private async shouldInstallBaseline(id: string, version: string, digest: string) {
+    const existing = this.records.get(id)
+    if (existing?.state.digest === digest || existing?.state.rejectedBaselineDigest === digest || await exists(this.tombstone(id))) return false
+    if (!existing) return !(await exists(this.slot(id, 'current')))
+    const order = compareVersions(version, existing.manifest.version)
+    return order > 0 || (order === 0 && existing.state.baselineManaged === true)
   }
 
   private async autostart(record?: RecordEntry) {
@@ -201,6 +253,7 @@ export class PluginManager {
   }
 
   list(): InstalledPlugin[] {
+    if (this.discovering) return []
     return [...this.records.values()].map(({ manifest, state, revision, context, failed, files }): InstalledPlugin => ({
       ...manifest, enabled: state.enabled, revision, warning: state.warning,
       status: !state.enabled ? 'disabled' : context ? 'active' : failed ? 'failed' : 'ready',
@@ -216,18 +269,21 @@ export class PluginManager {
   async install(bytes: Buffer, signature: string, baseline = false) {
     // Copy caller-owned bytes before asynchronous validation and use that snapshot for extraction and storage.
     bytes = Buffer.from(bytes)
-    const bundle = await verifyBundle(bytes, signature, this.options.publicKey)
+    const bundle = await verifyBundle(bytes, signature, this.publicKey)
     const id = bundle.manifest.id
     await this.queue(id, async () => {
       const existing = this.records.get(id)
-      if (baseline && await this.skipBaseline(id)) return
+      if (baseline && !(await this.shouldInstallBaseline(id, bundle.manifest.version, bundle.sha256))) return
       if (existing?.state.digest === bundle.sha256) return
       const stageWrite = this.slot(id, 'stage-write')
       const staged = this.slot(id, 'staged')
       const current = this.slot(id, 'current')
       const previous = this.slot(id, 'previous')
       const retired = this.slot(id, 'retired')
-      await this.recover(id)
+      const directory = join(this.installed, id)
+      const info = await lstat(directory).catch(error => { if (!missing(error)) throw error })
+      if (info && !info.isDirectory()) throw new Error('插件目录无效')
+      const slots = await this.recover(id)
       await mkdir(stageWrite, { recursive: true })
       try {
         for (const [file, contents] of bundle.files) {
@@ -237,10 +293,11 @@ export class PluginManager {
         }
         await writeFile(join(stageWrite, archiveFile), bytes)
         await writeFile(join(stageWrite, signedFile), signature)
+        if (baseline) await writeFile(join(stageWrite, baselineMarker), '')
         await rename(stageWrite, staged)
         if (existing) await this.deactivate(existing)
-        const hadPrevious = await exists(previous)
-        const hadCurrent = await exists(current)
+        const hadPrevious = slots.has('previous')
+        const hadCurrent = slots.has('current')
         if (hadPrevious) await rename(previous, retired)
         try {
           if (hadCurrent) await rename(current, previous)
@@ -251,14 +308,16 @@ export class PluginManager {
           if (existing?.state.enabled) await this.loadMain(existing).catch(problem => this.warn(problem))
           throw error
         }
-        const record = this.attach(bundle, { enabled: existing?.state.enabled ?? true, failures: 0 })
+        const record = this.attach(bundle, {
+          enabled: existing?.state.enabled ?? true, failures: 0, digest: bundle.sha256, trial: 'import',
+          baselineManaged: baseline, rejectedBaselineDigest: existing?.state.rejectedBaselineDigest,
+        })
         await this.save(record)
         if (!baseline) await rm(this.tombstone(id), { force: true })
-        if (record.state.enabled) await this.loadMain(record).catch(error => this.warn(error))
-        await rm(retired, { recursive: true, force: true })
+        if (!this.discovering && record.state.enabled) await this.loadMain(record).catch(error => this.warn(error))
+        if (hadPrevious) await rm(retired, { recursive: true, force: true })
       } finally {
-        await rm(stageWrite, { recursive: true, force: true })
-        await rm(staged, { recursive: true, force: true })
+        await Promise.all([stageWrite, staged].map(path => rm(path, { recursive: true, force: true })))
         this.changed()
       }
     })
@@ -271,16 +330,23 @@ export class PluginManager {
   }
 
   private async attempt<T>(record: RecordEntry, task: () => Promise<T>, activation: boolean) {
-    const failures = record.state.failures
-    record.state.failures = failures + 1
-    try { await this.save(record) }
-    catch (error) { record.state.failures = failures; throw error }
+    const { failures, trial } = record.state
+    const hasPrevious = activation && await exists(this.slot(record.manifest.id, 'previous'))
+    const guard = failures > 0 || trial === 'import' || (activation && (trial === 'activation' || hasPrevious))
+    if (guard) {
+      record.state.failures = failures + 1
+      try { await this.save(record) }
+      catch (error) { record.state.failures = failures; throw error }
+    }
     try {
       const result = await task()
       record.state.failures = activation ? 0 : failures
       record.failed = false
-      if (activation && record.state.warning?.startsWith('启动失败')) record.state.warning = undefined
-      await this.save(record)
+      if (activation) {
+        record.state.trial = undefined
+        if (record.state.warning?.startsWith('启动失败')) record.state.warning = undefined
+      } else if (trial === 'import') record.state.trial = 'activation'
+      if (guard) await this.save(record)
       return result
     } catch (error) {
       record.state.failures = failures + 1
@@ -300,14 +366,22 @@ export class PluginManager {
     const previous = this.slot(id, 'previous')
     if (!(await exists(previous))) return
     const bundle = await this.readSlot(id, 'previous')
+    const baselineManaged = await exists(join(previous, baselineMarker))
+    if (record.state.baselineManaged) {
+      record.state.rejectedBaselineDigest = record.state.digest
+      await this.save(record)
+    }
     const current = this.slot(id, 'current')
     const rejected = this.slot(id, 'rejected')
     await this.deactivate(record)
     await rename(current, rejected)
     try { await rename(previous, current) }
     catch (error) { await rename(rejected, current); throw error }
-    const replacement = this.attach(bundle, { enabled: true, failures: 0 })
-    replacement.state.warning = record.manifest.version + ' 启动失败，已回退至 ' + bundle.manifest.version
+    const replacement = this.attach(bundle, {
+      enabled: record.state.enabled, failures: 0, digest: bundle.sha256, baselineManaged,
+      rejectedBaselineDigest: record.state.rejectedBaselineDigest,
+      warning: record.manifest.version + ' 启动失败，已回退至 ' + bundle.manifest.version,
+    })
     await this.save(replacement)
     this.warn(replacement.state.warning)
     await rm(rejected, { recursive: true, force: true })
@@ -320,7 +394,8 @@ export class PluginManager {
     return this.attempt(record, async () => {
       const { id, mainEntry } = record.manifest
       const file = await this.confinedFile(this.slot(id, 'current'), mainEntry)
-      if (sha256(await readLimited(file, MAX_UNPACKED_SIZE)) !== record.files.get(mainEntry)) {
+      const expected = record.files.get(mainEntry)!
+      if (!(await readLimited(file, expected.length)).equals(expected)) {
         throw new Error('插件主进程入口与签名不符')
       }
       const url = pathToFileURL(file)
@@ -444,10 +519,10 @@ export class PluginManager {
     if (!record?.state.enabled || (revision && revision !== record.revision) || !safeBundlePath(name)
       || (name !== record.manifest.uiEntry && !name.startsWith('assets/'))) return
     const expected = record.files.get(name)
-    if (!expected) return
+    if (!expected || revision) return expected
     const file = await this.confinedFile(this.slot(id, 'current'), name)
-    const bytes = await readLimited(file, MAX_UNPACKED_SIZE)
-    if (sha256(bytes) === expected && this.records.get(id) === record && record.state.enabled && (!revision || revision === record.revision)) return bytes
+    const bytes = await readLimited(file, expected.length)
+    if (bytes.equals(expected) && this.records.get(id) === record && record.state.enabled) return bytes
   }
 
   async stop() {

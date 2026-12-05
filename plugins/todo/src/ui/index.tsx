@@ -42,11 +42,11 @@ function WorkspaceNav({ state, domain, choose, action, call, open }: {
     : lastSync != null ? `上次同步 ${localDateTime.format(lastSync)}` : '等待首次同步'
   const statusColor = running ? 'bg-[var(--tb-warm)]' : warnings.length ? 'bg-[var(--tb-danger)]'
     : enabled && lastSync != null ? 'bg-[var(--tb-success)]' : 'bg-[var(--tb-subtle)]'
-  const utility = 'max-w-full !min-h-[30px] !gap-2 !px-2 !text-[12.5px] !font-normal min-[840px]:w-full min-[840px]:!justify-start min-[840px]:!px-2.5'
+  const utility = 'max-w-full !min-h-[30px] !gap-2 !px-2 !text-[13px] !font-normal min-[840px]:w-full min-[840px]:!justify-start min-[840px]:!px-2.5'
   return <aside data-todo-sidebar className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-rail)] px-3 pt-2.5 pb-2 min-[840px]:flex min-[840px]:w-[208px] min-[840px]:flex-col min-[840px]:items-stretch min-[840px]:gap-0 min-[840px]:border-r min-[840px]:border-b-0 min-[840px]:px-3 min-[840px]:py-4">
     <div className="mb-3.5 hidden min-w-0 items-center gap-2 px-2 py-1 min-[840px]:flex">
       <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-[var(--tb-warm)]" />
-      <span className="truncate font-[family-name:var(--tb-display)] text-[14px] font-semibold tracking-[-0.015em] text-[var(--tb-text)]">DeskTodo</span>
+      <span className="truncate font-[family-name:var(--tb-display)] text-[14px] font-semibold text-[var(--tb-text)]">DeskTodo</span>
     </div>
     <Button tone="primary" className="min-w-0 justify-self-start !min-h-[34px] !rounded-[8px] !gap-2 !px-2.5 !text-[13px] min-[840px]:mb-4 min-[840px]:w-full min-[840px]:!justify-start min-[840px]:!px-3" disabled={!state}
       onClick={() => open({ type: action.type })}><Icon name="plus" />{action.label}</Button>
@@ -54,14 +54,14 @@ function WorkspaceNav({ state, domain, choose, action, call, open }: {
       {domains.map(({ id, title }) => {
         const active = id === domain
         return <button key={id} data-domain={id} aria-label={title} aria-current={active ? 'page' : undefined} type="button"
-          className={'flex min-h-8 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-[8px] border-0 px-1 font-[inherit] text-[12px] transition-colors duration-150 motion-reduce:transition-none min-[840px]:min-h-[34px] min-[840px]:justify-start min-[840px]:gap-2.5 min-[840px]:px-2.5 min-[840px]:text-[13.5px] ' +
+          className={'flex min-h-8 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-[8px] border-0 px-1 font-[inherit] text-[12px] transition-[background-color,color,transform] duration-150 motion-reduce:transition-none active:scale-[0.985] min-[840px]:min-h-[34px] min-[840px]:justify-start min-[840px]:gap-2.5 min-[840px]:px-2.5 min-[840px]:text-[13px] ' +
             (active
-              ? 'bg-[var(--tb-nav-active)] font-medium text-[var(--tb-text)]'
+              ? 'bg-[var(--tb-nav-active)] font-semibold text-[var(--tb-text)]'
               : 'bg-transparent font-normal text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]')}
           onClick={() => choose(id)}>
           <Icon name={id} className={'max-[399px]:hidden ' + (active ? 'text-[var(--tb-text)]' : 'text-[var(--tb-muted)]')} />
           <span className="shrink-0">{title}</span>
-          {counts && <span className={'ml-0.5 min-w-0 truncate text-[11.5px] tabular-nums min-[840px]:ml-auto ' + (active ? 'font-medium text-[var(--tb-text)]/70' : 'text-[var(--tb-subtle)]')} aria-hidden="true">{counts[id]}</span>}
+          {counts && <span className={'ml-0.5 min-w-0 truncate text-[12px] tabular-nums min-[840px]:ml-auto ' + (active ? 'font-semibold text-[var(--tb-text)]/80' : 'text-[var(--tb-subtle)]')} aria-hidden="true">{counts[id]}</span>}
         </button>
       })}
     </nav>
@@ -74,7 +74,7 @@ function WorkspaceNav({ state, domain, choose, action, call, open }: {
         <Icon name={warnings.length && !running ? 'alert' : 'sync'} className={running ? 'motion-safe:animate-spin' : ''} />
         <span className="hidden min-[840px]:inline">同步</span><span aria-hidden="true" className={'size-1.5 rounded-full min-[840px]:ml-auto ' + statusColor} />
       </Button>
-      <span role="status" className="sr-only min-[840px]:not-sr-only min-[840px]:m-0 min-[840px]:-mt-0.5 min-[840px]:px-2.5 min-[840px]:pb-1.5 min-[840px]:text-[11px] min-[840px]:tabular-nums min-[840px]:text-[var(--tb-subtle)]">{syncStatus}</span>
+      <span role="status" className="sr-only min-[840px]:not-sr-only min-[840px]:m-0 min-[840px]:-mt-0.5 min-[840px]:px-2.5 min-[840px]:pb-1.5 min-[840px]:text-[12px] min-[840px]:tabular-nums min-[840px]:text-[var(--tb-subtle)]">{syncStatus}</span>
       <Button className={utility} tone="quiet" aria-label="待办设置" title="待办设置" disabled={!state} onClick={() => open({ type: 'settings' })}>
         <Icon name="settings" /><span className="hidden min-[840px]:inline">设置</span>
       </Button>
@@ -82,7 +82,7 @@ function WorkspaceNav({ state, domain, choose, action, call, open }: {
   </aside>
 }
 
-export default function DeskTodo({ invoke, onEvent, toast, setBlurLock }: PluginUIProps) {
+export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
   const [state, setState] = useState<Snapshot>()
   const [domain, setDomain] = useState<Domain>('tasks')
   const [thinking, setThinking] = useState('thought')
@@ -106,7 +106,7 @@ export default function DeskTodo({ invoke, onEvent, toast, setBlurLock }: Plugin
 
   const choose = useCallback((next: Domain) => {
     setDomain(next)
-    workspace.current?.scrollTo(0, 0)
+    workspace.current?.scrollTo({ top: 0, behavior: 'instant' })
   }, [])
   const quickAdd = state?.quickAdd
   useEffect(() => {
@@ -131,7 +131,7 @@ export default function DeskTodo({ invoke, onEvent, toast, setBlurLock }: Plugin
 
   return <div className="flex h-full min-h-full min-w-0 flex-col overflow-hidden bg-[var(--tb-bg)] font-[family-name:var(--tb-font)] min-[840px]:flex-row" data-desk-todo>
     <WorkspaceNav {...{ state, domain, action, choose, call }} open={setEditor} />
-    <section ref={workspace} data-todo-workspace={domain} className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-[var(--tb-bg)] px-4 py-4 min-[840px]:px-8 min-[840px]:py-7 min-[1200px]:px-10">
+    <section ref={workspace} data-todo-workspace={domain} className="min-h-0 min-w-0 flex-1 overflow-y-auto scroll-smooth bg-[var(--tb-bg)] px-4 py-4 [scrollbar-gutter:stable] motion-reduce:scroll-auto min-[840px]:px-8 min-[840px]:py-7 min-[1200px]:px-10">
       {error && <p role="alert" className="text-sm text-[var(--tb-danger)] [overflow-wrap:anywhere]">{error}</p>}
       {!error && !state && <p role="status" className="text-sm text-[var(--tb-muted)]">正在读取待办…</p>}
       {state && domain === 'tasks' && <Tasks {...{ state, call, input }} open={setEditor} />}
@@ -140,6 +140,6 @@ export default function DeskTodo({ invoke, onEvent, toast, setBlurLock }: Plugin
       {state && domain === 'points' && <Points {...{ state, call }} open={setEditor} />}
     </section>
     {editor && state && <Edit key={[editor.type, editor.id, editor.parent, editor.template].join(':')}
-      {...{ editor, state, call, close }} lock={setBlurLock} />}
+      {...{ editor, state, call, close }} open={setEditor} />}
   </div>
 }

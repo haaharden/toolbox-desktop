@@ -68,11 +68,35 @@ export class Storage {
     } catch { return false }
   }
 
-  async load(): Promise<Files> {
+  private async backupNames() {
+    return (await readdir(this.backups, { withFileTypes: true })).filter(item => item.isDirectory()
+      && /^\d{13}-[a-f0-9-]{36}$/.test(item.name)).map(item => item.name).sort().reverse()
+  }
+
+  private async createBackup(state: Files, force: boolean, names: Promise<string[]>) {
+    const backupNames = await names
+    const now = Date.now()
+    if (!force) {
+      for (const name of backupNames) {
+        if (Number(name.slice(0, 13)) < now - recentBackupMs) break
+        if (await this.backupMatches(name, state)) return
+      }
+    }
+    const backup = join(this.backups, String(now) + '-' + randomUUID())
+    const temporary = backup + '.tmp'
+    await mkdir(temporary)
+    try {
+      for (const key of fileKeys) await writeFile(join(temporary, filename(key)), JSON.stringify(state[key]) + '\n', { flush: true })
+      await rename(temporary, backup)
+    } finally { await rm(temporary, { recursive: true, force: true }) }
+    await Promise.all(backupNames.slice(9).map(name => rm(join(this.backups, name), { recursive: true, force: true })))
+  }
+
+  async load(deferBackup?: (backup: () => Promise<void>) => void): Promise<Files> {
     await mkdir(this.backups, { recursive: true })
     const recovered = await this.recoverPending()
-    const backupNames = (await readdir(this.backups, { withFileTypes: true })).filter(item => item.isDirectory()
-      && /^\d{13}-[a-f0-9-]{36}$/.test(item.name)).map(item => item.name).sort().reverse()
+    let backupNames: Promise<string[]> | undefined
+    const names = () => backupNames ??= this.backupNames()
     const changes: Partial<Files> = {}
     let existing = recovered
     const load = async <K extends FileKey>(key: K) => {
@@ -91,7 +115,7 @@ export class Storage {
           return isDeepStrictEqual(source, decoded) ? decoded : changed(decoded)
         } catch { await rename(path, path + '.corrupt-' + randomUUID()) }
       }
-      for (const snapshot of backupNames) {
+      for (const snapshot of await names()) {
         try {
           const backup = await readFile(join(this.backups, snapshot, name))
           return changed(decode(parseJson(backup)))
@@ -106,19 +130,11 @@ export class Storage {
     const state = { todos, thoughts, journals, rewards, settings }
     const changed = Object.keys(changes).length > 0
     if (changed) await this.commit(changes)
-    if (!existing) return state
-
-    const now = Date.now()
-    if (!changed && !recovered) {
-      for (const name of backupNames) {
-        if (Number(name.slice(0, 13)) < now - recentBackupMs) break
-        if (await this.backupMatches(name, state)) return state
-      }
+    if (existing) {
+      const backup = () => this.createBackup(state, changed || recovered, names())
+      if (deferBackup) deferBackup(backup)
+      else await backup()
     }
-    const backup = join(this.backups, String(now) + '-' + randomUUID())
-    await mkdir(backup)
-    await Promise.all(fileKeys.map(key => atomic(join(backup, filename(key)), JSON.stringify(state[key]) + '\n')))
-    await Promise.all(backupNames.slice(9).map(name => rm(join(this.backups, name), { recursive: true, force: true })))
     return state
   }
 }

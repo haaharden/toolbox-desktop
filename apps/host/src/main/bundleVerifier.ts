@@ -1,4 +1,4 @@
-import { createHash, createPublicKey, verify } from 'node:crypto'
+import { createHash, createPublicKey, KeyObject, verify } from 'node:crypto'
 import { fromBufferPromise } from 'yauzl'
 import { HOST_API_LEVEL } from '@toolbox/sdk'
 import type { PluginManifest } from '@toolbox/sdk'
@@ -7,7 +7,7 @@ import { canonicalPayload, isP256, MAX_BUNDLE_SIZE, MAX_ENTRIES, MAX_UNPACKED_SI
 export interface VerifiedBundle {
   manifest: PluginManifest
   sha256: string
-  files: ReadonlyMap<string, Buffer>
+  files: ReadonlyMap<string, Buffer<ArrayBuffer>>
 }
 
 export const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
@@ -26,7 +26,7 @@ export function parsePluginManifest(text: string): PluginManifest {
 }
 
 async function unpack(bytes: Buffer) {
-  const files = new Map<string, Buffer>()
+  const files = new Map<string, Buffer<ArrayBuffer>>()
   const paths = new Map<string, { name: string; directory: boolean }>()
   const zip = await fromBufferPromise(bytes, { strictFileNames: true, validateEntrySizes: true })
   let total = 0
@@ -63,7 +63,7 @@ async function unpack(bytes: Buffer) {
   }
 }
 
-export async function verifyBundle(bytes: Buffer, signedJson: string, trustedPem: string | Buffer): Promise<VerifiedBundle> {
+export async function verifyBundle(bytes: Buffer, signedJson: string, trustedKey: string | Buffer | KeyObject): Promise<VerifiedBundle> {
   if (!bytes.length || bytes.length > MAX_BUNDLE_SIZE || signedJson.length > 16_384) {
     throw new Error('插件包或签名清单大小超出限制')
   }
@@ -74,7 +74,7 @@ export async function verifyBundle(bytes: Buffer, signedJson: string, trustedPem
     || Buffer.from(envelope.signature, 'base64').toString('base64') !== envelope.signature) {
     throw new Error('签名清单格式无效')
   }
-  const key = createPublicKey(trustedPem)
+  const key = trustedKey instanceof KeyObject ? trustedKey : createPublicKey(trustedKey)
   if (!isP256(key) || !verify('sha256', Buffer.from(canonicalPayload(envelope)), key, Buffer.from(envelope.signature, 'base64'))) {
     throw new Error('发布者签名验证失败')
   }

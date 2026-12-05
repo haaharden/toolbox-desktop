@@ -3,19 +3,12 @@ import type { ButtonHTMLAttributes, ComponentPropsWithRef, ComponentPropsWithout
 
 const classes = (...list: (string | undefined | false)[]) => list.filter(Boolean).join(' ')
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--tb-warm)]'
-const field = 'box-border min-w-0 w-full rounded-[var(--tb-radius-sm)] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] px-3 py-2 font-[inherit] text-[13.5px] leading-5 text-[var(--tb-text)] placeholder:text-[var(--tb-subtle)] transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none focus:border-[var(--tb-warm)] focus:ring-3 focus:ring-[var(--tb-warm-surface)] disabled:opacity-55 ' + focus
+const field = 'box-border min-w-0 w-full rounded-[var(--tb-radius-sm)] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] px-3 py-2 font-[inherit] text-[14px] leading-5 text-[var(--tb-text)] placeholder:text-[var(--tb-subtle)] transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none focus:border-[var(--tb-warm)] focus:outline-none focus:ring-3 focus:ring-[var(--tb-warm-surface)] disabled:opacity-55'
 
 function CloseIcon() {
   return <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
     <path d="m4 4 8 8m0-8-8 8" />
   </svg>
-}
-
-export function PluginTopBar({ title, actions }: { title: ReactNode; actions?: ReactNode }) {
-  return <div className="flex min-h-12 min-w-0 items-center justify-between gap-3 border-0 border-b border-solid border-[var(--tb-border)] px-4 py-2">
-    <h2 className="m-0 min-w-0 truncate font-[family-name:var(--tb-display)] text-base font-semibold tracking-[-0.02em]">{title}</h2>
-    {actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
-  </div>
 }
 
 export function Card({ className, ...props }: ComponentPropsWithoutRef<'div'>) {
@@ -24,12 +17,12 @@ export function Card({ className, ...props }: ComponentPropsWithoutRef<'div'>) {
 
 type Tone = 'primary' | 'neutral' | 'quiet' | 'danger'
 const buttonTones: Record<Tone, string> = {
-  primary: 'border-transparent bg-[var(--tb-accent)] text-[var(--tb-accent-fg)] shadow-[var(--tb-shadow-xs)] enabled:hover:bg-[var(--tb-accent-hover)]',
-  neutral: 'border-[var(--tb-border-strong)] bg-[var(--tb-surface)] text-[var(--tb-text)] shadow-[var(--tb-shadow-xs)] enabled:hover:bg-[var(--tb-surface-2)]',
-  quiet: 'border-transparent bg-transparent text-[var(--tb-muted)] enabled:hover:bg-[var(--tb-nav-hover)] enabled:hover:text-[var(--tb-text)]',
-  danger: 'border-[var(--tb-border-strong)] bg-[var(--tb-surface)] text-[var(--tb-danger)] enabled:hover:border-[var(--tb-danger)] enabled:hover:bg-[var(--tb-danger-surface)]',
+  primary: 'border-transparent bg-[var(--tb-accent)] font-semibold text-[var(--tb-accent-fg)] shadow-[var(--tb-shadow-xs)] enabled:hover:bg-[var(--tb-accent-hover)]',
+  neutral: 'border-[var(--tb-border-strong)] bg-[var(--tb-surface)] font-medium text-[var(--tb-text)] shadow-[var(--tb-shadow-xs)] enabled:hover:bg-[var(--tb-surface-2)]',
+  quiet: 'border-transparent bg-transparent font-normal text-[var(--tb-muted)] enabled:hover:bg-[var(--tb-nav-hover)] enabled:hover:text-[var(--tb-text)]',
+  danger: 'border-[var(--tb-border-strong)] bg-[var(--tb-surface)] font-medium text-[var(--tb-danger)] enabled:hover:border-[var(--tb-danger)] enabled:hover:bg-[var(--tb-danger-surface)]',
 }
-const button = 'tb-button box-border inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 border border-solid font-[inherit] text-[13px] font-medium transition-colors duration-150 motion-reduce:transition-none disabled:cursor-default disabled:opacity-38 ' + focus
+const button = 'tb-button box-border inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 border border-solid font-[inherit] text-[13px] transition-[background-color,border-color,color,transform] duration-150 motion-reduce:transition-none enabled:active:scale-[0.985] disabled:cursor-default disabled:opacity-38 ' + focus
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { tone?: Tone }
 
@@ -53,26 +46,31 @@ export function Select({ className, ...props }: ComponentPropsWithoutRef<'select
   return <select {...props} className={classes(field, className)} />
 }
 
-export function Checkbox({ children, className, shape = 'square', ...props }: Omit<ComponentPropsWithoutRef<'input'>, 'type' | 'children'> & {
+const checkboxBorders = {
+  default: 'border-[var(--tb-control-border)] hover:border-[var(--tb-text)]/65',
+  warm: 'border-[var(--tb-warm)]/80 hover:border-[var(--tb-warm)]',
+  warning: 'border-[var(--tb-warning)]/85 hover:border-[var(--tb-warning)]',
+  danger: 'border-[var(--tb-danger)]/85 hover:border-[var(--tb-danger)]',
+}
+
+export function Checkbox({ children, className, shape = 'square', tone = 'default', ...props }: Omit<ComponentPropsWithoutRef<'input'>, 'type' | 'children'> & {
   children?: ReactNode
   shape?: 'square' | 'circle'
+  tone?: keyof typeof checkboxBorders
 }) {
-  const radius = shape === 'circle' ? 'rounded-full' : 'rounded-[5px]'
-  const size = shape === 'circle' ? 'size-[17px]' : 'size-4'
-  const fill = shape === 'circle' ? 'bg-transparent' : 'bg-[var(--tb-surface)]'
-  return <label className={classes('inline-flex cursor-pointer items-center gap-2.5 text-[13.5px] has-disabled:cursor-default', className)}>
-    <span className={classes('relative inline-flex shrink-0', size)}>
+  const circle = shape === 'circle'
+  const radius = circle ? 'rounded-full' : 'rounded-[5px]'
+  const size = circle ? 'size-[18px]' : 'size-4'
+  const fill = circle ? 'bg-transparent' : 'bg-[var(--tb-surface)]'
+  return <label className={classes('inline-flex cursor-pointer items-center gap-2.5 text-[14px] has-disabled:cursor-default', circle && !children && '-m-1.5 p-1.5', className)}>
+    <span className={classes('relative inline-flex shrink-0 transition-transform duration-150 motion-reduce:transition-none active:scale-90', size)}>
       <input {...props} type="checkbox" className={classes(
-        'peer m-0 cursor-inherit appearance-none border border-solid border-[var(--tb-control-border)] transition-colors duration-150 motion-reduce:transition-none hover:border-[var(--tb-text)]/60 checked:border-[var(--tb-accent)] checked:bg-[var(--tb-accent)] indeterminate:border-[var(--tb-accent)] indeterminate:bg-[var(--tb-accent)] disabled:opacity-50 forced-colors:appearance-auto',
-        fill, size, radius, focus,
+        'peer m-0 cursor-inherit appearance-none border-[1.5px] border-solid transition-[background-color,border-color] duration-150 motion-reduce:transition-none checked:border-[var(--tb-accent)] checked:bg-[var(--tb-accent)] disabled:opacity-50 forced-colors:appearance-auto',
+        checkboxBorders[tone], fill, size, radius, focus,
       )} />
-      <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round"
-        className={classes('pointer-events-none absolute inset-0 hidden text-[var(--tb-accent-fg)] peer-checked:block peer-indeterminate:hidden peer-disabled:opacity-55 forced-colors:invisible', size)}>
+      <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"
+        className={classes('pointer-events-none absolute inset-0 hidden text-[var(--tb-accent-fg)] peer-checked:block peer-disabled:opacity-55 forced-colors:invisible', size)}>
         <path d="m4.2 8.2 2.4 2.4L11.8 5.2" />
-      </svg>
-      <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round"
-        className={classes('pointer-events-none absolute inset-0 hidden text-[var(--tb-accent-fg)] peer-indeterminate:block peer-disabled:opacity-55 forced-colors:invisible', size)}>
-        <path d="M4.5 8h7" />
       </svg>
     </span>
     {children}
@@ -89,7 +87,7 @@ const badgeTones = {
 }
 
 export function Badge({ children, tone = 'muted' }: { children: ReactNode; tone?: keyof typeof badgeTones }) {
-  return <span className={classes('inline-flex items-center rounded-full px-2 py-0.5 text-[11.5px] leading-4 font-medium tabular-nums', badgeTones[tone])}>
+  return <span className={classes('inline-flex items-center rounded-full px-2 py-0.5 text-[12px] leading-4 font-medium tabular-nums', badgeTones[tone])}>
     {children}
   </span>
 }
@@ -115,8 +113,8 @@ export function Tabs({ label, items, value, onChange }: {
         const selected = tab === active
         return <button key={tab.id} id={uid + '-tab-' + tab.id} type="button" role="tab" aria-selected={selected}
           aria-controls={selected ? uid + '-content-' + tab.id : undefined} tabIndex={selected ? 0 : -1}
-          className={classes('min-h-[28px] cursor-pointer rounded-[6.5px] border-0 px-3 py-1 font-[inherit] text-[13px] transition-colors duration-150 motion-reduce:transition-none', focus,
-            selected ? 'bg-[var(--tb-segment-active)] font-medium text-[var(--tb-text)] shadow-[var(--tb-shadow-xs)]' : 'bg-transparent font-normal text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}
+          className={classes('min-h-[28px] cursor-pointer rounded-[7px] border-0 px-3 py-1 font-[inherit] text-[13px] transition-[background-color,color,transform] duration-150 motion-reduce:transition-none active:scale-[0.985]', focus,
+            selected ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-shadow-xs)]' : 'bg-transparent font-normal text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}
           onClick={() => onChange(tab.id)} onKeyDown={event => move(event, index)}>{tab.label}</button>
       })}
     </div>
@@ -132,20 +130,17 @@ const dialogWidths: Record<DialogSize, string> = {
   lg: 'w-[min(45rem,calc(100vw-2rem))]',
 }
 
-export function Dialog({ open, title, children, onClose, onBlurLock, size = 'md' }: {
-  open: boolean; title: string; children: ReactNode; onClose: () => void; onBlurLock?: (value: boolean) => void; size?: DialogSize
+export function Dialog({ open, title, leading, children, onClose, size = 'md' }: {
+  open: boolean; title: string; leading?: ReactNode; children: ReactNode; onClose: () => void; size?: DialogSize
 }) {
   const ref = useRef<HTMLDialogElement>(null)
-  const blurLock = useRef(onBlurLock)
   const titleId = useId()
-  useLayoutEffect(() => { blurLock.current = onBlurLock }, [onBlurLock])
   useLayoutEffect(() => {
     const dialog = ref.current
     if (!dialog || !open) return
-    const setBlurLock = blurLock.current
     dialog.showModal()
-    setBlurLock?.(true)
-    return () => { dialog.close(); setBlurLock?.(false) }
+    dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus()
+    return () => { dialog.close() }
   }, [open])
   return <dialog ref={ref} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); onClose() }}
     onClick={event => {
@@ -156,21 +151,24 @@ export function Dialog({ open, title, children, onClose, onBlurLock, size = 'md'
     }}
     className={classes('box-border m-auto max-w-none overflow-hidden rounded-[var(--tb-radius-lg)] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] p-0 text-[var(--tb-text)] shadow-[var(--tb-shadow-lg)] backdrop:bg-[var(--tb-overlay)]', dialogWidths[size])}>
     <div className="flex max-h-[calc(100dvh-2rem)] flex-col">
-      <header className="sticky top-0 z-10 flex shrink-0 items-center justify-between gap-3 border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-6 py-4">
-        <h2 id={titleId} className="m-0 min-w-0 font-[family-name:var(--tb-display)] text-[16px] font-semibold tracking-[-0.02em] [overflow-wrap:anywhere]">{title}</h2>
+      <header className="sticky top-0 z-10 flex shrink-0 items-center justify-between gap-3 border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-3.5">
+        <div className="flex min-w-0 items-center gap-2">
+          {leading}
+          <h2 id={titleId} className="m-0 min-w-0 font-[family-name:var(--tb-display)] text-[16px] font-semibold [overflow-wrap:anywhere]">{title}</h2>
+        </div>
         <IconButton label="关闭" onClick={onClose}><CloseIcon /></IconButton>
       </header>
-      <div className="min-h-0 max-h-[min(78vh,680px)] overflow-y-auto px-6 py-5">{children}</div>
+      <div className="min-h-0 max-h-[min(85vh,720px)] overflow-y-auto px-5 py-4">{children}</div>
     </div>
   </dialog>
 }
 
-export function ConfirmDialog({ open, title, description, confirmLabel, cancelLabel, onConfirm, onClose, onBlurLock, size }: {
+export function ConfirmDialog({ open, title, description, confirmLabel, cancelLabel, onConfirm, onClose, size }: {
   open: boolean; title: string; description: string; confirmLabel: string; cancelLabel: string
-  onConfirm: () => void; onClose: () => void; onBlurLock?: (value: boolean) => void; size?: DialogSize
+  onConfirm: () => void; onClose: () => void; size?: DialogSize
 }) {
-  return <Dialog {...{ open, title, onClose, onBlurLock, size }}>
-    <p className="m-0 text-[13.5px] leading-relaxed text-[var(--tb-muted)]">{description}</p>
+  return <Dialog {...{ open, title, onClose, size }}>
+    <p className="m-0 text-[14px] leading-relaxed text-[var(--tb-muted)]">{description}</p>
     <div className="mt-6 flex flex-wrap justify-end gap-2">
       <Button onClick={onClose}>{cancelLabel}</Button><Button tone="danger" onClick={onConfirm}>{confirmLabel}</Button>
     </div>
@@ -180,8 +178,8 @@ export function ConfirmDialog({ open, title, description, confirmLabel, cancelLa
 export function EmptyState({ title, description, icon, action }: { title: string; description?: string; icon?: ReactNode; action?: ReactNode }) {
   return <div className="grid min-w-0 justify-items-start gap-2.5 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-6 py-7">
     {icon && <div aria-hidden="true" className="mb-1 grid size-9 place-items-center rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] text-[var(--tb-muted)] shadow-[var(--tb-shadow-xs)]">{icon}</div>}
-    <h2 className="m-0 font-[family-name:var(--tb-display)] text-[15px] leading-snug font-semibold tracking-[-0.015em] text-[var(--tb-text)]">{title}</h2>
-    {description && <p className="m-0 max-w-[44ch] text-[13.5px] leading-relaxed text-[var(--tb-muted)] [overflow-wrap:anywhere]">{description}</p>}
+    <h2 className="m-0 font-[family-name:var(--tb-display)] text-[15px] leading-snug font-semibold text-[var(--tb-text)]">{title}</h2>
+    {description && <p className="m-0 max-w-[44ch] text-[13px] leading-relaxed text-[var(--tb-muted)] [overflow-wrap:anywhere]">{description}</p>}
     {action && <div className="mt-1">{action}</div>}
   </div>
 }
