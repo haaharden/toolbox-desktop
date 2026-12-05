@@ -203,7 +203,9 @@ export async function todoSmoke(key: string) {
   const wideEdit = '[data-task-row] button[aria-label=' + JSON.stringify('编辑 ' + task) + ']'
   const actionOpacity = 'getComputedStyle(' + element(wideEdit) + '.parentElement).opacity'
   if (await evaluate('matchMedia("(hover:hover) and (pointer:fine)").matches')) {
-    assert.equal(await evaluate(actionOpacity), '0')
+    await evaluate(root + '?.activeElement?.blur()')
+    contents.sendInputEvent({ type: 'mouseMove', x: 1, y: 1 })
+    await wait(wideEdit, '&& ' + actionOpacity + ' === "0"')
     await evaluate(element(wideEdit) + '.focus()')
     assert.equal(await evaluate(actionOpacity), '1')
   }

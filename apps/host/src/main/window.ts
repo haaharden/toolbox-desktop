@@ -41,9 +41,13 @@ export function restoreBounds(saved: Partial<Rectangle>): Rectangle {
   }
 }
 
-export async function createWindow(dist: string, root: string, changed: () => void) {
+type SavedWindow = Partial<Rectangle & WindowState> | null
+export function readWindowBounds(root: string) {
+  return readJson<SavedWindow>(join(root, 'window.json'), null).catch(() => null)
+}
+
+export function createWindow(dist: string, root: string, saved: SavedWindow, changed: () => void) {
   const file = join(root, 'window.json')
-  const saved = await readJson<Partial<Rectangle & WindowState> | null>(file, null).catch(() => null)
   let bounds = restoreBounds(saved ?? {})
   let maximized = saved?.maximized === true
   let fullscreenTransition = false
@@ -54,7 +58,7 @@ export async function createWindow(dist: string, root: string, changed: () => vo
     ...bounds, minWidth, minHeight, show: false, frame: false, thickFrame: true,
     alwaysOnTop: false, skipTaskbar: false, resizable: true, maximizable: true, fullscreenable: true,
     backgroundColor: backgroundColor(), title: 'Toolbox', icon: join(dist, 'icon.png'),
-    webPreferences: { preload: join(dist, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: { preload: join(dist, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   })
   bounds = window.getNormalBounds()
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))

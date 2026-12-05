@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHash, createPrivateKey, sign } from 'node:crypto'
 import { lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { build } from 'esbuild'
@@ -12,7 +12,7 @@ import { canonicalPayload, isP256, MAX_BUNDLE_SIZE, MAX_ENTRIES, MAX_UNPACKED_SI
 
 const repo = fileURLToPath(new URL('../', import.meta.url))
 const relativeKey = '../mobile/keystore/pi-hot-signing-private.pem'
-const nodeRequireShim = fileURLToPath(new URL('./node-require-shim.mjs', import.meta.url))
+const nodeBanner = 'const require = process.getBuiltinModule("module").createRequire(import.meta.url);'
 
 async function readSigningKey(key) {
   if (key) return readFile(key)
@@ -29,7 +29,7 @@ async function readSigningKey(key) {
     return readFile(resolve(commonDir, '..', relativeKey))
   }
 }
-const shared = /^(?:react(?:\/(?:jsx-runtime|jsx-dev-runtime))?|react-dom(?:\/client)?|@toolbox\/(?:ui|sdk))$/
+const shared = /^(?:react(?:\/jsx-runtime)?|react-dom(?:\/client)?|@toolbox\/(?:ui|sdk))$/
 
 function sharedRuntime(platform) {
   return {
@@ -50,32 +50,14 @@ function sharedRuntime(platform) {
 }
 
 async function compileEntry(entry, out, platform) {
-  const options = { write: false, bundle: true, format: 'esm', platform, target: 'es2023' }
   const result = await build({
-    ...options, entryPoints: [entry], outfile: out, jsx: 'automatic',
+    write: false, bundle: true, format: 'esm', platform, target: 'es2023', minify: true,
+    entryPoints: [entry], outfile: out, jsx: 'automatic',
+    banner: platform === 'node' ? { js: nodeBanner } : undefined,
     plugins: [sharedRuntime(platform)], define: { 'process.env.NODE_ENV': '"production"' },
   })
   if (result.outputFiles.length !== 1) throw new Error('Use Tailwind utilities and place static files in assets/')
-  const [output] = result.outputFiles
-  if (platform !== 'node') return output.contents
-
-  // Bundle local requires first, then let esbuild bind the runtime helper's remaining require references.
-  const nodeBundle = await build({
-    ...options,
-    stdin: {
-      contents: 'import { require } from ' + JSON.stringify(nodeRequireShim) + ';\n' + output.text,
-      resolveDir: dirname(entry), sourcefile: out,
-    },
-    plugins: [{
-      name: 'toolbox-node-require',
-      setup(builder) {
-        builder.onResolve({ filter: /node-require-shim\.mjs$/ }, ({ path }) => {
-          if (path === nodeRequireShim) return { path, sideEffects: false }
-        })
-      },
-    }],
-  })
-  return nodeBundle.outputFiles[0].contents
+  return result.outputFiles[0].contents
 }
 
 async function collectAssets(directory, files, path = 'assets') {

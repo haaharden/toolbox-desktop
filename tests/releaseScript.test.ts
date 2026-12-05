@@ -17,7 +17,19 @@ async function prepareSigning(root: string, publicKey = key.publicKey) {
   return signingKey
 }
 
-describe('Windows release baseline plugins', () => {
+describe('Windows release', () => {
+  it('builds a one-click per-user installer and an unpacked Windows application', async () => {
+    const config = await readFile(new URL('../electron-builder.yml', import.meta.url), 'utf8')
+    expect(config).toContain('productName: ToolboxDesktop')
+    expect(config).toContain('target: [nsis, dir]')
+    expect(config).toContain('artifactName: ToolboxDesktop-Setup.${ext}')
+    expect(config).toContain('oneClick: true')
+    expect(config).toContain('perMachine: false')
+    expect(config).toContain('createDesktopShortcut: true')
+    expect(config).toContain('createStartMenuShortcut: true')
+    expect(config).toContain('shortcutName: Toolbox')
+  })
+
   it('clears stale bundles when there is no plugins directory without requiring a key', async () => {
     const root = await scratch()
     const baseline = join(root, 'build', 'baseline_plugins')

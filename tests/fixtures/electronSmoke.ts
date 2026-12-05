@@ -89,9 +89,12 @@ async function run() {
   const readRendererFile = manager.readRendererFile.bind(manager)
   let uiReads = 0
   let styleReads = 0
+  let finishSurfaceRequests!: () => void
+  const surfaceRequests = new Promise<void>(resolve => { finishSurfaceRequests = resolve })
   manager.readRendererFile = async (id, name, revision) => {
     if (name === 'ui.mjs') uiReads++
     if (name === 'assets/toolbox-utilities.css') styleReads++
+    if (uiReads && styleReads) finishSurfaceRequests()
     return readRendererFile(id, name, revision)
   }
   let allowActivation!: () => void
@@ -106,7 +109,12 @@ async function run() {
     return status.height > 0 && status.top >= viewport.top && status.bottom <= viewport.bottom
   })()`)
   assert.equal(loadingInView, true, 'plugin loading status must be inside the scroll viewport')
-  assert.equal(uiReads, 0, 'the plugin UI should only load when activated')
+  await Promise.race([
+    surfaceRequests,
+    setTimeout(5000, undefined, { ref: false }).then(() => { throw new Error('Surface requests waited for activation') }),
+  ])
+  assert.equal(uiReads, 1, 'the plugin UI should load while activation is pending')
+  assert.equal(styleReads, 1, 'plugin styles should load while activation is pending')
   allowActivation()
   manager.activate = activate
   const sample = 'document.querySelector("main [class~=min-h-full]")?.shadowRoot?.querySelector("[data-sample]")'

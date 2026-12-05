@@ -9,7 +9,7 @@ const host = window.toolboxHost
 const imports = new Map<string, { revision: string; retry: number; module: Promise<DesktopPluginUI> }>()
 const styles = new Map<string, { id: string; revision: string; sheet: Promise<CSSStyleSheet> }>()
 const windowControls = {
-  show: host.show, hide: () => { void host.minimize() }, toggle: host.toggle, setPinned() {}, setBlurLock: host.setBlurLock,
+  show: host.show, hide: () => { void host.minimize() }, toggle: host.toggle,
 }
 
 type SurfaceProps = {
@@ -83,9 +83,10 @@ function Surface({ plugin, theme, toast, initialBadge, retry }: SurfaceProps & {
     if (!root) return
     let live = true
     const load = async () => {
-      await host.activate(id, revision)
-      if (!live) return
-      const [mod, sheet] = await Promise.all([importUI(plugin, retry), stylePath && loadStyle(plugin, stylePath)])
+      const [mod, sheet] = await Promise.all([
+        importUI(plugin, retry), stylePath && loadStyle(plugin, stylePath),
+        plugin.status === 'active' ? undefined : host.activate(id, revision),
+      ])
       if (!live) return
       if (!mod.default) throw new Error('插件未导出界面组件')
       if (sheet) root.adoptedStyleSheets = [sharedStyles, sheet]
@@ -104,7 +105,7 @@ function Surface({ plugin, theme, toast, initialBadge, retry }: SurfaceProps & {
     pluginId: id, theme, toast,
     invoke: (method, data) => host.invoke(id, revision, method, data),
     onEvent: (event, handler) => host.subscribeEvents((pluginId, name, data) => { if (pluginId === id && name === event) handler(data) }),
-    setBlurLock: host.setBlurLock, windowControls,
+    windowControls,
   }), [id, revision, theme, toast])
   if (error) throw error
   return <>

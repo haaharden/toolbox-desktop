@@ -132,20 +132,16 @@ const dialogWidths: Record<DialogSize, string> = {
   lg: 'w-[min(45rem,calc(100vw-2rem))]',
 }
 
-export function Dialog({ open, title, children, onClose, onBlurLock, size = 'md' }: {
-  open: boolean; title: string; children: ReactNode; onClose: () => void; onBlurLock?: (value: boolean) => void; size?: DialogSize
+export function Dialog({ open, title, children, onClose, size = 'md' }: {
+  open: boolean; title: string; children: ReactNode; onClose: () => void; size?: DialogSize
 }) {
   const ref = useRef<HTMLDialogElement>(null)
-  const blurLock = useRef(onBlurLock)
   const titleId = useId()
-  useLayoutEffect(() => { blurLock.current = onBlurLock }, [onBlurLock])
   useLayoutEffect(() => {
     const dialog = ref.current
     if (!dialog || !open) return
-    const setBlurLock = blurLock.current
     dialog.showModal()
-    setBlurLock?.(true)
-    return () => { dialog.close(); setBlurLock?.(false) }
+    return () => { dialog.close() }
   }, [open])
   return <dialog ref={ref} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); onClose() }}
     onClick={event => {
@@ -165,11 +161,11 @@ export function Dialog({ open, title, children, onClose, onBlurLock, size = 'md'
   </dialog>
 }
 
-export function ConfirmDialog({ open, title, description, confirmLabel, cancelLabel, onConfirm, onClose, onBlurLock, size }: {
+export function ConfirmDialog({ open, title, description, confirmLabel, cancelLabel, onConfirm, onClose, size }: {
   open: boolean; title: string; description: string; confirmLabel: string; cancelLabel: string
-  onConfirm: () => void; onClose: () => void; onBlurLock?: (value: boolean) => void; size?: DialogSize
+  onConfirm: () => void; onClose: () => void; size?: DialogSize
 }) {
-  return <Dialog {...{ open, title, onClose, onBlurLock, size }}>
+  return <Dialog {...{ open, title, onClose, size }}>
     <p className="m-0 text-[13.5px] leading-relaxed text-[var(--tb-muted)]">{description}</p>
     <div className="mt-6 flex flex-wrap justify-end gap-2">
       <Button onClick={onClose}>{cancelLabel}</Button><Button tone="danger" onClick={onConfirm}>{confirmLabel}</Button>

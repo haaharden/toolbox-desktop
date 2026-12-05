@@ -1,6 +1,5 @@
 appId: com.self.toolbox.desktop
 productName: ToolboxDesktop
-artifactName: ToolboxDesktop.${ext}
 
 directories:
   app: apps/host
@@ -24,4 +23,12 @@ afterPack: ./tools/build-release.mjs
 npmRebuild: false
 win:
   icon: apps/host/assets/icon.ico
-  target: [portable, dir]
+  target: [nsis, dir]
+
+nsis:
+  artifactName: ToolboxDesktop-Setup.${ext}
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Toolbox

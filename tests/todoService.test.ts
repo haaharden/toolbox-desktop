@@ -7,7 +7,7 @@ import { PluginActionBus } from '@toolbox/sdk'
 import type { PluginHostContext } from '@toolbox/sdk'
 import { PluginManager } from '../apps/host/src/main/pluginManager'
 import { dayKey } from '../plugins/todo/src/dates'
-import { GithubContents } from '../plugins/todo/src/main/github'
+import { GithubContents } from '../plugins/todo/src/main/githubSync'
 import { rewardBalance } from '../plugins/todo/src/main/rewards'
 import { decodeDocument, reminder } from '../plugins/todo/src/model'
 import { TodoService } from '../plugins/todo/src/main/service'
@@ -23,7 +23,7 @@ function context(dataDir: string) {
     pluginId: 'todo', hostApiLevel: 1, dataDir, actions: new PluginActionBus(),
     secrets: { get: async (key: string) => secrets.get(key), set: async (key: string, value: string) => { secrets.set(key, value) },
       delete: async (key: string) => { secrets.delete(key) } },
-    window: { show: vi.fn(), hide: vi.fn(), toggle: vi.fn(), setPinned: vi.fn(), focusPlugin: vi.fn() },
+    window: { show: vi.fn(), hide: vi.fn(), toggle: vi.fn(), focusPlugin: vi.fn() },
     registerHotkey: vi.fn<PluginHostContext['registerHotkey']>(() => true), unregisterHotkeys: vi.fn(),
     emit: vi.fn<PluginHostContext['emit']>(), notify: vi.fn<PluginHostContext['notify']>(),
   } satisfies PluginHostContext
@@ -133,7 +133,7 @@ it.each([false, true])('saves a rebased weekly interval from the editor with or 
       await svc.change(docs => { docs.todos.todos.find(item => item.id === task.id)!.reminder = null }, false, 'cloud')
       expect(svc.snapshot().docs.todos.todos.find(item => item.id === task.id)?.reminder).toBeNull()
     }
-    const editor = Edit({ editor: { type: 'todo', id: task.id }, state: svc.snapshot(), close() {}, lock() {},
+    const editor = Edit({ editor: { type: 'todo', id: task.id }, state: svc.snapshot(), close() {},
       call: (method, payload) => { expect(method).toBe('saveTodo'); return rpc.saveTodo(payload) } })
     await editor.props.save(form(title, '2'), opened)
 
@@ -167,6 +167,38 @@ it.each([false, true])('skips idle reminders and background sync without a token
     await svc.stop()
     clone.mockRestore()
     commit.mockRestore()
+    vi.useRealTimers()
+  }
+})
+
+it('reschedules for a new reminder, the next habit, and midnight without waiting for a polling interval', async () => {
+  const host = context(await scratch())
+  const svc = new TodoService(host.ctx, undefined, () => Date.now(), 'UTC')
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  vi.setSystemTime(new Date('2026-12-05T23:57:00Z'))
+  try {
+    await svc.start()
+    let notify!: () => void
+    host.ctx.notify.mockImplementation(() => notify())
+    const task = new Promise<void>(resolve => { notify = resolve })
+    await svc.rpc.saveHabit({ name: 'Evening habit', reminderTime: '23:59' })
+    await svc.rpc.saveTodo({ text: 'Evening todo', reminder: { date: '2026-12-05', time: '23:58' } })
+    await vi.advanceTimersByTimeAsync(59_999)
+    expect(host.ctx.notify).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    await task
+    expect(host.ctx.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ body: 'Evening todo' }))
+
+    const habit = new Promise<void>(resolve => { notify = resolve })
+    await vi.advanceTimersByTimeAsync(60_000)
+    await habit
+    expect(host.ctx.notify.mock.calls.map(([value]) => value.body)).toEqual(['Evening todo', 'Evening habit'])
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(svc.snapshot().today).toBe('2026-12-06')
+    expect(host.ctx.notify).toHaveBeenCalledTimes(2)
+  } finally {
+    await svc.stop()
     vi.useRealTimers()
   }
 })
@@ -535,7 +567,7 @@ it('packs the real Todo plugin, verifies baseline installation, executes actions
   await writeFile(keyPath, privateKey)
   const { stdout } = await promisify(execFile)(process.execPath, [resolve('tools/pack-plugin.mjs'), resolve('plugins/todo'), '--key', keyPath, '--out', out])
   expect(stdout).toContain('Packaged todo')
-  expect((await readdir(out)).sort()).toEqual(['todo-1.0.0.tbdx', 'todo-1.0.0.tbdx.manifest.json', 'todo.tbdx', 'todo.tbdx.manifest.json'])
+  expect((await readdir(out)).sort()).toEqual(['todo-1.1.0.tbdx', 'todo-1.1.0.tbdx.manifest.json', 'todo.tbdx', 'todo.tbdx.manifest.json'])
   const { ctx } = context(directory)
   const caller = await bundle('1.0.0', `export default { onActivate() {}, rpc: { add(payload, ctx) { return ctx.actions.execute('todo_add_task',payload) } } }`)
   const manager = () => new PluginManager({ root: directory, publicKey, baselineDir: out, services: () => ctx })

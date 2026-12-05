@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DesktopPluginMain } from '@toolbox/sdk'
 import { dayKey, nextOccurrence } from '../dates'
-import { boolean, category, habit, integer, journal, live, plan, planDone, record, reminder, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
+import { boolean, category, habit, journal, live, plan, planDone, record, reminder, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
 import type { Decoder, Extensions, Settings } from '../model'
 import { manualEarn, redeem, revoke } from './rewards'
 import { active, checkHabit, migrateLegacy, postpone, sendPlanToTodayTodo, setPlanDone, toggleTodo } from './state'
@@ -33,8 +33,26 @@ function save<T extends Extensions & { id: string; deletedAt: number | null }>(v
   return item
 }
 
-function remove<T extends { deletedAt: number | null; updatedAt: number }>(item: T, now: number) {
+type SoftDeletable = { id: string; deletedAt: number | null; updatedAt: number }
+type TreeItem = SoftDeletable & { parentId: string | null }
+const isChild = (child: TreeItem, parent: TreeItem) => child.parentId === parent.id && live(child)
+
+function remove(item: SoftDeletable, now: number) {
   item.updatedAt = item.deletedAt = now
+}
+
+function removeBranch(items: TreeItem[], id: string, now: number) {
+  const parent = active(items, id)
+  remove(parent, now)
+  for (const child of items) if (isChild(child, parent)) remove(child, now)
+}
+
+function requireParent<T extends TreeItem>(items: T[], parentId: string, previous: T | undefined, label: string) {
+  const parent = active(items, parentId)
+  if (parent.id === previous?.id || parent.parentId || (previous && items.some(item => isChild(item, previous)))) {
+    throw new Error(label + '最多支持两层')
+  }
+  return parent
 }
 
 export function handlers(service: TodoService) {
@@ -47,8 +65,7 @@ export function handlers(service: TodoService) {
       if (!previous || Object.hasOwn(patch, 'text')) patch.text = required(patch.text, '待办内容')
       const parentId = patch.parentId
       if (typeof parentId === 'string') {
-        const parent = active(data.todos, parentId)
-        if (parent.id === previous?.id || parent.parentId || (previous && data.todos.some(task => live(task) && task.parentId === previous.id))) throw new Error('待办最多支持两层')
+        const parent = requireParent(data.todos, parentId, previous, '待办')
         if (!previous) {
           if (!Object.hasOwn(p, 'planId')) patch.planId = parent.planId
           if (!Object.hasOwn(p, 'planScope')) Object.assign(patch, { planScope: parent.planScope, planTarget: parent.planTarget })
@@ -86,9 +103,7 @@ export function handlers(service: TodoService) {
     }, true),
     undoTodo: () => service.undoTodo(),
     deleteTodo: (value: unknown) => service.change((docs, _settings, now) => {
-      const task = active(docs.todos.todos, id(args(value)))
-      remove(task, now)
-      for (const child of docs.todos.todos) if (live(child) && child.parentId === task.id) remove(child, now)
+      removeBranch(docs.todos.todos, id(args(value)), now)
     }),
     postpone: (value: unknown) => service.change((docs, _settings, now) => postpone(docs.todos, stringArray(args(value).ids), now, service.zone)),
     migrate: (value: unknown) => service.change((docs, _settings, now) => migrateLegacy(docs.todos, args(value).destination === 'plan' ? 'plan' : 'backlog', now)),
@@ -126,10 +141,7 @@ export function handlers(service: TodoService) {
       const patch = fields(p, ['id', 'parentId', 'title', 'note', 'status', 'horizonType', 'periodKey', 'pinned', 'color', 'manualProgress'])
       patch.title = required(p.title ?? previous?.title, '规划标题')
       const parentId = Object.hasOwn(patch, 'parentId') ? patch.parentId : previous?.parentId
-      if (typeof parentId === 'string') {
-        const parent = active(data.plans, parentId)
-        if (parent.id === previous?.id || parent.parentId || (previous && data.plans.some(item => live(item) && item.parentId === previous.id))) throw new Error('规划最多支持两层')
-      }
+      if (typeof parentId === 'string') requireParent(data.plans, parentId, previous, '规划')
       const period = patch.periodKey
       if (period !== undefined && period !== null) {
         const horizon = patch.horizonType ?? previous?.horizonType ?? 'open'
@@ -155,9 +167,7 @@ export function handlers(service: TodoService) {
       return setPlanDone(docs, item.id, typeof p.done === 'boolean' ? p.done : !planDone(item), now, service.zone)
     }),
     deletePlan: (value: unknown) => service.change((docs, _settings, now) => {
-      const item = active(docs.todos.plans, id(args(value)))
-      remove(item, now)
-      for (const child of docs.todos.plans) if (live(child) && child.parentId === item.id) remove(child, now)
+      removeBranch(docs.todos.plans, id(args(value)), now)
     }),
     sendPlan: (value: unknown) => service.change((docs, _settings, now) => sendPlanToTodayTodo(docs.todos, id(args(value)), now, service.zone, service.zone)),
     saveFocus: (value: unknown) => service.change((docs, _settings, now) => {

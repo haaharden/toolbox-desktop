@@ -71,8 +71,8 @@ export function TextField({ label, name, value, area = false, required = false, 
   return <Field label={label}>{area ? <Textarea rows={5} {...props} /> : <Input type={type} min={min} {...props} />}</Field>
 }
 
-export function EditorDialog({ title, children, close, lock, save, remove }: {
-  title: string; children: ReactNode; close: () => void; lock: (state: boolean) => void
+export function EditorDialog({ title, children, close, save, remove }: {
+  title: string; children: ReactNode; close: () => void
   save: (data: FormData, initial: FormData) => Promise<unknown>; remove?: () => Promise<unknown>
 }) {
   const [busy, setBusy] = useState(false)
@@ -103,7 +103,7 @@ export function EditorDialog({ title, children, close, lock, save, remove }: {
     if (!busy) close()
   }
   return <>
-    <Dialog open title={title} onClose={dismiss} onBlurLock={lock}>
+    <Dialog open title={title} onClose={dismiss}>
       <form ref={form} className="grid gap-4" onSubmit={submit}>
         {children}
         {error && <p role="alert" className="m-0 rounded-[8px] bg-[var(--tb-danger-surface)] px-3 py-2 text-[13px] text-[var(--tb-danger)] [overflow-wrap:anywhere]">{error}</p>}

@@ -128,7 +128,7 @@ function SettingsFields({ state, call }: { state: Snapshot; call: Call }) {
   </>
 }
 
-export function Edit({ editor, state, call, close, lock }: { editor: Editor; state: Snapshot; call: Call; close: () => void; lock: (value: boolean) => void }) {
+export function Edit({ editor, state, call, close }: { editor: Editor; state: Snapshot; call: Call; close: () => void }) {
   const { type, id, parent, template } = editor
   const data = state.docs
   let title: string, children: ReactNode, save: (form: FormData, initial: FormData) => Promise<unknown>
@@ -269,5 +269,5 @@ export function Edit({ editor, state, call, close, lock }: { editor: Editor; sta
       }
       break
   }
-  return <EditorDialog {...{ title, children, save, remove, close, lock }} />
+  return <EditorDialog {...{ title, children, save, remove, close }} />
 }

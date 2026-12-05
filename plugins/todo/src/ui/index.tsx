@@ -82,7 +82,7 @@ function WorkspaceNav({ state, domain, choose, action, call, open }: {
   </aside>
 }
 
-export default function DeskTodo({ invoke, onEvent, toast, setBlurLock }: PluginUIProps) {
+export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
   const [state, setState] = useState<Snapshot>()
   const [domain, setDomain] = useState<Domain>('tasks')
   const [thinking, setThinking] = useState('thought')
@@ -140,6 +140,6 @@ export default function DeskTodo({ invoke, onEvent, toast, setBlurLock }: Plugin
       {state && domain === 'points' && <Points {...{ state, call }} open={setEditor} />}
     </section>
     {editor && state && <Edit key={[editor.type, editor.id, editor.parent, editor.template].join(':')}
-      {...{ editor, state, call, close }} lock={setBlurLock} />}
+      {...{ editor, state, call, close }} />}
   </div>
 }

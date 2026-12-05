@@ -3,14 +3,13 @@ import type { PluginHostContext } from '@toolbox/sdk'
 import { dayKey, localZone } from '../dates'
 import { documentKeys, settingsDecoder, validZone } from '../model'
 import type { DocumentKey, Documents, Settings, Snapshot, SyncStatus, Todo } from '../model'
-import { GithubContents, githubErrorMessage, normalizePat, repositoryName } from './github'
+import { GithubContents, githubErrorMessage, normalizePat, repositoryName, syncDocuments } from './githubSync'
+import type { SyncUpdate } from './githubSync'
 import { canonical, merge } from './merge'
 import { rewardCatalogEmpty, revoke, seedRewards } from './rewards'
 import { handlers } from './rpc'
-import { advanceReminders, ReminderScheduler } from './scheduler'
+import { advanceReminders, dueReminders, nextReminderWakeAt } from './scheduler'
 import { Storage } from './storage'
-import { syncDocuments } from './sync'
-import type { SyncUpdate } from './sync'
 
 const secretKey = 'github_pat'
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
@@ -21,7 +20,6 @@ export class TodoService {
   readonly rpc = handlers(this)
   readonly zone: string
   private readonly storage: Storage
-  private readonly reminders: ReminderScheduler
   private docs!: Documents
   private settings!: Settings
   private pat?: string
@@ -31,7 +29,10 @@ export class TodoService {
   private followUpSync = false
   private connection = new AbortController()
   private debounce?: ReturnType<typeof setTimeout>
-  private timers: ReturnType<typeof setInterval>[] = []
+  private syncTimer?: ReturnType<typeof setInterval>
+  private reminderTimer?: ReturnType<typeof setTimeout>
+  private backupTimer?: ReturnType<typeof setTimeout>
+  private backupRun?: Promise<void>
   private ready = false
   private remoteEmpty = false
   private revision = 0
@@ -42,46 +43,56 @@ export class TodoService {
 
   constructor(private readonly ctx: PluginHostContext, private readonly fetcher = fetch, readonly clock = Date.now, zone = localZone) {
     this.zone = validZone(zone)
-    this.reminders = new ReminderScheduler(this.zone)
     this.storage = new Storage(ctx.dataDir)
   }
 
   async start() {
-    const { settings, ...docs } = await this.storage.load()
+    let backup: (() => Promise<void>) | undefined
+    const [state, pat] = await Promise.all([
+      this.storage.load(job => { backup = job }), this.ctx.secrets.get(secretKey),
+    ])
+    const createBackup = backup
+    if (createBackup) this.backupTimer = setTimeout(() => {
+      this.backupRun = createBackup().catch(error => console.warn('Todo backup:', errorMessage(error)))
+    }, 4_000)
+    const { settings, ...docs } = state
     this.docs = docs
     this.settings = settings
-    this.pat = await this.ctx.secrets.get(secretKey)
+    this.pat = pat
     this.today = dayKey(this.clock(), this.zone)
     this.ready = true
-    this.timers.push(setInterval(() => this.runReminders(), 5_000), setInterval(() => this.runSync(), 300_000))
+    this.scheduleReminder()
+    this.scheduleSync(true)
     this.ctx.registerHotkey('quick-add', 'Ctrl+Alt+N', () => {
       this.quickAdd++
       this.ctx.window.focusPlugin(this.ctx.pluginId)
       this.ctx.window.show()
       this.publish()
     })
-    this.runReminders()
-    this.runSync()
   }
 
   async stop() {
     this.ready = false
     this.connection.abort()
-    this.timers.forEach(clearInterval)
+    clearInterval(this.syncTimer)
+    clearTimeout(this.reminderTimer)
+    clearTimeout(this.backupTimer)
     clearTimeout(this.debounce)
-    await this.syncRun?.catch(() => {})
+    await Promise.all([this.backupRun, this.syncRun?.catch(() => {})])
     await this.chain
   }
 
-  snapshot(): Snapshot {
-    return structuredClone({ docs: this.docs, settings: this.settings, hasPat: Boolean(this.pat), sync: this.sync,
+  private state(): Snapshot {
+    return { docs: this.docs, settings: this.settings, hasPat: Boolean(this.pat), sync: this.sync,
       today: this.today, quickAdd: this.quickAdd, revision: this.revision, canUndo: Boolean(this.undo),
-      canSeed: rewardCatalogEmpty(this.docs.rewards) && (!this.settings.githubSyncEnabled || this.remoteEmpty) })
+      canSeed: rewardCatalogEmpty(this.docs.rewards) && (!this.settings.githubSyncEnabled || this.remoteEmpty) }
   }
+
+  snapshot(): Snapshot { return structuredClone(this.state()) }
 
   private publish() {
     this.revision++
-    if (this.ready) this.ctx.emit('state', this.snapshot())
+    if (this.ready) this.ctx.emit('state', this.state())
   }
 
   private locked<T>(job: () => Promise<T>) {
@@ -107,7 +118,9 @@ export class TodoService {
     await this.storage.commit(changes)
     const { settings: savedSettings, ...documents } = changes
     this.docs = { ...this.docs, ...documents }
+    const habitScheduleChanged = savedSettings && !isDeepStrictEqual(this.settings.habitRemindedOn, savedSettings.habitRemindedOn)
     if (savedSettings) this.settings = savedSettings
+    if (documents.todos || habitScheduleChanged) this.scheduleReminder()
     if (origin === 'local' && documentKeys.some(key => changes[key] !== undefined)) this.scheduleSync()
     return true
   }
@@ -185,7 +198,7 @@ export class TodoService {
         this.followUpSync = false
         this.remoteEmpty = false
         this.sync = { running: false, warnings: {} }
-        this.scheduleSync()
+        this.scheduleSync(true)
       }
       this.publish()
       return this.snapshot()
@@ -210,10 +223,15 @@ export class TodoService {
     })
   }
 
-  private scheduleSync() {
+  private scheduleSync(restartInterval = false) {
+    const enabled = this.settings.githubSyncEnabled && this.pat
+    if (restartInterval) {
+      clearInterval(this.syncTimer)
+      this.syncTimer = enabled ? setInterval(() => this.runSync(), 300_000) : undefined
+    }
     clearTimeout(this.debounce)
     this.debounce = undefined
-    if (this.settings.githubSyncEnabled && this.pat) this.debounce = setTimeout(() => {
+    if (enabled) this.debounce = setTimeout(() => {
       this.debounce = undefined
       if (this.syncRun) this.followUpSync = true
       else this.runSync()
@@ -227,17 +245,24 @@ export class TodoService {
     }
   }
 
-  private runReminders() { void this.reminderTick().catch(error => console.warn('Todo reminder:', errorMessage(error))) }
+  private scheduleReminder(minimumDelay = 1) {
+    clearTimeout(this.reminderTimer)
+    if (!this.ready || this.reminderBusy) return
+    const now = this.clock(), date = dayKey(now, this.zone)
+    const wake = date === this.today ? nextReminderWakeAt(this.docs.todos, this.settings, now, date, this.zone) : now
+    this.reminderTimer = setTimeout(() => {
+      void this.reminderTick().catch(error => console.warn('Todo reminder:', errorMessage(error)))
+    }, Math.max(minimumDelay, wake - now))
+  }
 
   async reminderTick() {
     if (!this.ready || this.reminderBusy) return
-    const now = this.clock(), date = dayKey(now, this.zone)
-    if (date === this.today && !this.reminders.hasDue(this.docs.todos, this.settings, now, date)) return
     this.reminderBusy = true
+    let retryDelay: number | undefined
     try {
       const due = await this.locked(async () => {
         const now = this.clock(), date = dayKey(now, this.zone)
-        const due = this.reminders.collect(this.docs.todos, this.settings, now, date)
+        const due = dueReminders(this.docs.todos, this.settings, now, date, this.zone)
         let changed = false
         if (due.todos.length || due.habits.length) {
           const docs = { ...this.docs, todos: advanceReminders(this.docs.todos, due.todos, now) }
@@ -251,9 +276,17 @@ export class TodoService {
         }
         return due
       })
-      for (const task of due.todos) this.notify('待办提醒', task.text, task.strongAlert)
-      for (const habit of due.habits) this.notify('习惯提醒', habit.name, habit.strongAlert === true)
-    } finally { this.reminderBusy = false }
+      if (this.ready) {
+        for (const task of due.todos) this.notify('待办提醒', task.text, task.strongAlert)
+        for (const habit of due.habits) this.notify('习惯提醒', habit.name, habit.strongAlert === true)
+      }
+    } catch (error) {
+      retryDelay = 5_000
+      throw error
+    } finally {
+      this.reminderBusy = false
+      this.scheduleReminder(retryDelay)
+    }
   }
 
   private notify(title: string, body: string, strong: boolean) {
