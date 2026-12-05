@@ -1,0 +1,10 @@
+{
+  "name": "@toolbox/ui",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./theme.css": "./src/theme.css"
+  },
+  "peerDependencies": { "react": "^19.0.0" }
+}

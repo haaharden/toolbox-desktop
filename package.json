@@ -1,0 +1,34 @@
+{
+  "name": "toolbox-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "tsc -p packages/sdk && tsc -p packages/ui && node tools/build-host.mjs && vite build --config apps/host/vite.config.ts",
+    "start": "electron apps/host",
+    "test:electron": "node tools/test-electron.mjs"
+  },
+  "devDependencies": {
+    "@tailwindcss/node": "^4.2.0",
+    "@tailwindcss/oxide": "^4.2.0",
+    "@tailwindcss/vite": "^4.2.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@types/yauzl": "^3.4.0",
+    "@types/yazl": "^3.3.1",
+    "electron": "^45.6.1",
+    "esbuild": "^0.28.2",
+    "tailwindcss": "^4.2.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.0",
+    "vitest": "^4.1.0",
+    "yazl": "^3.3.1"
+  }
+}
