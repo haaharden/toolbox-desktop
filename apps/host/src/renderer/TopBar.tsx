@@ -88,10 +88,7 @@ export function TopBar({ plugins, pluginId, panel, badges, hasAnyUpdate, state, 
           onWheel={event => {
             const el = stripRef.current
             if (!el || el.scrollWidth <= el.clientWidth + 1) return
-            if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
-              event.preventDefault()
-              el.scrollLeft += event.deltaY
-            }
+            if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) el.scrollLeft += event.deltaY
           }}
           className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {enabledPlugins.map(plugin => {

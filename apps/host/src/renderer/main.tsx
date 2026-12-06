@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button, EmptyState, ToastHost } from '@toolbox/ui'
 import type { ResolvedTheme } from '@toolbox/sdk'
@@ -102,9 +102,11 @@ function App() {
     if (viewport.current) viewport.current.scrollTop = scroll.current.get(page) ?? 0
   }, [activeId, activeRevision, page])
 
+  const badgeValues = useMemo(() => Object.fromEntries([...badges].map(([id, badge]) => [id, badge.value])), [badges])
+
   return <div className="relative flex size-full flex-col overflow-hidden bg-[var(--tb-bg)]">
     <TopBar plugins={plugins} pluginId={activeId} panel={panel}
-      badges={Object.fromEntries([...badges].map(([id, badge]) => [id, badge.value]))}
+      badges={badgeValues}
       hasAnyUpdate={hasAnyUpdate} state={snapshot?.windowState ?? initialWindowState}
       open={pluginId => setSelection({ pluginId })} navigate={next => setSelection({ panel: next })} />
     <main ref={viewport} className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto bg-[var(--tb-bg)]"

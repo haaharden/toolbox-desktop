@@ -259,6 +259,8 @@ export class PluginManager {
       throw new Error('插件包标识或版本与 Release 不符')
     }
     let resume = false
+    let liveRecord: RecordEntry | undefined
+    let loadError: unknown
     await this.queue(id, async () => {
       const existing = this.records.get(id)
       if (baseline && !(await this.shouldInstallBaseline(id, version, bundle.sha256))) return
@@ -266,7 +268,7 @@ export class PluginManager {
       if (release && existing && compareSemver(version, existing.manifest.version) <= 0) {
         throw new Error('Release 插件版本未高于已安装版本')
       }
-      resume = Boolean(release && existing?.context)
+      resume = Boolean(!baseline && existing?.context)
       const stageWrite = this.slot(id, 'stage-write')
       const staged = this.slot(id, 'staged')
       const current = this.slot(id, 'current')
@@ -304,16 +306,40 @@ export class PluginManager {
           enabled: existing?.state.enabled ?? true, failures: 0, digest: bundle.sha256, trial: 'import',
           baselineManaged: baseline, rejectedBaselineDigest: existing?.state.rejectedBaselineDigest,
         })
+        liveRecord = record
         await this.save(record)
         if (!baseline) await rm(this.tombstone(id), { force: true })
-        if (!this.discovering && record.state.enabled) await this.loadMain(record).catch(error => this.warn(error))
+        if (!this.discovering && record.state.enabled) {
+          await this.loadMain(record).catch(error => { loadError = error; this.warn(error) })
+        }
         if (hadPrevious) await rm(retired, { recursive: true, force: true })
       } finally {
         await Promise.all([stageWrite, staged].map(path => rm(path, { recursive: true, force: true })))
         this.changed()
       }
     })
-    if (!baseline) await this.autostart(this.records.get(id), resume)
+    if (resume && liveRecord?.state.enabled) {
+      const installedRecord = liveRecord
+      try {
+        if (loadError) throw loadError
+        await this.activate(installedRecord.manifest.id, installedRecord.revision)
+      } catch (error) {
+        await this.queue(id, async () => {
+          const current = this.records.get(id)
+          if (current === installedRecord && await exists(this.slot(id, 'previous'))) {
+            await this.rollback(current)
+            this.changed()
+          }
+        })
+        const restored = this.records.get(id)
+        if (restored && restored !== installedRecord && restored.state.enabled) {
+          await this.activate(restored.manifest.id, restored.revision).catch(problem => this.warn(problem))
+        }
+        throw error
+      }
+    } else if (!baseline) {
+      await this.autostart(this.records.get(id), resume)
+    }
     return bundle.manifest
   }
 

@@ -1,4 +1,4 @@
-import { readFile, readdir } from 'node:fs/promises'
+import { mkdir, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import type { InstalledPlugin } from '../apps/host/src/bridge'
@@ -246,4 +246,92 @@ it('opens the GitHub release page when the only executable is an uninstaller', a
   expect(openRelease).toHaveBeenCalledExactlyOnceWith(releasePage)
   expect(launchInstaller).not.toHaveBeenCalled()
   expect(quit).not.toHaveBeenCalled()
+})
+
+it('prefers an exact archive+manifest pair even when an unpaired archive precedes it', async () => {
+  const unpaired = asset('todo-1.1.0.tbdx')
+  const paired = asset('todo-1.2.0.tbdx')
+  const pairedManifest = asset(paired.name + '.manifest.json')
+  const fetch = mockFetch({
+    [registryUrl]: () => Response.json(registry),
+    [api(repo)]: () => release([unpaired, paired, pairedManifest]),
+  })
+  const { updater } = await setupUpdater(fetch, { manager: { list: () => [installed('1.0.0')], installFiles: vi.fn() } })
+  expect(await updater.checkUpdates()).toMatchObject({
+    plugins: [{
+      id: 'todo', latestVersion: '1.2.0', isNewer: true,
+      archiveUrl: paired.browser_download_url, manifestUrl: pairedManifest.browser_download_url,
+    }],
+  })
+})
+
+it.each([
+  ['onActivate crash', 'export function onActivate() { throw new Error("boom activate") }'],
+  ['module import crash', 'throw new Error("boom import"); export function onActivate() {}'],
+])('immediately rolls back and re-activates previous version when live hot-update fails (%s)', async (_label, brokenMain) => {
+  const { manager } = await realManager()
+  const previous = await bundle('1.2.0', echo('old'), { id: 'todo' })
+  const broken = await bundle('1.3.0', brokenMain, { id: 'todo' })
+  await manager.install(previous.bytes, previous.signed)
+  const old = manager.list()[0]!
+  await manager.activate(old.id, old.revision)
+  expect(await manager.invoke(old.id, old.revision, 'echo', null)).toBe('old')
+  const fetch = mockFetch({
+    [registryUrl]: () => Response.json(registry), [api(repo)]: () => release(),
+    [todoArchive.browser_download_url]: () => binary(broken.bytes),
+    [todoManifest.browser_download_url]: () => new Response(broken.signed),
+  })
+  const { updater, tempDir } = await setupUpdater(fetch, { manager })
+  await updater.checkUpdates()
+  await expect(updater.installPluginUpdate('todo')).rejects.toThrow(/boom/)
+  const restored = manager.list()[0]!
+  expect(restored).toMatchObject({ id: 'todo', version: '1.2.0', status: 'active' })
+  expect(await manager.invoke(restored.id, restored.revision, 'echo', null)).toBe('old')
+  expect(updater.snapshot().plugins).toMatchObject([{ id: 'todo', installedVersion: '1.2.0', isNewer: true, status: 'error' }])
+  expect(await readdir(tempDir)).toEqual([])
+})
+
+it('aborts and discards an in-flight plugin download if updateRepo changes', async () => {
+  let activeRepo = repo
+  const installFiles = vi.fn()
+  let signalDownloadStarted!: () => void
+  const downloadStarted = new Promise<void>(resolve => { signalDownloadStarted = resolve })
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    const url = String(input)
+    if (url === registryUrl) return Response.json(registry)
+    if (url === api(repo)) return release()
+    if (url === todoArchive.browser_download_url) {
+      signalDownloadStarted()
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason ?? new Error('aborted')), { once: true })
+      })
+    }
+    throw new Error('Unexpected fetch ' + url)
+  })
+  const { updater, tempDir } = await setupUpdater(fetch, {
+    repo: () => activeRepo,
+    manager: { list: () => [installed('1.2.0')], installFiles },
+  })
+  await updater.checkUpdates()
+  const pending = updater.installPluginUpdate('todo')
+  await downloadStarted
+  activeRepo = 'other/desktop'
+  updater.notifyRepoChanged()
+  await expect(pending).rejects.toThrow('更新仓库已变更')
+  expect(installFiles).not.toHaveBeenCalled()
+  expect(await readdir(tempDir)).toEqual([])
+})
+
+it('cleans stale host installer temp dirs before downloading and removes temp dir on launch failure', async () => {
+  const fetch = mockFetch({
+    [registryUrl]: () => Response.json(registry),
+    [api(repo)]: () => release(),
+    [setup.browser_download_url]: () => new Response('installer bytes'),
+  })
+  const { updater, tempDir, launchInstaller } = await setupUpdater(fetch)
+  const staleDir = join(tempDir, 'toolbox-host-update-stale')
+  await mkdir(staleDir, { recursive: true })
+  launchInstaller.mockRejectedValueOnce(new Error('launch failed'))
+  await expect(updater.installHostUpdate()).rejects.toThrow('launch failed')
+  expect(await readdir(tempDir)).toEqual([])
 })

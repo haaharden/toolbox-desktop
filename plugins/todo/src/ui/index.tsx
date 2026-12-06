@@ -148,6 +148,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
   const [error, setError] = useState('')
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth)
   const [dragging, setDragging] = useState(false)
+  const activePointerIdRef = useRef<number | null>(null)
   const cleanupDragRef = useRef<(() => void) | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const workspace = useRef<HTMLElement>(null)
@@ -156,15 +157,18 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
   useEffect(() => () => { cleanupDragRef.current?.() }, [])
 
   const onResizeStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return
+    if (event.button !== 0 || activePointerIdRef.current !== null) return
     event.preventDefault()
     cleanupDragRef.current?.()
-    try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* synthetic events may not have active pointer */ }
+    const pointerId = event.pointerId
+    activePointerIdRef.current = pointerId
+    try { event.currentTarget.setPointerCapture(pointerId) } catch { /* synthetic events may not have active pointer */ }
     const startX = event.clientX
     const startWidth = sidebarWidth
     let latestWidth = startWidth
     setDragging(true)
     const handleMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== activePointerIdRef.current) return
       latestWidth = clampSidebarWidth(startWidth + (moveEvent.clientX - startX))
       setSidebarWidth(latestWidth)
     }
@@ -172,9 +176,11 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
       window.removeEventListener('pointermove', handleMove)
       window.removeEventListener('pointerup', finish)
       window.removeEventListener('pointercancel', finish)
+      activePointerIdRef.current = null
       cleanupDragRef.current = null
     }
-    const finish = () => {
+    const finish = (endEvent: PointerEvent) => {
+      if (endEvent.pointerId !== activePointerIdRef.current) return
       cleanup()
       setDragging(false)
       writeSidebarWidth(latestWidth)

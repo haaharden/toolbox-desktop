@@ -1,5 +1,5 @@
 import { createWriteStream } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { HOST_API_LEVEL } from '@toolbox/sdk'
@@ -62,16 +62,24 @@ function selectPluginAssets(assets: Asset[], id: string, adHoc = false) {
   const prefix = id.toLowerCase()
   const versioned = archives.filter(asset => asset.name.toLowerCase().startsWith(prefix + '-'))
   const plain = archives.filter(asset => asset.name.toLowerCase() === prefix + '.tbdx')
-  const candidates = [...versioned, ...plain]
-  if (adHoc && !candidates.length && archives[0]) candidates.push(archives[0])
+  const matching = [...versioned, ...plain]
+  const candidates = matching.length || !adHoc ? matching : archives
+  const byName = new Map(assets.map(asset => [asset.name.toLowerCase(), asset]))
+  const extractVersion = (archive: Asset) => {
+    const lower = archive.name.toLowerCase()
+    return lower.startsWith(prefix + '-') ? versionOf(archive.name.slice(prefix.length + 1, -'.tbdx'.length)) : undefined
+  }
   for (const archive of candidates) {
-    const name = archive.name.toLowerCase()
-    const manifest = assets.find(asset => asset.name.toLowerCase() === name + '.manifest.json')
-      ?? assets.find(asset => asset.name.toLowerCase().startsWith(prefix) && /\.tbdx\.manifest\.json$/i.test(asset.name))
-    if (manifest) {
-      const version = name.startsWith(prefix + '-') ? versionOf(archive.name.slice(prefix.length + 1, -'.tbdx'.length)) : undefined
-      return { archive, manifest, version }
-    }
+    const exact = byName.get(archive.name.toLowerCase() + '.manifest.json')
+    if (exact) return { archive, manifest: exact, version: extractVersion(archive) }
+  }
+  const fallbacks = assets.filter(asset => {
+    const lower = asset.name.toLowerCase()
+    return (lower.startsWith(prefix + '-') || lower === prefix + '.tbdx.manifest.json') && /\.tbdx\.manifest\.json$/i.test(lower)
+  })
+  if (fallbacks.length === 1 && candidates.length === 1) {
+    const archive = candidates[0]!
+    return { archive, manifest: fallbacks[0]!, version: extractVersion(archive) }
   }
 }
 
@@ -106,6 +114,8 @@ export class Updater {
   private readonly shutdown = new AbortController()
   private state: UpdateSnapshot
   private checkedRepo?: string
+  private repoGeneration = 0
+  private repoAbort = new AbortController()
   private checking?: Promise<UpdateSnapshot>
   private work = Promise.resolve()
 
@@ -131,13 +141,34 @@ export class Updater {
     return { ...this.state, host: { ...this.state.host }, plugins }
   }
 
+  notifyRepoChanged() {
+    this.repoGeneration++
+    this.repoAbort.abort(new Error('更新仓库已变更，请重新检查更新'))
+    this.repoAbort = new AbortController()
+    this.checkedRepo = undefined
+    this.state = this.emptySnapshot()
+    this.changed()
+  }
+
   stop() {
     this.shutdown.abort()
     return this.work
   }
 
-  private signal(timeout: number) {
-    return AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(timeout)])
+  private signal(timeout: number, extra?: AbortSignal) {
+    return AbortSignal.any(extra
+      ? [this.shutdown.signal, AbortSignal.timeout(timeout), extra]
+      : [this.shutdown.signal, AbortSignal.timeout(timeout)])
+  }
+
+  private repoGuard() {
+    return { generation: this.repoGeneration, signal: this.repoAbort.signal }
+  }
+
+  private assertRepoUnchanged(guard?: { generation: number; signal: AbortSignal }) {
+    if (guard && (guard.signal.aborted || guard.generation !== this.repoGeneration || this.checkedRepo !== this.options.repo())) {
+      throw new Error('更新仓库已变更，请重新检查更新')
+    }
   }
 
   private enqueue<T>(task: () => Promise<T>) {
@@ -151,10 +182,10 @@ export class Updater {
 
   private changed() { this.options.changed?.() }
 
-  private async registry(repo: string): Promise<RegistryEntry[]> {
+  private async registry(repo: string, extra?: AbortSignal): Promise<RegistryEntry[]> {
     try {
       const response = await this.fetch(`https://raw.githubusercontent.com/${repo}/main/registry/plugins.json`, {
-        headers: this.headers, signal: this.signal(10_000),
+        headers: this.headers, signal: this.signal(10_000, extra),
       })
       if (!response.ok) {
         await response.body?.cancel()
@@ -166,9 +197,9 @@ export class Updater {
     return [{ id: 'todo', name: '待办与规划', repo, minHostApi: 1 }]
   }
 
-  private async latestRelease(repo: string): Promise<Release> {
+  private async latestRelease(repo: string, extra?: AbortSignal): Promise<Release> {
     const response = await this.fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
-      headers: { ...this.headers, Accept: 'application/vnd.github+json' }, signal: this.signal(10_000),
+      headers: { ...this.headers, Accept: 'application/vnd.github+json' }, signal: this.signal(10_000, extra),
     })
     if (!response.ok) {
       await response.body?.cancel()
@@ -193,6 +224,7 @@ export class Updater {
   }
 
   private async check(): Promise<UpdateSnapshot> {
+    const guard = this.repoGuard()
     const repo = this.options.repo()
     this.checkedRepo = repo
     this.state = { ...this.emptySnapshot(), checking: true }
@@ -202,7 +234,7 @@ export class Updater {
       const key = slug.toLowerCase()
       let pending = releases.get(key)
       if (!pending) {
-        pending = this.latestRelease(slug)
+        pending = this.latestRelease(slug, guard.signal)
         releases.set(key, pending)
       }
       return pending
@@ -226,7 +258,7 @@ export class Updater {
       }
     }
     const checkPlugins = async () => {
-      const entries = await this.registry(repo)
+      const entries = await this.registry(repo, guard.signal)
       const targets = new Map(entries.map(entry => [entry.id, entry]))
       for (const { id, name, githubRepo, minHostApi } of this.options.manager.list()) {
         if (!targets.has(id) && validUpdateRepo(githubRepo)) targets.set(id, { id, name, repo: githubRepo, minHostApi })
@@ -240,7 +272,7 @@ export class Updater {
           if (assets) {
             plugin.archiveUrl = assets.archive.browser_download_url
             plugin.manifestUrl = assets.manifest.browser_download_url
-            plugin.latestVersion = assets.version ?? await this.manifestVersion(plugin.manifestUrl, target.id)
+            plugin.latestVersion = assets.version ?? await this.manifestVersion(plugin.manifestUrl, target.id, guard.signal)
           }
         } catch (error) {
           plugin.status = 'error'
@@ -250,6 +282,7 @@ export class Updater {
       }))
     }
     const [, plugins] = await Promise.all([checkHost(), checkPlugins()])
+    if (guard.signal.aborted || guard.generation !== this.repoGeneration) return this.snapshot()
     this.state = { checking: false, checkedAt: Date.now(), error: host.error, host, plugins }
     this.changed()
     return this.snapshot()
@@ -270,8 +303,8 @@ export class Updater {
     throw new Error('下载链接重定向次数过多')
   }
 
-  private async manifestVersion(url: string, id: string) {
-    const response = await this.downloadResponse(url, this.signal(10_000))
+  private async manifestVersion(url: string, id: string, extra?: AbortSignal) {
+    const response = await this.downloadResponse(url, this.signal(10_000, extra))
     const chunks = []
     for await (const chunk of limitedBody(response, manifestLimit)) chunks.push(chunk)
     const manifest = JSON.parse(Buffer.concat(chunks).toString('utf8'))
@@ -281,10 +314,16 @@ export class Updater {
     return manifest.version as string
   }
 
-  private async download(url: string, path: string, limit: number) {
-    const signal = this.signal(5 * 60_000)
+  private async download(url: string, path: string, limit: number, extra?: AbortSignal) {
+    const signal = this.signal(5 * 60_000, extra)
     const response = await this.downloadResponse(url, signal)
     await pipeline(limitedBody(response, limit), createWriteStream(path, { flags: 'wx', mode: 0o600 }), { signal })
+  }
+
+  private async cleanStaleInstallerDirs() {
+    const entries = await readdir(this.options.tempDir, { withFileTypes: true }).catch(() => [])
+    const stale = entries.filter(entry => entry.isDirectory() && entry.name.startsWith('toolbox-host-update-')).slice(0, 32)
+    await Promise.all(stale.map(entry => rm(join(this.options.tempDir, entry.name), { recursive: true, force: true }).catch(() => {})))
   }
 
   private async ensureChecked() {
@@ -292,14 +331,18 @@ export class Updater {
     if (this.checkedRepo !== this.options.repo()) throw new Error('更新仓库已变更，请重新检查更新')
   }
 
-  private async installBundle(archiveUrl: string, manifestUrl: string, expected: { id?: string; version?: string }, installing?: () => void) {
+  private async installBundle(
+    archiveUrl: string, manifestUrl: string, expected: { id?: string; version?: string },
+    installing?: () => void, guard?: { generation: number; signal: AbortSignal },
+  ) {
     const temp = await mkdtemp(join(this.options.tempDir, 'toolbox-plugin-update-'))
     const archive = join(temp, 'plugin.tbdx')
     const manifest = archive + '.manifest.json'
     try {
-      await this.download(archiveUrl, archive, archiveLimit)
-      await this.download(manifestUrl, manifest, manifestLimit)
+      await this.download(archiveUrl, archive, archiveLimit, guard?.signal)
+      await this.download(manifestUrl, manifest, manifestLimit, guard?.signal)
       this.shutdown.signal.throwIfAborted()
+      this.assertRepoUnchanged(guard)
       installing?.()
       await this.options.manager.installFiles(archive, manifest, false, expected)
     } finally {
@@ -308,6 +351,7 @@ export class Updater {
   }
 
   private async installPlugin(id: string) {
+    const guard = this.repoGuard()
     const plugin = this.state.plugins.find(item => item.id === id)
     const available = this.snapshot().plugins.find(item => item.id === id)
     if (!plugin?.archiveUrl || !plugin.manifestUrl || !available?.isNewer) throw new Error('此插件没有可安装的更新')
@@ -318,12 +362,13 @@ export class Updater {
       await this.installBundle(plugin.archiveUrl, plugin.manifestUrl, { id, version: plugin.latestVersion }, () => {
         plugin.status = 'installing'
         this.changed()
-      })
+      }, guard)
       plugin.status = 'idle'
     } catch (error) {
+      const text = guard.signal.aborted || guard.generation !== this.repoGeneration ? '更新仓库已变更，请重新检查更新' : errorText(error)
       plugin.status = 'error'
-      plugin.error = errorText(error)
-      throw new Error(plugin.error)
+      plugin.error = text
+      throw new Error(text)
     } finally { this.changed() }
   }
 
@@ -346,6 +391,7 @@ export class Updater {
   }
 
   private async installHost() {
+    const guard = this.repoGuard()
     const host = this.state.host
     if (host.status === 'ready') return
     if (!host.isNewer) throw new Error('没有可安装的宿主更新')
@@ -363,22 +409,24 @@ export class Updater {
       host.status = 'downloading'
       host.error = undefined
       this.changed()
+      await this.cleanStaleInstallerDirs()
       temp = await mkdtemp(join(this.options.tempDir, 'toolbox-host-update-'))
       const path = join(temp, setupName)
-      await this.download(host.assetUrl, path, installerLimit)
+      await this.download(host.assetUrl, path, installerLimit, guard.signal)
       this.shutdown.signal.throwIfAborted()
-      if (this.checkedRepo !== this.options.repo()) throw new Error('更新仓库已变更，请重新检查更新')
+      this.assertRepoUnchanged(guard)
       await this.options.launchInstaller(path)
       launched = true
       host.status = 'ready'
       this.options.quit()
     } catch (error) {
+      const text = guard.signal.aborted || guard.generation !== this.repoGeneration ? '更新仓库已变更，请重新检查更新' : errorText(error)
       host.status = 'error'
-      host.error = errorText(error)
-      throw new Error(host.error)
+      host.error = text
+      throw new Error(text)
     } finally {
       // Windows may keep the installer file locked after launch.
-      if (temp && !launched) await rm(temp, { recursive: true, force: true })
+      if (temp && !launched) await rm(temp, { recursive: true, force: true }).catch(() => {})
       this.changed()
     }
   }

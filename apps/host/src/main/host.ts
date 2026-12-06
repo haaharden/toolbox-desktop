@@ -125,9 +125,11 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
         if (startOnLogin !== settings.startOnLogin) login(settings.startOnLogin)
         throw error
       }
+      const repoChanged = updateRepo !== settings.updateRepo
       settings = nextSettings
       nativeTheme.themeSource = theme
-      changed()
+      if (repoChanged) updater.notifyRepoChanged()
+      else changed()
     })
     updating = next.catch(() => {})
     return next
