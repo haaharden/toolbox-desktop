@@ -633,7 +633,7 @@ it('packs the real Todo plugin, verifies baseline installation, executes actions
   await writeFile(keyPath, privateKey)
   const { stdout } = await promisify(execFile)(process.execPath, [resolve('tools/pack-plugin.mjs'), resolve('plugins/todo'), '--key', keyPath, '--out', out])
   expect(stdout).toContain('Packaged todo')
-  expect((await readdir(out)).sort()).toEqual(['todo-1.1.0.tbdx', 'todo-1.1.0.tbdx.manifest.json', 'todo.tbdx', 'todo.tbdx.manifest.json'])
+  expect((await readdir(out)).sort()).toEqual(['todo-1.2.0.tbdx', 'todo-1.2.0.tbdx.manifest.json', 'todo.tbdx', 'todo.tbdx.manifest.json'])
   const { ctx } = context(directory)
   const caller = await bundle('1.0.0', `export default { onActivate() {}, rpc: { add(payload, ctx) { return ctx.actions.execute('todo_add_task',payload) } } }`)
   const manager = () => new PluginManager({ root: directory, publicKey, baselineDir: out, services: () => ctx })

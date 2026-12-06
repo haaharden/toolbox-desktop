@@ -191,7 +191,7 @@ export async function todoSmoke(key: string) {
   await wait('[data-task-title]', '&& ' + element('[data-task-title]') + '.textContent === ' + JSON.stringify(task))
   window.setSize(1280, 800)
   assertSize(1280, 800)
-  await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 208')
+  await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 164')
   async function assertColumns(leftSelector: string, rightSelector: string, fixedWidth: number, fixedSide: 'left' | 'right' = 'right') {
     await wait(rightSelector)
     const geometry = await evaluate<{ gap: number; top: number; width: number; left: number; right: number }>(`(() => {
@@ -203,9 +203,28 @@ export async function todoSmoke(key: string) {
     await assertNoOverflow()
     return geometry
   }
-  const desktop = await assertColumns(sidebar, workspace, 208, 'left')
-  assert(desktop.right > 900, JSON.stringify(desktop))
-  await assertColumns('[data-task-stream]', '[data-task-context]', 296)
+  // Verify drag-resizing sidebar persists across reload and double-click resets to 164px.
+  const resizer = '[data-sidebar-resizer]'
+  await wait(resizer)
+  await evaluate(`(() => {
+    const handle = ${element(resizer)};
+    const rect = handle.getBoundingClientRect();
+    const startX = rect.left + rect.width / 2;
+    handle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, button: 0, clientX: startX, pointerId: 1 }));
+    window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: startX + 36, pointerId: 1 }));
+    window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: startX + 36, pointerId: 1 }));
+  })()`)
+  await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 200')
+  assert.equal(await evaluate('localStorage.getItem("toolbox.todo.sidebarWidth")'), '200')
+  await win.load()
+  await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 200')
+  await evaluate(`${element(resizer)}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, composed: true }))`)
+  await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 164')
+  assert.equal(await evaluate('localStorage.getItem("toolbox.todo.sidebarWidth")'), '164')
+
+  const desktop = await assertColumns(sidebar, workspace, 164, 'left')
+  assert(desktop.right > 960, JSON.stringify(desktop))
+  await assertColumns('[data-task-stream]', '[data-task-context]', 252)
   await click('[data-todo-card] [data-todo-card] [data-task-row]')
   await wait('dialog[open] textarea[name="text"]', '&& ' + element('dialog[open] textarea[name="text"]') + '.value === "子任务同样左对齐"')
   assert(await evaluate(`${element('dialog[open] header')}.textContent.includes('返回父任务')`))
@@ -217,7 +236,7 @@ export async function todoSmoke(key: string) {
   await show('plans')
   const cards = '[data-plan-grid] > [data-plan-card]'
   await wait(cards + ':nth-child(2)')
-  const gridWidth = await evaluate<number>(`(${element('[data-plan-grid]')}.clientWidth - 16) / 2`)
+  const gridWidth = await evaluate<number>(`(${element('[data-plan-grid]')}.clientWidth - 12) / 2`)
   await assertColumns(cards + ':first-child', cards + ':nth-child(2)', gridWidth)
   const secondCard = await evaluate<number>(`[...${element('[data-plan-grid]')}.children].findIndex(card => card.textContent.includes(${JSON.stringify(secondPlan)})) + 1`)
   assert(await button('编辑', cards + ':nth-child(' + secondCard + ')'))
@@ -236,14 +255,14 @@ export async function todoSmoke(key: string) {
 
   const thought = await todoRpc('saveThought', { title: '宽屏主题', content: '在阅读区查看完整主题正文。' }) as { id: string }
   await show('thinking')
-  await assertColumns('[data-thinking-index]', '[data-thinking-reader]', 300, 'left')
+  await assertColumns('[data-thinking-index]', '[data-thinking-reader]', 264, 'left')
   await click('[data-thinking-index] button[aria-pressed="false"]:not([aria-label])')
   await wait('[data-thinking-reader] article', '&& ' + element('[data-thinking-reader] article') + '.textContent.includes("在阅读区查看完整主题正文。")')
   await click('[data-thinking-reader] button[aria-label="星标"]')
   await wait('[data-thinking-reader] button[aria-label="取消星标"]')
   assert((await todoRpc('state') as Snapshot).docs.thoughts.thoughts.some(item => item.id === thought.id && item.pinned))
   await show('points')
-  await assertColumns('[data-points-summary]', '[data-points-ledger]', 360)
+  await assertColumns('[data-points-summary]', '[data-points-ledger]', 320)
 
   // Supply the state event a global hotkey would publish without taking OS focus.
   const snapshot = await todoRpc('state') as Snapshot

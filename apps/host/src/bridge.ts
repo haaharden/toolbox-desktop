@@ -15,6 +15,41 @@ export interface Settings {
   theme: ThemeMode
   startOnLogin: boolean
   accelerator: string
+  updateRepo: string
+}
+
+export interface HostUpdateInfo {
+  currentVersion: string
+  latestVersion?: string
+  isNewer: boolean
+  notes?: string
+  releaseUrl?: string
+  assetUrl?: string
+  assetName?: string
+  status: 'idle' | 'downloading' | 'ready' | 'error'
+  error?: string
+}
+
+export interface PluginUpdateInfo {
+  id: string
+  name: string
+  repo: string
+  installedVersion?: string
+  latestVersion?: string
+  isNewer: boolean
+  notes?: string
+  archiveUrl?: string
+  manifestUrl?: string
+  status: 'idle' | 'downloading' | 'installing' | 'error'
+  error?: string
+}
+
+export interface UpdateSnapshot {
+  checking: boolean
+  checkedAt?: number
+  error?: string
+  host: HostUpdateInfo
+  plugins: PluginUpdateInfo[]
 }
 
 export interface WindowState {
@@ -25,6 +60,7 @@ export interface WindowState {
 export interface HostSnapshot {
   plugins: InstalledPlugin[]
   settings: Settings
+  updates: UpdateSnapshot
   dataDir: string
   windowState: WindowState
   destination?: Destination
@@ -41,6 +77,11 @@ export interface ToolboxHost {
   activate(id: string, revision: string): Promise<void>
   invoke(id: string, revision: string, method: string, payload: unknown): Promise<unknown>
   updateSettings(patch: Partial<Settings>): Promise<void>
+  checkUpdates(): Promise<UpdateSnapshot>
+  installPluginUpdate(id: string): Promise<void>
+  installPluginFromRepo(repo: string): Promise<void>
+  installHostUpdate(): Promise<void>
+  updateAll(): Promise<void>
   openDataDir(): Promise<void>
   show(): void
   toggle(): void

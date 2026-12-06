@@ -63,6 +63,20 @@ async function run() {
   const state = () => runJS('window.toolboxHost.snapshot().then(s => s.windowState)')
   const next = (event: string) => once(window, event, { signal: AbortSignal.timeout(5000) })
   await until('document.body.innerText.includes("打开你的工具箱")')
+  const topbarGeometry = await runJS<{ height: number; mainLeft: number; hasNav: boolean; hasPluginsBtn: boolean; hasSettingsBtn: boolean }>(`(() => {
+    const bar = document.querySelector('header[data-toolbox-topbar]');
+    const nav = bar?.querySelector('nav[aria-label="Toolbox 导航"]');
+    const main = document.querySelector('main');
+    return {
+      height: bar?.getBoundingClientRect().height ?? 0,
+      mainLeft: main?.getBoundingClientRect().left ?? -1,
+      hasNav: Boolean(nav),
+      hasPluginsBtn: Boolean(nav?.querySelector('button[aria-label="插件管理"]')),
+      hasSettingsBtn: Boolean(nav?.querySelector('button[aria-label="全局设置"]')),
+    };
+  })()`)
+  assert(topbarGeometry.height > 0 && topbarGeometry.height <= 36 && topbarGeometry.mainLeft === 0
+    && topbarGeometry.hasNav && topbarGeometry.hasPluginsBtn && topbarGeometry.hasSettingsBtn, JSON.stringify(topbarGeometry))
   assert.equal(await runJS('typeof window.require === "undefined" && typeof window.toolboxHost.ipcRenderer === "undefined"'), true)
   assert.equal(window.isMinimized(), false)
   await Promise.all([next('minimize'), click('最小化')])
@@ -173,9 +187,11 @@ async function run() {
   await setTimeout(100)
   await click('全局设置')
   await until('document.querySelector("#settings-heading") !== null')
+  assert.equal(await runJS('document.body.innerText.includes("更新源")'), true)
   assert.equal(await runJS(sample + '.getClientRects().length'), 0)
   await click('插件管理')
   await until('document.body.innerText.includes("1 个已安装插件")')
+  assert.equal(await runJS('Boolean(document.querySelector("[data-host-version-bar]")) && document.body.innerText.includes("检查更新")'), true)
   await click('卸载 Sample Plugin')
   await until('document.querySelector("dialog")?.matches(":modal")')
   window.emit('blur')

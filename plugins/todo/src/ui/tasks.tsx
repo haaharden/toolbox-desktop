@@ -108,14 +108,14 @@ function TodoRow({ entry, context, children = noChildren, child = false, showCat
           edit()
         }
       }}
-      className={'group/row flex min-w-0 cursor-pointer items-start gap-3 transition-[background-color,transform] duration-150 motion-reduce:transition-none hover:bg-[var(--tb-nav-hover)] active:scale-[0.995] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--tb-warm)] ' +
-        (child ? 'rounded-[8px] px-2.5 py-2' : 'px-3.5 py-3')}>
+      className={'group/row flex min-w-0 cursor-pointer items-start gap-2.5 transition-[background-color,transform] duration-150 motion-reduce:transition-none hover:bg-[var(--tb-nav-hover)] active:scale-[0.995] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--tb-warm)] ' +
+        (child ? 'rounded-[7px] px-2 py-1.5' : 'px-3 py-2.5')}>
       <span className="mt-[2px] shrink-0" onClick={event => event.stopPropagation()}>
         <Checkbox shape="circle" tone={checkboxTone} aria-label={'完成 ' + item.text} checked={item.done}
           onChange={event => { void call('toggleTodo', { id: item.id, done: event.target.checked }) }} />
       </span>
-      <div className={contentText + ' grid gap-1.5'}>
-        <p data-task-title className={'m-0 text-[14px] leading-[1.55] font-normal [overflow-wrap:anywhere] ' + (item.done ? 'text-[var(--tb-subtle)] line-through' : 'text-[var(--tb-text)]')}>
+      <div className={contentText + ' grid gap-1'}>
+        <p data-task-title className={'m-0 text-[14px] leading-[1.45] font-normal [overflow-wrap:anywhere] ' + (item.done ? 'text-[var(--tb-subtle)] line-through' : 'text-[var(--tb-text)]')}>
           {item.pinned && <span aria-hidden="true" title="置顶" className="mr-1.5 inline-block size-1.5 -translate-y-[1px] rounded-full bg-[var(--tb-warm)]" />}
           {item.text}
         </p>
@@ -147,7 +147,7 @@ function TodoRow({ entry, context, children = noChildren, child = false, showCat
           onClick={() => { void call('postpone', { ids: [item.id] }) }}><Icon name="down" /></IconButton>
       </div>}
     </div>
-    {!closed && children.length > 0 && <div className="mb-2 ml-8 mr-2.5 grid gap-0.5 border-0 border-l-2 border-solid border-[var(--tb-border-strong)] pl-2.5 min-[840px]:ml-10 min-[840px]:mr-3">
+    {!closed && children.length > 0 && <div className="mb-1.5 ml-7 mr-2 grid gap-0.5 border-0 border-l-2 border-solid border-[var(--tb-border-strong)] pl-2 min-[840px]:ml-9 min-[840px]:mr-2.5">
       {children.map(subtask => <TodoRow key={subtask.item.id} entry={subtask} context={context} child parentPlanId={item.planId} />)}
     </div>}
   </article>
@@ -162,8 +162,8 @@ function TaskSheet({ title, group, context, count, folded, onFold, showCategory 
   title: string; group?: TaskGroup; context: RowContext; count?: number; folded?: boolean; onFold?: () => void; showCategory?: boolean
 }) {
   const rowCount = count ?? group?.roots.length
-  return <section className="min-w-0 overflow-hidden rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)]">
-    <div className={'flex items-center justify-between gap-2 px-4 py-2.5 ' + (!folded ? 'border-0 border-b border-solid border-[var(--tb-border)]' : '')}>
+  return <section className="min-w-0 overflow-hidden rounded-[11px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)]">
+    <div className={'flex items-center justify-between gap-2 px-3.5 py-2 ' + (!folded ? 'border-0 border-b border-solid border-[var(--tb-border)]' : '')}>
       {onFold ? <button type="button" aria-expanded={!folded} onClick={onFold}
         className="flex min-h-6 w-full cursor-pointer items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-0 font-[inherit] text-left text-[13px] font-semibold text-[var(--tb-text)] transition-colors hover:text-[var(--tb-warm)]">
         <Icon name="chevron" className={'size-3.5 text-[var(--tb-muted)] transition-transform ' + (folded ? '' : 'rotate-90')} />
@@ -174,7 +174,7 @@ function TaskSheet({ title, group, context, count, folded, onFold, showCategory 
         {rowCount !== undefined && <span className="text-[12px] text-[var(--tb-subtle)] tabular-nums">{rowCount}</span>}
       </div>}
     </div>
-    {!folded && (group?.roots.length ? <TaskRows {...{ group, context, showCategory }} /> : <p className={muted + ' px-4 py-3.5'}>暂无待办</p>)}
+    {!folded && (group?.roots.length ? <TaskRows {...{ group, context, showCategory }} /> : <p className={muted + ' px-3.5 py-2.5'}>暂无待办</p>)}
   </section>
 }
 
@@ -197,7 +197,7 @@ const QuickAddBar = memo(function QuickAddBar({ input, call, open }: { input: Re
     } catch { /* The RPC wrapper displays the message and the draft stays available. */ }
     finally { setAdding(false) }
   }
-  return <form className="col-span-full row-start-2 flex min-w-0 items-center gap-1.5 rounded-[12px] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] px-2.5 py-1.5 shadow-[var(--tb-shadow-sm)] transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none hover:border-[var(--tb-control-border)] focus-within:border-[var(--tb-warm)] focus-within:ring-3 focus-within:ring-[var(--tb-warm-surface)]"
+  return <form className="col-span-full row-start-2 flex min-w-0 items-center gap-1.5 rounded-[10px] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] px-2.5 py-1 shadow-[var(--tb-shadow-sm)] transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none hover:border-[var(--tb-control-border)] focus-within:border-[var(--tb-warm)] focus-within:ring-3 focus-within:ring-[var(--tb-warm-surface)]"
     onSubmit={event => { void add(event) }}>
     <span aria-hidden="true" className="ml-0.5 hidden shrink-0 text-[var(--tb-subtle)] min-[420px]:inline-flex"><Icon name="plus" /></span>
     <Input ref={input} aria-label="快速添加待办" value={quick} onChange={event => update(event.target.value)} placeholder="输入待办，回车直接添加到今日…"
@@ -236,35 +236,35 @@ function TaskContext({ state, index, call, open }: ViewProps & { index: TaskInde
   const showingArchive = archived && archivedHabits.length > 0
   const habits = showingArchive ? archivedHabits : active
   const checkedCount = active.filter(habit => habit.checked).length
-  return <aside data-task-context className="row-start-1 min-w-0 min-[1060px]:col-start-2 min-[1060px]:w-[296px]">
-    <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)} className="flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-3 py-1.5 font-[inherit] text-left text-[13px] font-semibold text-[var(--tb-text)] shadow-[var(--tb-shadow-sm)] transition-[background-color,transform] duration-150 hover:bg-[var(--tb-nav-hover)] active:scale-[0.99] min-[1060px]:hidden">
+  return <aside data-task-context className="row-start-1 min-w-0 min-[1060px]:col-start-2 min-[1060px]:w-[252px]">
+    <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)} className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-3 py-1 font-[inherit] text-left text-[13px] font-semibold text-[var(--tb-text)] shadow-[var(--tb-shadow-sm)] transition-[background-color,transform] duration-150 hover:bg-[var(--tb-nav-hover)] active:scale-[0.99] min-[1060px]:hidden">
       <Icon name="chevron" className={expanded ? 'rotate-90' : ''} /><span>习惯与分类</span><span className="ml-auto text-[12px] font-normal text-[var(--tb-muted)] tabular-nums">{checkedCount}/{active.length} 已打卡</span>
     </button>
-    <div className={(expanded ? 'mt-3 grid' : 'hidden') + ' min-w-0 gap-4 min-[1060px]:mt-0 min-[1060px]:grid'}>
-      <Card className="min-w-0 !p-4">
+    <div className={(expanded ? 'mt-2.5 grid' : 'hidden') + ' min-w-0 gap-3 min-[1060px]:mt-0 min-[1060px]:grid'}>
+      <Card className="min-w-0 !p-3">
         <Section title="每日习惯打卡" actions={<span className="text-[12px] font-semibold text-[var(--tb-warm)] tabular-nums">{checkedCount}/{active.length}</span>}>
-          <div className={dividers}>{habits.map(({ item, checked, streak }) => <div key={item.id} className="group/row flex min-w-0 items-center gap-1.5 py-2">
-            <Checkbox shape="circle" className="min-w-0 flex-1" aria-label={'打卡 ' + item.name} disabled={item.archived} checked={checked}
+          <div className={dividers}>{habits.map(({ item, checked, streak }) => <div key={item.id} className="group/row flex min-w-0 items-center gap-1.5 py-1.5">
+            <Checkbox shape="circle" className="min-w-0 flex-1 !text-[13px]" aria-label={'打卡 ' + item.name} disabled={item.archived} checked={checked}
               onChange={() => { void call('checkHabit', { id: item.id, day: today }) }}><span className={'min-w-0 [overflow-wrap:anywhere] ' + (checked ? 'text-[var(--tb-muted)] line-through' : 'text-[var(--tb-text)]')}>{item.name}</span></Checkbox>
             {streak > 0 && <span className="shrink-0 rounded-full bg-[var(--tb-warm-surface)] px-2 py-0.5 text-[12px] leading-none font-medium text-[var(--tb-warm)] tabular-nums" title="连续打卡">{streak} 天</span>}
             <IconButton className={reveal} label={'编辑习惯 ' + item.name} onClick={() => open({ type: 'habit', id: item.id })}><Icon name="edit" /></IconButton>
           </div>)}</div>
           {habits.length === 0 && <p className={muted}>暂无习惯</p>}
-          <div className="-ml-2 flex flex-wrap gap-1 pt-0.5">
-            <Button tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[13px]" onClick={() => open({ type: 'habit' })}><Icon name="plus" />新建习惯</Button>
-            {archivedHabits.length > 0 && <Button tone="quiet" className="!min-h-7 !px-2 !text-[13px]" aria-pressed={showingArchive} onClick={() => setArchived(value => !value)}>{showingArchive ? '当前习惯' : '已归档'}</Button>}
+          <div className="-ml-1.5 flex flex-wrap gap-1 pt-0.5">
+            <Button tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[12px]" onClick={() => open({ type: 'habit' })}><Icon name="plus" />新建习惯</Button>
+            {archivedHabits.length > 0 && <Button tone="quiet" className="!min-h-7 !px-2 !text-[12px]" aria-pressed={showingArchive} onClick={() => setArchived(value => !value)}>{showingArchive ? '当前习惯' : '已归档'}</Button>}
           </div>
         </Section>
       </Card>
-      <Card className="min-w-0 !p-4">
-        <Section title="分类管理" actions={<Button tone="quiet" className="-mr-2 !min-h-7 !gap-1 !px-2 !text-[13px]" onClick={() => open({ type: 'category' })}><Icon name="plus" />新建分类</Button>}>
-          <div className={dividers + ' text-[14px]'}>
-            <div className="flex min-h-9 items-center gap-2 py-1.5">
+      <Card className="min-w-0 !p-3">
+        <Section title="分类管理" actions={<Button tone="quiet" className="-mr-1.5 !min-h-7 !gap-1 !px-2 !text-[12px]" onClick={() => open({ type: 'category' })}><Icon name="plus" />新建分类</Button>}>
+          <div className={dividers + ' text-[13px]'}>
+            <div className="flex min-h-8 items-center gap-2 py-1">
               <span className={contentText + ' text-[var(--tb-text)]'}>收件箱</span>
               <span className="text-[12px] text-[var(--tb-subtle)] tabular-nums">{index.allByCategory.get(null)?.length ?? 0}</span>
               <span aria-hidden="true" className="size-7 shrink-0" />
             </div>
-            {index.categories.map(item => <div key={item.id} className="group/row flex min-w-0 items-center gap-2 py-1.5">
+            {index.categories.map(item => <div key={item.id} className="group/row flex min-w-0 items-center gap-2 py-1">
               <span className={contentText + ' text-[var(--tb-text)]'}>{item.name}</span>
               <span className="text-[12px] text-[var(--tb-subtle)] tabular-nums">{index.allByCategory.get(item.id)?.length ?? 0}</span>
               <IconButton className={reveal} label={'编辑分类 ' + item.name} onClick={() => open({ type: 'category', id: item.id })}><Icon name="edit" /></IconButton>
@@ -291,20 +291,20 @@ export function Tasks({ input, state, call, open }: ViewProps & { input: RefObje
   const doneCount = all ? index.doneCount : index.doneTodayCount
   const showInbox = groups.has(null)
   const showCategory = (id: string) => all || groups.has(id)
-  const panel = <div className="grid min-w-0 items-start gap-6 min-[1060px]:grid-cols-[minmax(0,1fr)_296px]">
-    <div data-task-stream className="row-start-2 grid min-w-0 gap-4 min-[1060px]:row-start-1">
-      {index.legacy && <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-[12px] border border-solid border-[var(--tb-warning)]/25 bg-[var(--tb-warning-surface)] px-4 py-3 text-[13px] shadow-[var(--tb-shadow-sm)]">
+  const panel = <div className="grid min-w-0 items-start gap-4 min-[1060px]:grid-cols-[minmax(0,1fr)_252px]">
+    <div data-task-stream className="row-start-2 grid min-w-0 gap-3 min-[1060px]:row-start-1">
+      {index.legacy && <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-[10px] border border-solid border-[var(--tb-warning)]/25 bg-[var(--tb-warning-surface)] px-3.5 py-2 text-[13px] shadow-[var(--tb-shadow-sm)]">
         <Icon name="alert" className="text-[var(--tb-warning)]" /><span className="min-w-0 flex-1 font-semibold text-[var(--tb-warning)]">发现旧版周或月待办</span>
         <div className="flex flex-wrap gap-1"><Button tone="quiet" onClick={() => { void call('migrate', { destination: 'plan' }) }}>转为规划</Button>
           <Button tone="quiet" onClick={() => { void call('migrate', { destination: 'backlog' }) }}>移入收件箱</Button></div>
       </div>}
-      {!all && index.overdue.length > 0 && <section className="relative min-w-0 overflow-hidden rounded-[12px] border border-solid border-[var(--tb-warning)]/25 bg-[var(--tb-warning-surface)] shadow-[var(--tb-shadow-sm)] before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-[var(--tb-warning)]">
-        <div className="flex items-center justify-between gap-2 border-0 border-b border-solid border-[var(--tb-warning)]/18 px-4 py-2.5">
+      {!all && index.overdue.length > 0 && <section className="relative min-w-0 overflow-hidden rounded-[11px] border border-solid border-[var(--tb-warning)]/25 bg-[var(--tb-warning-surface)] shadow-[var(--tb-shadow-sm)] before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-[var(--tb-warning)]">
+        <div className="flex items-center justify-between gap-2 border-0 border-b border-solid border-[var(--tb-warning)]/18 px-3.5 py-2">
           <div className="flex min-w-0 items-center gap-2">
             <h3 className="m-0 text-[13px] font-semibold text-[var(--tb-warning)]">往日遗留</h3>
             <span className="text-[12px] text-[var(--tb-warning)]/80 tabular-nums">{index.overdue.length}</span>
           </div>
-          <Button tone="quiet" className="-mr-1.5 !min-h-7 !gap-1 !px-2 !text-[13px] !font-medium !text-[var(--tb-warning)]" onClick={() => { void call('postpone', { ids: index.overdue.map(({ item }) => item.id) }) }}>
+          <Button tone="quiet" className="-mr-1.5 !min-h-7 !gap-1 !px-2 !text-[12px] !font-medium !text-[var(--tb-warning)]" onClick={() => { void call('postpone', { ids: index.overdue.map(({ item }) => item.id) }) }}>
             <Icon name="down" />全部顺延今日
           </Button>
         </div>
@@ -319,7 +319,7 @@ export function Tasks({ input, state, call, open }: ViewProps & { input: RefObje
     </div>
     <TaskContext {...{ state, index, call, open }} />
   </div>
-  return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-4 min-[840px]:gap-y-5 [&>[role=tabpanel]]:col-span-full [&>[role=tabpanel]]:min-w-0">
+  return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-3 [&>[role=tabpanel]]:col-span-full [&>[role=tabpanel]]:min-w-0">
     <PageTitle detail={<time dateTime={state.today}>{todayLabel.format(new Date(state.today + 'T12:00:00'))}</time>}>待办</PageTitle>
     <QuickAddBar {...{ input, call, open }} />
     <Tabs label="待办范围" value={tab} onChange={setTab} items={[

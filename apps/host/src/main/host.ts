@@ -5,10 +5,11 @@ import { Hotkeys } from './hotkeys'
 import { PluginManager } from './pluginManager'
 import { HOST_PAGE, installProtocols, registerSchemes } from './protocols'
 import { readJson, SecretStore, writeAtomic } from './storage'
+import { DEFAULT_UPDATE_REPO, Updater, validUpdateRepo } from './updater'
 import { createWindow, readWindowBounds } from './window'
 import type { Destination, HostSnapshot, Settings, ToolboxHost } from '../bridge'
 
-const defaults: Settings = { theme: 'system', startOnLogin: false, accelerator: 'Ctrl+Alt+T' }
+const defaults: Settings = { theme: 'system', startOnLogin: false, accelerator: 'Ctrl+Alt+T', updateRepo: DEFAULT_UPDATE_REPO }
 export const desktopCipher = {
   isEncryptionAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
   encryptString: (value: string) => safeStorage.encryptStringAsync(value),
@@ -32,6 +33,7 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
     readJson<Partial<Settings>>(file, {}).catch(() => ({})), readWindowBounds(root),
   ])
   let settings = { ...defaults, ...savedSettings }
+  if (!validUpdateRepo(settings.updateRepo)) settings.updateRepo = defaults.updateRepo
   nativeTheme.themeSource = settings.theme
   let destination: Destination | undefined
   let destinationId = 0
@@ -81,8 +83,18 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
     }),
   })
 
+  const updater = new Updater({
+    version: app.getVersion(), repo: () => settings.updateRepo, tempDir: app.getPath('temp'), manager, changed,
+    launchInstaller: async path => {
+      const error = await shell.openPath(path)
+      if (error) throw new Error(error)
+    },
+    openRelease: url => shell.openExternal(url),
+    quit: () => { setImmediate(() => app.quit()) },
+  })
+
   function snapshot(): HostSnapshot {
-    return { plugins: manager.list(), settings, dataDir: root, windowState: win.state(), destination, destinationId }
+    return { plugins: manager.list(), settings, updates: updater.snapshot(), dataDir: root, windowState: win.state(), destination, destinationId }
   }
   function changed() {
     if (!win.window.isDestroyed()) win.window.webContents.send('tb:snapshot', snapshot())
@@ -97,22 +109,27 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
   let updating = Promise.resolve()
   function updateSettings(patch: Partial<Settings>) {
     const next = updating.then(async () => {
-      const { theme = settings.theme, startOnLogin = settings.startOnLogin, accelerator = settings.accelerator } = patch
+      const { theme = settings.theme, startOnLogin = settings.startOnLogin,
+        accelerator = settings.accelerator, updateRepo = settings.updateRepo } = patch
       if (!['system', 'light', 'dark'].includes(theme) || typeof startOnLogin !== 'boolean'
         || typeof accelerator !== 'string' || !accelerator.trim() || accelerator.length > 80) throw new Error('设置值无效')
+      if (!validUpdateRepo(updateRepo)) throw new Error('更新仓库格式应为 owner/repo')
+      const nextSettings = { theme, startOnLogin, accelerator, updateRepo }
       const addingShortcut = accelerator !== settings.accelerator
       if (addingShortcut && !useShortcut(accelerator)) throw new Error('快捷键无效或已被占用，原快捷键仍可使用')
       try {
         if (startOnLogin !== settings.startOnLogin) login(startOnLogin)
-        await writeAtomic(file, JSON.stringify({ theme, startOnLogin, accelerator }))
+        await writeAtomic(file, JSON.stringify(nextSettings))
       } catch (error) {
         if (addingShortcut) useShortcut(settings.accelerator)
         if (startOnLogin !== settings.startOnLogin) login(settings.startOnLogin)
         throw error
       }
-      settings = { theme, startOnLogin, accelerator }
+      const repoChanged = updateRepo !== settings.updateRepo
+      settings = nextSettings
       nativeTheme.themeSource = theme
-      changed()
+      if (repoChanged) updater.notifyRepoChanged()
+      else changed()
     })
     updating = next.catch(() => {})
     return next
@@ -147,6 +164,11 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
       return manager.invoke(id, revision, method, payload)
     },
     updateSettings,
+    checkUpdates: async () => { await startup; return updater.checkUpdates() },
+    installPluginUpdate: async (id: string) => { await startup; return updater.installPluginUpdate(id) },
+    installPluginFromRepo: async (repo: string) => { await startup; return updater.installPluginFromRepo(repo) },
+    installHostUpdate: async () => { await startup; return updater.installHostUpdate() },
+    updateAll: async () => { await startup; return updater.updateAll() },
     openDataDir: async () => {
       const error = await shell.openPath(root)
       if (error) throw new Error(error)
@@ -166,14 +188,17 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
   }
 
   let exiting = false
+  let updateTimer: ReturnType<typeof setTimeout> | undefined
   app.on('window-all-closed', () => app.quit())
   app.on('before-quit', event => {
     if (exiting) return
     event.preventDefault()
     exiting = true
+    clearTimeout(updateTimer)
     globalShortcut.unregisterAll()
     const timeout = setTimeout(() => app.exit(0), 3000)
-    void Promise.allSettled([startup.catch(() => {}).then(() => manager.stop()), win.stop(), updating]).then(() => {
+    const stopped = Promise.allSettled([startup, updater.stop()]).then(() => manager.stop())
+    void Promise.allSettled([stopped, win.stop(), updating]).then(() => {
       clearTimeout(timeout)
       app.quit()
     })
@@ -187,5 +212,8 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
   }))
   const startup = manager.start()
   await Promise.all([win.load(), startup, shown])
+  if (!exiting && !process.argv.includes('--toolbox-smoke')) {
+    updateTimer = setTimeout(() => { void updater.checkUpdates().catch(() => {}) }, 4_000)
+  }
   return { manager, win, focus }
 }

@@ -34,7 +34,7 @@ export const recurrenceLabels = { none: '不重复', daily: '每日', weekly: '�
 export const triggerLabels = { manual_action: '手动打卡', todo_complete: '完成待办', habit_checkin: '习惯打卡', plan_complete: '完成规划', phone_usage: '手机使用' }
 
 export function Section({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
-  return <section className="grid min-w-0 gap-2.5">
+  return <section className="grid min-w-0 gap-2">
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
       <h3 className="m-0 text-[13px] font-semibold text-[var(--tb-text)]">{title}</h3>{actions}
     </div>
@@ -43,9 +43,9 @@ export function Section({ title, actions, children }: { title: string; actions?:
 }
 
 export function PageTitle({ children, detail }: { children: ReactNode; detail?: ReactNode }) {
-  return <header className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-    <h2 className="m-0 font-[family-name:var(--tb-display)] text-[24px] leading-tight font-semibold text-[var(--tb-text)]">{children}</h2>
-    {detail && <span className="text-[13px] font-normal text-[var(--tb-muted)] tabular-nums">{detail}</span>}
+  return <header className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+    <h2 className="m-0 font-[family-name:var(--tb-display)] text-[20px] leading-tight font-semibold text-[var(--tb-text)]">{children}</h2>
+    {detail && <span className="text-[12px] font-normal text-[var(--tb-muted)] tabular-nums">{detail}</span>}
   </header>
 }
 
