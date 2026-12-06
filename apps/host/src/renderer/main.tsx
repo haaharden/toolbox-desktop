@@ -5,8 +5,9 @@ import type { ResolvedTheme } from '@toolbox/sdk'
 import type { Destination, HostSnapshot, InstalledPlugin, WindowState } from '../bridge'
 import { HostIcon } from './icons'
 import { GlobalSettings, Management, message } from './Management'
-import { evictPluginSurfaces, PluginSurface } from './PluginSurface'
+import { PluginSurface } from './PluginSurface'
 import { TopBar } from './TopBar'
+import './styles.css'
 
 const host = window.toolboxHost
 const dark = matchMedia('(prefers-color-scheme: dark)')
@@ -58,7 +59,6 @@ function App() {
         if (enabled.get(id) !== revision) scroll.current.delete(revision)
       }
       revisions.current = enabled
-      evictPluginSurfaces(enabled)
       setMounted(current => new Map([...current].filter(([id, revision]) => enabled.get(id) === revision)))
       setBadges(current => new Map([...current].filter(([id, badge]) => enabled.get(id) === badge.revision)))
       setSnapshot(data)
@@ -90,7 +90,7 @@ function App() {
   const panel = selection && 'panel' in selection ? selection.panel : undefined
   const plugins = snapshot?.plugins ?? []
   const updates = snapshot?.updates
-  const hasAnyUpdate = Boolean(updates && (updates.host.isNewer || updates.plugins.some(item => item.installedVersion && item.isNewer)))
+  const hasAnyUpdate = updates?.host.isNewer ?? false
   const plugin = panel ? undefined : (selection && 'pluginId' in selection
     ? plugins.find(item => item.id === selection.pluginId && item.enabled) : undefined) ?? plugins.find(item => item.enabled)
   const { id: activeId, revision: activeRevision } = plugin ?? {}
@@ -118,7 +118,7 @@ function App() {
       {snapshot && (panel === 'plugins' ? <Management plugins={plugins} updates={snapshot.updates} updateRepo={snapshot.settings.updateRepo} toast={toast} />
         : panel === 'settings' ? <GlobalSettings settings={snapshot.settings} dataDir={snapshot.dataDir} toast={toast} />
         : !plugin && <div className="mx-auto max-w-2xl px-6 py-8">
-          <EmptyState title="打开你的工具箱" description={plugins.length ? '在插件管理中启用插件，即可从顶栏打开。' : '安装一个签名插件，即可从顶栏打开。'}
+          <EmptyState title="打开你的工具箱" description="在插件管理中启用内置插件，即可从顶栏打开。"
             icon={<HostIcon name="packagePlus" size={19} strokeWidth={1.6} />} action={<Button tone="primary" onClick={() => setSelection({ panel: 'plugins' })}>插件管理</Button>} />
         </div>)}
     </main>

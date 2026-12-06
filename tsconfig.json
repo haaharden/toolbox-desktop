@@ -10,7 +10,7 @@
     "esModuleInterop": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
-    "allowJs": true,
+    "resolveJsonModule": true,
     "paths": {
       "@toolbox/sdk": ["./packages/sdk/src/index.ts"],
       "@toolbox/ui": ["./packages/ui/src/index.tsx"]

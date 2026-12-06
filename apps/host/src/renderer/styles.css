@@ -4,3 +4,4 @@
 @import 'tailwindcss/utilities.css' layer(utilities) source(none);
 @source './';
 @source '../../../../packages/ui/src';
+@source '../../../../plugins/*/src/ui/**/*';

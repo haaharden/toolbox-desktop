@@ -1,6 +1,5 @@
 @layer theme {
   .tb-theme,
-  :host,
   [data-theme='light'],
   [data-theme='dark'] {
     /* Warm Studio Monochrome (Anthropic × Apple × Codex Desktop) */
@@ -61,41 +60,41 @@
   }
 
   .tb-theme { color-scheme: light dark; }
-  [data-theme='light'], :host([data-theme='light']) { color-scheme: light; }
-  [data-theme='dark'], :host([data-theme='dark']) { color-scheme: dark; }
+  [data-theme='light'] { color-scheme: light; }
+  [data-theme='dark'] { color-scheme: dark; }
 
-  :where(.tb-theme, .tb-theme *, :host, :host *) {
+  :where(.tb-theme, .tb-theme *) {
     box-sizing: border-box;
   }
 
-  :where(.tb-theme, .tb-theme *, :host, :host *)::-webkit-scrollbar {
+  :where(.tb-theme, .tb-theme *)::-webkit-scrollbar {
     width: 6px;
     height: 6px;
   }
 
-  :where(.tb-theme, .tb-theme *, :host, :host *)::-webkit-scrollbar-track {
+  :where(.tb-theme, .tb-theme *)::-webkit-scrollbar-track {
     background: transparent;
   }
 
-  :where(.tb-theme, .tb-theme *, :host, :host *)::-webkit-scrollbar-thumb {
+  :where(.tb-theme, .tb-theme *)::-webkit-scrollbar-thumb {
     border-radius: 999px;
     background: var(--tb-border-strong);
   }
 
-  :where(.tb-theme, .tb-theme *, :host, :host *)::-webkit-scrollbar-thumb:hover {
+  :where(.tb-theme, .tb-theme *)::-webkit-scrollbar-thumb:hover {
     background: var(--tb-control-border);
   }
 
-  :where(.tb-theme, :host) main {
+  :where(.tb-theme) main {
     scrollbar-gutter: stable;
   }
 
-  :where(.tb-theme, .tb-theme *, :host, :host *):focus-visible {
+  :where(.tb-theme, .tb-theme *):focus-visible {
     outline: 2px solid var(--tb-warm);
     outline-offset: 2px;
   }
 
-  :where(.tb-theme, :host) .tabular-nums { font-variant-numeric: tabular-nums; }
+  :where(.tb-theme) .tabular-nums { font-variant-numeric: tabular-nums; }
 
   .tb-button { border-radius: var(--tb-radius-sm); }
 }

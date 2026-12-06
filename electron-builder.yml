@@ -8,18 +8,7 @@ directories:
 files:
   - dist/**
   - '!dist/**/*.map'
-  - '!dist/baseline_plugins/**'
 
-extraResources:
-  - from: keys/plugin-signing-public.pem
-    to: keys/plugin-signing-public.pem
-  - from: build/baseline_plugins
-    to: baseline_plugins
-    filter:
-      - '*.tbdx'
-      - '*.tbdx.manifest.json'
-
-afterPack: ./tools/build-release.mjs
 npmRebuild: false
 win:
   icon: apps/host/assets/icon.ico

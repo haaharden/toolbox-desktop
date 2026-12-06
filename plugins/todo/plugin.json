@@ -2,13 +2,11 @@
   "id": "todo",
   "name": "待办与规划",
   "shortLabel": "待办",
+  "description": "管理待办、规划、思考与积分，支持跨端同步。",
   "version": "1.2.0",
   "minHostApi": 1,
   "icon": "check-square",
   "accentColor": "#14b8a6",
   "order": 10,
-  "mainEntry": "main.mjs",
-  "uiEntry": "ui.mjs",
-  "githubRepo": "haaharden/toolbox-desktop",
   "activateOnStartup": true
 }

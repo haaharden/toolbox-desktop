@@ -1,8 +1,10 @@
 import { join } from 'node:path'
-import { app, dialog, globalShortcut, ipcMain, nativeTheme, Notification, safeStorage, session, shell } from 'electron'
+import { app, globalShortcut, ipcMain, nativeTheme, Notification, safeStorage, session, shell } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
 import { Hotkeys } from './hotkeys'
 import { PluginManager } from './pluginManager'
+import type { BuiltinPlugin } from './pluginManager'
+import { builtinPlugins } from './registry'
 import { HOST_PAGE, installProtocols, registerSchemes } from './protocols'
 import { readJson, SecretStore, writeAtomic } from './storage'
 import { DEFAULT_UPDATE_REPO, Updater, validUpdateRepo } from './updater'
@@ -16,7 +18,7 @@ export const desktopCipher = {
   decryptString: async (bytes: Buffer) => (await safeStorage.decryptStringAsync(bytes)).result,
 }
 
-export async function launch(publicKey: string, dist = import.meta.dirname) {
+export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins, dist = import.meta.dirname) {
   if (!app.requestSingleInstanceLock()) { app.quit(); return }
   registerSchemes()
   let open: (() => void) | undefined
@@ -51,7 +53,7 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
     if (manager.list().some(item => item.id === pluginId && item.enabled)) select({ pluginId })
   }
   const manager = new PluginManager({
-    root, publicKey, changed, baselineDir: join(app.isPackaged ? process.resourcesPath : dist, 'baseline_plugins'),
+    root, plugins, changed,
     services: id => ({
       secrets: secrets.forPlugin(id),
       notify: ({ onClick, ...options }) => {
@@ -84,7 +86,7 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
   })
 
   const updater = new Updater({
-    version: app.getVersion(), repo: () => settings.updateRepo, tempDir: app.getPath('temp'), manager, changed,
+    version: app.getVersion(), repo: () => settings.updateRepo, tempDir: app.getPath('temp'), changed,
     launchInstaller: async path => {
       const error = await shell.openPath(path)
       if (error) throw new Error(error)
@@ -114,7 +116,7 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
       if (!['system', 'light', 'dark'].includes(theme) || typeof startOnLogin !== 'boolean'
         || typeof accelerator !== 'string' || !accelerator.trim() || accelerator.length > 80) throw new Error('设置值无效')
       if (!validUpdateRepo(updateRepo)) throw new Error('更新仓库格式应为 owner/repo')
-      const nextSettings = { theme, startOnLogin, accelerator, updateRepo }
+      const nextSettings = { ...settings, theme, startOnLogin, accelerator, updateRepo }
       const addingShortcut = accelerator !== settings.accelerator
       if (addingShortcut && !useShortcut(accelerator)) throw new Error('快捷键无效或已被占用，原快捷键仍可使用')
       try {
@@ -137,22 +139,11 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
 
   const handlers = {
     snapshot: async () => snapshot(),
-    install: async () => {
-      const result = await dialog.showOpenDialog(win.window, {
-        title: '安装签名插件', filters: [{ name: 'Toolbox 插件', extensions: ['tbdx'] }], properties: ['openFile'],
-      })
-      const path = result.filePaths[0]
-      if (result.canceled || !path) return false
-      await startup
-      await manager.installFiles(path)
-      return true
-    },
     setEnabled: async (id: string, enabled: boolean) => {
       if (typeof enabled !== 'boolean') throw new Error('插件状态无效')
       await startup
       return manager.setEnabled(id, enabled)
     },
-    uninstall: async (id: string) => { await startup; return manager.uninstall(id) },
     activate: async (id: string, revision: string) => {
       if (typeof revision !== 'string') throw new Error('缺少插件版本标识')
       await startup
@@ -165,10 +156,7 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
     },
     updateSettings,
     checkUpdates: async () => { await startup; return updater.checkUpdates() },
-    installPluginUpdate: async (id: string) => { await startup; return updater.installPluginUpdate(id) },
-    installPluginFromRepo: async (repo: string) => { await startup; return updater.installPluginFromRepo(repo) },
     installHostUpdate: async () => { await startup; return updater.installHostUpdate() },
-    updateAll: async () => { await startup; return updater.updateAll() },
     openDataDir: async () => {
       const error = await shell.openPath(root)
       if (error) throw new Error(error)
@@ -204,7 +192,7 @@ export async function launch(publicKey: string, dist = import.meta.dirname) {
     })
   })
 
-  installProtocols(manager, join(dist, 'renderer'))
+  installProtocols(join(dist, 'renderer'))
   open = win.show
   const shown = new Promise<void>(resolve => win.window.once('ready-to-show', () => {
     win.launch()

@@ -1,28 +1,30 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile, stat } from 'node:fs/promises'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { app } from 'electron'
 import { launch } from '../../apps/host/src/main/host'
 import type { Snapshot, Todo } from '../../plugins/todo/src/model'
 
-export async function todoSmoke(key: string) {
+export async function todoSmoke() {
   const data = join(import.meta.dirname, 'todo-userdata')
-  await mkdir(data)
+  mkdirSync(data)
+  writeFileSync(join(data, 'settings.json'), JSON.stringify({ accelerator: 'Ctrl+Alt+Shift+F9' }))
   app.setPath('userData', data)
-  const host = await launch(key)
+  const host = await launch()
   assert(host)
   const { manager, win } = host
   const installed = manager.list().find(item => item.id === 'todo')
   assert.equal(installed?.status, 'active')
   const todoRpc = (method: string, payload?: unknown) => manager.invoke(installed.id, installed.revision, method, payload)
-  assert((await stat(join(data, 'installed_plugins', 'todo', 'current', '.bundle.tbdx'))).isFile())
+  assert((await stat(join(data, 'plugins', 'todo', 'data', 'todos.json'))).isFile())
   const window = win.window
   window.setSize(440, 540)
   const contents = window.webContents
   const errors: string[] = []
   contents.on('console-message', ({ level, message }) => { if (level === 'error') errors.push(message) })
-  const root = 'document.querySelector("main [class~=min-h-full]")?.shadowRoot'
+  const root = 'document.querySelector("main")'
   const evaluate = <T>(script: string) => contents.executeJavaScript(script) as Promise<T>
   const element = (selector: string) => root + '?.querySelector(' + JSON.stringify(selector) + ')'
   async function wait(selector: string, expression = '!== null', timeout = 5000) {
@@ -192,6 +194,10 @@ export async function todoSmoke(key: string) {
   window.setSize(1280, 800)
   assertSize(1280, 800)
   await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 164')
+  assert.equal(await evaluate(`[...${element(sidebar)}.querySelectorAll('button[aria-label="同步"]')].filter(button => {
+    const { width, height } = button.getBoundingClientRect()
+    return width === 28 && height === 28 && parseFloat(getComputedStyle(button).borderRadius) >= 14
+  }).length`), 1, 'desktop sync control should stay circular and 28px square')
   async function assertColumns(leftSelector: string, rightSelector: string, fixedWidth: number, fixedSide: 'left' | 'right' = 'right') {
     await wait(rightSelector)
     const geometry = await evaluate<{ gap: number; top: number; width: number; left: number; right: number }>(`(() => {
@@ -272,13 +278,13 @@ export async function todoSmoke(key: string) {
     ? Promise.resolve(hotkeyState) : invoke.call(manager, id, revision, method, payload)
   try {
     const quickInput = 'input[aria-label="快速添加待办"]'
-    const quickFocus = `${root}?.activeElement === ${element(quickInput)}`
+    const quickFocus = `document.activeElement === ${element(quickInput)}`
     contents.send('tb:event', installed.id, 'state', hotkeyState)
     await wait(quickInput, '&& ' + quickFocus)
     const hostRail = 'nav[aria-label="Toolbox 导航"]'
     const surface = '[data-desk-todo]'
     const sameSurface = `${element(surface)} === window.todoSmokeSurface`
-    const hiddenWrapper = `${root}.host.closest('[hidden]')`
+    const hiddenWrapper = `${element(surface)}.closest('[hidden]')`
     const visible = `${element(surface)}.getClientRects().length > 0`
     await evaluate(`window.todoSmokeSurface = ${element(surface)}; void 0`)
     await evaluate(`document.querySelector('${hostRail} button[aria-label="全局设置"]').click()`)
@@ -291,6 +297,6 @@ export async function todoSmoke(key: string) {
     manager.invoke = invoke
   }
   assert.deepEqual(errors, [])
-  console.log('Electron ' + process.versions.electron + ' | Todo baseline signature and autostart, four domains, real RPC and disk persistence, concurrent reminder edits, local-time editors, confirmed deletion, quick-add focus and keep-alive navigation, 440×540 and 1280×800 layouts passed')
+  console.log('Electron ' + process.versions.electron + ' | Built-in Todo autostart, four domains, real RPC and disk persistence, concurrent reminder edits, local-time editors, confirmed deletion, quick-add focus and keep-alive navigation, 440×540 and 1280×800 layouts passed')
   app.quit()
 }
