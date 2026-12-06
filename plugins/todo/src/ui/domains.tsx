@@ -36,14 +36,14 @@ function indexPlans(data: Snapshot['docs']['todos']) {
 
 function PlanRow({ plan, progress, call, open, child }: { plan: Plan; progress: number; call: Call; open: Open; child?: boolean }) {
   const done = planDone(plan)
-  return <div className={'grid min-w-0 gap-2.5 ' + (child ? 'py-3' : '')}>
+  return <div className={'grid min-w-0 gap-2 ' + (child ? 'py-2' : '')}>
     <div data-plan-row className="flex min-w-0 items-start gap-2.5">
       <Checkbox shape="circle" className="mt-0.5 shrink-0" checked={done} aria-label={'完成规划 ' + plan.title}
         onChange={event => { void call('togglePlan', { id: plan.id, done: event.target.checked }) }} />
       <div className={contentText}>
         <h3 data-plan-title className={'m-0 min-w-0 leading-snug font-semibold [overflow-wrap:anywhere] ' +
-          (child ? 'text-[14px]' : 'text-[16px]') + (done ? ' text-[var(--tb-muted)] line-through' : ' text-[var(--tb-text)]')}>{plan.title}</h3>
-        {plan.note && <p className={muted + ' mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]'}>{plan.note}</p>}
+          (child ? 'text-[14px]' : 'text-[15px]') + (done ? ' text-[var(--tb-muted)] line-through' : ' text-[var(--tb-text)]')}>{plan.title}</h3>
+        {plan.note && <p className={muted + ' mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]'}>{plan.note}</p>}
       </div>
       <div data-plan-tags className="flex max-w-[45%] shrink-0 flex-wrap justify-end gap-1">
         <Badge tone={done ? 'success' : plan.status === 'active' ? 'warm' : 'muted'}>{done ? '已完成' : statusLabels[plan.status]}</Badge>
@@ -68,23 +68,23 @@ function PlanRow({ plan, progress, call, open, child }: { plan: Plan; progress: 
 export function Plans({ state, call, open }: ViewProps) {
   const data = state.docs.todos
   const { roots, subplansByParentId, progressById } = useMemo(() => indexPlans(data), [data])
-  return <div className="grid min-w-0 gap-5">
+  return <div className="grid min-w-0 gap-3.5">
     <PageTitle>规划</PageTitle>
-    <Card className="relative min-w-0 overflow-hidden !py-4 !pr-5 !pl-7 before:absolute before:inset-y-3.5 before:left-3.5 before:w-[3px] before:rounded-full before:bg-[var(--tb-warm)]">
-      <div className="flex min-w-0 items-start justify-between gap-3">
+    <Card className="relative min-w-0 overflow-hidden !py-2.5 !pr-4 !pl-5 before:absolute before:inset-y-2.5 before:left-2.5 before:w-[3px] before:rounded-full before:bg-[var(--tb-warm)]">
+      <div className="flex min-w-0 items-center justify-between gap-3">
         <div className="min-w-0">
           <h3 className="m-0 text-[12px] font-semibold text-[var(--tb-warm)]">阶段聚焦</h3>
-          <p className="m-0 mt-1.5 whitespace-pre-wrap font-[family-name:var(--tb-display)] text-[17px] leading-snug font-semibold text-[var(--tb-text)] [overflow-wrap:anywhere] min-[840px]:text-[19px]">{data.stageFocus.text || '还没有阶段重点'}</p>
+          <p className="m-0 mt-1 whitespace-pre-wrap font-[family-name:var(--tb-display)] text-[15px] leading-snug font-semibold text-[var(--tb-text)] [overflow-wrap:anywhere] min-[840px]:text-[16px]">{data.stageFocus.text || '还没有阶段重点'}</p>
         </div>
-        <Button tone="quiet" className="shrink-0 !min-h-7 !gap-1 !px-2 !text-[13px]" onClick={() => open({ type: 'focus' })}><Icon name="edit" />编辑重点</Button>
+        <Button tone="quiet" className="shrink-0 !min-h-7 !gap-1 !px-2 !text-[12px]" onClick={() => open({ type: 'focus' })}><Icon name="edit" />编辑重点</Button>
       </div>
     </Card>
-    {roots.length ? <div data-plan-grid className="grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-2">
+    {roots.length ? <div data-plan-grid className="grid min-w-0 grid-cols-1 items-start gap-3 xl:grid-cols-2">
       {roots.map(plan => {
         const children = subplansByParentId.get(plan.id)
-        return <Card key={plan.id} data-plan-card className="min-w-0 !p-4 min-[840px]:!p-5">
+        return <Card key={plan.id} data-plan-card className="min-w-0 !p-3.5">
           <PlanRow {...{ plan, call, open }} progress={progressById.get(plan.id) ?? 0} />
-          {children && <div className={'mt-3 border-0 border-t border-solid border-[var(--tb-border)] pl-4 ' + dividers}>
+          {children && <div className={'mt-2.5 border-0 border-t border-solid border-[var(--tb-border)] pl-3.5 ' + dividers}>
             {children.map(child => <PlanRow key={child.id} plan={child} {...{ call, open }} progress={progressById.get(child.id) ?? 0} child />)}
           </div>}
         </Card>
@@ -143,8 +143,8 @@ function ReadingDetail({ item, call, open }: { item: ReadingEntry; call: Call; o
         <Button tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[13px]" onClick={() => open({ type: item.kind, id: item.id })}><Icon name="edit" />编辑</Button>
       </div>
     </div>
-    <h3 className="m-0 mt-3 border-0 border-b border-solid border-[var(--tb-border)] pb-4 font-[family-name:var(--tb-display)] text-[22px] leading-snug font-semibold text-[var(--tb-text)] min-[900px]:text-[24px]">{item.title}</h3>
-    <p className="m-0 mt-5 whitespace-pre-wrap text-[15px] leading-[1.8] text-[var(--tb-text)]/90">{item.content || '还没有正文'}</p>
+    <h3 className="m-0 mt-2 border-0 border-b border-solid border-[var(--tb-border)] pb-3 font-[family-name:var(--tb-display)] text-[20px] leading-snug font-semibold text-[var(--tb-text)] min-[900px]:text-[22px]">{item.title}</h3>
+    <p className="m-0 mt-3.5 whitespace-pre-wrap text-[14px] leading-[1.75] text-[var(--tb-text)]/90">{item.content || '还没有正文'}</p>
   </article>
 }
 
@@ -176,9 +176,9 @@ export function Thinking({ state, call, open, mode, onMode }: ViewProps & { mode
       <div className={'flex min-w-0 items-start gap-1 rounded-[8px] p-1 transition-[background-color,transform] duration-150 motion-reduce:transition-none active:scale-[0.99] ' + (active ? 'bg-[var(--tb-nav-active)]' : 'hover:bg-[var(--tb-nav-hover)]')}>
         <button type="button" aria-pressed={wide ? active : undefined} aria-expanded={!wide ? active : undefined}
           onClick={() => setSelected(value => ({ ...value, [kind]: active ? '' : item.id }))}
-          className="flex min-w-0 flex-1 cursor-pointer items-start gap-1.5 rounded-[7px] border-0 bg-transparent px-2 py-2 text-left font-[inherit] text-[var(--tb-text)]">
+          className="flex min-w-0 flex-1 cursor-pointer items-start gap-1.5 rounded-[7px] border-0 bg-transparent px-2 py-1.5 text-left font-[inherit] text-[var(--tb-text)]">
           {!wide && <Icon name="chevron" className={'mt-0.5 ' + (active ? 'rotate-90' : '')} />}
-          <span className="grid min-w-0 flex-1 gap-1">
+          <span className="grid min-w-0 flex-1 gap-0.5">
             <span className="truncate text-[14px] font-semibold text-[var(--tb-text)]">{item.title}</span>
             {item.preview && <span className="truncate text-[12px] text-[var(--tb-muted)]">{item.preview}</span>}
             {item.date && <time dateTime={item.dateTime} className="text-[12px] text-[var(--tb-subtle)] tabular-nums">{item.date}</time>}
@@ -186,27 +186,27 @@ export function Thinking({ state, call, open, mode, onMode }: ViewProps & { mode
         </button>
         {item.kind === 'thought' && <Star {...{ item, call }} />}
       </div>
-      {!wide && active && <div className="min-w-0 border-0 border-t border-solid border-[var(--tb-border)] p-4"><ReadingDetail {...{ item, call, open }} /></div>}
+      {!wide && active && <div className="min-w-0 border-0 border-t border-solid border-[var(--tb-border)] p-3.5"><ReadingDetail {...{ item, call, open }} /></div>}
     </div>
   }
-  const pane = <div className="grid min-w-0 items-start gap-4 min-[900px]:grid-cols-[300px_minmax(0,1fr)] min-[900px]:gap-5">
+  const pane = <div className="grid min-w-0 items-start gap-3.5 min-[900px]:grid-cols-[264px_minmax(0,1fr)]">
     {!wide && journalMode && <JournalTemplates open={open} />}
-    <div data-thinking-index className="grid min-w-0 content-start gap-2 min-[900px]:min-h-[460px] min-[900px]:max-h-[min(70dvh,46rem)] min-[900px]:overflow-y-auto min-[900px]:rounded-[var(--tb-radius)] min-[900px]:border min-[900px]:border-solid min-[900px]:border-[var(--tb-border)] min-[900px]:bg-[var(--tb-surface)] min-[900px]:p-2 min-[900px]:shadow-[var(--tb-shadow-sm)]">
-      {records.size === 0 ? <p className={muted + ' p-3'}>{journalMode ? '还没有日记' : '还没有思考主题'}</p> : journalMode
-        ? [...journals.journalsByMonth].map(([month, entries]) => <section className="grid min-w-0 gap-2 min-[900px]:gap-0.5" key={month}>
-          <h3 className="m-0 px-2.5 pt-2 pb-1 text-[12px] font-semibold text-[var(--tb-subtle)] tabular-nums">{month}</h3>
-          <div className="grid min-w-0 gap-2 min-[900px]:gap-0.5">{entries.map(indexRow)}</div>
-        </section>) : <div className="grid min-w-0 gap-2 min-[900px]:gap-0.5">{thoughts.map(indexRow)}</div>}
+    <div data-thinking-index className="grid min-w-0 content-start gap-2 min-[900px]:min-h-[440px] min-[900px]:max-h-[min(74dvh,46rem)] min-[900px]:overflow-y-auto min-[900px]:rounded-[var(--tb-radius)] min-[900px]:border min-[900px]:border-solid min-[900px]:border-[var(--tb-border)] min-[900px]:bg-[var(--tb-surface)] min-[900px]:p-1.5 min-[900px]:shadow-[var(--tb-shadow-sm)]">
+      {records.size === 0 ? <p className={muted + ' p-2.5'}>{journalMode ? '还没有日记' : '还没有思考主题'}</p> : journalMode
+        ? [...journals.journalsByMonth].map(([month, entries]) => <section className="grid min-w-0 gap-1.5 min-[900px]:gap-0.5" key={month}>
+          <h3 className="m-0 px-2 pt-1.5 pb-0.5 text-[12px] font-semibold text-[var(--tb-subtle)] tabular-nums">{month}</h3>
+          <div className="grid min-w-0 gap-1.5 min-[900px]:gap-0.5">{entries.map(indexRow)}</div>
+        </section>) : <div className="grid min-w-0 gap-1.5 min-[900px]:gap-0.5">{thoughts.map(indexRow)}</div>}
     </div>
-    {wide && <Card data-thinking-reader className="grid min-h-[460px] min-w-0 content-start gap-5 !p-6 min-[1200px]:!p-9">
+    {wide && <Card data-thinking-reader className="grid min-h-[440px] min-w-0 content-start gap-4 !p-5">
       {journalMode && <JournalTemplates open={open} />}
-      {current ? <ReadingDetail item={current} {...{ call, open }} /> : <div className="flex min-h-64 max-w-[60ch] flex-col items-start justify-center gap-3">
+      {current ? <ReadingDetail item={current} {...{ call, open }} /> : <div className="flex min-h-56 max-w-[60ch] flex-col items-start justify-center gap-2.5">
         <span className="grid size-9 place-items-center rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)]"><Icon name={journalMode ? 'journal' : 'thinking'} /></span>
         <p className={muted}>{records.size ? journalMode ? '选择一篇日记开始阅读' : '选择一个主题开始阅读' : journalMode ? '可以从模板开始写日记' : '新建一个主题，记下值得思考的事'}</p>
       </div>}
     </Card>}
   </div>
-  return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-4 min-[900px]:grid-cols-[minmax(0,1fr)_auto_auto] [&>[role=tabpanel]]:col-span-full [&>[role=tabpanel]]:min-w-0 [&>[role=tablist]]:row-start-2 min-[900px]:[&>[role=tablist]]:row-start-1 min-[900px]:[&>[role=tablist]]:col-start-2">
+  return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-3 min-[900px]:grid-cols-[minmax(0,1fr)_auto_auto] [&>[role=tabpanel]]:col-span-full [&>[role=tabpanel]]:min-w-0 [&>[role=tablist]]:row-start-2 min-[900px]:[&>[role=tablist]]:row-start-1 min-[900px]:[&>[role=tablist]]:col-start-2">
     <PageTitle>思考</PageTitle>
     <Button className="col-start-2 justify-self-end min-[900px]:col-start-3" onClick={() => open({ type: kind })}><Icon name="plus" />新建</Button>
     <Tabs label="思考和日记" value={mode} onChange={onMode} items={[
@@ -222,23 +222,21 @@ export function Points({ state, call, open }: ViewProps) {
   const { rules, rewards, balance } = useMemo(() => ({ rules: data.rules.filter(live), rewards: data.rewards.filter(live),
     balance: Math.max(0, data.ledger.reduce((sum, row) => sum + (row.revokedAt === null ? row.pointsDelta : 0), 0)),
   }), [data])
-  return <div className="grid min-w-0 gap-5">
+  return <div className="grid min-w-0 gap-3.5">
     <PageTitle>积分</PageTitle>
-    <div className="grid min-w-0 items-start gap-5 min-[1020px]:grid-cols-[minmax(0,1fr)_360px]">
-      <div data-points-summary className="grid min-w-0 gap-4">
-        <Card className="flex min-w-0 flex-wrap items-end justify-between gap-4 !px-6 !py-5">
-          <div className="min-w-0">
+    <div className="grid min-w-0 items-start gap-4 min-[1020px]:grid-cols-[minmax(0,1fr)_320px]">
+      <div data-points-summary className="grid min-w-0 gap-3">
+        <Card className="flex min-w-0 flex-wrap items-center justify-between gap-3 !px-4 !py-2.5">
+          <div className="flex min-w-0 items-baseline gap-2.5">
             <h3 className="m-0 text-[13px] font-semibold text-[var(--tb-muted)]">积分余额</h3>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="font-[family-name:var(--tb-display)] text-[44px] leading-none font-semibold tracking-[-0.03em] text-[var(--tb-text)] tabular-nums [overflow-wrap:anywhere]">{balance}</span>
-              <span className="text-[13px] font-semibold text-[var(--tb-warm)]">分</span>
-            </div>
+            <span className="font-[family-name:var(--tb-display)] text-[26px] leading-none font-semibold text-[var(--tb-text)] tabular-nums [overflow-wrap:anywhere]">{balance}</span>
+            <span className="text-[12px] font-semibold text-[var(--tb-warm)]">分</span>
           </div>
-          {state.canSeed && <Button onClick={() => { void call('seed') }}>载入默认规则与奖励</Button>}
+          {state.canSeed && <Button className="!min-h-7 !px-2.5 !py-1 !text-[12px]" onClick={() => { void call('seed') }}>载入默认规则与奖励</Button>}
         </Card>
-        <Card className="min-w-0 !p-4 min-[840px]:!p-5">
+        <Card className="min-w-0 !p-3.5">
           <Section title="积分规则" actions={<span className="text-[12px] text-[var(--tb-subtle)] tabular-nums">{rules.length} 条</span>}>
-            {rules.length ? <div className={dividers}>{rules.map(rule => <div key={rule.id} className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 py-2.5">
+            {rules.length ? <div className={dividers}>{rules.map(rule => <div key={rule.id} className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 py-2">
               <div className={contentText + ' min-w-20'}>
                 <div className="text-[14px] font-semibold text-[var(--tb-text)]">{rule.name}</div>
                 <div className="mt-0.5 text-[12px] text-[var(--tb-muted)]">{triggerLabels[rule.triggerKind]}{rule.dailyLimit ? '，每日 ' + rule.dailyLimit + ' 次' : ''}</div>
@@ -253,9 +251,9 @@ export function Points({ state, call, open }: ViewProps) {
             </div>)}</div> : <p className={muted}>暂无积分规则</p>}
           </Section>
         </Card>
-        <Card className="min-w-0 !p-4 min-[840px]:!p-5">
-          <Section title="奖励兑换" actions={<Button tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[13px]" onClick={() => open({ type: 'reward' })}><Icon name="plus" />新建奖励</Button>}>
-            {rewards.length ? <div className={dividers}>{rewards.map(item => <div key={item.id} className="flex min-w-0 flex-wrap items-center gap-2 py-2.5">
+        <Card className="min-w-0 !p-3.5">
+          <Section title="奖励兑换" actions={<Button tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[12px]" onClick={() => open({ type: 'reward' })}><Icon name="plus" />新建奖励</Button>}>
+            {rewards.length ? <div className={dividers}>{rewards.map(item => <div key={item.id} className="flex min-w-0 flex-wrap items-center gap-2 py-2">
               <div className={contentText}>
                 <div className="text-[14px] font-semibold text-[var(--tb-text)]">{item.name}</div>
                 {item.note && <p className={muted + ' mt-0.5'}>{item.note}</p>}
@@ -267,9 +265,9 @@ export function Points({ state, call, open }: ViewProps) {
           </Section>
         </Card>
       </div>
-      <Card data-points-ledger className="min-w-0 !p-4 min-[840px]:!p-5">
+      <Card data-points-ledger className="min-w-0 !p-3.5">
         <Section title="积分明细">
-          {data.ledger.length ? <div className={dividers}>{data.ledger.map(item => <div key={item.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_54px] items-start gap-x-2.5 py-2.5">
+          {data.ledger.length ? <div className={dividers}>{data.ledger.map(item => <div key={item.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_54px] items-start gap-x-2 py-2">
             <div className="min-w-0 [overflow-wrap:anywhere]">
               <div className="text-[14px] font-semibold text-[var(--tb-text)]">{item.title}</div>
               <time dateTime={item.dayKey} className="text-[12px] text-[var(--tb-subtle)] tabular-nums">{item.dayKey}</time>
