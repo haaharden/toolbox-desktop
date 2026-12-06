@@ -78,6 +78,28 @@ it('migrates the v0.2 switch without touching legacy files and persists concurre
   await reopened.stop()
 })
 
+it('migrates legacy disabled and uninstalled plugins when their new flags are missing', async () => {
+  const root = await scratch()
+  const legacy = join(root, 'installed_plugins', 'disabled', 'state.json')
+  const uninstalled = join(root, 'uninstalled_plugins')
+  const flags = join(root, 'plugins-state.json')
+  await Promise.all([mkdir(dirname(legacy), { recursive: true }), mkdir(uninstalled)])
+  await Promise.all([
+    writeFile(legacy, '{"enabled":false}'), writeFile(flags, '{"restored":true}'),
+    ...['removed', 'restored'].map(id => writeFile(join(uninstalled, id), 'uninstalled\n')),
+  ])
+  const plugins = ['disabled', 'removed', 'restored'].map(id =>
+    fixture({ onActivate() {} }, { id, activateOnStartup: true }))
+  const { manager } = setup(root, plugins)
+  await manager.start()
+  expect(manager.list().map(({ id, status }) => [id, status])).toEqual([
+    ['disabled', 'disabled'], ['removed', 'disabled'], ['restored', 'active'],
+  ])
+  expect(JSON.parse(await readFile(flags, 'utf8'))).toEqual({ disabled: false, removed: false, restored: true })
+  expect(await readFile(join(uninstalled, 'removed'), 'utf8')).toBe('uninstalled\n')
+  await manager.stop()
+})
+
 it('invalidates old RPC, queued events and hotkey callbacks across disable and re-enable', async () => {
   const onDeactivate = vi.fn(() => { throw new Error('cleanup failed') })
   const { promise: started, resolve: signalStarted } = deferred()
@@ -136,6 +158,38 @@ it('isolates import and autostart failures, cleans failed activation and allows 
   await manager.activate('sample', list.sample!.revision)
   expect(manager.list().find(item => item.id === 'sample')).toMatchObject({ status: 'active', warning: undefined })
   await manager.stop()
+})
+
+it('shares independent activation and rejects a callback that closes the waiting chain', async () => {
+  for (const cyclic of [false, true]) {
+    const betaStarted = deferred()
+    const alphaWaiting = deferred()
+    const startBeta = vi.fn(async (ctx: PluginHostContext) => {
+      betaStarted.resolve()
+      await alphaWaiting.promise
+      if (cyclic) await ctx.actions.execute('alpha.run', null)
+    })
+    const { manager } = setup(await scratch(), [
+      fixture({ async onActivate(ctx) {
+        alphaWaiting.resolve()
+        expect(await ctx.actions.execute('beta.run', null)).toBe('beta ready')
+      }, actions: [action('alpha.run')] }, { id: 'alpha' }),
+      fixture({ onActivate: startBeta, actions: [action('beta.run', () => 'beta ready')] }, { id: 'beta' }),
+    ])
+    await manager.start()
+    const beta = manager.activate('beta')
+    await betaStarted.promise
+    const outcomes = await Promise.allSettled([manager.activate('alpha'), beta])
+    if (cyclic) {
+      expect(outcomes).toEqual(Array.from({ length: 2 }, () => ({
+        status: 'rejected', reason: expect.objectContaining({ message: expect.stringContaining('循环依赖') }),
+      })))
+    } else {
+      expect(outcomes.map(result => result.status)).toEqual(['fulfilled', 'fulfilled'])
+    }
+    expect(startBeta).toHaveBeenCalledOnce()
+    await manager.stop()
+  }
 })
 
 it.each(['alpha', 'beta'])('rejects an action that would reenter an activating plugin (%s)', async firstTarget => {

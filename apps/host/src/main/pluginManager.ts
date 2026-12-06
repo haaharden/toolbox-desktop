@@ -1,10 +1,11 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
+import { access, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { HOST_API_LEVEL, PluginActionBus } from '@toolbox/sdk'
 import type { DesktopPluginMain, PluginActions, PluginHostContext, PluginManifest } from '@toolbox/sdk'
 import type { InstalledPlugin } from '../bridge'
-import { readJson, validPluginId, writeAtomic } from './storage'
+import { missing, readJson, validPluginId, writeAtomic } from './storage'
 
 export interface BuiltinPlugin {
   manifest: PluginManifest
@@ -19,6 +20,7 @@ type Entry = BuiltinPlugin & {
   releaseHotkeys?: () => void
   warning?: string
   tail?: Promise<unknown>
+  activation?: Promise<PluginHostContext>
 }
 type Services = Omit<PluginHostContext, 'pluginId' | 'hostApiLevel' | 'dataDir' | 'actions'>
 interface Options {
@@ -37,7 +39,8 @@ export class PluginManager {
     actionsFingerprint: () => this.bus.actionsFingerprint(),
   })
   private readonly entries = new Map<string, Entry>()
-  private readonly activating = new Set<string>()
+  private readonly activationScope = new AsyncLocalStorage<{ id: string; waiting: Set<string> }>()
+  private readonly activationWaits = new Map<string, Set<string>>()
   private readonly statePath: string
   private flags: Record<string, unknown> = {}
   private writing = Promise.resolve()
@@ -56,8 +59,8 @@ export class PluginManager {
   private warn(error: unknown) { (this.options.warn ?? console.warn)(error) }
   private changed() { if (this.ready) this.options.changed?.() }
   private queue<T>(entry: Entry, operation: () => Promise<T>): Promise<T> {
-    const job = (entry.tail ?? Promise.resolve()).then(operation)
-    entry.tail = job.catch(() => {})
+    const job = (entry.tail ?? Promise.resolve()).catch(() => {}).then(operation)
+    entry.tail = job
     return job
   }
 
@@ -67,9 +70,14 @@ export class PluginManager {
     let migrated = false
     for (const [id, entry] of this.entries) {
       if (typeof this.flags[id] !== 'boolean') {
-        // v0.2 stored the switch beside installed code. Migrate only the flag, leaving old files untouched.
-        const old = await readJson<{ enabled?: unknown } | null>(join(this.options.root, 'installed_plugins', id, 'state.json'), null)
-          .catch(error => { this.warn(error) })
+        // Import v0.2 switches and uninstall markers once, leaving legacy files in place.
+        const uninstalled = await access(join(this.options.root, 'uninstalled_plugins', id)).then(() => true, error => {
+          if (!missing(error)) this.warn(error)
+          return false
+        })
+        const old = uninstalled ? { enabled: false }
+          : await readJson<{ enabled?: unknown } | null>(join(this.options.root, 'installed_plugins', id, 'state.json'), null)
+            .catch(error => { this.warn(error) })
         if (typeof old?.enabled === 'boolean') { this.flags[id] = old.enabled; migrated = true }
       }
       entry.enabled = this.flags[id] !== false
@@ -118,53 +126,75 @@ export class PluginManager {
     }
   }
 
+  // Follow only waits from active hooks so concurrent roots can share a dependency.
+  private waitsFor(from: string, target: string, seen = new Set<string>()): boolean {
+    if (from === target) return true
+    if (seen.has(from)) return false
+    seen.add(from)
+    return [...(this.activationWaits.get(from) ?? [])].some(next => this.waitsFor(next, target, seen))
+  }
+
   async activate(id: string, revision?: string): Promise<PluginHostContext> {
     const entry = this.entry(id, revision)
-    return this.queue(entry, async () => {
+    const generation = entry.revision
+    const scope = this.activationScope.getStore()
+    const caller = scope && this.activationWaits.get(scope.id) === scope.waiting ? scope : undefined
+    if (caller && this.waitsFor(id, caller.id)) throw new Error('插件激活出现循环依赖: ' + id)
+    caller?.waiting.add(id)
+    if (!entry.activation || entry.activation !== entry.tail) {
+      entry.activation = this.queue(entry, () => this.activateEntry(entry, id, generation))
+    }
+    const pending = entry.activation
+    try {
+      const ctx = await pending
       this.entry(id, revision)
-      if (!entry.enabled || this.stopped) throw new Error('插件已停用')
-      if (entry.context) return entry.context
-      const main = entry.main ?? await this.load(entry)
-      const generation = entry.revision
-      let valid = true
-      const current = () => valid && !this.stopped && entry.enabled && entry.revision === generation
-      const dataDir = join(this.options.root, 'plugins', id, 'data')
-      let ctx: PluginHostContext | undefined
-      try {
-        await mkdir(dataDir, { recursive: true })
-        const services = this.options.services(id)
-        entry.releaseHotkeys = services.unregisterHotkeys
-        ctx = Object.freeze<PluginHostContext>({
-          ...services, pluginId: id, hostApiLevel: HOST_API_LEVEL, dataDir,
-          actions: Object.freeze<PluginActions>({ ...this.actions, execute: async (action, params) => {
-            if (!current()) throw new Error('插件已停用')
-            if (this.activating.has(id)) {
-              const target = this.actions.listEnabledActions().find(item => item.id === action)?.pluginId
-              if (target && this.activating.has(target)) throw new Error('插件激活出现循环依赖: ' + target)
-            }
-            return this.actions.execute(action, params)
-          } }),
-          notify: options => { if (current()) services.notify(options) },
-          registerHotkey: (key, accelerator, handler) => current() && services.registerHotkey(key, accelerator, () => {
-            if (current()) handler()
-          }),
-          unregisterHotkeys: () => { if (current()) services.unregisterHotkeys() },
-          emit: (event, payload) => { if (current()) services.emit(event, payload) },
-        })
-        this.activating.add(id)
-        try { await main.onActivate(ctx) }
-        finally { this.activating.delete(id) }
-        entry.context = ctx
-        entry.warning = undefined
-        this.changed()
-        return ctx
-      } catch (error) {
-        valid = false
-        if (ctx) await this.cleanup(entry)
-        this.failure(entry, error)
-        throw error
-      }
-    })
+      return ctx
+    } finally {
+      if (entry.activation === pending) entry.activation = undefined
+      caller?.waiting.delete(id)
+    }
+  }
+
+  private async activateEntry(entry: Entry, id: string, revision: string) {
+    this.entry(id, revision)
+    if (!entry.enabled || this.stopped) throw new Error('插件已停用')
+    if (entry.context) return entry.context
+    const main = entry.main ?? await this.load(entry)
+    const generation = entry.revision
+    let valid = true
+    const current = () => valid && !this.stopped && entry.enabled && entry.revision === generation
+    const dataDir = join(this.options.root, 'plugins', id, 'data')
+    try {
+      await mkdir(dataDir, { recursive: true })
+      const services = this.options.services(id)
+      entry.releaseHotkeys = services.unregisterHotkeys
+      const ctx = Object.freeze<PluginHostContext>({
+        ...services, pluginId: id, hostApiLevel: HOST_API_LEVEL, dataDir,
+        actions: Object.freeze<PluginActions>({ ...this.actions, execute: async (action, params) => {
+          if (!current()) throw new Error('插件已停用')
+          return this.actions.execute(action, params)
+        } }),
+        notify: options => { if (current()) services.notify(options) },
+        registerHotkey: (key, accelerator, handler) => current() && services.registerHotkey(key, accelerator, () => {
+          if (current()) handler()
+        }),
+        unregisterHotkeys: () => { if (current()) services.unregisterHotkeys() },
+        emit: (event, payload) => { if (current()) services.emit(event, payload) },
+      })
+      const waiting = new Set<string>()
+      this.activationWaits.set(id, waiting)
+      try { await this.activationScope.run({ id, waiting }, () => main.onActivate(ctx)) }
+      finally { this.activationWaits.delete(id) }
+      entry.context = ctx
+      entry.warning = undefined
+      this.changed()
+      return ctx
+    } catch (error) {
+      valid = false
+      if (entry.releaseHotkeys) await this.cleanup(entry)
+      this.failure(entry, error)
+      throw error
+    }
   }
 
   async invoke(id: string, revision: string, method: string, payload: unknown) {
