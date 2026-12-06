@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 import * as sdk from '@toolbox/sdk'
 import type { DesktopPluginMain, PluginActions, PluginHostContext, PluginManifest } from '@toolbox/sdk'
 import type { InstalledPlugin } from '../bridge'
-import { MAX_BUNDLE_SIZE, PLUGIN_STYLES, safeBundlePath, validVersion } from '../../../../tools/bundle-format.mjs'
+import { compareSemver, MAX_BUNDLE_SIZE, PLUGIN_STYLES, safeBundlePath, validVersion } from '../../../../tools/bundle-format.mjs'
 import { verifyBundle } from './bundleVerifier'
 import type { VerifiedBundle } from './bundleVerifier'
 import { missing, readJson, validPluginId, writeAtomic } from './storage'
@@ -62,25 +62,9 @@ async function readLimited(path: string, max: number) {
 
 function errorText(error: unknown) { return error instanceof Error ? error.message : String(error) }
 
-function compareVersions(a: string, b: string) {
-  const parts = (version: string) => {
-    const [release, prerelease] = version.split('+')[0]!.split(/-(.*)/s)
-    return [...release!.split('.'), ...(prerelease?.split('.') ?? [])]
-  }
-  const left = parts(a), right = parts(b)
-  for (let index = 0; index < Math.max(left.length, right.length); index++) {
-    const l = left[index], r = right[index]
-    if (l === r) continue
-    if (l === undefined) return index === 3 ? 1 : -1
-    if (r === undefined) return index === 3 ? -1 : 1
-    const ln = /^\d+$/.test(l), rn = /^\d+$/.test(r)
-    if (ln !== rn) return ln ? -1 : 1
-    if (ln) {
-      const difference = BigInt(l) - BigInt(r)
-      if (difference !== 0n) return difference < 0n ? -1 : 1
-    } else return l < r ? -1 : 1
-  }
-  return 0
+interface ReleaseInstall {
+  id?: string
+  version?: string
 }
 
 export class PluginManager {
@@ -238,16 +222,16 @@ export class PluginManager {
     const existing = this.records.get(id)
     if (existing?.state.digest === digest || existing?.state.rejectedBaselineDigest === digest || await exists(this.tombstone(id))) return false
     if (!existing) return !(await exists(this.slot(id, 'current')))
-    const order = compareVersions(version, existing.manifest.version)
+    const order = compareSemver(version, existing.manifest.version)
     return order > 0 || (order === 0 && existing.state.baselineManaged === true)
   }
 
-  private async autostart(record?: RecordEntry) {
-    if (record?.manifest.activateOnStartup && record.state.enabled && record.main) {
+  private async autostart(record?: RecordEntry, resume = false) {
+    if (record?.state.enabled && record.main && (record.manifest.activateOnStartup || resume)) {
       await this.activate(record.manifest.id, record.revision).catch(async error => {
         this.warn(error)
         const replacement = this.records.get(record.manifest.id)
-        if (replacement !== record) await this.autostart(replacement)
+        if (replacement !== record) await this.autostart(replacement, resume)
       })
     }
   }
@@ -261,20 +245,28 @@ export class PluginManager {
     })).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
   }
 
-  async installFiles(bundlePath: string, manifestPath = bundlePath + '.manifest.json', baseline = false) {
+  async installFiles(bundlePath: string, manifestPath = bundlePath + '.manifest.json', baseline = false, release?: ReleaseInstall) {
     const [bytes, signature] = await Promise.all([readLimited(bundlePath, MAX_BUNDLE_SIZE), readLimited(manifestPath, 16_384)])
-    return this.install(bytes, signature.toString('utf8'), baseline)
+    return this.install(bytes, signature.toString('utf8'), baseline, release)
   }
 
-  async install(bytes: Buffer, signature: string, baseline = false) {
+  async install(bytes: Buffer, signature: string, baseline = false, release?: ReleaseInstall) {
     // Copy caller-owned bytes before asynchronous validation and use that snapshot for extraction and storage.
     bytes = Buffer.from(bytes)
     const bundle = await verifyBundle(bytes, signature, this.publicKey)
-    const id = bundle.manifest.id
+    const { id, version } = bundle.manifest
+    if ((release?.id && release.id !== id) || (release?.version && release.version !== version)) {
+      throw new Error('插件包标识或版本与 Release 不符')
+    }
+    let resume = false
     await this.queue(id, async () => {
       const existing = this.records.get(id)
-      if (baseline && !(await this.shouldInstallBaseline(id, bundle.manifest.version, bundle.sha256))) return
+      if (baseline && !(await this.shouldInstallBaseline(id, version, bundle.sha256))) return
       if (existing?.state.digest === bundle.sha256) return
+      if (release && existing && compareSemver(version, existing.manifest.version) <= 0) {
+        throw new Error('Release 插件版本未高于已安装版本')
+      }
+      resume = Boolean(release && existing?.context)
       const stageWrite = this.slot(id, 'stage-write')
       const staged = this.slot(id, 'staged')
       const current = this.slot(id, 'current')
@@ -321,7 +313,7 @@ export class PluginManager {
         this.changed()
       }
     })
-    if (!baseline) await this.autostart(this.records.get(id))
+    if (!baseline) await this.autostart(this.records.get(id), resume)
     return bundle.manifest
   }
 

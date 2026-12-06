@@ -8,6 +8,28 @@ export function validVersion(version) {
     && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[a-z0-9-]+(?:\.[a-z0-9-]+)*)?(?:\+[a-z0-9-]+(?:\.[a-z0-9-]+)*)?$/i.test(version)
 }
 
+/** @param {string} a @param {string} b */
+export function compareSemver(a, b) {
+  const parts = version => {
+    const [release, prerelease] = version.split('+', 1)[0].split(/-(.*)/s)
+    return [...release.split('.'), ...(prerelease?.split('.') ?? [])]
+  }
+  const left = parts(a), right = parts(b)
+  for (let index = 0; index < Math.max(left.length, right.length); index++) {
+    const l = left[index], r = right[index]
+    if (l === r) continue
+    if (l === undefined) return index === 3 ? 1 : -1
+    if (r === undefined) return index === 3 ? -1 : 1
+    const ln = /^\d+$/.test(l), rn = /^\d+$/.test(r)
+    if (ln !== rn) return ln ? -1 : 1
+    if (ln) {
+      const difference = BigInt(l) - BigInt(r)
+      if (difference !== 0n) return difference < 0n ? -1 : 1
+    } else return l < r ? -1 : 1
+  }
+  return 0
+}
+
 export function validIdentity(value) {
   return value && typeof value.id === 'string' && /^[a-z][a-z0-9-]{0,62}$/.test(value.id)
     && !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(value.id)

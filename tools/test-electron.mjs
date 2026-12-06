@@ -33,7 +33,7 @@ try {
       define: { SMOKE_KEY: JSON.stringify(publicKey) } }),
   ])
   async function smoke(...args) {
-    const { stdout, stderr } = await promisify(execFile)(electron, [work, '--silent', ...args], { timeout: 30_000, windowsHide: true })
+    const { stdout, stderr } = await promisify(execFile)(electron, [work, '--silent', '--toolbox-smoke', ...args], { timeout: 30_000, windowsHide: true })
     if (stdout) process.stdout.write(stdout)
     if (stderr) process.stderr.write(stderr)
   }
