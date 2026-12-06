@@ -50,15 +50,14 @@ function writeSidebarWidth(width: number) {
 // The host can remount the same UI module while the service keeps its quick-add counter.
 let handledHotkey = 0
 
-function SyncCircleButton({ state, running, enabled, warnings, syncStatus, statusColor, call, open, className = '' }: {
-  state?: Snapshot; running: boolean; enabled: boolean; warnings: string[]; syncStatus: string; statusColor: string
+function SyncCircleButton({ state, running, enabled, warnings, syncStatus, call, open, className = '' }: {
+  state?: Snapshot; running: boolean; enabled: boolean; warnings: string[]; syncStatus: string
   call: Call; open: Open; className?: string
 }) {
   return <button type="button" aria-label="同步" title={warnings.join('\n') || syncStatus} disabled={!state || running}
     onClick={() => { if (!enabled || warnings.length) open({ type: 'settings' }); else void call('sync') }}
     className={'relative grid size-7 shrink-0 cursor-pointer place-items-center rounded-full border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] p-0 text-[var(--tb-muted)] shadow-[var(--tb-shadow-xs)] transition-[background-color,border-color,color,transform] duration-150 motion-reduce:transition-none enabled:hover:border-[var(--tb-control-border)] enabled:hover:bg-[var(--tb-surface-2)] enabled:hover:text-[var(--tb-text)] enabled:active:scale-95 disabled:cursor-default disabled:opacity-45 ' + className}>
     <Icon name={warnings.length && !running ? 'alert' : 'sync'} className={'size-3.5 ' + (running ? 'motion-safe:animate-spin text-[var(--tb-warm)]' : '')} />
-    <span aria-hidden="true" className={'absolute -top-0.5 -right-0.5 size-2 rounded-full ring-2 ring-[var(--tb-rail)] ' + statusColor} />
   </button>
 }
 
@@ -82,8 +81,6 @@ function WorkspaceNav({ state, domain, choose, action, call, open, sidebarWidth,
   const lastSync = state?.settings.lastSyncAt
   const syncStatus = running ? '正在同步' : warnings.length ? '同步有警告' : !enabled ? '未启用同步'
     : lastSync != null ? `上次同步 ${localDateTime.format(lastSync)}` : '等待首次同步'
-  const statusColor = running ? 'bg-[var(--tb-warm)]' : warnings.length ? 'bg-[var(--tb-danger)]'
-    : enabled && lastSync != null ? 'bg-[var(--tb-success)]' : 'bg-[var(--tb-subtle)]'
   const sidebarStyle = { '--todo-sidebar-w': `${sidebarWidth}px` } as CSSProperties
 
   return <aside data-todo-sidebar style={sidebarStyle}
@@ -93,7 +90,7 @@ function WorkspaceNav({ state, domain, choose, action, call, open, sidebarWidth,
         <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-[var(--tb-warm)]" />
         <span className="truncate font-[family-name:var(--tb-display)] text-[13px] font-semibold text-[var(--tb-text)]">DeskTodo</span>
       </div>
-      <SyncCircleButton {...{ state, running, enabled, warnings, syncStatus, statusColor, call, open }} />
+      <SyncCircleButton {...{ state, running, enabled, warnings, syncStatus, call, open }} />
     </div>
     <Button tone="primary" className="min-w-0 justify-self-start !min-h-[30px] !rounded-[7px] !gap-1.5 !px-2.5 !py-1 !text-[13px] min-[840px]:mb-2.5 min-[840px]:w-full min-[840px]:!justify-start min-[840px]:!px-2.5" disabled={!state}
       onClick={() => open({ type: action.type })}><Icon name="plus" /><span className="truncate">{action.label}</span></Button>
@@ -114,7 +111,7 @@ function WorkspaceNav({ state, domain, choose, action, call, open, sidebarWidth,
     </nav>
     <span role="status" className="sr-only">{syncStatus}</span>
     <div className="flex items-center gap-1 min-[840px]:mt-auto min-[840px]:border-0 min-[840px]:border-t min-[840px]:border-solid min-[840px]:border-[var(--tb-border)] min-[840px]:pt-2">
-      <SyncCircleButton {...{ state, running, enabled, warnings, syncStatus, statusColor, call, open }} className="min-[840px]:hidden" />
+      <SyncCircleButton {...{ state, running, enabled, warnings, syncStatus, call, open }} className="min-[840px]:hidden" />
       <Button tone="quiet" aria-label="待办设置" title="待办设置" disabled={!state}
         className="!min-h-7 !gap-1.5 !px-1.5 !py-0.5 !text-[12px] !font-normal min-[840px]:min-w-0 min-[840px]:flex-1 min-[840px]:!justify-start min-[840px]:!px-2"
         onClick={() => open({ type: 'settings' })}>

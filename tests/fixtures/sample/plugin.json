@@ -2,11 +2,10 @@
   "id": "sample",
   "name": "Sample Plugin",
   "shortLabel": "Sample",
+  "description": "Compile-time host smoke fixture.",
   "version": "1.0.0",
   "minHostApi": 1,
   "icon": "sparkles",
   "accentColor": "#007f6b",
-  "order": 100,
-  "mainEntry": "main.ts",
-  "uiEntry": "ui.tsx"
+  "order": 100
 }

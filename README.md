@@ -1,6 +1,6 @@
 # Toolbox Desktop
 
-Windows 上的 Electron 插件宿主。侧栏打开已启用的插件，托盘和 `Ctrl+Alt+T` 呼出主窗。内置的 DeskTodo 提供待办、规划、思考和积分。用 `Ctrl+Alt+N` 聚焦快速添加待办。
+Windows 上的 Electron 效率工具箱。顶栏打开已启用的插件，`Ctrl+Alt+T` 呼出主窗。内置的 DeskTodo 提供待办、规划、思考和积分。用 `Ctrl+Alt+N` 聚焦快速添加待办。
 
 ## 构建和启动
 
@@ -13,28 +13,22 @@ npm run test:electron
 npm start
 ```
 
-`npm run build` 将签名的 DeskTodo 包放入 `apps/host/dist/baseline_plugins/`，使用下文的签名密钥配置。宿主启动时通过标准验签流程安装内置包，记录卸载状态，并激活清单中声明 `activateOnStartup` 的启用插件。
-
-`npm run test:electron` 使用已编译的 Preload 和渲染资源，在真实 Electron 中验证通用宿主及独立签名的 DeskTodo。测试生成的密钥和用户数据会在退出时清理。`npm start -- --silent` 只在托盘启动。
+`npm run build` 将主进程、沙箱 Preload 和 React 界面编译到 `apps/host/dist/`。`npm run test:electron` 使用临时用户目录，在真实 Electron 中验证窗口、插件生命周期、RPC、样式及 DeskTodo 的交互和数据持久化。
 
 ## 插件入口和样式
 
-- `packages/sdk` 导出 TypeScript 插件契约、`HOST_API_LEVEL` 和 `PluginActionBus`。
-- `packages/ui` 导出 React 组件和 Precision Pine 主题令牌。
-- `apps/host` 通过沙箱 Preload 为 React 壳提供白名单 IPC，并管理签名插件、快捷键、凭证、通知和浮窗。
+- `packages/sdk` 提供 TypeScript 插件契约、`HOST_API_LEVEL` 和 `PluginActionBus`。
+- `packages/ui` 提供共享 React 组件和主题令牌。宿主、共享组件和插件 UI 共用一遍 Tailwind v4 编译，无需插件专用样式表。
+- `apps/host` 提供窗口和沙箱 IPC，管理插件启停、快捷键、凭证和通知，不实现插件业务。
 
-使用 [sample 插件](tests/fixtures/sample/plugin.json) 作为入口结构示例。主进程入口默认导出 `DesktopPluginMain` 对象，插件页面默认导出接收 `PluginUIProps` 的 React 组件。页面可选导出 `getBadge()`，并通过主进程上下文的 `emit('badge', value)` 更新侧栏徽标。跨插件动作使用全局唯一的 ID，例如 `sample.inspect`。宿主在首次调用动作、RPC 或打开插件页面时激活该插件。
+新增插件时，在 `plugins/*` 下添加 workspace。参考 `plugins/todo`，将元数据以及主进程和界面入口作为独立的包导出，再分别加入宿主的 `src/main/registry.ts` 和 `src/renderer/registry.ts`。主进程入口默认导出 `DesktopPluginMain`，界面默认导出接收 `PluginUIProps` 的组件。插件可以通过 `getBadge()` 和 `emit('badge', value)` 提供顶栏徽标。
 
-UI 使用宿主提供的 React、React DOM、SDK 和组件库实例。编译后的 Tailwind 工具类在插件的 Shadow DOM 内生效，主题变量继承自宿主。插件可将静态资源放在 `assets/` 目录，并通过 `new URL('./assets/example.png', import.meta.url)` 引用它们。插件代码需来自受信发布者，主进程入口拥有 Node.js 运行权限。
+启用的插件在首次打开页面、调用 RPC 或执行其跨插件动作时激活。清单声明 `activateOnStartup` 的启用插件会随应用启动。关闭插件开关会停止插件，保留数据和凭证。
 
-## 签名和侧载
+## 用户数据和跨端同步
 
-```sh
-node tools/pack-plugin.mjs <pluginDir> [--key <privatePemPath>] [--out <outDir>]
-```
+v0.3 沿用 v0.2 的 `settings.json`、`window.json`、`<userData>/plugins/todo/data` 与 `<userData>/secrets/todo`。插件启用开关迁移至 `plugins-state.json`，旧文件不会被删除。Todo 同步继续以 `contract/sync-contract.md` 和 `contract/golden/` 为跨端契约。
 
-签名私钥按 `--key`、`TOOLBOX_SIGNING_KEY` 指定的 PEM 路径、相邻 `../mobile/keystore/pi-hot-signing-private.pem` 的顺序查找。默认输出到 `out/`。侧载时在插件管理选择 `<id>.tbdx` 或 `<id>-<version>.tbdx`，对应的 `.tbdx.manifest.json` 放在同一目录。
+## 发布和更新
 
-归档为 ZIP，包含 `plugin.json`、`main.mjs`、`ui.mjs` 和可选 `assets/`。签名输入是 UTF-8 紧凑 JSON，键顺序为 `id`、`version`、`minHostApi`、`size`、`sha256`。`sha256` 为整个 ZIP 的小写十六进制摘要，`signature` 为 ECDSA P-256 / SHA-256 的 Base64 DER 签名。宿主使用内置公钥，在解包前验证签名、大小、摘要、API 级别及 ZIP 路径。
-
-宿主在 `<userData>/installed_plugins/<id>/` 管理 `current`、`previous` 和 `staged`。插件主进程入口连续两次启动或激活失败时，宿主尝试回退到上一签名版本。卸载会删除已安装版本，保留 `<userData>/plugins/<id>/data/` 和该插件加密凭证。
+`npm run dist:win` 构建 `release/ToolboxDesktop-Setup.exe` 与 `release/win-unpacked/ToolboxDesktop.exe`。内置插件随宿主一同发布，不单独安装或热更新。在「插件管理」中点击「检查更新」，从「全局设置」配置的 GitHub 仓库（默认 `haaharden/toolbox-desktop`）获取最新宿主 Release。

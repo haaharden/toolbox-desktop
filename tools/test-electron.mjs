@@ -1,44 +1,36 @@
 import { execFile } from 'node:child_process'
-import { generateKeyPairSync } from 'node:crypto'
 import { cp, mkdir, mkdtemp, rm, rmdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import electron from 'electron'
 import { build } from 'esbuild'
-import { packPlugin } from './pack-plugin.mjs'
+import { build as buildRenderer } from 'vite'
 
 const parent = resolve('apps/host/build')
 await mkdir(parent, { recursive: true })
 const work = await mkdtemp(join(parent, 'electron-smoke-'))
+const renderer = join(work, 'renderer')
 try {
-  const { publicKey, privateKey } = generateKeyPairSync('ec', {
-    namedCurve: 'prime256v1',
-    publicKeyEncoding: { format: 'pem', type: 'spki' },
-    privateKeyEncoding: { format: 'pem', type: 'pkcs8' },
-  })
-  const key = join(work, 'temporary.pem')
-  const signed = join(work, 'signed')
-  await writeFile(key, privateKey, { mode: 0o600 })
-  await Promise.all([
-    packPlugin('tests/fixtures/sample', { key, out: signed }),
-    packPlugin('plugins/todo', { key, out: join(work, 'todo-baseline') }),
-  ])
-  await rm(key)
   await Promise.all([
     cp('apps/host/dist/preload.cjs', join(work, 'preload.cjs')),
-    cp('apps/host/dist/renderer', join(work, 'renderer'), { recursive: true }),
-    writeFile(join(work, 'package.json'), JSON.stringify({ name: 'toolbox-electron-smoke', main: 'main.mjs' })),
+    writeFile(join(work, 'package.json'), JSON.stringify({ name: 'toolbox-electron-smoke', version: '0.3.0', main: 'main.mjs' })),
     build({ bundle: true, entryPoints: ['tests/fixtures/electronSmoke.ts'], outfile: join(work, 'main.mjs'),
-      platform: 'node', format: 'esm', target: 'node24', external: ['electron', 'yauzl'],
-      define: { SMOKE_KEY: JSON.stringify(publicKey) } }),
+      platform: 'node', format: 'esm', target: 'node24', external: ['electron'] }),
+    buildRenderer({ configFile: resolve('apps/host/vite.config.ts'), logLevel: 'warn', build: { outDir: renderer }, plugins: [{
+      name: 'sample-smoke-registry', enforce: 'pre',
+      resolveId(id, importer) {
+        if (id === './registry' && importer?.endsWith('/PluginSurface.tsx')) return resolve('tests/fixtures/sample/registry.ts')
+      },
+    }] }),
   ])
   async function smoke(...args) {
-    const { stdout, stderr } = await promisify(execFile)(electron, [work, '--silent', '--toolbox-smoke', ...args], { timeout: 30_000, windowsHide: true })
+    const { stdout, stderr } = await promisify(execFile)(electron, [work, '--toolbox-smoke', ...args], { timeout: 45_000, windowsHide: true })
     if (stdout) process.stdout.write(stdout)
     if (stderr) process.stderr.write(stderr)
   }
   await smoke()
-  await cp(join(work, 'todo-baseline'), join(work, 'baseline_plugins'), { recursive: true })
+  await rm(renderer, { recursive: true, force: true })
+  await cp('apps/host/dist/renderer', renderer, { recursive: true })
   await smoke('--todo-smoke')
 } catch (error) {
   if (error.stdout) process.stdout.write(error.stdout)

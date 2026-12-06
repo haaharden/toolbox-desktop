@@ -6,14 +6,12 @@ export interface PluginManifest {
   id: string
   name: string
   shortLabel: string
+  description: string
   version: string
   minHostApi: number
   icon: string
   accentColor: string
   order: number
-  mainEntry: string
-  uiEntry: string
-  githubRepo?: string
   activateOnStartup?: boolean
 }
 

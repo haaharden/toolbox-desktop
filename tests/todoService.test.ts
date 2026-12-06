@@ -1,10 +1,8 @@
-import { execFile } from 'node:child_process'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
-import { promisify } from 'node:util'
+import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { PluginActionBus } from '@toolbox/sdk'
-import type { PluginHostContext } from '@toolbox/sdk'
+import type { DesktopPluginMain, PluginHostContext } from '@toolbox/sdk'
 import { PluginManager } from '../apps/host/src/main/pluginManager'
 import { dayKey, isToday } from '../plugins/todo/src/dates'
 import { GithubContents } from '../plugins/todo/src/main/githubSync'
@@ -13,8 +11,9 @@ import { decodeDocument, reminder } from '../plugins/todo/src/model'
 import { TodoService } from '../plugins/todo/src/main/service'
 import { Storage } from '../plugins/todo/src/main/storage'
 import { Edit, toggleSubtaskToday } from '../plugins/todo/src/ui/editors'
-import { bundle, keys, manifest, scratch } from './support'
-import { signBundle } from '../tools/pack-plugin.mjs'
+import { builtinPlugins } from '../apps/host/src/main/registry'
+import sampleManifest from './fixtures/sample/plugin.json'
+import { scratch } from './support'
 
 const now = Date.parse('2026-12-05T23:45:01.012Z')
 function context(dataDir: string) {
@@ -625,18 +624,13 @@ it('rotates distinct startup backups and recovers a corrupt document without ove
   expect((await readdir(directory)).some(name => name.startsWith('todos.json.corrupt-'))).toBe(true)
 })
 
-it('packs the real Todo plugin, verifies baseline installation, executes actions from another plugin and honors uninstall', async () => {
-  const { privateKey, publicKey } = keys()
+it('starts the built-in Todo plugin, executes actions from another plugin and keeps data when disabled', async () => {
   const directory = await scratch()
-  const keyPath = join(directory, 'test-signing.pem')
-  const out = join(directory, 'baseline_plugins')
-  await writeFile(keyPath, privateKey)
-  const { stdout } = await promisify(execFile)(process.execPath, [resolve('tools/pack-plugin.mjs'), resolve('plugins/todo'), '--key', keyPath, '--out', out])
-  expect(stdout).toContain('Packaged todo')
-  expect((await readdir(out)).sort()).toEqual(['todo-1.2.0.tbdx', 'todo-1.2.0.tbdx.manifest.json', 'todo.tbdx', 'todo.tbdx.manifest.json'])
   const { ctx } = context(directory)
-  const caller = await bundle('1.0.0', `export default { onActivate() {}, rpc: { add(payload, ctx) { return ctx.actions.execute('todo_add_task',payload) } } }`)
-  const manager = () => new PluginManager({ root: directory, publicKey, baselineDir: out, services: () => ctx })
+  const registry = [...builtinPlugins, { manifest: sampleManifest, load: async () => ({ default: {
+    onActivate() {}, rpc: { add: (payload, caller) => caller.actions.execute('todo_add_task', payload) },
+  } satisfies DesktopPluginMain }) }]
+  const manager = () => new PluginManager({ root: directory, plugins: registry, services: () => ctx })
   const host = manager()
   await host.start()
   try {
@@ -645,7 +639,6 @@ it('packs the real Todo plugin, verifies baseline installation, executes actions
     expect(host.actions.listEnabledActions().map(item => item.id).sort()).toEqual([
       'journal_list', 'journal_save', 'plan_list', 'thought_list', 'todo_add_task', 'todo_complete_task', 'todo_list_today',
     ])
-    await host.install(caller.bytes, signBundle(caller.bytes, manifest, privateKey))
     const item = host.list().find(item => item.id === 'sample')!
     const created = await host.invoke('sample', item.revision, 'add', { text: 'From a different plugin', scope: 'day' }) as { id: string; text: string }
     expect(created.text).toBe('From a different plugin')
@@ -655,14 +648,14 @@ it('packs the real Todo plugin, verifies baseline installation, executes actions
     expect(journal).toMatchObject({ mood: '平静' })
     await expect(host.actions.execute('journal_list', { include_content: false })).resolves.toMatchObject({ total: 1, entries: [{ preview: 'Cross-plugin journal' }] })
     expect(await readFile(join(directory, 'plugins', 'todo', 'data', 'todos.json'), 'utf8')).toContain(created.text)
-    await host.uninstall('todo')
+    await host.setEnabled('todo', false)
   } finally { await host.stop() }
   const restarted = manager()
   try {
     await restarted.start()
-    expect(restarted.list().map(value => value.id)).not.toContain('todo')
-    await restarted.installFiles(join(out, 'todo.tbdx'))
-    expect(restarted.list().some(value => value.id === 'todo')).toBe(true)
+    expect(restarted.list().find(value => value.id === 'todo')?.status).toBe('disabled')
+    await expect(restarted.actions.execute('todo_list_today', {})).rejects.toThrow('unavailable')
+    await restarted.setEnabled('todo', true)
     await expect(restarted.actions.execute('todo_list_today', { include_done: true })).resolves.toMatchObject({ todos: [{ text: 'From a different plugin', done: true }] })
   } finally { await restarted.stop() }
-}, 20_000)
+})

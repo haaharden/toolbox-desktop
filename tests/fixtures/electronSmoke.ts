@@ -8,18 +8,20 @@ import { app, screen } from 'electron'
 import { SecretStore } from '../../apps/host/src/main/storage'
 import { desktopCipher, launch } from '../../apps/host/src/main/host'
 import { todoSmoke } from './electronTodoSmoke'
-
-declare const SMOKE_KEY: string
+import sampleManifest from './sample/plugin.json'
 
 async function run() {
   const data = join(import.meta.dirname, 'userdata')
   mkdirSync(data)
   const windowFile = join(data, 'window.json')
   writeFileSync(windowFile, JSON.stringify({ x: 100_000, y: 100_000, width: 560, height: 600, maximized: false }))
-  writeFileSync(join(data, 'settings.json'), JSON.stringify({ theme: 'dark' }))
+  const settingsFile = join(data, 'settings.json')
+  const savedSettings = { theme: 'dark', startOnLogin: false, accelerator: 'Ctrl+Alt+Shift+F10', updateRepo: 'owner/desktop', plugins: { sample: false } }
+  writeFileSync(settingsFile, JSON.stringify(savedSettings))
+  writeFileSync(join(data, 'plugins-state.json'), '{"sample":false}')
   copyFileSync(resolve('apps/host/dist/icon.png'), join(import.meta.dirname, 'icon.png'))
   app.setPath('userData', data)
-  const host = await launch(SMOKE_KEY)
+  const host = await launch([{ manifest: sampleManifest, load: () => import('./sample/main') }])
   assert(host)
   const { manager, win: { window } } = host
   const contents = window.webContents
@@ -75,7 +77,7 @@ async function run() {
       hasSettingsBtn: Boolean(nav?.querySelector('button[aria-label="全局设置"]')),
     };
   })()`)
-  assert(topbarGeometry.height > 0 && topbarGeometry.height <= 36 && topbarGeometry.mainLeft === 0
+  assert(topbarGeometry.height === 34 && topbarGeometry.mainLeft === 0
     && topbarGeometry.hasNav && topbarGeometry.hasPluginsBtn && topbarGeometry.hasSettingsBtn, JSON.stringify(topbarGeometry))
   assert.equal(await runJS('typeof window.require === "undefined" && typeof window.toolboxHost.ipcRenderer === "undefined"'), true)
   assert.equal(window.isMinimized(), false)
@@ -100,21 +102,10 @@ async function run() {
   assert.deepEqual(await state(), { maximized: false, fullscreen: false })
 
   const activate = manager.activate.bind(manager)
-  const readRendererFile = manager.readRendererFile.bind(manager)
-  let uiReads = 0
-  let styleReads = 0
-  let finishSurfaceRequests!: () => void
-  const surfaceRequests = new Promise<void>(resolve => { finishSurfaceRequests = resolve })
-  manager.readRendererFile = async (id, name, revision) => {
-    if (name === 'ui.mjs') uiReads++
-    if (name === 'assets/toolbox-utilities.css') styleReads++
-    if (uiReads && styleReads) finishSurfaceRequests()
-    return readRendererFile(id, name, revision)
-  }
   let allowActivation!: () => void
   const activationGate = new Promise<void>(resolve => { allowActivation = resolve })
   manager.activate = async (...args) => { await activationGate; return activate(...args) }
-  await manager.installFiles(join(import.meta.dirname, 'signed', 'sample.tbdx'))
+  await manager.setEnabled('sample', true)
   const loading = 'document.querySelector("main [role=status]")'
   await until(loading + '?.textContent === "正在打开插件…"')
   const loadingInView = await runJS(`(() => {
@@ -123,21 +114,15 @@ async function run() {
     return status.height > 0 && status.top >= viewport.top && status.bottom <= viewport.bottom
   })()`)
   assert.equal(loadingInView, true, 'plugin loading status must be inside the scroll viewport')
-  await Promise.race([
-    surfaceRequests,
-    setTimeout(5000, undefined, { ref: false }).then(() => { throw new Error('Surface requests waited for activation') }),
-  ])
-  assert.equal(uiReads, 1, 'the plugin UI should load while activation is pending')
-  assert.equal(styleReads, 1, 'plugin styles should load while activation is pending')
+  const uiLoads = 'Number(document.documentElement.dataset.sampleLoads || 0)'
+  await until(uiLoads + ' === 1')
   allowActivation()
   manager.activate = activate
-  const sample = 'document.querySelector("main [class~=min-h-full]")?.shadowRoot?.querySelector("[data-sample]")'
+  const sample = 'document.querySelector("main [data-sample]")'
   await until(sample + '?.textContent.includes("Count 0")')
-  assert.equal(await runJS('getComputedStyle(' + sample + ').paddingTop'), '13px')
-  assert.equal(await runJS('getComputedStyle(' + sample + ').translate.split(" ")[0]'), '17px')
-  const translationRegistrations = `document.adoptedStyleSheets.flatMap(sheet => Array.from(sheet.cssRules))
-    .filter(rule => rule instanceof CSSPropertyRule && rule.name === '--tw-translate-y').length`
-  assert.equal(await runJS(translationRegistrations), 1)
+  assert.equal(await runJS('getComputedStyle(' + sample + ').paddingTop'), '12px')
+  assert.equal(await runJS('getComputedStyle(' + sample + ').translate'), '0px -1px')
+  assert.equal(await runJS('document.styleSheets.length'), 1)
   assert.equal(await runJS('getComputedStyle(document.querySelector("main")).overflowY'), 'auto')
   await until(button('Sample Plugin 3') + ' !== null')
 
@@ -176,6 +161,7 @@ async function run() {
   await until(button('Sample Plugin 4') + ' !== null')
   await runJS('window.toolboxHost.updateSettings({ theme: "light" })')
   await until(sample + '?.dataset.theme === "light"')
+  assert.deepEqual(JSON.parse(readFileSync(settingsFile, 'utf8')), { ...savedSettings, theme: 'light' })
   assert.equal(await runJS('getComputedStyle(document.documentElement).colorScheme'), 'light')
   assert.equal(window.getBackgroundColor().toLowerCase(), '#faf9f6')
   await runJS(`(() => {
@@ -190,34 +176,28 @@ async function run() {
   assert.equal(await runJS('document.body.innerText.includes("更新源")'), true)
   assert.equal(await runJS(sample + '.getClientRects().length'), 0)
   await click('插件管理')
-  await until('document.body.innerText.includes("1 个已安装插件")')
+  await until('document.body.innerText.includes("1 个内置插件")')
   assert.equal(await runJS('Boolean(document.querySelector("[data-host-version-bar]")) && document.body.innerText.includes("检查更新")'), true)
-  await click('卸载 Sample Plugin')
-  await until('document.querySelector("dialog")?.matches(":modal")')
-  window.emit('blur')
-  assert.equal(window.isVisible(), true)
-  await runJS('Array.from(document.querySelectorAll("dialog button")).find(button => button.textContent === "取消").click()')
-  await until('document.querySelector("dialog")?.open === false')
+  assert.equal(await runJS(`document.querySelector('[data-host-version-bar]').textContent.includes('v0.3.0')`), true)
   await click('Sample Plugin 4')
   await until(sample + '?.getClientRects().length')
   assert.equal(await runJS(sample + '.textContent.includes("Count 1")'), true)
   assert.equal(await runJS('document.querySelector("main").scrollTop'), 180)
-  assert.equal(styleReads, 1)
-  assert.equal(uiReads, 1)
-  assert.equal(await runJS(translationRegistrations), 1)
+  assert.equal(await runJS(uiLoads), 1)
 
   await manager.setEnabled('sample', false)
   await until('!(' + sample + ')')
   await manager.setEnabled('sample', true)
   await until(sample + '?.textContent.includes("Count 0")')
-  assert.equal(styleReads, 2)
-  assert.equal(uiReads, 2)
+  assert.equal(await runJS(uiLoads), 1)
   assert.deepEqual(rendererErrors, [])
-  for (const path of ['main.mjs', 'plugin.json', '../state.json', '%2e%2e%2fstate.json']) {
-    const url = JSON.stringify('toolbox-plugin://sample/' + path)
-    assert.equal(await runJS('fetch(' + url + ').then(response => response.ok, () => false)'), false)
+  const headers = await runJS('fetch(location.href).then(r => [r.headers.get("content-security-policy"), r.headers.get("x-content-type-options"), r.headers.get("cache-control")])')
+  assert.deepEqual(headers, ["default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", 'nosniff', 'no-cache'])
+  assert.equal(await runJS('fetch(document.querySelector("link[rel=stylesheet]").href).then(r => r.headers.get("cache-control"))'), 'public, max-age=31536000, immutable')
+  for (const path of ['/main.mjs', '/preload.cjs', '/assets/%2e%2e%2fsettings.json']) {
+    assert.equal(await runJS('fetch(' + JSON.stringify('toolbox://host' + path) + ').then(response => response.status)'), 404)
   }
-  console.log('Electron ' + process.versions.electron + ' | taskbar window, minimize and restore, maximize, F11 fullscreen, bounds, theme, modal, plugin keep-alive, signed UI/RPC and protocol isolation passed')
+  console.log('Electron ' + process.versions.electron + ' | taskbar window, minimize and restore, maximize, F11 fullscreen, bounds, theme, plugin keep-alive, compiled UI/RPC, one stylesheet and protocol isolation passed')
   const stop = manager.stop.bind(manager)
   let stopped = false
   manager.stop = async () => { await stop(); stopped = true }
@@ -232,5 +212,5 @@ async function run() {
   await Promise.all([next('closed'), click('关闭并退出')])
 }
 
-const smoke = process.argv.includes('--todo-smoke') ? () => todoSmoke(SMOKE_KEY) : run
+const smoke = process.argv.includes('--todo-smoke') ? todoSmoke : run
 void smoke().catch(error => { console.error(error); app.exit(1) })
