@@ -113,13 +113,26 @@ export async function todoSmoke() {
   await click(visibleRow)
   await wait('dialog[open] input[name="hasReminder"]')
   assert.equal(await evaluate(`${element('dialog[open]')}.textContent.includes('提醒时区')`), false)
-  await evaluate(`(() => {
-    const label = [...${element('dialog[open]')}.querySelectorAll('label')].find(label => label.textContent === '设置提醒');
-    label.querySelector('input').click();
-  })()`)
+  const snapshotToday = (await todoRpc('state') as Snapshot).today
+  const snapshotTomorrow = new Date(Date.parse(snapshotToday) + 86_400_000).toISOString().slice(0, 10)
+  const schedule = 'dialog[open] [aria-label="排期"]'
+  const reminderDate = 'dialog[open] input[name="reminderDate"]'
+  assert(await button('今天', schedule))
+  await wait(reminderDate, '&& ' + element(reminderDate) + '.value === ' + JSON.stringify(snapshotToday))
+  assert(await button('明天', schedule))
+  await wait(reminderDate, '&& ' + element(reminderDate) + '.value === ' + JSON.stringify(snapshotTomorrow))
+  assert(await button('指定日期', schedule))
+  const custom = '2099-03-11'
+  await fill('dialog[open] input[type="date"][name="planTarget"]', custom)
+  await wait(reminderDate, '&& ' + element(reminderDate) + '.value === ' + JSON.stringify(custom))
+  assert(await button('不限日期', schedule))
+  assert.equal(await evaluate(element(reminderDate) + ' === null'), true)
   await click('dialog[open] button[type="submit"]')
   await wait(visibleCard, '&& !' + element(visibleCard) + '.textContent.includes("强提醒")')
   assert.equal((await currentTask())?.reminder, null)
+  assert.equal((await currentTask())?.planScope, 'backlog')
+  assert.equal((await currentTask())?.planTarget, null)
+  await todoRpc('saveTodo', { id: taskId, planScope: 'day', planTarget: snapshotToday })
   assert(await button('今日', workspace))
   await wait(visibleTitle, '&& ' + element(visibleTitle) + '.textContent === ' + JSON.stringify(task))
   await click(visibleRow)

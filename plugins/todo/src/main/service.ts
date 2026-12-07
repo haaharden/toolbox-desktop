@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import type { PluginHostContext } from '@toolbox/sdk'
+import type { HostActivity, PluginHostContext } from '@toolbox/sdk'
 import { dayKey, localZone } from '../dates'
 import { documentKeys, settingsDecoder, validZone } from '../model'
 import type { DocumentKey, Documents, Settings, Snapshot, SyncStatus, Todo } from '../model'
@@ -10,8 +10,11 @@ import { rewardCatalogEmpty, revoke, seedRewards } from './rewards'
 import { handlers } from './rpc'
 import { advanceReminders, dueReminders, nextReminderWakeAt } from './scheduler'
 import { Storage } from './storage'
+import { monotonicTs, todoEffectiveTs } from './timestamps'
 
 const secretKey = 'github_pat'
+const focusCooldown = 15_000
+const flushTimeout = 2_500
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
 type ChangeOrigin = 'local' | 'cloud' | 'preferences'
 type Undo = { before: Todo[]; after: Map<string, Todo>; ledger: Set<string> }
@@ -26,7 +29,8 @@ export class TodoService {
   private sync: SyncStatus = { running: false, warnings: {} }
   private chain = Promise.resolve()
   private syncRun?: Promise<void>
-  private followUpSync = false
+  private syncRequested = false
+  private lastSyncAttempt?: number
   private connection = new AbortController()
   private debounce?: ReturnType<typeof setTimeout>
   private syncTimer?: ReturnType<typeof setInterval>
@@ -34,12 +38,15 @@ export class TodoService {
   private backupTimer?: ReturnType<typeof setTimeout>
   private backupRun?: Promise<void>
   private ready = false
+  private stopping = false
   private remoteEmpty = false
   private revision = 0
   private quickAdd = 0
   private today = ''
   private undo?: Undo
   private reminderBusy = false
+  private reminderSync?: Promise<void>
+  private suspended = false
 
   constructor(private readonly ctx: PluginHostContext, private readonly fetcher = fetch, readonly clock = Date.now, zone = localZone) {
     this.zone = validZone(zone)
@@ -61,8 +68,8 @@ export class TodoService {
     this.pat = pat
     this.today = dayKey(this.clock(), this.zone)
     this.ready = true
-    this.scheduleReminder()
-    this.scheduleSync(true)
+    this.restartSyncTimer()
+    this.hostActivity('focus')
     this.ctx.registerHotkey('quick-add', 'Ctrl+Alt+N', () => {
       this.quickAdd++
       this.ctx.window.focusPlugin(this.ctx.pluginId)
@@ -72,14 +79,22 @@ export class TodoService {
   }
 
   async stop() {
-    this.ready = false
-    this.connection.abort()
+    this.stopping = true
     clearInterval(this.syncTimer)
     clearTimeout(this.reminderTimer)
     clearTimeout(this.backupTimer)
-    clearTimeout(this.debounce)
-    await Promise.all([this.backupRun, this.syncRun?.catch(() => {})])
-    await this.chain
+    if (this.clearDebounce()) this.syncRequested = true
+
+    let deadline: ReturnType<typeof setTimeout> | undefined
+    const flush = this.chain.then(() => this.drainSync()).catch(error => this.warnSync(error))
+    try {
+      await Promise.race([flush, new Promise<void>(resolve => { deadline = setTimeout(resolve, flushTimeout) })])
+    } finally {
+      clearTimeout(deadline)
+      this.ready = false
+      this.connection.abort()
+    }
+    await Promise.all([this.backupRun, this.chain])
   }
 
   private state(): Snapshot {
@@ -92,10 +107,11 @@ export class TodoService {
 
   private publish() {
     this.revision++
-    if (this.ready) this.ctx.emit('state', this.state())
+    if (this.ready && !this.stopping) this.ctx.emit('state', this.state())
   }
 
-  private locked<T>(job: () => Promise<T>) {
+  private locked<T>(job: () => Promise<T>, syncing = false) {
+    if (this.stopping && !syncing) return Promise.reject(new Error('待办插件已停止'))
     const pending = this.chain.then(() => {
       if (!this.ready) throw new Error('待办插件已停止')
       return job()
@@ -158,8 +174,9 @@ export class TodoService {
       const now = this.clock()
       for (const previous of action.before) {
         const index = draft.todos.todos.findIndex(row => row.id === previous.id)
-        if (index < 0 || canonical(draft.todos.todos[index]) !== canonical(action.after.get(previous.id))) throw new Error('待办已更新，无法撤销这次操作')
-        draft.todos.todos[index] = { ...previous, updatedAt: now }
+        const current = draft.todos.todos[index]
+        if (!current || canonical(current) !== canonical(action.after.get(previous.id))) throw new Error('待办已更新，无法撤销这次操作')
+        draft.todos.todos[index] = { ...previous, updatedAt: monotonicTs(now, todoEffectiveTs(current)) }
       }
       revoke(draft.rewards, row => action.ledger.has(row.id), now)
       await this.write(draft, this.settings, 'local', now)
@@ -192,13 +209,17 @@ export class TodoService {
       }
       this.pat = pat
       if (changed) {
+        const refreshing = this.reminderSync !== undefined
         this.connection.abort()
         this.connection = new AbortController()
-        this.syncRun = undefined
-        this.followUpSync = false
+        this.syncRun = this.reminderSync = undefined
+        this.syncRequested = false
+        this.lastSyncAttempt = undefined
         this.remoteEmpty = false
         this.sync = { running: false, warnings: {} }
-        this.scheduleSync(true)
+        this.restartSyncTimer()
+        this.scheduleSync()
+        if (refreshing) this.hostActivity('focus')
       }
       this.publish()
       return this.snapshot()
@@ -223,31 +244,72 @@ export class TodoService {
     })
   }
 
-  private scheduleSync(restartInterval = false) {
-    const enabled = this.settings.githubSyncEnabled && this.pat
-    if (restartInterval) {
-      clearInterval(this.syncTimer)
-      this.syncTimer = enabled ? setInterval(() => this.runSync(), 300_000) : undefined
-    }
+  private syncConfigured() {
+    return this.settings.githubSyncEnabled && this.settings.githubSyncRepo && this.pat
+  }
+
+  private restartSyncTimer() {
+    clearInterval(this.syncTimer)
+    this.syncTimer = this.syncConfigured() && !this.stopping
+      ? setInterval(() => this.backgroundSync(), 300_000) : undefined
+  }
+
+  private clearDebounce() {
+    const pending = this.debounce !== undefined
     clearTimeout(this.debounce)
     this.debounce = undefined
-    if (enabled) this.debounce = setTimeout(() => {
+    return pending
+  }
+
+  private scheduleSync() {
+    this.clearDebounce()
+    if (!this.syncConfigured()) return
+    if (this.stopping) this.syncRequested = true
+    else this.debounce = setTimeout(() => {
       this.debounce = undefined
-      if (this.syncRun) this.followUpSync = true
-      else this.runSync()
+      this.backgroundSync(true)
     }, 3_000)
   }
 
-  private runSync() {
-    if (this.ready && this.settings.githubSyncEnabled && this.pat && !this.syncRun) {
-      const pat = this.pat
-      void this.startSync(pat).catch(error => console.warn('Todo sync:', githubErrorMessage(error, pat)))
+  private warnSync(error: unknown, pat = this.pat) { console.warn('Todo sync:', githubErrorMessage(error, pat)) }
+
+  private backgroundSync(queue = false) {
+    const pat = this.pat
+    void this.requestSync(queue)?.catch(error => this.warnSync(error, pat))
+  }
+
+  hostActivity(activity: HostActivity) {
+    if (!this.ready || this.stopping) return
+    if (activity === 'suspend') {
+      this.suspended = true
+      clearTimeout(this.reminderTimer)
+      return
     }
+    if (activity === 'resume') this.suspended = false
+    if (this.suspended || this.reminderSync) return
+    const elapsed = this.clock() - (this.lastSyncAttempt ?? -Infinity)
+    const run = this.syncRun ?? (elapsed < 0 || elapsed >= focusCooldown ? this.requestSync() : undefined)
+    if (!run) {
+      this.scheduleReminder()
+      return
+    }
+    const pat = this.pat
+    this.reminderSync = run
+    clearTimeout(this.reminderTimer)
+    void run.catch(error => this.warnSync(error, pat)).finally(() => {
+      if (this.reminderSync !== run) return
+      this.reminderSync = undefined
+      this.scheduleReminder()
+    })
+  }
+
+  private remindersPaused() {
+    return !this.ready || this.stopping || this.suspended || this.reminderSync !== undefined
   }
 
   private scheduleReminder(minimumDelay = 1) {
     clearTimeout(this.reminderTimer)
-    if (!this.ready || this.reminderBusy) return
+    if (this.remindersPaused() || this.reminderBusy) return
     const now = this.clock(), date = dayKey(now, this.zone)
     const wake = date === this.today ? nextReminderWakeAt(this.docs.todos, this.settings, now, date, this.zone) : now
     this.reminderTimer = setTimeout(() => {
@@ -256,11 +318,12 @@ export class TodoService {
   }
 
   async reminderTick() {
-    if (!this.ready || this.reminderBusy) return
+    if (this.remindersPaused() || this.reminderBusy) return
     this.reminderBusy = true
     let retryDelay: number | undefined
     try {
       const due = await this.locked(async () => {
+        if (this.remindersPaused()) return
         const now = this.clock(), date = dayKey(now, this.zone)
         const due = dueReminders(this.docs.todos, this.settings, now, date, this.zone)
         let changed = false
@@ -276,7 +339,7 @@ export class TodoService {
         }
         return due
       })
-      if (this.ready) {
+      if (due && this.ready && !this.stopping) {
         for (const task of due.todos) this.notify('待办提醒', task.text, task.strongAlert)
         for (const habit of due.habits) this.notify('习惯提醒', habit.name, habit.strongAlert === true)
       }
@@ -294,22 +357,35 @@ export class TodoService {
   }
 
   async syncNow(): Promise<Snapshot> {
-    if (this.syncRun) await this.syncRun
-    else if (this.ready && this.settings.githubSyncEnabled && this.pat) await this.startSync(this.pat)
+    if (!this.stopping) await this.drainSync(true)
     return this.snapshot()
   }
 
-  private startSync(pat: string) {
-    clearTimeout(this.debounce)
-    this.debounce = undefined
+  private async drainSync(force = false) {
+    const signal = this.connection.signal
+    while (this.ready && !signal.aborted) {
+      const pending = this.clearDebounce() || this.syncRequested
+      const run = force || pending ? this.requestSync(pending) : this.syncRun
+      if (!run) return
+      await run
+      force = false
+    }
+  }
+
+  private requestSync(queue = false) {
+    const pat = this.syncConfigured()
+    if (!this.ready || !pat || this.connection.signal.aborted) return
+    if (this.syncRun) {
+      if (queue) this.syncRequested = true
+      return this.syncRun
+    }
+    this.clearDebounce()
+    this.syncRequested = false
     const signal = this.connection.signal, repo = this.settings.githubSyncRepo
     const run = Promise.resolve().then(() => this.syncAll(repo, pat, signal)).finally(() => {
       if (this.syncRun !== run) return
       this.syncRun = undefined
-      if (this.followUpSync) {
-        this.followUpSync = false
-        if (this.debounce === undefined) this.runSync()
-      }
+      if (this.syncRequested) this.backgroundSync()
     })
     this.syncRun = run
     return run
@@ -330,9 +406,10 @@ export class TodoService {
         if (signal.aborted) return
         const now = this.clock()
         if (await this.write(this.docs, { ...this.settings, lastSyncAt: now }, 'cloud', now)) this.publish()
-      })
+      }, true)
     } catch (error) { warnings.connection = githubErrorMessage(error, pat) }
     if (!signal.aborted) {
+      this.lastSyncAttempt = this.clock()
       this.remoteEmpty = remoteEmpty
       this.sync = { running: false, warnings }
       this.publish()
@@ -344,6 +421,6 @@ export class TodoService {
       const { document, settled } = update(this.docs[key])
       if (await this.write({ ...this.docs, [key]: document }, this.settings, 'cloud', this.clock())) this.publish()
       return settled
-    })
+    }, true)
   }
 }

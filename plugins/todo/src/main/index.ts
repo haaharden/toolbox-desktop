@@ -18,6 +18,7 @@ const entry: DesktopPluginMain = {
     service = undefined
     await active?.stop()
   },
+  onHostActivity(activity) { service?.hostActivity(activity) },
   actions: pluginActions(current),
   get rpc() { return current().rpc },
 }

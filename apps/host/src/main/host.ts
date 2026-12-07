@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { app, globalShortcut, ipcMain, nativeTheme, Notification, safeStorage, session, shell } from 'electron'
+import { app, globalShortcut, ipcMain, nativeTheme, Notification, powerMonitor, safeStorage, session, shell } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
 import { Hotkeys } from './hotkeys'
 import { PluginManager } from './pluginManager'
@@ -175,19 +175,32 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     })
   }
 
+  const focusPlugins = () => manager.hostActivity('focus')
+  const suspendPlugins = () => manager.hostActivity('suspend')
+  const resumePlugins = () => manager.hostActivity('resume')
+  win.window.on('focus', focusPlugins)
+  powerMonitor.on('suspend', suspendPlugins)
+  powerMonitor.on('resume', resumePlugins)
+
   let exiting = false
+  let stopped = false
   let updateTimer: ReturnType<typeof setTimeout> | undefined
   app.on('window-all-closed', () => app.quit())
   app.on('before-quit', event => {
-    if (exiting) return
+    if (stopped) return
     event.preventDefault()
+    if (exiting) return
     exiting = true
+    win.window.off('focus', focusPlugins)
+    powerMonitor.off('suspend', suspendPlugins)
+    powerMonitor.off('resume', resumePlugins)
     clearTimeout(updateTimer)
     globalShortcut.unregisterAll()
-    const timeout = setTimeout(() => app.exit(0), 3000)
-    const stopped = Promise.allSettled([startup, updater.stop()]).then(() => manager.stop())
-    void Promise.allSettled([stopped, win.stop(), updating]).then(() => {
+    const timeout = setTimeout(() => app.exit(0), 4_000)
+    const stopPlugins = startup.catch(() => {}).then(() => manager.stop())
+    void Promise.allSettled([stopPlugins, updater.stop(), win.stop(), updating]).then(() => {
       clearTimeout(timeout)
+      stopped = true
       app.quit()
     })
   })

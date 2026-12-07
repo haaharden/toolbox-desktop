@@ -40,10 +40,12 @@ Todo 的 `planScope` 取 `day/backlog/week/month` 或 `null`。DAY 的 `planTarg
 | StageFocus | `updatedAt` |
 | LedgerEntry | `createdAt` 用于选内容，`revokedAt` 独立取最大值 |
 
-1. 选 `effectiveTs` 较大的记录。同时间戳时，`deletedAt != null` 的记录优先。两者同为活记录或同为墓碑时，选规范 JSON 字典序较大的记录。StageFocus 同样按时间戳及规范 JSON 破平。
+1. 选 `effectiveTs` 较大的记录。同时间戳时，`deletedAt != null` 的记录优先。两者同为活记录或同为墓碑时，对活 `Todo` 若除 `reminder.lastFiredAt` 与 `reminder.nextAt` 外其余已知字段完全一致（均含非空 `reminder` 且 `date`/`time`/`timeZone`/`repeat` 相同），优先选 `reminder.lastFiredAt` 较大者（`null` 视为 `-1`），若 `lastFiredAt` 相同再比较 `reminder.nextAt`（一次性提醒 `repeat.kind == "none"` 时 `null` 优先；重复提醒较大值优先）。其余平局选规范 JSON 字典序较大的记录。StageFocus 同样按时间戳及规范 JSON 破平。
 2. 构造破平键时先填已知字段的缺省值，包含 `null`，递归按 UTF-16 码元升序排列对象键，保留数组顺序。序列化为紧凑 JSON，未转义的 Unicode 原样输出，标准短转义用于引号、反斜杠、退格、换页、换行、回车和制表符，其余 U+0000–U+001F 用小写 `\u00xx`。整数用十进制。比较序列化结果的 UTF-16 码元序列。未知字段仅透传。比较 Category 时将 `collapsed` 置为 `false`，比较 Habit 元数据时将 `completedDates` 和 `checkUpdatedAt` 置空，比较 LedgerEntry 内容时将 `revokedAt` 置为 `null`。
 3. 先裁决，再清理 `deletedAt < nowMs - 30 × 86400000` 的墓碑。保留截点上的墓碑。`memoLastTidiedAt` 取最大非空值。只有一端懂 v6 时，先用 v6 同 ID 记录的 `planId` 补齐旧端 Todo/Habit 的空链接，再参与裁决。两个 v6 客户端按正常裁决传递主动清空 `planId`。
 4. `collapsed` 和 `inboxCollapsed` 是本地 UI 状态。为使纯合并结果可交换，兼容字段按 OR 合成，其中分类按 ID。套用到设备时保留本机已有的值，新分类默认展开。折叠操作只写本地状态，上传等价判断忽略这两个字段；写云时沿用原远端的兼容值，缺省为 `false`。
+5. 单调写入时钟：所有用户编辑/完成/删除/改期/顺延操作更新记录的 `updatedAt`（及习惯打卡日志 `checkUpdatedAt[day]`）时，须取 `max(nowMs, prevEffectiveTs + 1)`，避免跨设备时钟偏差导致本地较新编辑在同步时被旧云端回滚。
+6. 提醒触发与用户编辑解耦：设备自动触发到期提醒仅推进 `reminder.lastFiredAt`（记录本次被触发的计划时刻 `nextAt`）与 `reminder.nextAt`，不得递增 `todo.updatedAt`；写回前须确认目标待办未被删除、未完成且 `reminder.nextAt` 仍匹配被触发时刻。启动或恢复前台时须先拉取云端后再检查补发漏响提醒。
 
 | 输出数组 | 排序键（从左至右） |
 | --- | --- |

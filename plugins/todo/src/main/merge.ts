@@ -1,5 +1,6 @@
 import { category, decodeDocument, habit, journal, ledgerEntry, memo, plan, rewardItem, rewardRule, stageFocus, thought, todo } from '../model'
-import type { Decoder, DocumentKey, Documents, Extensions, Habit, LedgerEntry } from '../model'
+import type { Decoder, DocumentKey, Documents, Extensions, Habit, LedgerEntry, Todo } from '../model'
+import { categoryEffectiveTs, effectiveTs, todoEffectiveTs } from './timestamps'
 
 const dayMs = 86_400_000
 export const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
@@ -52,19 +53,35 @@ function union<T extends Identified>(left: T[], right: T[], combine: (a: T, b: T
   return [...byId.values()]
 }
 
-function lww<T extends Stamped>(decode: Decoder<T>, project: (value: T) => T = value => value, extraTime: (value: T) => number = () => 0) {
-  const effective = (item: T) => Math.max(item.updatedAt, item.deletedAt ?? 0,
-    typeof item.createdAt === 'number' ? item.createdAt : 0, extraTime(item))
-  return (a: T, b: T) => choose(a, b, effective(a) - effective(b) || Number(a.deletedAt !== null) - Number(b.deletedAt !== null),
+const tombstoneOrder = (a: Stamped, b: Stamped) => Number(a.deletedAt !== null) - Number(b.deletedAt !== null)
+
+function lww<T extends Stamped>(decode: Decoder<T>, project: (value: T) => T = value => value, effective: (value: T) => number = effectiveTs) {
+  return (a: T, b: T) => choose(a, b, effective(a) - effective(b) || tombstoneOrder(a, b),
     value => project(decode(value, undefined, true)))
 }
 
 const recent = <T extends Stamped>(items: T[], now: number) => items.filter(item => item.deletedAt === null || item.deletedAt >= now - 30 * dayMs)
-const pickCategory = lww(category, value => ({ ...value, collapsed: false }))
+const pickCategory = lww(category, value => ({ ...value, collapsed: false }), categoryEffectiveTs)
 const pickHabit = lww(habit, value => ({ ...value, completedDates: [], checkUpdatedAt: {} }))
-const pickTodo = lww(todo, undefined, value => value.doneAt ?? 0)
-const pickMemo = lww(memo, undefined, value => value.archivedAt ?? 0)
+const pickMemo = lww(memo, undefined, value => Math.max(effectiveTs(value), value.archivedAt ?? 0))
 const pickPlan = lww(plan)
+
+function reminderOrder(a: Todo, b: Todo) {
+  const left = a.reminder, right = b.reminder
+  if (a.deletedAt !== null || b.deletedAt !== null || !left || !right) return 0
+  const withoutDelivery = (value: Todo) => canonical(todo({ ...value,
+    reminder: { ...value.reminder, lastFiredAt: null, nextAt: null },
+  }, undefined, true))
+  if (withoutDelivery(a) !== withoutDelivery(b)) return 0
+  return (left.lastFiredAt ?? -1) - (right.lastFiredAt ?? -1) || (left.repeat.kind === 'none'
+    ? Number(left.nextAt === null) - Number(right.nextAt === null)
+    : (left.nextAt ?? -1) - (right.nextAt ?? -1))
+}
+
+function pickTodo(a: Todo, b: Todo) {
+  return choose(a, b, todoEffectiveTs(a) - todoEffectiveTs(b) || tombstoneOrder(a, b) || reminderOrder(a, b),
+    value => todo(value, undefined, true))
+}
 
 function checkins(a: Habit, b: Habit, now: number) {
   const left = new Set(a.completedDates), right = new Set(b.completedDates)
