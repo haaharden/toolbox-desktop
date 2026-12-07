@@ -140,7 +140,11 @@ async function syncFile<K extends DocumentKey>(client: GithubContents, key: K, s
       })
       if (!pushed) {
         const wait = conflictDelays[round]
-        if (wait !== undefined) await delay(wait, undefined, { signal })
+        if (wait === undefined) {
+          if (pulled) await apply()
+          break
+        }
+        await delay(wait, undefined, { signal })
         continue
       }
     }

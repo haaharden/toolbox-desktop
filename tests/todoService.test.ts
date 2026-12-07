@@ -407,7 +407,7 @@ function gate<T>() {
   return { promise, resolve }
 }
 
-it.each(['success', 'failed pull', 'failed push'])('waits for the startup pull before evaluating overdue reminders (%s)', async result => {
+it.each(['success', 'failed pull', 'failed push', 'exhausted conflicts'])('waits for the startup pull before evaluating overdue reminders (%s)', async result => {
   const host = context(await scratch())
   const disk = new Storage(host.ctx.dataDir)
   const { settings } = await disk.load()
@@ -417,15 +417,22 @@ it.each(['success', 'failed pull', 'failed push'])('waits for the startup pull b
   ] })
   await disk.commit({ todos: local, settings: { ...settings, githubSyncEnabled: true, githubSyncRepo: 'test/private' } })
   await host.ctx.secrets.set('github_pat', 'fixture')
-  const pull = gate<Response>()
+  const pull = gate<(attempt: number) => Response>()
   const requested = gate<void>()
+  const uploadedShas: string[] = []
+  let pulls = 0
   const fetcher: typeof fetch = async (input, init) => {
     const path = new URL(String(input)).pathname
     if (path === '/repos/test/private') return json({ private: true })
     if (path.endsWith('/sync-data.json')) {
-      if (init?.method === 'PUT') return json({}, result === 'failed push' ? 403 : 201)
+      if (init?.method === 'PUT') {
+        uploadedShas.push(JSON.parse(String(init.body)).sha)
+        if (result === 'exhausted conflicts') return json({}, 409)
+        return json({}, result === 'failed push' ? 403 : 201)
+      }
       requested.resolve()
-      return pull.promise
+      const respond = await pull.promise
+      return respond(++pulls)
     }
     return json({}, init?.method === 'PUT' ? 201 : 404)
   }
@@ -437,10 +444,19 @@ it.each(['success', 'failed pull', 'failed push'])('waits for the startup pull b
     expect(host.ctx.notify).not.toHaveBeenCalled()
     expect(svc.snapshot().docs.todos.todos[0]?.reminder?.lastFiredAt).toBeNull()
 
-    const cloud = { ...local, todos: [{ ...local.todos[0], updatedAt: now, reminder: null }] }
-    pull.resolve(result === 'failed pull' ? json({}, 500) : json(asMeta(JSON.stringify(cloud), 'cloud')))
+    pull.resolve(attempt => {
+      if (result === 'failed pull') return json({}, 500)
+      const removed = result !== 'exhausted conflicts' || attempt === 3
+      const cloud = { ...local, todos: [removed ? { ...local.todos[0], updatedAt: now, reminder: null } : local.todos[0]] }
+      return json(asMeta(JSON.stringify(cloud), 'cloud-' + attempt))
+    })
     const { sync } = await svc.syncNow()
     if (result === 'failed push') expect(sync.warnings.todos).toContain('HTTP 403')
+    if (result === 'exhausted conflicts') {
+      expect(uploadedShas).toEqual(['cloud-1', 'cloud-2', 'cloud-3'])
+      expect(sync.warnings.todos).toContain('三轮同步后文件仍在变更')
+      expect((await disk.load()).todos.todos.find(todo => todo.id === 'due')?.reminder).toBeNull()
+    }
     if (result === 'failed pull') {
       await vi.waitFor(() => expect(host.ctx.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ body: 'Local reminder' })))
     } else {
@@ -449,7 +465,7 @@ it.each(['success', 'failed pull', 'failed push'])('waits for the startup pull b
       expect(host.ctx.notify).not.toHaveBeenCalled()
     }
   } finally {
-    pull.resolve(json({}, 500))
+    pull.resolve(() => json({}, 500))
     // Suppress the scheduled retry after the failure case.
     await svc.rpc.configure({ githubSyncEnabled: false })
     await svc.stop()

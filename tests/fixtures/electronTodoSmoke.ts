@@ -132,6 +132,29 @@ export async function todoSmoke() {
   assert.equal((await currentTask())?.reminder, null)
   assert.equal((await currentTask())?.planScope, 'backlog')
   assert.equal((await currentTask())?.planTarget, null)
+
+  await todoRpc('saveTodo', { id: taskId, planScope: 'day', planTarget: custom })
+  await click(visibleRow)
+  const planTarget = 'dialog[open] input[type="date"][name="planTarget"]'
+  await wait(planTarget, '&& ' + element(planTarget) + '.value === ' + JSON.stringify(custom))
+  const toggleReminder = () => evaluate(`
+    [...${element('dialog[open]')}.querySelectorAll('label')].find(label => label.textContent === '设置提醒').querySelector('input').click()
+  `)
+  await toggleReminder()
+  await wait(reminderDate, '&& ' + element(reminderDate) + '.value === ' + JSON.stringify(custom))
+  await toggleReminder()
+  assert(await button('明天', schedule))
+  assert.equal(await evaluate(element(reminderDate) + ' === null'), true)
+  await toggleReminder()
+  await wait(reminderDate, '&& ' + element(reminderDate) + '.value === ' + JSON.stringify(snapshotTomorrow))
+  await toggleReminder()
+  assert(await button('指定日期', schedule))
+  const uncheckedCustom = '2099-03-12'
+  await fill(planTarget, uncheckedCustom)
+  await toggleReminder()
+  await wait(reminderDate, '&& ' + element(reminderDate) + '.value === ' + JSON.stringify(uncheckedCustom))
+  assert(await button('取消', 'dialog[open]'))
+
   await todoRpc('saveTodo', { id: taskId, planScope: 'day', planTarget: snapshotToday })
   assert(await button('今日', workspace))
   await wait(visibleTitle, '&& ' + element(visibleTitle) + '.textContent === ' + JSON.stringify(task))

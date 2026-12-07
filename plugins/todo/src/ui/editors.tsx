@@ -145,7 +145,8 @@ function TodoFields({ item: current, state, call, onEditSubtask }: {
   const [hasReminder, setHasReminder] = useState(Boolean(item?.reminder))
   const [recurrence, setRecurrence] = useState(item?.reminder?.repeat.kind ?? 'none')
   const initial = item?.reminder
-  const initialReminderDate = reminderAt === null ? initial?.date ?? today : dayKey(reminderAt)
+  const scheduledDate = initialScope === 'day' && initialTarget ? initialTarget : today
+  const initialReminderDate = reminderAt === null ? initial?.date ?? scheduledDate : dayKey(reminderAt)
   const initialReminderTime = reminderAt === null ? initial?.time ?? '19:00' : localTime.format(reminderAt)
   const [remDate, setRemDate] = useState(initialReminderDate)
   const [remTime, setRemTime] = useState(initialReminderTime)
@@ -159,7 +160,12 @@ function TodoFields({ item: current, state, call, onEditSubtask }: {
     setCustomDate(custom)
     setScope('day')
     setPlanTarget(date)
-    if (hasReminder) setRemDate(date)
+    if (date) setRemDate(date)
+  }
+
+  function toggleReminder(enabled: boolean) {
+    if (enabled && scope === 'day' && planTarget) setRemDate(planTarget)
+    setHasReminder(enabled)
   }
 
   function pickPreset(date: string, time: string) {
@@ -206,7 +212,7 @@ function TodoFields({ item: current, state, call, onEditSubtask }: {
       <RecordSelector name="categoryId" label="分类" value={categoryId} records={categories} emptyLabel="无" missingLabel="分类已删除" />
     </div>
     <div className="flex flex-wrap gap-5"><Checkbox name="pinned" defaultChecked={item?.pinned}>置顶</Checkbox>
-      <Checkbox checked={hasReminder} onChange={event => setHasReminder(event.target.checked)}>设置提醒</Checkbox></div>
+      <Checkbox checked={hasReminder} onChange={event => toggleReminder(event.target.checked)}>设置提醒</Checkbox></div>
     {hasReminder && <div className="grid min-w-0 gap-3 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5">
       <input type="hidden" name="hasReminder" value="yes" />
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="快捷提醒时间">
