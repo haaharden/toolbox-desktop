@@ -117,9 +117,14 @@ export async function syncDocuments(repo: string, pat: string, signal: AbortSign
 
 async function syncFile<K extends DocumentKey>(client: GithubContents, key: K, signal: AbortSignal, store: SyncStore) {
   const candidate = (local: Documents[K], remote: Documents[K], now: number) => forCloud(key, merge(key, local, remote, now), remote)
+  let lastPulled: (() => Promise<boolean>) | undefined
+  const applyBeforeFailure = async (error: unknown) => {
+    if (!signal.aborted) await lastPulled?.()
+    throw error
+  }
   for (let round = 0; round <= conflictDelays.length; round++) {
     signal.throwIfAborted()
-    const pulled = await client.pull(key)
+    const pulled = await client.pull(key).catch(applyBeforeFailure)
     signal.throwIfAborted()
     const remote = pulled?.document ?? decodeDocument(key, {})
     const now = store.clock()
@@ -132,16 +137,14 @@ async function syncFile<K extends DocumentKey>(client: GithubContents, key: K, s
       const document = (key === 'todos' ? preserveLocalFold(merged as Documents['todos'], local as Documents['todos']) : merged) as Documents[K]
       return { document, settled: equivalentForUpload(key, latest, uploaded) }
     })
+    // Keep the last decoded snapshot and its merge clock if a later request fails.
+    if (pulled) lastPulled = apply
     if (!pulled || !equivalentForUpload(key, uploaded, remote)) {
-      const pushed = await client.push(key, uploaded, pulled?.sha).catch(async error => {
-        // A failed write still leaves a valid pull to apply locally before reminders run.
-        if (pulled && !signal.aborted) await apply()
-        throw error
-      })
+      const pushed = await client.push(key, uploaded, pulled?.sha).catch(applyBeforeFailure)
       if (!pushed) {
         const wait = conflictDelays[round]
         if (wait === undefined) {
-          if (pulled) await apply()
+          await lastPulled?.()
           break
         }
         await delay(wait, undefined, { signal })

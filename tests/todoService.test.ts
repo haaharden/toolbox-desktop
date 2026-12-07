@@ -407,7 +407,7 @@ function gate<T>() {
   return { promise, resolve }
 }
 
-it.each(['success', 'failed pull', 'failed push', 'exhausted conflicts'])('waits for the startup pull before evaluating overdue reminders (%s)', async result => {
+it.each(['success', 'failed pull', 'failed push', 'exhausted conflicts', 'failed conflict retry'])('waits for the startup pull before evaluating overdue reminders (%s)', async result => {
   const host = context(await scratch())
   const disk = new Storage(host.ctx.dataDir)
   const { settings } = await disk.load()
@@ -427,7 +427,7 @@ it.each(['success', 'failed pull', 'failed push', 'exhausted conflicts'])('waits
     if (path.endsWith('/sync-data.json')) {
       if (init?.method === 'PUT') {
         uploadedShas.push(JSON.parse(String(init.body)).sha)
-        if (result === 'exhausted conflicts') return json({}, 409)
+        if (result === 'exhausted conflicts' || result === 'failed conflict retry') return json({}, 409)
         return json({}, result === 'failed push' ? 403 : 201)
       }
       requested.resolve()
@@ -446,6 +446,7 @@ it.each(['success', 'failed pull', 'failed push', 'exhausted conflicts'])('waits
 
     pull.resolve(attempt => {
       if (result === 'failed pull') return json({}, 500)
+      if (result === 'failed conflict retry' && attempt === 2) return json({}, 503)
       const removed = result !== 'exhausted conflicts' || attempt === 3
       const cloud = { ...local, todos: [removed ? { ...local.todos[0], updatedAt: now, reminder: null } : local.todos[0]] }
       return json(asMeta(JSON.stringify(cloud), 'cloud-' + attempt))
@@ -455,6 +456,13 @@ it.each(['success', 'failed pull', 'failed push', 'exhausted conflicts'])('waits
     if (result === 'exhausted conflicts') {
       expect(uploadedShas).toEqual(['cloud-1', 'cloud-2', 'cloud-3'])
       expect(sync.warnings.todos).toContain('三轮同步后文件仍在变更')
+    }
+    if (result === 'failed conflict retry') {
+      expect(pulls).toBe(2)
+      expect(uploadedShas).toEqual(['cloud-1'])
+      expect(sync.warnings.todos).toContain('HTTP 503')
+    }
+    if (result === 'exhausted conflicts' || result === 'failed conflict retry') {
       expect((await disk.load()).todos.todos.find(todo => todo.id === 'due')?.reminder).toBeNull()
     }
     if (result === 'failed pull') {
