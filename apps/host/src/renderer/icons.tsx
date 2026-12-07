@@ -24,6 +24,7 @@ const paths = {
   chevronRight: 'm9 6 6 6-6 6',
   refresh: 'M20 11a8 8 0 0 0-13.7-5.6L4 7.7m0-4.2v4.2h4.2M4 13a8 8 0 0 0 13.7 5.6L20 16.3m0 4.2v-4.2h-4.2',
   download: 'M12 4v11m0 0-4-4m4 4 4-4M4.5 17.5v1A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5v-1',
+  copy: 'M9 9.5A1.5 1.5 0 0 1 10.5 8h8A1.5 1.5 0 0 1 20 9.5v9a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 9 18.5v-9ZM5.5 16H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 4h8a1.5 1.5 0 0 1 1.5 1.5V6',
 } as const
 
 export type HostIconName = keyof typeof paths

@@ -1,22 +1,26 @@
 import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Badge, Button, Checkbox, IconButton, Input, Select } from '@toolbox/ui'
-import { addDays, dayKey, dayMs, isToday, wallToEpoch } from '../dates'
+import { Badge, Button, Checkbox, DatePicker, IconButton, Input, Select, TimePicker } from '@toolbox/ui'
+import type { DialogSize } from '@toolbox/ui'
+import { addDays, dayKey, dayMs, isToday, localZone, wallToEpoch } from '../dates'
 import { live } from '../model'
-import type { Habit, Snapshot, Todo } from '../model'
+import type { Habit, Plan, RewardRule, Snapshot, Todo } from '../model'
 import { Icon } from './icons'
-import { EditorDialog, Field, Options, TextField, contentText, dividers, errorText, formCheck, formNumber, formOptional, formText, horizonLabels, localDateTime,
+import { EditorDialog, Field, FieldGroup, Options, TextField, contentText, dividers, errorText, formCheck, formNumber, formOptional, formText, horizonLabels, localDateTime,
   localTime, moodLabels, muted, recurrenceLabels, statusLabels, triggerLabels, weekdayLabels } from './shared'
 import type { Call, Editor, EditorActions, Open } from './shared'
 
 function RecordSelector({ name, label, value, records, emptyLabel = '不限', missingLabel = '原记录已删除' }: {
   name: string; label: string; value?: string | null; records: { id: string; label: string }[]; emptyLabel?: string; missingLabel?: string
 }) {
-  return <Field label={label}><Select name={name} defaultValue={value ?? ''}>
-    <option value="">{emptyLabel}</option>
-    {value && !records.some(item => item.id === value) && <option value={value}>{missingLabel}</option>}
-    {records.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-  </Select></Field>
+  const options = [
+    { value: '', label: emptyLabel },
+    ...(value && !records.some(item => item.id === value) ? [{ value, label: missingLabel }] : []),
+    ...records.map(item => ({ value: item.id, label: item.label })),
+  ]
+  return <FieldGroup label={label}>{labelId =>
+    <Select name={name} defaultValue={value ?? ''} options={options} aria-labelledby={labelId} />
+  }</FieldGroup>
 }
 
 function PlanLink({ state, id }: { state: Snapshot; id?: string | null }) {
@@ -28,7 +32,9 @@ const habitLabels = { daily: '每天', weekdays: '指定星期', weeklyCount: '�
 const chip = 'inline-flex min-h-[30px] cursor-pointer items-center justify-center rounded-[8px] border border-solid px-3 font-[inherit] text-[13px] transition-[background-color,border-color,color,transform] duration-150 motion-reduce:transition-none active:scale-[0.97]'
 const chipIdle = 'border-[var(--tb-border-strong)] bg-[var(--tb-surface)] font-normal text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]'
 const chipActive = 'border-[var(--tb-accent)] bg-[var(--tb-accent)] font-semibold text-[var(--tb-accent-fg)] shadow-[var(--tb-shadow-xs)]'
-const presetChip = 'inline-flex min-h-[26px] cursor-pointer items-center rounded-[7px] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] px-2.5 font-[inherit] text-[12px] font-medium text-[var(--tb-muted)] tabular-nums transition-[background-color,border-color,color,transform] duration-150 motion-reduce:transition-none hover:border-[var(--tb-warm)]/60 hover:bg-[var(--tb-warm-surface)] hover:text-[var(--tb-warm)] active:scale-[0.97]'
+const presetChipBase = 'inline-flex min-h-[26px] cursor-pointer items-center rounded-[7px] border border-solid px-2.5 font-[inherit] text-[12px] font-medium tabular-nums transition-[background-color,border-color,color,transform] duration-150 motion-reduce:transition-none active:scale-[0.97]'
+const presetChipIdle = presetChipBase + ' border-[var(--tb-border-strong)] bg-[var(--tb-surface)] text-[var(--tb-muted)] hover:border-[var(--tb-warm)]/60 hover:bg-[var(--tb-warm-surface)] hover:text-[var(--tb-warm)]'
+const presetChipActive = presetChipBase + ' border-[var(--tb-accent)] bg-[var(--tb-accent)] font-semibold text-[var(--tb-accent-fg)] shadow-[var(--tb-shadow-xs)]'
 
 function Days({ value }: { value: number[] }) {
   return <fieldset className="m-0 flex min-w-0 flex-wrap gap-2.5 rounded-[var(--tb-radius-sm)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-3 py-2.5">
@@ -44,6 +50,20 @@ function todoForm(form: FormData) {
     strongAlert: formCheck(form, 'strongAlert'),
     reminder: formCheck(form, 'hasReminder') ? { date: formText(form, 'reminderDate'), time: formText(form, 'time'),
       repeat: { kind: formText(form, 'repeat'), interval: formNumber(form, 'interval') ?? 1, weekdays: weekdays(form) } } : null }
+}
+
+export function saveTodoForm(id: string | undefined, form: FormData, initial: FormData, call: Call) {
+  const draft = todoForm(form)
+  if (id === undefined) return call('saveTodo', { ...draft, parentId: null })
+  const opened = todoForm(initial)
+  const patch = Object.fromEntries((Object.keys(draft) as (keyof typeof draft)[])
+    .filter(key => JSON.stringify(draft[key]) !== JSON.stringify(opened[key]))
+    .map(key => [key, draft[key]]))
+  if ('planScope' in patch || 'planTarget' in patch) {
+    patch.planScope = draft.planScope
+    patch.planTarget = draft.planTarget
+  }
+  return call('saveTodo', { id, ...patch })
 }
 
 export function toggleSubtaskToday(sub: Todo, today: string, call: Call, zone?: string) {
@@ -92,23 +112,25 @@ function SubtasksCard({ parentId, state, call, onEditSubtask }: {
     {subtasks.length > 0 && <div className={'overflow-hidden rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] ' + dividers}>
       {subtasks.map(sub => {
         const onToday = isToday(sub, state.today)
-        return <div key={sub.id} data-subtask-editor-row className="flex min-w-0 items-center gap-2 px-3 py-1.5 transition-colors duration-150 hover:bg-[var(--tb-nav-hover)]">
-          <Checkbox shape="circle" className="shrink-0" aria-label={'完成 ' + sub.text} checked={sub.done}
-            onChange={event => { void call('toggleTodo', { id: sub.id, done: event.target.checked }) }} />
+        return <div key={sub.id} data-subtask-editor-row className="flex min-w-0 items-start gap-2 px-3 py-2 transition-colors duration-150 hover:bg-[var(--tb-nav-hover)]">
+          <span className="mt-[2px] shrink-0">
+            <Checkbox shape="circle" aria-label={'完成 ' + sub.text} checked={sub.done}
+              onChange={event => { void call('toggleTodo', { id: sub.id, done: event.target.checked }) }} />
+          </span>
           <button type="button" onClick={() => onEditSubtask(sub.id)}
-            className={contentText + ' cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-[14px] leading-snug ' +
+            className={contentText + ' cursor-pointer whitespace-pre-wrap border-0 bg-transparent p-0 text-left font-[inherit] text-[14px] leading-snug ' +
               (sub.done ? 'text-[var(--tb-subtle)] line-through' : 'text-[var(--tb-text)] hover:text-[var(--tb-warm)]')}>
             {sub.text}
           </button>
           {!sub.done && <button type="button"
-            className={'inline-flex min-h-[24px] shrink-0 cursor-pointer items-center rounded-[6px] border border-solid px-2 font-[inherit] text-[12px] leading-none transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.96] ' +
+            className={'mt-[-1px] inline-flex min-h-[24px] shrink-0 cursor-pointer items-center rounded-[6px] border border-solid px-2 font-[inherit] text-[12px] leading-none transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.96] ' +
               (onToday
                 ? 'border-[var(--tb-warm)]/30 bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-warm)]'
                 : 'border-[var(--tb-border-strong)] bg-[var(--tb-surface-subtle)] font-normal text-[var(--tb-muted)] hover:border-[var(--tb-warm)]/40 hover:text-[var(--tb-text)]')}
             onClick={() => { void toggleSubtaskToday(sub, state.today, call) }}>
             {onToday ? '今日' : '→今日'}
           </button>}
-          <IconButton label={'删除子任务 ' + sub.text} disabled={deleting === sub.id} onClick={() => { void removeSubtask(sub.id) }}>
+          <IconButton className="-mt-1" label={'删除子任务 ' + sub.text} disabled={deleting === sub.id} onClick={() => { void removeSubtask(sub.id) }}>
             <Icon name="close" />
           </IconButton>
         </div>
@@ -118,7 +140,7 @@ function SubtasksCard({ parentId, state, call, onEditSubtask }: {
       <Input ref={inputRef} aria-label="添加子任务" value={draft} onChange={event => setDraft(event.target.value)}
         placeholder="输入子任务，回车添加…"
         onKeyDown={event => {
-          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
             event.preventDefault()
             event.stopPropagation()
             void addSubtask()
@@ -156,6 +178,9 @@ function TodoFields({ item: current, state, call, onEditSubtask }: {
   const categoryId = item?.categoryId ?? ''
   const isLegacyScope = scope === 'week' || scope === 'month'
 
+  const reminderEpoch = hasReminder && remDate && remTime ? wallToEpoch(remDate, remTime, localZone) : null
+  const reminderInPast = reminderEpoch !== null && reminderEpoch <= Date.now()
+
   function scheduleFor(date: string, custom: boolean) {
     setCustomDate(custom)
     setScope('day')
@@ -164,7 +189,17 @@ function TodoFields({ item: current, state, call, onEditSubtask }: {
   }
 
   function toggleReminder(enabled: boolean) {
-    if (enabled && scope === 'day' && planTarget) setRemDate(planTarget)
+    if (enabled) {
+      if (scope === 'day' && planTarget) {
+        setRemDate(planTarget)
+      } else if (scope === 'backlog' || scope === '') {
+        const nextDate = remDate || today
+        setScope('day')
+        setPlanTarget(nextDate)
+        setRemDate(nextDate)
+        setCustomDate(nextDate !== today && nextDate !== tomorrow)
+      }
+    }
     setHasReminder(enabled)
   }
 
@@ -178,8 +213,11 @@ function TodoFields({ item: current, state, call, onEditSubtask }: {
     pickPreset(dayKey(target), localTime.format(target))
   }
 
+  const tonightActive = remDate === today && remTime === '20:00'
+  const tomorrowMorningActive = remDate === tomorrow && remTime === '09:00'
+
   return <>
-    <TextField name="text" label="待办内容" value={item?.text} required area rows={2} autoFocus />
+    <TextField name="text" label="待办内容" value={item?.text} required area rows={2} autoGrow autoFocus />
     {item && !item.parentId && <SubtasksCard parentId={item.id} {...{ state, call, onEditSubtask }} />}
     <div className="grid min-w-0 gap-1.5">
       <span className="text-[13px] leading-tight font-semibold text-[var(--tb-text)]">排期</span>
@@ -201,7 +239,9 @@ function TodoFields({ item: current, state, call, onEditSubtask }: {
             ? planTarget : addDays(today, 2), true)}>指定日期</button>
       </div>
       {customDate && scope === 'day' && <div className="mt-1.5">
-        <Field label="执行日期"><Input name="planTarget" type="date" value={planTarget} onChange={event => scheduleFor(event.target.value, true)} required /></Field>
+        <FieldGroup label="执行日期">{labelId =>
+          <DatePicker name="planTarget" today={today} value={planTarget} onChange={next => scheduleFor(next, true)} required aria-labelledby={labelId} />
+        }</FieldGroup>
       </div>}
       {isLegacyScope && <div className="mt-1.5">
         <TextField name="planTarget" label="旧版排期" value={planTarget} />
@@ -216,15 +256,25 @@ function TodoFields({ item: current, state, call, onEditSubtask }: {
     {hasReminder && <div className="grid min-w-0 gap-3 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5">
       <input type="hidden" name="hasReminder" value="yes" />
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="快捷提醒时间">
-        <button type="button" className={presetChip} onClick={() => pickRelative(10)}>+10分</button>
-        <button type="button" className={presetChip} onClick={() => pickRelative(60)}>+1小时</button>
-        <button type="button" className={presetChip} onClick={() => pickPreset(state.today, '20:00')}>今晚20:00</button>
-        <button type="button" className={presetChip} onClick={() => pickPreset(addDays(state.today, 1), '09:00')}>明早09:00</button>
+        <button type="button" className={presetChipIdle} onClick={() => pickRelative(10)}>+10分</button>
+        <button type="button" className={presetChipIdle} onClick={() => pickRelative(60)}>+1小时</button>
+        <button type="button" aria-pressed={tonightActive} className={tonightActive ? presetChipActive : presetChipIdle}
+          onClick={() => pickPreset(today, '20:00')}>今晚20:00</button>
+        <button type="button" aria-pressed={tomorrowMorningActive} className={tomorrowMorningActive ? presetChipActive : presetChipIdle}
+          onClick={() => pickPreset(tomorrow, '09:00')}>明早09:00</button>
       </div>
       <div className="grid min-w-0 grid-cols-2 gap-2.5">
-        <Field label="提醒日期"><Input name="reminderDate" type="date" value={remDate} onChange={event => setRemDate(event.target.value)} required /></Field>
-        <Field label="提醒时间"><Input name="time" type="time" value={remTime} onChange={event => setRemTime(event.target.value)} required /></Field>
+        <FieldGroup label="提醒日期">{labelId =>
+          <DatePicker name="reminderDate" today={today} value={remDate} onChange={setRemDate} required aria-labelledby={labelId} />
+        }</FieldGroup>
+        <FieldGroup label="提醒时间">{labelId =>
+          <TimePicker name="time" value={remTime} onChange={setRemTime} required aria-labelledby={labelId} />
+        }</FieldGroup>
       </div>
+      {reminderInPast && <p className="m-0 flex items-center gap-1.5 text-[12px] text-[var(--tb-warning)]">
+        <Icon name="alert" className="size-3.5" />
+        <span>所选时间已过{recurrence !== 'none' ? '，保存后将顺延至下一次重复' : ''}</span>
+      </p>}
       <Options name="repeat" label="重复" value={recurrence} choices={recurrenceLabels} onChange={setRecurrence} />
       {recurrence !== 'none' && <TextField name="interval" type="number" min={1} label="重复间隔" value={initial?.repeat.interval ?? 1} required />}
       {recurrence === 'weekly' && <Days value={reminderWeekdays} />}
@@ -241,9 +291,89 @@ function HabitFields({ item, state }: { item?: Habit; state: Snapshot }) {
     {kind === 'weekdays' && <Days value={item?.weekdays ?? [1, 2, 3, 4, 5]} />}
     {kind === 'weeklyCount' && <TextField name="weeklyTarget" label="每周目标次数" value={item?.weeklyTarget ?? 3} type="number" min={1} required />}
     <PlanLink state={state} id={item?.planId} />
-    <TextField name="reminderTime" label="提醒时间" type="time" value={item?.reminderTime} />
+    <FieldGroup label="提醒时间">{labelId =>
+      <TimePicker name="reminderTime" defaultValue={item?.reminderTime ?? ''} clearable placeholder="未设置" aria-labelledby={labelId} />
+    }</FieldGroup>
     <div className="flex flex-wrap gap-4"><Checkbox name="strongAlert" defaultChecked={item?.strongAlert === true}>强提醒</Checkbox>
       <Checkbox name="archived" defaultChecked={item?.archived}>归档</Checkbox></div>
+  </>
+}
+
+const periodPlaceholders: Record<'month' | 'quarter' | 'year', string> = {
+  month: '例如 2027-05',
+  quarter: '例如 2027-Q2',
+  year: '例如 2027',
+}
+
+function PlanFields({ item, today }: { item?: Plan; today: string }) {
+  const [horizon, setHorizon] = useState<Plan['horizonType']>(item?.horizonType ?? 'open')
+  const [periodKey, setPeriodKey] = useState(item?.periodKey ?? '')
+  function changeHorizon(next: Plan['horizonType']) {
+    setHorizon(next)
+    if (next === 'open') setPeriodKey('')
+    else if (next === 'custom' && !/^\d{4}-\d{2}-\d{2}$/.test(periodKey)) setPeriodKey('')
+  }
+  return <>
+    <TextField name="title" label="规划标题" value={item?.title} required autoFocus />
+    <TextField name="note" label="备注" value={item?.note} area rows={3} autoGrow />
+    <div className="grid min-w-0 grid-cols-2 gap-2.5">
+      <Options name="status" label="状态" value={item?.done ? 'completed' : item?.status ?? 'active'} choices={statusLabels} />
+      <Options name="horizonType" label="周期" value={horizon} onChange={changeHorizon} choices={horizonLabels} />
+    </div>
+    {horizon === 'custom' && <FieldGroup label="目标日期">{labelId =>
+      <DatePicker name="periodKey" today={today} value={periodKey} onChange={setPeriodKey} clearable placeholder="选择目标日期" aria-labelledby={labelId} />
+    }</FieldGroup>}
+    {(horizon === 'month' || horizon === 'quarter' || horizon === 'year') && <Field label="目标周期">
+      <Input name="periodKey" value={periodKey} onChange={event => setPeriodKey(event.target.value)} placeholder={periodPlaceholders[horizon]} />
+    </Field>}
+    <Checkbox name="pinned" defaultChecked={item?.pinned}>置顶</Checkbox>
+  </>
+}
+
+function RuleFields({ item, state }: { item?: RewardRule; state: Snapshot }) {
+  const [triggerKind, setTriggerKind] = useState<RewardRule['triggerKind']>(item?.triggerKind ?? 'manual_action')
+  const categories = state.docs.todos.categories.filter(live).map(value => ({ id: value.id, label: value.name }))
+  const habits = state.docs.todos.habits.filter(live).map(value => ({ id: value.id, label: value.name }))
+  return <>
+    <TextField name="name" label="规则名称" value={item?.name} required autoFocus />
+    <Options name="triggerKind" label="触发方式" choices={triggerLabels} value={triggerKind} onChange={setTriggerKind} />
+    <div className="grid min-w-0 grid-cols-2 gap-2.5">
+      <TextField name="points" label="加分" type="number" min={1} value={item?.points ?? 5} required />
+      <TextField name="dailyLimit" label="每日次数上限" type="number" min={1} value={item?.dailyLimit} />
+    </div>
+    {triggerKind === 'todo_complete' && <div className="grid min-w-0 gap-3 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5">
+      <span className="text-[12px] font-semibold text-[var(--tb-muted)]">匹配条件</span>
+      <Options name="todoScope" label="待办范围" value={item?.todoScope ?? 'any'} choices={{ any: '全部', top_level: '仅主任务', subtask: '仅子任务', pinned: '仅置顶' }} />
+      <TextField name="keyword" label="关键词" value={item?.keyword} placeholder="多个关键词用逗号分隔" />
+      <div className="grid min-w-0 grid-cols-2 gap-2.5">
+        <PlanLink state={state} id={item?.planId} />
+        <RecordSelector label="限定分类" name="categoryId" value={item?.categoryId} records={categories} />
+      </div>
+    </div>}
+    {triggerKind === 'plan_complete' && <div className="grid min-w-0 gap-3 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5">
+      <span className="text-[12px] font-semibold text-[var(--tb-muted)]">匹配条件</span>
+      <Options name="planScope" label="规划范围" value={item?.planScope ?? 'any'} choices={{ any: '全部', top_level: '仅主规划', subplan: '仅子规划' }} />
+      <TextField name="keyword" label="关键词" value={item?.keyword} placeholder="多个关键词用逗号分隔" />
+    </div>}
+    {triggerKind === 'habit_checkin' && <div className="grid min-w-0 gap-3 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5">
+      <span className="text-[12px] font-semibold text-[var(--tb-muted)]">匹配条件</span>
+      <div className="grid min-w-0 grid-cols-2 gap-2.5">
+        <RecordSelector label="限定习惯" name="habitId" value={item?.habitId} records={habits} />
+        <PlanLink state={state} id={item?.planId} />
+      </div>
+    </div>}
+    {triggerKind === 'phone_usage' && <div className="grid min-w-0 gap-3 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5">
+      <span className="text-[12px] font-semibold text-[var(--tb-muted)]">手机使用阈值</span>
+      <input type="hidden" name="tierGroupPresent" value="1" />
+      <Options name="usageMetric" label="手机使用指标" value={item?.usageMetric ?? 'unlocks_under'}
+        choices={{ unlocks_under: '解锁次数', screen_minutes_under: '屏幕时间', both_under: '解锁次数与屏幕时间' }} />
+      <div className="grid min-w-0 grid-cols-2 gap-2.5">
+        <TextField name="maxUnlocks" label="最多解锁次数" type="number" min={0} value={item?.maxUnlocks ?? 25} required />
+        <TextField name="maxScreenMinutes" label="最多使用分钟" type="number" min={0} value={item?.maxScreenMinutes ?? 120} required />
+      </div>
+      <Checkbox name="tierGroup" defaultChecked={item?.tierGroup ?? true}>同指标只取最高分</Checkbox>
+    </div>}
+    <Checkbox name="enabled" defaultChecked={item?.enabled ?? true}>启用规则</Checkbox>
   </>
 }
 
@@ -277,11 +407,12 @@ function SettingsFields({ state, call }: { state: Snapshot; call: Call }) {
 }
 
 export function Edit({ editor, state, call, close, open }: { editor: Editor; state: Snapshot; call: Call; close: () => void; open?: Open }) {
-  const actionsRef: { current: EditorActions | null } = { current: null }
+  const actionsRef = useRef<EditorActions | null>(null)
   const { type, id, parent, template } = editor
   const data = state.docs
   let title: string, leading: ReactNode, children: ReactNode, save: (form: FormData, initial: FormData) => Promise<unknown>
   let remove: (() => Promise<unknown>) | undefined
+  let size: DialogSize | undefined
   switch (type) {
     case 'todo': {
       const item = data.todos.todos.find(value => value.id === id)
@@ -295,19 +426,7 @@ export function Edit({ editor, state, call, close, open }: { editor: Editor; sta
         leading = <Button tone="quiet" className="-ml-1.5 !min-h-7 !gap-1 !px-2 !text-[13px] !font-medium"
           onClick={() => navigateTodo(owningParent.id)}><Icon name="back" />返回父任务</Button>
       }
-      save = (form, initial) => {
-        const draft = todoForm(form)
-        if (id === undefined) return call('saveTodo', { ...draft, parentId: null })
-        const opened = todoForm(initial)
-        const patch = Object.fromEntries((Object.keys(draft) as (keyof typeof draft)[])
-          .filter(key => JSON.stringify(draft[key]) !== JSON.stringify(opened[key]))
-          .map(key => [key, draft[key]]))
-        if ('planScope' in patch || 'planTarget' in patch) {
-          patch.planScope = draft.planScope
-          patch.planTarget = draft.planTarget
-        }
-        return call('saveTodo', { id, ...patch })
-      }
+      save = (form, initial) => saveTodoForm(id, form, initial, call)
       children = <><TodoFields {...{ item, state, call }} onEditSubtask={navigateTodo} />{item && !item.done && <div className="flex flex-wrap gap-1">
         <Button tone="quiet" onClick={() => { void call('postpone', { ids: [item.id] }).then(close, () => {}) }}>顺延今日</Button>
         {item.reminder && item.reminder.repeat.kind !== 'none' && <Button tone="quiet"
@@ -328,14 +447,7 @@ export function Edit({ editor, state, call, close, open }: { editor: Editor; sta
     case 'plan': {
       const item = data.todos.plans.find(value => value.id === id)
       title = item ? '编辑规划' : parent ? '新建子规划' : '新建规划'
-      children = <>
-        <TextField name="title" label="规划标题" value={item?.title} required autoFocus />
-        <TextField name="note" label="备注" value={item?.note} area />
-        <div className="grid min-w-0 grid-cols-2 gap-2.5"><Options name="status" label="状态" value={item?.done ? 'completed' : item?.status ?? 'active'} choices={statusLabels} />
-          <Options name="horizonType" label="周期" value={item?.horizonType ?? 'open'} choices={horizonLabels} /></div>
-        <TextField name="periodKey" label="目标周期" value={item?.periodKey} placeholder="2027-05 / 2027-Q2 / 2027" />
-        <Checkbox name="pinned" defaultChecked={item?.pinned}>置顶</Checkbox>
-      </>
+      children = <PlanFields item={item} today={state.today} />
       save = form => call('savePlan', { id, parentId: item?.parentId ?? parent ?? null, title: formText(form, 'title'), note: formText(form, 'note'),
         status: formText(form, 'status'), horizonType: formText(form, 'horizonType'), periodKey: formText(form, 'horizonType') === 'open' ? null : formOptional(form, 'periodKey'),
         pinned: formCheck(form, 'pinned') })
@@ -344,14 +456,16 @@ export function Edit({ editor, state, call, close, open }: { editor: Editor; sta
     }
     case 'focus':
       title = '编辑阶段聚焦'
-      children = <TextField name="text" label="当前重点" value={data.todos.stageFocus.text} area autoFocus />
+      children = <TextField name="text" label="当前重点" value={data.todos.stageFocus.text} area rows={4} autoGrow autoFocus />
       save = form => call('saveFocus', { text: formText(form, 'text') })
       break
     case 'thought': {
       const item = data.thoughts.thoughts.find(value => value.id === id)
       title = item ? '编辑思考主题' : '新建思考主题'
+      size = 'lg'
       children = <><TextField name="title" label="主题标题" value={item?.title} required autoFocus />
-        <TextField name="content" label="正文" value={item?.content} area /><Checkbox name="pinned" defaultChecked={item?.pinned}>星标</Checkbox></>
+        <TextField name="content" label="正文" value={item?.content} area rows={8} autoGrow maxHeight={420} />
+        <Checkbox name="pinned" defaultChecked={item?.pinned}>星标</Checkbox></>
       save = form => call('saveThought', { id, title: formText(form, 'title'), content: formText(form, 'content'), pinned: formCheck(form, 'pinned') })
       if (id) remove = () => call('deleteThought', { id })
       break
@@ -361,46 +475,35 @@ export function Edit({ editor, state, call, close, open }: { editor: Editor; sta
       const suggested = template === 'review' ? { title: '复盘', body: '计划与实际进展\n\n遇到的困难\n\n下一步怎么做\n' }
         : template === 'weekly' ? { title: '周报', body: '本周完成\n\n本周收获与问题\n\n下周重点\n' } : null
       title = item ? '编辑日记' : '新建日记'
+      size = 'lg'
       children = <><TextField name="title" label="标题" value={item?.title ?? suggested?.title} autoFocus />
-        <div className="grid min-w-0 grid-cols-2 gap-2.5"><TextField name="dateKey" label="日期" value={item?.dateKey ?? state.today} type="date" required />
-          <Options name="mood" label="心情" value={item?.mood ?? ''} choices={{ '': '无', ...moodLabels }} /></div>
-        <TextField name="content" label="正文" value={item?.content ?? suggested?.body} area required /></>
+        <div className="grid min-w-0 grid-cols-2 gap-2.5">
+          <FieldGroup label="日期">{labelId =>
+            <DatePicker name="dateKey" today={state.today} defaultValue={item?.dateKey ?? state.today} required aria-labelledby={labelId} />
+          }</FieldGroup>
+          <Options name="mood" label="心情" value={item?.mood ?? ''} choices={{ '': '无', ...moodLabels }} />
+        </div>
+        <TextField name="content" label="正文" value={item?.content ?? suggested?.body} area rows={8} autoGrow maxHeight={420} required /></>
       save = form => call('saveJournal', { id, title: formText(form, 'title'), dateKey: formText(form, 'dateKey'), mood: formOptional(form, 'mood'), content: formText(form, 'content') })
       if (id) remove = () => call('deleteJournal', { id })
       break
     }
     case 'rule': {
       const item = data.rewards.rules.find(value => value.id === id)
-      const categories = data.todos.categories.filter(live).map(value => ({ id: value.id, label: value.name }))
-      const habits = data.todos.habits.filter(live).map(value => ({ id: value.id, label: value.name }))
       title = item ? '编辑积分规则' : '新建积分规则'
-      children = <>
-        <TextField name="name" label="规则名称" value={item?.name} required autoFocus />
-        <Options name="triggerKind" label="触发方式" choices={triggerLabels} value={item?.triggerKind ?? 'manual_action'} />
-        <div className="grid min-w-0 grid-cols-2 gap-2.5"><TextField name="points" label="加分" type="number" min={1} value={item?.points ?? 5} required />
-          <TextField name="dailyLimit" label="每日次数上限" type="number" min={1} value={item?.dailyLimit} /></div>
-        <details><summary className="cursor-pointer text-[13px] font-medium text-[var(--tb-muted)]">匹配条件</summary><div className="mt-2 grid gap-2.5">
-          <Options name="todoScope" label="待办范围" value={item?.todoScope ?? 'any'} choices={{ any: '全部', top_level: '仅主任务', subtask: '仅子任务', pinned: '仅置顶' }} />
-          <Options name="planScope" label="规划范围" value={item?.planScope ?? 'any'} choices={{ any: '全部', top_level: '仅主规划', subplan: '仅子规划' }} />
-          <TextField name="keyword" label="关键词" value={item?.keyword} placeholder="多个关键词用逗号分隔" />
-          <PlanLink state={state} id={item?.planId} />
-          <RecordSelector label="限定分类" name="categoryId" value={item?.categoryId} records={categories} />
-          <RecordSelector label="限定习惯" name="habitId" value={item?.habitId} records={habits} />
-          <Options name="usageMetric" label="手机使用指标" value={item?.usageMetric ?? 'unlocks_under'}
-            choices={{ unlocks_under: '解锁次数', screen_minutes_under: '屏幕时间', both_under: '解锁次数与屏幕时间' }} />
-          <div className="grid min-w-0 grid-cols-2 gap-2.5">
-            <TextField name="maxUnlocks" label="最多解锁次数" type="number" min={0} value={item?.maxUnlocks ?? 25} required />
-            <TextField name="maxScreenMinutes" label="最多使用分钟" type="number" min={0} value={item?.maxScreenMinutes ?? 120} required />
-          </div>
-          <Checkbox name="tierGroup" defaultChecked={item?.tierGroup ?? true}>同指标只取最高分</Checkbox>
-        </div></details>
-        <Checkbox name="enabled" defaultChecked={item?.enabled ?? true}>启用规则</Checkbox>
-      </>
+      children = <RuleFields {...{ item, state }} />
       save = form => call('saveRule', { id, name: formText(form, 'name'), triggerKind: formText(form, 'triggerKind'),
         points: formNumber(form, 'points'), dailyLimit: formNumber(form, 'dailyLimit'), enabled: formCheck(form, 'enabled'),
-        todoScope: formText(form, 'todoScope'), planScope: formText(form, 'planScope'), keyword: formText(form, 'keyword'), categoryId: formOptional(form, 'categoryId'),
-        habitId: formOptional(form, 'habitId'), planId: formOptional(form, 'planId'), usageMetric: formText(form, 'usageMetric'),
-        maxUnlocks: formNumber(form, 'maxUnlocks'), maxScreenMinutes: formNumber(form, 'maxScreenMinutes'), tierGroup: formCheck(form, 'tierGroup') })
+        todoScope: formOptional(form, 'todoScope') ?? item?.todoScope ?? 'any',
+        planScope: formOptional(form, 'planScope') ?? item?.planScope ?? 'any',
+        keyword: form.has('keyword') ? formText(form, 'keyword') : (item?.keyword ?? ''),
+        categoryId: form.has('categoryId') ? formOptional(form, 'categoryId') : (item?.categoryId ?? null),
+        habitId: form.has('habitId') ? formOptional(form, 'habitId') : (item?.habitId ?? null),
+        planId: form.has('planId') ? formOptional(form, 'planId') : (item?.planId ?? null),
+        usageMetric: formOptional(form, 'usageMetric') ?? item?.usageMetric ?? 'unlocks_under',
+        maxUnlocks: formNumber(form, 'maxUnlocks') ?? item?.maxUnlocks ?? 25,
+        maxScreenMinutes: formNumber(form, 'maxScreenMinutes') ?? item?.maxScreenMinutes ?? 120,
+        tierGroup: form.has('tierGroupPresent') ? formCheck(form, 'tierGroup') : (item?.tierGroup ?? true) })
       if (id) remove = () => call('deleteRule', { id })
       break
     }
@@ -409,7 +512,7 @@ export function Edit({ editor, state, call, close, open }: { editor: Editor; sta
       title = item ? '编辑奖励' : '新建奖励'
       children = <><TextField name="name" label="奖励名称" value={item?.name} required autoFocus />
         <TextField name="cost" label="兑换积分" type="number" min={1} value={item?.cost ?? 30} required />
-        <TextField name="note" label="备注" value={item?.note} area /><Checkbox name="enabled" defaultChecked={item?.enabled ?? true}>启用奖励</Checkbox></>
+        <TextField name="note" label="备注" value={item?.note} area rows={3} autoGrow /><Checkbox name="enabled" defaultChecked={item?.enabled ?? true}>启用奖励</Checkbox></>
       save = form => call('saveReward', { id, name: formText(form, 'name'), cost: formNumber(form, 'cost'), note: formText(form, 'note'), enabled: formCheck(form, 'enabled') })
       if (id) remove = () => call('deleteReward', { id })
       break
@@ -432,5 +535,5 @@ export function Edit({ editor, state, call, close, open }: { editor: Editor; sta
       }
       break
   }
-  return <EditorDialog {...{ title, leading, children, save, remove, close, actionsRef }} />
+  return <EditorDialog {...{ title, leading, size, children, save, remove, close, actionsRef }} />
 }

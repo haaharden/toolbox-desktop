@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode, RefObject } from 'react'
 import { Button, ConfirmDialog, Dialog, Input, Select, Textarea } from '@toolbox/ui'
+import type { DialogSize } from '@toolbox/ui'
 import type { Snapshot } from '../model'
 
 export type Call = (method: string, payload?: unknown) => Promise<unknown>
@@ -53,25 +54,35 @@ export function Field({ label, children }: { label: string; children: ReactNode 
   return <label className="grid min-w-0 gap-1.5 text-[13px] leading-tight font-semibold text-[var(--tb-text)]">{label}{children}</label>
 }
 
+export function FieldGroup({ label, children }: { label: string; children: (labelId: string) => ReactNode }) {
+  const labelId = useId()
+  return <div className="grid min-w-0 gap-1.5">
+    <span id={labelId} className="text-[13px] leading-tight font-semibold text-[var(--tb-text)]">{label}</span>
+    {children(labelId)}
+  </div>
+}
+
 export function Options<T extends string>({ label, name, value, choices, onChange }: {
   label: string; name: string; value?: T; choices: Record<T, string>; onChange?: (next: T) => void
 }) {
-  return <Field label={label}><Select name={name} defaultValue={value} onChange={onChange ? event => onChange(event.target.value as T) : undefined}>
-    {(Object.entries(choices) as [T, string][]).map(([key, caption]) => <option key={key} value={key}>{caption}</option>)}
-  </Select></Field>
+  const items = (Object.entries(choices) as [T, string][]).map(([key, caption]) => ({ value: key, label: caption }))
+  return <FieldGroup label={label}>{labelId =>
+    <Select name={name} defaultValue={value} value={onChange ? value : undefined} options={items} aria-labelledby={labelId}
+      onValueChange={onChange ? next => onChange(next as T) : undefined} />
+  }</FieldGroup>
 }
 
-export function TextField({ label, name, value, area = false, rows = 5, required = false, type = 'text', min, placeholder, autoFocus }: {
-  label: string; name: string; value?: string | number | null; area?: boolean; rows?: number; required?: boolean; type?: string; min?: number; placeholder?: string; autoFocus?: boolean
+export function TextField({ label, name, value, area = false, rows = 5, autoGrow = false, maxHeight, required = false, type = 'text', min, placeholder, autoFocus }: {
+  label: string; name: string; value?: string | number | null; area?: boolean; rows?: number; autoGrow?: boolean; maxHeight?: number; required?: boolean; type?: string; min?: number; placeholder?: string; autoFocus?: boolean
 }) {
   const props = { name, defaultValue: value ?? '', required, placeholder, autoFocus, ...(autoFocus ? { 'data-autofocus': '' } : {}) }
-  return <Field label={label}>{area ? <Textarea rows={rows} {...props} /> : <Input type={type} min={min} {...props} />}</Field>
+  return <Field label={label}>{area ? <Textarea rows={rows} autoGrow={autoGrow} maxHeight={maxHeight} {...props} /> : <Input type={type} min={min} {...props} />}</Field>
 }
 
 const formSignature = (form: FormData) => JSON.stringify([...form.entries()].map(([key, value]) => [key, String(value)]))
 
-export function EditorDialog({ title, leading, children, close, save, remove, actionsRef }: {
-  title: string; leading?: ReactNode; children: ReactNode; close: () => void
+export function EditorDialog({ title, leading, size, children, close, save, remove, actionsRef }: {
+  title: string; leading?: ReactNode; size?: DialogSize; children: ReactNode; close: () => void
   save: (data: FormData, initial: FormData) => Promise<unknown>; remove?: () => Promise<unknown>
   actionsRef?: RefObject<EditorActions | null>
 }) {
@@ -117,20 +128,25 @@ export function EditorDialog({ title, leading, children, close, save, remove, ac
     if (!busy) close()
   }
   return <>
-    <Dialog open title={title} leading={leading} onClose={dismiss}>
-      <form ref={form} className="grid gap-3.5" onSubmit={submit} onKeyDown={event => {
-        if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-          event.preventDefault()
-          form.current?.requestSubmit()
-        }
-      }}>
-        {children}
-        {error && <p role="alert" className="m-0 rounded-[8px] bg-[var(--tb-danger-surface)] px-3 py-2 text-[13px] text-[var(--tb-danger)] [overflow-wrap:anywhere]">{error}</p>}
-        <div className="mt-1 flex flex-wrap items-center gap-2 border-0 border-t border-solid border-[var(--tb-border)] pt-4">
+    <Dialog open title={title} leading={leading} size={size} onClose={dismiss}
+      formProps={{
+        ref: form,
+        onSubmit: submit,
+        onKeyDown: event => {
+          if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) {
+            event.preventDefault()
+            form.current?.requestSubmit()
+          }
+        },
+      }}
+      footer={<div className="grid gap-2.5">
+        {error && <p role="alert" className="m-0 rounded-[8px] border border-solid border-[var(--tb-danger)]/25 bg-[var(--tb-danger-surface)] px-3 py-2 text-[13px] text-[var(--tb-danger)] [overflow-wrap:anywhere]">{error}</p>}
+        <div className="flex flex-wrap items-center gap-2">
           {remove && <Button tone="danger" disabled={busy} onClick={() => setConfirm(true)}>删除</Button>}
           <div className="ml-auto flex gap-2"><Button disabled={busy} onClick={dismiss}>取消</Button><Button tone="primary" disabled={busy} type="submit">保存</Button></div>
         </div>
-      </form>
+      </div>}>
+      <div className="grid gap-3.5">{children}</div>
     </Dialog>
     {remove && confirm && <ConfirmDialog open size="sm" title="确认删除" description="删除此记录？如果有子项目，也会一并删除。"
       confirmLabel="确认删除" cancelLabel="取消" onClose={() => setConfirm(false)} onConfirm={() => {
@@ -140,7 +156,7 @@ export function EditorDialog({ title, leading, children, close, save, remove, ac
   </>
 }
 
-export const formText = (form: FormData, name: string) => String(form.get(name) ?? '')
+export const formText = (form: FormData, name: string) => String(form.get(name) ?? '').replace(/\r\n?/g, '\n')
 export const formOptional = (form: FormData, name: string) => formText(form, name) || null
 export const formCheck = (form: FormData, name: string) => form.has(name)
 export const formNumber = (form: FormData, name: string) => formOptional(form, name) === null ? null : Number(formText(form, name))
