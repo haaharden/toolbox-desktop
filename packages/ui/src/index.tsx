@@ -1,9 +1,21 @@
-import { Component, useId, useLayoutEffect, useRef } from 'react'
-import type { ButtonHTMLAttributes, ComponentPropsWithRef, ComponentPropsWithoutRef, KeyboardEvent, ReactNode } from 'react'
+import { Component, useCallback, useEffect, useId, useLayoutEffect, useRef } from 'react'
+import type { ButtonHTMLAttributes, ComponentPropsWithRef, ComponentPropsWithoutRef, KeyboardEvent, ReactNode, Ref } from 'react'
+
+export { DatePicker, Select, TimePicker } from './pickers'
+export type { DatePickerProps, SelectOption, SelectProps, TimePickerProps } from './pickers'
 
 const classes = (...list: (string | undefined | false)[]) => list.filter(Boolean).join(' ')
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--tb-warm)]'
 const field = 'box-border min-w-0 w-full rounded-[var(--tb-radius-sm)] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] px-3 py-2 font-[inherit] text-[14px] leading-5 text-[var(--tb-text)] placeholder:text-[var(--tb-subtle)] transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none focus:border-[var(--tb-warm)] focus:outline-none focus:ring-3 focus:ring-[var(--tb-warm-surface)] disabled:opacity-55'
+
+function mergeRefs<T>(...refs: (Ref<T> | undefined)[]) {
+  return (node: T | null) => {
+    for (const ref of refs) {
+      if (typeof ref === 'function') ref(node)
+      else if (ref && typeof ref === 'object') (ref as { current: T | null }).current = node
+    }
+  }
+}
 
 function CloseIcon() {
   return <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
@@ -38,12 +50,63 @@ export function Input({ className, ...props }: ComponentPropsWithRef<'input'>) {
   return <input {...props} className={classes(field, className)} />
 }
 
-export function Textarea({ className, ...props }: ComponentPropsWithoutRef<'textarea'>) {
-  return <textarea {...props} className={classes(field, 'resize-y leading-relaxed', className)} />
+export type TextareaProps = ComponentPropsWithRef<'textarea'> & {
+  autoGrow?: boolean
+  maxHeight?: number
 }
 
-export function Select({ className, ...props }: ComponentPropsWithoutRef<'select'>) {
-  return <select {...props} className={classes(field, className)} />
+export function Textarea({ className, autoGrow = false, maxHeight = 320, ref, onInput, style, ...props }: TextareaProps) {
+  const localRef = useRef<HTMLTextAreaElement>(null)
+  const rowCount = typeof props.rows === 'number' && props.rows > 0 ? props.rows : 2
+  const minHeightPx = Math.min(maxHeight, Math.round(rowCount * 22 + 22))
+
+  const resize = useCallback(() => {
+    const el = localRef.current
+    if (!el || !autoGrow) return
+    if (el.clientWidth <= 0) return
+    el.style.height = 'auto'
+    const measured = el.scrollHeight
+    if (measured <= 0) {
+      el.style.height = ''
+      return
+    }
+    const next = Math.max(minHeightPx, Math.min(measured + 2, maxHeight))
+    el.style.height = `${next}px`
+    el.style.overflowY = measured + 2 > maxHeight ? 'auto' : 'hidden'
+  }, [autoGrow, maxHeight, minHeightPx])
+
+  useLayoutEffect(() => {
+    if (autoGrow) resize()
+  }, [autoGrow, resize, props.value, props.defaultValue])
+
+  useEffect(() => {
+    if (!autoGrow) return
+    const el = localRef.current
+    if (!el) return
+    const frame = requestAnimationFrame(resize)
+    if (typeof ResizeObserver === 'undefined') return () => cancelAnimationFrame(frame)
+    let lastWidth = el.clientWidth
+    const observer = new ResizeObserver(() => {
+      const width = el.clientWidth
+      if (width > 0 && width !== lastWidth) {
+        lastWidth = width
+        resize()
+      }
+    })
+    observer.observe(el)
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
+  }, [autoGrow, resize])
+
+  return <textarea {...props} ref={mergeRefs(localRef, ref)}
+    style={autoGrow ? { minHeight: minHeightPx, maxHeight, ...style } : style}
+    onInput={event => {
+      if (autoGrow) resize()
+      onInput?.(event)
+    }}
+    className={classes(field, 'px-3 py-2.5 leading-[1.55]', autoGrow ? 'resize-none' : 'resize-y', className)} />
 }
 
 const checkboxBorders = {
@@ -123,42 +186,82 @@ export function Tabs({ label, items, value, onChange }: {
   </>
 }
 
-type DialogSize = 'sm' | 'md' | 'lg'
+export type DialogSize = 'sm' | 'md' | 'lg'
 const dialogWidths: Record<DialogSize, string> = {
   sm: 'w-[min(25rem,calc(100vw-2rem))]',
   md: 'w-[min(33rem,calc(100vw-2rem))]',
   lg: 'w-[min(45rem,calc(100vw-2rem))]',
 }
 
-export function Dialog({ open, title, leading, children, onClose, size = 'md' }: {
-  open: boolean; title: string; leading?: ReactNode; children: ReactNode; onClose: () => void; size?: DialogSize
+export function Dialog({ open, title, leading, footer, formProps, children, onClose, size = 'md' }: {
+  open: boolean
+  title: string
+  leading?: ReactNode
+  footer?: ReactNode
+  formProps?: ComponentPropsWithRef<'form'>
+  children: ReactNode
+  onClose: () => void
+  size?: DialogSize
 }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const footerRef = useRef<HTMLElement>(null)
+  const backdropDown = useRef(false)
   const titleId = useId()
+
   useLayoutEffect(() => {
     const dialog = ref.current
     if (!dialog || !open) return
     dialog.showModal()
-    dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus()
+    const focusSelector = 'input:not([type="hidden"]):not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), button:not([disabled]):not([tabindex="-1"]), [tabindex="0"]'
+    const target = dialog.querySelector<HTMLElement>('[data-autofocus]')
+      ?? bodyRef.current?.querySelector<HTMLElement>(focusSelector)
+      ?? footerRef.current?.querySelector<HTMLElement>(focusSelector)
+    if (target) target.focus()
+    else dialog.focus()
     return () => { dialog.close() }
   }, [open])
-  return <dialog ref={ref} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); onClose() }}
+
+  const outsideDialog = (dialog: HTMLDialogElement, clientX: number, clientY: number) => {
+    const { left, right, top, bottom } = dialog.getBoundingClientRect()
+    return clientX < left || clientX > right || clientY < top || clientY > bottom
+  }
+
+  const bodyAndFooter = <>
+    <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
+    {footer && <footer ref={footerRef} className="shrink-0 border-0 border-t border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-3">
+      {footer}
+    </footer>}
+  </>
+
+  return <dialog ref={ref} tabIndex={-1} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); onClose() }}
+    onPointerDown={event => {
+      const dialog = event.currentTarget
+      if (dialog.querySelector('[data-ui-popover]')) {
+        backdropDown.current = false
+        return
+      }
+      backdropDown.current = event.target === dialog && outsideDialog(dialog, event.clientX, event.clientY)
+    }}
     onClick={event => {
       const dialog = event.currentTarget
-      if (event.target !== dialog) return
-      const { left, right, top, bottom } = dialog.getBoundingClientRect()
-      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) onClose()
+      const startedOutside = backdropDown.current
+      backdropDown.current = false
+      if (!startedOutside || event.target !== dialog || dialog.querySelector('[data-ui-popover]')) return
+      if (outsideDialog(dialog, event.clientX, event.clientY)) onClose()
     }}
-    className={classes('box-border m-auto max-w-none overflow-hidden rounded-[var(--tb-radius-lg)] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] p-0 text-[var(--tb-text)] shadow-[var(--tb-shadow-lg)] backdrop:bg-[var(--tb-overlay)]', dialogWidths[size])}>
-    <div className="flex max-h-[calc(100dvh-2rem)] flex-col">
-      <header className="sticky top-0 z-10 flex shrink-0 items-center justify-between gap-3 border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-3.5">
+    className={classes('box-border m-auto max-w-none overflow-hidden rounded-[var(--tb-radius-lg)] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] p-0 text-[var(--tb-text)] shadow-[var(--tb-shadow-lg)] backdrop:bg-[var(--tb-overlay)] focus:outline-none', dialogWidths[size])}>
+    <div className="flex max-h-[min(calc(100dvh-2rem),780px)] flex-col">
+      <header className="flex shrink-0 items-center justify-between gap-3 border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-3.5">
         <div className="flex min-w-0 items-center gap-2">
           {leading}
           <h2 id={titleId} className="m-0 min-w-0 font-[family-name:var(--tb-display)] text-[16px] font-semibold [overflow-wrap:anywhere]">{title}</h2>
         </div>
         <IconButton label="关闭" onClick={onClose}><CloseIcon /></IconButton>
       </header>
-      <div className="min-h-0 max-h-[min(85vh,720px)] overflow-y-auto px-5 py-4">{children}</div>
+      {formProps
+        ? <form {...formProps} className={classes('flex min-h-0 flex-1 flex-col', formProps.className)}>{bodyAndFooter}</form>
+        : bodyAndFooter}
     </div>
   </dialog>
 }
@@ -167,11 +270,12 @@ export function ConfirmDialog({ open, title, description, confirmLabel, cancelLa
   open: boolean; title: string; description: string; confirmLabel: string; cancelLabel: string
   onConfirm: () => void; onClose: () => void; size?: DialogSize
 }) {
-  return <Dialog {...{ open, title, onClose, size }}>
+  return <Dialog {...{ open, title, onClose, size }}
+    footer={<div className="flex flex-wrap justify-end gap-2">
+      <Button data-autofocus onClick={onClose}>{cancelLabel}</Button>
+      <Button tone="danger" onClick={onConfirm}>{confirmLabel}</Button>
+    </div>}>
     <p className="m-0 text-[14px] leading-relaxed text-[var(--tb-muted)]">{description}</p>
-    <div className="mt-6 flex flex-wrap justify-end gap-2">
-      <Button onClick={onClose}>{cancelLabel}</Button><Button tone="danger" onClick={onConfirm}>{confirmLabel}</Button>
-    </div>
   </Dialog>
 }
 
@@ -187,7 +291,26 @@ export function EmptyState({ title, description, icon, action }: { title: string
 export function ToastHost({ messages, dismiss, dismissLabel }: {
   messages: readonly { id: number; text: string }[]; dismiss: (id: number) => void; dismissLabel: string
 }) {
-  return <div role="status" aria-live="polite" className="pointer-events-none absolute inset-x-4 bottom-4 z-30 grid justify-items-end gap-2">
+  const ref = useRef<HTMLDivElement>(null)
+  const hasMessages = messages.length > 0
+  useLayoutEffect(() => {
+    const el = ref.current as (HTMLDivElement & { showPopover?: () => void; hidePopover?: () => void }) | null
+    if (!el || typeof el.showPopover !== 'function') return
+    try {
+      if (hasMessages) {
+        if (el.matches(':popover-open')) el.hidePopover()
+        el.showPopover()
+      } else if (el.matches(':popover-open')) {
+        el.hidePopover()
+      }
+    } catch { /* ignore in non-popover environments */ }
+  }, [hasMessages, messages])
+
+  return <div ref={ref} popover="manual" role="status" aria-live="polite"
+    className={classes(
+      'pointer-events-none fixed inset-auto right-4 bottom-4 left-4 z-50 m-0 h-auto w-auto justify-items-end gap-2 overflow-visible border-0 bg-transparent p-0 text-[var(--tb-text)]',
+      hasMessages ? 'grid' : 'hidden',
+    )}>
     {messages.map(({ id, text }) => <div key={id} className="pointer-events-auto flex w-fit max-w-[min(100%,24rem)] items-center gap-3 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] py-2 pr-2 pl-3.5 text-[13px] shadow-[var(--tb-shadow-lg)]">
       <span className="min-w-0 [overflow-wrap:anywhere]">{text}</span><IconButton label={dismissLabel} onClick={() => dismiss(id)}><CloseIcon /></IconButton>
     </div>)}

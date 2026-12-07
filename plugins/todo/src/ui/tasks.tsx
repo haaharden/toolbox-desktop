@@ -115,7 +115,7 @@ function TodoRow({ entry, context, children = noChildren, child = false, showCat
           onChange={event => { void call('toggleTodo', { id: item.id, done: event.target.checked }) }} />
       </span>
       <div className={contentText + ' grid gap-1'}>
-        <p data-task-title className={'m-0 text-[14px] leading-[1.45] font-normal [overflow-wrap:anywhere] ' + (item.done ? 'text-[var(--tb-subtle)] line-through' : 'text-[var(--tb-text)]')}>
+        <p data-task-title className={'m-0 whitespace-pre-wrap text-[14px] leading-[1.45] font-normal [overflow-wrap:anywhere] ' + (item.done ? 'text-[var(--tb-subtle)] line-through' : 'text-[var(--tb-text)]')}>
           {item.pinned && <span aria-hidden="true" title="置顶" className="mr-1.5 inline-block size-1.5 -translate-y-[1px] rounded-full bg-[var(--tb-warm)]" />}
           {item.text}
         </p>

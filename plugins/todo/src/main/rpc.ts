@@ -8,10 +8,12 @@ import { active, checkHabit, migrateLegacy, postpone, sendPlanToTodayTodo, setPl
 import type { TodoService } from './service'
 import { categoryEffectiveTs, effectiveTs, monotonicTs, todoEffectiveTs } from './timestamps'
 
+const normalizeText = (value: string) => value.replace(/\r\n?/g, '\n')
 const fields = (value: Extensions, keys: string[]) => Object.fromEntries(keys.filter(key => Object.hasOwn(value, key)).map(key => [key, value[key]]))
 const id = (value: Extensions) => string(value.id, 'ID')
+const optional = (value: unknown, label?: string) => value === undefined || value === null ? value : normalizeText(string(value, label))
 const required = (value: unknown, label: string) => {
-  const text = string(value, label).trim()
+  const text = normalizeText(string(value, label)).trim()
   if (!text) throw new Error('请填写' + label)
   return text
 }
@@ -142,6 +144,7 @@ export function handlers(service: TodoService) {
       const previous = typeof p.id === 'string' ? active(data.plans, p.id) : undefined
       const patch = fields(p, ['id', 'parentId', 'title', 'note', 'status', 'horizonType', 'periodKey', 'pinned', 'color', 'manualProgress'])
       patch.title = required(p.title ?? previous?.title, '规划标题')
+      if (Object.hasOwn(patch, 'note')) patch.note = optional(patch.note, '备注')
       const parentId = Object.hasOwn(patch, 'parentId') ? patch.parentId : previous?.parentId
       if (typeof parentId === 'string') requireParent(data.plans, parentId, previous, '规划')
       const period = patch.periodKey
@@ -174,32 +177,43 @@ export function handlers(service: TodoService) {
     sendPlan: (value: unknown) => service.change((docs, _settings, now) => sendPlanToTodayTodo(docs.todos, id(args(value)), now, service.zone, service.zone)),
     saveFocus: (value: unknown) => service.change((docs, _settings, now) => {
       const previous = docs.todos.stageFocus
-      docs.todos.stageFocus = stageFocus({ ...previous, text: string(args(value).text), updatedAt: monotonicTs(now, previous.updatedAt) })
+      docs.todos.stageFocus = stageFocus({ ...previous, text: normalizeText(string(args(value).text)), updatedAt: monotonicTs(now, previous.updatedAt) })
     }),
     saveThought: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value), existing = typeof p.id === 'string' ? active(docs.thoughts.thoughts, p.id) : undefined
-      return save(docs.thoughts.thoughts, { ...fields(p, ['id', 'content', 'pinned']), title: required(p.title ?? existing?.title, '主题标题') }, thought, now)
+      const patch = fields(p, ['id', 'content', 'pinned'])
+      if (Object.hasOwn(patch, 'content')) patch.content = optional(patch.content, '正文')
+      return save(docs.thoughts.thoughts, { ...patch, title: required(p.title ?? existing?.title, '主题标题') }, thought, now)
     }),
     deleteThought: (value: unknown) => service.change((docs, _settings, now) => remove(active(docs.thoughts.thoughts, id(args(value))), now)),
     saveJournal: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value), existing = typeof p.id === 'string' ? active(docs.journals.entries, p.id) : undefined
-      const content = string(p.content ?? existing?.content ?? '')
-      if (!content.trim() && !string(p.title ?? existing?.title ?? '').trim()) throw new Error('请填写日记标题或正文')
-      return save(docs.journals.entries, { ...fields(p, ['id', 'title', 'mood']), content,
+      const content = normalizeText(string(p.content ?? existing?.content ?? ''))
+      const patch = fields(p, ['id', 'title', 'mood'])
+      if (Object.hasOwn(patch, 'title')) patch.title = optional(patch.title, '标题')
+      const titleText = typeof patch.title === 'string' ? patch.title : (existing?.title ?? '')
+      if (!content.trim() && !titleText.trim()) throw new Error('请填写日记标题或正文')
+      return save(docs.journals.entries, { ...patch, content,
         dateKey: dateKey(p.dateKey ?? existing?.dateKey ?? dayKey(now, service.zone)) }, journal, now)
     }),
     deleteJournal: (value: unknown) => service.change((docs, _settings, now) => remove(active(docs.journals.entries, id(args(value))), now)),
     saveRule: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
-      const rule = save(docs.rewards.rules, fields(p, ['id', 'name', 'points', 'triggerKind', 'enabled', 'dailyLimit', 'iconKey', 'todoScope',
-        'categoryId', 'planId', 'keyword', 'habitId', 'planScope', 'usageMetric', 'maxUnlocks', 'maxScreenMinutes', 'tierGroup']), rewardRule, now)
+      const patch = fields(p, ['id', 'name', 'points', 'triggerKind', 'enabled', 'dailyLimit', 'iconKey', 'todoScope',
+        'categoryId', 'planId', 'keyword', 'habitId', 'planScope', 'usageMetric', 'maxUnlocks', 'maxScreenMinutes', 'tierGroup'])
+      if (Object.hasOwn(patch, 'name')) patch.name = required(patch.name, '规则名称')
+      if (Object.hasOwn(patch, 'keyword')) patch.keyword = optional(patch.keyword, '关键词')
+      const rule = save(docs.rewards.rules, patch, rewardRule, now)
       required(rule.name, '规则名称')
       if (rule.points <= 0) throw new Error('积分必须大于 0')
       return rule
     }),
     deleteRule: (value: unknown) => service.change((docs, _settings, now) => remove(active(docs.rewards.rules, id(args(value))), now)),
     saveReward: (value: unknown) => service.change((docs, _settings, now) => {
-      const reward = save(docs.rewards.rewards, fields(args(value), ['id', 'name', 'cost', 'note', 'iconKey', 'enabled']), rewardItem, now)
+      const patch = fields(args(value), ['id', 'name', 'cost', 'note', 'iconKey', 'enabled'])
+      if (Object.hasOwn(patch, 'name')) patch.name = required(patch.name, '奖励名称')
+      if (Object.hasOwn(patch, 'note')) patch.note = optional(patch.note, '备注')
+      const reward = save(docs.rewards.rewards, patch, rewardItem, now)
       required(reward.name, '奖励名称')
       if (reward.cost <= 0) throw new Error('兑换积分必须大于 0')
       return reward

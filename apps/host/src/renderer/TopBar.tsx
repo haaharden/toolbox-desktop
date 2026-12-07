@@ -12,7 +12,7 @@ const scrollButton = 'grid size-[22px] shrink-0 cursor-pointer place-items-cente
 
 export function ToolboxMark({ size = 18, className }: { size?: number; className?: string }) {
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" className={className ? 'shrink-0 ' + className : 'shrink-0'}>
-    <path fill="#D46D39" d="M5.2,7.4 C4.1,7.7 3.5,8.8 3.8,9.9 L5.7,17.3 C6.0,18.4 7.1,19.0 8.2,18.7 L12.8,17.5 L11.5,16.9 C9.6,16.4 8.5,14.5 9.0,12.6 L10.2,6.2 Z" />
+    <path fill="var(--tb-warm)" d="M5.2,7.4 C4.1,7.7 3.5,8.8 3.8,9.9 L5.7,17.3 C6.0,18.4 7.1,19.0 8.2,18.7 L12.8,17.5 L11.5,16.9 C9.6,16.4 8.5,14.5 9.0,12.6 L10.2,6.2 Z" />
     <path fill="currentColor" fillRule="evenodd" d="M10.4,4.9 L18.0,6.6 C19.3,6.9 20.1,8.2 19.8,9.5 L18.1,17.1 C17.8,18.4 16.5,19.2 15.2,18.9 L7.6,17.2 C6.3,16.9 5.5,15.6 5.8,14.3 L7.5,6.7 C7.8,5.4 9.1,4.6 10.4,4.9 Z M13.4,8.6 Q13.1,11.3 15.6,12.3 Q12.9,12.1 12.1,14.9 Q12.4,12.2 9.9,11.2 Q12.6,11.4 13.4,8.6 Z" />
   </svg>
 }
@@ -113,7 +113,7 @@ export function TopBar({ plugins, pluginId, panel, badges, hasAnyUpdate, state, 
       </div>
       <div className="h-full min-w-[28px] flex-1 [-webkit-app-region:drag]" />
       <div className="flex shrink-0 items-center gap-0.5 pr-1.5 [-webkit-app-region:no-drag]" onDoubleClick={event => event.stopPropagation()}>
-        <button type="button" className={utilButton} aria-label="插件管理" title="插件管理"
+        <button type="button" className={utilButton} aria-label={hasAnyUpdate ? '插件管理（发现新版本）' : '插件管理'} title={hasAnyUpdate ? '插件管理（发现新版本）' : '插件管理'}
           aria-pressed={panel === 'plugins'} onClick={() => navigate('plugins')}>
           <HostIcon name="box" size={14} strokeWidth={1.7} />
           {hasAnyUpdate && <span aria-hidden="true" data-update-dot className="absolute top-0.5 right-0.5 size-[6px] rounded-full bg-[var(--tb-warm)]" />}

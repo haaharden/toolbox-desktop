@@ -12,7 +12,8 @@ import { advanceReminders } from '../plugins/todo/src/main/scheduler'
 import { decodeDocument, reminder } from '../plugins/todo/src/model'
 import { TodoService } from '../plugins/todo/src/main/service'
 import { Storage } from '../plugins/todo/src/main/storage'
-import { Edit, toggleSubtaskToday } from '../plugins/todo/src/ui/editors'
+import { saveTodoForm, toggleSubtaskToday } from '../plugins/todo/src/ui/editors'
+import { formText } from '../plugins/todo/src/ui/shared'
 import { builtinPlugins } from '../apps/host/src/main/registry'
 import sampleManifest from './fixtures/sample/plugin.json'
 import { scratch } from './support'
@@ -134,9 +135,8 @@ it.each([false, true])('saves a rebased weekly interval from the editor with or 
       await svc.change(docs => { docs.todos.todos.find(item => item.id === task.id)!.reminder = null }, false, 'cloud')
       expect(svc.snapshot().docs.todos.todos.find(item => item.id === task.id)?.reminder).toBeNull()
     }
-    const editor = Edit({ editor: { type: 'todo', id: task.id }, state: svc.snapshot(), close() {},
-      call: (method, payload) => { expect(method).toBe('saveTodo'); return rpc.saveTodo(payload) } })
-    await editor.props.save(form(title, '2'), opened)
+    await saveTodoForm(task.id, form(title, '2'), opened,
+      (method, payload) => { expect(method).toBe('saveTodo'); return rpc.saveTodo(payload) })
 
     const updated = svc.snapshot().docs.todos.todos.find(item => item.id === task.id)!
     expect(updated).toMatchObject({ text: title, reminder: { date: '2026-12-21', time: '02:00', timeZone: 'Asia/Shanghai',
@@ -158,12 +158,45 @@ it('sends planScope and planTarget together when saving a schedule change over a
       Object.assign(docs.todos.todos.find(item => item.id === task.id)!, { planScope: 'backlog', planTarget: null })
     }, false, 'cloud')
 
-    const editor = Edit({ editor: { type: 'todo', id: task.id }, state: svc.snapshot(), close() {},
-      call: (method, payload) => { expect(method).toBe('saveTodo'); return rpc.saveTodo(payload) } })
-    await editor.props.save(form('day', '2026-12-06'), opened)
+    await saveTodoForm(task.id, form('day', '2026-12-06'), opened,
+      (method, payload) => { expect(method).toBe('saveTodo'); return rpc.saveTodo(payload) })
 
     const updated = svc.snapshot().docs.todos.todos.find(item => item.id === task.id)!
     expect(updated).toMatchObject({ planScope: 'day', planTarget: '2026-12-06' })
+  })
+})
+
+it('normalizes CRLF and CR line endings to LF in formText and across all Todo RPC text fields', async () => {
+  const data = new FormData()
+  data.set('text', 'Line 1\r\nLine 2\rLine 3\nLine 4')
+  expect(formText(data, 'text')).toBe('Line 1\nLine 2\nLine 3\nLine 4')
+
+  await withService(async (svc, rpc) => {
+    const t = await rpc.saveTodo({ text: 'Todo A\r\nTodo B\rTodo C' })
+    expect(t.text).toBe('Todo A\nTodo B\nTodo C')
+
+    const p = await rpc.savePlan({ title: 'Plan 1\r\nPlan 2', note: 'Note 1\r\nNote 2' })
+    expect(p.title).toBe('Plan 1\nPlan 2')
+    expect(p.note).toBe('Note 1\nNote 2')
+
+    await rpc.saveFocus({ text: 'Focus 1\r\nFocus 2' })
+    expect(svc.snapshot().docs.todos.stageFocus.text).toBe('Focus 1\nFocus 2')
+
+    const th = await rpc.saveThought({ title: 'Thought 1\r\nLine 2', content: 'Body 1\r\nBody 2\rBody 3' })
+    expect(th.title).toBe('Thought 1\nLine 2')
+    expect(th.content).toBe('Body 1\nBody 2\nBody 3')
+
+    const j = await rpc.saveJournal({ title: 'Journal 1\r\nSub', content: 'Para 1\r\n\r\nPara 2', dateKey: '2026-12-05' })
+    expect(j.title).toBe('Journal 1\nSub')
+    expect(j.content).toBe('Para 1\n\nPara 2')
+
+    const rule = await rpc.saveRule({ name: 'Rule\r\nName', triggerKind: 'todo_complete', points: 5, keyword: 'k1,\r\nk2' })
+    expect(rule.name).toBe('Rule\nName')
+    expect(rule.keyword).toBe('k1,\nk2')
+
+    const reward = await rpc.saveReward({ name: 'Reward\r\nName', cost: 10, note: 'Reward note 1\r\nReward note 2' })
+    expect(reward.name).toBe('Reward\nName')
+    expect(reward.note).toBe('Reward note 1\nReward note 2')
   })
 })
 

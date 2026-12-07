@@ -41,7 +41,7 @@ function PlanRow({ plan, progress, call, open, child }: { plan: Plan; progress: 
       <Checkbox shape="circle" className="mt-0.5 shrink-0" checked={done} aria-label={'完成规划 ' + plan.title}
         onChange={event => { void call('togglePlan', { id: plan.id, done: event.target.checked }) }} />
       <div className={contentText}>
-        <h3 data-plan-title className={'m-0 min-w-0 leading-snug font-semibold [overflow-wrap:anywhere] ' +
+        <h3 data-plan-title className={'m-0 min-w-0 whitespace-pre-wrap leading-snug font-semibold [overflow-wrap:anywhere] ' +
           (child ? 'text-[14px]' : 'text-[15px]') + (done ? ' text-[var(--tb-muted)] line-through' : ' text-[var(--tb-text)]')}>{plan.title}</h3>
         {plan.note && <p className={muted + ' mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]'}>{plan.note}</p>}
       </div>
@@ -175,7 +175,7 @@ export function Thinking({ state, call, open, mode, onMode }: ViewProps & { mode
     return <div key={item.id} className="min-w-0 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] min-[900px]:rounded-none min-[900px]:border-0 min-[900px]:bg-transparent">
       <div className={'flex min-w-0 items-start gap-1 rounded-[8px] p-1 transition-[background-color,transform] duration-150 motion-reduce:transition-none active:scale-[0.99] ' + (active ? 'bg-[var(--tb-nav-active)]' : 'hover:bg-[var(--tb-nav-hover)]')}>
         <button type="button" aria-pressed={wide ? active : undefined} aria-expanded={!wide ? active : undefined}
-          onClick={() => setSelected(value => ({ ...value, [kind]: active ? '' : item.id }))}
+          onClick={() => setSelected(value => ({ ...value, [kind]: !wide && active ? '' : item.id }))}
           className="flex min-w-0 flex-1 cursor-pointer items-start gap-1.5 rounded-[7px] border-0 bg-transparent px-2 py-1.5 text-left font-[inherit] text-[var(--tb-text)]">
           {!wide && <Icon name="chevron" className={'mt-0.5 ' + (active ? 'rotate-90' : '')} />}
           <span className="grid min-w-0 flex-1 gap-0.5">
@@ -191,7 +191,7 @@ export function Thinking({ state, call, open, mode, onMode }: ViewProps & { mode
   }
   const pane = <div className="grid min-w-0 items-start gap-3.5 min-[900px]:grid-cols-[264px_minmax(0,1fr)]">
     {!wide && journalMode && <JournalTemplates open={open} />}
-    <div data-thinking-index className="grid min-w-0 content-start gap-2 min-[900px]:min-h-[440px] min-[900px]:max-h-[min(74dvh,46rem)] min-[900px]:overflow-y-auto min-[900px]:rounded-[var(--tb-radius)] min-[900px]:border min-[900px]:border-solid min-[900px]:border-[var(--tb-border)] min-[900px]:bg-[var(--tb-surface)] min-[900px]:p-1.5 min-[900px]:shadow-[var(--tb-shadow-sm)]">
+    <div data-thinking-index className="grid min-w-0 content-start gap-2 min-[900px]:min-h-[440px] min-[900px]:max-h-[min(74dvh,46rem)] min-[900px]:overflow-y-auto min-[900px]:overscroll-contain min-[900px]:rounded-[var(--tb-radius)] min-[900px]:border min-[900px]:border-solid min-[900px]:border-[var(--tb-border)] min-[900px]:bg-[var(--tb-surface)] min-[900px]:p-1.5 min-[900px]:shadow-[var(--tb-shadow-sm)]">
       {records.size === 0 ? <p className={muted + ' p-2.5'}>{journalMode ? '还没有日记' : '还没有思考主题'}</p> : journalMode
         ? [...journals.journalsByMonth].map(([month, entries]) => <section className="grid min-w-0 gap-1.5 min-[900px]:gap-0.5" key={month}>
           <h3 className="m-0 px-2 pt-1.5 pb-0.5 text-[12px] font-semibold text-[var(--tb-subtle)] tabular-nums">{month}</h3>
@@ -256,7 +256,7 @@ export function Points({ state, call, open }: ViewProps) {
             {rewards.length ? <div className={dividers}>{rewards.map(item => <div key={item.id} className="flex min-w-0 flex-wrap items-center gap-2 py-2">
               <div className={contentText}>
                 <div className="text-[14px] font-semibold text-[var(--tb-text)]">{item.name}</div>
-                {item.note && <p className={muted + ' mt-0.5'}>{item.note}</p>}
+                {item.note && <p className={muted + ' mt-0.5 whitespace-pre-wrap'}>{item.note}</p>}
               </div>
               <Badge tone="warm">{item.cost} 分</Badge>
               <Button tone="neutral" className="!min-h-7 !px-2.5 !text-[12px]" disabled={!item.enabled || balance < item.cost} onClick={() => { void call('redeem', { id: item.id }) }}>兑换</Button>
@@ -269,9 +269,9 @@ export function Points({ state, call, open }: ViewProps) {
         <Section title="积分明细">
           {data.ledger.length ? <div className={dividers}>{data.ledger.map(item => <div key={item.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_54px] items-start gap-x-2 py-2">
             <div className="min-w-0 [overflow-wrap:anywhere]">
-              <div className="text-[14px] font-semibold text-[var(--tb-text)]">{item.title}</div>
+              <div className="whitespace-pre-wrap text-[14px] font-semibold text-[var(--tb-text)]">{item.title}</div>
               <time dateTime={item.dayKey} className="text-[12px] text-[var(--tb-subtle)] tabular-nums">{item.dayKey}</time>
-              {item.detail && <div className="mt-0.5 text-[12px] text-[var(--tb-muted)]">{item.detail}</div>}
+              {item.detail && <div className="mt-0.5 whitespace-pre-wrap text-[12px] text-[var(--tb-muted)]">{item.detail}</div>}
             </div>
             <span className={'pt-0.5 text-right text-[14px] font-semibold tabular-nums ' + (item.revokedAt !== null ? 'text-[var(--tb-subtle)] line-through'
               : item.pointsDelta < 0 ? 'text-[var(--tb-danger)]' : 'text-[var(--tb-success)]')}>{signed(item.pointsDelta)}</span>

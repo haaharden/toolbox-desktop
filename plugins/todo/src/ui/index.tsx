@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
 import type { PluginUIProps } from '@toolbox/sdk'
-import { Button } from '@toolbox/ui'
+import { Button, Card } from '@toolbox/ui'
 import { live, planDone } from '../model'
 import type { Snapshot } from '../model'
 import { Plans, Points, Thinking } from './domains'
@@ -50,20 +50,32 @@ function writeSidebarWidth(width: number) {
 // The host can remount the same UI module while the service keeps its quick-add counter.
 let handledHotkey = 0
 
-function SyncCircleButton({ state, running, enabled, warnings, syncStatus, call, open, className = '' }: {
+function isEditableTarget(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) return false
+  if (target.isContentEditable) return true
+  const tag = target.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+}
+
+function SyncCircleButton({ state, running, enabled, warnings, syncStatus, onManualSync, open, className = '' }: {
   state?: Snapshot; running: boolean; enabled: boolean; warnings: string[]; syncStatus: string
-  call: Call; open: Open; className?: string
+  onManualSync: () => void; open: Open; className?: string
 }) {
+  const hasWarnings = warnings.length > 0 && !running
   return <button type="button" aria-label="同步" title={warnings.join('\n') || syncStatus} disabled={!state || running}
-    onClick={() => { if (!enabled || warnings.length) open({ type: 'settings' }); else void call('sync') }}
-    className={'relative grid size-7 shrink-0 cursor-pointer place-items-center rounded-full border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] p-0 text-[var(--tb-muted)] shadow-[var(--tb-shadow-xs)] transition-[background-color,border-color,color,transform] duration-150 motion-reduce:transition-none enabled:hover:border-[var(--tb-control-border)] enabled:hover:bg-[var(--tb-surface-2)] enabled:hover:text-[var(--tb-text)] enabled:active:scale-95 disabled:cursor-default disabled:opacity-45 ' + className}>
-    <Icon name={warnings.length && !running ? 'alert' : 'sync'} className={'size-3.5 ' + (running ? 'motion-safe:animate-spin text-[var(--tb-warm)]' : '')} />
+    onClick={() => { if (!enabled || warnings.length) open({ type: 'settings' }); else onManualSync() }}
+    className={'relative grid size-7 shrink-0 cursor-pointer place-items-center rounded-full border border-solid p-0 shadow-[var(--tb-shadow-xs)] transition-[background-color,border-color,color,transform] duration-150 motion-reduce:transition-none enabled:active:scale-95 disabled:cursor-default disabled:opacity-45 ' +
+      (hasWarnings
+        ? 'border-[var(--tb-warning)]/45 bg-[var(--tb-warning-surface)] text-[var(--tb-warning)] enabled:hover:border-[var(--tb-warning)]/70'
+        : 'border-[var(--tb-border-strong)] bg-[var(--tb-surface)] text-[var(--tb-muted)] enabled:hover:border-[var(--tb-control-border)] enabled:hover:bg-[var(--tb-surface-2)] enabled:hover:text-[var(--tb-text)]') +
+      (className ? ' ' + className : '')}>
+    <Icon name={hasWarnings ? 'alert' : 'sync'} className={'size-3.5 ' + (running ? 'motion-safe:animate-spin text-[var(--tb-warm)]' : '')} />
   </button>
 }
 
-function WorkspaceNav({ state, domain, choose, action, call, open, sidebarWidth, dragging, onResizeStart, onResizeReset, onResizeStep }: {
+function WorkspaceNav({ state, domain, choose, action, call, onManualSync, open, sidebarWidth, dragging, onResizeStart, onResizeReset, onResizeStep }: {
   state?: Snapshot; domain: Domain; choose: (id: Domain) => void; action: typeof createActions[keyof typeof createActions]
-  call: Call; open: Open; sidebarWidth: number; dragging: boolean
+  call: Call; onManualSync: () => void; open: Open; sidebarWidth: number; dragging: boolean
   onResizeStart: (event: ReactPointerEvent<HTMLDivElement>) => void
   onResizeReset: () => void
   onResizeStep: (delta: number) => void
@@ -90,7 +102,7 @@ function WorkspaceNav({ state, domain, choose, action, call, open, sidebarWidth,
         <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-[var(--tb-warm)]" />
         <span className="truncate font-[family-name:var(--tb-display)] text-[13px] font-semibold text-[var(--tb-text)]">DeskTodo</span>
       </div>
-      <SyncCircleButton {...{ state, running, enabled, warnings, syncStatus, call, open }} />
+      <SyncCircleButton {...{ state, running, enabled, warnings, syncStatus, onManualSync, open }} />
     </div>
     <Button tone="primary" className="min-w-0 justify-self-start !min-h-[30px] !rounded-[7px] !gap-1.5 !px-2.5 !py-1 !text-[13px] min-[840px]:mb-2.5 min-[840px]:w-full min-[840px]:!justify-start min-[840px]:!px-2.5" disabled={!state}
       onClick={() => open({ type: action.type })}><Icon name="plus" /><span className="truncate">{action.label}</span></Button>
@@ -111,13 +123,13 @@ function WorkspaceNav({ state, domain, choose, action, call, open, sidebarWidth,
     </nav>
     <span role="status" className="sr-only">{syncStatus}</span>
     <div className="flex items-center gap-1 min-[840px]:mt-auto min-[840px]:border-0 min-[840px]:border-t min-[840px]:border-solid min-[840px]:border-[var(--tb-border)] min-[840px]:pt-2">
-      <SyncCircleButton {...{ state, running, enabled, warnings, syncStatus, call, open }} className="min-[840px]:hidden" />
+      <SyncCircleButton {...{ state, running, enabled, warnings, syncStatus, onManualSync, open }} className="min-[840px]:hidden" />
       <Button tone="quiet" aria-label="待办设置" title="待办设置" disabled={!state}
         className="!min-h-7 !gap-1.5 !px-1.5 !py-0.5 !text-[12px] !font-normal min-[840px]:min-w-0 min-[840px]:flex-1 min-[840px]:!justify-start min-[840px]:!px-2"
         onClick={() => open({ type: 'settings' })}>
         <Icon name="settings" /><span className="hidden truncate min-[840px]:inline">设置</span>
       </Button>
-      {state?.canUndo && <Button tone="quiet" aria-label="撤销" title="撤销完成待办"
+      {state?.canUndo && <Button tone="quiet" aria-label="撤销" title="撤销完成待办 (Ctrl+Z)"
         className="!min-h-7 !px-1.5 !py-0.5 !text-[12px] !font-normal"
         onClick={() => { void call('undoTodo') }}>
         <Icon name="undo" />
@@ -143,12 +155,15 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
   const [thinking, setThinking] = useState('thought')
   const [editor, setEditor] = useState<Editor>()
   const [error, setError] = useState('')
+  const [reloading, setReloading] = useState(false)
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth)
   const [dragging, setDragging] = useState(false)
   const activePointerIdRef = useRef<number | null>(null)
   const cleanupDragRef = useRef<(() => void) | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
   const workspace = useRef<HTMLElement>(null)
+  const scrollByDomain = useRef<Record<Domain, number>>({ tasks: 0, plans: 0, thinking: 0, points: 0 })
   const close = useCallback(() => setEditor(undefined), [])
 
   useEffect(() => () => { cleanupDragRef.current?.() }, [])
@@ -157,9 +172,10 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
     if (event.button !== 0 || activePointerIdRef.current !== null) return
     event.preventDefault()
     cleanupDragRef.current?.()
+    const handle = event.currentTarget
     const pointerId = event.pointerId
     activePointerIdRef.current = pointerId
-    try { event.currentTarget.setPointerCapture(pointerId) } catch { /* synthetic events may not have active pointer */ }
+    try { handle.setPointerCapture(pointerId) } catch { /* synthetic events may not have active pointer */ }
     const startX = event.clientX
     const startWidth = sidebarWidth
     let latestWidth = startWidth
@@ -173,13 +189,14 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
       window.removeEventListener('pointermove', handleMove)
       window.removeEventListener('pointerup', finish)
       window.removeEventListener('pointercancel', finish)
+      try { handle.releasePointerCapture(pointerId) } catch { /* already released or synthetic */ }
       activePointerIdRef.current = null
       cleanupDragRef.current = null
+      setDragging(false)
     }
     const finish = (endEvent: PointerEvent) => {
       if (endEvent.pointerId !== activePointerIdRef.current) return
       cleanup()
-      setDragging(false)
       writeSidebarWidth(latestWidth)
     }
     cleanupDragRef.current = cleanup
@@ -206,6 +223,12 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
     setState(previous => !previous || next.revision > previous.revision ? next : previous)
     setError('')
   }, [])
+
+  const loadState = useCallback(() => {
+    setReloading(true)
+    return invoke('state').then(receive, reason => setError(errorText(reason))).finally(() => setReloading(false))
+  }, [invoke, receive])
+
   useEffect(() => {
     let mounted = true
     const unsubscribe = onEvent('state', receive)
@@ -214,9 +237,16 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
   }, [invoke, onEvent, receive])
 
   const choose = useCallback((next: Domain) => {
+    if (workspace.current) scrollByDomain.current[domain] = workspace.current.scrollTop
     setDomain(next)
-    workspace.current?.scrollTo({ top: 0, behavior: 'instant' })
-  }, [])
+  }, [domain])
+
+  useLayoutEffect(() => {
+    if (workspace.current) {
+      workspace.current.scrollTo({ top: scrollByDomain.current[domain] ?? 0, behavior: 'instant' })
+    }
+  }, [domain])
+
   const quickAdd = state?.quickAdd
   useEffect(() => {
     if (quickAdd === undefined) return
@@ -236,12 +266,54 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
     void request.catch(reason => toast(errorText(reason)))
     return request
   }, [invoke, toast])
+
+  const onManualSync = useCallback(() => {
+    void call('sync').then(result => {
+      const snap = result as Snapshot | undefined
+      const warningCount = Object.keys(snap?.sync?.warnings ?? {}).length
+      toast(warningCount > 0 ? '同步完成，存在警告' : '同步完成')
+    }, () => {})
+  }, [call, toast])
+
   const action = createActions[domain === 'thinking' ? thinking === 'journal' ? 'journal' : 'thought' : domain]
 
-  return <div className={'flex h-full min-h-full min-w-0 flex-col overflow-hidden bg-[var(--tb-bg)] font-[family-name:var(--tb-font)] min-[840px]:flex-row' + (dragging ? ' select-none cursor-col-resize' : '')} data-desk-todo>
-    <WorkspaceNav {...{ state, domain, action, choose, call, sidebarWidth, dragging, onResizeStart, onResizeReset, onResizeStep }} open={setEditor} />
-    <section ref={workspace} data-todo-workspace={domain} className="min-h-0 min-w-0 flex-1 overflow-y-auto scroll-smooth bg-[var(--tb-bg)] px-4 py-3.5 [scrollbar-gutter:stable] motion-reduce:scroll-auto min-[840px]:px-5 min-[840px]:py-4 min-[1200px]:px-6">
-      {error && <p role="alert" className="text-sm text-[var(--tb-danger)] [overflow-wrap:anywhere]">{error}</p>}
+  useEffect(() => {
+    if (!state || editor) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.shiftKey) return
+      if (!event.ctrlKey && !event.metaKey) return
+      const root = rootRef.current
+      if (!root || !root.isConnected || root.closest('[hidden]') || root.offsetParent === null) return
+      if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return
+      if (document.querySelector('dialog[open]')) return
+      const key = event.key.toLowerCase()
+      if (key === 'z' && state.canUndo) {
+        event.preventDefault()
+        void call('undoTodo')
+      } else if (key === 'n') {
+        event.preventDefault()
+        setEditor({ type: action.type })
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [state, editor, call, action.type])
+
+  return <div ref={rootRef} className={'flex h-full min-h-full min-w-0 flex-col overflow-hidden bg-[var(--tb-bg)] font-[family-name:var(--tb-font)] min-[840px]:flex-row' + (dragging ? ' select-none cursor-col-resize' : '')} data-desk-todo>
+    <WorkspaceNav {...{ state, domain, action, choose, call, onManualSync, sidebarWidth, dragging, onResizeStart, onResizeReset, onResizeStep }} open={setEditor} />
+    <section ref={workspace} data-todo-workspace={domain}
+      onScroll={event => { scrollByDomain.current[domain] = event.currentTarget.scrollTop }}
+      className="min-h-0 min-w-0 flex-1 overflow-y-auto scroll-smooth bg-[var(--tb-bg)] px-4 py-3.5 motion-reduce:scroll-auto min-[840px]:px-5 min-[840px]:py-4 min-[1200px]:px-6">
+      {error && <Card role="alert" className="mx-auto my-4 grid max-w-md justify-items-start gap-3 border-[var(--tb-danger)]/25 bg-[var(--tb-surface)]">
+        <div className="flex items-center gap-2 text-[var(--tb-danger)]">
+          <Icon name="alert" className="size-4" />
+          <span className="text-[14px] font-semibold">无法读取待办数据</span>
+        </div>
+        <p className="m-0 text-[13px] leading-relaxed text-[var(--tb-muted)] [overflow-wrap:anywhere]">{error}</p>
+        <Button tone="neutral" disabled={reloading} onClick={() => { void loadState() }}>
+          {reloading ? '正在重试…' : '重试'}
+        </Button>
+      </Card>}
       {!error && !state && <p role="status" className="text-sm text-[var(--tb-muted)]">正在读取待办…</p>}
       {state && domain === 'tasks' && <Tasks {...{ state, call, input }} open={setEditor} />}
       {state && domain === 'plans' && <Plans {...{ state, call }} open={setEditor} />}
