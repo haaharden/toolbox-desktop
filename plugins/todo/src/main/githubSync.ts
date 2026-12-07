@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { decodeBytes, decodeDocument, documentKeys } from '../model'
 import type { DocumentKey, Documents, SyncStatus } from '../model'
 import { equivalentForUpload, forCloud, merge, preserveLocalFold } from './merge'
@@ -23,6 +24,9 @@ export function githubErrorMessage(error: unknown, pat?: string) {
   const token = pat?.trim()
   return token ? message.replaceAll(token, '[redacted]') : message
 }
+
+const freshRead: RequestInit = { cache: 'no-store', headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' } }
+const conflictDelays = [200, 500]
 
 export class GithubContents {
   private readonly url: string
@@ -53,14 +57,14 @@ export class GithubContents {
   }
 
   async pull<K extends DocumentKey>(key: K): Promise<{ sha: string; document: Documents[K] } | null> {
-    const response = await this.request('/contents/' + cloudNames[key])
+    const response = await this.request('/contents/' + cloudNames[key], freshRead)
     if (response.status === 404) return null
     if (!response.ok) throw new Error('读取失败（HTTP ' + response.status + '）')
     const meta = await response.json()
     if (meta.type !== 'file' || typeof meta.sha !== 'string' || !meta.sha) throw new Error('远端路径需要是文件')
     let blob = meta
     if (meta.encoding !== 'base64' || typeof meta.content !== 'string' || (meta.content === '' && meta.size > 0)) {
-      const large = await this.request('/git/blobs/' + encodeURIComponent(meta.sha))
+      const large = await this.request('/git/blobs/' + encodeURIComponent(meta.sha), freshRead)
       if (!large.ok) throw new Error('读取大文件失败（HTTP ' + large.status + '）')
       blob = await large.json()
     }
@@ -99,31 +103,33 @@ export async function syncDocuments(repo: string, pat: string, signal: AbortSign
   try {
     const client = new GithubContents(repo, pat, signal, fetcher)
     await client.assertPrivate()
-    const results = await Promise.all(documentKeys.map(async key => {
-      try { return await syncFile(client, key, signal, store) }
-      catch (error) {
+    for (const key of documentKeys) {
+      if (signal.aborted) break
+      try {
+        if (await syncFile(client, key, signal, store)) remoteEmpty = true
+      } catch (error) {
         warnings[key] = cloudNames[key] + ' · ' + githubErrorMessage(error, pat)
-        return false
       }
-    }))
-    remoteEmpty = results.some(Boolean)
+    }
   } catch (error) { warnings.connection = githubErrorMessage(error, pat) }
   return { warnings, remoteEmpty }
 }
 
 async function syncFile<K extends DocumentKey>(client: GithubContents, key: K, signal: AbortSignal, store: SyncStore) {
   const candidate = (local: Documents[K], remote: Documents[K], now: number) => forCloud(key, merge(key, local, remote, now), remote)
-  for (let round = 0; round < 3; round++) {
+  let lastPulled: (() => Promise<boolean>) | undefined
+  const applyBeforeFailure = async (error: unknown) => {
+    if (!signal.aborted) await lastPulled?.()
+    throw error
+  }
+  for (let round = 0; round <= conflictDelays.length; round++) {
     signal.throwIfAborted()
-    const pulled = await client.pull(key)
+    const pulled = await client.pull(key).catch(applyBeforeFailure)
     signal.throwIfAborted()
     const remote = pulled?.document ?? decodeDocument(key, {})
     const now = store.clock()
     const uploaded = candidate(store.docs()[key], remote, now)
-    if (!pulled || !equivalentForUpload(key, uploaded, remote)) {
-      if (!await client.push(key, uploaded, pulled?.sha)) continue
-    }
-    const settled = await store.apply(key, local => {
+    const apply = () => store.apply(key, local => {
       signal.throwIfAborted()
       // Reapply the original remote snapshot to the latest local document before pruning either side's evidence.
       const merged = merge(key, local, remote, now)
@@ -131,7 +137,21 @@ async function syncFile<K extends DocumentKey>(client: GithubContents, key: K, s
       const document = (key === 'todos' ? preserveLocalFold(merged as Documents['todos'], local as Documents['todos']) : merged) as Documents[K]
       return { document, settled: equivalentForUpload(key, latest, uploaded) }
     })
-    if (settled) {
+    // Keep the last decoded snapshot and its merge clock if a later request fails.
+    if (pulled) lastPulled = apply
+    if (!pulled || !equivalentForUpload(key, uploaded, remote)) {
+      const pushed = await client.push(key, uploaded, pulled?.sha).catch(applyBeforeFailure)
+      if (!pushed) {
+        const wait = conflictDelays[round]
+        if (wait === undefined) {
+          await lastPulled?.()
+          break
+        }
+        await delay(wait, undefined, { signal })
+        continue
+      }
+    }
+    if (await apply()) {
       if (key !== 'rewards') return false
       const rewards = uploaded as Documents['rewards']
       return rewardCatalogEmpty(rewards) && !rewards.ledger.length && !rewards.settledUsageDays.length

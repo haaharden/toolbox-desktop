@@ -145,7 +145,8 @@ function TodoFields({ item: current, state, call, onEditSubtask }: {
   const [hasReminder, setHasReminder] = useState(Boolean(item?.reminder))
   const [recurrence, setRecurrence] = useState(item?.reminder?.repeat.kind ?? 'none')
   const initial = item?.reminder
-  const initialReminderDate = reminderAt === null ? initial?.date ?? today : dayKey(reminderAt)
+  const scheduledDate = initialScope === 'day' && initialTarget ? initialTarget : today
+  const initialReminderDate = reminderAt === null ? initial?.date ?? scheduledDate : dayKey(reminderAt)
   const initialReminderTime = reminderAt === null ? initial?.time ?? '19:00' : localTime.format(reminderAt)
   const [remDate, setRemDate] = useState(initialReminderDate)
   const [remTime, setRemTime] = useState(initialReminderTime)
@@ -154,6 +155,18 @@ function TodoFields({ item: current, state, call, onEditSubtask }: {
   const categories = state.docs.todos.categories.filter(live).map(value => ({ id: value.id, label: value.name }))
   const categoryId = item?.categoryId ?? ''
   const isLegacyScope = scope === 'week' || scope === 'month'
+
+  function scheduleFor(date: string, custom: boolean) {
+    setCustomDate(custom)
+    setScope('day')
+    setPlanTarget(date)
+    if (date) setRemDate(date)
+  }
+
+  function toggleReminder(enabled: boolean) {
+    if (enabled && scope === 'day' && planTarget) setRemDate(planTarget)
+    setHasReminder(enabled)
+  }
 
   function pickPreset(date: string, time: string) {
     setRemDate(date)
@@ -175,19 +188,20 @@ function TodoFields({ item: current, state, call, onEditSubtask }: {
       <div role="group" aria-label="排期" className="flex flex-wrap gap-1.5">
         <button type="button" aria-pressed={!customDate && (scope === 'backlog' || scope === '')}
           className={chip + ' ' + (!customDate && (scope === 'backlog' || scope === '') ? chipActive : chipIdle)}
-          onClick={() => { setCustomDate(false); setScope('backlog'); setPlanTarget('') }}>不限日期</button>
+          onClick={() => { setCustomDate(false); setScope('backlog'); setPlanTarget(''); setHasReminder(false) }}>不限日期</button>
         <button type="button" aria-pressed={!customDate && scope === 'day' && planTarget === today}
           className={chip + ' ' + (!customDate && scope === 'day' && planTarget === today ? chipActive : chipIdle)}
-          onClick={() => { setCustomDate(false); setScope('day'); setPlanTarget(today) }}>今天</button>
+          onClick={() => scheduleFor(today, false)}>今天</button>
         <button type="button" aria-pressed={!customDate && scope === 'day' && planTarget === tomorrow}
           className={chip + ' ' + (!customDate && scope === 'day' && planTarget === tomorrow ? chipActive : chipIdle)}
-          onClick={() => { setCustomDate(false); setScope('day'); setPlanTarget(tomorrow) }}>明天</button>
+          onClick={() => scheduleFor(tomorrow, false)}>明天</button>
         <button type="button" aria-pressed={customDate}
           className={chip + ' ' + (customDate ? chipActive : chipIdle)}
-          onClick={() => { setCustomDate(true); setScope('day'); if (!planTarget) setPlanTarget(today) }}>指定日期</button>
+          onClick={() => scheduleFor(scope === 'day' && planTarget && planTarget !== today && planTarget !== tomorrow
+            ? planTarget : addDays(today, 2), true)}>指定日期</button>
       </div>
       {customDate && scope === 'day' && <div className="mt-1.5">
-        <Field label="执行日期"><Input name="planTarget" type="date" value={planTarget} onChange={event => setPlanTarget(event.target.value)} required /></Field>
+        <Field label="执行日期"><Input name="planTarget" type="date" value={planTarget} onChange={event => scheduleFor(event.target.value, true)} required /></Field>
       </div>}
       {isLegacyScope && <div className="mt-1.5">
         <TextField name="planTarget" label="旧版排期" value={planTarget} />
@@ -198,7 +212,7 @@ function TodoFields({ item: current, state, call, onEditSubtask }: {
       <RecordSelector name="categoryId" label="分类" value={categoryId} records={categories} emptyLabel="无" missingLabel="分类已删除" />
     </div>
     <div className="flex flex-wrap gap-5"><Checkbox name="pinned" defaultChecked={item?.pinned}>置顶</Checkbox>
-      <Checkbox checked={hasReminder} onChange={event => setHasReminder(event.target.checked)}>设置提醒</Checkbox></div>
+      <Checkbox checked={hasReminder} onChange={event => toggleReminder(event.target.checked)}>设置提醒</Checkbox></div>
     {hasReminder && <div className="grid min-w-0 gap-3 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5">
       <input type="hidden" name="hasReminder" value="yes" />
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="快捷提醒时间">

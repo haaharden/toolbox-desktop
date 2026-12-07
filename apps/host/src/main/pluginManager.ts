@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { access, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { HOST_API_LEVEL, PluginActionBus } from '@toolbox/sdk'
-import type { DesktopPluginMain, PluginActions, PluginHostContext, PluginManifest } from '@toolbox/sdk'
+import type { DesktopPluginMain, HostActivity, PluginActions, PluginHostContext, PluginManifest } from '@toolbox/sdk'
 import type { InstalledPlugin } from '../bridge'
 import { missing, readJson, validPluginId, writeAtomic } from './storage'
 
@@ -240,6 +240,15 @@ export class PluginManager {
       this.changed()
     })
     if (enabled) await this.autostart(entry)
+  }
+
+  hostActivity(activity: HostActivity) {
+    if (this.stopped) return
+    for (const entry of this.entries.values()) {
+      if (!entry.context) continue
+      try { entry.main?.onHostActivity?.(activity) }
+      catch (error) { this.warn(error) }
+    }
   }
 
   async stop() {

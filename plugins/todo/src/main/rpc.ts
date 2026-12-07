@@ -6,6 +6,7 @@ import type { Decoder, Extensions, Settings } from '../model'
 import { manualEarn, redeem, revoke } from './rewards'
 import { active, checkHabit, migrateLegacy, postpone, sendPlanToTodayTodo, setPlanDone, toggleTodo } from './state'
 import type { TodoService } from './service'
+import { categoryEffectiveTs, effectiveTs, monotonicTs, todoEffectiveTs } from './timestamps'
 
 const fields = (value: Extensions, keys: string[]) => Object.fromEntries(keys.filter(key => Object.hasOwn(value, key)).map(key => [key, value[key]]))
 const id = (value: Extensions) => string(value.id, 'ID')
@@ -24,10 +25,11 @@ const args = (value: unknown) => record(value ?? {})
 
 const stringArray = (value: unknown) => Array.isArray(value) ? value.map(item => string(item)) : []
 
-function save<T extends Extensions & { id: string; deletedAt: number | null }>(values: T[], value: Extensions, decode: Decoder<T>, now: number) {
+function save<T extends Extensions & SoftDeletable>(values: T[], value: Extensions, decode: Decoder<T>, now: number, effective: (item: T) => number = effectiveTs) {
   const existing = typeof value.id === 'string' ? active(values, value.id) : undefined
   const timestamps = decode === category ? {} : { createdAt: existing?.createdAt ?? now }
-  const item = decode({ ...existing, ...value, ...timestamps, id: existing?.id ?? randomUUID(), updatedAt: now })
+  const updatedAt = existing ? monotonicTs(now, effective(existing)) : now
+  const item = decode({ ...existing, ...value, ...timestamps, id: existing?.id ?? randomUUID(), updatedAt })
   if (existing) values[values.indexOf(existing)] = item
   else values.unshift(item)
   return item
@@ -37,14 +39,14 @@ type SoftDeletable = { id: string; deletedAt: number | null; updatedAt: number }
 type TreeItem = SoftDeletable & { parentId: string | null }
 const isChild = (child: TreeItem, parent: TreeItem) => child.parentId === parent.id && live(child)
 
-function remove(item: SoftDeletable, now: number) {
-  item.updatedAt = item.deletedAt = now
+function remove<T extends SoftDeletable>(item: T, now: number, effective: (item: T) => number = effectiveTs) {
+  item.updatedAt = item.deletedAt = monotonicTs(now, effective(item))
 }
 
-function removeBranch(items: TreeItem[], id: string, now: number) {
+function removeBranch<T extends TreeItem>(items: T[], id: string, now: number, effective: (item: T) => number = effectiveTs) {
   const parent = active(items, id)
-  remove(parent, now)
-  for (const child of items) if (isChild(child, parent)) remove(child, now)
+  remove(parent, now, effective)
+  for (const child of items) if (isChild(child, parent)) remove(child, now, effective)
 }
 
 function requireParent<T extends TreeItem>(items: T[], parentId: string, previous: T | undefined, label: string) {
@@ -92,7 +94,7 @@ export function handlers(service: TodoService) {
         }
       }
       if (previous && Object.keys(patch).length === 1) return previous
-      return save(data.todos, patch, todo, now)
+      return save(data.todos, patch, todo, now, todoEffectiveTs)
     }),
     toggleTodo: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
@@ -103,13 +105,13 @@ export function handlers(service: TodoService) {
     }, true),
     undoTodo: () => service.undoTodo(),
     deleteTodo: (value: unknown) => service.change((docs, _settings, now) => {
-      removeBranch(docs.todos.todos, id(args(value)), now)
+      removeBranch(docs.todos.todos, id(args(value)), now, todoEffectiveTs)
     }),
     postpone: (value: unknown) => service.change((docs, _settings, now) => postpone(docs.todos, stringArray(args(value).ids), now, service.zone)),
     migrate: (value: unknown) => service.change((docs, _settings, now) => migrateLegacy(docs.todos, args(value).destination === 'plan' ? 'plan' : 'backlog', now)),
     saveCategory: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
-      return save(docs.todos.categories, { ...fields(p, ['id']), name: required(p.name, '分类名称') }, category, now)
+      return save(docs.todos.categories, { ...fields(p, ['id']), name: required(p.name, '分类名称') }, category, now, categoryEffectiveTs)
     }),
     fold: (value: unknown) => service.change((docs, settings) => {
       const p = args(value)
@@ -155,9 +157,9 @@ export function handlers(service: TodoService) {
       if (desired === 'completed') patch.status = previous?.status ?? 'active'
       else if (previous && planDone(previous) && desired !== undefined) patch.status = previous.status
       const item = save(data.plans, patch, plan, now)
-      if (desired === 'completed' && !planDone(item)) setPlanDone(docs, item.id, true, now, service.zone)
+      if (desired === 'completed' && !planDone(item)) setPlanDone(docs, item.id, true, now, service.zone, item.updatedAt)
       else if (typeof desired === 'string' && desired !== 'completed' && planDone(item)) {
-        setPlanDone(docs, item.id, false, now, service.zone)
+        setPlanDone(docs, item.id, false, now, service.zone, item.updatedAt)
         item.status = desired as typeof item.status
       }
       return item
@@ -171,7 +173,8 @@ export function handlers(service: TodoService) {
     }),
     sendPlan: (value: unknown) => service.change((docs, _settings, now) => sendPlanToTodayTodo(docs.todos, id(args(value)), now, service.zone, service.zone)),
     saveFocus: (value: unknown) => service.change((docs, _settings, now) => {
-      docs.todos.stageFocus = stageFocus({ ...docs.todos.stageFocus, text: string(args(value).text), updatedAt: now })
+      const previous = docs.todos.stageFocus
+      docs.todos.stageFocus = stageFocus({ ...previous, text: string(args(value).text), updatedAt: monotonicTs(now, previous.updatedAt) })
     }),
     saveThought: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value), existing = typeof p.id === 'string' ? active(docs.thoughts.thoughts, p.id) : undefined

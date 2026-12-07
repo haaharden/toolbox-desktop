@@ -130,9 +130,12 @@ export interface PluginHostContext {
   emit(event: string, payload: unknown): void
 }
 
+export type HostActivity = 'focus' | 'suspend' | 'resume'
+
 export interface DesktopPluginMain {
   onActivate(ctx: PluginHostContext): void | Promise<void>
   onDeactivate?(): void | Promise<void>
+  onHostActivity?(activity: HostActivity): void
   actions?: readonly PluginAction[]
   rpc?: Readonly<Record<string, (payload: unknown, ctx: PluginHostContext) => unknown | Promise<unknown>>>
 }

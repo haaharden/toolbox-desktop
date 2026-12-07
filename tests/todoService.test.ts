@@ -6,7 +6,9 @@ import type { DesktopPluginMain, PluginHostContext } from '@toolbox/sdk'
 import { PluginManager } from '../apps/host/src/main/pluginManager'
 import { dayKey, isToday } from '../plugins/todo/src/dates'
 import { GithubContents } from '../plugins/todo/src/main/githubSync'
+import { merge } from '../plugins/todo/src/main/merge'
 import { rewardBalance } from '../plugins/todo/src/main/rewards'
+import { advanceReminders } from '../plugins/todo/src/main/scheduler'
 import { decodeDocument, reminder } from '../plugins/todo/src/model'
 import { TodoService } from '../plugins/todo/src/main/service'
 import { Storage } from '../plugins/todo/src/main/storage'
@@ -42,7 +44,7 @@ it('links Plan completion, reopens only affected rows, deduplicates promotion an
     const left = await rpc.savePlan({ title: 'Left', parentId: parent.id })
     const right = await rpc.savePlan({ title: 'Right', parentId: parent.id })
     await rpc.togglePlan({ id: parent.id })
-    expect(svc.snapshot().docs.todos.plans.every(item => item.done && item.doneAt === now && item.status === 'completed')).toBe(true)
+    expect(svc.snapshot().docs.todos.plans.every(item => item.done && item.doneAt === now + 1 && item.status === 'completed')).toBe(true)
     await rpc.togglePlan({ id: left.id })
     expect(svc.snapshot().docs.todos.plans.find(item => item.id === right.id)?.done).toBe(true)
     expect(svc.snapshot().docs.todos.plans.find(item => item.id === parent.id)?.status).toBe('active')
@@ -70,11 +72,11 @@ it('seeds deterministic mobile rules only in an empty catalog and migrates compl
     const week = await rpc.saveTodo({ text: long, planScope: 'week', planTarget: '2026-W49' })
     await rpc.toggleTodo({ id: week.id })
     await rpc.migrate({ destination: 'plan' })
-    expect(svc.snapshot().docs.todos.plans[0]).toMatchObject({ title: long, done: true, doneAt: now, status: 'completed', periodKey: '2026-11-30' })
+    expect(svc.snapshot().docs.todos.plans[0]).toMatchObject({ title: long, done: true, doneAt: now + 1, status: 'completed', periodKey: '2026-11-30' })
     const month = await rpc.saveTodo({ text: 'Month', planScope: 'month', planTarget: '2026-12' })
     await rpc.toggleTodo({ id: month.id })
     await rpc.migrate({ destination: 'backlog' })
-    expect(svc.snapshot().docs.todos.todos.find(item => item.id === month.id)).toMatchObject({ done: true, doneAt: now, planTarget: null, planScope: 'backlog' })
+    expect(svc.snapshot().docs.todos.todos.find(item => item.id === month.id)).toMatchObject({ done: true, doneAt: now + 1, planTarget: null, planScope: 'backlog' })
     expect(await rpc.seed()).toBe(true)
     expect(svc.snapshot().docs.rewards.rules).toHaveLength(15)
     expect(svc.snapshot().docs.rewards.rules.find(item => item.id === 'rule_manual_study')).toMatchObject({ createdAt: 1, updatedAt: 1, points: 20 })
@@ -279,7 +281,8 @@ it('commits due reminders once, fires quick-add and reverses repeating parent an
     await svc.reminderTick()
     expect(ctx.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ body: parent.text, silent: false }))
     const saved = JSON.parse(await readFile(join(ctx.dataDir, 'todos.json'), 'utf8'))
-    expect(saved.todos.find((item: { id: string }) => item.id === parent.id)?.reminder).toMatchObject({ lastFiredAt: tick, nextAt: Date.parse('2026-12-07T00:00:00Z') })
+    expect(saved.todos.find((item: { id: string }) => item.id === parent.id)).toMatchObject({ updatedAt: parent.updatedAt,
+      reminder: { lastFiredAt: parent.reminder?.nextAt, nextAt: Date.parse('2026-12-07T00:00:00Z') } })
     await rpc.toggleTodo({ id: child.id })
     expect(svc.snapshot().docs.rewards.ledger.filter(value => value.revokedAt === null)).toHaveLength(2)
     expect(svc.snapshot().docs.todos.todos.find(item => item.id === child.id)?.done).toBe(false)
@@ -305,6 +308,49 @@ it('applies a Todo edit patch to the latest synced row and keeps an explicit rem
     expect(await rpc.saveTodo({ id: original.id, text: 'Edited title' })).toMatchObject({ text: 'Edited title', reminder: synced, strongAlert: true, pinned: true })
     expect(await rpc.saveTodo({ id: original.id, reminder: null })).toMatchObject({ text: 'Edited title', reminder: null, pinned: true })
   }, undefined, () => tick)
+})
+
+it('stamps edits above the effective time of future cloud records and preserves them on merge', async () => {
+  const future = now + 300_000
+  const remote = decodeDocument('todos', {
+    todos: [{ id: 'x', text: 'Cloud', createdAt: future - 5, updatedAt: future - 1, doneAt: future }],
+    habits: [{ id: 'h', name: 'Cloud habit', updatedAt: future, completedDates: ['2026-12-05'], checkUpdatedAt: { '2026-12-05': future + 7 } }],
+    plans: [{ id: 'p', title: 'Cloud plan', updatedAt: future }],
+    categories: [{ id: 'c', name: 'Cloud category', updatedAt: future }],
+    stageFocus: { text: 'Cloud focus', updatedAt: future },
+  })
+  await withService(async (svc, rpc) => {
+    await svc.change(docs => { docs.todos = remote }, false, 'cloud')
+    expect(await rpc.saveTodo({ id: 'x', text: 'Desktop' })).toMatchObject({ updatedAt: future + 1 })
+    expect(await rpc.toggleTodo({ id: 'x' })).toMatchObject({ doneAt: future + 2, updatedAt: future + 2 })
+    await rpc.undoTodo()
+    expect(await rpc.saveCategory({ id: 'c', name: 'Desktop category' })).toMatchObject({ updatedAt: future + 1 })
+    expect(await rpc.savePlan({ id: 'p', title: 'Desktop plan', status: 'completed' })).toMatchObject({ doneAt: future + 1, updatedAt: future + 1 })
+    await rpc.saveFocus({ text: 'Desktop focus' })
+    await rpc.checkHabit({ id: 'h', day: '2026-12-05' })
+    const merged = merge('todos', svc.snapshot().docs.todos, remote, now)
+    expect(merged.todos[0]).toMatchObject({ text: 'Desktop', done: false, updatedAt: future + 3 })
+    expect(merged.habits[0]).toMatchObject({ completedDates: [], checkUpdatedAt: { '2026-12-05': future + 8 }, updatedAt: future })
+    expect(merged.stageFocus).toEqual({ text: 'Desktop focus', updatedAt: future + 1 })
+    await rpc.deleteTodo({ id: 'x' })
+    expect(merge('todos', remote, svc.snapshot().docs.todos, now).todos[0]).toMatchObject({ deletedAt: future + 4, updatedAt: future + 4 })
+  })
+})
+
+it('advances only matching due, live and unfinished reminders without changing the edit timestamp', () => {
+  const triggerAt = now - 60_000
+  const schedule = { date: '2026-12-05', time: '23:44', nextAt: triggerAt }
+  const data = decodeDocument('todos', { todos: [
+    { id: 'due', text: 'Due', updatedAt: now + 50, reminder: schedule },
+    { id: 'future', text: 'Future', reminder: { ...schedule, nextAt: now + 1 } },
+    { id: 'done', text: 'Done', done: true, reminder: schedule },
+    { id: 'deleted', text: 'Deleted', deletedAt: now, reminder: schedule },
+    { id: 'moved', text: 'Moved', reminder: { ...schedule, nextAt: triggerAt + 1 } },
+  ] })
+  const due = data.todos.map(todo => todo.id === 'moved' ? { ...todo, reminder: reminder(schedule) } : todo)
+  const [advanced, ...untouched] = advanceReminders(data, due, now).todos
+  expect(advanced).toMatchObject({ updatedAt: now + 50, reminder: { lastFiredAt: triggerAt, nextAt: null } })
+  expect(untouched).toEqual(data.todos.slice(1))
 })
 
 it('revokes cross-time-zone points when unchecking a one-time child also reopens its parent', async () => {
@@ -354,6 +400,127 @@ it('keeps the first two daily Todo awards when a permanently ended third occurre
 const asMeta = (content: string, sha: string, blob = false) => ({ type: 'file', sha, size: Buffer.byteLength(content),
   content: blob ? '' : Buffer.from(content).toString('base64'), encoding: blob ? 'none' : 'base64' })
 const json = (value: unknown, status = 200) => Response.json(value, { status })
+
+function gate<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+it.each(['success', 'failed pull', 'failed push', 'exhausted conflicts', 'failed conflict retry'])('waits for the startup pull before evaluating overdue reminders (%s)', async result => {
+  const host = context(await scratch())
+  const disk = new Storage(host.ctx.dataDir)
+  const { settings } = await disk.load()
+  const local = decodeDocument('todos', { todos: [
+    { id: 'due', text: 'Local reminder', updatedAt: now - 60_000, reminder: { date: '2026-12-05', time: '23:00', nextAt: now - 120_000 } },
+    { id: 'unsynced', text: 'Local edit for upload' },
+  ] })
+  await disk.commit({ todos: local, settings: { ...settings, githubSyncEnabled: true, githubSyncRepo: 'test/private' } })
+  await host.ctx.secrets.set('github_pat', 'fixture')
+  const pull = gate<(attempt: number) => Response>()
+  const requested = gate<void>()
+  const uploadedShas: string[] = []
+  let pulls = 0
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = new URL(String(input)).pathname
+    if (path === '/repos/test/private') return json({ private: true })
+    if (path.endsWith('/sync-data.json')) {
+      if (init?.method === 'PUT') {
+        uploadedShas.push(JSON.parse(String(init.body)).sha)
+        if (result === 'exhausted conflicts' || result === 'failed conflict retry') return json({}, 409)
+        return json({}, result === 'failed push' ? 403 : 201)
+      }
+      requested.resolve()
+      const respond = await pull.promise
+      return respond(++pulls)
+    }
+    return json({}, init?.method === 'PUT' ? 201 : 404)
+  }
+  const svc = new TodoService(host.ctx, fetcher, () => now, 'UTC')
+  try {
+    await svc.start()
+    await requested.promise
+    await svc.reminderTick()
+    expect(host.ctx.notify).not.toHaveBeenCalled()
+    expect(svc.snapshot().docs.todos.todos[0]?.reminder?.lastFiredAt).toBeNull()
+
+    pull.resolve(attempt => {
+      if (result === 'failed pull') return json({}, 500)
+      if (result === 'failed conflict retry' && attempt === 2) return json({}, 503)
+      const removed = result !== 'exhausted conflicts' || attempt === 3
+      const cloud = { ...local, todos: [removed ? { ...local.todos[0], updatedAt: now, reminder: null } : local.todos[0]] }
+      return json(asMeta(JSON.stringify(cloud), 'cloud-' + attempt))
+    })
+    const { sync } = await svc.syncNow()
+    if (result === 'failed push') expect(sync.warnings.todos).toContain('HTTP 403')
+    if (result === 'exhausted conflicts') {
+      expect(uploadedShas).toEqual(['cloud-1', 'cloud-2', 'cloud-3'])
+      expect(sync.warnings.todos).toContain('三轮同步后文件仍在变更')
+    }
+    if (result === 'failed conflict retry') {
+      expect(pulls).toBe(2)
+      expect(uploadedShas).toEqual(['cloud-1'])
+      expect(sync.warnings.todos).toContain('HTTP 503')
+    }
+    if (result === 'exhausted conflicts' || result === 'failed conflict retry') {
+      expect((await disk.load()).todos.todos.find(todo => todo.id === 'due')?.reminder).toBeNull()
+    }
+    if (result === 'failed pull') {
+      await vi.waitFor(() => expect(host.ctx.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ body: 'Local reminder' })))
+    } else {
+      await svc.reminderTick()
+      expect(svc.snapshot().docs.todos.todos[0]?.reminder).toBeNull()
+      expect(host.ctx.notify).not.toHaveBeenCalled()
+    }
+  } finally {
+    pull.resolve(() => json({}, 500))
+    // Suppress the scheduled retry after the failure case.
+    await svc.rpc.configure({ githubSyncEnabled: false })
+    await svc.stop()
+  }
+})
+
+it('pulls on focus and resume with a cooldown and holds reminders while suspended or refreshing', async () => {
+  let tick = now
+  let pulls = 0
+  const resumedPull = gate<Response>()
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = new URL(String(input)).pathname
+    if (path === '/repos/test/private') return json({ private: true })
+    if (init?.method === 'PUT') return json({}, 201)
+    if (!path.endsWith('/sync-data.json')) return json({}, 404)
+    if (++pulls === 3) return resumedPull.promise
+    return json({}, 404)
+  }
+  await withService(async (svc, rpc, { ctx }) => {
+    const task = await rpc.saveTodo({ text: 'Rings at midnight', reminder: { date: '2026-12-06', time: '00:00' } })
+    await rpc.configure({ githubSyncEnabled: true, githubSyncRepo: 'test/private', pat: 'fixture' })
+    try {
+      await svc.syncNow()
+      svc.hostActivity('focus')
+      expect(pulls).toBe(1)
+      tick += 16_000
+      svc.hostActivity('focus')
+      await svc.syncNow()
+      expect(pulls).toBe(2)
+      svc.hostActivity('suspend')
+      tick = Date.parse('2026-12-06T00:05:00Z')
+      await svc.reminderTick()
+      expect(ctx.notify).not.toHaveBeenCalled()
+      svc.hostActivity('resume')
+      svc.hostActivity('focus')
+      await svc.reminderTick()
+      expect(ctx.notify).not.toHaveBeenCalled()
+      const cloud = { ...svc.snapshot().docs.todos, todos: [{ ...task, reminder: null, updatedAt: tick }] }
+      resumedPull.resolve(json(asMeta(JSON.stringify(cloud), 'cloud')))
+      await svc.syncNow()
+      expect(pulls).toBe(3)
+      await svc.reminderTick()
+      expect(ctx.notify).not.toHaveBeenCalled()
+      expect(svc.snapshot().docs.todos.todos[0]?.reminder).toBeNull()
+    } finally { resumedPull.resolve(json({}, 404)) }
+  }, fetcher, () => tick)
+})
 
 it('rejects PAT control characters before storage or fetch and redacts network errors and sync warnings', async () => {
   const token = 'github_pat_regression_fixture'
@@ -423,6 +590,12 @@ it('syncs four independent private Contents files, uses blobs, skips malformed f
   const fetcher: typeof fetch = async (input, init) => {
     const path = new URL(String(input)).pathname.replace('/repos/test/private', '')
     if (!path) return json({ private: true })
+    if (init?.method !== 'PUT') {
+      const headers = new Headers(init?.headers)
+      expect(init?.cache).toBe('no-store')
+      expect(headers.get('Cache-Control')).toBe('no-cache')
+      expect(headers.get('Pragma')).toBe('no-cache')
+    }
     if (path.startsWith('/git/blobs/')) { blobReads++; return json({ content: Buffer.from(syncData).toString('base64'), encoding: 'base64' }) }
     const name = path.split('/').at(-1)!
     if (init?.method === 'PUT') {
@@ -447,8 +620,8 @@ it('syncs four independent private Contents files, uses blobs, skips malformed f
     expect(svc.snapshot().canSeed).toBe(false)
     await svc.syncNow()
     expect(blobReads).toBe(3)
-    expect(pulled.toSorted()).toEqual(['journals.json', 'rewards.json', 'sync-data.json', 'sync-data.json', 'sync-data.json', 'thoughts.json'])
-    expect(pushed.toSorted()).toEqual(['rewards.json', 'sync-data.json', 'sync-data.json', 'sync-data.json'])
+    expect(pulled).toEqual(['sync-data.json', 'sync-data.json', 'sync-data.json', 'thoughts.json', 'journals.json', 'rewards.json'])
+    expect(pushed).toEqual(['sync-data.json', 'sync-data.json', 'sync-data.json', 'rewards.json'])
     expect(Object.keys(svc.snapshot().sync.warnings).sort()).toEqual(['journals', 'thoughts'])
     expect(uploaded).toMatchObject({ topExtension: { enabled: true }, todos: expect.arrayContaining([
       expect.objectContaining({ id: 'cloud', extension: { future: true }, reminder: expect.objectContaining({ extension: 17 }) }),
@@ -500,6 +673,94 @@ it('remerges with local edits made during a PUT and performs no writes after con
     await svc.syncNow()
     expect(putCount).toBe(before)
   }, fetcher)
+})
+
+it.each(['syncNow', 'stop'] as const)('%s drains an edit queued after the Todo phase of an in-flight sync', async method => {
+  const remote = new Map<string, { sha: string; text: string }>()
+  const writes: string[] = []
+  const firstPassPaused = gate<void>()
+  const finishFirstPass = gate<void>()
+  const queuedEditUploading = gate<void>()
+  const finishQueuedEdit = gate<void>()
+  let putsInFlight = 0
+  let quitSignal: AbortSignal | null | undefined
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = new URL(String(input)).pathname
+    if (path === '/repos/test/private') return json({ private: true })
+    const name = path.split('/').at(-1)!
+    const file = remote.get(name)
+    if (init?.method !== 'PUT') return file ? json(asMeta(file.text, file.sha)) : json({}, 404)
+    expect(putsInFlight++).toBe(0)
+    try {
+      writes.push(name)
+      if (name === 'rewards.json' && !file) {
+        firstPassPaused.resolve()
+        await finishFirstPass.promise
+      }
+      if (name === 'sync-data.json' && file) {
+        quitSignal = init.signal
+        queuedEditUploading.resolve()
+        await finishQueuedEdit.promise
+      }
+      const body = JSON.parse(String(init.body))
+      expect(body.sha).toBe(file?.sha)
+      expect(init.signal?.aborted).toBe(false)
+      remote.set(name, { sha: 'sha-' + writes.length, text: Buffer.from(body.content, 'base64').toString() })
+      return json({}, 201)
+    } finally { putsInFlight-- }
+  }
+  const { ctx } = context(await scratch())
+  const svc = new TodoService(ctx, fetcher, () => now, 'UTC')
+  await svc.start()
+  try {
+    await svc.rpc.configure({ githubSyncEnabled: true, githubSyncRepo: 'test/private', pat: 'fixture' })
+    const initial = svc.syncNow()
+    await firstPassPaused.promise
+    await svc.rpc.saveTodo({ text: 'Edit during rewards PUT' })
+    let drained = false
+    const requested = svc[method]().then(() => { drained = true })
+    finishFirstPass.resolve()
+    await queuedEditUploading.promise
+    expect(drained).toBe(false)
+    expect(quitSignal?.aborted).toBe(false)
+    finishQueuedEdit.resolve()
+    await Promise.all([initial, requested])
+    expect(writes).toEqual(['sync-data.json', 'thoughts.json', 'journals.json', 'rewards.json', 'sync-data.json'])
+    expect(remote.get('sync-data.json')?.text).toContain('Edit during rewards PUT')
+    expect(quitSignal?.aborted).toBe(method === 'stop')
+  } finally {
+    finishFirstPass.resolve()
+    finishQueuedEdit.resolve()
+    await svc.stop()
+  }
+})
+
+it('starts a quit flush from the debounce and aborts it at the shutdown deadline', async () => {
+  const upload = gate<AbortSignal>()
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = new URL(String(input)).pathname
+    if (path === '/repos/test/private') return json({ private: true })
+    if (init?.method !== 'PUT') return json({}, 404)
+    const body = JSON.parse(String(init.body))
+    expect(Buffer.from(body.content, 'base64').toString()).toContain('Last edit')
+    upload.resolve(init.signal!)
+    return new Promise((_resolve, reject) => init.signal!.addEventListener('abort', () => reject(init.signal!.reason), { once: true }))
+  }
+  const { ctx } = context(await scratch())
+  const svc = new TodoService(ctx, fetcher, () => now, 'UTC')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await svc.start()
+    await svc.rpc.configure({ githubSyncEnabled: true, githubSyncRepo: 'test/private', pat: 'fixture' })
+    await svc.rpc.saveTodo({ text: 'Last edit' })
+    const stopped = svc.stop()
+    const signal = await upload.promise
+    await vi.advanceTimersByTimeAsync(2_499)
+    expect(signal.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    await stopped
+    expect(signal.aborted).toBe(true)
+  } finally { vi.useRealTimers() }
 })
 
 it('gives each GitHub request a fresh deadline and propagates the parent abort', async () => {

@@ -46,11 +46,12 @@ export function nextReminderWakeAt(data: TodoData, settings: Settings, now: numb
 
 export function advanceReminders(data: TodoData, due: Todo[], now: number): TodoData {
   if (!due.length) return data
-  const reminders = new Set(due)
+  const triggers = new Map(due.map(todo => [todo.id, todoReminderAt(todo)]))
   const todos = data.todos.map(todo => {
     const reminder = todo.reminder
-    if (!reminder || !reminders.has(todo)) return todo
-    return { ...todo, updatedAt: now, reminder: { ...reminder, lastFiredAt: now,
+    const triggerAt = todoReminderAt(todo)
+    if (!reminder || triggerAt == null || triggerAt > now || triggers.get(todo.id) !== triggerAt) return todo
+    return { ...todo, reminder: { ...reminder, lastFiredAt: triggerAt,
       nextAt: reminder.repeat.kind === 'none' ? null : nextOccurrence(reminder, now) } }
   })
   return { ...data, todos }

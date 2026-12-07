@@ -40,7 +40,7 @@ function expand(fixture: Fixture, key: keyof MergeCase) {
 }
 
 describe('shared mobile/Desktop Todo goldens', () => {
-  it('runs all six checked-in JSON fixtures', () => expect(names).toHaveLength(6))
+  it('runs all seven checked-in JSON fixtures', () => expect(names).toHaveLength(7))
   it.each(names)('%s', name => {
     const fixture: Fixture = JSON.parse(readFileSync(new URL(name, directory), 'utf8'))
     const now = fixture.nowMs
@@ -79,6 +79,20 @@ it('sorts canonical keys by UTF-16, excludes extensions from break ties, and pro
   expect(merge('todos', result, cleared, 1000).todos[0]?.planId).toBeNull()
   const tie = merge('todos', { todos: [{ id: 't', text: 'A', extension: 'zzz' }] }, { todos: [{ id: 't', text: 'Z', peer: ['hello'] }] }, 1000)
   expect(tie.todos[0]).toMatchObject({ text: 'Z', extension: 'zzz', peer: ['hello'] })
+})
+
+it.each([
+  { kind: 'none', left: 900, right: null, expected: null },
+  { kind: 'daily', left: 900, right: 1200, expected: 1200 },
+])('merges $kind nextAt at equal delivery timestamps and carries unknown fields from both copies', ({ kind, left, right, expected }) => {
+  const base = { id: 'task', text: 'Scheduled', updatedAt: 500 }
+  const schedule = { date: '2026-12-05', time: '12:00', repeat: { kind }, lastFiredAt: 100 }
+  const a = { todos: [{ ...base, reminder: { ...schedule, nextAt: left, leftExtension: true } }] }
+  const b = { todos: [{ ...base, reminder: { ...schedule, nextAt: right, rightExtension: true } }] }
+  const result = merge('todos', a, b, 1_000)
+  expect(result.todos[0]?.reminder).toMatchObject({ nextAt: expected, leftExtension: true, rightExtension: true })
+  expect(merge('todos', b, a, 1_000)).toEqual(result)
+  expect(merge('todos', result, result, 1_000)).toEqual(result)
 })
 
 it('retains cutoff tombstones and keeps folding device-local', () => {
