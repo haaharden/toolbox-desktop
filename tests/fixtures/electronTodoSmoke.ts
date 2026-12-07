@@ -95,6 +95,8 @@ export async function todoSmoke() {
   assert.equal(await evaluate(`${element(visibleRow)}.querySelector('button[aria-label^="编辑 "]') === null`), true)
   await click(visibleRow)
   await wait('dialog[open] textarea[name="text"]')
+  const textareaHeight = await evaluate<number>(`${element('dialog[open] textarea[name="text"]')}.offsetHeight`)
+  assert(textareaHeight >= 40, `autoGrow textarea must not collapse inside dialog, got ${textareaHeight}px`)
   const savedReminder = { date: '2099-01-01', time: '09:00', timeZone: 'UTC' }
   // Deliver the same state event a sync publishes while the user is editing the title.
   await todoRpc('saveTodo', { id: taskId, reminder: savedReminder, strongAlert: true, pinned: true })
@@ -164,9 +166,28 @@ export async function todoSmoke() {
   contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
   contents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' })
   await wait('dialog[open]', '&& ' + element('dialog[open] [data-datepicker-popover="reminderDate"]') + ' === null')
-  // Verify custom TimePicker popover allows picking hour then minute without prematurely closing, then commits on 确定.
+  await click('dialog[open] [data-datepicker-trigger="reminderDate"]')
+  await wait('dialog[open] [data-datepicker-popover="reminderDate"]')
+  // Clicking the dialog backdrop while a popover is open must close ONLY the popover and keep dialog open.
+  await evaluate(`(() => {
+    const dialog = ${element('dialog[open]')};
+    dialog.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, clientX: 2, clientY: 2, pointerId: 1 }));
+    dialog.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true, clientX: 2, clientY: 2 }));
+  })()`)
+  await wait('dialog[open]', '&& ' + element('dialog[open] [data-datepicker-popover="reminderDate"]') + ' === null')
+  // Verify custom TimePicker popover stays strictly inside the 440×540 viewport and allows picking hour/minute then 确定.
   await click('dialog[open] [data-timepicker-trigger="time"]')
   await wait('dialog[open] [data-timepicker-popover="time"]')
+  await setTimeout(50)
+  const timePopoverBounds = await evaluate<{ top: number; bottom: number; confirmBottom: number; viewportH: number }>(`(() => {
+    const pop = ${element('dialog[open] [data-timepicker-popover="time"]')};
+    const confirm = [...pop.querySelectorAll('button')].find(b => b.textContent === '确定');
+    const r = pop.getBoundingClientRect();
+    const cr = confirm.getBoundingClientRect();
+    return { top: r.top, bottom: r.bottom, confirmBottom: cr.bottom, viewportH: window.innerHeight };
+  })()`)
+  assert(timePopoverBounds.top >= 0 && timePopoverBounds.bottom <= timePopoverBounds.viewportH
+    && timePopoverBounds.confirmBottom <= timePopoverBounds.viewportH, JSON.stringify(timePopoverBounds))
   await click('dialog[open] [data-timepicker-popover="time"] button[data-hour="14"]')
   await wait('dialog[open] [data-timepicker-popover="time"]')
   await click('dialog[open] [data-timepicker-popover="time"] button[data-minute="35"]')
@@ -324,6 +345,22 @@ export async function todoSmoke() {
   assert(await button('取消', 'dialog[open]'))
   await assertNoOverflow()
 
+  // Verify typing "1735" into a blank Habit TimePicker and directly clicking Save persists "17:35".
+  assert(await button('新建习惯', '[data-task-context]'))
+  await wait('dialog[open] input[name="name"]')
+  await fill('dialog[open] input[name="name"]', '晚间拉伸')
+  await click('dialog[open] [data-timepicker-trigger="reminderTime"]')
+  await wait('dialog[open] [data-timepicker-popover="reminderTime"] input[aria-label="输入时间"]')
+  await fill('dialog[open] [data-timepicker-popover="reminderTime"] input[aria-label="输入时间"]', '1735')
+  await evaluate(`(() => {
+    const submit = ${element('dialog[open] button[type="submit"]')};
+    submit.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, pointerId: 1 }));
+    submit.click();
+  })()`)
+  await wait('[data-task-context]', '&& ' + element('[data-task-context]') + '.textContent.includes("晚间拉伸")')
+  const savedHabit = (await todoRpc('state') as Snapshot).docs.todos.habits.find(item => item.name === '晚间拉伸')
+  assert.equal(savedHabit?.reminderTime, '17:35')
+
   const secondPlan = '宽屏第二张规划纸'
   await todoRpc('savePlan', { title: secondPlan })
   await show('plans')
@@ -382,6 +419,12 @@ export async function todoSmoke() {
       && document.querySelector('main #settings-heading')?.getClientRects().length > 0`)
     assert.equal(await evaluate(`document.querySelectorAll('main [role="radiogroup"] [role="radio"]').length`), 3)
     assert.equal(await evaluate(`[...document.querySelectorAll('main button')].some(b => b.textContent.includes('复制路径'))`), true)
+    // Pressing Ctrl+N while Todo is parked in the hidden keep-alive wrapper must NOT open a Todo dialog.
+    await evaluate('document.activeElement?.blur?.()')
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'N', modifiers: ['control'] })
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'N', modifiers: ['control'] })
+    await setTimeout(120)
+    assert.equal(await evaluate(`document.querySelector('dialog[open]') === null`), true, 'Ctrl+N while Todo is hidden must not open Todo dialog')
     await evaluate(`document.querySelector('${hostRail} button[title="待办与规划"]').click()`)
     await wait(quickInput, `&& ${sameSurface} && ${hiddenWrapper} === null && ${visible}`)
     assert.equal(await evaluate(quickFocus), false, 'returning to Todo must not replay quick-add focus')

@@ -34,25 +34,30 @@ export function FloatingPopover({ open, anchorRef, panelRef, onClose, matchWidth
     const viewportW = window.innerWidth
     const viewportH = window.innerHeight
     const maxW = Math.max(120, viewportW - margin * 2)
+    const maxViewportH = Math.max(140, viewportH - margin * 2)
     const desiredW = matchWidth ? Math.max(rect.width, minWidth ?? 0) : Math.max(panel.offsetWidth || 0, minWidth ?? 0)
     const width = Math.min(desiredW || rect.width, maxW)
-    const panelH = panel.offsetHeight || 280
+
+    const naturalH = Math.min(maxViewportH, Math.max(panel.scrollHeight, panel.offsetHeight) || 280)
     const spaceBelow = viewportH - rect.bottom - margin - gap
     const spaceAbove = rect.top - margin - gap
-    const placeAbove = spaceBelow < panelH && spaceAbove > spaceBelow
-    const availableH = Math.max(120, placeAbove ? spaceAbove : spaceBelow)
-    const clampedH = Math.min(panelH, availableH)
-    const rawTop = placeAbove ? rect.top - gap - clampedH : rect.bottom + gap
-    const top = Math.max(margin, Math.min(rawTop, viewportH - margin - clampedH))
+    const placeAbove = spaceBelow < naturalH && spaceAbove > spaceBelow
+
+    const rawTop = placeAbove
+      ? rect.top - gap - naturalH
+      : rect.bottom + gap
+    const top = Math.max(margin, Math.min(rawTop, viewportH - margin - naturalH))
+    const maxHeight = Math.max(140, viewportH - top - margin)
     const rawLeft = rect.left
     const left = Math.max(margin, Math.min(rawLeft, viewportW - margin - width))
+
     setStyle({
       position: 'fixed',
       top: Math.round(top),
       left: Math.round(left),
       ...(matchWidth ? { width: Math.round(width) } : minWidth ? { minWidth: Math.min(minWidth, maxW) } : {}),
       maxWidth: Math.round(maxW),
-      maxHeight: Math.round(viewportH - margin * 2),
+      maxHeight: Math.round(maxHeight),
       zIndex: 60,
       visibility: 'visible',
     })
@@ -89,6 +94,10 @@ export function FloatingPopover({ open, anchorRef, panelRef, onClose, matchWidth
       const target = event.target
       if (!(target instanceof Node)) return
       if (anchorRef.current?.contains(target) || panelRef.current?.contains(target)) return
+      if (target instanceof HTMLDialogElement) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
       onClose()
     }
     const handleScroll = (event: Event) => {
@@ -118,7 +127,7 @@ export function FloatingPopover({ open, anchorRef, panelRef, onClose, matchWidth
 
   if (!open || !portalTarget) return null
   return createPortal(
-    <div {...rest} ref={panelRef} id={id} role={role} aria-label={ariaLabel} style={style}
+    <div {...rest} data-ui-popover="" ref={panelRef} id={id} role={role} aria-label={ariaLabel} style={style}
       className={className}>
       {children}
     </div>,

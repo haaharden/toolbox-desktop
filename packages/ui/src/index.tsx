@@ -1,4 +1,4 @@
-import { Component, useId, useLayoutEffect, useRef } from 'react'
+import { Component, useCallback, useEffect, useId, useLayoutEffect, useRef } from 'react'
 import type { ButtonHTMLAttributes, ComponentPropsWithRef, ComponentPropsWithoutRef, KeyboardEvent, ReactNode, Ref } from 'react'
 
 export { DatePicker, Select, TimePicker } from './pickers'
@@ -57,20 +57,51 @@ export type TextareaProps = ComponentPropsWithRef<'textarea'> & {
 
 export function Textarea({ className, autoGrow = false, maxHeight = 320, ref, onInput, style, ...props }: TextareaProps) {
   const localRef = useRef<HTMLTextAreaElement>(null)
-  const resize = () => {
+  const rowCount = typeof props.rows === 'number' && props.rows > 0 ? props.rows : 2
+  const minHeightPx = Math.min(maxHeight, Math.round(rowCount * 22 + 22))
+
+  const resize = useCallback(() => {
     const el = localRef.current
     if (!el || !autoGrow) return
+    if (el.clientWidth <= 0) return
     el.style.height = 'auto'
-    const next = Math.min(el.scrollHeight + 2, maxHeight)
+    const measured = el.scrollHeight
+    if (measured <= 0) {
+      el.style.height = ''
+      return
+    }
+    const next = Math.max(minHeightPx, Math.min(measured + 2, maxHeight))
     el.style.height = `${next}px`
-    el.style.overflowY = el.scrollHeight + 2 > maxHeight ? 'auto' : 'hidden'
-  }
+    el.style.overflowY = measured + 2 > maxHeight ? 'auto' : 'hidden'
+  }, [autoGrow, maxHeight, minHeightPx])
+
   useLayoutEffect(() => {
     if (autoGrow) resize()
-  }, [autoGrow, maxHeight, props.value, props.defaultValue])
+  }, [autoGrow, resize, props.value, props.defaultValue])
+
+  useEffect(() => {
+    if (!autoGrow) return
+    const el = localRef.current
+    if (!el) return
+    const frame = requestAnimationFrame(resize)
+    if (typeof ResizeObserver === 'undefined') return () => cancelAnimationFrame(frame)
+    let lastWidth = el.clientWidth
+    const observer = new ResizeObserver(() => {
+      const width = el.clientWidth
+      if (width > 0 && width !== lastWidth) {
+        lastWidth = width
+        resize()
+      }
+    })
+    observer.observe(el)
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
+  }, [autoGrow, resize])
 
   return <textarea {...props} ref={mergeRefs(localRef, ref)}
-    style={autoGrow ? { maxHeight, ...style } : style}
+    style={autoGrow ? { minHeight: minHeightPx, maxHeight, ...style } : style}
     onInput={event => {
       if (autoGrow) resize()
       onInput?.(event)
@@ -206,13 +237,17 @@ export function Dialog({ open, title, leading, footer, formProps, children, onCl
   return <dialog ref={ref} tabIndex={-1} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); onClose() }}
     onPointerDown={event => {
       const dialog = event.currentTarget
+      if (dialog.querySelector('[data-ui-popover]')) {
+        backdropDown.current = false
+        return
+      }
       backdropDown.current = event.target === dialog && outsideDialog(dialog, event.clientX, event.clientY)
     }}
     onClick={event => {
       const dialog = event.currentTarget
       const startedOutside = backdropDown.current
       backdropDown.current = false
-      if (!startedOutside || event.target !== dialog) return
+      if (!startedOutside || event.target !== dialog || dialog.querySelector('[data-ui-popover]')) return
       if (outsideDialog(dialog, event.clientX, event.clientY)) onClose()
     }}
     className={classes('box-border m-auto max-w-none overflow-hidden rounded-[var(--tb-radius-lg)] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] p-0 text-[var(--tb-text)] shadow-[var(--tb-shadow-lg)] backdrop:bg-[var(--tb-overlay)] focus:outline-none', dialogWidths[size])}>

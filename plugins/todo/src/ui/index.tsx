@@ -161,6 +161,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
   const activePointerIdRef = useRef<number | null>(null)
   const cleanupDragRef = useRef<(() => void) | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
   const workspace = useRef<HTMLElement>(null)
   const scrollByDomain = useRef<Record<Domain, number>>({ tasks: 0, plans: 0, thinking: 0, points: 0 })
   const close = useCallback(() => setEditor(undefined), [])
@@ -281,6 +282,8 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.shiftKey) return
       if (!event.ctrlKey && !event.metaKey) return
+      const root = rootRef.current
+      if (!root || !root.isConnected || root.closest('[hidden]') || root.offsetParent === null) return
       if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return
       if (document.querySelector('dialog[open]')) return
       const key = event.key.toLowerCase()
@@ -296,7 +299,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [state, editor, call, action.type])
 
-  return <div className={'flex h-full min-h-full min-w-0 flex-col overflow-hidden bg-[var(--tb-bg)] font-[family-name:var(--tb-font)] min-[840px]:flex-row' + (dragging ? ' select-none cursor-col-resize' : '')} data-desk-todo>
+  return <div ref={rootRef} className={'flex h-full min-h-full min-w-0 flex-col overflow-hidden bg-[var(--tb-bg)] font-[family-name:var(--tb-font)] min-[840px]:flex-row' + (dragging ? ' select-none cursor-col-resize' : '')} data-desk-todo>
     <WorkspaceNav {...{ state, domain, action, choose, call, onManualSync, sidebarWidth, dragging, onResizeStart, onResizeReset, onResizeStep }} open={setEditor} />
     <section ref={workspace} data-todo-workspace={domain}
       onScroll={event => { scrollByDomain.current[domain] = event.currentTarget.scrollTop }}
