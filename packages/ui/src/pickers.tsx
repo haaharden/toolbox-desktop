@@ -5,7 +5,7 @@ import { FloatingPopover } from './popover'
 const classes = (...list: (string | undefined | false)[]) => list.filter(Boolean).join(' ')
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--tb-warm)]'
 const popoverShell = 'box-border rounded-[12px] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] text-[var(--tb-text)] shadow-[var(--tb-shadow-md)]'
-const triggerShell = 'box-border flex min-w-0 w-full items-center rounded-[var(--tb-radius-sm)] border border-solid bg-[var(--tb-surface)] font-[inherit] text-[14px] leading-5 text-[var(--tb-text)] transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none'
+const triggerShell = 'box-border flex min-w-0 items-center rounded-[var(--tb-radius-sm)] border border-solid bg-[var(--tb-surface)] font-[inherit] text-[14px] leading-5 text-[var(--tb-text)] transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none'
 
 function CalendarIcon({ className }: { className?: string }) {
   return <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" className={classes('shrink-0', className)}>
@@ -117,6 +117,7 @@ export type DatePickerProps = {
   disabled?: boolean
   placeholder?: string
   today?: string
+  compact?: boolean
   className?: string
   'aria-label'?: string
   'aria-labelledby'?: string
@@ -124,7 +125,7 @@ export type DatePickerProps = {
 
 export function DatePicker({
   name, id, value, defaultValue = '', onChange, required = false, clearable = false,
-  disabled = false, placeholder = '选择日期', today, className, 'aria-label': ariaLabel, 'aria-labelledby': ariaLabelledBy,
+  disabled = false, placeholder = '选择日期', today, compact = false, className, 'aria-label': ariaLabel, 'aria-labelledby': ariaLabelledBy,
 }: DatePickerProps) {
   const controlled = value !== undefined
   const [inner, setInner] = useState(defaultValue)
@@ -171,6 +172,7 @@ export function DatePicker({
     triggerShell,
     open ? 'border-[var(--tb-warm)] ring-3 ring-[var(--tb-warm-surface)]' : 'border-[var(--tb-border-strong)] hover:border-[var(--tb-control-border)]',
     disabled && 'opacity-55',
+    !compact && 'w-full',
     className,
   )}>
     {name && <input type="date" name={name} value={current} required={required} disabled={disabled}
@@ -180,9 +182,11 @@ export function DatePicker({
     <button ref={triggerRef} id={id} type="button" disabled={disabled}
       aria-haspopup="dialog" aria-expanded={open} aria-label={ariaLabel} aria-labelledby={ariaLabelledBy}
       data-datepicker-trigger={name ?? ''}
-      onClick={openCalendar}
-      className={classes('@container flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-1.5 rounded-[var(--tb-radius-sm)] border-0 bg-transparent px-2.5 py-2 text-left font-[inherit] text-[14px] leading-5 disabled:cursor-default', focus)}>
-      {display ? <span className="flex min-w-0 items-center gap-1.5 overflow-hidden tabular-nums">
+      onClick={openCalendar} title={compact ? display?.iso : undefined}
+      className={classes('flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-1.5 rounded-[var(--tb-radius-sm)] border-0 bg-transparent text-left font-[inherit] leading-5 disabled:cursor-default',
+        compact ? 'px-2 py-1 text-[12px]' : '@container px-2.5 py-2 text-[14px]', focus)}>
+      {display && compact ? <span className="whitespace-nowrap font-medium tabular-nums">{display.tag ?? display.iso.slice(5)}</span>
+        : display ? <span className="flex min-w-0 items-center gap-1.5 overflow-hidden tabular-nums">
         <span className="shrink-0 whitespace-nowrap font-medium text-[var(--tb-text)]">{display.iso}</span>
         <span className="hidden whitespace-nowrap text-[12px] text-[var(--tb-muted)] @[142px]:inline">{display.weekday}</span>
         {display.tag && <span className="hidden shrink-0 whitespace-nowrap rounded-full bg-[var(--tb-warm-surface)] px-1.5 py-0.5 text-[11px] leading-none font-medium text-[var(--tb-warm)] @[188px]:inline-flex">{display.tag}</span>}
@@ -309,18 +313,20 @@ export type TimePickerProps = {
   value?: string
   defaultValue?: string
   onChange?: (value: string) => void
+  onOpenChange?: (open: boolean) => void
   required?: boolean
   clearable?: boolean
   disabled?: boolean
   placeholder?: string
+  compact?: boolean
   className?: string
   'aria-label'?: string
   'aria-labelledby'?: string
 }
 
 export function TimePicker({
-  name, id, value, defaultValue = '', onChange, required = false, clearable = false,
-  disabled = false, placeholder = '未设置', className, 'aria-label': ariaLabel, 'aria-labelledby': ariaLabelledBy,
+  name, id, value, defaultValue = '', onChange, onOpenChange, required = false, clearable = false,
+  disabled = false, placeholder = '未设置', compact = false, className, 'aria-label': ariaLabel, 'aria-labelledby': ariaLabelledBy,
 }: TimePickerProps) {
   const controlled = value !== undefined
   const [inner, setInner] = useState(defaultValue)
@@ -335,6 +341,11 @@ export function TimePicker({
   const hiddenInputRef = useRef<HTMLInputElement>(null)
   const hourListRef = useRef<HTMLDivElement>(null)
   const minuteListRef = useRef<HTMLDivElement>(null)
+
+  function changeOpen(next: boolean) {
+    setOpen(next)
+    onOpenChange?.(next)
+  }
 
   useEffect(() => {
     draftRef.current = current
@@ -379,7 +390,7 @@ export function TimePicker({
     const trimmed = draftRef.current.trim()
     if (!trimmed && clearable) {
       commit('')
-      if (closeOnValid) { setOpen(false); triggerRef.current?.focus() }
+      if (closeOnValid) { changeOpen(false); triggerRef.current?.focus() }
       return
     }
     const parsed = parseTimeString(trimmed)
@@ -387,7 +398,7 @@ export function TimePicker({
       commit(parsed)
       scrollColumnTo(hourListRef.current, Number(parsed.slice(0, 2)))
       scrollColumnTo(minuteListRef.current, Number(parsed.slice(3, 5)))
-      if (closeOnValid) { setOpen(false); triggerRef.current?.focus() }
+      if (closeOnValid) { changeOpen(false); triggerRef.current?.focus() }
     } else {
       draftRef.current = current
       setDraft(current)
@@ -407,7 +418,7 @@ export function TimePicker({
         setDraft(current)
       }
     }
-    setOpen(false)
+    changeOpen(false)
     if (focusTrigger) triggerRef.current?.focus()
   }
 
@@ -431,17 +442,19 @@ export function TimePicker({
     triggerShell,
     open ? 'border-[var(--tb-warm)] ring-3 ring-[var(--tb-warm-surface)]' : 'border-[var(--tb-border-strong)] hover:border-[var(--tb-control-border)]',
     disabled && 'opacity-55',
+    !compact && 'w-full',
     className,
   )}>
     {name && <input ref={hiddenInputRef} type="time" name={name} value={current} required={required} disabled={disabled}
       tabIndex={-1} aria-hidden="true" className="sr-only"
       onChange={event => commit(event.currentTarget.value)}
-      onInvalid={event => { event.preventDefault(); if (!disabled) setOpen(true); triggerRef.current?.focus() }} />}
+      onInvalid={event => { event.preventDefault(); if (!disabled) changeOpen(true); triggerRef.current?.focus() }} />}
     <button ref={triggerRef} id={id} type="button" disabled={disabled}
       aria-haspopup="dialog" aria-expanded={open} aria-label={ariaLabel} aria-labelledby={ariaLabelledBy}
       data-timepicker-trigger={name ?? ''}
-      onClick={() => { if (!disabled) { if (open) closePopover(); else setOpen(true) } }}
-      className={classes('flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-[var(--tb-radius-sm)] border-0 bg-transparent px-3 py-2 text-left font-[inherit] text-[14px] leading-5 disabled:cursor-default', focus)}>
+      onClick={() => { if (open) closePopover(); else changeOpen(true) }}
+      className={classes('flex min-w-0 flex-1 cursor-pointer items-center justify-between rounded-[var(--tb-radius-sm)] border-0 bg-transparent text-left font-[inherit] leading-5 disabled:cursor-default',
+        compact ? 'gap-1.5 px-2 py-1 text-[12px]' : 'gap-2 px-3 py-2 text-[14px]', focus)}>
       {current ? <span className="truncate font-medium text-[var(--tb-text)] tabular-nums">{current}</span>
         : <span className="truncate text-[var(--tb-subtle)]">{placeholder}</span>}
       <ClockIcon className={open ? 'text-[var(--tb-warm)]' : 'text-[var(--tb-muted)]'} />
@@ -481,7 +494,7 @@ export function TimePicker({
           className={classes('min-h-[30px] shrink-0 cursor-pointer rounded-[7px] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] px-2 font-[inherit] text-[12px] font-medium text-[var(--tb-muted)] transition-colors hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]', focus)}>
           此刻
         </button>
-        {clearable && <button type="button" disabled={!current} onClick={() => { commit(''); setOpen(false); triggerRef.current?.focus() }}
+        {clearable && <button type="button" disabled={!current} onClick={() => { commit(''); changeOpen(false); triggerRef.current?.focus() }}
           className={classes('min-h-[30px] shrink-0 cursor-pointer rounded-[7px] border-0 bg-transparent px-1.5 font-[inherit] text-[12px] text-[var(--tb-muted)] transition-colors enabled:hover:bg-[var(--tb-nav-hover)] enabled:hover:text-[var(--tb-text)] disabled:cursor-default disabled:opacity-40', focus)}>
           清除
         </button>}
@@ -490,7 +503,7 @@ export function TimePicker({
         {QUICK_TIMES.map(time => {
           const active = current === time
           return <button key={time} type="button" data-quick-time={time} aria-pressed={active}
-            onClick={() => { commit(time); setOpen(false); triggerRef.current?.focus() }}
+            onClick={() => { commit(time); changeOpen(false); triggerRef.current?.focus() }}
             className={classes(
               'min-h-[26px] cursor-pointer rounded-[6px] border border-solid font-[inherit] text-[12px] tabular-nums transition-[background-color,border-color,color,transform] duration-100 active:scale-95',
               focus,
@@ -703,7 +716,7 @@ export function Select({
       onKeyDown={handleKeyDown}
       className={classes(
         triggerShell,
-        'cursor-pointer justify-between gap-2 px-3 py-2 text-left disabled:cursor-default disabled:opacity-55',
+        'w-full cursor-pointer justify-between gap-2 px-3 py-2 text-left disabled:cursor-default disabled:opacity-55',
         open ? 'border-[var(--tb-warm)] ring-3 ring-[var(--tb-warm-surface)]' : 'border-[var(--tb-border-strong)] hover:border-[var(--tb-control-border)]',
         focus,
         className,

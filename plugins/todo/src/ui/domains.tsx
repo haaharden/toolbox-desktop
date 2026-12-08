@@ -50,8 +50,14 @@ export function Points({ state, call, open, toast }: ViewProps) {
   const { rules, rewards, ledger } = state.docs.rewards
   const actions = rules.filter(rule => live(rule) && rule.enabled && rule.triggerKind === 'manual_action')
   const catalog = rewards.filter(row => live(row) && row.enabled)
-  const balance = Math.max(0, ledger.reduce((sum, row) => sum + (row.revokedAt === null ? row.pointsDelta : 0), 0))
   const [pending, setPending] = useState<string[]>([])
+  const [hiddenRevocations, setHiddenRevocations] = useState<string[]>([])
+  const activeLedger = ledger.filter(row => row.revokedAt === null && !hiddenRevocations.includes(row.id))
+  const balance = Math.max(0, activeLedger.reduce((sum, row) => sum + row.pointsDelta, 0))
+  const revoke = (id: string) => {
+    setHiddenRevocations(ids => [...ids, id])
+    void call('revoke', { id }).then(() => toast?.('已撤销'), () => setHiddenRevocations(ids => ids.filter(key => key !== id)))
+  }
   const run = (method: string, id: string, message: string) => {
     setPending(ids => [...ids, id])
     void call(method, { id }).then(() => toast?.(message), () => {}).finally(() => setPending(ids => ids.filter(key => key !== id)))
@@ -90,15 +96,14 @@ export function Points({ state, call, open, toast }: ViewProps) {
       </Card>
     </div>
     <Card className="min-w-0 !bg-[var(--tb-surface)]">
-      <Section title="积分明细">
-        {!ledger.length && <p className={muted}>还没有积分记录。</p>}
+      <Section title="积分明细" actions={<span data-ledger-count className="text-[11px] tabular-nums text-[var(--tb-muted)]">{activeLedger.length} 条</span>}>
+        {!activeLedger.length && <p className={muted}>还没有积分记录。</p>}
         <div data-points-ledger className={'min-w-0 max-h-[64vh] overflow-y-auto overflow-x-hidden ' + dividers}>
-          {ledger.map(row => <div key={row.id} data-ledger-id={row.id} data-revoked={row.revokedAt !== null} className="grid min-w-0 gap-1 py-2.5">
+          {activeLedger.map(row => <div key={row.id} data-ledger-id={row.id} className="grid min-w-0 gap-1 py-2.5">
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-              <span className={'min-w-[min(6rem,100%)] flex-1 text-[13px] [overflow-wrap:anywhere] ' + (row.revokedAt !== null ? 'text-[var(--tb-muted)] line-through' : '')}>{row.title}</span>
+              <span className="min-w-[min(6rem,100%)] flex-1 text-[13px] [overflow-wrap:anywhere]">{row.title}</span>
               <PointBadge points={row.pointsDelta} />
-              {row.revokedAt === null ? <Button tone="quiet" className={quiet} disabled={pending.includes(row.id)} onClick={() => run('revoke', row.id, '已撤销')}>撤销</Button>
-                : <span className="px-1 text-[11px] text-[var(--tb-muted)]">已撤销</span>}
+              <Button tone="quiet" className={quiet} onClick={() => revoke(row.id)}>撤销</Button>
             </div>
             <time dateTime={row.dayKey} className="text-[11px] tabular-nums text-[var(--tb-muted)]">{localDateTime.format(row.createdAt)}<span className="sr-only"> {signedPoints(row.pointsDelta)}</span></time>
             {row.detail && <p className={muted + ' !text-[11px] [overflow-wrap:anywhere]'}>{row.detail}</p>}

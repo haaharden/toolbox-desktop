@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
-import { Button, Checkbox, IconButton, Input } from '@toolbox/ui'
-import { addDays, dayKey, reminderDisplay, scheduledTodoDay } from '../dates'
+import { Button, Checkbox, DatePicker, IconButton, Input, TimePicker } from '@toolbox/ui'
+import { addDays, dayKey, defaultTodoReminder, localZone, reminderDisplay, scheduledTodoDay } from '../dates'
 import { live } from '../model'
 import type { Habit, Snapshot, Todo } from '../model'
 import { Icon } from './icons'
@@ -11,6 +11,9 @@ import type { Call, Open, OpenDrawer, ViewProps } from './shared'
 
 export const ranges = { today: '今日', week: '本周', future: '未来' } as const
 export type TaskRange = keyof typeof ranges
+// Undefined follows the clock, null disables the reminder, and a selection holds both fields.
+export type QuickReminder = ReturnType<typeof defaultTodoReminder> | null | undefined
+const quickDays = { today: 0, week: 1, future: 15 } as const
 export function taskDay(task: Todo, all?: ReadonlyMap<string, Todo>): string | null {
   const date = scheduledTodoDay(task)
   if (date !== null || task.planScope !== null) return date
@@ -138,14 +141,84 @@ function HabitList({ state, call, open }: ViewProps) {
   </Section>
 }
 
-export function Tasks({ state, call, open, toast, openDrawer, input, range, onRange, draft, onDraft, manageReflections, focusRequest }: ViewProps & {
-  openDrawer: OpenDrawer; input: RefObject<HTMLInputElement | null>; range: TaskRange; onRange: (next: TaskRange) => void
-  draft: string; onDraft: (next: string) => void; manageReflections: () => void; focusRequest: number
+function QuickAdd({ call, input, range, draft, onDraft, selection, onReminder, focusRequest }: {
+  call: Call; input: RefObject<HTMLInputElement | null>; range: TaskRange; draft: string; onDraft: (next: string) => void
+  selection: QuickReminder; onReminder: (next: QuickReminder) => void; focusRequest: number
 }) {
   const [adding, setAdding] = useState(false)
+  const [clock, setClock] = useState(Date.now)
+  const [timeOpen, setTimeOpen] = useState(false)
+  const reminder = selection === undefined ? defaultTodoReminder(clock, quickDays[range]) : selection
+  useEffect(() => { if (focusRequest) input.current?.focus() }, [focusRequest, input])
+  useEffect(() => {
+    // Let a time draft survive a minute boundary without the clock replacing the value underneath it.
+    if (timeOpen) return
+    let timer: ReturnType<typeof setTimeout>
+    const refresh = () => {
+      clearTimeout(timer)
+      const now = Date.now()
+      setClock(now)
+      timer = setTimeout(refresh, 60_000 - now % 60_000)
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => { clearTimeout(timer); window.removeEventListener('focus', refresh) }
+  }, [selection, timeOpen, range])
+
+  async function add() {
+    const text = draft.trim()
+    if (!text || adding) return
+    setAdding(true)
+    try {
+      const now = Date.now()
+      const chosen = selection === undefined ? defaultTodoReminder(now, quickDays[range]) : selection
+      const planTarget = chosen?.date ?? addDays(dayKey(now), quickDays[range])
+      await call('saveTodo', { text, planScope: 'day', planTarget, reminder: chosen && { ...chosen, timeZone: localZone } })
+      onDraft('')
+      onReminder(undefined)
+      setClock(Date.now())
+      input.current?.focus()
+    } catch { /* The RPC wrapper shows the error. */ }
+    finally { setAdding(false) }
+  }
+
+  const chip = '!bg-[var(--tb-surface-subtle)]'
+  return <form data-quick-add className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-[10px] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] p-1.5 shadow-[var(--tb-shadow-xs)]"
+    onSubmit={event => { event.preventDefault(); void add() }}>
+    <div className="group flex min-w-0 flex-1 basis-48 items-center gap-1 pl-2 max-sm:basis-full">
+      <Icon name="plus" className="text-[var(--tb-muted)] group-focus-within:text-[var(--tb-warm)]" />
+      <Input ref={input} aria-label="添加待办" placeholder="添加待办…" value={draft} readOnly={adding} onChange={event => onDraft(event.currentTarget.value)}
+        onKeyDown={event => {
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+          event.preventDefault()
+          if (!event.repeat) event.currentTarget.form?.requestSubmit()
+        }}
+        className="flex-1 !border-0 !bg-transparent !px-1.5 !py-1.5 !shadow-none" />
+    </div>
+    <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
+      {reminder ? <>
+        <DatePicker compact className={chip} name="quickReminderDate" aria-label={'提醒日期 ' + reminder.date} value={reminder.date} today={dayKey(clock)}
+          disabled={adding} onChange={date => onReminder({ ...reminder, date })} />
+        <TimePicker compact className={chip} name="quickReminderTime" aria-label={'提醒时间 ' + reminder.time} value={reminder.time}
+          disabled={adding} onOpenChange={setTimeOpen} onChange={time => onReminder({ ...reminder, time })} />
+        <IconButton label="清除提醒" disabled={adding} onClick={() => { setTimeOpen(false); onReminder(null); input.current?.focus() }}>
+          <Icon name="close" className="size-3.5" />
+        </IconButton>
+      </> : <Button tone="quiet" disabled={adding} className="!min-h-[30px] !px-2 !py-1 !text-[12px]" onClick={() => onReminder(undefined)}>
+        <Icon name="clock" className="size-3.5" />+30 分钟提醒
+      </Button>}
+      <Button type="submit" tone="primary" disabled={adding || !draft.trim()} className="!min-h-[30px] !py-1">添加</Button>
+    </div>
+  </form>
+}
+
+export function Tasks({ state, call, open, toast, openDrawer, input, range, onRange, draft, onDraft, selection, onReminder, manageReflections, focusRequest }: ViewProps & {
+  openDrawer: OpenDrawer; input: RefObject<HTMLInputElement | null>; range: TaskRange; onRange: (next: TaskRange) => void
+  draft: string; onDraft: (next: string) => void; selection: QuickReminder; onReminder: (next: QuickReminder) => void
+  manageReflections: () => void; focusRequest: number
+}) {
   const [moving, setMoving] = useState(false)
   const { today } = state
-  useEffect(() => { if (focusRequest) input.current?.focus() }, [focusRequest, input])
   const all = state.docs.todos.todos.filter(live)
   const byId = new Map(all.map(row => [row.id, row]))
   const grouped: Record<TaskRange, Todo[]> = { today: [], week: [], future: [] }
@@ -176,18 +249,6 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
       : date === addDays(today, 1) ? '明天' : '周' + weekdayLabels[new Date(date + 'T00:00:00Z').getUTCDay()] + ' ' + date.slice(5)
     appendGroup(sections, label, task)
   }
-  async function add() {
-    const text = draft.trim()
-    if (!text || adding) return
-    setAdding(true)
-    try {
-      const planTarget = addDays(today, range === 'today' ? 0 : range === 'week' ? 1 : 15)
-      await call('saveTodo', { text, planScope: 'day', planTarget })
-      onDraft('')
-      input.current?.focus()
-    } catch { /* The RPC wrapper shows the error. */ }
-    finally { setAdding(false) }
-  }
   return <div data-tasks-view={range} className="grid min-w-0 gap-4">
     <header className="flex min-w-0 flex-wrap items-center justify-between gap-2">
       <div role="group" aria-label="待办日期范围" className="inline-flex max-w-full flex-wrap gap-0.5 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-segment-track)] p-[3px]">
@@ -196,14 +257,12 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
             (range === key ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-shadow-xs)]' : 'bg-transparent text-[var(--tb-muted)]')}
           onClick={() => onRange(key)}>{ranges[key]}<span className="text-[11px] font-normal tabular-nums text-[var(--tb-muted)]">{grouped[key].length}</span></button>)}
       </div>
-      <FocusControl tracker={state.settings.focusTracker} {...{ call, open }} />
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <FocusControl tracker={state.settings.focusTracker} {...{ call, open }} />
+        <Button tone="quiet" className={quiet} onClick={() => open({ type: 'todo' })}><Icon name="plus" />新建待办</Button>
+      </div>
     </header>
-    <form className="flex min-w-0 items-center gap-1.5 rounded-[9px] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] p-1" onSubmit={e => { e.preventDefault(); void add() }}>
-      <Icon name="plus" className="ml-2 shrink-0 text-[var(--tb-muted)]" />
-      <Input ref={input} aria-label="添加待办" placeholder="添加待办…" value={draft} readOnly={adding} onChange={e => onDraft(e.currentTarget.value)}
-        className="min-w-0 flex-1 !border-0 !bg-transparent !shadow-none" />
-      {draft.trim() && <Button type="submit" tone="quiet" disabled={adding} className={quiet}>添加 ↵</Button>}
-    </form>
+    <QuickAdd {...{ call, input, range, draft, onDraft, selection, onReminder, focusRequest }} />
     {range === 'today' ? <div className="grid min-w-0 items-start gap-5 @min-[960px]/workspace:grid-cols-[minmax(0,1fr)_312px]">
       <section className="grid min-w-0 gap-2">
         <h2 className="m-0 text-sm font-semibold">今日待办</h2>

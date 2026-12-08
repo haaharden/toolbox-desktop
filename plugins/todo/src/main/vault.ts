@@ -5,6 +5,7 @@ import { lstat, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { monotonicTs, vaultEffectiveTs } from './timestamps'
+import { isDateKey } from '../dates'
 import { live } from '../model'
 import type { Documents, Extensions, Journal, ReflectionTopic, Settings, Todo, VaultStatus } from '../model'
 import { canonical, compare } from './merge'
@@ -471,9 +472,12 @@ export class VaultManager {
         scan.warnings.push(name + ': ' + message(error))
       }
     }
-    for (const name of new Set([...this.index.keys(), ...scan.edits.keys()])) {
-      // Keep unaffiliated history, but remove months this vault already exported.
-      const keepHistory = exportOnly(name) && (!archiveFile(name) || !this.index.has(name))
+    const revokedLedgerMonths = new Set(docs.rewards.ledger
+      .filter(row => row.revokedAt !== null && isDateKey(row.dayKey))
+      .map(row => 'rewards/ledger-' + row.dayKey.slice(0, 7) + '.md'))
+    for (const name of new Set([...this.index.keys(), ...scan.edits.keys(), ...revokedLedgerMonths])) {
+      // Keep unaffiliated history. A known ledger month left out of the render has no active credit.
+      const keepHistory = exportOnly(name) && !revokedLedgerMonths.has(name) && (!archiveFile(name) || !this.index.has(name))
       if (keepHistory || this.deferred(scan, name) || this.missingOnce.has(name) || rendered.has(name) || this.closed) continue
       try {
         const keys = [...Object.keys(this.index.get(name)?.rows ?? {}), ...(scan.edits.get(name)?.rows.map(rowKey) ?? [])]

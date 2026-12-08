@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Badge, Button, Checkbox, Input, Select } from '@toolbox/ui'
-import { dayKey, reminderDisplay } from '../dates'
+import { dayKey, defaultTodoReminder, reminderDisplay } from '../dates'
 import { live } from '../model'
 import type { Snapshot, Todo } from '../model'
 import { EditorDialog, Field, FieldGroup, formCheck, formNumber, formOptional, formText, errorText,
@@ -8,9 +8,11 @@ import { EditorDialog, Field, FieldGroup, formCheck, formNumber, formOptional, f
 import type { Call, Editor } from './shared'
 
 export function TodoFields({ state, task, date, autoFocus = false }: { state: Snapshot; task?: Todo; date?: string; autoFocus?: boolean }) {
+  const [newReminder] = useState(() => task ? null : defaultTodoReminder())
   const reminder = task?.reminder
   const reminderTime = reminder && reminderDisplay(reminder)
-  const target = task ? (task.planScope === 'day' ? task.planTarget : reminderTime != null ? dayKey(reminderTime) : null) : date ?? state.today
+  const target = task ? (task.planScope === 'day' ? task.planTarget : reminderTime != null ? dayKey(reminderTime) : null)
+    : date && date !== state.today ? date : newReminder?.date
   const plans = state.docs.todos.plans.filter(live)
   const options = [{ value: '', label: '不关联规划' }, ...plans.map(row => ({ value: row.id, label: row.title }))]
   if (task?.planId && !plans.some(row => row.id === task.planId)) options.push({ value: task.planId, label: '原规划已删除' })
@@ -18,7 +20,7 @@ export function TodoFields({ state, task, date, autoFocus = false }: { state: Sn
     <TextField label="标题" name="text" value={task?.text} area rows={2} autoGrow required autoFocus={autoFocus} />
     <div className="grid min-w-0 gap-3 min-[410px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <TextField label="排期" name="planTarget" type="date" value={target} />
-      <TextField label="提醒时间" name="reminderTime" type="time" value={reminder?.time} />
+      <TextField label="提醒时间" name="reminderTime" type="time" value={reminder?.time ?? newReminder?.time} />
     </div>
     <Options label="重复提醒" name="repeat" value={reminder?.repeat.kind ?? 'none'} choices={recurrenceLabels} />
     <FieldGroup label="关联规划">{id => <Select aria-labelledby={id} name="planId" options={options} defaultValue={task?.planId ?? ''} />}</FieldGroup>

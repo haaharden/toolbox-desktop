@@ -14,7 +14,7 @@ import { Reflections } from './reflections'
 import { errorText, localDateTime } from './shared'
 import type { Call, DrawerTarget, Editor, Open } from './shared'
 import { taskRange, Tasks } from './tasks'
-import type { TaskRange } from './tasks'
+import type { QuickReminder, TaskRange } from './tasks'
 
 const domains = [
   { id: 'tasks', title: '待办' },
@@ -198,6 +198,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
   const [drawer, setDrawer] = useState<DrawerTarget | null>(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [draft, setDraft] = useState('')
+  const [quickReminder, setQuickReminder] = useState<QuickReminder>()
   const [focusRequest, requestCaptureFocus] = useState(0)
   const [error, setError] = useState('')
   const [reloading, setReloading] = useState(false)
@@ -421,7 +422,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
       </Card>}
       {!error && !state && <p role="status" className="text-sm text-[var(--tb-muted)]">正在读取待办…</p>}
       {state && domain === 'tasks' && <Tasks {...{ state, call, input, toast, draft, range, focusRequest }} open={setEditor} openDrawer={setDrawer}
-        onRange={setRange} onDraft={setDraft} manageReflections={() => choose('reflections')} />}
+        onRange={setRange} onDraft={setDraft} selection={quickReminder} onReminder={setQuickReminder} manageReflections={() => choose('reflections')} />}
       {state && domain === 'plans' && <Plans {...{ state, call, toast }} selected={planSelected} onSelect={setPlanSelected} open={setEditor} openDrawer={setDrawer} />}
       {state && domain === 'reflections' && <Reflections {...{ state, call, toast }} open={setEditor} />}
       {state && domain === 'thinking' && <Thinking {...{ state, call, toast }} open={setEditor} selected={thoughtSelected} onSelect={setThoughtSelected} />}

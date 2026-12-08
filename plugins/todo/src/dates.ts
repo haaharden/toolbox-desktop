@@ -154,6 +154,11 @@ export function onLocalDay(value: Reminder, today: string, now: number, zone: st
   return { ...value, date, nextAt: scheduled !== null && scheduled > now ? scheduled : null, lastFiredAt: null }
 }
 
+export function defaultTodoReminder(now = Date.now(), daysAhead = 0) {
+  const upcoming = wallParts(now + 30 * minuteMs, localZone)
+  return daysAhead ? { ...upcoming, date: addDays(dayKey(now), daysAhead) } : upcoming
+}
+
 export function defaultPlanReminder(zone: string, now: number): Reminder {
   const timeZone = validZone(zone)
   const minimum = Math.ceil((now + 30 * minuteMs) / minuteMs) * minuteMs

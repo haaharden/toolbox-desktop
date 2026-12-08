@@ -529,7 +529,7 @@ it('ignores a stale completion undo without consuming the latest action', async 
     expect(svc.snapshot().docs.todos.todos.every(t => t.done)).toBe(true)
     expect(svc.snapshot().canUndo).toBe(true)
     await rpc.undoTodo({ todoId: last.id })
-    expect(svc.snapshot().docs.todos.todos.map(t => [t.id, t.done])).toEqual([[last.id, false], [first.id, true]])
+    expect(Object.fromEntries(svc.snapshot().docs.todos.todos.map(t => [t.id, t.done]))).toEqual({ [last.id]: false, [first.id]: true })
     expect(svc.snapshot().canUndo).toBe(false)
   })
 })

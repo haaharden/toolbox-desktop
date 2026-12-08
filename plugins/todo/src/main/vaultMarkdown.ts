@@ -393,7 +393,7 @@ export function renderMarkdown(docs: Documents, now: number, zone: string) {
     `### ${singleLine(row.name)}${ident(row.id)}\n\`\`\`yaml\n` + front(omit(row, 'name', 'id')).slice(4, -5) + '\n```\n').join('\n')
   add('rewards/config.md', '# Rewards\n\n## Rules\n\n' + config(rules) + '\n## Reward Items\n\n' + config(rewards))
   files.get('rewards/config.md')!.keys = [...rules.filter(live).map(row => 'rule:' + row.id), ...rewards.filter(live).map(row => 'reward:' + row.id)]
-  for (const [month, rows] of grouped(ledger.filter(row => isDateKey(row.dayKey)), row => row.dayKey.slice(0, 7))) {
+  for (const [month, rows] of grouped(ledger.filter(row => row.revokedAt === null && isDateKey(row.dayKey)), row => row.dayKey.slice(0, 7))) {
     add(`rewards/ledger-${month}.md`, '# Reward ledger ' + month + '\n\n' + rows.map(row => {
       const title = singleLine(row.title), delta = (row.pointsDelta >= 0 ? '+' : '') + row.pointsDelta
       return `- ${delta} · ${title}${ident(row.id)}\n` + [...(row.detail ? lf(row.detail).split('\n').map(escapedBody) : []),
@@ -421,7 +421,7 @@ Edit these UTF-8 Markdown files. Toolbox imports valid changes and gives new ite
 - **reflections/topics.md** — one heading and YAML block per topic. Edit name, prompt, points, order or archived while keeping the ID.
 - **reflections/YYYY-MM-DD.md** — one ## Topic Name section per entry. Keep the separators and topic metadata, and write Markdown below the blank line. Clearing the body revokes its points.
 - **journal/** — legacy journal entries. Use YYYY-MM-DD.md. Optional YAML fields include title, mood, energyLevel (1–5) and tomorrowOneThing. Markdown below is the journal body.
-- **rewards/** — rule and reward fields are in YAML blocks. Monthly ledger files are export-only audit mirrors. Toolbox ignores edits to them. Use Toolbox to revoke credit.
+- **rewards/** — rule and reward fields are in YAML blocks. Monthly ledger files are export-only audit mirrors of active credit. Toolbox ignores edits to them. Use Toolbox to revoke credit.
 
 YAML accepts plain or quoted strings, booleans, integers, null, JSON-style inline lists and objects, and indented scalar lists. If a task title contains a literal metadata token, quote it like \`\\"A title @literal"\`. Do not edit .toolbox-vault-index.json.
 `

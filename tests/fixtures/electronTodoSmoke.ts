@@ -5,7 +5,7 @@ import { join, relative, resolve } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { app } from 'electron'
 import { launch } from '../../apps/host/src/main/host'
-import { addDays, dayKey } from '../../plugins/todo/src/dates'
+import { addDays, dayKey, localZone, wallParts } from '../../plugins/todo/src/dates'
 import type { Habit, Plan, ReflectionTopic, Snapshot, Todo } from '../../plugins/todo/src/model'
 
 const domains = ['tasks', 'plans', 'reflections', 'thinking', 'points'] as const
@@ -72,8 +72,8 @@ export async function todoSmoke() {
   const bounds = async (width: number, height: number) => { window.setSize(width, height); await painted() }
   const workspace = '[data-todo-workspace]'
   async function assertNoOverflow() {
-    const widths = await evaluate<{ name: string; excess: number }[]>(`['html', 'main', '[data-desk-todo]', '[data-todo-sidebar]', '${workspace}']
-      .map(name => { const node = document.querySelector(name); return { name, excess: node.scrollWidth - node.clientWidth } });`)
+    const widths = await evaluate<{ name: string; excess: number }[]>(`['html', 'main', '[data-desk-todo]', '[data-todo-sidebar]', '${workspace}', '[data-quick-add]']
+      .map(name => { const node = document.querySelector(name); return { name, excess: node ? node.scrollWidth - node.clientWidth : 0 } });`)
     assert(widths.every(({ excess }) => excess === 0), JSON.stringify(widths))
   }
   async function show(domain: typeof domains[number]) {
@@ -101,6 +101,28 @@ export async function todoSmoke() {
   const task = (row: Todo) => '[data-todo-id="' + row.id + '"]'
   const field = (topic: ReflectionTopic) => '[data-reflection-topic="' + topic.id + '"] textarea'
   const quick = 'input[aria-label="添加待办"]'
+  const quickBar = '[data-quick-add]'
+  const quickDate = '[data-datepicker-trigger="quickReminderDate"]'
+  const quickTime = '[data-timepicker-trigger="quickReminderTime"]'
+  const datePopover = '[data-datepicker-popover="quickReminderDate"]'
+  const timePopover = '[data-timepicker-popover="quickReminderTime"]'
+  const readReminder = (date: string, time: string) => evaluate<{ date: string; time: string }>(
+    '({ date: ' + query(date) + '.value, time: ' + query(time) + '.value })')
+  const quickReminder = () => readReminder('input[name="quickReminderDate"]', 'input[name="quickReminderTime"]')
+  const assertNearDefault = (actual: { date: string; time: string }, days: number, start: number) => {
+    const expected = [start, Date.now()].map(at => {
+      const wall = wallParts(at + 30 * 60_000, localZone)
+      return days ? { ...wall, date: addDays(dayKey(at), days) } : wall
+    })
+    assert(expected.some(value => value.date === actual.date && value.time === actual.time), JSON.stringify({ actual, expected }))
+  }
+  const enter = async (selector: string) => {
+    contents.focus()
+    await until('document.activeElement === ' + query(selector))
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' })
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' })
+  }
+  const saved = async (text: string) => (await snapshot()).docs.todos.todos.find(row => row.text === text)
 
   await bounds(440, 540)
   await wait(quick)
@@ -109,6 +131,13 @@ export async function todoSmoke() {
   ])
   await assertNoOverflow()
   assert.equal(await evaluate(`!!document.querySelector('[data-north-star], [data-domain="radar"], [data-evening-reflection-bar]')`), false)
+
+  // Verify +30m across a local midnight, including a year change.
+  await evaluate(
+    'window.smokeDateNow = Date.now; Date.now = () => new Date(2030, 11, 31, 23, 45).getTime(); window.dispatchEvent(new Event("focus"))')
+  await has(quickDate, '明天')
+  assert.deepEqual(await quickReminder(), { date: '2031-01-01', time: '00:15' })
+  await evaluate('Date.now = window.smokeDateNow; delete window.smokeDateNow; window.dispatchEvent(new Event("focus"))')
 
   const category = await todoRpc<Plan>('savePlan', { title: '工作室', note: '把想法变成能交付的作品。' })
   const project = await todoRpc<Plan>('savePlan', { title: '整理工作室作品集', parentId: category.id, rewardPoints: 25,
@@ -186,12 +215,19 @@ export async function todoSmoke() {
   await click('details summary')
   await has('details', done.text)
 
+  const quickEmpty = () => until(query(quick) + '.value === ""')
   for (const [range, value, delta] of [['today', '今日快记 !p0', 0], ['week', '本周快记', 1], ['future', '未来快记', 15]] as const) {
+    const start = Date.now()
     await click('[data-task-range="' + range + '"]')
+    await painted()
+    assertNearDefault(await quickReminder(), delta, start)
     await fill(quick, value)
-    await submit(quick)
-    await has('[data-tasks-view="' + range + '"]', value)
-    assert.equal((await snapshot()).docs.todos.todos.find(row => row.text === value)?.planTarget, addDays(today, delta))
+    await enter(quick)
+    await quickEmpty()
+    const row = await saved(value)
+    assert(row?.reminder)
+    assertNearDefault(row.reminder, delta, start)
+    assert.equal(row.planTarget, row.reminder.date)
   }
   await has(task(future), future.text)
   await has(task(backlog), backlog.text)
@@ -202,6 +238,56 @@ export async function todoSmoke() {
   await has(task(later), later.text)
   await has(workspace, '明天')
   await assertNoOverflow()
+
+  const custom = '快记：自选日期与时间'
+  await fill(quick, custom)
+  await click(quickDate)
+  const customDate = addDays(today, 2)
+  await click(datePopover + ' [data-date="' + customDate + '"]')
+  await click(quickTime)
+  const typedTime = timePopover + ' input[aria-label="输入时间"]'
+  await wait(typedTime)
+  await painted()
+  await fill(typedTime, '08:37')
+  await enter(typedTime)
+  await until('!' + query(timePopover))
+  assert.equal(await saved(custom), undefined, 'Enter in the time picker should not submit the task')
+  await click('[data-task-range="future"]')
+  await show('thinking')
+  await show('tasks')
+  assert.equal(await evaluate(query(quick) + '.value'), custom)
+  assert.deepEqual(await quickReminder(), { date: customDate, time: '08:37' })
+  const customSubmit = Date.now()
+  await button('添加', quickBar)
+  await quickEmpty()
+  const customSaved = await saved(custom)
+  assert.equal(customSaved?.planTarget, customDate)
+  assert.equal(customSaved?.reminder?.date, customDate)
+  assert.equal(customSaved?.reminder?.time, '08:37')
+  assertNearDefault(await quickReminder(), 15, customSubmit)
+
+  const clearReminder = quickBar + ' [aria-label="清除提醒"]'
+  await click('[data-task-range="today"]')
+  await click(clearReminder)
+  await until('!' + query(quickTime))
+  const restore = Date.now()
+  await button('+30 分钟提醒', quickBar)
+  await wait(quickTime)
+  assertNearDefault(await quickReminder(), 0, restore)
+  await click(clearReminder)
+  const unreminded = '快记：不设提醒'
+  await fill(quick, unreminded)
+  await button('添加', quickBar)
+  await quickEmpty()
+  assert.equal((await saved(unreminded))?.reminder, null)
+  await wait(quickTime)
+
+  const newTodo = Date.now()
+  await button('新建待办', '[data-tasks-view] header')
+  await wait('dialog[open] input[name="reminderTime"]')
+  assertNearDefault(await readReminder('dialog[open] input[name="planTarget"]', 'dialog[open] input[name="reminderTime"]'), 0, newTodo)
+  await button('取消', 'dialog[open]')
+  await until('!' + query('dialog[open]'))
 
   await show('plans')
   const activeCategory = '[data-plan-category][aria-pressed="true"]'
@@ -241,8 +327,12 @@ export async function todoSmoke() {
   await shot('points-dark')
   const applied = (await snapshot()).docs.rewards.ledger.find(row => row.ruleId === penalty.id && row.revokedAt === null)!
   const entry = '[data-ledger-id="' + applied.id + '"]'
+  const visibleCount = await evaluate<number>('document.querySelectorAll("[data-ledger-id]").length')
   await button('撤销', entry)
-  await wait(entry + '[data-revoked="true"]')
+  await until('!' + query(entry))
+  assert.equal(await evaluate(query('[data-points-ledger]') + '.textContent.includes("已撤销")'), false)
+  assert.equal(await evaluate(query('[data-ledger-count]') + '.textContent'), (visibleCount - 1) + ' 条')
+  await has('[popover][role="status"]', '已撤销')
   assert.equal(await evaluate('!!document.querySelector("dialog[open], [role=alertdialog]")'), false)
   assert((await snapshot()).docs.rewards.ledger.find(row => row.id === applied.id)?.revokedAt)
 
@@ -256,11 +346,30 @@ export async function todoSmoke() {
       await assertNoOverflow()
     }
   }
+  for (const width of [1440, 1280, 440]) {
+    window.setContentSize(width, 700)
+    await painted()
+    assert.equal(await evaluate('window.innerWidth'), width)
+    await assertNoOverflow()
+    assert.equal(await evaluate(query(quickDate) + '.getBoundingClientRect().top >= ' + query(quick) + '.getBoundingClientRect().bottom'), width < 640)
+    for (const [trigger, popover] of [[quickDate, datePopover], [quickTime, timePopover]] as const) {
+      await click(trigger)
+      await wait(popover)
+      await painted()
+      const panel = await evaluate<{ left: number; right: number }>(query(popover) + '.getBoundingClientRect().toJSON()')
+      assert(panel.left >= 0 && panel.right <= width, JSON.stringify({ width, panel }))
+      await assertNoOverflow()
+      await click(trigger)
+      await until('!' + query(popover))
+    }
+    await shot('quick-add-' + width)
+  }
+  await bounds(1320, 700)
   await click('[data-palette-trigger]')
   await wait('[data-command-palette]')
   assert.equal(await evaluate(`${query('[data-command-palette]')}.textContent.includes('雷达')`), false)
   await click('[aria-label="关闭命令搜索"]')
   assert.deepEqual(errors, [])
-  console.log('Electron ' + process.versions.electron + ' | 5 Todo views, 6 widths with 0px horizontal overflow, standalone focus, daily rituals, instant revoke, and isolated Vault passed')
+  console.log('Electron ' + process.versions.electron + ' | 5 Todo views, 9 size checks with 0px horizontal overflow, quick-add reminders, standalone focus, daily rituals, instant revoke, and isolated Vault passed')
   app.quit()
 }

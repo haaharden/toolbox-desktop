@@ -74,7 +74,7 @@ it('adopts an existing indexed vault from an empty profile without losing editab
       rules: [{ id: 'rule1', name: 'Idea points', triggerKind: 'manual_action', points: 5, createdAt: 1, enabled: false }],
       rewards: [{ id: 'reward1', name: 'Tea', cost: 3, createdAt: 2, note: 'Mint\nGreen' }],
       ledger: [{ id: 'ledger1', kind: 'earn', title: 'Good work', detail: 'A\r\nB\n', pointsDelta: 5, createdAt: now - 71,
-        dayKey: today, ruleId: 'rule1', sourceKey: 'manual:test', revokedAt: now - 60 }],
+        dayKey: today, ruleId: 'rule1', sourceKey: 'manual:test' }],
     }),
   }
   await new Storage(data).commit({ ...await new Storage(data).load(), ...decoded })
@@ -574,12 +574,33 @@ it('rebuilds a tampered audit mirror without importing revocations or deleting v
   try {
     const original = service.snapshot().docs.rewards.ledger
     const file = 'rewards/ledger-2026-12.md', mirror = await read(file)
-    await write(file, mirror.replace('Original detail', 'Altered audit line'))
+    expect(mirror).toContain('Valid earned credit')
+    expect(mirror).not.toMatch(/Revoked old entry|Original detail/)
+    await write(file, mirror.replace('Valid earned credit', 'Altered audit line'))
     await rpc.syncVault()
     expect(service.snapshot().docs.rewards.ledger).toEqual(original)
     expect(service.snapshot().docs.rewards.ledger.find(row => row.id === 'new')?.revokedAt).toBeNull()
     expect(await read(file)).toBe(mirror)
     expect(await read('AGENT_GUIDE.md')).toContain('export-only audit mirrors')
+  } finally { await service.stop() }
+})
+
+it('removes the monthly mirror after the last revocation, keeping the tombstone in rewards.json', async () => {
+  const { data, service, rpc, read } = await setup()
+  await service.start()
+  try {
+    const rule = await rpc.saveRule({ name: 'One credit', points: 10, triggerKind: 'manual_action' })
+    await rpc.earn({ id: rule.id })
+    const entry = service.snapshot().docs.rewards.ledger.find(row => row.ruleId === rule.id)!
+    const file = 'rewards/ledger-2026-12.md'
+    await rpc.syncVault()
+    expect(await read(file)).toContain(rule.name)
+    await rpc.revoke({ id: entry.id })
+    await rpc.syncVault()
+    await expect(read(file)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(JSON.parse(await read('.toolbox-vault-index.json')).files).not.toHaveProperty([file])
+    const { ledger } = JSON.parse(await readFile(join(data, 'rewards.json'), 'utf8')) as Documents['rewards']
+    expect(ledger).toMatchObject([{ id: entry.id, revokedAt: expect.any(Number) }])
   } finally { await service.stop() }
 })
 
