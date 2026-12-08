@@ -105,8 +105,7 @@ it('adopts an existing indexed vault from an empty profile without losing editab
   try {
     const normalized = JSON.parse(JSON.stringify(decoded).replaceAll('\\r\\n', '\\n')) as Documents
     expect(restored.snapshot().vault.warning).toBeNull()
-    normalized.rewards.ledger = []
-    normalized.todos.todos = normalized.todos.todos.filter(row => !row.done) // History mirrors are never imported.
+    normalized.rewards.ledger = [] // Reward ledgers are never imported.
     for (const key of documentKeys) expect(restored.snapshot().docs[key]).toEqual(merge(key, normalized[key], normalized[key], now))
     expect(JSON.parse(await read('.toolbox-vault-index.json')).profileId).not.toBe(originalIndex.profileId)
     expect(await read('rewards/ledger-2026-12.md')).toBe(archivedLedger)
@@ -163,10 +162,10 @@ it('adopts unchanged Markdown from a foreign index over stale local records with
   await storage.load()
   await storage.commit({
     todos: decodeDocument('todos', {
-      todos: [{ ...task, text: 'Stale local task', priority: 'p2', updatedAt: now - 1 }],
+      todos: [{ ...task, text: 'Stale local task', priority: 'p2', createdAt: now - 2, updatedAt: now - 1 }],
       stageFocus: { text: 'Stale local focus', updatedAt: now - 1 },
     }),
-    thoughts: decodeDocument('thoughts', { thoughts: [{ ...note, title: 'Stale local note', content: 'Stale body', updatedAt: now - 1 }] }),
+    thoughts: decodeDocument('thoughts', { thoughts: [{ ...note, title: 'Stale local note', content: 'Stale body', createdAt: now - 2, updatedAt: now - 1 }] }),
   })
   const adopted = new TodoService(context(data), undefined, () => now + 50, 'UTC', vault)
   await adopted.start()
@@ -203,6 +202,87 @@ it('keeps the task archive export-only while importing a concurrent sibling edit
     expect(docs.todos.todos.find(row => row.id === sibling.id)?.text).toBe('Sibling edit survives')
     expect(await read('tasks/active.md')).not.toContain(task.id)
     expect(await read(archive)).toBe(original)
+  } finally { await service.stop() }
+})
+
+it('protects newer or tied local records and tombstones when adopting a foreign vault', async () => {
+  const { root, vault, service, rpc, write, read } = await setup()
+  await service.start()
+  const [newer, tied, deleted, edited] = await Promise.all([
+    rpc.saveTodo({ text: 'Foreign A' }), rpc.saveTodo({ text: 'Foreign B' }),
+    rpc.saveTodo({ text: 'Foreign C' }), rpc.saveTodo({ text: 'Foreign D' }),
+  ])
+  await service.stop()
+  const file = 'tasks/active.md'
+  await write(file, (await read(file)).replace('Foreign D', 'Newer external edit'))
+  const fileTime = new Date(now + 500)
+  await utimes(join(vault, file), fileTime, fileTime)
+  const data = join(root, 'lww-profile')
+  const storage = new Storage(data)
+  await storage.load()
+  const local = [
+    { ...newer, text: 'Keep newer local edit', updatedAt: now + 50 },
+    { ...tied, text: 'Keep equal clock local edit' },
+    { ...deleted, deletedAt: now + 70, updatedAt: now + 1 },
+    { ...edited, text: 'Older local version', updatedAt: now + 30 },
+  ]
+  await storage.commit({ todos: decodeDocument('todos', { todos: local }) })
+  const adopted = new TodoService(context(data), undefined, () => now + 100, 'UTC', vault)
+  await adopted.start()
+  try {
+    const byId = new Map(adopted.snapshot().docs.todos.todos.map(row => [row.id, row]))
+    for (const row of local.slice(0, 3)) expect(byId.get(row.id)).toEqual(row)
+    expect(byId.get(edited.id)).toMatchObject({ text: 'Newer external edit', updatedAt: fileTime.getTime() })
+    expect(await read(file)).not.toContain('Foreign C')
+  } finally { await adopted.stop() }
+})
+
+it('imports completed archive rows once on adoption and again only after a store reset', async () => {
+  const { data, vault, ctx, service, rpc, read, write } = await setup()
+  const storage = new Storage(data)
+  await storage.load()
+  await storage.commit({ todos: decodeDocument('todos', { todos: [{ id: 'local', text: 'Local stays active', createdAt: now }] }) })
+  const file = 'tasks/archive/2026-11.md'
+  await mkdir(join(vault, 'tasks/archive'), { recursive: true })
+  await write(file, '# Completed 2026-11\n\n- [x] Historical completed task <!-- id:history -->\n- [x] Duplicate ID <!-- id:local -->\n- [ ] Not completed <!-- id:open -->\n')
+  await service.start()
+  try {
+    const rows = service.snapshot().docs.todos.todos
+    expect(rows.find(row => row.id === 'history')).toMatchObject({ done: true, text: 'Historical completed task' })
+    expect(rows.find(row => row.id === 'local')).toMatchObject({ done: false, text: 'Local stays active' })
+    expect(rows.some(row => row.id === 'open')).toBe(false)
+    await write(file, (await read(file)) + '- [x] Added during watch <!-- id:watch -->\n')
+    await rpc.syncVault()
+    expect(service.snapshot().docs.todos.todos.some(row => row.id === 'watch')).toBe(false)
+    expect(await read(file)).not.toContain('id:watch')
+  } finally { await service.stop() }
+  await storage.commit({ todos: decodeDocument('todos', {}) })
+  const restarted = new TodoService(ctx, undefined, () => now, 'UTC', vault)
+  await restarted.start()
+  try {
+    expect(restarted.snapshot().docs.todos.todos).toMatchObject([{ id: 'local', done: false }, { id: 'history', done: true }])
+  } finally { await restarted.stop() }
+})
+
+it('removes an indexed month’s archive after reopening its last completed task', async () => {
+  const { service, rpc, write, read } = await setup()
+  await service.start()
+  try {
+    const task = await rpc.saveTodo({ text: 'Reopen the only completed task' })
+    await rpc.toggleTodo({ id: task.id })
+    await rpc.syncVault()
+    const file = 'tasks/archive/2026-12.md'
+    const index = '.toolbox-vault-index.json'
+    expect(await read(file)).toContain(task.id)
+    expect(JSON.parse(await read(index)).files[file]).toBeDefined()
+    const untracked = 'tasks/archive/2026-10.md'
+    await write(untracked, '# Unindexed history\n')
+    await rpc.toggleTodo({ id: task.id })
+    await rpc.syncVault()
+    await expect(read(file)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(JSON.parse(await read(index)).files[file]).toBeUndefined()
+    expect(await read(untracked)).toBe('# Unindexed history\n')
+    expect(await read('tasks/active.md')).toContain(task.id)
   } finally { await service.stop() }
 })
 

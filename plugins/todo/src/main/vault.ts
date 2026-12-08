@@ -24,7 +24,8 @@ const prodVault = join(homedir(), 'Desktop', 'Self', 'toolbox-vault')
 const pair = ['tasks/active.md', 'tasks/radar.md']
 const paired = (name: string) => pair.includes(name)
 const listFile = (name: string) => paired(name) || name === 'INBOX.md'
-const exportOnly = (name: string) => name.startsWith('rewards/ledger-') || name.startsWith('tasks/archive/')
+const archiveFile = (name: string) => name.startsWith('tasks/archive/')
+const exportOnly = (name: string) => name.startsWith('rewards/ledger-') || archiveFile(name)
 const recoverySuffix = /\.[a-f0-9-]{36}\.vault-recovery$/
 const settleMs = 1_000
 function inside(directory: string, target: string) {
@@ -143,6 +144,7 @@ export class VaultManager {
   private indexHash?: string
   private loaded = false
   private adopting = false
+  private importingArchives = false
   private readonly recovering = new Set<string>()
   private timer?: ReturnType<typeof setTimeout>
   private closed = false
@@ -202,13 +204,13 @@ export class VaultManager {
     return { path, created }
   }
 
-  private async read(name: string): Promise<Source | undefined> {
+  private async read(name: string, importingArchive = false): Promise<Source | undefined> {
     const path = join(this.path, name)
     try {
       const info = await lstat(path)
       if (!info.isFile() || info.isSymbolicLink()) throw new Error('不是普通文件')
       const bytes = await readFile(path)
-      return { hash: fingerprint(bytes), text: exportOnly(name) ? '' : new TextDecoder('utf-8', { fatal: true }).decode(bytes), mtimeMs: info.mtimeMs }
+      return { hash: fingerprint(bytes), text: exportOnly(name) && !importingArchive ? '' : new TextDecoder('utf-8', { fatal: true }).decode(bytes), mtimeMs: info.mtimeMs }
     } catch (error) { if (!missing(error)) throw error }
   }
 
@@ -217,6 +219,7 @@ export class VaultManager {
     this.loaded = true
     try {
       const source = await this.read(indexName)
+      this.importingArchives = !source || !docs.todos.todos.length
       if (!source) return
       this.indexHash = source.hash
       const value = JSON.parse(source.text)
@@ -231,6 +234,7 @@ export class VaultManager {
       const local = collections(docs)
       this.index = new Map(entries.map(([name, entry]) => [name, exportOnly(name) ? { hash: entry.hash, rows: {} } : entry]))
       this.adopting = value.profileId !== this.profileId
+      this.importingArchives ||= this.adopting
       // Recover each missing collection independently. Tombstones still count as local records.
       for (const [name, entry] of this.index) {
         if (Object.keys(entry.rows).some(key => local[key.slice(0, key.indexOf(':')) as Kind]?.length === 0)) this.recovering.add(name)
@@ -275,7 +279,7 @@ export class VaultManager {
     for (const name of names) {
       if (this.blocked(scan, name)) continue
       try {
-        const source = await this.read(name)
+        const source = await this.read(name, this.importingArchives && archiveFile(name))
         const old = this.index.get(name)
         if (source) {
           scan.sources.set(name, source)
@@ -287,6 +291,7 @@ export class VaultManager {
       } catch (error) { block(name, error) }
     }
     const toParse = new Set(scan.dirty)
+    if (this.importingArchives) for (const name of scan.sources.keys()) if (archiveFile(name)) toParse.add(name)
     if (pair.some(name => scan.dirty.has(name))) for (const name of pair) if (scan.sources.has(name)) toParse.add(name)
     const paths = [...toParse].sort((a, b) => Number(b.startsWith('plans/')) - Number(a.startsWith('plans/')) || compare(a, b))
     let retry = this.missingOnce.size ? 350 : Infinity
@@ -296,7 +301,15 @@ export class VaultManager {
         if (old && !singleEntry.test(name) && !source.text.trim()) throw new Error('文件为空，已保留现有数据')
         const indexed = Object.keys(old?.rows ?? {})
         const previousId = indexed.length === 1 ? indexed[0]!.slice(indexed[0]!.indexOf(':') + 1) : undefined
-        const parsed = parseMarkdown(name, source.text, docs, now, zone, titles, tracked, previousId)
+        const sourceTime = scan.adopting ? Math.trunc(source.mtimeMs) : now
+        if (archiveFile(name)) {
+          // Archives share the task list grammar, but only completed rows are adopted.
+          const monthTime = Date.parse(name.slice('tasks/archive/'.length, -3) + '-15T12:00:00Z')
+          const parsed = parseMarkdown('tasks/active.md', source.text, docs, Number.isFinite(monthTime) ? monthTime : sourceTime, zone, titles, tracked)
+          scan.edits.set(name, { rows: parsed.rows.filter(row => row.value.done === true && live(row.value)) })
+          continue
+        }
+        const parsed = parseMarkdown(name, source.text, docs, sourceTime, zone, titles, tracked, previousId)
         const age = Math.max(0, Date.now() - source.mtimeMs)
         if (listFile(name) && indexed.length && !parsed.rows.length && age < settleMs) {
           scan.deferred.add(name)
@@ -310,11 +323,14 @@ export class VaultManager {
     if (Number.isFinite(retry)) this.request(retry)
     if (this.watchWarning) { scan.warnings.push(this.watchWarning); this.watchWarning = null }
     const owners = new Map<string, string[]>()
-    for (const [name, parsed] of scan.edits) for (const row of parsed.rows) {
-      const key = rowKey(row)
-      const files = owners.get(key) ?? []
-      files.push(name)
-      owners.set(key, files)
+    for (const [name, parsed] of scan.edits) {
+      if (archiveFile(name)) continue
+      for (const row of parsed.rows) {
+        const key = rowKey(row)
+        const files = owners.get(key) ?? []
+        files.push(name)
+        owners.set(key, files)
+      }
     }
     for (const [name, entry] of this.index) {
       if (scan.edits.has(name) || !scan.sources.has(name) && !this.blocked(scan, name)) continue
@@ -362,7 +378,7 @@ export class VaultManager {
     const present = new Set<string>()
     const toggles: { id: string; done: boolean; parent: boolean }[] = []
     for (const [name, parsed] of scan.edits) {
-      if (this.deferred(scan, name)) continue
+      if (this.deferred(scan, name) || archiveFile(name)) continue
       const prior = this.index.get(name)
       const recovering = this.recovering.has(name)
       if (parsed.focus) {
@@ -389,6 +405,14 @@ export class VaultManager {
           rowsByKey.set(key, row.value)
           continue
         }
+        const previousTs = vaultEffectiveTs(row.kind, previous)
+        let foreignTs = 0
+        if (scan.adopting) {
+          const source = scan.sources.get(name)!
+          const edited = source.hash !== prior?.hash && Object.keys(editablePatch(row.value, priorInFile)).length > 0
+          foreignTs = Math.max(vaultEffectiveTs(row.kind, row.value), edited ? Math.trunc(source.mtimeMs) : 0)
+          if (foreignTs <= previousTs) continue
+        }
         const reviving = previous.deletedAt !== null && (scan.adopting || !priorInFile || Object.keys(editablePatch(row.value, priorInFile)).length > 0)
         if (previous.deletedAt !== null && !reviving) continue
         // A completed task already moved out of this list is not reopened by a leftover checkbox.
@@ -408,7 +432,15 @@ export class VaultManager {
           }
         }
         if (!reviving && !Object.keys(patch).some(key => canonical(previous[key]) !== canonical(patch[key]))) continue
-        Object.assign(previous, patch, { deletedAt: null, updatedAt: monotonicTs(now, vaultEffectiveTs(row.kind, previous)) })
+        Object.assign(previous, patch, { deletedAt: null, updatedAt: Math.max(foreignTs, monotonicTs(now, previousTs)) })
+      }
+    }
+    for (const [name, parsed] of scan.edits) if (archiveFile(name) && !this.deferred(scan, name)) {
+      for (const row of parsed.rows) {
+        const key = rowKey(row)
+        if (rowsByKey.has(key)) continue
+        lists.todo.push(row.value as Todo)
+        rowsByKey.set(key, row.value)
       }
     }
     for (const [name, entry] of this.index) if (scan.sources.has(name) && (!scan.edits.has(name) || this.deferred(scan, name))) {
@@ -431,6 +463,7 @@ export class VaultManager {
   }
 
   async finish(scan: Scan, docs: Documents, now: number, zone: string) {
+    this.importingArchives = false
     const rendered = renderMarkdown(docs, now, zone), titles = planTitles(docs)
     const next = new Map(this.index)
     const accepted = [...scan.edits].filter(([name]) => scan.dirty.has(name) && !this.deferred(scan, name))
@@ -467,8 +500,9 @@ export class VaultManager {
       }
     }
     for (const name of new Set([...this.index.keys(), ...scan.edits.keys()])) {
-      // Retain history when the local profile has no records to export for that month.
-      if (exportOnly(name) || this.deferred(scan, name) || this.missingOnce.has(name) || rendered.has(name) || this.closed) continue
+      // Keep unaffiliated history, but remove months this vault already exported.
+      const keepHistory = exportOnly(name) && (!archiveFile(name) || !this.index.has(name))
+      if (keepHistory || this.deferred(scan, name) || this.missingOnce.has(name) || rendered.has(name) || this.closed) continue
       try {
         const keys = [...Object.keys(this.index.get(name)?.rows ?? {}), ...(scan.edits.get(name)?.rows.map(rowKey) ?? [])]
         if (keys.some(key => destinations.has(key) && !covered.has(key))) continue
