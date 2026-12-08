@@ -8,16 +8,16 @@ import { HOST_PAGE } from './protocols'
 const minWidth = 440
 const minHeight = 540
 const captionHeight = 34
+const resizeFrame = 16
 const minCaptionWidth = 120
 const defaultSize = { width: 1200, height: 780 }
 const backgroundColor = () => nativeTheme.shouldUseDarkColors ? '#1B1B19' : '#FAF9F6'
 
 function isWorkAreaBounds(bounds: Rectangle, area: Rectangle) {
   // Windows can include the invisible resize frame in maximized bounds.
-  const frame = 16
-  return Math.abs(bounds.x - area.x) <= frame && Math.abs(bounds.y - area.y) <= frame
-    && bounds.width >= area.width && bounds.width <= area.width + frame * 2
-    && bounds.height >= area.height && bounds.height <= area.height + frame * 2
+  return Math.abs(bounds.x - area.x) <= resizeFrame && Math.abs(bounds.y - area.y) <= resizeFrame
+    && bounds.width >= area.width && bounds.width <= area.width + resizeFrame * 2
+    && bounds.height >= area.height && bounds.height <= area.height + resizeFrame * 2
 }
 
 export function restoreBounds(saved: Partial<Rectangle>): Rectangle {
@@ -36,8 +36,8 @@ export function restoreBounds(saved: Partial<Rectangle>): Rectangle {
     return { width, height, x: matched.x + Math.round((matched.width - width) / 2), y: matched.y + Math.round((matched.height - height) / 2) }
   }
   if (bounds && screen.getAllDisplays().some(({ workArea: area }) =>
-    bounds.x >= area.x && bounds.y >= area.y && bounds.y + captionHeight <= area.y + area.height
-    && Math.min(bounds.width, area.x + area.width - bounds.x) >= minCaptionWidth)) {
+    bounds.x >= area.x - resizeFrame && bounds.y >= area.y && bounds.y + captionHeight <= area.y + area.height
+    && Math.min(bounds.x + bounds.width, area.x + area.width) - Math.max(bounds.x, area.x) >= minCaptionWidth)) {
     return bounds
   }
   const intersects = bounds && matched && bounds.x < matched.x + matched.width && bounds.y < matched.y + matched.height

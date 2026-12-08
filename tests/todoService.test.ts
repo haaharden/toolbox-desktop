@@ -99,14 +99,17 @@ it('uses a planned day before the reminder date when sorting Active and Radar to
   })
 })
 
-it('reuses a Today todo whose reminder is 16 days away', async () => {
+it('links and timestamps an unlinked Today todo reused by Send Plan, without overwriting an existing link', async () => {
   await withService(async (svc, rpc) => {
     const today = svc.snapshot().today
     const plan = await rpc.savePlan({ title: 'Start now, remind later' })
     const existing = await rpc.saveTodo({ text: plan.title, planScope: 'day', planTarget: today,
       reminder: { date: '2026-12-21', time: '19:00' } })
-    expect(await rpc.sendPlan({ id: plan.id })).toEqual({ reused: true, task: existing })
-    expect(svc.snapshot().docs.todos.todos).toHaveLength(1)
+    const linked = { ...existing, planId: plan.id, updatedAt: existing.updatedAt + 1 }
+    expect(await rpc.sendPlan({ id: plan.id })).toEqual({ reused: true, task: linked })
+    const other = await rpc.savePlan({ title: plan.title })
+    expect(await rpc.sendPlan({ id: other.id })).toEqual({ reused: true, task: linked })
+    expect(svc.snapshot().docs.todos.todos).toEqual([linked])
   })
 })
 
@@ -505,6 +508,21 @@ it('commits due reminders once, fires quick-add and reverses repeating parent an
     expect(ctx.window.focusPlugin).toHaveBeenCalledWith('todo')
     expect(svc.snapshot().quickAdd).toBe(1)
   }, undefined, () => tick)
+})
+
+it('ignores a stale completion undo without consuming the latest action', async () => {
+  await withService(async (svc, rpc) => {
+    const first = await rpc.saveTodo({ text: 'First task' })
+    const last = await rpc.saveTodo({ text: 'Latest task' })
+    await rpc.toggleTodo({ id: first.id, done: true })
+    await rpc.toggleTodo({ id: last.id, done: true })
+    await rpc.undoTodo({ todoId: first.id })
+    expect(svc.snapshot().docs.todos.todos.every(t => t.done)).toBe(true)
+    expect(svc.snapshot().canUndo).toBe(true)
+    await rpc.undoTodo({ todoId: last.id })
+    expect(svc.snapshot().docs.todos.todos.map(t => [t.id, t.done])).toEqual([[last.id, false], [first.id, true]])
+    expect(svc.snapshot().canUndo).toBe(false)
+  })
 })
 
 it('applies a Todo edit patch to the latest synced row and keeps an explicit reminder removal', async () => {

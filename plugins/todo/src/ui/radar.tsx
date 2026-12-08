@@ -16,7 +16,7 @@ function relativeDate(days: number | null) {
   return `约 ${Math.round(days / 30)} 个月后`
 }
 
-type RadarUndo = { id: string; patch: Pick<Todo, 'bucket' | 'planScope' | 'planTarget'> }
+type RadarUndo = { id: string; patch: Pick<Todo, 'bucket' | 'planScope' | 'planTarget'> & Partial<Pick<Todo, 'reminder'>> }
 const actionStyle = '!min-h-7 !shrink-0 !px-2 !text-[12px]'
 
 export function Radar({ state, call, open, openDrawer, toast }: ViewProps & { openDrawer: OpenDrawer }) {
@@ -47,9 +47,12 @@ export function Radar({ state, call, open, openDrawer, toast }: ViewProps & { op
   }, [state.docs.todos.todos, state.today])
 
   async function moveToToday(task: Todo) {
+    const reminder = task.reminder && task.reminder.date < state.today ? task.reminder : null
     try {
-      await call('quickPatchTodo', { id: task.id, patch: { bucket: 'active', planScope: 'day', planTarget: state.today } })
-      setUndo({ id: task.id, patch: { bucket: task.bucket, planScope: task.planScope, planTarget: task.planTarget } })
+      await call('quickPatchTodo', { id: task.id, patch: { bucket: 'active', planScope: 'day', planTarget: state.today,
+        ...(reminder && { reminder: { ...reminder, date: state.today } }) } })
+      setUndo({ id: task.id, patch: { bucket: task.bucket, planScope: task.planScope, planTarget: task.planTarget,
+        ...(reminder && { reminder }) } })
     } catch { /* RPC wrapper shows the error */ }
   }
 
@@ -65,13 +68,7 @@ export function Radar({ state, call, open, openDrawer, toast }: ViewProps & { op
   }
 
   return <div className="grid w-full max-w-[920px] min-w-0 grid-cols-1 gap-4" data-radar-view>
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <PageTitle detail={`${totalCount} 项远期事项`}>远期雷达</PageTitle>
-      {totalCount > 0 && <Button tone="primary" className="!min-h-7 !gap-1 !px-2.5 !text-[12px]"
-        onClick={() => open({ type: 'todo', bucket: 'radar' })}>
-        <Icon name="plus" className="size-3.5" />记入远期雷达
-      </Button>}
-    </div>
+    <PageTitle detail={`${totalCount} 项远期事项`}>远期雷达</PageTitle>
 
     {totalCount === 0 ? <EmptyState title="暂无远期事项" description="把订阅、账单和远期提醒放在这里，需要提前处理时可以移到今日。"
       action={<Button tone="primary" onClick={() => open({ type: 'todo', bucket: 'radar' })}><Icon name="plus" />记入远期雷达</Button>} />

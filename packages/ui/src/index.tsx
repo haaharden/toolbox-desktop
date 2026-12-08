@@ -112,7 +112,7 @@ export function Textarea({ className, autoGrow = false, maxHeight = 320, ref, on
 }
 
 const checkboxBorders = {
-  default: 'border-[var(--tb-control-border)] hover:border-[var(--tb-text)]/65',
+  default: 'border-[var(--tb-checkbox-border)] hover:border-[var(--tb-text)]/65',
   warm: 'border-[var(--tb-warm)]/80 hover:border-[var(--tb-warm)]',
   warning: 'border-[var(--tb-warning)]/85 hover:border-[var(--tb-warning)]',
   danger: 'border-[var(--tb-danger)]/85 hover:border-[var(--tb-danger)]',

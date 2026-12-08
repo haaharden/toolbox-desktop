@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Badge, Button, Checkbox, ConfirmDialog, DatePicker, Drawer, IconButton, Input, Select, Textarea, TimePicker } from '@toolbox/ui'
 import { addDays, dayKey, dayMs, isDateKey, isRadarTodo, isToday, localZone, wallToEpoch } from '../dates'
 import { live, planDone } from '../model'
-import type { Plan, Snapshot, Todo } from '../model'
+import type { Plan, Snapshot } from '../model'
 import { toggleSubtaskToday } from './editors'
 import { Icon } from './icons'
 import type { PlanDrafts, PlanMilestones, TodoDrafts } from './pendingField'
@@ -261,6 +261,8 @@ export function TodoDrawer({ todoId, state, call, onClose, onSelectTodo, toast, 
   const draft = useTextDraft({ text: item ? drafts.get(item, 'text') : '', nextStep: item ? drafts.get(item, 'nextStep') : '' },
     patch => drafts.save(todoId, patch), tracker, 'text', () => drafts.failed(todoId))
   const [confirm, setConfirm] = useState<'delete' | 'repeat' | null>(null)
+  const togglePending = useRef(false)
+  const [toggling, setToggling] = useState(false)
   const today = state.today
   const tomorrow = addDays(today, 1)
   const [showCustomDate, setShowCustomDate] = useState(() => item?.planScope === 'day' && Boolean(item.planTarget) && item.planTarget !== today && item.planTarget !== tomorrow)
@@ -317,6 +319,13 @@ export function TodoDrawer({ todoId, state, call, onClose, onSelectTodo, toast, 
     const target = Date.now() + minutes * 60_000
     pickReminderPreset(dayKey(target), localTime.format(target))
   }
+  async function toggleDone(done: boolean) {
+    if (togglePending.current) return
+    togglePending.current = true
+    setToggling(true)
+    try { await tracker.action('toggleTodo', { id: todoId, done }) }
+    finally { togglePending.current = false; setToggling(false) }
+  }
   function go(next: () => void) { void draft.flush(); next() }
   const customTarget = item.planScope === 'day' && item.planTarget !== today && item.planTarget !== tomorrow ? item.planTarget : null
 
@@ -329,10 +338,10 @@ export function TodoDrawer({ todoId, state, call, onClose, onSelectTodo, toast, 
         {!item.done && <Button tone={isFocusedNow ? 'neutral' : 'primary'} className={quiet} onClick={() => {
           void tracker.action('focusControl', { action: 'start', todoId: item.id, durationMin: 25 }).then(ok => { if (ok) toast?.('已开始 25 分钟专注') })
         }}><Icon name="play" className="size-3.5" />{isFocusedNow ? '重新计时 25m' : '开始专注'}</Button>}
-        <Button tone="neutral" className={quiet} onClick={() => { void tracker.action('toggleTodo', { id: item.id, done: !item.done }) }}>
+        <Button tone="neutral" className={quiet} disabled={toggling} onClick={event => { if (event.detail < 2) void toggleDone(!item.done) }}>
           <Icon name="check" className="size-3.5" />{item.done ? '标记未完成' : '完成待办'}
         </Button>
-        {!item.done && recurrence !== 'none' && <Button tone="quiet" className={quiet} onClick={() => setConfirm('repeat')}>永久结束重复</Button>}
+        {!item.done && recurrence !== 'none' && <Button tone="quiet" className={quiet} disabled={toggling} onClick={() => setConfirm('repeat')}>永久结束重复</Button>}
         <Button tone="danger" className={'ml-auto ' + quiet} onClick={() => setConfirm('delete')}>删除</Button>
       </div>}>
       <div className="grid min-w-0 grid-cols-1 gap-3.5" data-todo-drawer={item.id}>

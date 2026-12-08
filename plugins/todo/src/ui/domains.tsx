@@ -128,20 +128,19 @@ function JournalTemplates({ open }: { open: Open }) {
 }
 
 function useEveningReflection({ state, call }: Pick<ViewProps, 'state' | 'call'>) {
-  const entry = state.docs.journals.entries.find(e => live(e) && e.dateKey === state.today)
-  const entryRef = useRef(entry)
-  if (entry && (!entryRef.current || entry.updatedAt >= entryRef.current.updatedAt)) entryRef.current = entry
-  return useWritingDraft({ value: entry ? reflectionOf(entry) : noReflection, stamp: entry?.updatedAt ?? -1 }, async patch => {
-    const current = entryRef.current
+  const todayEntry = () => state.docs.journals.entries.find(e => live(e) && e.dateKey === state.today)
+  const entry = todayEntry()
+  // The snapshot revision also advances when today's entry disappears.
+  return useWritingDraft({ value: entry ? reflectionOf(entry) : noReflection, stamp: state.revision }, async patch => {
+    const current = todayEntry()
     const next = { ...(current ? reflectionOf(current) : noReflection), ...patch }
     const hasReflection = Boolean(next.mood || next.energyLevel !== null || next.tomorrowOneThing.trim())
     if (!current && !hasReflection) return undefined
     // Name real quick reflections, including an existing metadata-only entry whose last field is being cleared.
     const needsTitle = !current || (!current.title.trim() && !current.content.trim() && !hasReflection)
     const saved = await call('saveJournal', { upsertByDate: true, dateKey: state.today,
-      ...(current ? { id: current.id } : {}), ...(needsTitle ? { title: `${state.today} 日复盘` } : {}), ...patch }) as Journal
-    entryRef.current = saved
-    return { value: reflectionOf(saved), stamp: saved.updatedAt }
+      ...(needsTitle ? { title: `${state.today} 日复盘` } : {}), ...patch }) as Journal
+    return { value: reflectionOf(saved), stamp: state.revision }
   })
 }
 

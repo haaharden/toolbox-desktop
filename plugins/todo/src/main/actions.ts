@@ -82,7 +82,7 @@ export function pluginActions(getService: () => TodoService): PluginAction[] {
         const result = toggleTodo(docs, task.id, now, svc.zone)
         const points_awarded = docs.rewards.ledger.reduce((sum, row) => row.revokedAt === null && !ids.has(row.id) ? sum + row.pointsDelta : sum, 0)
         return { id: result.id, text: result.text, done: result.done, points_awarded }
-      }, true)
+      }, item => item.id)
     }),
     action('plan_list', '查看个人规划', '列出独立规划及子规划', { include_done: includeDone }, (p, svc) => {
       const rows = svc.snapshot().docs.todos.plans.filter(value => live(value) && value.status !== 'archived')

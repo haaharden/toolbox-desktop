@@ -19,7 +19,7 @@ const focusCooldown = 15_000
 const flushTimeout = 2_500
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
 type ChangeOrigin = 'local' | 'cloud' | 'preferences'
-type Undo = { before: Todo[]; after: Map<string, Todo>; ledger: Set<string> }
+type Undo = { todoId: string; before: Todo[]; after: Map<string, Todo>; ledger: Set<string> }
 
 export class TodoService {
   readonly rpc = handlers(this)
@@ -165,14 +165,14 @@ export class TodoService {
     return true
   }
 
-  change<T>(mutate: (docs: Documents, settings: Settings, now: number) => T | Promise<T>, captureTodoUndo = false, origin: ChangeOrigin = 'local') {
+  change<T>(mutate: (docs: Documents, settings: Settings, now: number) => T | Promise<T>, undoTodoId: false | ((result: T) => string) = false, origin: ChangeOrigin = 'local') {
     return this.locked(async () => {
       const before = this.docs
       const docs = structuredClone(before), settings = structuredClone(this.settings)
       const now = this.clock()
       const result = await mutate(docs, settings, now)
       if (await this.write(docs, settings, origin, now)) {
-        if (captureTodoUndo) {
+        if (undoTodoId) {
           const previous = new Map(before.todos.todos.map(row => [row.id, row]))
           const entries = new Set(before.rewards.ledger.map(row => row.id))
           const after = new Map(this.docs.todos.todos.filter(row => previous.has(row.id) && canonical(row) !== canonical(previous.get(row.id)))
@@ -181,7 +181,7 @@ export class TodoService {
             const prior = previous.get(row.id)!
             return !prior.done && (row.done || canonical(row.reminder) !== canonical(prior.reminder))
           })
-          this.undo = completed ? { before: [...after.keys()].map(id => previous.get(id)!), after,
+          this.undo = completed ? { todoId: undoTodoId(result), before: [...after.keys()].map(id => previous.get(id)!), after,
             ledger: new Set(this.docs.rewards.ledger.filter(row => !entries.has(row.id)).map(row => row.id)) } : undefined
         }
         this.publish()
@@ -190,10 +190,10 @@ export class TodoService {
     })
   }
 
-  async undoTodo() {
+  async undoTodo(todoId?: string) {
     return this.locked(async () => {
       const action = this.undo
-      if (!action) return
+      if (!action || (todoId !== undefined && action.todoId !== todoId)) return
       const draft = { ...this.docs, todos: structuredClone(this.docs.todos), rewards: structuredClone(this.docs.rewards) }
       const now = this.clock()
       for (const previous of action.before) {

@@ -11,6 +11,7 @@
     --tb-border: light-dark(rgba(28, 25, 23, 0.07), rgba(250, 247, 240, 0.07));
     --tb-border-strong: light-dark(rgba(28, 25, 23, 0.13), rgba(250, 247, 240, 0.12));
     --tb-control-border: light-dark(rgba(28, 25, 23, 0.24), rgba(250, 247, 240, 0.25));
+    --tb-checkbox-border: light-dark(rgba(28, 25, 23, 0.50), rgba(250, 247, 240, 0.37));
     --tb-text: light-dark(#1A1918, #F2F0EA);
     --tb-muted: light-dark(#64615A, #A39F96);
     --tb-subtle: light-dark(#757169, #8F8B82);
@@ -49,13 +50,6 @@
 
     /* Reserve crimson for a priority mark or urgent text, not a tinted surface. */
     --tb-p0: light-dark(#B83232, #DC6B6B);
-    --tb-p0-surface: var(--tb-surface-2);
-    --tb-p1: light-dark(#1A1918, #E8E4DC);
-    --tb-p1-surface: var(--tb-surface-2);
-    --tb-p2: light-dark(#64615A, #9C988F);
-    --tb-p3: light-dark(#9A968E, #63605A);
-    --tb-focus-surface: light-dark(#F4F2EC, #24231F);
-    --tb-focus-border: light-dark(rgba(28, 25, 23, 0.15), rgba(250, 247, 240, 0.14));
     --tb-drawer-shadow: -12px 0 36px -8px light-dark(rgba(26, 25, 24, 0.14), rgba(0, 0, 0, 0.56));
 
     --tb-overlay: light-dark(rgba(24, 22, 20, 0.34), rgba(0, 0, 0, 0.6));

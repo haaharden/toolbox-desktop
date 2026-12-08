@@ -278,8 +278,11 @@ export function handlers(service: TodoService) {
       const terminal = p.permanent === true
       if (typeof p.done === 'boolean' && (task.done === p.done || !p.done && terminal)) return task
       return toggleTodo(docs, task.id, now, service.zone, terminal)
-    }, true),
-    undoTodo: () => service.undoTodo(),
+    }, item => item.id),
+    undoTodo: (value?: unknown) => {
+      const { todoId } = args(value)
+      return service.undoTodo(todoId === undefined ? undefined : string(todoId, '待办 ID'))
+    },
     deleteTodo: (value: unknown) => service.change((docs, settings, now) => {
       removeTodoBranch(docs.todos.todos, settings, id(args(value)), now)
     }),

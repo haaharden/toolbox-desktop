@@ -370,6 +370,7 @@ export function TimePicker({
       const minuteIdx = selectedMinute ? Number(selectedMinute) : 0
       scrollColumnTo(hourListRef.current, hourIdx)
       scrollColumnTo(minuteListRef.current, minuteIdx)
+      panelRef.current?.focus({ preventScroll: true })
     })
     return () => cancelAnimationFrame(frame)
   }, [open])
@@ -446,8 +447,8 @@ export function TimePicker({
       <ClockIcon className={open ? 'text-[var(--tb-warm)]' : 'text-[var(--tb-muted)]'} />
     </button>
     <FloatingPopover open={open} anchorRef={containerRef} panelRef={panelRef} onClose={() => closePopover(false)}
-      minWidth={264} role="dialog" aria-label="选择时间" data-timepicker-popover={name ?? ''}
-      className={classes(popoverShell, 'flex w-[268px] flex-col gap-2.5 overflow-hidden p-3')}>
+      minWidth={264} role="dialog" aria-label="选择时间" tabIndex={-1} data-timepicker-popover={name ?? ''}
+      className={classes(popoverShell, 'flex w-[268px] flex-col gap-2.5 overflow-hidden p-3 focus:outline-none')}>
       <div className="flex shrink-0 items-center gap-1.5">
         <input type="text" inputMode="numeric" aria-label="输入时间" placeholder="HH:mm"
           value={draft}

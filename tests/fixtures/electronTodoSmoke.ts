@@ -214,18 +214,28 @@ export async function todoSmoke() {
   // Test reminder toggle + DatePicker/TimePicker inside Drawer (Escape closes only popover, NOT drawer!)
   await evaluate(`[...${element('[data-ui-drawer]')}.querySelectorAll('label')].find(l => l.textContent === '设置提醒').querySelector('input').click()`)
   await wait('[data-ui-drawer] [data-datepicker-trigger="reminderDate"]')
-  await evaluate(`${element('[data-ui-drawer] [data-datepicker-trigger="reminderDate"]')}.scrollIntoView({ block: 'center' })`)
-  await click('[data-ui-drawer] [data-datepicker-trigger="reminderDate"]')
-  await waitDoc('[data-datepicker-popover="reminderDate"]')
+  const dateTrigger = '[data-ui-drawer] [data-datepicker-trigger="reminderDate"]'
+  const datePicker = '[data-datepicker-popover="reminderDate"]'
+  await evaluate(`${element(dateTrigger)}.scrollIntoView({ block: 'center', behavior: 'instant' }); ${element(dateTrigger)}.focus({ preventScroll: true })`)
+  key('Space')
+  await wait(datePicker, '&& document.activeElement === ' + element(datePicker))
+  key('Tab')
+  const prevMonth = datePicker + ' button[aria-label="上个月"]'
+  await wait(prevMonth, '&& document.activeElement === ' + element(prevMonth))
   contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
   contents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' })
   await setTimeout(120)
   assert.equal(await evaluate(`document.querySelector('[data-datepicker-popover="reminderDate"]') === null`), true, 'Escape should close popover')
   assert.equal(await evaluate(`${element('[data-ui-drawer]')} !== null`), true, 'Escape closing popover must keep Drawer open')
 
-  await evaluate(`${element('[data-ui-drawer] [data-timepicker-trigger="time"]')}.scrollIntoView({ block: 'center' })`)
-  await click('[data-ui-drawer] [data-timepicker-trigger="time"]')
-  await waitDoc('[data-timepicker-popover="time"]')
+  const timeTrigger = '[data-ui-drawer] [data-timepicker-trigger="time"]'
+  const timePicker = '[data-timepicker-popover="time"]'
+  await evaluate(`${element(timeTrigger)}.scrollIntoView({ block: 'center', behavior: 'instant' }); ${element(timeTrigger)}.focus({ preventScroll: true })`)
+  key('Space')
+  await wait(timePicker, '&& document.activeElement === ' + element(timePicker))
+  key('Tab')
+  const timeInput = timePicker + ' input[aria-label="输入时间"]'
+  await wait(timeInput, '&& document.activeElement === ' + element(timeInput))
   await clickDoc('[data-timepicker-popover="time"] button[data-hour="15"]')
   await setTimeout(60)
   await waitDoc('[data-timepicker-popover="time"]')
@@ -249,7 +259,7 @@ export async function todoSmoke() {
   // Verify Top-3 slot #1 renders the task
   await wait('[data-focus-slot="1"]', '&& ' + element('[data-focus-slot="1"]') + '.textContent.includes("抽屉自动保存")')
 
-  // Reopen the same todo before either edit has reached the service.
+  // The visible drawer traps Tab, but a kept-alive hidden drawer must not intercept Global Settings.
   const drawerText = '[data-ui-drawer] textarea[name="text"]'
   const drawerClose = '[data-ui-drawer] button[aria-label="关闭抽屉"]'
   await click(taskRow)
@@ -259,6 +269,15 @@ export async function todoSmoke() {
   await wait('[data-ui-drawer] footer button:last-child', '&& document.activeElement === ' + element('[data-ui-drawer] footer button:last-child'))
   key('Tab')
   await wait(drawerClose, '&& document.activeElement === ' + element(drawerClose))
+  await clickDoc('nav[aria-label="Toolbox 导航"] button[aria-label="全局设置"]')
+  await wait('[role="radio"][aria-checked="true"]')
+  await wait(drawerClose, '&& ' + element(drawerClose) + '.closest("[hidden]") !== null')
+  await evaluate(element('[role="radio"][aria-checked="true"]') + '.focus()')
+  key('Tab')
+  const startup = 'input[aria-label="开机自启"]'
+  await wait(startup, '&& document.activeElement === ' + element(startup))
+  await clickDoc('nav[aria-label="Toolbox 导航"] button[title="待办与规划"]')
+  await wait(drawerClose, '&& ' + element(drawerClose) + '.closest("[hidden]") === null')
   await click(drawerClose)
   await wait(workspace, '&& ' + element(drawerText) + ' === null')
 
@@ -490,6 +509,27 @@ export async function todoSmoke() {
   assert(todayJournal && todayJournal.mood === 'fulfilled' && todayJournal.energyLevel === null && todayJournal.tomorrowOneThing === '核对 v0.4.0 候选版', JSON.stringify(todayJournal))
   assert(!todayJournal.content.includes('完成 v0.4.0 发布验收') && !todayJournal.content.includes('核对 v0.4.0 候选版'))
 
+  // A rapid double-click can only advance a recurring drawer task once.
+  const tomorrow = new Date(Date.parse(snapshotToday) + 86400000).toISOString().slice(0, 10)
+  const recurring = await todoRpc('saveTodo', { text: '抽屉重复待办快速完成', planScope: 'day', planTarget: snapshotToday,
+    reminder: { date: tomorrow, time: '23:59', timeZone: 'UTC', repeat: { kind: 'daily' } } }) as Todo
+  const recurringRow = `[data-todo-id="${recurring.id}"] [data-task-row]`
+  await wait(recurringRow)
+  await click(recurringRow)
+  await wait('[data-todo-drawer="' + recurring.id + '"]')
+  await withHeldWrites('toggleTodo', 1, async () => {
+    await evaluate(`(() => {
+      const button = [...document.querySelectorAll('[data-ui-drawer] footer button')].find(b => b.textContent === '完成待办');
+      button.click();
+      button.click();
+    })()`)
+  })
+  const advanced = (await todoRpc('state') as Snapshot).docs.todos.todos.find(t => t.id === recurring.id)!
+  assert.equal(advanced.reminder?.nextAt, recurring.reminder!.nextAt! + 86400000)
+  assert.equal(advanced.done, false)
+  await click(drawerClose)
+  await todoRpc('deleteTodo', { id: recurring.id })
+
   // 8. Far-Future Radar (>14d / 2027 item isolated from Today!)
   const radarTodo = await todoRpc('saveTodo', { text: '2027 年云盘订阅续费检查', planScope: 'day', planTarget: '2027-06-15' }) as Todo
   await setTimeout(120)
@@ -501,6 +541,25 @@ export async function todoSmoke() {
   await wait(`[data-radar-row="${radarTodo.id}"]`)
   await wait('[data-radar-month="2027-06"]')
   assert.equal(await evaluate(element(`[data-radar-row="${todayWithReminder.id}"]`) + ' === null'), true)
+  const overdue = await todoRpc('saveTodo', { text: '雷达已逾期提醒', bucket: 'radar', planScope: 'day', planTarget: yesterday,
+    reminder: { date: yesterday, time: '20:10', repeat: { kind: 'none' } } }) as Todo
+  const overdueRadar = `[data-radar-row="${overdue.id}"]`
+  await wait(overdueRadar)
+  assert(await button('移到今日', overdueRadar))
+  await wait(workspace, '&& ' + element(overdueRadar) + ' === null')
+  assert(await button('撤销', workspace))
+  await wait(overdueRadar)
+  const restored = (await todoRpc('state') as Snapshot).docs.todos.todos.find(t => t.id === overdue.id)!
+  assert.deepEqual(restored.reminder, overdue.reminder)
+  assert(await button('移到今日', overdueRadar))
+  await wait(workspace, '&& ' + element(overdueRadar) + ' === null')
+  await show('today')
+  await wait(`[data-task-stream] [data-todo-id="${overdue.id}"]`)
+  const moved = (await todoRpc('state') as Snapshot).docs.todos.todos.find(t => t.id === overdue.id)!
+  assert.equal(moved.planTarget, snapshotToday)
+  assert.equal(moved.reminder?.date, snapshotToday)
+  assert.equal(moved.reminder?.time, overdue.reminder?.time)
+  assert.deepEqual(moved.reminder?.repeat, overdue.reminder?.repeat)
 
   // 9. Plan Map (Now / Next / Later columns & Domain weight)
   const mainPlan = await todoRpc('savePlan', { title: '工作主线：Toolbox 2026', weight: 'primary', stage: 'now', milestones: [
@@ -640,6 +699,15 @@ export async function todoSmoke() {
   await show('thinking')
   await wait('[data-thinking-index]')
   await wait('[data-thinking-reader] article', '&& ' + element('[data-thinking-reader] article') + '.textContent.includes("在阅读区查看完整主题正文。")')
+  assert(await button('每日复盘', workspace))
+  const thinkingReflection = '[data-evening-reflection-bar]'
+  await wait(thinkingReflection + ' button[aria-pressed="true"]')
+  await todoRpc('deleteJournal', { id: todayJournal.id })
+  await wait(thinkingReflection, '&& !' + element(thinkingReflection + ' button[aria-pressed="true"]'))
+  assert(await button('平静', thinkingReflection))
+  await wait('[data-thinking-reader] input[aria-label="日记标题"]')
+  const replacement = (await todoRpc('state') as Snapshot).docs.journals.entries.find(e => e.deletedAt === null && e.dateKey === snapshotToday)
+  assert(replacement && replacement.id !== todayJournal.id && replacement.mood === 'calm')
   await show('points')
   await wait('[data-points-ledger]')
   await click(sidebar + ' button[aria-label="待办设置"]')

@@ -8,7 +8,7 @@ import {
   PageTitle, appendGroup, copyToClipboard, effectivePlanStage, effectivePlanWeight, horizonLabels,
   planDotColor, planStageLabels, planWeightLabels, planWeightRank,
 } from './shared'
-import type { Call, Open, OpenDrawer, ViewProps } from './shared'
+import type { Call, OpenDrawer, ViewProps } from './shared'
 
 type StageKey = 'now' | 'next' | 'later'
 const stages: StageKey[] = ['now', 'next', 'later']
@@ -205,8 +205,8 @@ export function Plans({ state, call, open, openDrawer, toast, planMilestones }: 
               if (result && await copyToClipboard(String(result))) toast?.('已复制规划拆解 Agent 指令')
             }, () => {})
           }}><Icon name="spark" className="size-3.5" />Agent 拆解规划</Button>
-          {roots.length > 0 && <Button tone="primary" className={quiet} onClick={() => open({ type: 'plan', parent: activeTrack?.id, stage: 'now' })}>
-            <Icon name="plus" className="size-3.5" />{activeTrack ? '新建子规划' : '新建方向'}
+          {activeTrack && <Button tone="primary" className={quiet} onClick={() => open({ type: 'plan', parent: activeTrack.id, stage: 'now' })}>
+            <Icon name="plus" className="size-3.5" />新建子规划
           </Button>}
         </div>
       </div>

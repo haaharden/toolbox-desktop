@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Dispatch, FormEvent, RefObject, SetStateAction } from 'react'
+import type { Dispatch, RefObject, SetStateAction } from 'react'
 import type { ToastInput } from '@toolbox/sdk'
 import { Button, Checkbox, EmptyState, IconButton, Input, Textarea } from '@toolbox/ui'
 import { parseQuickCapture } from '../capture'
@@ -222,14 +222,14 @@ function NorthStarStrip({ state, index, call, openDrawer }: {
         <Button tone="primary" className={compactButton} disabled={saving} onClick={() => { void save() }}>保存方向</Button>
       </div>
     </div> : <div className="grid min-w-0 grid-cols-1 gap-1">
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <div className="flex items-center gap-1">
           <span className="text-[11px] font-semibold text-[var(--tb-muted)]">北极星</span>
           <button type="button" aria-label="编辑北极星与护栏" onClick={startEdit} className={quietControl}>
             <Icon name="edit" className="size-3" />编辑
           </button>
         </div>
-        {deadlines.length > 0 && <div data-imminent-deadlines className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
+        {deadlines.length > 0 && <div data-imminent-deadlines className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1">
           {deadlines.slice(0, 2).map(({ entry, target }) => {
             const diff = daysBetween(target, state.today)
             const dayLabel = diff < 0 ? '已逾期' : diff === 0 ? '今日到期' : diff === 1 ? '明天' : `${diff}天后`
@@ -1125,7 +1125,7 @@ export function Tasks({ input, state, call, open, openDrawer, onJumpDomain, toas
       void call('toggleTodo', { id: item.id, done }).then(() => {
         const title = Array.from(item.text.split('\n')[0] || item.text)
         const shortTitle = title.slice(0, 24).join('') + (title.length > 24 ? '…' : '')
-        toast?.({ text: '已完成「' + shortTitle + '」', action: { label: '撤销', onAction: () => { void call('undoTodo').catch(() => {}) } } })
+        toast?.({ text: '已完成「' + shortTitle + '」', action: { label: '撤销', onAction: () => { void call('undoTodo', { todoId: item.id }).catch(() => {}) } } })
       }, () => {}).finally(() => {
         completingRef.current.delete(item.id)
         setCompleting(new Set(completingRef.current))

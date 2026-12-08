@@ -69,9 +69,11 @@ export function Drawer({ open, title, leading, status, footer, children, onClose
     if (!open) return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || document.querySelector('dialog[open], [aria-modal="true"]:not([data-ui-drawer])')) return
+      const panel = panelRef.current
+      if (!panel || panel.closest('[hidden]') || panel.offsetParent === null) return
       if (event.key === 'Tab') {
-        const panel = panelRef.current
-        if (!panel) return
+        // A live toast is not a picker and must not disable the modal focus trap.
+        if (document.querySelector('[popover]:popover-open:not([role="status"])') || panel.querySelector('[data-ui-popover]')) return
         const tabbable = [...panel.querySelectorAll<HTMLElement>(focusable)].filter(node =>
           node.tabIndex >= 0 && !node.matches(':disabled') && !node.closest('[inert]') && node.checkVisibility({ visibilityProperty: true }))
         const first = tabbable[0], last = tabbable.at(-1)
