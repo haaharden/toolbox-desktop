@@ -24,7 +24,7 @@ const prodVault = join(homedir(), 'Desktop', 'Self', 'toolbox-vault')
 const pair = ['tasks/active.md', 'tasks/radar.md']
 const paired = (name: string) => pair.includes(name)
 const listFile = (name: string) => paired(name) || name === 'INBOX.md'
-const ledgerFile = (name: string) => name.startsWith('rewards/ledger-')
+const exportOnly = (name: string) => name.startsWith('rewards/ledger-') || name.startsWith('tasks/archive/')
 const recoverySuffix = /\.[a-f0-9-]{36}\.vault-recovery$/
 const settleMs = 1_000
 function inside(directory: string, target: string) {
@@ -143,6 +143,7 @@ export class VaultManager {
   private indexHash?: string
   private loaded = false
   private adopting = false
+  private readonly recovering = new Set<string>()
   private timer?: ReturnType<typeof setTimeout>
   private closed = false
   private missingOnce = new Set<string>()
@@ -207,7 +208,7 @@ export class VaultManager {
       const info = await lstat(path)
       if (!info.isFile() || info.isSymbolicLink()) throw new Error('不是普通文件')
       const bytes = await readFile(path)
-      return { hash: fingerprint(bytes), text: ledgerFile(name) ? '' : new TextDecoder('utf-8', { fatal: true }).decode(bytes), mtimeMs: info.mtimeMs }
+      return { hash: fingerprint(bytes), text: exportOnly(name) ? '' : new TextDecoder('utf-8', { fatal: true }).decode(bytes), mtimeMs: info.mtimeMs }
     } catch (error) { if (!missing(error)) throw error }
   }
 
@@ -227,10 +228,16 @@ export class VaultManager {
           throw new Error('索引项目格式无效')
         }
       }
-      this.index = new Map(entries)
-      // An existing directory is a source of data when adopted by a new or reset JSON store.
-      const empty = !Object.values(collections(docs)).some(rows => rows.length) && docs.todos.stageFocus.updatedAt === 0
-      this.adopting = value.profileId !== this.profileId || empty && entries.some(([name, entry]) => !ledgerFile(name) && Object.keys(entry.rows).length)
+      const local = collections(docs)
+      this.index = new Map(entries.map(([name, entry]) => [name, exportOnly(name) ? { hash: entry.hash, rows: {} } : entry]))
+      this.adopting = value.profileId !== this.profileId
+      // Recover each missing collection independently. Tombstones still count as local records.
+      for (const [name, entry] of this.index) {
+        if (Object.keys(entry.rows).some(key => local[key.slice(0, key.indexOf(':')) as Kind]?.length === 0)) this.recovering.add(name)
+        const focus = docs.todos.stageFocus
+        if (name === 'FOCUS.md' && !focus.text && !focus.guardrails.length && focus.updatedAt === 0 && entry.focus
+          && Object.keys(editablePatch(focus, entry.focus)).length) this.recovering.add(name)
+      }
     } catch (error) { warnings.push(indexName + ': ' + message(error)) }
   }
 
@@ -272,7 +279,7 @@ export class VaultManager {
         const old = this.index.get(name)
         if (source) {
           scan.sources.set(name, source)
-          if (!ledgerFile(name) && name !== 'AGENT_GUIDE.md' && (scan.adopting || source.hash !== old?.hash)) scan.dirty.add(name)
+          if (!exportOnly(name) && name !== 'AGENT_GUIDE.md' && (scan.adopting || this.recovering.has(name) || source.hash !== old?.hash)) scan.dirty.add(name)
         } else if (old && ![...recreated].some(dir => !dir || name.startsWith(dir + '/'))) {
           if (previouslyAbsent.has(name)) scan.absent.add(name)
           else this.missingOnce.add(name)
@@ -310,7 +317,7 @@ export class VaultManager {
       owners.set(key, files)
     }
     for (const [name, entry] of this.index) {
-      if (ledgerFile(name) || scan.edits.has(name) || !scan.sources.has(name) && !this.blocked(scan, name)) continue
+      if (scan.edits.has(name) || !scan.sources.has(name) && !this.blocked(scan, name)) continue
       for (const key of Object.keys(entry.rows)) owners.get(key)?.push(name)
     }
     const todos = new Map(docs.todos.todos.map(task => ['todo:' + task.id, task]))
@@ -318,8 +325,9 @@ export class VaultManager {
       if (files.length === 2 && files.every(name => paired(name) && scan.edits.has(name))) {
         const row = (name: string) => scan.edits.get(name)!.rows.find(value => rowKey(value) === key)!
         const touched = (name: string) => {
-          const candidate = row(name), prior = get(this.index.get(name)?.rows, key)
-          const fields = editablePatch(candidate.value, prior ?? trackedRows.get(key))
+          const candidate = row(name), current = todos.get(key)
+          const prior = scan.adopting ? current && hashFields(current) : get(this.index.get(name)?.rows, key)
+          const fields = editablePatch(candidate.value, scan.adopting ? prior : prior ?? trackedRows.get(key))
           if (!prior) delete fields.bucket // A stale copy can still carry the previous file's placement.
           return Object.keys(fields).length ? 2 : candidate.relocated ? 1 : 0
         }
@@ -356,11 +364,12 @@ export class VaultManager {
     for (const [name, parsed] of scan.edits) {
       if (this.deferred(scan, name)) continue
       const prior = this.index.get(name)
+      const recovering = this.recovering.has(name)
       if (parsed.focus) {
         const previous = docs.todos.stageFocus
         const empty = !previous.text && !previous.guardrails.length && previous.updatedAt === 0
-        const importing = empty && (!prior || scan.adopting)
-        const fields = patchFields(parsed.focus, importing ? undefined : prior?.focus)
+        const importing = empty && (!prior || scan.adopting || recovering)
+        const fields = patchFields(parsed.focus, importing ? undefined : scan.adopting ? hashFields(previous) : prior?.focus)
         delete fields.updatedAt
         if (importing || Object.keys(fields).some(key => canonical(previous[key]) !== canonical(fields[key]))) {
           docs.todos.stageFocus = { ...previous, ...fields, updatedAt: importing ? parsed.focus.updatedAt : monotonicTs(now, previous.updatedAt) }
@@ -372,7 +381,7 @@ export class VaultManager {
         if (!scan.dirty.has(name)) continue
         const priorInFile = get(prior?.rows, key)
         if (!previous) {
-          if (!scan.adopting && priorInFile && !Object.keys(editablePatch(row.value, priorInFile)).length) continue
+          if (!scan.adopting && !recovering && priorInFile && !Object.keys(editablePatch(row.value, priorInFile)).length) continue
           if (row.kind === 'todo' && row.value.done === true && row.value.doneAt === null) row.value.doneAt = now
           row.value.deletedAt = null
           const list = lists[row.kind] as VaultRow['value'][]
@@ -380,9 +389,11 @@ export class VaultManager {
           rowsByKey.set(key, row.value)
           continue
         }
-        const reviving = previous.deletedAt !== null && (!priorInFile || Object.keys(editablePatch(row.value, priorInFile)).length > 0)
+        const reviving = previous.deletedAt !== null && (scan.adopting || !priorInFile || Object.keys(editablePatch(row.value, priorInFile)).length > 0)
         if (previous.deletedAt !== null && !reviving) continue
-        const patch = editablePatch(row.value, priorInFile ?? old.get(key))
+        // A completed task already moved out of this list is not reopened by a leftover checkbox.
+        if (!scan.adopting && !reviving && row.kind === 'todo' && previous.done === true && !priorInFile) continue
+        const patch = editablePatch(row.value, scan.adopting ? hashFields(previous) : priorInFile ?? old.get(key))
         if (row.kind === 'todo') {
           const task = previous as Todo
           if (typeof patch.done === 'boolean' && task.done !== patch.done) toggles.push({ id: task.id, done: patch.done, parent: task.parentId === null })
@@ -406,7 +417,7 @@ export class VaultManager {
     if (!scan.adopting) for (const [name, entry] of this.index) {
       const changed = scan.dirty.has(name) && scan.edits.has(name)
       for (const key of Object.keys(entry.rows)) {
-        if (present.has(key) || this.deferred(scan, name) || !changed && !this.deletedNote(scan, name)) continue
+        if (present.has(key) || this.recovering.has(name) || this.deferred(scan, name) || !changed && !this.deletedNote(scan, name)) continue
         const previous = rowsByKey.get(key)
         const kind = key.slice(0, key.indexOf(':')) as Kind
         if (!previous || previous.deletedAt !== null) continue
@@ -456,8 +467,8 @@ export class VaultManager {
       }
     }
     for (const name of new Set([...this.index.keys(), ...scan.edits.keys()])) {
-      // Retain old audit output when the local profile has no ledger to export for that month.
-      if (ledgerFile(name) || this.deferred(scan, name) || this.missingOnce.has(name) || rendered.has(name) || this.closed) continue
+      // Retain history when the local profile has no records to export for that month.
+      if (exportOnly(name) || this.deferred(scan, name) || this.missingOnce.has(name) || rendered.has(name) || this.closed) continue
       try {
         const keys = [...Object.keys(this.index.get(name)?.rows ?? {}), ...(scan.edits.get(name)?.rows.map(rowKey) ?? [])]
         if (keys.some(key => destinations.has(key) && !covered.has(key))) continue
@@ -476,6 +487,7 @@ export class VaultManager {
           this.index = next
           this.indexHash = hash
           this.adopting = adoptPending
+          for (const [name] of accepted) this.recovering.delete(name)
           if (!scan.warnings.length && (hash !== previousHash || this.status.lastSyncedAt === null)) this.status.lastSyncedAt = now
         } else scan.warnings.push(indexName + ': 索引已在外部修改，重启后重查')
       } catch (error) { scan.warnings.push(indexName + ': ' + message(error)) }

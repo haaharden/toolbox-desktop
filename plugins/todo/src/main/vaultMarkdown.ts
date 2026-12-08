@@ -268,7 +268,7 @@ export function parseMarkdown(name: string, raw: string, docs: Documents, now: n
       hasText(content)
       add('memo', { ...block.extra, id, content, archived: false })
     }
-  } else if (name.startsWith('tasks/')) parseTasks(source, name, now, zone, planTitles, docs, add)
+  } else if (name === 'tasks/active.md' || name === 'tasks/radar.md') parseTasks(source, name, now, zone, planTitles, docs, add)
   else if (name.startsWith('notes/')) {
     const { values, body } = source.startsWith('---') ? unfront(source) : { values: {}, body: source }
     const fallback = /^# (.+)/m.exec(body)?.[1] ?? name.slice('notes/'.length, -3)
@@ -413,7 +413,7 @@ Edit these UTF-8 Markdown files. Toolbox imports valid changes and gives new ite
 
 - **FOCUS.md** — North Star text and a bullet list under Guardrails. Keep the section separator.
 - **INBOX.md** — add a bullet per capture. Indent continuation lines by two spaces. Removing a tracked bullet deletes that capture. Use Toolbox triage to archive and create its target together.
-- **tasks/active.md** and **tasks/radar.md** — add a checkbox per task. Toggle the checkbox to change completion. Optional tags look like the sample below. A date without a time schedules a day without a notification. Put nested checkboxes and body lines two spaces in; indent a subtask's own details another two spaces. Removing a tracked task line soft-deletes that record. Completed tasks move into the monthly archive.
+- **tasks/active.md** and **tasks/radar.md** — add a checkbox per task. Toggle the checkbox to change completion. Optional tags look like the sample below. A date without a time schedules a day without a notification. Put nested checkboxes and body lines two spaces in; indent a subtask's own details another two spaces. Removing a tracked task line soft-deletes that record. Completed tasks move into the monthly archive. Files under **tasks/archive/** are export-only mirrors. Edit tasks and toggle checkboxes in active.md or radar.md, not in an archive.
 
   \`- [ ] [P0] #1 [🧠深度] [上午] Write draft 📅2026-12-08 13:30 🔁weekly 🔔强 @Plan\`
 

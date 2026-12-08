@@ -99,15 +99,18 @@ it('adopts an existing indexed vault from an empty profile without losing editab
   } finally { await service.stop() }
   const originalIndex = JSON.parse(await read('.toolbox-vault-index.json'))
   const archivedLedger = await read('rewards/ledger-2026-12.md')
+  const archivedTodos = await read('tasks/archive/2026-11.md')
   const restored = new TodoService(context(join(root, 'restored')), undefined, () => now, 'UTC', vault)
   await restored.start()
   try {
     const normalized = JSON.parse(JSON.stringify(decoded).replaceAll('\\r\\n', '\\n')) as Documents
     expect(restored.snapshot().vault.warning).toBeNull()
-    normalized.rewards.ledger = [] // The ledger is an export-only audit mirror, never a source of credit.
+    normalized.rewards.ledger = []
+    normalized.todos.todos = normalized.todos.todos.filter(row => !row.done) // History mirrors are never imported.
     for (const key of documentKeys) expect(restored.snapshot().docs[key]).toEqual(merge(key, normalized[key], normalized[key], now))
     expect(JSON.parse(await read('.toolbox-vault-index.json')).profileId).not.toBe(originalIndex.profileId)
     expect(await read('rewards/ledger-2026-12.md')).toBe(archivedLedger)
+    expect(await read('tasks/archive/2026-11.md')).toBe(archivedTodos)
   } finally { await restored.stop() }
 }, 15_000)
 
@@ -120,6 +123,87 @@ it('re-adopts the vault after the same profile’s JSON store was reset', async 
   const restarted = new TodoService(ctx, undefined, () => now, 'UTC', vault)
   await restarted.start()
   try { expect(restarted.snapshot().docs.todos.memos).toEqual([memo]) } finally { await restarted.stop() }
+})
+
+it('recovers empty task, memo, plan and thought collections while a local journal survives', async () => {
+  const { data, vault, service, rpc, ctx, read } = await setup()
+  await service.start()
+  const plan = await rpc.savePlan({ title: 'Recover project' })
+  const task = await rpc.saveTodo({ text: 'Recover task', planId: plan.id })
+  const memo = await rpc.saveMemo({ content: 'Recover capture' })
+  const note = await rpc.saveThought({ title: 'Recover thought', content: 'An important detail' })
+  const journal = await rpc.saveJournal({ title: 'Unaffected journal' })
+  await service.stop()
+  const storage = new Storage(data)
+  await storage.commit({ todos: decodeDocument('todos', {}), thoughts: decodeDocument('thoughts', {}) })
+  const restarted = new TodoService(ctx, undefined, () => now, 'UTC', vault)
+  await restarted.start()
+  try {
+    const { docs, vault: status } = restarted.snapshot()
+    expect(status.warning).toBeNull()
+    expect(docs.todos.todos).toEqual([task])
+    expect(docs.todos.memos).toEqual([memo])
+    expect(docs.todos.plans).toEqual([plan])
+    expect(docs.thoughts.thoughts).toEqual([note])
+    expect(docs.journals.entries).toEqual([journal])
+    expect(await read('tasks/active.md')).toContain('Recover task')
+  } finally { await restarted.stop() }
+})
+
+it('adopts unchanged Markdown from a foreign index over stale local records with the same IDs', async () => {
+  const { root, vault, service, rpc, read } = await setup()
+  await service.start()
+  const task = await rpc.saveTodo({ text: 'Newer vault task', priority: 'p0' })
+  const note = await rpc.saveThought({ title: 'Newer vault note', content: 'Newer note body' })
+  await rpc.saveFocus({ text: 'Newer focus', guardrails: ['Keep this principle'] })
+  await service.stop()
+  const foreignProfile = JSON.parse(await read('.toolbox-vault-index.json')).profileId
+  const data = join(root, 'stale-profile')
+  const storage = new Storage(data)
+  await storage.load()
+  await storage.commit({
+    todos: decodeDocument('todos', {
+      todos: [{ ...task, text: 'Stale local task', priority: 'p2', updatedAt: now - 1 }],
+      stageFocus: { text: 'Stale local focus', updatedAt: now - 1 },
+    }),
+    thoughts: decodeDocument('thoughts', { thoughts: [{ ...note, title: 'Stale local note', content: 'Stale body', updatedAt: now - 1 }] }),
+  })
+  const adopted = new TodoService(context(data), undefined, () => now + 50, 'UTC', vault)
+  await adopted.start()
+  try {
+    const { docs } = adopted.snapshot()
+    expect(docs.todos.todos[0]).toMatchObject({ id: task.id, text: task.text, priority: 'p0', updatedAt: now + 50 })
+    expect(docs.thoughts.thoughts[0]).toMatchObject({ id: note.id, title: note.title, content: note.content })
+    expect(docs.todos.stageFocus).toMatchObject({ text: 'Newer focus', guardrails: ['Keep this principle'] })
+    expect(await read('tasks/active.md')).not.toContain('Stale local task')
+    expect(JSON.parse(await read('.toolbox-vault-index.json')).profileId).not.toBe(foreignProfile)
+  } finally { await adopted.stop() }
+})
+
+it('keeps the task archive export-only while importing a concurrent sibling edit from Active', async () => {
+  const { service, rpc, read, write } = await setup()
+  await service.start()
+  try {
+    const task = await rpc.saveTodo({ text: 'Complete from Markdown' })
+    const sibling = await rpc.saveTodo({ text: 'Concurrent sibling' })
+    await rpc.syncVault()
+    const before = await read('tasks/active.md')
+    await write('tasks/active.md', before.replace('- [ ] Complete from Markdown', '- [x] Complete from Markdown'))
+    await rpc.syncVault()
+    const archive = 'tasks/archive/2026-12.md'
+    const original = await read(archive)
+    expect(original).toContain('- [x] Complete from Markdown')
+    // An editor kept the pre-completion Active file open while the task was archived.
+    await write('tasks/active.md', before.replace('Concurrent sibling', 'Sibling edit survives'))
+    await write(archive, original.replace('- [x] Complete from Markdown', '- [ ] Tampered archive task'))
+    await rpc.syncVault()
+    const { docs, vault } = service.snapshot()
+    expect(vault.warning).toBeNull()
+    expect(docs.todos.todos.find(row => row.id === task.id)).toMatchObject({ text: task.text, done: true, deletedAt: null })
+    expect(docs.todos.todos.find(row => row.id === sibling.id)?.text).toBe('Sibling edit survives')
+    expect(await read('tasks/active.md')).not.toContain(task.id)
+    expect(await read(archive)).toBe(original)
+  } finally { await service.stop() }
 })
 
 it('watches CRLF agent edits, normalizes anonymous IDs, commits Storage, and runs the debounced four-file GitHub bridge', async () => {
