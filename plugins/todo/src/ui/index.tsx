@@ -215,7 +215,7 @@ function WorkspaceNav({
         else if (event.key === 'ArrowRight') { event.preventDefault(); onResizeStep(8) }
         else if (event.key === 'Home') { event.preventDefault(); onResizeReset() }
       }}
-      className={'group/resizer absolute inset-y-0 -right-[2px] z-20 hidden w-[5px] cursor-col-resize select-none min-[840px]:block after:absolute after:inset-y-0 after:left-[2px] after:w-[2px] after:transition-colors ' +
+      className={'group/resizer absolute inset-y-0 right-0 z-20 hidden w-[5px] cursor-col-resize select-none min-[840px]:block after:absolute after:inset-y-0 after:right-0 after:w-[2px] after:transition-colors ' +
         (dragging ? 'after:bg-[var(--tb-control-border)]' : 'hover:after:bg-[var(--tb-control-border)]')} />}
   </aside>
 }

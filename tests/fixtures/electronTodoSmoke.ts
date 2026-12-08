@@ -105,9 +105,12 @@ export async function todoSmoke() {
   const workspace = '[data-todo-workspace]'
 
   async function assertNoOverflow() {
-    const widths = await evaluate<{ width: number; content: number }[]>(`[document.querySelector('main'), ${element('[data-desk-todo]')},
-      ${element(workspace)}, ${element(nav)}].map(node => ({ width: node.clientWidth, content: node.scrollWidth }))`)
-    assert(widths.every(({ width, content }) => width > 0 && content <= width + 1), JSON.stringify(widths))
+    const selectors = ['html', 'main', '[data-desk-todo]', sidebar, workspace, nav]
+    const widths = await evaluate<{ selector: string; width: number; content: number }[]>(`${JSON.stringify(selectors)}.map(selector => {
+      const node = document.querySelector(selector)
+      return { selector, width: node.clientWidth, content: node.scrollWidth }
+    })`)
+    assert(widths.every(({ width, content }) => width > 0 && content <= width), JSON.stringify(widths))
   }
   async function show(domain: string) {
     const trigger = nav + ' [data-domain="' + domain + '"]'
