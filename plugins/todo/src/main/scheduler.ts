@@ -1,6 +1,6 @@
 import { addDays, nextOccurrence, wallToEpoch } from '../dates'
 import { live } from '../model'
-import type { Documents, Habit, Settings, Todo } from '../model'
+import type { Documents, DueAlerts, Habit, Settings, Todo } from '../model'
 import { habitDue } from './state'
 
 type TodoData = Documents['todos']
@@ -27,6 +27,15 @@ export function dueReminders(data: TodoData, settings: Settings, now: number, da
     todos: data.todos.filter(todo => { const at = todoReminderAt(todo); return at != null && at <= now }),
     habits: data.habits.filter(habit => { const at = habitAt(habit); return at !== null && at <= now }),
   }
+}
+
+export function enqueueDueAlerts(previous: DueAlerts, due: ReturnType<typeof dueReminders>, firedAt: number): DueAlerts {
+  const replace = <T extends { id: string }>(queue: T[], rows: T[]) => {
+    const ids = new Set(rows.map(row => row.id))
+    return [...queue.filter(row => !ids.has(row.id)), ...rows]
+  }
+  return { todos: replace(previous.todos, due.todos.map(({ id, text, priority, strongAlert }) => ({ id, text, priority, strongAlert, firedAt }))),
+    habits: replace(previous.habits, due.habits.map(({ id, name }) => ({ id, name, firedAt }))) }
 }
 
 export function nextReminderWakeAt(data: TodoData, settings: Settings, now: number, date: string, zone: string) {

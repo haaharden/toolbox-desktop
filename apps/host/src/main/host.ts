@@ -1,4 +1,5 @@
-import { join } from 'node:path'
+import { stat } from 'node:fs/promises'
+import { isAbsolute, join } from 'node:path'
 import { app, globalShortcut, ipcMain, nativeTheme, Notification, powerMonitor, safeStorage, session, shell } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
 import { Hotkeys } from './hotkeys'
@@ -56,6 +57,11 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     root, plugins, changed,
     services: id => ({
       secrets: secrets.forPlugin(id),
+      openPath: async directory => {
+        if (!isAbsolute(directory) || !(await stat(directory)).isDirectory()) throw new Error('目录无效')
+        const error = await shell.openPath(directory)
+        if (error) throw new Error(error)
+      },
       notify: ({ onClick, ...options }) => {
         if (!Notification.isSupported()) return
         const notification = new Notification(options)

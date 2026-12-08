@@ -58,6 +58,11 @@ function insert(data: Rewards, fields: Partial<LedgerEntry>, dayKey: string, now
   return entry.id
 }
 
+export function focusBonus(data: Rewards, task: Todo, day: string, now: number, startedAt: number) {
+  return insert(data, { kind: 'earn', pointsDelta: task.priority === 'p0' || task.focusOrder !== null ? 15 : 10,
+    title: '专注奖励', detail: task.text, sourceKey: 'focus:' + task.id + ':' + startedAt }, day, now)
+}
+
 function earn(data: Rewards, rule: RewardRule, day: string, now: number, sourceKey: string | null, detail: string) {
   if (atLimit(data, rule, day)) return
   return insert(data, { kind: 'earn', pointsDelta: rule.points, title: rule.name, ruleId: rule.id, sourceKey, detail }, day, now)

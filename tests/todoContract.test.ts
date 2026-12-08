@@ -11,6 +11,7 @@ interface Fixture extends MergeCase {
   nowMs: number
   thoughts: MergeCase
   journals: MergeCase
+  todos: MergeCase
   ledgerSeries: { idPrefix: string; idDigits: number; entry: object; left: number[]; right: number[]; expected: number[] }
   expectedBalance: number
   deliveryOrder: { earlier: unknown; later: unknown; undo: unknown; expected: unknown; expectedBalance: number }
@@ -40,7 +41,7 @@ function expand(fixture: Fixture, key: keyof MergeCase) {
 }
 
 describe('shared mobile/Desktop Todo goldens', () => {
-  it('runs all seven checked-in JSON fixtures', () => expect(names).toHaveLength(7))
+  it('runs all eight checked-in JSON fixtures', () => expect(names).toHaveLength(8))
   it.each(names)('%s', name => {
     const fixture: Fixture = JSON.parse(readFileSync(new URL(name, directory), 'utf8'))
     const now = fixture.nowMs
@@ -52,6 +53,8 @@ describe('shared mobile/Desktop Todo goldens', () => {
         expect(docs.todos).toEqual(expected)
         expect(docs.todos.todos.find(item => item.id === fixture.manualToggleId)?.reminder?.nextAt).toBe(fixture.expectedNextAt)
       }
+    } else if (name === 'ergonomic-fields-merge.json') {
+      for (const key of ['todos', 'journals'] as const) check(key, fixture[key], now)
     } else if (name === 'thought-journal-merge.json') {
       for (const key of ['thoughts', 'journals'] as const) check(key, fixture[key], now)
     } else if (name === 'reward-ledger-cap.json') {

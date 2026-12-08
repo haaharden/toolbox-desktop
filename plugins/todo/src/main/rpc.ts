@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import type { DesktopPluginMain } from '@toolbox/sdk'
-import { dayKey, nextOccurrence } from '../dates'
-import { boolean, category, habit, journal, live, plan, planDone, record, reminder, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
-import type { Decoder, Extensions, Settings } from '../model'
-import { manualEarn, redeem, revoke } from './rewards'
+import { parseQuickCapture } from '../capture'
+import { addDays, dayKey, isDateKey, nextOccurrence, wallParts, wallToEpoch } from '../dates'
+import { boolean, category, enumOf, habit, integer, journal, live, memo, plan, planDone, record, reminder, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
+import type { Decoder, Documents, Extensions, Settings, Todo } from '../model'
+import { focusBonus, manualEarn, redeem, revoke } from './rewards'
 import { active, checkHabit, migrateLegacy, postpone, sendPlanToTodayTodo, setPlanDone, toggleTodo } from './state'
 import type { TodoService } from './service'
-import { categoryEffectiveTs, effectiveTs, monotonicTs, todoEffectiveTs } from './timestamps'
+import { categoryEffectiveTs, effectiveTs, memoEffectiveTs, monotonicTs, todoEffectiveTs } from './timestamps'
 
 const normalizeText = (value: string) => value.replace(/\r\n?/g, '\n')
 const fields = (value: Extensions, keys: string[]) => Object.fromEntries(keys.filter(key => Object.hasOwn(value, key)).map(key => [key, value[key]]))
@@ -19,8 +20,7 @@ const required = (value: unknown, label: string) => {
 }
 const dateKey = (value: unknown) => {
   const key = string(value, '日期')
-  const epoch = Date.parse(key + 'T00:00:00Z')
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(key) || !Number.isFinite(epoch) || new Date(epoch).toISOString().slice(0, 10) !== key) throw new Error('日期无效')
+  if (!isDateKey(key)) throw new Error('日期无效')
   return key
 }
 const args = (value: unknown) => record(value ?? {})
@@ -59,45 +59,201 @@ function requireParent<T extends TreeItem>(items: T[], parentId: string, previou
   return parent
 }
 
+const todoPatchFields = ['text', 'categoryId', 'planId', 'strongAlert', 'pinned', 'planScope', 'planTarget',
+  'reminder', 'priority', 'energy', 'timeSlot', 'nextStep', 'focusOrder', 'bucket']
+
+function archiveMemo(docs: Documents, id: string, archived: boolean, now: number) {
+  const row = active(docs.todos.memos, id)
+  if (row.archived !== archived) {
+    row.updatedAt = monotonicTs(now, memoEffectiveTs(row))
+    row.archivedAt = archived ? row.updatedAt : null
+    row.archived = archived
+  }
+  return row
+}
+
+function placeFocus(items: Todo[], item: Todo, slot: Todo['focusOrder'], now: number, zone: string) {
+  if (item.done && slot !== null) throw new Error('已完成的待办不能加入今日重点')
+  const occupied = new Set<Todo['focusOrder']>(slot === null ? [] : [slot])
+  for (const other of items) {
+    if (other === item || !live(other) || other.done || other.focusOrder === null) continue
+    if (occupied.has(other.focusOrder)) {
+      other.focusOrder = null
+      other.updatedAt = monotonicTs(now, todoEffectiveTs(other))
+    } else occupied.add(other.focusOrder)
+  }
+  const schedule = slot !== null && (!item.planScope || !item.planTarget)
+  if (item.focusOrder !== slot || schedule) item.updatedAt = monotonicTs(now, todoEffectiveTs(item))
+  item.focusOrder = slot
+  if (schedule) Object.assign(item, { planScope: 'day', planTarget: dayKey(now, zone) })
+  return item
+}
+
+function saveTask(service: TodoService, docs: Documents, p: Extensions, now: number) {
+  const data = docs.todos
+  const previous = typeof p.id === 'string' ? active(data.todos, p.id) : undefined
+  const patch = fields(p, ['id', 'parentId', ...todoPatchFields])
+  if (!previous || Object.hasOwn(patch, 'text')) patch.text = required(patch.text, '待办内容')
+  const parentId = patch.parentId
+  if (typeof parentId === 'string') {
+    const parent = requireParent(data.todos, parentId, previous, '待办')
+    if (!previous) {
+      if (!Object.hasOwn(p, 'planId')) patch.planId = parent.planId
+      if (!Object.hasOwn(p, 'planScope')) Object.assign(patch, { planScope: parent.planScope, planTarget: parent.planTarget })
+    }
+  }
+  if (!previous && !Object.hasOwn(patch, 'planScope')) Object.assign(patch, { planScope: 'day', planTarget: dayKey(now, service.zone) })
+  if (patch.planScope === 'backlog') patch.planTarget = null
+  if (patch.planScope === 'day' && !Object.hasOwn(patch, 'planTarget')) {
+    patch.planTarget = previous?.planScope === 'day' && previous.planTarget ? previous.planTarget : dayKey(now, service.zone)
+  }
+  if (patch.planScope === 'day' || !Object.hasOwn(patch, 'planScope') && previous?.planScope === 'day' && Object.hasOwn(patch, 'planTarget')) {
+    dateKey(Object.hasOwn(patch, 'planTarget') ? patch.planTarget : previous?.planTarget)
+  }
+  if (Object.hasOwn(p, 'reminder')) {
+    patch.reminder = null
+    if (p.reminder !== null) {
+      const r = args(p.reminder), repeat = args(r.repeat)
+      const base = reminder({ ...previous?.reminder, date: dateKey(r.date), time: string(r.time), timeZone: r.timeZone ?? service.zone,
+        repeat: { ...previous?.reminder?.repeat, ...fields(repeat, ['kind', 'interval', 'weekdays']) } })
+      if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(base.time) || base.repeat.interval < 1) throw new Error('提醒时间或重复间隔无效')
+      if (!previous?.reminder || ['date', 'time', 'timeZone'].some(key => base[key] !== previous.reminder?.[key])
+        || JSON.stringify(base.repeat) !== JSON.stringify(previous.reminder.repeat)) {
+        base.nextAt = nextOccurrence(base, now - 1)
+        base.lastFiredAt = null
+      }
+      patch.reminder = base
+    }
+  }
+  if (previous && Object.keys(patch).length === 1) return previous
+  const item = save(data.todos, patch, todo, now, todoEffectiveTs)
+  if (Object.hasOwn(patch, 'focusOrder') && item.focusOrder !== null) placeFocus(data.todos, item, item.focusOrder, now, service.zone)
+  return item
+}
+
 export function handlers(service: TodoService) {
   return {
     state: () => service.snapshot(),
-    saveTodo: (value: unknown) => service.change((docs, _settings, now) => {
-      const p = args(value), data = docs.todos
-      const previous = typeof p.id === 'string' ? active(data.todos, p.id) : undefined
-      const patch = fields(p, ['id', 'text', 'categoryId', 'planId', 'strongAlert', 'pinned', 'parentId', 'planScope', 'planTarget'])
-      if (!previous || Object.hasOwn(patch, 'text')) patch.text = required(patch.text, '待办内容')
-      const parentId = patch.parentId
-      if (typeof parentId === 'string') {
-        const parent = requireParent(data.todos, parentId, previous, '待办')
-        if (!previous) {
-          if (!Object.hasOwn(p, 'planId')) patch.planId = parent.planId
-          if (!Object.hasOwn(p, 'planScope')) Object.assign(patch, { planScope: parent.planScope, planTarget: parent.planTarget })
-        }
-      }
-      if (!previous && !Object.hasOwn(patch, 'planScope')) Object.assign(patch, { planScope: 'day', planTarget: dayKey(now, service.zone) })
-      if (patch.planScope === 'backlog') patch.planTarget = null
-      if (patch.planScope === 'day' || !Object.hasOwn(patch, 'planScope') && previous?.planScope === 'day' && Object.hasOwn(patch, 'planTarget')) {
-        dateKey(Object.hasOwn(patch, 'planTarget') ? patch.planTarget : previous?.planTarget)
-      }
-      if (Object.hasOwn(p, 'reminder')) {
-        patch.reminder = null
-        if (p.reminder !== null) {
-          const r = args(p.reminder), repeat = args(r.repeat)
-          const base = reminder({ ...previous?.reminder, date: dateKey(r.date), time: string(r.time), timeZone: r.timeZone ?? service.zone,
-            repeat: { ...previous?.reminder?.repeat, ...fields(repeat, ['kind', 'interval', 'weekdays']) } })
-          if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(base.time) || base.repeat.interval < 1) throw new Error('提醒时间或重复间隔无效')
-          if (!previous?.reminder || ['date', 'time', 'timeZone'].some(key => base[key] !== previous.reminder?.[key])
-            || JSON.stringify(base.repeat) !== JSON.stringify(previous.reminder.repeat)) {
-            base.nextAt = nextOccurrence(base, now - 1)
-            base.lastFiredAt = null
-          }
-          patch.reminder = base
-        }
-      }
-      if (previous && Object.keys(patch).length === 1) return previous
-      return save(data.todos, patch, todo, now, todoEffectiveTs)
+    saveTodo: (value: unknown) => service.change((docs, _settings, now) => saveTask(service, docs, args(value), now)),
+    saveMemo: (value: unknown) => service.change((docs, _settings, now) => {
+      const p = args(value)
+      return save(docs.todos.memos, { ...fields(p, ['id']), content: required(p.content, '收集内容') }, memo, now, memoEffectiveTs)
     }),
+    archiveMemo: (value: unknown) => service.change((docs, _settings, now) => {
+      const p = args(value)
+      return archiveMemo(docs, id(p), p.archived === undefined || boolean(p.archived), now)
+    }),
+    deleteMemo: (value: unknown) => service.change((docs, _settings, now) => remove(active(docs.todos.memos, id(args(value))), now, memoEffectiveTs)),
+    triageMemo: (value: unknown) => service.change((docs, _settings, now) => {
+      const p = args(value), row = active(docs.todos.memos, id(p)), patch = args(p.payload)
+      if (row.archived) throw new Error('收集项已归档')
+      const target = enumOf('todo', 'radar', 'plan', 'thought')(p.target)
+      const capture = parseQuickCapture(row.content, dayKey(now, service.zone))
+      let result
+      if (target === 'todo' || target === 'radar') {
+        const date = patch.date ?? capture.date ?? dayKey(now, service.zone)
+        const time = patch.time ?? capture.time
+        result = saveTask(service, docs, { text: capture.text || row.content,
+          ...(capture.priority === undefined ? {} : { priority: capture.priority }),
+          ...(capture.energy === undefined ? {} : { energy: capture.energy }),
+          ...(patch.date !== undefined || capture.date ? { planScope: 'day', planTarget: date } : {}),
+          ...(time !== undefined ? { reminder: { date, time } } : {}), ...fields(patch, [...todoPatchFields, 'parentId']),
+          ...(target === 'radar' ? { bucket: 'radar' } : {}) }, now)
+      } else if (target === 'plan') {
+        if (typeof patch.parentId === 'string') requireParent(docs.todos.plans, patch.parentId, undefined, '规划')
+        result = save(docs.todos.plans, { title: required(patch.title ?? row.content.split('\n')[0], '规划标题'),
+          note: row.content, ...fields(patch, ['note', 'parentId', 'stage', 'weight', 'color', 'manualProgress', 'milestones', 'horizonType', 'periodKey']) }, plan, now)
+      } else {
+        result = save(docs.thoughts.thoughts, { title: required(patch.title ?? row.content.split('\n')[0], '主题标题'),
+          content: row.content, ...fields(patch, ['content', 'pinned']) }, thought, now)
+      }
+      archiveMemo(docs, row.id, true, now)
+      return result
+    }),
+    quickPatchTodo: (value: unknown) => service.change((docs, _settings, now) => {
+      const p = args(value)
+      return saveTask(service, docs, { ...fields(args(p.patch), todoPatchFields), id: id(p) }, now)
+    }),
+    setFocusSlot: (value: unknown) => service.change((docs, _settings, now) => {
+      const p = args(value), items = docs.todos.todos, item = active(items, id(p))
+      if (p.slot !== null && p.slot !== 1 && p.slot !== 2 && p.slot !== 3) throw new Error('今日重点位置无效')
+      return placeFocus(items, item, p.slot, now, service.zone)
+    }),
+    snoozeTodo: async (value: unknown) => {
+      const p = args(value), taskId = id(p), mode = enumOf('15m', '1h', 'tomorrow')(p.mode)
+      const item = await service.change((docs, _settings, now) => {
+        const task = active(docs.todos.todos, taskId)
+        if (task.done) throw new Error('已完成的待办不能稍后提醒')
+        const zone = task.reminder?.timeZone ?? service.zone
+        const later = mode === 'tomorrow' ? undefined : now + (mode === '1h' ? 60 : 15) * 60_000
+        const wall = later === undefined ? { date: addDays(dayKey(now, zone), 1), time: task.reminder?.time ?? wallParts(now, zone).time }
+          : wallParts(later, zone)
+        task.reminder = reminder({ ...task.reminder, ...wall, timeZone: zone, nextAt: later ?? wallToEpoch(wall.date, wall.time, zone), lastFiredAt: null })
+        task.updatedAt = monotonicTs(now, todoEffectiveTs(task))
+        return task
+      })
+      service.dismissAlert('todo', taskId)
+      return item
+    },
+    dismissAlert: (value: unknown) => {
+      const p = args(value)
+      service.dismissAlert(enumOf('todo', 'habit')(p.kind), id(p))
+    },
+    completeMorningReset: (value: unknown) => service.change((docs, settings, now) => {
+      const p = args(value)
+      if (!Array.isArray(p.actions)) throw new Error('缺少晨间整理操作')
+      const decisions = p.actions.map(entry => {
+        const row = args(entry)
+        return { task: active(docs.todos.todos, id(row)), action: enumOf('today', 'backlog', 'drop')(row.action) }
+      })
+      for (const { task, action } of decisions) {
+        if (task.done || !live(task)) continue
+        switch (action) {
+          case 'today': postpone(docs.todos, [task.id], now, service.zone); break
+          case 'backlog': Object.assign(task, { planScope: 'backlog', planTarget: null, reminder: null,
+            focusOrder: null, updatedAt: monotonicTs(now, todoEffectiveTs(task)) }); break
+          case 'drop': removeBranch(docs.todos.todos, task.id, now, todoEffectiveTs); break
+        }
+      }
+      settings.morningResetDate = dayKey(now, service.zone)
+    }),
+    focusControl: (value: unknown) => service.change((docs, settings, now) => {
+      const p = args(value), session = settings.focusSession, minute = 60_000
+      switch (enumOf('start', 'pause', 'resume', 'stop', 'complete')(p.action)) {
+        case 'start': {
+          const task = active(docs.todos.todos, string(p.todoId, 'ID')), durationMin = integer(p.durationMin ?? 25)
+          if (task.done || durationMin < 1 || durationMin > 1440) throw new Error('专注待办或时长无效')
+          settings.focusSession = { todoId: task.id, startedAt: now, durationMin, pausedRemainingMs: null }
+          break
+        }
+        case 'pause':
+          if (session && session.pausedRemainingMs === null) session.pausedRemainingMs = Math.max(0, Math.min(session.durationMin * minute, session.startedAt + session.durationMin * minute - now))
+          break
+        case 'resume':
+          if (session && session.pausedRemainingMs !== null) {
+            session.startedAt = now - session.durationMin * minute + session.pausedRemainingMs
+            session.pausedRemainingMs = null
+          }
+          break
+        case 'complete': {
+          if (session) {
+            const task = docs.todos.todos.find(task => task.id === session.todoId && live(task))
+            if (task) focusBonus(docs.rewards, task, dayKey(now, service.zone), now, session.startedAt)
+          }
+          settings.focusSession = null
+          break
+        }
+        case 'stop': settings.focusSession = null; break
+      }
+      return settings.focusSession
+    }),
+    parseQuickCapture: (value: unknown) => {
+      const p = args(value)
+      return parseQuickCapture(string(p.raw), dateKey(p.today ?? dayKey(service.clock(), service.zone)))
+    },
+    openVault: () => service.openVault(),
+    syncVault: () => service.syncVault(),
+    getAgentPrompt: (value: unknown) => service.getAgentPrompt(enumOf('triage_inbox', 'daily_review', 'plan_breakdown')(args(value).kind)),
     toggleTodo: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
       const task = active(docs.todos.todos, id(p))
@@ -142,7 +298,7 @@ export function handlers(service: TodoService) {
     savePlan: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value), data = docs.todos
       const previous = typeof p.id === 'string' ? active(data.plans, p.id) : undefined
-      const patch = fields(p, ['id', 'parentId', 'title', 'note', 'status', 'horizonType', 'periodKey', 'pinned', 'color', 'manualProgress'])
+      const patch = fields(p, ['id', 'parentId', 'title', 'note', 'status', 'horizonType', 'periodKey', 'pinned', 'color', 'manualProgress', 'milestones', 'stage', 'weight'])
       patch.title = required(p.title ?? previous?.title, '规划标题')
       if (Object.hasOwn(patch, 'note')) patch.note = optional(patch.note, '备注')
       const parentId = Object.hasOwn(patch, 'parentId') ? patch.parentId : previous?.parentId
@@ -177,7 +333,8 @@ export function handlers(service: TodoService) {
     sendPlan: (value: unknown) => service.change((docs, _settings, now) => sendPlanToTodayTodo(docs.todos, id(args(value)), now, service.zone, service.zone)),
     saveFocus: (value: unknown) => service.change((docs, _settings, now) => {
       const previous = docs.todos.stageFocus
-      docs.todos.stageFocus = stageFocus({ ...previous, text: normalizeText(string(args(value).text)), updatedAt: monotonicTs(now, previous.updatedAt) })
+      const p = args(value)
+      docs.todos.stageFocus = stageFocus({ ...previous, ...fields(p, ['guardrails']), text: normalizeText(string(p.text)), updatedAt: monotonicTs(now, previous.updatedAt) })
     }),
     saveThought: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value), existing = typeof p.id === 'string' ? active(docs.thoughts.thoughts, p.id) : undefined
@@ -189,7 +346,7 @@ export function handlers(service: TodoService) {
     saveJournal: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value), existing = typeof p.id === 'string' ? active(docs.journals.entries, p.id) : undefined
       const content = normalizeText(string(p.content ?? existing?.content ?? ''))
-      const patch = fields(p, ['id', 'title', 'mood'])
+      const patch = fields(p, ['id', 'title', 'mood', 'energyLevel', 'tomorrowOneThing'])
       if (Object.hasOwn(patch, 'title')) patch.title = optional(patch.title, '标题')
       const titleText = typeof patch.title === 'string' ? patch.title : (existing?.title ?? '')
       if (!content.trim() && !titleText.trim()) throw new Error('请填写日记标题或正文')
@@ -225,7 +382,7 @@ export function handlers(service: TodoService) {
     seed: () => service.seed(),
     configure: (value: unknown) => {
       const p = args(value)
-      return service.configure(fields(p, ['githubSyncEnabled', 'githubSyncRepo', 'showDone']) as Partial<Settings>,
+      return service.configure(fields(p, ['githubSyncEnabled', 'githubSyncRepo', 'showDone', 'vaultEnabled', 'vaultPath']) as Partial<Settings>,
         p.pat === undefined || p.pat === null ? p.pat : string(p.pat))
     },
     testConnection: (value: unknown) => {

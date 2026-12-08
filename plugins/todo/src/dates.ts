@@ -6,7 +6,7 @@ export const dayMs = 86_400_000
 const minuteMs = 60_000
 const formatters = new Map<string, Intl.DateTimeFormat>()
 
-function wallParts(epoch: number, timeZone: string) {
+export function wallParts(epoch: number, timeZone: string) {
   const zone = validZone(timeZone)
   let format = formatters.get(zone)
   if (!format) {
@@ -22,6 +22,8 @@ function wallParts(epoch: number, timeZone: string) {
 export const dayKey = (epoch: number, zone = localZone) => wallParts(epoch, zone).date
 const dayEpoch = (date: string) => Date.parse(date + 'T00:00:00Z')
 const isoDay = (epoch: number) => new Date(epoch).toISOString().slice(0, 10)
+export const isDateKey = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(dayEpoch(date)) && isoDay(dayEpoch(date)) === date
+export const isClockTime = (time: string) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)
 export const addDays = (date: string, delta: number) => isoDay(dayEpoch(date) + delta * dayMs)
 const weekday = (date: string) => new Date(dayEpoch(date)).getUTCDay()
 const weekdayOffset = (date: string) => (weekday(date) + 6) % 7

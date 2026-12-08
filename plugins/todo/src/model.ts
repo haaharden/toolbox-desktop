@@ -67,9 +67,15 @@ export const repeatKinds = ['none', 'daily', 'weekly', 'monthly', 'yearly'] as c
 export const repeat = object({ kind: defaultTo(enumOf(...repeatKinds), 'none'), interval: defaultTo(integer, 1), weekdays })
 export const reminder = object({ date: string, time: string, timeZone: (v, p) => validZone(defaultTo(string, DEFAULT_ZONE)(v, p)),
   repeat: defaultTo(repeat, () => repeat({})), nextAt: nullableInt, lastFiredAt: nullableInt })
+export const priorities = ['p0', 'p1', 'p2', 'p3'] as const
+export const energies = ['deep', 'steady', 'quick'] as const
+export const timeSlots = ['morning', 'afternoon', 'evening', 'any'] as const
+const focusSlot: Decoder<1 | 2 | 3> = (v, p) => v === 1 || v === 2 || v === 3 ? v : invalid(p)
 export const todo = timestamped({ text: string, done: flag, doneAt: nullableInt, categoryId: nullableString, reminder: optional(reminder),
   strongAlert: flag, pinned: flag, parentId: nullableString, planScope: optional(enumOf('day', 'backlog', 'week', 'month')),
-  planTarget: nullableString, planId: nullableString })
+  planTarget: nullableString, planId: nullableString, priority: defaultTo(enumOf(...priorities), 'p2'),
+  energy: optional(enumOf(...energies)), timeSlot: optional(enumOf(...timeSlots)), nextStep: text, focusOrder: optional(focusSlot),
+  bucket: optional(enumOf('active', 'radar')) })
 export const habitsKinds = ['daily', 'weekdays', 'weeklyCount'] as const
 export const habit = timestamped({ name: string, frequencyKind: defaultTo(enumOf(...habitsKinds), 'daily'), weekdays,
   weeklyTarget: defaultTo(integer, 3), reminderTime: nullableString, color: paint, completedDates: dates,
@@ -79,12 +85,14 @@ export const planStatuses = ['idea', 'active', 'completed', 'archived'] as const
 export const horizonTypes = ['open', 'month', 'quarter', 'year', 'custom'] as const
 export const plan = timestamped({ title: string, note: text, done: flag, doneAt: nullableInt, parentId: nullableString,
   status: defaultTo(enumOf(...planStatuses), 'active'), horizonType: defaultTo(enumOf(...horizonTypes), 'open'), periodKey: nullableString,
-  color: paint, pinned: flag, manualProgress: nullableInt, milestones: unique(object({ id: string, title: string, done: flag })) })
-export const stageFocus = object({ text, updatedAt: zero })
+  color: paint, pinned: flag, manualProgress: nullableInt, milestones: unique(object({ id: string, title: string, done: flag })),
+  stage: optional(enumOf('now', 'next', 'later')), weight: optional(enumOf('primary', 'secondary', 'maintenance')) })
+export const stageFocus = object({ text, updatedAt: zero, guardrails: array(string) })
 export const thought = timestamped({ title: string, content: text, pinned: flag })
 export const moods = ['fulfilled', 'calm', 'happy', 'tired', 'lost'] as const
 export const moodLabels = { fulfilled: '充实', calm: '平静', happy: '开心', tired: '疲惫', lost: '迷茫' }
-export const journal = timestamped({ dateKey: string, title: text, content: text, mood: optional(enumOf(...moods)) })
+export const journal = timestamped({ dateKey: string, title: text, content: text, mood: optional(enumOf(...moods)),
+  energyLevel: optional((v, p) => Math.max(1, Math.min(5, integer(v, p)))), tomorrowOneThing: text })
 export const triggers = ['manual_action', 'todo_complete', 'habit_checkin', 'plan_complete', 'phone_usage'] as const
 export const todoScopes = ['any', 'top_level', 'subtask', 'pinned'] as const
 export const planScopes = ['any', 'top_level', 'subplan'] as const
@@ -136,9 +144,23 @@ export interface Settings {
   lastSyncAt: number | null
   collapsedTasks: string[]
   habitRemindedOn: Record<string, string>
+  vaultEnabled: boolean
+  vaultPath: string
+  morningResetDate: string | null
+  focusSession: { todoId: string; startedAt: number; durationMin: number; pausedRemainingMs: number | null } | null
 }
 export const settingsDecoder: Decoder<Settings> = (v, p) => object({ githubSyncEnabled: flag, githubSyncRepo: text, showDone: yes,
   lastSyncAt: nullableInt, collapsedTasks: dates, habitRemindedOn: defaultTo((value, path) => Object.fromEntries(
-    Object.entries(record(value, path)).map(([id, day]) => [id, string(day, path)])), () => ({})) })(v, p, true)
+    Object.entries(record(value, path)).map(([id, day]) => [id, string(day, path)])), () => ({})),
+  vaultEnabled: yes, vaultPath: text, morningResetDate: nullableString,
+  focusSession: optional(object({ todoId: string, startedAt: integer, durationMin: integer, pausedRemainingMs: nullableInt })) })(v, p, true)
 export interface SyncStatus { running: boolean; warnings: Partial<Record<DocumentKey | 'connection', string>> }
-export interface Snapshot { docs: Documents; settings: Settings; hasPat: boolean; sync: SyncStatus; canSeed: boolean; canUndo: boolean; today: string; quickAdd: number; revision: number }
+export interface VaultStatus { enabled: boolean; path: string; lastSyncedAt: number | null; warning: string | null }
+export interface DueAlerts {
+  todos: { id: string; text: string; priority: Todo['priority']; strongAlert: boolean; firedAt: number }[]
+  habits: { id: string; name: string; firedAt: number }[]
+}
+export interface Snapshot {
+  docs: Documents; settings: Settings; hasPat: boolean; sync: SyncStatus; canSeed: boolean; canUndo: boolean
+  today: string; quickAdd: number; revision: number; vault: VaultStatus; dueAlerts: DueAlerts
+}

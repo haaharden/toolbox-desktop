@@ -9,23 +9,26 @@
 | `journals.json` | 1 | `entries` |
 | `rewards.json` | 1 | `rules`、`rewards`、`ledger`、`settledUsageDays` |
 
-使用 UTF-8 JSON 对象及表中的 camelCase 键。顶层数组缺省为 `[]`，`stageFocus` 缺省为 `{"text":"","updatedAt":0}`，`inboxCollapsed` 缺省为 `false`，`memoLastTidiedAt` 缺省为 `null`。省略版本时按当前文件版本读取。`sync-data.json` 接受 v1–v6，合并输出 v6。其余文件接受并输出 v1。时间戳均为 Unix 毫秒整数，日期键为 `YYYY-MM-DD`，钟点为 `HH:mm`，时区使用 IANA ID。ID 为区分大小写的字符串，每个数组内唯一。`deletedAt`、可选 ID 和可选时间戳缺省为 `null`。旧云记录缺少 `createdAt` 时取 `0`，其 `updatedAt` 缺省为 `createdAt`。Category 的 `updatedAt` 缺省为 `0`。
+使用 UTF-8 JSON 对象及表中的 camelCase 键。顶层数组缺省为 `[]`，`stageFocus` 缺省为 `{"text":"","updatedAt":0,"guardrails":[]}`，`inboxCollapsed` 缺省为 `false`，`memoLastTidiedAt` 缺省为 `null`。省略版本时按当前文件版本读取。`sync-data.json` 接受 v1–v6，合并输出 v6。其余文件接受并输出 v1。时间戳均为 Unix 毫秒整数，日期键为 `YYYY-MM-DD`，钟点为 `HH:mm`，时区使用 IANA ID。ID 为区分大小写的字符串，每个数组内唯一。`deletedAt`、可选 ID 和可选时间戳缺省为 `null`。旧云记录缺少 `createdAt` 时取 `0`，其 `updatedAt` 缺省为 `createdAt`。Category 的 `updatedAt` 缺省为 `0`。
 
 | 记录 | 已知字段与缺省值 |
 | --- | --- |
 | Category | `id`、`name`、`updatedAt`、`deletedAt`、`collapsed=false` |
-| Todo | `id`、`text`、`createdAt`、`updatedAt`、`deletedAt`、`done=false`、`doneAt`、`categoryId`、`reminder=null`、`strongAlert=false`、`pinned=false`、`parentId`、`planScope=null`、`planTarget=null`、`planId` |
+| Todo | `id`、`text`、`createdAt`、`updatedAt`、`deletedAt`、`done=false`、`doneAt`、`categoryId`、`reminder=null`、`strongAlert=false`、`pinned=false`、`parentId`、`planScope=null`、`planTarget=null`、`planId`、`priority="p2"`（`p0/p1/p2/p3`）、`energy=null`（`deep/steady/quick`）、`timeSlot=null`（`morning/afternoon/evening/any`）、`nextStep=""`、`focusOrder=null`（`1/2/3`）、`bucket=null`（`active/radar`） |
 | Reminder | `date`、`time`、`timeZone="Asia/Shanghai"`、`repeat`、`nextAt`、`lastFiredAt`。`repeat` 包含 `kind="none"`、`interval=1`、`weekdays=[]`。`kind` 取 `none/daily/weekly/monthly/yearly`，星期编码为周日 `0` 至周六 `6` |
 | Habit | `id`、`name`、`frequencyKind="daily"`（`daily/weekdays/weeklyCount`）、`weekdays=[]`、`weeklyTarget=3`、`reminderTime=null`、`color="pine"`、`completedDates=[]`、`checkUpdatedAt={}`、`archived=false`、`planId`、`createdAt`、`updatedAt`、`deletedAt` |
 | Memo | `id`、`content`、`archived=false`、`archivedAt`、`createdAt`、`updatedAt`、`deletedAt` |
-| Plan | `id`、`title`、`note=""`、`done=false`、`doneAt`、`parentId`、`status="active"`（`idea/active/completed/archived`）、`horizonType="open"`（`open/month/quarter/year/custom`）、`periodKey=null`、`color="pine"`、`pinned=false`、`manualProgress=null`、`milestones=[]`、`createdAt`、`updatedAt`、`deletedAt`。里程碑含 `id`、`title`、`done=false` |
+| Plan | `id`、`title`、`note=""`、`done=false`、`doneAt`、`parentId`、`status="active"`（`idea/active/completed/archived`）、`horizonType="open"`（`open/month/quarter/year/custom`）、`periodKey=null`、`color="pine"`、`pinned=false`、`manualProgress=null`、`milestones=[]`、`stage=null`（`now/next/later`）、`weight=null`（`primary/secondary/maintenance`）、`createdAt`、`updatedAt`、`deletedAt`。里程碑含 `id`、`title`、`done=false` |
+| StageFocus | `text=""`、`updatedAt=0`、`guardrails=[]`（字符串数组，保留输入顺序） |
 | Thought | `id`、`title`、`content=""`、`pinned=false`、`createdAt`、`updatedAt`、`deletedAt` |
-| Journal | `id`、`dateKey`、`title=""`、`content=""`、`mood=null`（`fulfilled/calm/happy/tired/lost`）、`createdAt`、`updatedAt`、`deletedAt` |
+| Journal | `id`、`dateKey`、`title=""`、`content=""`、`mood=null`（`fulfilled/calm/happy/tired/lost`）、`energyLevel=null`（非空整数限制在 `1..5`）、`tomorrowOneThing=""`、`createdAt`、`updatedAt`、`deletedAt` |
 | RewardRule | `id`、`name`、`points`、`triggerKind`（`manual_action/todo_complete/habit_checkin/plan_complete/phone_usage`）、`enabled=true`、`dailyLimit=null`、`iconKey="bolt"`、`todoScope="any"`（`any/top_level/subtask/pinned`）、`categoryId`、`planId`、`keyword=""`、`habitId`、`planScope="any"`（`any/top_level/subplan`）、`usageMetric="unlocks_under"`（`unlocks_under/screen_minutes_under/both_under`）、`maxUnlocks=25`、`maxScreenMinutes=120`、`tierGroup=true`、`createdAt`、`updatedAt`、`deletedAt` |
 | RewardItem | `id`、`name`、`cost`、`note=""`、`iconKey="gift"`、`enabled=true`、`createdAt`、`updatedAt`、`deletedAt` |
 | LedgerEntry | `id`、`kind`（`earn/redeem/adjust`）、`pointsDelta`、`title`、`detail=""`、`ruleId`、`rewardItemId`、`dayKey`、`sourceKey=null`、`createdAt`、`revokedAt=null` |
 
 Todo 的 `planScope` 取 `day/backlog/week/month` 或 `null`。DAY 的 `planTarget` 为日期键，BACKLOG 为 `null`，旧 WEEK/MONTH 读入 `YYYY-Www`/`YYYY-MM`。Plan 的 `periodKey` 按 `horizonType` 为 `null`、`YYYY-MM`、`YYYY-Q1` 至 `YYYY-Q4`、`YYYY` 或 `YYYY-MM-DD`。
+
+`focusOrder` 表示今日三项重点的位置。`bucket=null` 时，视图可将未完成且距今日超过 14 天的提醒或执行日期归入雷达。`active` 显式保留在活动列表。`vaultEnabled`、`vaultPath`、`morningResetDate`、`focusSession` 只写入设备本地设置，不属于云文档。
 
 ## 合并
 
@@ -76,7 +79,7 @@ Todo 的 `planScope` 取 `day/backlog/week/month` 或 `null`。DAY 的 `planTarg
 - `sendPlanToTodayTodo` 接受活的规划或子规划。在 Today 视图或实际提醒日期视图内，已存在标题去首尾空白后大小写无关匹配的活未完成 Todo 时复用该项。新建 Todo 使用提醒时区当日 19:00（至少提前 30 分钟），否则选择 `nowMs + 30 分钟` 向上取整到分钟，允许跨午夜。新任务的 DAY 目标取提醒时刻落在设备本地的日期。去重和写入在同一事务内完成。新建项独立存在，`parentId` 和 `planId` 均为空。
 - `Todo.planId` 与 `Habit.planId` 表示显式归属，与执行日期、任务父子关系分开。由父任务创建子任务时可继承归属。删除规划后保留引用 ID，便于恢复规划后重新解析。完成归属任务不会直接写入 Plan 完成状态。
 - 积分流水先按 `id` 选 `createdAt` 较大者，时间相同按规范内容破平，真实 `revokedAt` 独立取最大非空值。相同 `sourceKey` 的不同 ID 各保留审计记录。有 `sourceKey` 且非空的 `revokedAt != createdAt` 表示真实撤销，新写入的撤销始终 `> createdAt` 并向同源且 `createdAt < revokedAt` 的记录传播（取最大撤销时间），旧数据的 `revokedAt < createdAt` 只保留本条撤销态。撤销生效时刻或之后的新记录允许重新计分。在按统一顺序保留的前 600 条中，仍活跃的同来源记录选最早 `createdAt`、最小 `id` 的一条计分，其余写 `revokedAt = createdAt` 作为去重标记。该标记为派生状态，合并时重算，旧标记不传播。实际撤销在与创建同一毫秒发生时，使用 `createdAt + 1`。同来源重新计分的时间不早于已有撤销时间。空 `sourceKey` 的记录只按 ID 合并。使用裁剪前的证据计算当轮撤销，证据在后续同步中仅随 600 条流水保留窗口传播，已撤销记录计入上限。余额来自未撤销记录的 `pointsDelta` 之和，最低为 0。
-- 关联积分键分别为 `todo:<todoId>:<dayKey>:<ruleId>`、`habit:<habitId>:<dayKey>:<ruleId>`、`plan:<planId>:<ruleId>`、`usage:<dayKey>:<ruleId>`。`dayKey` 使用业务动作发生的设备本地日期，习惯使用被打卡的日期，手机使用统计使用结算日期。
+- 关联积分键分别为 `todo:<todoId>:<dayKey>:<ruleId>`、`habit:<habitId>:<dayKey>:<ruleId>`、`plan:<planId>:<ruleId>`、`usage:<dayKey>:<ruleId>`。`dayKey` 使用业务动作发生的设备本地日期，习惯使用被打卡的日期，手机使用统计使用结算日期。专注奖励的来源键为 `focus:<todoId>:<startedAt>`。以完成专注时的设备本地日记账，P0 或今日重点奖励 15 分，其余奖励 10 分。
 
 ## 文件级容错和扩展
 
@@ -86,4 +89,4 @@ Todo 的 `planScope` 取 `day/backlog/week/month` 或 `null`。DAY 的 `planTarg
 
 ## Golden Fixtures
 
-合并用例提供 `nowMs` 及 `left`、`right`、`expected` 云文档。`thought-journal-merge.json` 在 `thoughts`、`journals` 下各含一组。比较两个输入方向与 `expected`，再检查 `expected` 与自身合并结果相等。省略字段按上文缺省值补齐。`reward-ledger-cap.json` 的 `ledgerSeries` 为紧凑数据表，按各输入的闭区间升序生成 ID，将数字补零至 `idDigits` 位后接在 `idPrefix` 后，把 `id` 写入 `entry` 并附到该文档的 `ledger`。积分夹具的 `deliveryOrder` 用 `earlier`、`later`、`undo` 验证不同抵达顺序均得到 `expected` 和 `expectedBalance`。状态机用例提供设备时区、初始文档及两种触发入口，各自从同一初始状态得到同一预期文档。
+合并用例提供 `nowMs` 及 `left`、`right`、`expected` 云文档。`thought-journal-merge.json` 在 `thoughts`、`journals` 下各含一组。比较两个输入方向与 `expected`，再检查 `expected` 与自身合并结果相等。省略字段按上文缺省值补齐。`reward-ledger-cap.json` 的 `ledgerSeries` 为紧凑数据表，按各输入的闭区间升序生成 ID，将数字补零至 `idDigits` 位后接在 `idPrefix` 后，把 `id` 写入 `entry` 并附到该文档的 `ledger`。`ergonomic-fields-merge.json` 在 `todos`、`journals` 下各含一组，验证新增字段的默认值、合并和日记能量值限制。积分夹具的 `deliveryOrder` 用 `earlier`、`later`、`undo` 验证不同抵达顺序均得到 `expected` 和 `expectedBalance`。状态机用例提供设备时区、初始文档及两种触发入口，各自从同一初始状态得到同一预期文档。

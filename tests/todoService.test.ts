@@ -364,7 +364,7 @@ it('stamps edits above the effective time of future cloud records and preserves 
     const merged = merge('todos', svc.snapshot().docs.todos, remote, now)
     expect(merged.todos[0]).toMatchObject({ text: 'Desktop', done: false, updatedAt: future + 3 })
     expect(merged.habits[0]).toMatchObject({ completedDates: [], checkUpdatedAt: { '2026-12-05': future + 8 }, updatedAt: future })
-    expect(merged.stageFocus).toEqual({ text: 'Desktop focus', updatedAt: future + 1 })
+    expect(merged.stageFocus).toEqual({ text: 'Desktop focus', updatedAt: future + 1, guardrails: [] })
     await rpc.deleteTodo({ id: 'x' })
     expect(merge('todos', remote, svc.snapshot().docs.todos, now).todos[0]).toMatchObject({ deletedAt: future + 4, updatedAt: future + 4 })
   })
@@ -905,7 +905,7 @@ it('rotates distinct startup backups and recovers a corrupt document without ove
   const journals = decodeDocument('journals', { entries: [{ id: 'local', dateKey: '2026-12-05', content: 'Keep this' }] })
   await disk.commit({ journals })
   for (let index = 0; index < 11; index++) {
-    await disk.commit({ todos: { ...initial.todos, stageFocus: { text: 'Focus ' + index, updatedAt: now + index } } })
+    await disk.commit({ todos: { ...initial.todos, stageFocus: { ...initial.todos.stageFocus, text: 'Focus ' + index, updatedAt: now + index } } })
     await disk.load()
   }
   await writeFile(join(directory, 'todos.json'), '{"partial":')

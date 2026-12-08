@@ -1,6 +1,6 @@
 import { category, decodeDocument, habit, journal, ledgerEntry, memo, plan, rewardItem, rewardRule, stageFocus, thought, todo } from '../model'
 import type { Decoder, DocumentKey, Documents, Extensions, Habit, LedgerEntry, Todo } from '../model'
-import { categoryEffectiveTs, effectiveTs, todoEffectiveTs } from './timestamps'
+import { categoryEffectiveTs, effectiveTs, memoEffectiveTs, todoEffectiveTs } from './timestamps'
 
 const dayMs = 86_400_000
 export const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
@@ -63,7 +63,7 @@ function lww<T extends Stamped>(decode: Decoder<T>, project: (value: T) => T = v
 const recent = <T extends Stamped>(items: T[], now: number) => items.filter(item => item.deletedAt === null || item.deletedAt >= now - 30 * dayMs)
 const pickCategory = lww(category, value => ({ ...value, collapsed: false }), categoryEffectiveTs)
 const pickHabit = lww(habit, value => ({ ...value, completedDates: [], checkUpdatedAt: {} }))
-const pickMemo = lww(memo, undefined, value => Math.max(effectiveTs(value), value.archivedAt ?? 0))
+const pickMemo = lww(memo, undefined, memoEffectiveTs)
 const pickPlan = lww(plan)
 
 function reminderOrder(a: Todo, b: Todo) {
