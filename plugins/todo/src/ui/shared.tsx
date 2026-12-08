@@ -66,15 +66,17 @@ export const priorityShort: Record<Todo['priority'], string> = {
 export const priorityRank: Record<Todo['priority'], number> = { p0: 0, p1: 1, p2: 2, p3: 3 }
 
 export const energyLabels: Record<NonNullable<Todo['energy']>, string> = {
-  deep: '🧠 高脑力深度',
-  steady: '🛠 常规推进',
-  quick: '⚡ 5分钟顺手',
+  deep: '高脑力深度',
+  steady: '常规推进',
+  quick: '5分钟顺手',
 }
 export const energyShort: Record<NonNullable<Todo['energy']>, string> = {
-  deep: '🧠 深度',
-  steady: '🛠 常规',
-  quick: '⚡ 顺手',
+  deep: '深度',
+  steady: '常规',
+  quick: '顺手',
 }
+
+export const quietControl = 'inline-flex shrink-0 cursor-pointer items-center justify-center gap-1 rounded-[7px] border-0 bg-transparent px-1.5 py-1 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] disabled:cursor-default disabled:opacity-45'
 export const timeSlotLabels: Record<NonNullable<Todo['timeSlot']>, string> = {
   morning: '上午',
   afternoon: '下午',

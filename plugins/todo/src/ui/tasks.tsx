@@ -1,6 +1,7 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Dispatch, FormEvent, RefObject, SetStateAction } from 'react'
-import { Badge, Button, Checkbox, EmptyState, IconButton, Input, Textarea } from '@toolbox/ui'
+import type { ToastInput } from '@toolbox/sdk'
+import { Button, Checkbox, EmptyState, IconButton, Input, Textarea } from '@toolbox/ui'
 import { parseQuickCapture } from '../capture'
 import { addDays, dayKey, isCarryoverTodo, isRadarTodo, isToday, reminderDisplay } from '../dates'
 import { live, moods, moodLabels, planDone } from '../model'
@@ -9,22 +10,38 @@ import { Icon } from './icons'
 import {
   appendGroup,
   contentText,
-  copyToClipboard,
   daysBetween,
   dividers,
   effectivePlanStage,
+  effectivePlanWeight,
   energyShort,
   localTime,
   muted,
-  planDotColor,
+  planWeightRank,
   priorityRank,
   priorityShort,
+  quietControl,
   recurrenceLabels,
   reveal,
-  taskTargetDate,
   timeSlotLabels,
 } from './shared'
 import type { Call, Open, OpenDrawer, ViewProps } from './shared'
+
+type Toast = (input: ToastInput) => void
+type ToggleTodo = (item: Pick<Todo, 'id' | 'text' | 'done'>, done: boolean) => void
+const focusRanks = [1, 2, 3] as const
+const compactButton = '!min-h-7 !px-2 !py-0.5 !text-[12px]'
+const quietPill = 'inline-flex min-w-0 items-center rounded-[5px] border border-solid border-[var(--tb-border)] px-1.5 py-0.5 text-[11px] leading-tight text-[var(--tb-muted)]'
+const ghostField = '!rounded-none !border-0 !bg-transparent !p-0 !shadow-none !ring-0 hover:!shadow-[0_1px_var(--tb-border)] focus:!shadow-[0_1px_var(--tb-border-strong)] focus-visible:!outline-2 focus-visible:!outline-offset-2 focus-visible:!outline-[var(--tb-warm)]'
+
+function PriorityMark({ priority }: { priority: Todo['priority'] }) {
+  if (priority === 'p2') return null
+  return <span data-priority-tag={priority} className={'inline-flex items-center gap-1 rounded-[4px] text-[11px] leading-none tabular-nums ' +
+    (priority === 'p1' ? 'border border-solid border-[var(--tb-text)] px-1 py-0.5 font-semibold text-[var(--tb-text)]' : priority === 'p0' ? 'font-semibold text-[var(--tb-text)]' : 'text-[var(--tb-subtle)]')}>
+    {priority === 'p0' && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-[var(--tb-p0)]" />}
+    {priorityShort[priority]}
+  </span>
+}
 
 type TaskEntry = {
   item: Todo
@@ -106,26 +123,22 @@ function indexTasks(data: Snapshot['docs']['todos'], today: string, now: number)
       continue
     }
     pendingActive.push(entry)
-    if (!item.parentId && (item.focusOrder === 1 || item.focusOrder === 2 || item.focusOrder === 3) && !focusSlots.has(item.focusOrder)) {
+    if (item.focusOrder !== null && !focusSlots.has(item.focusOrder)) {
       focusSlots.set(item.focusOrder, entry)
     }
     if (entry.carryover) carryover.push(entry)
     else if (entry.today) todayStream.push(entry)
   }
 
-  // Imminent hard deadlines within next 7 days (upcoming bills/deadlines, strong alerts, or radar items approaching within 7d).
-  const cutoff7 = addDays(today, 7)
-  const imminentDeadlines = entries
-    .filter(({ item }) => !item.done && !item.parentId)
-    .map(entry => ({ entry, target: taskTargetDate(entry.item) }))
-    .filter((row): row is { entry: TaskEntry; target: string } => Boolean(row.target && row.target >= today && row.target <= cutoff7))
-    .filter(({ entry, target }) =>
-      entry.item.strongAlert
-      || entry.item.bucket === 'radar'
-      || (target > today && (entry.item.priority === 'p0' || entry.item.priority === 'p1')),
-    )
-    .sort((a, b) => a.target.localeCompare(b.target) || priorityRank[a.entry.item.priority] - priorityRank[b.entry.item.priority])
-    .slice(0, 3)
+  // Ordinary day assignments are plans to work, not hard deadlines.
+  const cutoff = addDays(today, 3)
+  const imminentDeadlines = entries.flatMap(entry => {
+    const { item, reminderAt } = entry
+    if (item.done || (item.reminder && item.reminder.repeat.kind !== 'none')) return []
+    const target = reminderAt !== null ? dayKey(reminderAt) : item.reminder?.date ??
+      ((item.strongAlert || entry.radar) && item.planScope === 'day' ? item.planTarget : null)
+    return target && target <= cutoff ? [{ entry, target }] : []
+  }).sort((a, b) => a.target.localeCompare(b.target) || priorityRank[a.entry.item.priority] - priorityRank[b.entry.item.priority])
 
   return {
     categories,
@@ -152,7 +165,7 @@ function indexTasks(data: Snapshot['docs']['todos'], today: string, now: number)
 type TaskIndex = ReturnType<typeof indexTasks>
 
 function nextFreeFocusSlot(focusSlots: Map<1 | 2 | 3, TaskEntry>): 1 | 2 | 3 | null {
-  for (const slot of [1, 2, 3] as const) {
+  for (const slot of focusRanks) {
     if (!focusSlots.has(slot)) return slot
   }
   return null
@@ -165,18 +178,12 @@ function formatClock(ms: number) {
   return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
 }
 
-function priorityRailColor(priority: Todo['priority']) {
-  if (priority === 'p0') return 'bg-[var(--tb-p0)]'
-  if (priority === 'p1') return 'bg-[var(--tb-p1)]'
-  if (priority === 'p2') return 'bg-[var(--tb-p2)]'
-  return 'bg-[var(--tb-p3)]'
-}
-
 function NorthStarStrip({ state, index, call, openDrawer }: {
   state: Snapshot; index: TaskIndex; call: Call; openDrawer: OpenDrawer
 }) {
   const focus = state.docs.todos.stageFocus
   const [editing, setEditing] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const [textDraft, setTextDraft] = useState(focus.text)
   const [guardrailsDraft, setGuardrailsDraft] = useState(focus.guardrails.join('\n'))
   const [saving, setSaving] = useState(false)
@@ -198,323 +205,283 @@ function NorthStarStrip({ state, index, call, openDrawer }: {
     finally { setSaving(false) }
   }
 
-  return <section data-north-star className="relative min-w-0 overflow-hidden rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] py-3 pr-3.5 pl-4.5 shadow-[var(--tb-shadow-sm)] before:absolute before:inset-y-2.5 before:left-2 before:w-[3px] before:rounded-full before:bg-[var(--tb-warm)]">
-    {editing ? <div className="grid gap-2.5" data-north-star-editor>
-      <div className="grid gap-1">
-        <label htmlFor="ns-text" className="text-[12px] font-semibold text-[var(--tb-warm)]">当前北极星方向</label>
+  const deadlines = index.imminentDeadlines
+  const guardrails = focus.guardrails.slice(0, 3)
+  return <section data-north-star className="min-w-0 border-0 border-b border-solid border-[var(--tb-border)] pb-2.5">
+    {editing ? <div className="grid min-w-0 grid-cols-1 gap-2" data-north-star-editor>
+      <label className="grid min-w-0 gap-1 text-[12px] text-[var(--tb-muted)]" htmlFor="ns-text">当前北极星方向
         <Textarea id="ns-text" rows={2} autoGrow value={textDraft} onChange={e => setTextDraft(e.target.value)}
-          placeholder="写下这一阶段最核心的唯一主线…" data-autofocus />
-      </div>
-      <div className="grid gap-1">
-        <label htmlFor="ns-guardrails" className="text-[12px] font-semibold text-[var(--tb-muted)]">护栏原则（每行一条）</label>
+          placeholder="写下这一阶段的主线…" autoFocus />
+      </label>
+      <label className="grid min-w-0 gap-1 text-[12px] text-[var(--tb-muted)]" htmlFor="ns-guardrails">护栏原则（每行一条）
         <Textarea id="ns-guardrails" rows={2} autoGrow value={guardrailsDraft} onChange={e => setGuardrailsDraft(e.target.value)}
           placeholder="例如：23:30 前合上电脑&#10;每坐 45 分钟起身活动" />
+      </label>
+      <div className="flex items-center justify-end gap-1">
+        <Button tone="quiet" className={compactButton} onClick={() => setEditing(false)}>取消</Button>
+        <Button tone="primary" className={compactButton} disabled={saving} onClick={() => { void save() }}>保存方向</Button>
       </div>
-      <div className="flex items-center justify-end gap-1.5">
-        <Button tone="quiet" className="!min-h-7 !px-2.5 !text-[12px]" onClick={() => setEditing(false)}>取消</Button>
-        <Button tone="primary" className="!min-h-7 !px-3 !text-[12px]" disabled={saving} onClick={() => { void save() }}>保存方向</Button>
-      </div>
-    </div> : <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-2">
-      <div className="min-w-0 flex-[1_1_16rem]">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="text-[12px] font-semibold text-[var(--tb-warm)]">北极星</span>
-          <button type="button" aria-label="编辑北极星与护栏" onClick={startEdit}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] transition-colors hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
+    </div> : <div className="grid min-w-0 grid-cols-1 gap-1">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <div className="flex items-center gap-1">
+          <span className="text-[11px] font-semibold text-[var(--tb-muted)]">北极星</span>
+          <button type="button" aria-label="编辑北极星与护栏" onClick={startEdit} className={quietControl}>
             <Icon name="edit" className="size-3" />编辑
           </button>
         </div>
-        <button type="button" onClick={startEdit} data-north-star-text
-          className="mt-1 block w-full cursor-pointer whitespace-pre-wrap border-0 bg-transparent p-0 text-left font-[family-name:var(--tb-display)] text-[16px] leading-snug font-semibold text-[var(--tb-text)] [overflow-wrap:anywhere] hover:text-[var(--tb-warm)] min-[840px]:text-[17px]">
-          {focus.text || '点击设定本阶段北极星目标，让每天的行动有锚点'}
-        </button>
-        {focus.guardrails.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5" data-north-star-guardrails>
-          {focus.guardrails.map((line, idx) => <span key={idx}
-            className="inline-flex max-w-full items-center gap-1.5 rounded-[6px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2 py-0.5 text-[12px] text-[var(--tb-muted)] [overflow-wrap:anywhere]">
-            <Icon name="shield" className="size-3 text-[var(--tb-warm)]/80" />
-            <span>{line}</span>
-          </span>)}
+        {deadlines.length > 0 && <div data-imminent-deadlines className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
+          {deadlines.slice(0, 2).map(({ entry, target }) => {
+            const diff = daysBetween(target, state.today)
+            const dayLabel = diff < 0 ? '已逾期' : diff === 0 ? '今日到期' : diff === 1 ? '明天' : `${diff}天后`
+            return <button key={entry.item.id} type="button" title={dayLabel + ' · ' + entry.item.text} onClick={() => openDrawer({ kind: 'todo', id: entry.item.id })}
+              className={quietPill + ' max-w-[min(100%,10rem)] cursor-pointer gap-1 bg-transparent font-[inherit] hover:bg-[var(--tb-nav-hover)] ' + (diff <= 0 ? ' !text-[var(--tb-danger)]' : '')}>
+              <span className="shrink-0 font-semibold tabular-nums">{dayLabel}</span>
+              <span className="truncate">{entry.item.text.split('\n')[0]}</span>
+            </button>
+          })}
+          {deadlines.length > 2 && <span className="text-[11px] text-[var(--tb-muted)] tabular-nums" title={deadlines.slice(2).map(({ entry }) => entry.item.text).join('\n')}>+{deadlines.length - 2}</span>}
         </div>}
       </div>
-      {index.imminentDeadlines.length > 0 && <div data-imminent-deadlines className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
-        {index.imminentDeadlines.map(({ entry, target }) => {
-          const diff = daysBetween(target, state.today)
-          const dayLabel = diff <= 0 ? '今日到期' : diff === 1 ? '明天' : `${diff}天后`
-          return <button key={entry.item.id} type="button" onClick={() => openDrawer({ kind: 'todo', id: entry.item.id })}
-            className="inline-flex min-w-0 max-w-[min(100%,220px)] cursor-pointer items-center gap-1.5 rounded-full border border-solid border-[var(--tb-danger)]/28 bg-[var(--tb-danger-surface)] px-2.5 py-1 font-[inherit] text-[12px] font-medium text-[var(--tb-danger)] transition-colors hover:border-[var(--tb-danger)]/55">
-            <span className="shrink-0 font-semibold tabular-nums">{dayLabel}</span>
-            <span className="truncate">{entry.item.text.split('\n')[0]}</span>
+      <button type="button" onClick={startEdit} data-north-star-text title={focus.text || undefined}
+        className="line-clamp-2 w-full min-w-0 cursor-pointer whitespace-pre-wrap border-0 bg-transparent p-0 text-left font-[family-name:var(--tb-display)] text-[17px] leading-snug font-semibold text-[var(--tb-text)] [overflow-wrap:anywhere] hover:underline">
+        {focus.text || '设定这个阶段最重要的方向'}
+      </button>
+      {guardrails.length > 0 && <div data-north-star-guardrails>
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          {guardrails.map((line, idx) => <span key={idx} title={line} className={quietPill + ' max-w-[min(100%,14rem)] gap-1'}>
+            <Icon name="shield" className="size-3" /><span className="truncate">{line.split(/[（：]/, 1)[0]?.trim() || line}</span>
+          </span>)}
+          <button type="button" className={quietControl} aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>
+            <Icon name="chevron" className={'size-3 ' + (expanded ? 'rotate-90' : '')} />{expanded ? '收起护栏' : '展开护栏'}
+            {!expanded && focus.guardrails.length > guardrails.length && <span>+{focus.guardrails.length - guardrails.length}</span>}
           </button>
-        })}
+        </div>
+        {expanded && <ul className="my-1 grid min-w-0 grid-cols-1 gap-1 pl-4 text-[12px] text-[var(--tb-muted)] [overflow-wrap:anywhere]">
+          {focus.guardrails.map((line, idx) => <li key={idx}>{line}</li>)}
+        </ul>}
       </div>}
     </div>}
   </section>
 }
 
-function DueAlertsBanner({ state, call, openDrawer, toast }: {
-  state: Snapshot; call: Call; openDrawer: OpenDrawer; toast?: (text: string) => void
+function startTaskFocus(call: Call, id: string, toast?: Toast) {
+  return call('focusControl', { action: 'start', todoId: id, durationMin: 25 }).then(() => toast?.('已开始 25 分钟专注'))
+}
+
+function DueAlertsBanner({ state, call, openDrawer, toast, toggleTodo }: {
+  state: Snapshot; call: Call; openDrawer: OpenDrawer; toast?: Toast; toggleTodo: ToggleTodo
 }) {
   const { todos, habits } = state.dueAlerts
+  const [snoozing, setSnoozing] = useState<string>()
   if (todos.length === 0 && habits.length === 0) return null
+  const snooze = (id: string, mode: '15m' | '1h' | 'tomorrow') => {
+    setSnoozing(undefined)
+    void call('snoozeTodo', { id, mode }).catch(() => {})
+  }
   return <section data-due-alerts role="region" aria-label="到点提醒"
-    className="grid gap-2 rounded-[12px] border border-solid border-[var(--tb-danger)]/35 bg-[var(--tb-danger-surface)] p-3 shadow-[var(--tb-shadow-sm)]">
-    {todos.map(alert => <div key={alert.id} className="flex min-w-0 flex-wrap items-center gap-2">
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <Icon name="alert" className="size-4 text-[var(--tb-danger)]" />
-        <Badge tone={alert.priority === 'p0' ? 'danger' : 'warm'}>{priorityShort[alert.priority]}</Badge>
-        <button type="button" onClick={() => openDrawer({ kind: 'todo', id: alert.id })}
-          className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-[inherit] text-[14px] font-semibold text-[var(--tb-text)] hover:underline">
-          {alert.text}
-        </button>
-        <span className="shrink-0 font-[family-name:var(--tb-mono)] text-[12px] text-[var(--tb-muted)] tabular-nums">{localTime.format(alert.firedAt)}</span>
+    className={'grid min-w-0 grid-cols-1 gap-2 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-3 py-2 ' + dividers}>
+    {todos.map(alert => <div key={alert.id} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+      <div className="flex min-w-0 flex-[1_1_12rem] items-center gap-1.5">
+        <Icon name="alert" className="size-3.5 text-[var(--tb-danger)]" />
+        <PriorityMark priority={alert.priority} />
+        <button type="button" title={alert.text} onClick={() => openDrawer({ kind: 'todo', id: alert.id })}
+          className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-[inherit] text-[13px] font-semibold text-[var(--tb-text)] hover:underline">{alert.text}</button>
+        <span className="shrink-0 text-[11px] text-[var(--tb-danger)] tabular-nums">{localTime.format(alert.firedAt)}</span>
       </div>
-      <div className="flex flex-wrap items-center gap-1">
-        <Button tone="primary" className="!min-h-7 !px-2.5 !text-[12px]" onClick={() => {
-          void call('focusControl', { action: 'start', todoId: alert.id, durationMin: 25 })
-          void call('dismissAlert', { kind: 'todo', id: alert.id })
-          toast?.('已进入 25 分钟专注')
-        }}><Icon name="play" className="size-3" />立即专注</Button>
-        <Button tone="neutral" className="!min-h-7 !px-2 !text-[12px]" onClick={() => { void call('snoozeTodo', { id: alert.id, mode: '15m' }) }}>稍后 15m</Button>
-        <Button tone="neutral" className="!min-h-7 !px-2 !text-[12px]" onClick={() => { void call('snoozeTodo', { id: alert.id, mode: '1h' }) }}>1小时</Button>
-        <Button tone="neutral" className="!min-h-7 !px-2 !text-[12px]" onClick={() => { void call('snoozeTodo', { id: alert.id, mode: 'tomorrow' }) }}>明天</Button>
-        <Button tone="neutral" className="!min-h-7 !px-2 !text-[12px]" onClick={() => { void call('toggleTodo', { id: alert.id, done: true }) }}>完成</Button>
-        <Button tone="quiet" className="!min-h-7 !px-2 !text-[12px]" onClick={() => { void call('dismissAlert', { kind: 'todo', id: alert.id }) }}>知道了</Button>
+      <div className="flex min-w-0 flex-wrap items-center gap-1">
+        <Button tone="primary" className={compactButton} onClick={() => {
+          void startTaskFocus(call, alert.id, toast).then(() => call('dismissAlert', { kind: 'todo', id: alert.id })).catch(() => {})
+        }}>专注</Button>
+        <div className="relative flex" onBlur={event => {
+          if (!event.currentTarget.contains(event.relatedTarget) && snoozing === alert.id) setSnoozing(undefined)
+        }} onKeyDown={event => {
+          if (event.key !== 'Escape' || snoozing !== alert.id) return
+          event.preventDefault()
+          event.currentTarget.querySelector<HTMLButtonElement>('[aria-expanded]')?.focus()
+          setSnoozing(undefined)
+        }}>
+          <Button tone="quiet" className={compactButton} onClick={() => snooze(alert.id, '15m')}>稍后 15分</Button>
+          <IconButton label="更多稍后选项" aria-expanded={snoozing === alert.id} onClick={() => setSnoozing(current => current === alert.id ? undefined : alert.id)}>
+            <Icon name="chevron" className="size-3 rotate-90" />
+          </IconButton>
+          {snoozing === alert.id && <div role="group" aria-label="稍后提醒" className="absolute top-full right-0 z-10 flex rounded-[7px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-1 shadow-[var(--tb-shadow-sm)]">
+            <button type="button" className={quietControl} onClick={() => snooze(alert.id, '1h')}>1小时</button>
+            <button type="button" className={quietControl} onClick={() => snooze(alert.id, 'tomorrow')}>明天</button>
+          </div>}
+        </div>
+        <Button tone="quiet" className={compactButton} onClick={() => toggleTodo({ ...alert, done: false }, true)}>完成</Button>
+        <Button tone="quiet" className={compactButton} onClick={() => { void call('dismissAlert', { kind: 'todo', id: alert.id }).catch(() => {}) }}>关闭</Button>
       </div>
     </div>)}
-    {habits.map(alert => <div key={alert.id} className="flex min-w-0 flex-wrap items-center gap-2">
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <Icon name="clock" className="size-4 text-[var(--tb-warm)]" />
-        <span className="min-w-0 truncate text-[14px] font-semibold text-[var(--tb-text)]">习惯提醒：{alert.name}</span>
-        <span className="shrink-0 font-[family-name:var(--tb-mono)] text-[12px] text-[var(--tb-muted)] tabular-nums">{localTime.format(alert.firedAt)}</span>
-      </div>
-      <div className="flex items-center gap-1">
-        <Button tone="primary" className="!min-h-7 !px-2.5 !text-[12px]" onClick={() => {
-          void call('checkHabit', { id: alert.id, day: state.today })
-          void call('dismissAlert', { kind: 'habit', id: alert.id })
-        }}>打卡</Button>
-        <Button tone="quiet" className="!min-h-7 !px-2 !text-[12px]" onClick={() => { void call('dismissAlert', { kind: 'habit', id: alert.id }) }}>知道了</Button>
-      </div>
+    {habits.map(alert => <div key={alert.id} className="flex min-w-0 flex-wrap items-center gap-1.5">
+      <Icon name="clock" className="size-3.5 text-[var(--tb-danger)]" />
+      <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[var(--tb-text)]">习惯提醒 · {alert.name}</span>
+      <span className="shrink-0 text-[11px] text-[var(--tb-danger)] tabular-nums">{localTime.format(alert.firedAt)}</span>
+      <Button tone="neutral" className={compactButton} onClick={() => {
+        void call('checkHabit', { id: alert.id, day: state.today }).then(() => call('dismissAlert', { kind: 'habit', id: alert.id })).catch(() => {})
+      }}>打卡</Button>
+      <Button tone="quiet" className={compactButton} onClick={() => { void call('dismissAlert', { kind: 'habit', id: alert.id }).catch(() => {}) }}>关闭</Button>
     </div>)}
   </section>
 }
 
-function MorningResetStrip({ carryover, call, toast }: {
-  carryover: TaskEntry[]; call: Call; toast?: (text: string) => void
+type ResetAction = 'today' | 'backlog' | 'drop'
+
+function MorningResetStrip({ carryover, call, toast, onPartial }: {
+  carryover: TaskEntry[]; call: Call; toast?: Toast; onPartial: (partial: boolean) => void
 }) {
-  const [choices, setChoices] = useState<Record<string, 'today' | 'backlog' | 'drop'>>({})
   const [submitting, setSubmitting] = useState(false)
+  const roots = useMemo(() => taskGroup(carryover).roots, [carryover])
 
-  const roots = useMemo(() => {
-    const ids = new Set(carryover.map(e => e.item.id))
-    return carryover.filter(e => !e.item.parentId || !ids.has(e.item.parentId))
-  }, [carryover])
-
-  const decisionOf = (id: string) => choices[id] ?? 'today'
-
-  async function submit(actions: { id: string; action: 'today' | 'backlog' | 'drop' }[]) {
+  async function submit(actions: { id: string; action: ResetAction }[]) {
     if (submitting) return
+    const partial = actions.length > 0 && actions.length < roots.length
+    // The RPC stamps the reset date even when a single row is sent.
+    if (partial) onPartial(true)
     setSubmitting(true)
     try {
       await call('completeMorningReset', { actions })
-      toast?.(actions.length ? '晨间轻重启完成，轻装开始今天' : '已跳过今日晨间整理')
+      if (!partial) {
+        onPartial(false)
+        toast?.(actions.length ? '晨间整理完成' : '已跳过今日晨间整理')
+      }
     } catch { /* RPC wrapper shows toast */ }
     finally { setSubmitting(false) }
   }
 
-  const toggleBtn = (active: boolean, tone: 'today' | 'backlog' | 'drop') =>
-    'inline-flex min-h-[26px] cursor-pointer items-center rounded-[6px] border border-solid px-2 font-[inherit] text-[12px] font-medium transition-colors ' +
-    (active
-      ? tone === 'drop'
-        ? 'border-[var(--tb-danger)]/45 bg-[var(--tb-danger-surface)] font-semibold text-[var(--tb-danger)]'
-        : tone === 'today'
-          ? 'border-[var(--tb-accent)] bg-[var(--tb-accent)] font-semibold text-[var(--tb-accent-fg)]'
-          : 'border-[var(--tb-warm)]/45 bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-warm)]'
-      : 'border-[var(--tb-border)] bg-[var(--tb-surface)] text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]')
-
-  return <section data-morning-reset className="grid gap-2.5 rounded-[12px] border border-solid border-[var(--tb-focus-border)] bg-[var(--tb-focus-surface)] p-3.5 shadow-[var(--tb-shadow-sm)]">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="min-w-0">
-        <h3 className="m-0 text-[14px] font-semibold text-[var(--tb-text)]">晨间 60 秒轻重启</h3>
-        <p className="m-0 mt-0.5 text-[12px] text-[var(--tb-muted)]">昨日留下的 {roots.length} 项未完成，无负担决定今天要不要带走它们</p>
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Button tone="quiet" className="!min-h-7 !px-2 !text-[12px]" disabled={submitting}
-          onClick={() => setChoices(Object.fromEntries(roots.map(e => [e.item.id, 'today'])))}>全部移到今日</Button>
-        <Button tone="quiet" className="!min-h-7 !px-2 !text-[12px]" disabled={submitting}
-          onClick={() => { void submit([]) }}>先跳过</Button>
-        <Button tone="primary" className="!min-h-7 !px-3 !text-[12px]" disabled={submitting}
-          onClick={() => { void submit(roots.map(e => ({ id: e.item.id, action: decisionOf(e.item.id) }))) }}>轻装开始今天</Button>
+  return <section data-morning-reset className="grid min-w-0 grid-cols-1 gap-2 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-3 py-2">
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+      <h3 className="m-0 text-[13px] font-semibold text-[var(--tb-text)]">晨间轻重启 <span className="font-normal text-[var(--tb-muted)] tabular-nums">{roots.length} 项待整理</span></h3>
+      <div className="flex flex-wrap gap-1">
+        <button type="button" className={quietControl} disabled={submitting} onClick={() => { void submit([]) }}>先跳过</button>
+        <Button tone="neutral" className={compactButton} disabled={submitting} onClick={() => { void submit(roots.map(({ item }) => ({ id: item.id, action: 'today' }))) }}>全部移到今日</Button>
       </div>
     </div>
-    <div className={'overflow-hidden rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] ' + dividers}>
-      {roots.map(entry => {
-        const picked = decisionOf(entry.item.id)
-        return <div key={entry.item.id} data-morning-reset-row={entry.item.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-3 py-2">
-          <span className={'min-w-0 flex-1 whitespace-pre-wrap text-[13px] [overflow-wrap:anywhere] ' + (picked === 'drop' ? 'text-[var(--tb-subtle)] line-through' : 'text-[var(--tb-text)]')}>
-            {entry.item.text}
-          </span>
-          <div className="flex shrink-0 items-center gap-1" role="group" aria-label={'决定 ' + entry.item.text}>
-            <button type="button" aria-pressed={picked === 'today'} className={toggleBtn(picked === 'today', 'today')}
-              onClick={() => setChoices(prev => ({ ...prev, [entry.item.id]: 'today' }))}>今天干</button>
-            <button type="button" aria-pressed={picked === 'backlog'} className={toggleBtn(picked === 'backlog', 'backlog')}
-              onClick={() => setChoices(prev => ({ ...prev, [entry.item.id]: 'backlog' }))}>退回待定</button>
-            <button type="button" aria-pressed={picked === 'drop'} className={toggleBtn(picked === 'drop', 'drop')}
-              onClick={() => setChoices(prev => ({ ...prev, [entry.item.id]: 'drop' }))}>果断放弃</button>
-          </div>
+    <div className={dividers}>
+      {roots.map(({ item }) => <div key={item.id} data-morning-reset-row={item.id} className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 py-1">
+        <span className="min-w-0 flex-[1_1_9rem] whitespace-pre-wrap text-[13px] text-[var(--tb-text)] [overflow-wrap:anywhere]">{item.text}</span>
+        <div className="flex shrink-0 items-center gap-1" role="group" aria-label={'整理 ' + item.text}>
+          {([['today', '今天'], ['backlog', '待定'], ['drop', '放弃']] as const).map(([action, label]) =>
+            <button type="button" key={action} className={quietControl} disabled={submitting} onClick={() => { void submit([{ id: item.id, action }]) }}>{label}</button>)}
         </div>
-      })}
+      </div>)}
     </div>
   </section>
 }
 
-function ActiveFocusBanner({ state, task, call, singleFocus, onToggleSingleFocus, openDrawer, toast }: {
-  state: Snapshot; task: Todo | undefined; call: Call; singleFocus: boolean; onToggleSingleFocus: () => void; openDrawer: OpenDrawer; toast?: (text: string) => void
+function ActiveFocusBanner({ state, task, call, singleFocus, onToggleSingleFocus, openDrawer, toast, toggleTodo }: {
+  state: Snapshot; task: Todo | undefined; call: Call; singleFocus: boolean; onToggleSingleFocus: () => void; openDrawer: OpenDrawer; toast?: Toast; toggleTodo: ToggleTodo
 }) {
   const session = state.settings.focusSession
   const [now, setNow] = useState(Date.now)
-  const [stepDraft, setStepDraft] = useState(task?.nextStep ?? '')
-
-  useEffect(() => {
-    setStepDraft(task?.nextStep ?? '')
-  }, [task?.id, task?.nextStep])
-
   useEffect(() => {
     if (!session || !task || session.pausedRemainingMs !== null) return
     setNow(Date.now())
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [session, task?.id])
-
   if (!session || !task) return null
 
-  const totalMs = session.durationMin * 60_000
-  const remainingMs = session.pausedRemainingMs !== null
-    ? session.pausedRemainingMs
-    : Math.max(0, session.startedAt + totalMs - now)
+  const remainingMs = session.pausedRemainingMs ?? Math.max(0, session.startedAt + session.durationMin * 60_000 - now)
   const finished = remainingMs <= 0
   const paused = session.pausedRemainingMs !== null
+  const running = !finished && !paused
   const subtasks = state.docs.todos.todos.filter(t => live(t) && t.parentId === task.id).sort((a, b) => a.createdAt - b.createdAt)
 
-  function commitStep() {
-    if (!task || stepDraft === task.nextStep) return
-    void call('quickPatchTodo', { id: task.id, patch: { nextStep: stepDraft } })
-  }
-
-  return <section data-focus-bar
-    className={'grid gap-3 rounded-[12px] border border-solid border-[var(--tb-focus-border)] bg-[var(--tb-focus-surface)] shadow-[var(--tb-shadow-sm)] ' + (singleFocus ? 'p-5' : 'p-3.5')}>
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--tb-warm)]">
-            <span className={'size-2 rounded-full ' + (paused ? 'bg-[var(--tb-warning)]' : 'bg-[var(--tb-warm)]')} />
-            {finished ? '专注计时结束' : paused ? '专注已暂停' : '正在单焦推进'}
+  return <section data-focus-bar className={'grid min-w-0 grid-cols-1 gap-2 rounded-[11px] border border-solid bg-[var(--tb-surface)] ' +
+    (running ? 'border-[var(--tb-warm)]/45 ' : 'border-[var(--tb-border)] ') + (singleFocus ? 'p-4' : 'p-3')}>
+    <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+      <div className="grid min-w-0 flex-[1_1_16rem] grid-cols-1 gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className={'inline-flex items-center gap-1.5 text-[12px] font-semibold ' + (running ? 'text-[var(--tb-warm)]' : 'text-[var(--tb-muted)]')}>
+            <span aria-hidden="true" className={'size-1.5 rounded-full ' + (running ? 'bg-[var(--tb-warm)]' : 'bg-[var(--tb-subtle)]')} />
+            {finished ? '专注计时结束' : paused ? '专注已暂停' : '正在专注'}
           </span>
-          <div className="flex items-center gap-1">
-            {([15, 25, 45] as const).map(min => <button key={min} type="button"
-              onClick={() => { void call('focusControl', { action: 'start', todoId: task.id, durationMin: min }) }}
-              className={'cursor-pointer rounded-[5px] border border-solid px-1.5 py-0.5 font-[family-name:var(--tb-mono)] text-[11px] tabular-nums transition-colors ' +
-                (session.durationMin === min
-                  ? 'border-[var(--tb-warm)]/45 bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-warm)]'
-                  : 'border-transparent bg-transparent text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)]')}>
-              {min}m
-            </button>)}
-          </div>
+          <button type="button" aria-pressed={singleFocus} onClick={onToggleSingleFocus} className={quietControl}>
+            <Icon name="shield" className="size-3" />{singleFocus ? '退出沉浸' : '沉浸单焦'}
+          </button>
         </div>
         <button type="button" onClick={() => openDrawer({ kind: 'todo', id: task.id })}
-          className={'mt-1.5 block cursor-pointer whitespace-pre-wrap border-0 bg-transparent p-0 text-left font-[family-name:var(--tb-display)] font-semibold text-[var(--tb-text)] [overflow-wrap:anywhere] hover:text-[var(--tb-warm)] ' + (singleFocus ? 'text-[20px]' : 'text-[16px]')}>
-          {task.text}
-        </button>
-        <div className="mt-2 flex items-center gap-2">
-          <span className="shrink-0 text-[12px] font-medium text-[var(--tb-warm)]">第一步</span>
-          <Input aria-label="当前专注最小第一步" value={stepDraft} placeholder="写下眼下 2 分钟能动手的动作…"
-            onChange={e => setStepDraft(e.target.value)} onBlur={commitStep}
-            onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); commitStep() } }}
-            className="!min-h-7 !bg-[var(--tb-surface)] !px-2.5 !py-1 !text-[13px]" />
-        </div>
+          className="min-w-0 cursor-pointer whitespace-pre-wrap border-0 bg-transparent p-0 text-left text-[16px] font-semibold text-[var(--tb-text)] [overflow-wrap:anywhere] hover:underline">{task.text}</button>
+        <NextStepField key={task.id} item={task} label="当前专注最小第一步" call={call} />
       </div>
-
-      <div className="flex shrink-0 flex-col items-end gap-2">
-        <div data-focus-countdown className="font-[family-name:var(--tb-mono)] text-[28px] leading-none font-semibold tracking-tight text-[var(--tb-text)] tabular-nums">
+      <div className="grid min-w-0 grid-cols-1 justify-items-end gap-2">
+        <div data-focus-countdown className={'text-[28px] leading-none font-semibold tracking-tight tabular-nums ' + (running ? 'text-[var(--tb-warm)]' : 'text-[var(--tb-text)]')}>
           {formatClock(remainingMs)}
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-1.5">
-          <Button tone="neutral" className="!min-h-7 !px-2 !text-[12px]" aria-pressed={singleFocus} onClick={onToggleSingleFocus}>
-            <Icon name="shield" className="size-3.5" />{singleFocus ? '退出沉浸' : '沉浸单焦'}
-          </Button>
-          {!finished && <Button tone="neutral" className="!min-h-7 !px-2 !text-[12px]"
-            onClick={() => { void call('focusControl', { action: paused ? 'resume' : 'pause' }) }}>
-            <Icon name={paused ? 'play' : 'pause'} className="size-3.5" />{paused ? '继续' : '暂停'}
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-1">
+          {!finished && <Button tone="neutral" className={compactButton} onClick={() => { void call('focusControl', { action: paused ? 'resume' : 'pause' }).catch(() => {}) }}>
+            <Icon name={paused ? 'play' : 'pause'} className="size-3" />{paused ? '继续' : '暂停'}
           </Button>}
-          <Button tone="primary" className="!min-h-7 !px-2.5 !text-[12px]" onClick={() => {
+          <Button tone="primary" className={compactButton} onClick={() => {
             void call('focusControl', { action: 'complete' }).then(() => toast?.('专注已完成，积分已入账'), () => {})
-          }}>完成专注 (+积分)</Button>
-          <Button tone="neutral" className="!min-h-7 !px-2 !text-[12px]" onClick={() => {
-            void call('toggleTodo', { id: task.id, done: true })
-            void call('focusControl', { action: 'complete' })
-            toast?.('已完成此待办并结算专注')
-          }}>完成此待办</Button>
-          <IconButton label="结束专注" onClick={() => { void call('focusControl', { action: 'stop' }) }}><Icon name="stop" className="size-3.5" /></IconButton>
+          }}>完成并结算</Button>
+          <Button tone="quiet" className={compactButton} onClick={() => { void call('focusControl', { action: 'stop' }).catch(() => {}) }}>停止</Button>
         </div>
       </div>
     </div>
-
-    {finished && <div className="flex flex-wrap items-center justify-between gap-2 rounded-[9px] border border-solid border-[var(--tb-success)]/30 bg-[var(--tb-success-surface)] px-3 py-2 text-[13px] text-[var(--tb-success)]">
-      <span className="font-medium">时间到 · 起身活动 5 分钟，喝口水拉伸一下肩颈</span>
-      <Button tone="primary" className="!min-h-7 !px-2.5 !text-[12px]" onClick={() => {
-        void call('focusControl', { action: 'complete' }).then(() => toast?.('已结算专注积分'), () => {})
-      }}>结算专注积分</Button>
-    </div>}
-
-    {singleFocus && subtasks.length > 0 && <div className={'mt-1 overflow-hidden rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] ' + dividers}>
-      {subtasks.map(sub => <div key={sub.id} className="flex items-center gap-2.5 px-3 py-2">
-        <Checkbox shape="circle" checked={sub.done} aria-label={'完成 ' + sub.text}
-          onChange={e => { void call('toggleTodo', { id: sub.id, done: e.target.checked }) }}>
-          <span className={'whitespace-pre-wrap text-[14px] ' + (sub.done ? 'text-[var(--tb-subtle)] line-through' : 'text-[var(--tb-text)]')}>{sub.text}</span>
+    {singleFocus && subtasks.length > 0 && <div className={'min-w-0 overflow-hidden rounded-[7px] border border-solid border-[var(--tb-border)] ' + dividers}>
+      {subtasks.map(sub => <div key={sub.id} className="min-w-0 px-2.5 py-1.5">
+        <Checkbox shape="circle" checked={sub.done} aria-label={'完成 ' + sub.text} onChange={e => toggleTodo(sub, e.target.checked)}>
+          <span className={'whitespace-pre-wrap text-[13px] [overflow-wrap:anywhere] ' + (sub.done ? 'text-[var(--tb-subtle)] line-through' : 'text-[var(--tb-text)]')}>{sub.text}</span>
         </Checkbox>
       </div>)}
     </div>}
   </section>
 }
 
-function FocusSlotCard({ slot, entry, candidates, index, call, openDrawer, toast }: {
+function NextStepField({ item, label, call }: { item: Todo; label: string; call: Call }) {
+  const [draft, setDraft] = useState(item.nextStep)
+  const previous = useRef(item.nextStep)
+  const pending = useRef<string | null>(null)
+  useEffect(() => {
+    const old = previous.current
+    previous.current = item.nextStep
+    if (pending.current === item.nextStep) pending.current = null
+    setDraft(value => value === old && pending.current === null ? item.nextStep : value)
+  }, [item.nextStep])
+
+  function commit() {
+    if (pending.current === draft || (pending.current === null && draft === item.nextStep)) return
+    pending.current = draft
+    void call('quickPatchTodo', { id: item.id, patch: { nextStep: draft } }).catch(() => {
+      if (pending.current === draft) pending.current = null
+    })
+  }
+  return <div className="flex min-w-0 items-start gap-1.5">
+    <span aria-hidden="true" className="pt-0.5 text-[12px] text-[var(--tb-muted)]">↳</span>
+    <Textarea rows={2} autoGrow aria-label={label} value={draft} placeholder="最小第一步…" onChange={e => setDraft(e.target.value)} onBlur={commit}
+      onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.blur() } }}
+      style={{ minHeight: 40 }} className={ghostField + ' !text-[12px] !leading-[1.5] [overflow-wrap:anywhere] supports-[field-sizing:content]:!h-auto supports-[field-sizing:content]:[field-sizing:content]'} />
+  </div>
+}
+
+function FocusSlotCard({ slot, entry, candidates, index, call, openDrawer, toast, completing, toggleTodo, moveFocus }: {
   slot: 1 | 2 | 3
   entry?: TaskEntry
   candidates: TaskEntry[]
   index: TaskIndex
   call: Call
   openDrawer: OpenDrawer
-  toast?: (text: string) => void
+  toast?: Toast
+  completing: ReadonlySet<string>
+  toggleTodo: ToggleTodo
+  moveFocus: (item: Todo, slot: 1 | 2 | 3) => void
 }) {
   const [picking, setPicking] = useState(false)
-  const [step, setStep] = useState(entry?.item.nextStep ?? '')
-  const stepTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-
-  useEffect(() => {
-    setStep(entry?.item.nextStep ?? '')
-  }, [entry?.item.id, entry?.item.nextStep])
-
-  useEffect(() => () => { if (stepTimer.current) clearTimeout(stepTimer.current) }, [])
-
+  const rankStyle = 'inline-flex h-5 shrink-0 items-center rounded-[4px] px-1 text-[11px] font-semibold tabular-nums '
   if (!entry) {
-    return <div data-focus-slot={slot} className="relative flex min-h-[116px] min-w-0 flex-col justify-between rounded-[11px] border border-dashed border-[var(--tb-border-strong)] bg-[var(--tb-surface-subtle)]/55 p-3">
-      <div className="flex items-center justify-between">
-        <span className="font-[family-name:var(--tb-mono)] text-[12px] font-semibold text-[var(--tb-subtle)] tabular-nums">#{slot}</span>
-        <span className="text-[11px] text-[var(--tb-subtle)]">今日重点空位</span>
-      </div>
-      {picking ? <div className="mt-2 grid max-h-[140px] gap-1 overflow-y-auto">
-        {candidates.length === 0 ? <p className="m-0 text-[12px] text-[var(--tb-muted)]">暂无可挑选待办</p>
-          : candidates.slice(0, 6).map(c => <button key={c.item.id} type="button"
-            onClick={() => {
-              setPicking(false)
-              void call('setFocusSlot', { id: c.item.id, slot })
-            }}
-            className="flex cursor-pointer items-center justify-between gap-2 rounded-[6px] border-0 bg-[var(--tb-surface)] px-2 py-1.5 text-left font-[inherit] text-[12px] text-[var(--tb-text)] hover:bg-[var(--tb-nav-hover)]">
-            <span className="truncate">{c.item.text.split('\n')[0]}</span>
-            <span className="shrink-0 text-[11px] text-[var(--tb-muted)]">{priorityShort[c.item.priority]}</span>
-          </button>)}
-        <button type="button" onClick={() => setPicking(false)}
-          className="cursor-pointer border-0 bg-transparent py-0.5 text-left text-[11px] text-[var(--tb-subtle)] hover:text-[var(--tb-text)]">收起</button>
-      </div> : <button type="button" onClick={() => setPicking(true)}
-        className="mt-2 flex cursor-pointer items-center gap-1.5 self-start rounded-[7px] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] px-2.5 py-1 font-[inherit] text-[12px] font-medium text-[var(--tb-muted)] transition-colors hover:border-[var(--tb-warm)]/45 hover:text-[var(--tb-text)]">
+    return <div data-focus-slot={slot} className="flex min-w-0 flex-col items-start gap-1.5 rounded-[9px] border border-dashed border-[var(--tb-border-strong)] p-2.5">
+      <span className={rankStyle + 'text-[var(--tb-subtle)]'}>#{slot}</span>
+      {picking ? <div className="grid w-full min-w-0 grid-cols-1 gap-0.5" role="group" aria-label={'选择今日重点 #' + slot}>
+        {candidates.length === 0 ? <p className="m-0 text-[12px] text-[var(--tb-muted)]">暂无可选待办</p> :
+          <div className="grid min-w-0 max-h-32 grid-cols-1 overflow-y-auto">
+            {candidates.map(({ item }) => <button key={item.id} type="button" title={item.text} className={quietControl + ' min-w-0 !justify-between'} onClick={() => { setPicking(false); moveFocus(item, slot) }}>
+              <span className="truncate text-left">{item.text.split('\n')[0]}</span><PriorityMark priority={item.priority} />
+            </button>)}
+          </div>}
+        <button type="button" className={quietControl + ' justify-self-start'} onClick={() => setPicking(false)}>收起</button>
+      </div> : <button type="button" onClick={() => setPicking(true)} className={quietControl}>
         <Icon name="plus" className="size-3.5" />挑选今日必做
       </button>}
     </div>
@@ -522,63 +489,28 @@ function FocusSlotCard({ slot, entry, candidates, index, call, openDrawer, toast
 
   const { item, reminderLabel, due } = entry
   const plan = item.planId ? index.plansById.get(item.planId) : undefined
-
-  function commitStep(val: string) {
-    if (stepTimer.current) { clearTimeout(stepTimer.current); stepTimer.current = undefined }
-    if (val !== item.nextStep) {
-      void call('quickPatchTodo', { id: item.id, patch: { nextStep: val } })
-    }
-  }
-
+  const finishing = completing.has(item.id)
   return <article data-focus-slot={slot} data-focus-task={item.id}
-    className="relative flex min-w-0 flex-col justify-between gap-2.5 overflow-hidden rounded-[11px] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] p-3 pl-4 shadow-[var(--tb-shadow-sm)]">
-    <span aria-hidden="true" className={'absolute inset-y-0 left-0 w-[3px] ' + priorityRailColor(item.priority)} />
-    <div className="grid gap-1.5">
-      <div className="flex items-center justify-between gap-1.5">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-[var(--tb-warm-surface)] font-[family-name:var(--tb-mono)] text-[11px] font-semibold text-[var(--tb-warm)] tabular-nums">#{slot}</span>
-          {(item.priority === 'p0' || item.priority === 'p1') && <Badge tone={item.priority === 'p0' ? 'danger' : 'warning'}>{priorityShort[item.priority]}</Badge>}
-          {reminderLabel && <span className={'truncate text-[11px] tabular-nums ' + (due ? 'font-semibold text-[var(--tb-danger)]' : 'text-[var(--tb-muted)]')}>{reminderLabel}</span>}
-        </div>
-        <button type="button" title="移出 Top 3" aria-label={'移出 Top 3 ' + item.text}
-          onClick={() => { void call('setFocusSlot', { id: item.id, slot: null }) }}
-          className="cursor-pointer rounded-[5px] border-0 bg-transparent px-1 py-0.5 text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
-          移出
-        </button>
-      </div>
-
-      <button type="button" onClick={() => openDrawer({ kind: 'todo', id: item.id })}
-        className="cursor-pointer whitespace-pre-wrap border-0 bg-transparent p-0 text-left font-[inherit] text-[14px] leading-[1.45] font-semibold text-[var(--tb-text)] [overflow-wrap:anywhere] hover:text-[var(--tb-warm)]">
-        {item.text}
-      </button>
-
-      {plan && <div className="flex items-center gap-1.5 text-[11px] text-[var(--tb-muted)]">
-        <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: planDotColor(plan.color) }} />
-        <span className="truncate">{plan.title}</span>
-      </div>}
+    className={'flex min-w-0 flex-col gap-1.5 rounded-[9px] border border-solid bg-[var(--tb-surface)] p-2.5 motion-safe:transition-opacity motion-safe:duration-300 ' +
+      (slot === 1 ? 'border-[var(--tb-border-strong)] ' : 'border-[var(--tb-border)] ') + (finishing ? 'opacity-35' : '')}>
+    <div className="flex min-w-0 items-center gap-1.5">
+      {slot === 1 ? <span className={rankStyle + 'bg-[var(--tb-accent)] text-[var(--tb-accent-fg)]'}>#1</span> :
+        <button type="button" className={rankStyle + 'cursor-pointer border-0 bg-transparent text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]'}
+          title="升为 #1" aria-label={`将 #${slot} 升为 #1`} onClick={() => moveFocus(item, 1)}>#{slot}</button>}
+      <PriorityMark priority={item.priority} />
+      {reminderLabel && <span title={reminderLabel} className={'min-w-0 truncate text-[11px] tabular-nums ' + (due ? 'text-[var(--tb-danger)]' : 'text-[var(--tb-muted)]')}>{reminderLabel}</span>}
+      <IconButton label={'移出 Top 3 ' + item.text} title="移出 Top 3" className="ml-auto !size-5" onClick={() => { void call('setFocusSlot', { id: item.id, slot: null }).catch(() => {}) }}><Icon name="close" className="size-3" /></IconButton>
     </div>
-
-    <div className="grid gap-2">
-      <input type="text" aria-label={`#${slot} 最小第一步`} value={step}
-        placeholder="写一句 2 分钟能起步的小动作…"
-        onChange={e => {
-          const val = e.target.value
-          setStep(val)
-          if (stepTimer.current) clearTimeout(stepTimer.current)
-          stepTimer.current = setTimeout(() => commitStep(val), 400)
-        }}
-        onBlur={() => commitStep(step)}
-        onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); commitStep(step) } }}
-        className="box-border w-full rounded-[6px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2 py-1 font-[inherit] text-[12px] text-[var(--tb-text)] placeholder:text-[var(--tb-subtle)] focus:border-[var(--tb-warm)] focus:bg-[var(--tb-surface)] focus:outline-none" />
-      <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <Button tone="neutral" className="!min-h-7 !gap-1 !px-2 !text-[12px]" onClick={() => {
-          void call('focusControl', { action: 'start', todoId: item.id, durationMin: 25 })
-          toast?.('已开始 25 分钟专注')
-        }}><Icon name="play" className="size-3" />专注 25m</Button>
-        <Button tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[12px] hover:!text-[var(--tb-success)]"
-          onClick={() => { void call('toggleTodo', { id: item.id, done: true }) }}>
-          <Icon name="check" className="size-3.5" />完成
+    <button type="button" onClick={() => openDrawer({ kind: 'todo', id: item.id })}
+      className={'min-w-0 cursor-pointer whitespace-pre-wrap border-0 bg-transparent p-0 text-left font-[inherit] text-[14px] leading-snug font-semibold text-[var(--tb-text)] [overflow-wrap:anywhere] hover:underline ' + (finishing ? 'line-through' : '')}>{item.text}</button>
+    {plan && <span className="min-w-0 truncate text-[11px] text-[var(--tb-muted)]" title={plan.title}>{plan.title}</span>}
+    <div className="mt-auto grid min-w-0 grid-cols-1 gap-1.5">
+      <NextStepField key={item.id} item={item} label={`#${slot} 最小第一步`} call={call} />
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-0.5">
+        <Button tone="quiet" className={compactButton} onClick={() => { void startTaskFocus(call, item.id, toast).catch(() => {}) }}>
+          <Icon name="play" className="size-3" />专注 25m
         </Button>
+        <Button tone="quiet" className={compactButton} disabled={finishing} onClick={() => toggleTodo(item, true)}><Icon name="check" className="size-3" />完成</Button>
       </div>
     </div>
   </article>
@@ -589,82 +521,79 @@ type QuickCaptureProps = {
   setCapturePending: (pending: boolean) => void
   quickCaptureDraft: string
   setQuickCaptureDraft: Dispatch<SetStateAction<string>>
-  quickCaptureMode: 'inbox' | 'todo'
-  setQuickCaptureMode: (mode: 'inbox' | 'todo') => void
 }
 
-const QuickCaptureBar = memo(function QuickCaptureBar({ input, today, call, open, toast,
-  quickCaptureDraft: quick, setQuickCaptureDraft: setQuick,
-  quickCaptureMode: mode, setQuickCaptureMode: setMode, capturePending: adding, setCapturePending: setAdding,
-}: QuickCaptureProps & {
-  input: RefObject<HTMLInputElement | null>; today: string; call: Call; open: Open; toast?: (text: string) => void
-}) {
-  const parsed = useMemo(() => quick.trim() ? parseQuickCapture(quick, today) : null, [quick, today])
-  const hasSmartTokens = Boolean(parsed && (parsed.priority || parsed.energy || parsed.date || parsed.time))
-  const effectiveTodo = mode === 'todo' || hasSmartTokens
+function parseTodayCapture(raw: string, today: string, plans: Plan[]) {
+  let matchedPlan: Plan | undefined
+  const normalize = (text: string) => text.normalize('NFKC').toLowerCase()
+  const body = raw.replace(/(^|\s)@(?:"([^"]+)"|([^\s"]+))(?=\s|$)/gu, (token, space: string, quoted?: string, bare?: string) => {
+    const query = normalize(quoted ?? bare ?? '')
+    if (!quoted && ['deep', 'steady', 'quick'].includes(query)) return token
+    const match = plans.find(plan => normalize(plan.title.trim()) === query || normalize(plan.id) === query)
+    if (!match) return token
+    matchedPlan = match
+    return space
+  })
+  return { ...parseQuickCapture(body, today), plan: matchedPlan }
+}
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+const QuickCaptureBar = memo(function QuickCaptureBar({ input, today, plans, call, open, toast,
+  quickCaptureDraft: quick, setQuickCaptureDraft: setQuick, capturePending: adding, setCapturePending: setAdding,
+}: QuickCaptureProps & {
+  input: RefObject<HTMLInputElement | null>; today: string; plans: Plan[]; call: Call; open: Open; toast?: Toast
+}) {
+  const parsed = useMemo(() => parseTodayCapture(quick, today, plans), [quick, today, plans])
+  const hasTokens = parsed.priority || parsed.energy || parsed.date || parsed.time || parsed.plan
+
+  async function submit(inbox: boolean) {
     const raw = quick.trim()
     if (!raw || adding) return
     setAdding(true)
     try {
-      if (!effectiveTodo) {
+      if (inbox) {
         await call('saveMemo', { content: raw })
         toast?.('已存入收件箱')
       } else {
-        const cap = parseQuickCapture(raw, today)
-        const text = cap.text || raw
-        const date = cap.date ?? today
+        const date = parsed.date ?? today
         await call('saveTodo', {
-          text,
+          text: parsed.text || raw,
           planScope: 'day',
           planTarget: date,
-          ...(cap.priority ? { priority: cap.priority } : {}),
-          ...(cap.energy ? { energy: cap.energy } : {}),
-          ...(cap.time ? { reminder: { date, time: cap.time } } : {}),
+          ...(parsed.priority ? { priority: parsed.priority } : {}),
+          ...(parsed.energy ? { energy: parsed.energy } : {}),
+          ...(parsed.plan ? { planId: parsed.plan.id } : {}),
+          ...(parsed.time ? { reminder: { date, time: parsed.time } } : {}),
         })
       }
       setQuick(current => current === quick ? '' : current)
-      input.current?.focus()
     } catch { /* RPC wrapper displays error toast */ }
     finally { setAdding(false) }
   }
 
-  return <div data-capture-bar className="grid gap-1.5">
-    <form className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-[10px] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] px-2.5 py-1.5 shadow-[var(--tb-shadow-sm)] transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none hover:border-[var(--tb-control-border)] focus-within:border-[var(--tb-warm)] focus-within:ring-3 focus-within:ring-[var(--tb-warm-surface)]"
-      onSubmit={event => { void submit(event) }}>
-      <div className="inline-flex shrink-0 rounded-[7px] border border-solid border-[var(--tb-border)] bg-[var(--tb-segment-track)] p-[2px]" role="group" aria-label="捕获模式">
-        <button type="button" aria-pressed={mode === 'inbox'} data-capture-mode="inbox"
-          onClick={() => setMode('inbox')}
-          className={'cursor-pointer rounded-[5px] border-0 px-2 py-0.5 font-[inherit] text-[11px] font-medium transition-colors ' +
-            (mode === 'inbox' ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-shadow-xs)]' : 'bg-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
-          进收件箱
-        </button>
-        <button type="button" aria-pressed={mode === 'todo'} data-capture-mode="todo"
-          onClick={() => setMode('todo')}
-          className={'cursor-pointer rounded-[5px] border-0 px-2 py-0.5 font-[inherit] text-[11px] font-medium transition-colors ' +
-            (mode === 'todo' ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-shadow-xs)]' : 'bg-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
-          直接建待办
-        </button>
+  return <div data-capture-bar className="grid min-w-0 grid-cols-1 gap-1">
+    <form className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-[8px] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] px-2 py-1 focus-within:ring-1 focus-within:ring-[var(--tb-warm)]"
+      onSubmit={event => { event.preventDefault(); void submit(false) }}>
+      <Icon name="plus" className="size-3.5 text-[var(--tb-muted)]" />
+      <Input ref={input} aria-label="快速添加待办" aria-describedby="today-capture-hint" value={quick} onChange={event => setQuick(event.target.value)}
+        onKeyDown={event => {
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+          event.preventDefault()
+          if (!event.repeat) void submit(event.shiftKey)
+        }}
+        placeholder="快速捕获… 可用 !p0、明天、18:00、@规划"
+        className="min-w-0 flex-[1_1_10rem] !border-0 !bg-transparent !px-0.5 !py-1 !text-[13px] !shadow-none !ring-0 focus:!outline-none" />
+      <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
+        <span id="today-capture-hint" className="text-[11px] text-[var(--tb-muted)]">Enter 建待办 · Shift+Enter 进收件箱</span>
+        <IconButton type="submit" label="快速添加" disabled={!quick.trim() || adding}><Icon name="send" className="size-3.5" /></IconButton>
+        <IconButton label="详细新建待办" onClick={() => open({ type: 'todo' })}><Icon name="edit" className="size-3.5" /></IconButton>
       </div>
-      <Input ref={input} aria-label="快速添加待办" value={quick} onChange={event => setQuick(event.target.value)}
-        placeholder={mode === 'inbox' ? '随手丢进收件箱… 或输入 !p0 @quick 明天 18:00 自动解析' : '快速建待办… 支持 !p0 @deep/@quick 明天 18:00'}
-        className="min-w-[120px] flex-1 !border-0 !bg-transparent !px-1.5 !py-1 !shadow-none !ring-0 focus:!outline-none" />
-      <Button type="submit" tone="quiet" aria-label="快速添加" disabled={!quick.trim() || adding} className="!min-h-7 !gap-1 !px-1.5 disabled:!opacity-55">
-        <kbd className="hidden rounded-[5px] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-bg)] px-1.5 py-0.5 font-[family-name:var(--tb-mono)] text-[11px] leading-none font-normal text-[var(--tb-muted)] min-[460px]:inline">Enter</kbd>
-        <Icon name="send" className="min-[460px]:hidden" />
-      </Button>
-      <span aria-hidden="true" className="hidden h-4 w-px shrink-0 bg-[var(--tb-border-strong)] min-[460px]:block" />
-      <Button type="button" tone="quiet" className="!min-h-7 !gap-1 !px-2 !text-[12px] text-[var(--tb-muted)]" onClick={() => open({ type: 'todo' })}><Icon name="plus" />详细</Button>
     </form>
-    {hasSmartTokens && parsed && <div className="flex flex-wrap items-center gap-1.5 px-1 text-[11px] text-[var(--tb-muted)]" data-capture-preview>
-      <span>智能解析：</span>
-      {parsed.priority && <Badge tone={parsed.priority === 'p0' ? 'danger' : parsed.priority === 'p1' ? 'warning' : 'muted'}>{priorityShort[parsed.priority]}</Badge>}
-      {parsed.energy && <Badge>{energyShort[parsed.energy]}</Badge>}
-      {parsed.date && <Badge tone="warm">{parsed.date}</Badge>}
-      {parsed.time && <Badge tone="warm">{parsed.time}</Badge>}
-      {mode === 'inbox' && <span className="text-[var(--tb-warm)]">（将直接建待办）</span>}
+    {hasTokens && <div className="flex min-w-0 flex-wrap items-center gap-1 px-1" data-capture-preview aria-label="快速捕获解析">
+      {parsed.priority && <span className={quietPill}>{'!' + parsed.priority}</span>}
+      {parsed.energy && <span className={quietPill}>{energyShort[parsed.energy]}</span>}
+      {parsed.date && <span className={quietPill}>{parsed.date === today ? '今天' : parsed.date === addDays(today, 1) ? '明天' : parsed.date}</span>}
+      {parsed.time && <span className={quietPill}>{parsed.time}</span>}
+      {parsed.plan && <span className={quietPill + ' [overflow-wrap:anywhere]'}>@{parsed.plan.title}</span>}
     </div>}
   </div>
 })
@@ -674,8 +603,13 @@ type RowContext = {
   folded: Set<string>
   call: Call
   openDrawer: OpenDrawer
-  onHoverTask: (id: string | null) => void
-  toast?: (text: string) => void
+  hoveredRow: RefObject<HTMLElement | null>
+  toast?: Toast
+  completing: ReadonlySet<string>
+  toggleTodo: ToggleTodo
+  moveFocus: (item: Todo, slot: 1 | 2 | 3) => void
+  swapTask: string | null
+  setSwapTask: (id: string | null) => void
 }
 const noChildren: TaskEntry[] = []
 
@@ -683,98 +617,125 @@ function TodoRow({ entry, context, children = noChildren, child = false, parentP
   entry: TaskEntry; context: RowContext; children?: TaskEntry[]; child?: boolean; parentPlanId?: string | null
 }) {
   const { item, reminderLabel, due, carryover, today } = entry
-  const { index, folded, call, openDrawer, onHoverTask, toast } = context
+  const { index, folded, call, openDrawer, hoveredRow, toast, completing, toggleTodo, moveFocus, swapTask, setSwapTask } = context
+  const row = useRef<HTMLDivElement>(null)
+  const swapControl = useRef<HTMLDivElement>(null)
+  const [titleDraft, setTitleDraft] = useState<string | null>(null)
+  const [savingTitle, setSavingTitle] = useState(false)
   const category = item.categoryId ? index.categoriesById.get(item.categoryId) : undefined
   const plan = item.planId && (!child || item.planId !== parentPlanId) ? index.plansById.get(item.planId) : undefined
   const progress = index.subtaskProgress.get(item.id)
   const closed = folded.has(item.id)
-  const checkboxTone = item.done ? 'default' : due || item.priority === 'p0' ? 'danger' : carryover || item.priority === 'p1' ? 'warning' : item.pinned ? 'warm' : 'default'
+  const finishing = completing.has(item.id)
   const showPostpone = !item.done && (carryover || !today)
-  const freeSlot = !item.done && !child && item.focusOrder === null ? nextFreeFocusSlot(index.focusSlots) : null
+  const freeSlot = nextFreeFocusSlot(index.focusSlots)
+  const swapOpen = swapTask === item.id
   const inspect = () => openDrawer({ kind: 'todo', id: item.id })
+  const hasMeta = item.priority !== 'p2' || item.focusOrder !== null || item.energy || item.timeSlot || item.reminder || plan || category || progress
 
-  const hasMeta = Boolean(item.priority !== 'p2' || item.focusOrder !== null || item.energy || item.timeSlot || item.reminder || plan || category || progress)
+  useEffect(() => {
+    if (!swapOpen) return
+    swapControl.current?.querySelector<HTMLButtonElement>('[data-swap-slot]:not(:disabled)')?.focus({ preventScroll: true })
+    function closeOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !swapControl.current?.contains(event.target) && !row.current?.querySelector('[data-row-focus]')?.contains(event.target)) setSwapTask(null)
+    }
+    document.addEventListener('pointerdown', closeOutside)
+    return () => document.removeEventListener('pointerdown', closeOutside)
+  }, [swapOpen, setSwapTask])
+
+  function promote() {
+    if (item.focusOrder === null && freeSlot !== null) moveFocus(item, freeSlot)
+    else if (item.focusOrder !== null && item.focusOrder !== 1) moveFocus(item, 1)
+    else setSwapTask(swapOpen ? null : item.id)
+  }
+
+  function saveTitle() {
+    if (titleDraft === null || savingTitle) return
+    const text = titleDraft.trim()
+    if (!text) return
+    if (text === item.text) { row.current?.focus(); setTitleDraft(null); return }
+    setSavingTitle(true)
+    void call('quickPatchTodo', { id: item.id, patch: { text } }).then(() => {
+      row.current?.focus({ preventScroll: true })
+      setTitleDraft(null)
+    }, () => {}).finally(() => setSavingTitle(false))
+  }
 
   return <article data-todo-card data-todo-id={item.id} className="min-w-0">
-    <div data-task-row role="button" tabIndex={0} aria-label={'查看 ' + item.text}
+    <div ref={row} data-task-row data-row-id={item.id} tabIndex={0} aria-label={'查看 ' + item.text} aria-keyshortcuts="Space Enter F T 1 2 3 4"
       onClick={inspect}
-      onMouseEnter={() => onHoverTask(item.id)}
-      onMouseLeave={() => onHoverTask(null)}
-      onFocus={() => onHoverTask(item.id)}
-      onBlur={() => onHoverTask(null)}
-      onKeyDown={event => {
-        if (event.target !== event.currentTarget) return
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault()
-          inspect()
-        }
-      }}
-      className={'group/row relative flex min-w-0 cursor-pointer items-start gap-2.5 transition-colors duration-150 motion-reduce:transition-none hover:bg-[var(--tb-nav-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--tb-warm)] ' +
-        (child ? 'rounded-[7px] px-2 py-1.5' : 'py-2.5 pr-3 pl-4')}>
-      {!child && !item.done && <span aria-hidden="true" className={'absolute inset-y-1.5 left-1 w-[3px] rounded-full ' + priorityRailColor(item.priority)} />}
+      onMouseEnter={() => { hoveredRow.current = row.current }}
+      onMouseLeave={() => { if (hoveredRow.current === row.current) hoveredRow.current = null }}
+      className={'group/row relative grid min-w-0 cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2 gap-y-0.5 transition-[background-color,opacity] duration-300 motion-reduce:transition-none hover:bg-[var(--tb-nav-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--tb-warm)] ' +
+        (child ? 'rounded-[7px] px-2 py-1.5 ' : 'px-3 py-2 ') + (finishing ? 'opacity-35' : '')}>
       <span className="mt-[2px] shrink-0" onClick={event => event.stopPropagation()}>
-        <Checkbox shape="circle" tone={checkboxTone} aria-label={'完成 ' + item.text} checked={item.done}
-          onChange={event => { void call('toggleTodo', { id: item.id, done: event.target.checked }) }} />
+        <Checkbox shape="circle" aria-label={'完成 ' + item.text} checked={item.done || finishing} disabled={finishing}
+          onChange={event => toggleTodo(item, event.target.checked)} />
       </span>
-      <div className={contentText + ' grid gap-1'}>
-        <p data-task-title className={'m-0 whitespace-pre-wrap text-[14px] leading-[1.45] [overflow-wrap:anywhere] ' +
-          (item.done ? 'font-normal text-[var(--tb-subtle)] line-through' : item.priority === 'p0' ? 'font-medium text-[var(--tb-text)]' : 'font-normal text-[var(--tb-text)]')}>
-          {item.pinned && <span aria-hidden="true" title="置顶" className="mr-1.5 inline-block size-1.5 -translate-y-[1px] rounded-full bg-[var(--tb-warm)]" />}
+      <div className={contentText + ' grid grid-cols-1 gap-1'}>
+        {titleDraft === null ? <p data-task-title title="双击编辑 · Enter 查看详情"
+          onClick={event => { event.stopPropagation(); row.current?.focus({ preventScroll: true }) }}
+          onDoubleClick={event => { event.stopPropagation(); setTitleDraft(item.text) }}
+          className={'m-0 min-w-0 whitespace-pre-wrap text-[14px] leading-[1.45] [overflow-wrap:anywhere] ' +
+            (item.done || finishing ? 'text-[var(--tb-subtle)] line-through' : 'text-[var(--tb-text)]')}>
+          {item.pinned && <span aria-hidden="true" title="置顶" className="mr-1.5 inline-block size-1.5 -translate-y-[1px] rounded-full bg-[var(--tb-muted)]" />}
           {item.text}
-        </p>
-        {!item.done && item.nextStep && <p className="m-0 text-[12px] leading-snug text-[var(--tb-muted)] [overflow-wrap:anywhere]">
-          <span className="text-[var(--tb-warm)]">第一步：</span>{item.nextStep}
-        </p>}
-        {hasMeta && <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] leading-4 text-[var(--tb-muted)]">
-          {item.focusOrder !== null && <span className="rounded-[5px] bg-[var(--tb-warm-surface)] px-1.5 py-0.5 font-[family-name:var(--tb-mono)] text-[11px] leading-none font-semibold text-[var(--tb-warm)] tabular-nums">#{item.focusOrder}</span>}
-          {item.priority !== 'p2' && <span data-priority-tag={item.priority}
-            className={'rounded-[5px] px-1.5 py-0.5 font-[family-name:var(--tb-mono)] text-[11px] leading-none font-semibold ' +
-              (item.priority === 'p0' ? 'bg-[var(--tb-p0-surface)] text-[var(--tb-p0)]'
-                : item.priority === 'p1' ? 'bg-[var(--tb-p1-surface)] text-[var(--tb-p1)]'
-                  : 'bg-[var(--tb-surface-2)] text-[var(--tb-subtle)]')}>
-            {priorityShort[item.priority]}
+        </p> : <Textarea aria-label="编辑待办标题" rows={1} autoGrow autoFocus readOnly={savingTitle} value={titleDraft} onChange={e => setTitleDraft(e.target.value)}
+          onClick={e => e.stopPropagation()} onFocus={e => e.currentTarget.select()}
+          onBlur={() => { if (!savingTitle) setTitleDraft(null) }}
+          onKeyDown={e => {
+            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+            if (e.key === 'Escape' && !savingTitle) { e.preventDefault(); row.current?.focus(); setTitleDraft(null) }
+            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveTitle() }
+          }}
+          style={{ minHeight: 22 }} className={ghostField + ' !text-[14px] !leading-[1.45]'} />}
+        {!item.done && item.nextStep && <p className="m-0 text-[12px] leading-snug text-[var(--tb-muted)] [overflow-wrap:anywhere]">↳ {item.nextStep}</p>}
+        {hasMeta && <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-4 text-[var(--tb-muted)]">
+          {item.focusOrder !== null && <span className={'rounded-[4px] px-1 text-[11px] font-semibold tabular-nums ' + (item.focusOrder === 1 ? 'bg-[var(--tb-accent)] text-[var(--tb-accent-fg)]' : 'text-[var(--tb-muted)]')}>#{item.focusOrder}</span>}
+          <PriorityMark priority={item.priority} />
+          {item.energy && <span>{energyShort[item.energy]}</span>}
+          {item.timeSlot && <span className="text-[var(--tb-subtle)]">{timeSlotLabels[item.timeSlot]}</span>}
+          {item.reminder && <span className={'inline-flex min-w-0 items-center gap-1 tabular-nums ' + (due ? 'text-[var(--tb-danger)]' : '')}>
+            <Icon name="clock" className="size-3" /><span>{reminderLabel}</span>
+            {item.strongAlert && <span className="text-[var(--tb-muted)]">强提醒</span>}
           </span>}
-          {item.energy && <span className="rounded-[5px] bg-[var(--tb-surface-2)]/75 px-1.5 py-0.5 text-[11px] leading-none text-[var(--tb-muted)]">{energyShort[item.energy]}</span>}
-          {item.timeSlot && <span className="text-[11px] text-[var(--tb-subtle)]">{timeSlotLabels[item.timeSlot]}</span>}
-          {item.reminder && <span className={'inline-flex items-center gap-1 tabular-nums ' + (due ? 'font-semibold text-[var(--tb-danger)]' : 'text-[var(--tb-muted)]')}>
-            <Icon name="clock" className="size-3.5" />
-            <span>{reminderLabel}</span>
-            {item.strongAlert && <span className="rounded-full bg-[var(--tb-warm-surface)] px-1.5 py-0.5 text-[11px] leading-none font-medium text-[var(--tb-warm)]">强提醒</span>}
+          {item.reminder && item.reminder.repeat.kind !== 'none' && <span className="inline-flex items-center gap-1">
+            <Icon name="repeat" className="size-3" />{recurrenceLabels[item.reminder.repeat.kind]}
           </span>}
-          {item.reminder && item.reminder.repeat.kind !== 'none' && <span className="inline-flex items-center gap-1 text-[var(--tb-muted)]">
-            <Icon name="repeat" className="size-3.5" />{recurrenceLabels[item.reminder.repeat.kind]}
-          </span>}
-          {plan && <span className="inline-flex min-w-0 items-center gap-1 text-[var(--tb-muted)]">
-            <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: planDotColor(plan.color) }} />
-            <span className="[overflow-wrap:anywhere]">{plan.title}</span>
-          </span>}
-          {category && <span className="inline-flex min-w-0 items-center rounded-[5px] bg-[var(--tb-surface-2)]/70 px-1.5 py-0.5 text-[11px] leading-none text-[var(--tb-muted)]">
-            <span className="max-w-full [overflow-wrap:anywhere]">{category.name}</span>
-          </span>}
-          {progress && (children.length > 0 ? <button type="button" aria-expanded={!closed}
-            className="inline-flex min-h-[20px] cursor-pointer items-center gap-1 rounded-[5px] border-0 bg-[var(--tb-surface-2)]/85 px-1.5 font-[inherit] text-[11px] text-[var(--tb-muted)] tabular-nums hover:text-[var(--tb-text)]"
-            onClick={event => { event.stopPropagation(); void call('fold', { id: item.id, closed: !closed }) }}>
-            <Icon name="chevron" className={'size-3 transition-transform ' + (closed ? '' : 'rotate-90')} />子项 {progress.done}/{progress.total}
-          </button> : <span className="inline-flex min-h-[20px] items-center rounded-[5px] bg-[var(--tb-surface-subtle)] px-1.5 text-[11px] text-[var(--tb-subtle)] tabular-nums">子项 {progress.done}/{progress.total}</span>)}
+          {plan && <span className="min-w-0 [overflow-wrap:anywhere]">{plan.title}</span>}
+          {category && <span className={quietPill + ' max-w-full [overflow-wrap:anywhere]'}>{category.name}</span>}
+          {progress && (children.length > 0 ? <button type="button" aria-expanded={!closed} className={quietControl + ' !py-0.5 tabular-nums'}
+            onClick={event => { event.stopPropagation(); void call('fold', { id: item.id, closed: !closed }).catch(() => {}) }}>
+            <Icon name="chevron" className={'size-3 ' + (closed ? '' : 'rotate-90')} />子项 {progress.done}/{progress.total}
+          </button> : <span className="tabular-nums">子项 {progress.done}/{progress.total}</span>)}
         </div>}
       </div>
-      {!item.done && <div className={'-my-0.5 flex shrink-0 items-center gap-0.5 ' + reveal} onClick={event => event.stopPropagation()}>
-        {freeSlot !== null && <IconButton label={`加入 Top 3 (#${freeSlot})`} title={`加入今日重点 #${freeSlot}`}
-          onClick={() => { void call('setFocusSlot', { id: item.id, slot: freeSlot }) }}>
-          <Icon name="target" className="size-3.5" />
-        </IconButton>}
-        <IconButton label={'专注 ' + item.text} title="开始 25 分钟专注"
-          onClick={() => {
-            void call('focusControl', { action: 'start', todoId: item.id, durationMin: 25 })
-            toast?.('已开始 25 分钟专注')
-          }}>
-          <Icon name="play" className="size-3.5" />
-        </IconButton>
-        {showPostpone && <IconButton label="顺延到今日" className={carryover ? '!text-[var(--tb-warning)]' : undefined}
-          onClick={() => { void call('postpone', { ids: [item.id] }) }}><Icon name="down" /></IconButton>}
+      <div className="-my-0.5 flex shrink-0 items-center gap-0.5" onClick={event => event.stopPropagation()}>
+        {!item.done && <>
+          <IconButton data-row-focus label="调整 Top 3" title="加入或调整 Top 3 (T)" aria-expanded={swapOpen} onClick={promote} className="!size-6">
+              <Icon name="target" className="size-3.5" />
+          </IconButton>
+          <IconButton label={'专注 ' + item.text} title="开始 25 分钟专注 (F)" className={'!size-6 ' + reveal}
+            onClick={() => { void startTaskFocus(call, item.id, toast).catch(() => {}) }}><Icon name="play" className="size-3.5" /></IconButton>
+          {showPostpone && <IconButton label="顺延到今日" className={'!size-6 ' + reveal}
+            onClick={() => { void call('postpone', { ids: [item.id] }).catch(() => {}) }}><Icon name="down" className="size-3.5" /></IconButton>}
+        </>}
+        <IconButton label="查看详情" title="查看详情 (Enter)" onClick={inspect} className={'!size-6 ' + reveal}><Icon name="chevron" className="size-3.5" /></IconButton>
+      </div>
+      {swapOpen && !item.done && <div ref={swapControl} data-focus-swap role="group" aria-label="选择 Top 3 槽位" onClick={e => e.stopPropagation()}
+        onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); setSwapTask(null); row.current?.focus() } }}
+        className="col-span-2 col-start-2 flex min-w-0 max-w-full flex-wrap items-center justify-self-end gap-0.5 rounded-[7px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-0.5">
+        {focusRanks.map(slot => {
+          const other = index.focusSlots.get(slot)?.item
+          const title = other ? '替换 ' + other.text : '加入空位'
+          return <button type="button" key={slot} data-swap-slot={slot} title={title} aria-label={'#' + slot + ' ' + title}
+            disabled={item.focusOrder === slot} className={quietControl + ' tabular-nums'} onClick={() => {
+              setSwapTask(null); moveFocus(item, slot); row.current?.focus({ preventScroll: true })
+            }}>#{slot}</button>
+        })}
       </div>}
     </div>
-    {!closed && children.length > 0 && <div className="mb-1.5 ml-8 mr-2 grid gap-0.5 border-0 border-l-2 border-solid border-[var(--tb-border-strong)] pl-2">
+    {!closed && children.length > 0 && <div className="mr-2 mb-1.5 ml-6 grid min-w-0 grid-cols-1 gap-0.5 border-0 border-l border-solid border-[var(--tb-border-strong)] pl-2">
       {children.map(subtask => <TodoRow key={subtask.item.id} entry={subtask} context={context} child parentPlanId={item.planId} />)}
     </div>}
   </article>
@@ -790,33 +751,45 @@ function habitStatus(item: Habit, today: string) {
   return { item, checked, streak }
 }
 
+const railCard = 'grid grid-cols-1 min-w-0 overflow-hidden rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5'
+
 function QuickReflectionCard({ state, doneTodayCount, call, toast }: {
-  state: Snapshot; doneTodayCount: number; call: Call; toast?: (text: string) => void
+  state: Snapshot; doneTodayCount: number; call: Call; toast?: Toast
 }) {
   const todayEntry = useMemo(
     () => state.docs.journals.entries.find(e => live(e) && e.dateKey === state.today),
     [state.docs.journals.entries, state.today],
   )
+  const [openOverride, setOpenOverride] = useState<boolean | null>(null)
+  const [evening, setEvening] = useState(() => new Date().getHours() >= 18)
+  useEffect(() => {
+    const timer = setInterval(() => setEvening(new Date().getHours() >= 18), 15_000)
+    return () => clearInterval(timer)
+  }, [])
+  const expanded = openOverride ?? Boolean(evening || todayEntry)
   const [mood, setMood] = useState<Journal['mood']>(todayEntry?.mood ?? null)
   const [energyLevel, setEnergyLevel] = useState<number | null>(todayEntry?.energyLevel ?? null)
   const [tomorrowOneThing, setTomorrowOneThing] = useState(todayEntry?.tomorrowOneThing ?? '')
 
   const draftRef = useRef({ mood, energyLevel, tomorrowOneThing })
-  draftRef.current = { mood, energyLevel, tomorrowOneThing }
   const entryRef = useRef(todayEntry)
-  entryRef.current = todayEntry
   const dirtyRef = useRef({ mood: false, energyLevel: false, tomorrowOneThing: false })
   const chainRef = useRef(Promise.resolve())
+  const queuedSignature = useRef('')
 
   useEffect(() => {
-    if (!dirtyRef.current.mood) setMood(todayEntry?.mood ?? null)
-    if (!dirtyRef.current.energyLevel) setEnergyLevel(todayEntry?.energyLevel ?? null)
-    if (!dirtyRef.current.tomorrowOneThing) setTomorrowOneThing(todayEntry?.tomorrowOneThing ?? '')
+    if (todayEntry) entryRef.current = todayEntry
+    if (!dirtyRef.current.mood) setMood(draftRef.current.mood = todayEntry?.mood ?? null)
+    if (!dirtyRef.current.energyLevel) setEnergyLevel(draftRef.current.energyLevel = todayEntry?.energyLevel ?? null)
+    if (!dirtyRef.current.tomorrowOneThing) setTomorrowOneThing(draftRef.current.tomorrowOneThing = todayEntry?.tomorrowOneThing ?? '')
   }, [todayEntry?.id, todayEntry?.mood, todayEntry?.energyLevel, todayEntry?.tomorrowOneThing])
 
   function enqueueSave(showToast: boolean) {
     const snapshotDraft = { ...draftRef.current }
     const dirty = { ...dirtyRef.current }
+    const signature = JSON.stringify([snapshotDraft, dirty])
+    if (signature === queuedSignature.current || (!showToast && !Object.values(dirty).some(Boolean))) return
+    queuedSignature.current = signature
     chainRef.current = chainRef.current.then(async () => {
       try {
         const currentEntry = entryRef.current
@@ -834,14 +807,19 @@ function QuickReflectionCard({ state, doneTodayCount, call, toast }: {
         if (draftRef.current.tomorrowOneThing === snapshotDraft.tomorrowOneThing) dirtyRef.current.tomorrowOneThing = false
         if (showToast) toast?.('今日复盘已保存')
       } catch { /* RPC wrapper shows toast */ }
+      finally { if (queuedSignature.current === signature) queuedSignature.current = '' }
     })
   }
 
-  return <section data-quick-reflection className="grid gap-2.5 rounded-[11px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-3">
-    <div className="flex items-center justify-between gap-2">
-      <h3 className="m-0 text-[13px] font-semibold text-[var(--tb-text)]">30 秒极简复盘</h3>
-      <span className="text-[11px] text-[var(--tb-muted)] tabular-nums">今日完成 {doneTodayCount} 项</span>
-    </div>
+  return <section data-quick-reflection className={railCard + (expanded ? ' gap-2 pb-2' : '')}>
+    <button type="button" data-reflection-toggle aria-expanded={expanded} onClick={() => setOpenOverride(!expanded)}
+      className="flex min-h-8 min-w-0 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left font-[inherit] text-[12px] font-semibold text-[var(--tb-text)]">
+      <Icon name="journal" className="size-3.5 text-[var(--tb-muted)]" />
+      <span className="min-w-0 truncate">{expanded ? '30 秒轻复盘' : '晚间 30 秒复盘 · 点击展开'}</span>
+      {expanded && <span className="ml-auto shrink-0 text-[11px] font-normal text-[var(--tb-muted)] tabular-nums">今日完成 {doneTodayCount} 项</span>}
+      <Icon name="chevron" className={'ml-auto size-3 text-[var(--tb-muted)] ' + (expanded ? 'rotate-90' : '')} />
+    </button>
+    {expanded && <>
     <div className="flex flex-wrap gap-1" role="group" aria-label="今日心情">
       {moods.map(m => {
         const active = mood === m
@@ -854,7 +832,7 @@ function QuickReflectionCard({ state, doneTodayCount, call, toast }: {
             enqueueSave(false)
           }}
           className={'cursor-pointer rounded-[6px] border border-solid px-2 py-0.5 font-[inherit] text-[12px] transition-colors ' +
-            (active ? 'border-[var(--tb-warm)]/45 bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-warm)]' : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
+            (active ? 'border-[var(--tb-border-strong)] bg-[var(--tb-surface-2)] font-semibold text-[var(--tb-text)]' : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
           {moodLabels[m]}
         </button>
       })}
@@ -868,20 +846,21 @@ function QuickReflectionCard({ state, doneTodayCount, call, toast }: {
             data-reflection-energy={level}
             onClick={() => {
               dirtyRef.current.energyLevel = true
-              draftRef.current.energyLevel = level
-              setEnergyLevel(level)
+              const next = energyLevel === level ? null : level
+              draftRef.current.energyLevel = next
+              setEnergyLevel(next)
               enqueueSave(false)
             }}
-            className={'grid size-6 cursor-pointer place-items-center rounded-full border border-solid font-[family-name:var(--tb-mono)] text-[11px] tabular-nums transition-colors ' +
+            className={'grid size-6 min-w-0 grid-cols-1 cursor-pointer place-items-center rounded-full border border-solid font-[family-name:var(--tb-mono)] text-[11px] tabular-nums transition-colors ' +
               (filled
-                ? 'border-[var(--tb-warm)] bg-[var(--tb-warm)] font-semibold text-[var(--tb-accent-fg)]'
-                : 'border-[var(--tb-border-strong)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)] hover:border-[var(--tb-warm)]/55')}>
+                ? 'border-[var(--tb-accent)] bg-[var(--tb-accent)] font-semibold text-[var(--tb-accent-fg)]'
+                : 'border-[var(--tb-border-strong)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)] hover:border-[var(--tb-control-border)]')}>
             {level}
           </button>
         })}
       </div>
     </div>
-    <div className="grid gap-1.5">
+    <div className="grid grid-cols-1 min-w-0 gap-1.5">
       <Input aria-label="明天最重要的一件事" value={tomorrowOneThing} placeholder="明天最重要的一件事…"
         onChange={e => {
           const val = e.target.value
@@ -889,6 +868,7 @@ function QuickReflectionCard({ state, doneTodayCount, call, toast }: {
           draftRef.current.tomorrowOneThing = val
           setTomorrowOneThing(val)
         }}
+        onBlur={() => { if (dirtyRef.current.tomorrowOneThing) enqueueSave(false) }}
         onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); enqueueSave(true) } }}
         className="!py-1.5 !text-[13px]" />
       <div className="flex justify-end">
@@ -897,28 +877,32 @@ function QuickReflectionCard({ state, doneTodayCount, call, toast }: {
         </Button>
       </div>
     </div>
+    </>}
   </section>
 }
 
 type MemoJumpProps = { memoJump: { id: string } | null; finishMemoJump: () => void }
 
-function PulseRail({ state, index, call, open, openDrawer, onJumpDomain, toast, memoJump, finishMemoJump }: MemoJumpProps & {
+function PulseRail({ state, index, call, open, openDrawer, onJumpDomain, toast, memoJump, finishMemoJump, onQuickMemo, onCopyAgentPrompt }: MemoJumpProps & {
   state: Snapshot
   index: TaskIndex
   call: Call
   open: Open
   openDrawer: OpenDrawer
   onJumpDomain: (domain: 'plans' | 'radar' | 'points') => void
-  toast?: (text: string) => void
+  toast?: Toast
+  onQuickMemo: () => void
+  onCopyAgentPrompt: () => void
 }) {
   const [expanded, setExpanded] = useState(false)
+  const [allMemos, setAllMemos] = useState(false)
   const [revealedMemoId, setRevealedMemoId] = useState<string>()
   const targetMemo = useRef<HTMLDivElement>(null)
   const memos = useMemo(
     () => state.docs.todos.memos.filter(m => live(m) && !m.archived).sort((a, b) => b.createdAt - a.createdAt),
     [state.docs.todos.memos],
   )
-  const shownMemos = memos.slice(0, 8)
+  const shownMemos = memos.slice(0, allMemos ? undefined : 8)
   const revealedMemo = memos.find(item => item.id === revealedMemoId)
   if (revealedMemo && !shownMemos.includes(revealedMemo)) shownMemos.push(revealedMemo)
 
@@ -935,7 +919,8 @@ function PulseRail({ state, index, call, open, openDrawer, onJumpDomain, toast, 
   }, [memoJump, expanded, revealedMemoId, finishMemoJump])
 
   const nowPlans = useMemo(() => {
-    const activePlans = index.plans.filter(p => !planDone(p) && p.status !== 'archived' && effectivePlanStage(p) === 'now')
+    const activePlans = index.plans.filter(p => !p.parentId && !planDone(p) && p.status !== 'archived' && effectivePlanStage(p) === 'now')
+      .sort((a, b) => planWeightRank[effectivePlanWeight(a)] - planWeightRank[effectivePlanWeight(b)] || Number(b.pinned) - Number(a.pinned) || a.title.localeCompare(b.title, 'zh-CN'))
     const subplansByParent = new Map<string, Plan[]>()
     for (const p of index.plans) if (p.parentId) appendGroup(subplansByParent, p.parentId, p)
     const tasksByPlan = new Map<string, { done: number; total: number }>()
@@ -946,7 +931,7 @@ function PulseRail({ state, index, call, open, openDrawer, onJumpDomain, toast, 
       if (t.done) row.done++
       tasksByPlan.set(t.planId, row)
     }
-    return activePlans.slice(0, 4).map(plan => {
+    return activePlans.map(plan => {
       const tasks = tasksByPlan.get(plan.id)
       const subs = subplansByParent.get(plan.id) ?? []
       const total = (tasks?.total ?? 0) + subs.length + plan.milestones.length
@@ -965,47 +950,36 @@ function PulseRail({ state, index, call, open, openDrawer, onJumpDomain, toast, 
     [state.docs.rewards.ledger],
   )
 
-  async function copyInboxAgentPrompt() {
-    try {
-      const prompt = String(await call('getAgentPrompt', { kind: 'triage_inbox' }) ?? '')
-      if (prompt) {
-        await copyToClipboard(prompt)
-        toast?.('已复制收件箱 Agent 整理指令')
-      }
-    } catch { /* RPC wrapper shows toast */ }
-  }
-
-  return <aside data-pulse-rail className="min-w-0 min-[1120px]:w-[296px]">
-    <button type="button" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}
-      className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-3 py-1.5 font-[inherit] text-left text-[13px] font-semibold text-[var(--tb-text)] shadow-[var(--tb-shadow-sm)] min-[1120px]:hidden">
+  return <aside data-pulse-rail className="min-w-0">
+    <button type="button" data-pulse-toggle aria-expanded={expanded} onClick={() => setExpanded(v => !v)}
+      className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-3 py-1.5 font-[inherit] text-left text-[13px] font-semibold text-[var(--tb-text)] shadow-[var(--tb-shadow-sm)] @min-[1040px]/workspace:hidden">
       <Icon name="chevron" className={expanded ? 'rotate-90' : ''} />
       <span>收件箱 · 主攻规划 · 复盘</span>
       <span className="ml-auto text-[12px] font-normal text-[var(--tb-muted)] tabular-nums">收件箱 {memos.length}</span>
     </button>
 
-    <div className={(expanded ? 'mt-3 grid' : 'hidden') + ' min-w-0 gap-3 min-[1120px]:mt-0 min-[1120px]:grid'}>
+    <div className={(expanded ? 'mt-3 grid' : 'hidden') + ' grid-cols-1 min-w-0 gap-2.5 @min-[1040px]/workspace:mt-0 @min-[1040px]/workspace:grid'}>
       {/* 1. Inbox Memos */}
-      <section data-inbox-rail className="grid gap-2 rounded-[11px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-3">
-        <div className="flex items-center justify-between gap-1.5">
-          <div className="flex items-center gap-1.5">
-            <Icon name="inbox" className="size-3.5 text-[var(--tb-muted)]" />
-            <h3 className="m-0 text-[13px] font-semibold text-[var(--tb-text)]">待整理收件箱</h3>
-            <span className="text-[12px] text-[var(--tb-subtle)] tabular-nums">{memos.length}</span>
+      <section data-inbox-rail className={railCard + (memos.length ? ' gap-1 pb-2' : '')}>
+        <div className="flex min-h-8 min-w-0 items-center justify-between gap-0.5">
+          <div className="flex min-w-0 items-center gap-1">
+            <Icon name="inbox" className="size-3 text-[var(--tb-muted)]" />
+            <h3 className="m-0 truncate text-[12px] font-semibold text-[var(--tb-text)]">待整理收件箱</h3>
+            <span className="shrink-0 text-[11px] text-[var(--tb-muted)] tabular-nums">{memos.length}</span>
           </div>
-          <button type="button" onClick={() => { void copyInboxAgentPrompt() }}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-[6px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] font-medium text-[var(--tb-warm)] transition-colors hover:bg-[var(--tb-warm-surface)]">
-            <Icon name="spark" className="size-3" />复制给 Agent 整理
-          </button>
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button type="button" onClick={onQuickMemo} className={quietControl + ' !px-1'} title="聚焦速记输入，Shift+Enter 存入收件箱">+ 速记</button>
+            <button type="button" onClick={onCopyAgentPrompt} className={quietControl + ' !px-1'}>复制 Agent 指令</button>
+          </div>
         </div>
-        {memos.length === 0 ? <p className={muted + ' !text-[12px]'}>收件箱清空了。脑中闪过的杂念可随时丢进来，稍后一键分拣。</p>
-          : <div className={dividers}>
+        {memos.length > 0 && <div className={'min-w-0 ' + dividers}>
             {shownMemos.map(memoItem => <div key={memoItem.id} data-memo-row={memoItem.id} data-memo-id={memoItem.id}
               ref={memoItem.id === revealedMemoId ? targetMemo : undefined} tabIndex={-1}
-              className="grid gap-1.5 py-2 first:pt-1 last:pb-0">
+              className="grid grid-cols-1 min-w-0 gap-1.5 py-2 first:pt-1 last:pb-0">
               <p className="m-0 whitespace-pre-wrap text-[13px] leading-snug text-[var(--tb-text)] [overflow-wrap:anywhere]">{memoItem.content}</p>
               <div className="flex flex-wrap items-center gap-1">
                 <button type="button" onClick={() => { void call('triageMemo', { id: memoItem.id, target: 'todo' }).then(() => toast?.('已转为待办'), () => {}) }}
-                  className="cursor-pointer rounded-[5px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-text)] hover:border-[var(--tb-warm)]/45 hover:text-[var(--tb-warm)]">→ 待办</button>
+                  className="cursor-pointer rounded-[5px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-text)] hover:border-[var(--tb-border-strong)] hover:text-[var(--tb-text)]">→ 待办</button>
                 <button type="button" onClick={() => { void call('triageMemo', { id: memoItem.id, target: 'radar' }).then(() => toast?.('已转入远期雷达'), () => {}) }}
                   className="cursor-pointer rounded-[5px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:text-[var(--tb-text)]">→ 雷达</button>
                 <button type="button" onClick={() => { void call('triageMemo', { id: memoItem.id, target: 'plan' }).then(() => toast?.('已转为规划'), () => {}) }}
@@ -1016,33 +990,37 @@ function PulseRail({ state, index, call, open, openDrawer, onJumpDomain, toast, 
                   className="ml-auto cursor-pointer rounded-[5px] border-0 bg-transparent px-1 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:text-[var(--tb-text)]">归档</button>
               </div>
             </div>)}
+            {memos.length > 8 && <div className="pt-1">
+              <button type="button" className={quietControl} aria-expanded={allMemos} onClick={() => setAllMemos(v => !v)}>
+                {allMemos ? '收起' : '显示全部速记'}
+              </button>
+            </div>}
           </div>}
       </section>
 
       {/* 2. Active Now Plans */}
-      <section data-now-plans-rail className="grid gap-2 rounded-[11px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-3">
+      <section data-now-plans-rail className={railCard + ' gap-1 py-2'}>
         <div className="flex items-center justify-between gap-2">
           <h3 className="m-0 text-[13px] font-semibold text-[var(--tb-text)]">当前主攻规划</h3>
           <button type="button" onClick={() => onJumpDomain('plans')}
             className="cursor-pointer border-0 bg-transparent p-0 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:text-[var(--tb-text)]">规划地图</button>
         </div>
         {nowPlans.length === 0 ? <p className={muted + ' !text-[12px]'}>暂无主攻规划</p>
-          : <div className={dividers}>
-            {nowPlans.map(({ plan, progress }) => <div key={plan.id} className="grid gap-1.5 py-2 first:pt-1 last:pb-0">
+          : <div className={'min-w-0 ' + dividers}>
+            {nowPlans.map(({ plan, progress }) => <div key={plan.id} className="grid grid-cols-1 min-w-0 gap-1.5 py-2 first:pt-1 last:pb-0">
               <div className="flex items-center justify-between gap-2">
                 <button type="button" onClick={() => openDrawer({ kind: 'plan', id: plan.id })}
-                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left font-[inherit] text-[13px] font-medium text-[var(--tb-text)] hover:text-[var(--tb-warm)]">
-                  <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: planDotColor(plan.color) }} />
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left font-[inherit] text-[13px] font-medium text-[var(--tb-text)] hover:text-[var(--tb-text)]">
                   <span className="truncate">{plan.title}</span>
                 </button>
                 <button type="button" onClick={() => { void call('sendPlan', { id: plan.id }).then(() => toast?.('已发到今日'), () => {}) }}
-                  className="shrink-0 cursor-pointer rounded-[5px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:border-[var(--tb-warm)]/45 hover:text-[var(--tb-warm)]">
-                  + 发到今日
+                  className="shrink-0 cursor-pointer rounded-[5px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:border-[var(--tb-border-strong)] hover:text-[var(--tb-text)]">
+                  + 今日
                 </button>
               </div>
               <div className="flex items-center gap-2 text-[11px] text-[var(--tb-subtle)] tabular-nums">
                 <div className="h-[3px] flex-1 overflow-hidden rounded-full bg-[var(--tb-surface-2)]">
-                  <div className="h-full rounded-full bg-[var(--tb-warm)]" style={{ width: `${progress}%` }} />
+                  <div className="h-full rounded-full bg-[var(--tb-accent)]" style={{ width: `${progress}%` }} />
                 </div>
                 <span>{progress}%</span>
               </div>
@@ -1051,29 +1029,29 @@ function PulseRail({ state, index, call, open, openDrawer, onJumpDomain, toast, 
       </section>
 
       {/* 3. 30-Second Quick Reflection */}
-      <QuickReflectionCard state={state} doneTodayCount={index.doneTodayCount} call={call} toast={toast} />
+      <QuickReflectionCard key={state.today} state={state} doneTodayCount={index.doneTodayCount} call={call} toast={toast} />
 
       {/* 4. Lightweight Habits & Points Strip */}
-      <section data-habits-points-rail className="grid gap-2 rounded-[11px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-3">
+      <section data-habits-points-rail className={railCard + ' gap-1 py-2'}>
         <div className="flex items-center justify-between gap-2">
           <button type="button" onClick={() => onJumpDomain('points')}
-            className="inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 font-[inherit] text-[12px] font-semibold text-[var(--tb-text)] hover:text-[var(--tb-warm)]">
-            <Icon name="points" className="size-3.5 text-[var(--tb-warm)]" />
+            className="inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 font-[inherit] text-[12px] font-semibold text-[var(--tb-text)] hover:text-[var(--tb-text)]">
+            <Icon name="points" className="size-3.5 text-[var(--tb-text)]" />
             <span>积分余额</span>
-            <span className="font-[family-name:var(--tb-mono)] text-[13px] font-semibold text-[var(--tb-warm)] tabular-nums">{pointsBalance}</span>
+            <span className="font-[family-name:var(--tb-mono)] text-[13px] font-semibold text-[var(--tb-text)] tabular-nums">{pointsBalance}</span>
           </button>
           <button type="button" onClick={() => open({ type: 'habit' })}
             className="inline-flex cursor-pointer items-center gap-0.5 border-0 bg-transparent p-0 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:text-[var(--tb-text)]">
             <Icon name="plus" className="size-3" />新建习惯
           </button>
         </div>
-        {activeHabits.length > 0 && <div className={dividers}>
+        {activeHabits.length > 0 && <div className={'min-w-0 ' + dividers}>
           {activeHabits.map(({ item, checked, streak }) => <div key={item.id} className="group/row flex min-w-0 items-center gap-1.5 py-1.5">
             <Checkbox shape="circle" className="min-w-0 flex-1 !text-[13px]" aria-label={'打卡 ' + item.name} checked={checked}
               onChange={() => { void call('checkHabit', { id: item.id, day: state.today }) }}>
               <span className={'min-w-0 [overflow-wrap:anywhere] ' + (checked ? 'text-[var(--tb-muted)] line-through' : 'text-[var(--tb-text)]')}>{item.name}</span>
             </Checkbox>
-            {streak > 0 && <span className="shrink-0 rounded-full bg-[var(--tb-warm-surface)] px-1.5 py-0.5 text-[11px] leading-none font-medium text-[var(--tb-warm)] tabular-nums">{streak}天</span>}
+            {streak > 0 && <span className="shrink-0 rounded-full bg-[var(--tb-surface-2)] px-1.5 py-0.5 text-[11px] leading-none font-medium text-[var(--tb-text)] tabular-nums">{streak}天</span>}
             <IconButton className={reveal} label={'编辑习惯 ' + item.name} onClick={() => open({ type: 'habit', id: item.id })}><Icon name="edit" className="size-3.5" /></IconButton>
           </div>)}
         </div>}
@@ -1084,50 +1062,129 @@ function PulseRail({ state, index, call, open, openDrawer, onJumpDomain, toast, 
 
 const todayLabel = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' })
 
-export function Tasks({ input, state, call, open, openDrawer, onJumpDomain, toast, memoJump, finishMemoJump,
-  quickCaptureDraft, setQuickCaptureDraft, quickCaptureMode, setQuickCaptureMode, capturePending, setCapturePending,
-}: ViewProps & QuickCaptureProps & MemoJumpProps & {
+const MORNING_IN_PROGRESS = 'toolbox.todo.morningResetInProgress'
+
+export function Tasks({ input, state, call, open, openDrawer, onJumpDomain, toast, memoJump, finishMemoJump, onCopyAgentPrompt,
+  quickCaptureDraft, setQuickCaptureDraft, captureFocus, onCaptureFocused, capturePending, setCapturePending,
+}: Omit<ViewProps, 'toast'> & QuickCaptureProps & MemoJumpProps & {
   input: RefObject<HTMLInputElement | null>
+  captureFocus: number
+  onCaptureFocused: () => void
   openDrawer: OpenDrawer
   onJumpDomain: (domain: 'plans' | 'radar' | 'points') => void
+  onCopyAgentPrompt: () => void
+  toast?: Toast
 }) {
   const [scope, setScope] = useState<'today' | 'all'>('today')
   const [filter, setFilter] = useState<EnergyFilter>('all')
   const [doneOpen, setDoneOpen] = useState(false)
   const [focusShield, setFocusShield] = useState(false)
-  const hoveredTaskRef = useRef<string | null>(null)
-
+  const [swapTask, setSwapTask] = useState<string | null>(null)
+  const [completing, setCompleting] = useState<ReadonlySet<string>>(new Set())
+  const completingRef = useRef(new Set<string>())
+  const hoveredRow = useRef<HTMLElement>(null)
+  const center = useRef<HTMLDivElement>(null)
+  const movingFocus = useRef(false)
+  const [resetInProgress, setResetInProgress] = useState(() => {
+    try { return sessionStorage.getItem(MORNING_IN_PROGRESS) ?? '' }
+    catch { return '' }
+  })
   const data = state.docs.todos
   const index = useMemo(() => indexTasks(data, state.today, Date.now()), [data, state.today])
+  const entriesById = useMemo(() => new Map(index.entries.map(({ item }) => [item.id, item])), [index.entries])
   const folded = useMemo(() => new Set(state.settings.collapsedTasks), [state.settings.collapsedTasks])
-
   const session = state.settings.focusSession
-  const focusedTodo = session ? data.todos.find(todo => todo.id === session.todoId && live(todo)) : undefined
+  const focusedTodo = session ? entriesById.get(session.todoId) : undefined
   const shieldActive = focusShield && Boolean(focusedTodo)
   useEffect(() => {
     if (!focusedTodo || memoJump) setFocusShield(false)
   }, [focusedTodo, memoJump])
 
-  // Keyboard 1/2/3/4 quick priority assignment on hovered or focused task row.
+  function focusCapture() {
+    input.current?.focus({ preventScroll: true })
+    input.current?.scrollIntoView({ block: 'nearest' })
+  }
+
   useEffect(() => {
+    if (!captureFocus) return
+    if (shieldActive) { setFocusShield(false); return }
+    const frame = requestAnimationFrame(() => {
+      input.current?.focus({ preventScroll: true })
+      input.current?.scrollIntoView({ block: 'nearest' })
+      onCaptureFocused()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [captureFocus, shieldActive, input, onCaptureFocused])
+
+  const toggleTodo = useCallback<ToggleTodo>((item, done) => {
+    if (completingRef.current.has(item.id)) return
+    if (!done) { void call('toggleTodo', { id: item.id, done }).catch(() => {}); return }
+    completingRef.current.add(item.id)
+    setCompleting(new Set(completingRef.current))
+    const complete = () => {
+      void call('toggleTodo', { id: item.id, done }).then(() => {
+        const title = Array.from(item.text.split('\n')[0] || item.text)
+        const shortTitle = title.slice(0, 24).join('') + (title.length > 24 ? '…' : '')
+        toast?.({ text: '已完成「' + shortTitle + '」', action: { label: '撤销', onAction: () => { void call('undoTodo').catch(() => {}) } } })
+      }, () => {}).finally(() => {
+        completingRef.current.delete(item.id)
+        setCompleting(new Set(completingRef.current))
+      })
+    }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) complete()
+    else window.setTimeout(complete, 300)
+  }, [call, toast])
+
+  function moveFocus(item: Todo, slot: 1 | 2 | 3) {
+    if (movingFocus.current || item.focusOrder === slot) return
+    const displaced = index.focusSlots.get(slot)?.item
+    movingFocus.current = true
+    void call('setFocusSlot', { id: item.id, slot }).then(() => {
+      if (displaced && item.focusOrder !== null) return call('setFocusSlot', { id: displaced.id, slot: item.focusOrder })
+    }).catch(() => {}).finally(() => { movingFocus.current = false })
+  }
+
+  useEffect(() => {
+    const priorities: Record<string, Todo['priority']> = { '1': 'p0', '2': 'p1', '3': 'p2', '4': 'p3' }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return
-      const target = event.target
-      if (target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+      const root = center.current
+      if (!root || !root.isConnected || root.offsetParent === null || root.closest('[hidden], [inert]')) return
       if (document.querySelector('dialog[open], [data-ui-drawer], [data-command-palette]')) return
-      const taskId = hoveredTaskRef.current
-      if (!taskId) return
-      const map: Record<string, Todo['priority']> = { '1': 'p0', '2': 'p1', '3': 'p2', '4': 'p3' }
-      const priority = map[event.key]
-      if (!priority) return
+      const target = event.target
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, button, [role="tab"]'))) return
+      const row = (target instanceof HTMLElement ? target.closest<HTMLElement>('[data-task-row]') : null) ?? hoveredRow.current
+      if (!row || !root.contains(row) || row.offsetParent === null) return
+      const item = entriesById.get(row.dataset.rowId ?? '')
+      if (!item) return
+      const key = event.key.toLowerCase()
+      if (key === ' ') toggleTodo(item, !item.done)
+      else if (key === 'enter') openDrawer({ kind: 'todo', id: item.id })
+      else if (!item.done && key === 'f') void startTaskFocus(call, item.id, toast).catch(() => {})
+      else if (!item.done && key === 't') row.querySelector<HTMLButtonElement>('[data-row-focus]')?.click()
+      else if (!item.done && priorities[key]) void call('quickPatchTodo', { id: item.id, patch: { priority: priorities[key] } }).catch(() => {})
+      else return
       event.preventDefault()
-      void call('quickPatchTodo', { id: taskId, patch: { priority } })
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [call])
+  }, [entriesById, call, openDrawer, toast, toggleTodo])
 
-  const showMorningReset = state.settings.morningResetDate !== state.today && index.carryover.length > 0
+  const showMorningReset = (resetInProgress === state.today || state.settings.morningResetDate !== state.today) && index.carryover.length > 0
+  useEffect(() => {
+    if (resetInProgress && resetInProgress === state.today && index.carryover.length) return
+    if (!resetInProgress) return
+    setResetInProgress('')
+    try { sessionStorage.removeItem(MORNING_IN_PROGRESS) } catch { /* ignore storage restrictions */ }
+  }, [resetInProgress, state.today, index.carryover.length])
+
+  function onPartial(partial: boolean) {
+    setResetInProgress(partial ? state.today : '')
+    try {
+      if (partial) sessionStorage.setItem(MORNING_IN_PROGRESS, state.today)
+      else sessionStorage.removeItem(MORNING_IN_PROGRESS)
+    } catch { /* ignore storage restrictions */ }
+  }
 
   const baseEntries = useMemo(() => {
     if (scope === 'all') return index.pendingActive
@@ -1151,12 +1208,7 @@ export function Tasks({ input, state, call, open, openDrawer, onJumpDomain, toas
   )
 
   const rowContext: RowContext = {
-    index,
-    folded,
-    call,
-    openDrawer,
-    onHoverTask: id => { hoveredTaskRef.current = id },
-    toast,
+    index, folded, call, openDrawer, hoveredRow, toast, completing, toggleTodo, moveFocus, swapTask, setSwapTask,
   }
 
   const filterBtn = (id: EnergyFilter, label: string) => {
@@ -1171,7 +1223,7 @@ export function Tasks({ input, state, call, open, openDrawer, onJumpDomain, toas
     </button>
   }
 
-  return <div className="grid min-w-0 gap-3.5" data-today-command-center>
+  return <div ref={center} className="grid min-w-0 grid-cols-1 gap-3" data-today-command-center>
     {/* Page Header */}
     <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-2">
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
@@ -1181,8 +1233,8 @@ export function Tasks({ input, state, call, open, openDrawer, onJumpDomain, toas
         </time>
       </div>
       {index.radarCount > 0 && <button type="button" onClick={() => onJumpDomain('radar')}
-        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-0.5 font-[inherit] text-[12px] text-[var(--tb-muted)] hover:border-[var(--tb-warm)]/45 hover:text-[var(--tb-text)]">
-        <Icon name="radar" className="size-3.5 text-[var(--tb-warm)]" />
+        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-0.5 font-[inherit] text-[12px] text-[var(--tb-muted)] hover:border-[var(--tb-control-border)] hover:text-[var(--tb-text)]">
+        <Icon name="radar" className="size-3.5" />
         <span>{index.radarCount} 项远期已隔离</span>
       </button>}
     </div>
@@ -1191,40 +1243,34 @@ export function Tasks({ input, state, call, open, openDrawer, onJumpDomain, toas
     <NorthStarStrip state={state} index={index} call={call} openDrawer={openDrawer} />
 
     {/* B. In-App Actionable Focus Alert Banner */}
-    <DueAlertsBanner state={state} call={call} openDrawer={openDrawer} toast={toast} />
+    <DueAlertsBanner {...{ state, call, openDrawer, toast, toggleTodo }} />
 
     {/* D. Active Focus Bar / Single-Focus Shield */}
     <ActiveFocusBanner state={state} task={focusedTodo} call={call} singleFocus={shieldActive}
-      onToggleSingleFocus={() => setFocusShield(v => !v)} openDrawer={openDrawer} toast={toast} />
+      onToggleSingleFocus={() => setFocusShield(v => !v)} {...{ openDrawer, toast, toggleTodo }} />
 
     {/* Main Content (hidden when single-focus shield is active) */}
-    {!shieldActive && <div className="grid min-w-0 items-start gap-4 min-[1120px]:grid-cols-[minmax(0,1fr)_296px]">
-      <div data-task-stream className="grid min-w-0 gap-3.5">
-        {/* C. Zero-Shame 60-Second Morning Reset */}
-        {showMorningReset && <MorningResetStrip carryover={index.carryover} call={call} toast={toast} />}
+    {!shieldActive && <div className="grid min-w-0 grid-cols-1 items-start gap-3 @min-[1040px]/workspace:grid-cols-[minmax(0,1fr)_268px]">
+      <div data-task-stream className="@container/stream grid grid-cols-1 min-w-0 gap-3">
+        <QuickCaptureBar input={input} today={state.today} plans={index.plans} {...{ call, open, toast, quickCaptureDraft, setQuickCaptureDraft, capturePending, setCapturePending }} />
+        {showMorningReset && <MorningResetStrip carryover={index.carryover} {...{ call, toast, onPartial }} />}
 
-        {/* Legacy warning if any */}
-        {index.legacy && <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-[10px] border border-solid border-[var(--tb-warning)]/25 bg-[var(--tb-warning-surface)] px-3.5 py-2 text-[13px]">
-          <Icon name="alert" className="text-[var(--tb-warning)]" /><span className="min-w-0 flex-1 font-semibold text-[var(--tb-warning)]">发现旧版周或月待办</span>
-          <div className="flex flex-wrap gap-1"><Button tone="quiet" onClick={() => { void call('migrate', { destination: 'plan' }) }}>转为规划</Button>
-            <Button tone="quiet" onClick={() => { void call('migrate', { destination: 'backlog' }) }}>移入收件箱</Button></div>
+        {index.legacy && <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-[9px] border border-solid border-[var(--tb-border)] px-3 py-2 text-[12px] text-[var(--tb-muted)]">
+          <Icon name="alert" /><span className="min-w-0 flex-1 font-semibold">发现旧版周或月待办</span>
+          <div className="flex flex-wrap gap-1"><Button tone="quiet" onClick={() => { void call('migrate', { destination: 'plan' }).catch(() => {}) }}>转为规划</Button>
+            <Button tone="quiet" onClick={() => { void call('migrate', { destination: 'backlog' }).catch(() => {}) }}>移入收件箱</Button></div>
         </div>}
 
-        {/* E. Today's Top-3 Focus Slots */}
-        <section data-top3-zone className="grid gap-2">
-          <div className="flex items-center justify-between gap-2">
+        <section data-top3-zone className="grid min-w-0 grid-cols-1 gap-2">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
             <h3 className="m-0 text-[13px] font-semibold text-[var(--tb-text)]">今日必做 Top 3</h3>
-            <span className="text-[11px] text-[var(--tb-subtle)]">先定三件事，每件只写一句 2 分钟起步动作</span>
+            <span className="text-[11px] text-[var(--tb-muted)]">每件事先写一个 2 分钟能起步的动作</span>
           </div>
-          <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-2.5">
-            {([1, 2, 3] as const).map(slot => <FocusSlotCard key={slot} slot={slot}
-              entry={index.focusSlots.get(slot)} candidates={focusCandidates} index={index} call={call} openDrawer={openDrawer} toast={toast} />)}
+          <div className="grid grid-cols-1 @min-[540px]/stream:grid-cols-3 gap-2.5 min-w-0">
+            {focusRanks.map(slot => <FocusSlotCard key={slot} slot={slot} entry={index.focusSlots.get(slot)} candidates={focusCandidates}
+              {...{ index, call, openDrawer, toast, completing, toggleTodo, moveFocus }} />)}
           </div>
         </section>
-
-        {/* F1. 0.5-Second Zero-Friction Capture Bar */}
-        <QuickCaptureBar input={input} today={state.today} call={call} open={open} toast={toast}
-          {...{ quickCaptureDraft, setQuickCaptureDraft, quickCaptureMode, setQuickCaptureMode, capturePending, setCapturePending }} />
 
         {/* F2. Scope & Energy Wave Filter Strip */}
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1243,10 +1289,10 @@ export function Tasks({ input, state, call, open, openDrawer, onJumpDomain, toas
 
           <div className="flex flex-wrap items-center gap-1" role="group" aria-label="精力与优先级筛选">
             {filterBtn('all', '全部')}
-            {filterBtn('deep', '🧠 高脑力深度')}
-            {filterBtn('steady', '🛠 常规推进')}
-            {filterBtn('quick', '⚡ 5分钟顺手')}
-            {filterBtn('p01', '🔴 仅看 P0/P1')}
+            {filterBtn('deep', '深度')}
+            {filterBtn('steady', '常规')}
+            {filterBtn('quick', '顺手')}
+            {filterBtn('p01', '仅 P0/P1')}
           </div>
         </div>
 
@@ -1259,7 +1305,7 @@ export function Tasks({ input, state, call, open, openDrawer, onJumpDomain, toas
               </h3>
               <span className="text-[12px] text-[var(--tb-subtle)] tabular-nums">{streamGroup.roots.length}</span>
             </div>
-            <span className="hidden text-[11px] text-[var(--tb-subtle)] min-[640px]:inline">悬停或聚焦行按 1–4 速设 P0–P3</span>
+            <span className="hidden text-[11px] text-[var(--tb-muted)] @min-[540px]/stream:inline">空格 完成 · Enter 详情 · F 专注 · T Top 3 · 1–4 优先级</span>
           </div>
           {streamGroup.roots.length > 0 ? <div className={insetDividers}>
             {streamGroup.roots.map(entry => <TodoRow key={entry.item.id} entry={entry} context={rowContext}
@@ -1288,7 +1334,7 @@ export function Tasks({ input, state, call, open, openDrawer, onJumpDomain, toas
       </div>
 
       {/* H. Right Pulse Rail */}
-      <PulseRail {...{ state, index, call, open, openDrawer, onJumpDomain, toast, memoJump, finishMemoJump }} />
+      <PulseRail {...{ state, index, call, open, openDrawer, onJumpDomain, toast, memoJump, finishMemoJump, onCopyAgentPrompt }} onQuickMemo={focusCapture} />
     </div>}
   </div>
 }

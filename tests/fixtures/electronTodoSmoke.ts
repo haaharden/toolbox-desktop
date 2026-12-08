@@ -125,6 +125,9 @@ export async function todoSmoke() {
   assertSize(440, 540)
   assert.equal(await evaluate(`${element(sidebar)}.getBoundingClientRect().bottom <= ${element(workspace)}.getBoundingClientRect().top`), true)
   await assertNoOverflow()
+  assert.equal(await evaluate(`${element(sidebar)}.querySelectorAll(${JSON.stringify('button[aria-label="打开明文目录"]')}).length`), 1)
+  await wait('[data-vault-pill]', '&& ' + element('[data-vault-pill]') + '.offsetWidth > 0')
+  await wait('button[aria-label="复制 Agent 整理指令"]', '&& ' + element('button[aria-label="复制 Agent 整理指令"]') + '.offsetWidth > 0')
 
   // Theme switch check
   for (const theme of ['dark', 'light']) {
@@ -147,34 +150,38 @@ export async function todoSmoke() {
   const carryKeep = await todoRpc('saveTodo', { text: '昨日遗留保留今天干', planScope: 'day', planTarget: yesterday }) as Todo
   const carryDrop = await todoRpc('saveTodo', { text: '昨日遗留果断放弃', planScope: 'day', planTarget: yesterday }) as Todo
   await wait('[data-morning-reset]')
-  assert(await button('果断放弃', `[data-morning-reset-row="${carryDrop.id}"]`))
-  assert(await button('轻装开始今天', '[data-morning-reset]'))
+  assert(await button('放弃', `[data-morning-reset-row="${carryDrop.id}"]`))
+  await wait('[data-morning-reset]', '&& !' + element('[data-morning-reset-row="' + carryDrop.id + '"]'))
+  assert(await button('全部移到今日', '[data-morning-reset]'))
   await wait('[data-today-command-center]', '&& ' + element('[data-morning-reset]') + ' === null')
   const afterReset = await todoRpc('state') as Snapshot
   assert.equal(afterReset.settings.morningResetDate, snapshotToday)
   assert.equal(afterReset.docs.todos.todos.find(t => t.id === carryKeep.id)?.planTarget, snapshotToday)
   assert.notEqual(afterReset.docs.todos.todos.find(t => t.id === carryDrop.id)?.deletedAt, null)
 
-  // Three full-width deadline chips must wrap inside the 440px North Star strip.
+  // Two visible deadline chips and a remainder counter fit the narrow North Star strip.
   for (let offset = 1; offset <= 3; offset++) {
     const planTarget = new Date(Date.parse(snapshotToday) + offset * 86_400_000).toISOString().slice(0, 10)
     await todoRpc('saveTodo', { text: `核对近期到期项目 ${offset} ${'期限与详情'.repeat(8)}`, bucket: 'radar', planScope: 'day', planTarget })
   }
+  await todoRpc('saveTodo', { text: '重复例行事项不能出现', reminder: { date: snapshotToday, time: '23:59', repeat: { kind: 'daily', interval: 1 } } })
   const deadlines = '[data-imminent-deadlines]'
-  await wait(deadlines, '&& ' + element(deadlines) + '.children.length === 3')
+  await wait(deadlines, '&& ' + element(deadlines) + '.children.length === 3 && ' + element(deadlines) + '.lastElementChild.textContent === "+1"')
   assert(await evaluate(`(() => {
     const strip = ${element('[data-north-star]')}.getBoundingClientRect();
     const chips = [...${element(deadlines)}.children].map(chip => chip.getBoundingClientRect());
-    return new Set(chips.map(chip => chip.top)).size > 1 && chips.every(chip => chip.width > 0 && chip.left >= strip.left && chip.right <= strip.right);
+    return chips.every(chip => chip.width > 0 && chip.left >= strip.left && chip.right <= strip.right);
   })()`), 'North Star deadline chips must wrap without horizontal clipping')
   await assertNoOverflow()
 
   // 3. Quick Capture + Right Auto-Saving Drawer + Custom DatePicker/TimePicker + Subtasks + Multiline
   const draftTitle = '验证可自然换行的窄窗待办：' + 'LongUnbrokenText'.repeat(4)
   const editedTitle = draftTitle + '（抽屉自动保存）'
-  await click('[data-capture-mode="todo"]')
-  await fill('input[aria-label="快速添加待办"]', draftTitle)
-  await click('[data-capture-bar] button[type="submit"]')
+  key('N', ['control'])
+  const captureInput = 'input[aria-label="快速添加待办"]'
+  await wait(captureInput, '&& document.activeElement === ' + element(captureInput))
+  await fill(captureInput, draftTitle)
+  key('Enter')
   await wait(`[data-task-title]`, `&& [...document.querySelectorAll('[data-task-title]')].some(el => el.textContent === ${JSON.stringify(draftTitle)})`)
   const taskId = ((await todoRpc('state') as Snapshot).docs.todos.todos.find(item => item.text === draftTitle))!.id
   const taskCard = `[data-todo-id="${taskId}"]`
@@ -302,10 +309,10 @@ export async function todoSmoke() {
   // Switch to wide desktop 1280x800 to test full layout, Pulse Rail, Priority 1-4 keys, Energy filters, Focus timer, Plan Map, Radar, Ctrl+K, Reflection, Vault live sync
   window.setSize(1280, 800)
   assertSize(1280, 800)
-  await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 176')
+  await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 168')
   await assertNoOverflow()
 
-  // Verify sidebar drag-resize persists & double-click resets to 176px
+  // Verify sidebar drag-resize persists & double-click resets to 168px
   const resizer = '[data-sidebar-resizer]'
   await evaluate(`(() => {
     const handle = ${element(resizer)};
@@ -315,15 +322,15 @@ export async function todoSmoke() {
     window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: startX + 34, pointerId: 1 }));
     window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: startX + 34, pointerId: 1 }));
   })()`)
-  await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 210')
-  assert.equal(await evaluate('localStorage.getItem("toolbox.todo.sidebarWidth")'), '210')
+  await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 202')
+  assert.equal(await evaluate('localStorage.getItem("toolbox.todo.sidebarWidth")'), '202')
   await evaluate(`${element(resizer)}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, composed: true }))`)
-  await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 176')
+  await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 168')
 
   window.setSize(1120, 760)
   assertSize(1120, 760)
   await evaluate(`for (let i = 0; i < 11; i++) ${element(resizer)}.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`)
-  await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 264')
+  await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 240')
   const focusCard = '[data-focus-slot="1"]'
   await wait(focusCard)
   assert(await evaluate(`(() => {
@@ -334,11 +341,23 @@ export async function todoSmoke() {
       const rect = btn.getBoundingClientRect();
       return !btn.disabled && rect.width > 0 && rect.left >= bounds.left && rect.right <= bounds.right;
     });
-  })()`), 'Top 3 action buttons must fit the card at 1120px with a 264px sidebar')
+  })()`), 'Top 3 action buttons must fit the card at 1120px with a 240px sidebar')
   await assertNoOverflow()
   window.setSize(1280, 800)
   await evaluate(`${element(resizer)}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, composed: true }))`)
-  await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 176')
+  await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 168')
+
+  await wait('[data-inbox-rail]', '&& ' + element('[data-inbox-rail]') + '.offsetHeight > 0')
+  const topGrid = '[data-top3-zone] > div:last-child'
+  const columns = (selector: string) => evaluate<number>('getComputedStyle(' + element(selector) + ').gridTemplateColumns.split(" ").length')
+  assert.equal(await columns(topGrid), 3)
+  assert.equal(await evaluate('Math.round(' + element('[data-pulse-rail]') + '.getBoundingClientRect().width)'), 268)
+  assert(await evaluate('[...'+ element('[data-pulse-rail]') + '.querySelectorAll("section")].every(card => card.scrollWidth <= card.clientWidth + 1)'))
+  await click('[data-sidebar-toggle]')
+  await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 52')
+  assert.equal(await evaluate('localStorage.getItem("toolbox.todo.sidebarCollapsed")'), 'true')
+  await click('[data-sidebar-toggle]')
+  await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 168')
 
   // 4. Priority 1-4 keyboard shortcut + Energy filter
   const quickWin = await todoRpc('saveTodo', { text: '顺手回复一封邮件', energy: 'quick', priority: 'p2', planScope: 'day', planTarget: snapshotToday }) as Todo
@@ -355,24 +374,63 @@ export async function todoSmoke() {
   await wait('[data-task-stream]', `&& ${element(`[data-todo-id="${taskId}"]`)} !== null && ${element(`[data-todo-id="${quickWin.id}"]`)} === null`)
   await click('[data-energy-filter="all"]')
 
-  // 5. Preserve the quick-capture text and Inbox mode when navigating away mid-draft.
-  const captureInput = 'input[aria-label="快速添加待办"]'
+  // A full Top 3 always offers replacement, and an existing rank can swap with #1.
+  const makeToday = (text: string) => todoRpc('saveTodo', { text, planScope: 'day', planTarget: snapshotToday }) as Promise<Todo>
+  const slotTwo = await makeToday('第二重点')
+  const slotThree = await makeToday('第三重点')
+  const contender = await makeToday('可替换或直接完成')
+  const contenderRow = '[data-row-id="' + contender.id + '"]'
+  await todoRpc('setFocusSlot', { id: slotTwo.id, slot: 2 })
+  await todoRpc('setFocusSlot', { id: slotThree.id, slot: 3 })
+  await wait('[data-focus-slot="3"][data-focus-task="' + slotThree.id + '"]')
+  await evaluate(element(contenderRow) + '.focus()')
+  key('T')
+  await wait(contenderRow + ' [data-focus-swap] [data-swap-slot="3"]')
+  await click(contenderRow + ' [data-swap-slot="3"]')
+  await wait('[data-focus-slot="3"][data-focus-task="' + contender.id + '"]')
+  await click('[data-focus-slot="3"] button[aria-label="将 #3 升为 #1"]')
+  await wait('[data-focus-slot="1"][data-focus-task="' + contender.id + '"]')
+  await wait('[data-focus-slot="3"][data-focus-task="' + taskId + '"]')
+
+  const longFirstStep = '打开当前任务的记录并读完最后一段，再把能够马上开始的小事写成一句话'.repeat(4)
+  const firstStep = '[data-focus-slot="1"] textarea'
+  await evaluate(element(firstStep) + '.focus()')
+  await fill(firstStep, longFirstStep)
+  assert(await evaluate(element(firstStep) + '.scrollHeight <= ' + element(firstStep) + '.clientHeight + 2'))
+  key('Enter')
+  await wait(contenderRow, '&& ' + element(contenderRow) + '.textContent.includes(' + JSON.stringify(longFirstStep) + ')')
+
+  const contenderTitle = contenderRow + ' [data-task-title]'
+  await evaluate(element(contenderTitle) + ".dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))")
+  const inlineTitle = contenderRow + ' textarea[aria-label="编辑待办标题"]'
+  await wait(inlineTitle, '&& document.activeElement === ' + element(inlineTitle))
+  await fill(inlineTitle, '行内编辑已保存')
+  key('Enter')
+  await wait(contenderTitle, '&& ' + element(contenderTitle) + '.textContent === "行内编辑已保存"')
+  key('Space')
+  await wait('[data-task-stream]', '&& !' + element(contenderRow))
+  assert.equal(await evaluate(element('[data-ui-drawer]') + ' === null'), true)
+  await waitDoc('[role="status"][popover]', `&& document.querySelector('[role="status"][popover]').textContent.includes('已完成「行内编辑已保存」')`)
+  await clickDoc('[role="status"][popover] button:not([aria-label])')
+  await wait(contenderRow)
+  await todoRpc('setFocusSlot', { id: taskId, slot: 1 })
+
+  // Capture keeps its draft across views and uses Shift+Enter for Inbox.
   const captureMemo = '灵光一闪：整理年底健康体检清单'
-  await click('[data-capture-mode="inbox"]')
   await fill(captureInput, captureMemo)
   await show('plans')
-  await show('today')
-  await wait(captureInput, '&& ' + element(captureInput) + '.value === ' + JSON.stringify(captureMemo))
-  await wait('[data-capture-mode="inbox"][aria-pressed="true"]')
+  key('N', ['control', 'alt'])
+  await wait(captureInput, '&& document.activeElement === ' + element(captureInput))
+  assert.equal(await evaluate(element(captureInput) + '.value'), captureMemo)
   const captureSubmit = '[data-capture-bar] button[type="submit"]'
   await withHeldWrites('saveMemo', 1, async () => {
-    await click(captureSubmit)
+    key('Enter', ['shift'])
     await wait(captureSubmit + ':disabled')
     await show('plans')
     await show('today')
     await wait(captureSubmit + ':disabled')
-    // A form submit event also respects the guard, even without clicking the disabled button.
-    await evaluate(`${element('[data-capture-bar] form')}.requestSubmit()`)
+    await evaluate(element(captureInput) + '.focus()')
+    key('Enter', ['shift'])
   })
   await wait('[data-inbox-rail]', '&& ' + element('[data-inbox-rail]') + '.textContent.includes("整理年底健康体检清单")')
   assert(await button('→ 待办', '[data-inbox-rail]'))
@@ -381,7 +439,7 @@ export async function todoSmoke() {
   // 6. Focus Timer start + complete + points reward
   assert(await button('专注 25m', '[data-focus-slot="1"]'))
   await wait('[data-focus-bar]')
-  assert(await button('完成专注 (+积分)', '[data-focus-bar]'))
+  assert(await button('完成并结算', '[data-focus-bar]'))
   await wait('[data-today-command-center]', '&& ' + element('[data-focus-bar]') + ' === null')
   const afterFocusSnap = await todoRpc('state') as Snapshot
   assert(afterFocusSnap.docs.rewards.ledger.some(e => e.pointsDelta > 0), 'completing focus should award points in ledger')
@@ -402,13 +460,21 @@ export async function todoSmoke() {
   await wait('[data-focus-bar]', '&& ' + element(captureInput) + ' !== null')
   await todoRpc('focusControl', { action: 'stop' })
 
-  // 7. 30-second Quick Reflection saving to today's Journal
-  await fill('[data-quick-reflection] input[aria-label="明天最重要的一件事"]', '完成 v0.4.0 发布验收')
-  assert(await button('保存复盘', '[data-quick-reflection]'))
-  await click('[data-quick-reflection] [data-reflection-mood="fulfilled"]')
-  await click('[data-quick-reflection] [data-reflection-energy="4"]')
-  await fill('[data-quick-reflection] input[aria-label="明天最重要的一件事"]', '核对 v0.4.0 候选版')
-  assert(await button('保存复盘', '[data-quick-reflection]'))
+  // Reflection opens on demand before 18:00, saves on blur and can clear the selected energy.
+  const reflection = '[data-quick-reflection]'
+  const reflectionInput = reflection + ' input[aria-label="明天最重要的一件事"]'
+  if (await evaluate(element('[data-reflection-toggle]') + '.ariaExpanded === "false"')) await click('[data-reflection-toggle]')
+  await wait(reflectionInput)
+  await fill(reflectionInput, '完成 v0.4.0 发布验收')
+  assert(await button('保存复盘', reflection))
+  await click(reflection + ' [data-reflection-mood="fulfilled"]')
+  await click(reflection + ' [data-reflection-energy="4"]')
+  await wait(reflection + ' [data-reflection-energy="4"][aria-pressed="true"]')
+  await click(reflection + ' [data-reflection-energy="4"]')
+  await wait(reflection + ' [data-reflection-energy="4"][aria-pressed="false"]')
+  await evaluate(element(reflectionInput) + '.focus()')
+  await fill(reflectionInput, '核对 v0.4.0 候选版')
+  await evaluate(element(reflectionInput) + '.blur()')
   let todayJournals: Snapshot['docs']['journals']['entries'] = []
   for (let i = 0; i < 50; i++) {
     const journalSnap = await todoRpc('state') as Snapshot
@@ -418,7 +484,7 @@ export async function todoSmoke() {
   }
   assert.equal(todayJournals.length, 1)
   const [todayJournal] = todayJournals
-  assert(todayJournal && todayJournal.mood === 'fulfilled' && todayJournal.energyLevel === 4 && todayJournal.tomorrowOneThing === '核对 v0.4.0 候选版', JSON.stringify(todayJournal))
+  assert(todayJournal && todayJournal.mood === 'fulfilled' && todayJournal.energyLevel === null && todayJournal.tomorrowOneThing === '核对 v0.4.0 候选版', JSON.stringify(todayJournal))
   assert(!todayJournal.content.includes('完成 v0.4.0 发布验收') && !todayJournal.content.includes('核对 v0.4.0 候选版'))
 
   // 8. Far-Future Radar (>14d / 2027 item isolated from Today!)
@@ -440,6 +506,20 @@ export async function todoSmoke() {
   ] }) as { id: string }
   await todoRpc('savePlan', { title: '近期支线：知识库迁移', weight: 'secondary', stage: 'next' })
   await todoRpc('savePlan', { title: '远期孵化：AI 自动化脚本', weight: 'maintenance', stage: 'later' })
+  const railChild = await todoRpc('savePlan', { title: '子规划不应进入脉冲栏', stage: 'now', parentId: mainPlan.id }) as { id: string }
+  await show('today')
+  const nowRail = '[data-now-plans-rail]'
+  await wait(nowRail, '&& ' + element(nowRail) + '.textContent.includes("Toolbox 2026")')
+  assert.equal(await evaluate(element(nowRail) + '.textContent.includes("子规划不应进入脉冲栏")'), false)
+  key('N', ['control'])
+  await wait(captureInput, '&& document.activeElement === ' + element(captureInput))
+  await fill(captureInput, '规划关联速记 !p0 明天 18:00 @"工作主线：Toolbox 2026"')
+  await wait('[data-capture-preview]', '&& ' + element('[data-capture-preview]') + '.textContent.includes("@工作主线：Toolbox 2026")')
+  key('Enter')
+  await wait(captureInput, '&& ' + element(captureInput) + '.value === ""')
+  const plannedCapture = (await todoRpc('state') as Snapshot).docs.todos.todos.find(item => item.text.trim() === '规划关联速记')
+  assert(plannedCapture && plannedCapture.planId === mainPlan.id && plannedCapture.priority === 'p0' && plannedCapture.reminder?.time === '18:00')
+  await todoRpc('deletePlan', { id: railChild.id })
   await show('plans')
   await wait('[data-horizon-column="now"]', '&& ' + element('[data-horizon-column="now"]') + '.textContent.includes("Toolbox 2026")')
   await wait('[data-horizon-column="next"]', '&& ' + element('[data-horizon-column="next"]') + '.textContent.includes("知识库迁移")')
@@ -482,18 +562,30 @@ export async function todoSmoke() {
   key('K', ['control'])
   const paletteInput = '[data-command-palette] input'
   await wait(paletteInput, '&& document.activeElement === ' + element(paletteInput))
+  const paletteClose = '[data-command-palette] button[aria-label="关闭命令搜索"]'
+  key('Tab')
+  await wait(paletteClose, '&& document.activeElement === ' + element(paletteClose))
+  key('Tab', ['shift'])
+  await wait(paletteInput, '&& document.activeElement === ' + element(paletteInput))
+  key('End')
+  const paletteActive = '[data-command-palette] [role="option"][aria-selected="true"]'
+  await wait(paletteActive, '&& ' + element(paletteActive) + '.id === ' + element(paletteInput) + '.getAttribute("aria-activedescendant")')
+  key('Home')
+  await wait('[data-palette-item="act:new-todo"][aria-selected="true"]')
   await evaluate(element('[data-command-palette] [role="option"]') + '.focus()')
   key('Escape')
   await wait(drawerText, '&& ' + element('[data-command-palette]') + ' === null')
   await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', repeat: true }))")
   assert.equal(await evaluate(element('[data-ui-drawer]') + ' !== null'), true)
 
+  await todoRpc('saveThought', { title: '零散记录', content: '宽屏主题' })
+  await todoRpc('saveThought', { title: '宽屏主题的前缀匹配', content: '用于检验搜索排序。' })
   const thought = await todoRpc('saveThought', { title: '宽屏主题', content: '在阅读区查看完整主题正文。' }) as { id: string }
   key('K', ['control'])
   await wait(paletteInput)
   await fill(paletteInput, '宽屏主题')
   const thoughtOption = '[data-palette-item="thought:' + thought.id + '"]'
-  await wait(thoughtOption)
+  await wait(thoughtOption + '[aria-selected="true"]')
   await click(thoughtOption)
   await wait('[data-thinking-reader] article', '&& ' + element('[data-thinking-reader] article') + '.textContent.includes("在阅读区查看完整主题正文。")')
   assert.equal(await evaluate(element('[data-ui-drawer]') + ' === null'), true)
@@ -503,19 +595,20 @@ export async function todoSmoke() {
   const olderMemo = await todoRpc('saveMemo', { content: '定位一条较旧的收件箱记录' }) as { id: string }
   for (let i = 0; i < 19; i++) await todoRpc('saveMemo', { content: '测试新收件箱记录 ' + i })
   await show('today')
-  await wait('[data-pulse-rail] button[aria-expanded="false"]')
+  await wait('[data-pulse-toggle][aria-expanded="false"]')
   assert.equal(await evaluate(element('[data-inbox-rail]') + '.offsetHeight'), 0)
   key('K', ['control'])
   await wait(paletteInput)
   await fill(paletteInput, '测试新收件箱记录')
   const paletteOptions = '[data-command-palette] [role="listbox"]'
-  await wait(paletteOptions, '&& ' + element(paletteOptions) + '.children.length === 19')
+  await wait(paletteOptions, '&& ' + element(paletteOptions) + '.querySelectorAll("[data-palette-item]").length === 19')
+  await wait(paletteOptions + ' [role="group"]')
   await evaluate(element(paletteInput) + '.focus()')
   key('Up')
   await wait(paletteOptions, `&& (() => {
     const list = ${element(paletteOptions)};
     const viewport = list.getBoundingClientRect();
-    const active = list.lastElementChild;
+    const active = [...list.querySelectorAll('[data-palette-item]')].at(-1);
     const rect = active.getBoundingClientRect();
     return list.scrollTop > 0 && active.getAttribute('aria-selected') === 'true' && rect.top >= viewport.top && rect.bottom <= viewport.bottom;
   })()`)
@@ -525,9 +618,9 @@ export async function todoSmoke() {
   await click(memoOption)
   const memoRow = '[data-memo-id="' + olderMemo.id + '"]'
   await wait(memoRow, '&& document.activeElement === ' + element(memoRow))
-  await wait('[data-pulse-rail] button[aria-expanded="true"]')
+  await wait('[data-pulse-toggle][aria-expanded="true"]')
   window.setSize(1280, 800)
-  await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 176')
+  await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 168')
 
   // 11. Vault status badge & live external Markdown change reflection (isolated temp vault ONLY)
   await show('today')
