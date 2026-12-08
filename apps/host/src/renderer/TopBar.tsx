@@ -7,7 +7,7 @@ import type { HostIconName } from './icons'
 const host = window.toolboxHost
 const pluginIcons = new Set<HostIconName>(['box', 'briefcase', 'calendar', 'check-square', 'code', 'file-text', 'puzzle', 'sparkles', 'timer', 'wrench'])
 
-const utilButton = 'relative grid h-[24px] w-[26px] shrink-0 cursor-pointer place-items-center rounded-[7px] border-0 bg-transparent p-0 font-[inherit] text-[var(--tb-muted)] transition-[background-color,color,box-shadow,transform] duration-150 motion-reduce:transition-none hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] active:scale-[0.96] focus-visible:outline-offset-[-2px] aria-pressed:bg-[var(--tb-surface)] aria-pressed:text-[var(--tb-text)] aria-pressed:shadow-[var(--tb-shadow-xs)]'
+const utilButton = 'relative grid h-[24px] w-[26px] shrink-0 cursor-pointer place-items-center rounded-[7px] border-0 bg-transparent p-0 font-[inherit] text-[var(--tb-muted)] transition-[background-color,color,box-shadow,transform] duration-150 motion-reduce:transition-none hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] active:scale-[0.96] focus-visible:outline-offset-[-2px] aria-pressed:bg-[var(--tb-surface)] aria-pressed:text-[var(--tb-text)] aria-pressed:shadow-[var(--tb-segment-shadow)]'
 const scrollButton = 'grid size-[22px] shrink-0 cursor-pointer place-items-center rounded-[5px] border-0 bg-transparent p-0 text-[var(--tb-muted)] transition-colors duration-150 motion-reduce:transition-none enabled:hover:bg-[var(--tb-nav-hover)] enabled:hover:text-[var(--tb-text)] disabled:cursor-default disabled:opacity-30'
 
 export function ToolboxMark({ size = 18, className }: { size?: number; className?: string }) {
@@ -95,7 +95,7 @@ export function TopBar({ plugins, pluginId, panel, badges, hasAnyUpdate, state, 
             return <button type="button" key={plugin.id} title={plugin.name}
               aria-label={String(badge || '') ? plugin.name + ' ' + badge : plugin.name}
               aria-pressed={plugin.id === pluginId}
-              className="inline-flex h-[24px] max-w-[176px] shrink-0 cursor-pointer items-center gap-1.5 rounded-[7px] border border-solid border-transparent bg-transparent px-2.5 font-[inherit] text-[12.5px] leading-none text-[var(--tb-muted)] transition-[background-color,border-color,color,box-shadow,transform] duration-150 motion-reduce:transition-none hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] active:scale-[0.98] focus-visible:outline-offset-[-2px] aria-pressed:border-[var(--tb-border)] aria-pressed:bg-[var(--tb-surface)] aria-pressed:font-semibold aria-pressed:text-[var(--tb-text)] aria-pressed:shadow-[var(--tb-shadow-xs)]"
+              className="inline-flex h-[24px] max-w-[176px] shrink-0 cursor-pointer items-center gap-1.5 rounded-[7px] border border-solid border-transparent bg-transparent px-2.5 font-[inherit] text-[12.5px] leading-none text-[var(--tb-muted)] transition-[background-color,border-color,color,box-shadow,transform] duration-150 motion-reduce:transition-none hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] active:scale-[0.98] focus-visible:outline-offset-[-2px] aria-pressed:border-[var(--tb-border)] aria-pressed:bg-[var(--tb-surface)] aria-pressed:font-semibold aria-pressed:text-[var(--tb-text)] aria-pressed:shadow-[var(--tb-segment-shadow)]"
               onClick={() => open(plugin.id)}>
               <PluginIcon plugin={plugin} size={14} />
               <span className="truncate">{plugin.name}</span>

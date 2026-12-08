@@ -132,8 +132,15 @@ export async function todoSmoke() {
   }
   const saved = async (text: string) => (await snapshot()).docs.todos.todos.find(row => row.text === text)
 
+  const quickTrigger = '[data-quick-add-trigger]'
+  const openQuick = async () => {
+    if (!await evaluate('!!' + query(quick))) await click(quickTrigger)
+    await wait(quick)
+  }
+
   await bounds(440, 540)
-  await wait(quick)
+  await wait(quickTrigger)
+  assert.equal(await evaluate('!!' + query(quickBar)), false, 'quick-add composer should be collapsed by default to save space')
   assert.deepEqual(await evaluate('[...document.querySelectorAll("[data-domain]")].map(node => [node.dataset.domain,node.textContent.trim()])'), [
     ['tasks', '待办0'], ['plans', '规划0'], ['reflections', '反思0'], ['thinking', '思考0'], ['points', '积分'],
   ])
@@ -141,16 +148,21 @@ export async function todoSmoke() {
   assert.equal(await evaluate(`!!document.querySelector('[data-north-star], [data-domain="radar"], [data-evening-reflection-bar]')`), false)
 
   // Verify +30m across a local midnight, including a year change.
+  await openQuick()
   await evaluate(
     'window.smokeDateNow = Date.now; Date.now = () => new Date(2030, 11, 31, 23, 45).getTime(); window.dispatchEvent(new Event("focus"))')
   await has(quickDate, '明天')
   assert.deepEqual(await quickReminder(), { date: '2031-01-01', time: '00:15' })
   await evaluate('Date.now = window.smokeDateNow; delete window.smokeDateNow; window.dispatchEvent(new Event("focus"))')
+  await click('[aria-label="收起添加栏"]')
+  await until('!' + query(quickBar))
 
   const category = await todoRpc<Plan>('savePlan', { title: '工作室', note: '把想法变成能交付的作品。' })
   const project = await todoRpc<Plan>('savePlan', { title: '整理工作室作品集', parentId: category.id, rewardPoints: 25,
     note: '先精选三件作品，再写出各自的背景和过程。\n周五前发给同伴看看。', milestones: [{ id: 'm1', title: '选出三个项目', done: true }] })
+  await todoRpc('savePlan', { title: '之后学个驾照', parentId: category.id })
   await todoRpc('savePlan', { title: '做一次可用性走查', parentId: category.id, note: '记下阅读路线和实际卡住的地方。' })
+  await todoRpc('savePlan', { title: '更新年度个人主页', parentId: category.id, rewardPoints: 10 })
   const health = await todoRpc<Plan>('savePlan', { title: '健康与生活', note: '让身体慢慢找到节奏。' })
   await todoRpc('savePlan', { title: '每周走两次自然步道', parentId: health.id })
   const habit = await todoRpc<Habit>('saveHabit', { name: '清水两杯', rewardPoints: 3 })
@@ -225,6 +237,7 @@ export async function todoSmoke() {
   await has('details', done.text)
 
   const quickEmpty = () => until(query(quick) + '.value === ""')
+  await openQuick()
   for (const [range, value, delta] of [['today', '今日快记 !p0', 0], ['week', '本周快记', 1], ['future', '未来快记', 15]] as const) {
     const start = Date.now()
     await click('[data-task-range="' + range + '"]')
@@ -291,8 +304,11 @@ export async function todoSmoke() {
   assert.equal((await saved(unreminded))?.reminder, null)
   await wait(quickTime)
 
+  await click('[aria-label="收起添加栏"]')
+  await until('!' + query(quickBar))
+
   const newTodo = Date.now()
-  await button('新建待办', '[data-tasks-view] header')
+  await click('[data-tasks-view] [aria-label="完整新建待办"]')
   await wait('dialog[open] input[name="reminderTime"]')
   assertNearDefault(await readReminder('dialog[open] input[name="planTarget"]', 'dialog[open] input[name="reminderTime"]'), 0, newTodo)
   await button('取消', 'dialog[open]')
@@ -356,6 +372,8 @@ export async function todoSmoke() {
       await assertNoOverflow()
     }
   }
+  await show('tasks')
+  await openQuick()
   for (const width of [1440, 1280, 440]) {
     window.setContentSize(width, 700)
     await painted()
@@ -374,6 +392,7 @@ export async function todoSmoke() {
     }
     await shot('quick-add-' + width)
   }
+  await click('[aria-label="收起添加栏"]')
   await bounds(1320, 700)
   await click('[data-palette-trigger]')
   await wait('[data-command-palette]')

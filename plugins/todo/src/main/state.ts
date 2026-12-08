@@ -119,7 +119,13 @@ export function sendPlanToTodayTodo(data: Documents['todos'], id: string, now: n
     }
     return { task: existing, reused: true }
   }
-  const task = todo({ id: randomUUID(), text: title, createdAt: now, planScope: 'day', planTarget: today, planId: item.id, reminder })
+  const ordered = data.todos
+    .filter(value => live(value) && !value.done && value.parentId === null && value.sortOrder !== undefined)
+    .map(value => value.sortOrder!)
+  const task = todo({
+    id: randomUUID(), text: title, createdAt: now, planScope: 'day', planTarget: today, planId: item.id, reminder,
+    ...(ordered.length ? { sortOrder: Math.min(...ordered) - 1 } : {}),
+  })
   data.todos.unshift(task)
   return { task, reused: false }
 }

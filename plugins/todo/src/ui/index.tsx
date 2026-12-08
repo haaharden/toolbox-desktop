@@ -143,7 +143,7 @@ function WorkspaceNav({
           className={'relative flex min-h-9 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-[9px] border border-solid px-1.5 font-[inherit] text-[12.5px] transition-[background-color,border-color,color,box-shadow] duration-150 motion-reduce:transition-none min-[840px]:text-[13.5px] ' +
             (collapsed ? 'min-[840px]:mx-auto min-[840px]:w-9 ' : 'min-[840px]:justify-start min-[840px]:gap-2.5 min-[840px]:px-2.5 ') +
             (active
-              ? 'border-[var(--tb-border)] bg-[var(--tb-surface)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-shadow-xs)]'
+              ? 'border-[var(--tb-border)] bg-[var(--tb-surface)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-segment-shadow)]'
               : 'border-transparent bg-transparent font-medium text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]')}
           onClick={() => choose(id)}>
           {active && !collapsed && <span aria-hidden="true" className="hidden min-[840px]:block absolute left-0 top-1/2 h-4 w-[2.5px] -translate-y-1/2 rounded-r-full bg-[var(--tb-warm)]" />}
@@ -344,10 +344,18 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
     if (!state) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.shiftKey) return
-      if (!event.ctrlKey && !event.metaKey) return
       const root = rootRef.current
       if (!root || !root.isConnected || root.closest('[hidden]') || root.offsetParent === null) return
       const key = event.key.toLowerCase()
+      if (!event.ctrlKey && !event.metaKey) {
+        if (event.altKey || editor || drawer || paletteOpen || document.querySelector('dialog[open], [data-ui-popover]')) return
+        if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return
+        if (key === 'n' && !event.repeat && domain === 'tasks') {
+          event.preventDefault()
+          focusQuickCapture()
+        }
+        return
+      }
       if (key === 'n') {
         event.preventDefault()
         if (!event.repeat) focusQuickCapture()
@@ -369,7 +377,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [state, editor, paletteOpen, call, focusQuickCapture])
+  }, [state, domain, editor, drawer, paletteOpen, call, focusQuickCapture])
 
   const paletteActions = useMemo(() => ({
     newTodo: focusQuickCapture,
@@ -412,8 +420,8 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
 
     <section ref={workspace} data-todo-workspace={domain}
       onScroll={event => { scrollByDomain.current[domain] = event.currentTarget.scrollTop }}
-      className="@container/workspace min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto scroll-smooth bg-[var(--tb-bg)] px-4 py-4 motion-reduce:scroll-auto min-[840px]:px-7 min-[840px]:py-6 min-[1200px]:px-9">
-      <div className="mx-auto min-w-0 max-w-[1160px]">
+      className="@container/workspace min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto scroll-smooth bg-[var(--tb-bg)] px-4 py-3.5 motion-reduce:scroll-auto min-[840px]:px-6 min-[840px]:py-4.5 min-[1200px]:px-8">
+      <div className="mx-auto min-w-0 max-w-[1180px]">
       {error && <Card role="alert" className="mx-auto my-4 grid max-w-md justify-items-start gap-3 border-[var(--tb-border-strong)] bg-[var(--tb-surface)]">
         <div className="flex items-center gap-2 text-[var(--tb-text)]">
           <Icon name="alert" className="size-4 text-[var(--tb-danger)]" />

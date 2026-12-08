@@ -4,9 +4,10 @@ import { Button, Checkbox, DatePicker, IconButton, Input, TimePicker } from '@to
 import { addDays, dayKey, defaultTodoReminder, localZone, reminderDisplay, scheduledTodoDay } from '../dates'
 import { live } from '../model'
 import type { Habit, Snapshot, Todo } from '../model'
+import { DragGrip, DropLine, sortByOrder, useSortableList } from './dnd'
 import { Icon } from './icons'
 import { TodayReflections } from './reflections'
-import { appendGroup, dividers, formatMonthDay, formatWeekday, localTime, muted, PointBadge, quiet, reveal, Section, weekdayLabels } from './shared'
+import { appendGroup, dividers, formatMonthDay, formatWeekday, listCard, localTime, muted, PointBadge, quiet, reveal, Section, weekdayLabels } from './shared'
 import type { Call, Open, OpenDrawer, ViewProps } from './shared'
 
 export const ranges = { today: '今日', week: '本周', future: '未来' } as const
@@ -14,11 +15,6 @@ export type TaskRange = keyof typeof ranges
 // Undefined follows the clock, null disables the reminder, and a selection holds both fields.
 export type QuickReminder = ReturnType<typeof defaultTodoReminder> | null | undefined
 const quickDays = { today: 0, week: 1, future: 15 } as const
-const focusTargets = [
-  { minutes: 0, label: '自由' },
-  { minutes: 25, label: '25m' },
-  { minutes: 45, label: '45m' },
-] as const
 
 export function taskDay(task: Todo, all?: ReadonlyMap<string, Todo>): string | null {
   const date = scheduledTodoDay(task)
@@ -39,10 +35,9 @@ function stopwatch(seconds: number) {
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
 }
 
-function FocusHero({ tracker, call, open }: { tracker: Snapshot['settings']['focusTracker']; call: Call; open: Open }) {
+function FocusWidget({ tracker, call, open }: { tracker: Snapshot['settings']['focusTracker']; call: Call; open: Open }) {
   const [now, setNow] = useState(Date.now)
   const [pending, setPending] = useState(false)
-  const [targetMinutes, setTargetMinutes] = useState<number>(0)
   const running = tracker.runningStartedAt !== null
   useEffect(() => {
     if (!running) return
@@ -56,82 +51,58 @@ function FocusHero({ tracker, call, open }: { tracker: Snapshot['settings']['foc
   const monthTotal = tracker.monthSeconds + elapsed
   const projectedPoints = Math.floor(todayTotal / 60) * tracker.pointsPerMinute
   const hint = '明日自动按 ' + tracker.pointsPerMinute + ' 分/分钟结算积分，月末清零。点击调整。'
-
-  const progressRatio = running && targetMinutes > 0
-    ? Math.min(1, elapsed / (targetMinutes * 60))
-    : Math.min(1, todayTotal / (120 * 60))
-  const reachedTarget = running && targetMinutes > 0 && elapsed >= targetMinutes * 60
+  const progressRatio = Math.min(1, todayTotal / (120 * 60))
 
   return <section data-standalone-focus aria-label="专注计时"
-    className={'relative overflow-hidden rounded-[14px] border border-solid p-4 shadow-[var(--tb-shadow-sm)] transition-[border-color,background-color,box-shadow] duration-200 @min-[700px]/workspace:px-5 @min-[700px]/workspace:py-4.5 ' +
+    className={'relative overflow-hidden rounded-[12px] border border-solid px-3.5 py-3 shadow-[var(--tb-shadow-sm)] transition-[border-color,background-color,box-shadow] duration-200 ' +
       (running
-        ? 'border-[var(--tb-warm-border)] bg-[linear-gradient(115deg,var(--tb-warm-surface)_0%,var(--tb-surface)_58%)]'
+        ? 'border-[var(--tb-warm-border)] bg-[linear-gradient(115deg,var(--tb-warm-surface)_0%,var(--tb-surface)_68%)]'
         : 'border-[var(--tb-border)] bg-[var(--tb-surface)]')}>
-    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-5 gap-y-3.5">
-      <div className="flex min-w-0 flex-wrap items-center gap-3.5">
-        <Button tone={running ? 'neutral' : 'warm'} data-focus-toggle disabled={pending}
-          className={'!min-h-[42px] !rounded-[10px] !px-5 !text-[14px] !tracking-[0.01em] ' +
-            (running ? '!border-[var(--tb-warm-border)] !bg-[var(--tb-surface)] !font-semibold !text-[var(--tb-warm)] hover:!bg-[var(--tb-warm-surface)]' : '')}
-          onClick={() => {
-            setPending(true)
-            void call('standaloneFocus', { action: running ? 'stop' : 'start' }).finally(() => setPending(false)).catch(() => {})
-          }}>
-          {running
-            ? <span aria-hidden="true" className="tb-focus-pulse size-2 shrink-0 rounded-full bg-[var(--tb-warm)]" />
-            : <Icon name="play" filled className="size-3.5" />}
-          <span>{running ? '停止专注' : '开始专注'}</span>
-        </Button>
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+      <Button tone={running ? 'neutral' : 'warm'} data-focus-toggle disabled={pending}
+        className={'!min-h-[34px] !rounded-[9px] !px-3.5 !py-1 !text-[13px] !tracking-[0.01em] ' +
+          (running ? '!border-[var(--tb-warm-border)] !bg-[var(--tb-surface)] !font-semibold !text-[var(--tb-warm)] hover:!bg-[var(--tb-warm-surface)]' : '')}
+        onClick={() => {
+          setPending(true)
+          void call('standaloneFocus', { action: running ? 'stop' : 'start' }).finally(() => setPending(false)).catch(() => {})
+        }}>
+        {running
+          ? <span aria-hidden="true" className="tb-focus-pulse size-2 shrink-0 rounded-full bg-[var(--tb-warm)]" />
+          : <Icon name="play" filled className="size-3" />}
+        <span>{running ? '停止专注' : '开始专注'}</span>
+      </Button>
 
-        <div className="grid min-w-0 gap-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            {running ? <>
-              <span className="font-[family-name:var(--tb-display)] text-[26px] leading-none font-semibold tracking-[-0.025em] text-[var(--tb-text)] tabular-nums">
-                {stopwatch(elapsed)}
-              </span>
-              {reachedTarget && <span className="inline-flex items-center rounded-full border border-solid border-[var(--tb-success-border)] bg-[var(--tb-success-surface)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--tb-success)]">
-                已达 {targetMinutes}m 目标
-              </span>}
-            </> : <span className="font-[family-name:var(--tb-display)] text-[14.5px] font-semibold tracking-[-0.01em] text-[var(--tb-text)]">
-              专注时段
-            </span>}
-            {tracker.pointsPerMinute > 0 && <span className="inline-flex items-center rounded-full border border-solid border-[var(--tb-gold-border)] bg-[var(--tb-gold-surface)] px-2 py-0.5 text-[11.5px] leading-none font-semibold tabular-nums text-[var(--tb-gold)]">
-              {projectedPoints > 0 ? `今日预计 +${projectedPoints}分` : `${tracker.pointsPerMinute} 分/分钟`}
-            </span>}
-          </div>
-          <button data-focus-rate type="button" onClick={() => open({ type: 'focusRate' })} title={hint} aria-label={'调整专注积分。' + hint}
-            className="inline-flex w-fit max-w-full cursor-pointer items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-1 py-0.5 -ml-1 text-left font-[inherit] text-[12.5px] tabular-nums text-[var(--tb-muted)] transition-colors hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
-            <Icon name="clock" className="size-3.5 shrink-0 text-[var(--tb-subtle)]" />
-            <span className="whitespace-nowrap">今日 {duration(todayTotal)} · 本月 {duration(monthTotal)}</span>
-          </button>
-        </div>
-      </div>
-
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <div role="group" aria-label="专注节奏参考"
-          className="inline-flex items-center gap-0.5 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-segment-track)] p-[3px]">
-          {focusTargets.map(option => {
-            const active = targetMinutes === option.minutes
-            return <button key={option.minutes} type="button" aria-pressed={active} onClick={() => setTargetMinutes(option.minutes)}
-              className={'min-h-[26px] cursor-pointer rounded-[6px] border-0 px-2.5 py-0.5 font-[inherit] text-[12px] tabular-nums transition-[background-color,color] duration-150 ' +
-                (active
-                  ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-shadow-xs)]'
-                  : 'bg-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
-              {option.label}
-            </button>
-          })}
-        </div>
+      <div className="flex min-w-0 flex-1 flex-col items-end gap-0.5 text-right">
+        {running ? <span className="font-[family-name:var(--tb-display)] text-[20px] leading-none font-semibold tracking-[-0.025em] text-[var(--tb-text)] tabular-nums">
+          {stopwatch(elapsed)}
+        </span> : tracker.pointsPerMinute > 0 && <span className="text-[11px] leading-none font-medium tabular-nums text-[var(--tb-gold)]">
+          {projectedPoints > 0 ? `预计 +${projectedPoints}分` : `${tracker.pointsPerMinute} 分/分钟`}
+        </span>}
+        <button data-focus-rate type="button" onClick={() => open({ type: 'focusRate' })} title={hint} aria-label={'调整专注积分。' + hint}
+          className="-mr-1 inline-flex max-w-full cursor-pointer items-center gap-1 rounded-[6px] border-0 bg-transparent px-1 py-0.5 text-right font-[inherit] text-[12px] leading-tight tabular-nums text-[var(--tb-muted)] transition-colors hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
+          <Icon name="clock" className="size-3 shrink-0 text-[var(--tb-subtle)]" />
+          <span className="truncate">今日 {duration(todayTotal)} · 本月 {duration(monthTotal)}</span>
+        </button>
       </div>
     </div>
 
-    {(running || todayTotal > 0) && <div aria-hidden="true" className="mt-3.5 h-[3px] w-full overflow-hidden rounded-full bg-[var(--tb-surface-2)]">
-      <div className={'h-full rounded-full transition-[width] duration-300 ' + (reachedTarget ? 'bg-[var(--tb-success)]' : 'bg-[var(--tb-warm)]')}
-        style={{ width: `${Math.max(progressRatio > 0 ? 3 : 0, Math.round(progressRatio * 100))}%` }} />
+    {(running || todayTotal > 0) && <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--tb-surface-2)]">
+      <div className="h-full bg-[var(--tb-warm)] transition-[width] duration-300"
+        style={{ width: `${Math.max(progressRatio > 0 ? 4 : 0, Math.round(progressRatio * 100))}%` }} />
     </div>}
   </section>
 }
 
-function TaskRow({ task, childrenRows, call, openDrawer, planName, move, toast }: {
-  task: Todo; childrenRows?: Todo[]; call: Call; openDrawer: OpenDrawer; planName: (item: Todo) => string | undefined; move: boolean; toast: ViewProps['toast']
+function TaskRow({ task, childrenRows, call, openDrawer, planName, move, toast, sortable, onReorderSubtasks }: {
+  task: Todo
+  childrenRows?: Todo[]
+  call: Call
+  openDrawer: OpenDrawer
+  planName: (item: Todo) => string | undefined
+  move: boolean
+  toast: ViewProps['toast']
+  sortable?: ReturnType<typeof useSortableList>
+  onReorderSubtasks?: (nextIds: string[]) => void
 }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(task.text)
@@ -146,40 +117,95 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, move, toast }
   }
   const reminderTime = task.reminder && reminderDisplay(task.reminder)
   const plan = planName(task)
-  return <div data-todo-id={task.id} data-todo-row className="min-w-0">
-    <div className="group/row grid min-w-0 cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 rounded-[10px] px-3 py-3 transition-[background-color,box-shadow] duration-150 hover:bg-[var(--tb-surface)] hover:shadow-[var(--tb-shadow-xs)]" onClick={open}>
-      <div className="pt-[3px]" onClick={e => e.stopPropagation()}>
+  const subList = childrenRows ?? []
+  const subSort = useSortableList('todo:sub:' + task.id, subList.map(row => row.id), nextIds => onReorderSubtasks?.(nextIds), !onReorderSubtasks)
+  const dragging = sortable?.isDragging(task.id) ?? false
+  const dropPos = sortable?.dropPosition(task.id) ?? null
+  const canDrag = Boolean(sortable) && !editing
+
+  return <div data-todo-id={task.id} data-todo-row
+    {...(sortable ? sortable.itemProps(task.id, { disabled: editing }) : {})}
+    className={'relative min-w-0 transition-opacity duration-150 ' + (dragging ? 'opacity-40' : '')}>
+    <DropLine position={dropPos} />
+    <div className={'group/row relative grid min-w-0 cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2.5 py-2.5 pr-3.5 pl-4 transition-colors duration-100 hover:bg-[var(--tb-row-hover)] ' +
+      (canDrag ? 'active:cursor-grabbing' : '')}
+      onClick={open}>
+      {canDrag && <DragGrip className="!top-[19px] !translate-y-0" />}
+      <div className="mt-[2.5px]" onClick={e => e.stopPropagation()}>
         <Checkbox tone={task.done ? 'success' : 'default'} aria-label={(task.done ? '重新打开 ' : '完成 ') + task.text} checked={task.done} disabled={pending} onChange={e => {
           const done = e.currentTarget.checked
           setPending(true)
           void call('toggleTodo', { id: task.id, done }).then(() => { if (done) toast?.('已完成') }, () => {}).finally(() => setPending(false))
         }} />
       </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
+      <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
         {editing ? <form className="min-w-[min(12rem,100%)] flex-1" onClick={e => e.stopPropagation()} onSubmit={e => { e.preventDefault(); save() }}>
-          <Input name="inlineTitle" aria-label="编辑待办标题" value={draft} autoFocus className="w-full min-w-0 !py-1"
+          <Input name="inlineTitle" aria-label="编辑待办标题" value={draft} autoFocus className="w-full min-w-0 !py-0.5 !text-[14px]"
             onFocus={e => e.currentTarget.select()} onChange={e => setDraft(e.currentTarget.value)} onBlur={save}
             onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setEditing(false) } }} />
-        </form> : <button type="button" data-task-title className={'min-w-[min(10rem,100%)] flex-1 cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-[14.5px] leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere] ' + (task.done ? 'text-[var(--tb-muted)] line-through decoration-[var(--tb-subtle)]' : 'font-normal text-[var(--tb-text)]')}
-          onClick={e => { e.stopPropagation(); clearTimeout(timer.current); if (!e.detail) open(); else if (e.detail === 1) timer.current = setTimeout(open, 240) }}
+        </form> : <button type="button" data-task-title
+          className={'min-w-[min(9rem,100%)] flex-1 cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-[14px] leading-[22px] whitespace-pre-wrap [overflow-wrap:anywhere] ' +
+            (task.done ? 'text-[var(--tb-muted)] line-through decoration-[var(--tb-subtle)]' : 'font-normal text-[var(--tb-text)]')}
+          onClick={e => { e.stopPropagation(); clearTimeout(timer.current); if (!e.detail) open(); else if (e.detail === 1) timer.current = setTimeout(open, 220) }}
           onDoubleClick={e => { e.stopPropagation(); clearTimeout(timer.current); setDraft(task.text); setEditing(true) }}>{task.text}</button>}
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-[var(--tb-muted)]">
-          {task.reminder && <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2 py-0.5 text-[11.5px] leading-none tabular-nums text-[var(--tb-muted)]">
+        <div className="mt-[1px] flex min-w-0 shrink-0 flex-wrap items-center gap-1.5 text-[11.5px] text-[var(--tb-muted)]">
+          {task.reminder && <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2 py-[2px] text-[11px] leading-tight tabular-nums text-[var(--tb-muted)]">
             <Icon name="clock" className="size-3 text-[var(--tb-subtle)]" />
             {reminderTime != null ? localTime.format(reminderTime) : task.reminder.time}
           </span>}
-          {plan && <span className="max-w-[12rem] truncate rounded-full bg-[var(--tb-surface-2)] px-2 py-0.5 text-[11.5px] leading-none text-[var(--tb-muted)]" title={plan}>{plan}</span>}
+          {plan && <span className="max-w-[11rem] truncate rounded-full bg-[var(--tb-surface-2)] px-2 py-[2px] text-[11px] leading-tight text-[var(--tb-muted)]" title={plan}>{plan}</span>}
           <PointBadge points={task.rewardPoints} />
-          {move && !task.done && <Button tone="quiet" className={quiet + ' ' + reveal + ' !text-[var(--tb-warm)] hover:!bg-[var(--tb-warm-surface)]'} onClick={e => {
+          {move && !task.done && <Button tone="quiet" className={'!min-h-[24px] !-my-[1px] !gap-1 !px-2 !py-0 !text-[11.5px] ' + reveal + ' !text-[var(--tb-warm)] hover:!bg-[var(--tb-warm-surface)]'} onClick={e => {
             e.stopPropagation()
-            void call('postpone', { ids: [task.id, ...(childrenRows ?? []).filter(row => !row.done).map(row => row.id)] }).then(() => toast?.('已移到今日'), () => {})
+            void call('postpone', { ids: [task.id, ...subList.filter(row => !row.done).map(row => row.id)] }).then(() => toast?.('已移到今日'), () => {})
           }}>→ 今日</Button>}
         </div>
       </div>
     </div>
-    {childrenRows && childrenRows.length > 0 && <div className="ml-6 mt-0.5 min-w-0 border-0 border-l-2 border-solid border-[var(--tb-border)] pl-2">
-      {childrenRows.map(child => <TaskRow key={child.id} task={child} {...{ call, openDrawer, planName, move, toast }} />)}
+    {subList.length > 0 && <div className={'min-w-0 border-0 border-t border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/55 pl-6 ' + dividers}>
+      {subList.map(child => <TaskRow key={child.id} task={child} sortable={subList.length > 1 ? subSort : undefined}
+        {...{ call, openDrawer, planName, move, toast }} />)}
     </div>}
+  </div>
+}
+
+function TaskGroupList({ groupKey, items, move = false, byId, call, openDrawer, planName, toast, allowReorder = true }: {
+  groupKey: string
+  items: Todo[]
+  move?: boolean
+  byId: ReadonlyMap<string, Todo>
+  call: Call
+  openDrawer: OpenDrawer
+  planName: (item: Todo) => string | undefined
+  toast: ViewProps['toast']
+  allowReorder?: boolean
+}) {
+  const ordered = (rows: Todo[]) => [...rows].sort((a, b) => {
+    if (allowReorder) {
+      const ao = a.sortOrder, bo = b.sortOrder
+      if (ao !== undefined && bo !== undefined && ao !== bo) return ao - bo
+      if (ao !== undefined && bo === undefined) return -1
+      if (ao === undefined && bo !== undefined) return 1
+    }
+    const aDate = taskDay(a, byId) ?? '9999', bDate = taskDay(b, byId) ?? '9999'
+    return aDate < bDate ? -1 : aDate > bDate ? 1 : b.createdAt - a.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  })
+
+  const map = new Map(items.map(row => [row.id, row]))
+  const children = new Map<string, Todo[]>()
+  const parents = ordered(items).filter(row => {
+    if (!row.parentId || !map.has(row.parentId) || map.get(row.parentId)?.parentId) return true
+    appendGroup(children, row.parentId, row)
+    return false
+  })
+  const reorder = (nextIds: string[]) => { void call('reorder', { kind: 'todo', ids: nextIds }).catch(() => {}) }
+  const sortable = useSortableList(groupKey, parents.map(row => row.id), reorder, !allowReorder)
+
+  return <div className={'min-w-0 ' + dividers}>
+    {parents.map(task => <TaskRow key={task.id} task={task} childrenRows={children.get(task.id)}
+      sortable={allowReorder && parents.length > 1 ? sortable : undefined}
+      onReorderSubtasks={allowReorder ? reorder : undefined}
+      {...{ call, openDrawer, move, planName, toast }} />)}
   </div>
 }
 
@@ -197,48 +223,66 @@ function habitStreak(habit: Habit, today: string) {
 }
 
 function HabitList({ state, call, open }: ViewProps) {
-  const habits = state.docs.todos.habits.filter(row => live(row) && !row.archived)
+  const habits = sortByOrder(state.docs.todos.habits.filter(row => live(row) && !row.archived))
   const doneCount = habits.filter(habit => habit.completedDates.includes(state.today)).length
   const [pending, setPending] = useState<string[]>([])
+  const sortable = useSortableList('habit:active', habits.map(h => h.id), nextIds => {
+    void call('reorder', { kind: 'habit', ids: nextIds }).catch(() => {})
+  })
   return <Section title="每日习惯" count={habits.length ? undefined : 0}
-    actions={<div className="flex items-center gap-1.5">
-      {habits.length > 0 && <span className="text-[12px] font-medium tabular-nums text-[var(--tb-muted)]">{doneCount}/{habits.length}</span>}
-      <Button tone="quiet" className={quiet} onClick={() => open({ type: 'habit' })}><Icon name="plus" />新建习惯</Button>
+    actions={<div className="flex items-center gap-1">
+      {habits.length > 0 && <span className="pr-1 text-[11.5px] font-medium tabular-nums text-[var(--tb-muted)]">{doneCount}/{habits.length}</span>}
+      <Button tone="quiet" className={quiet} onClick={() => open({ type: 'habit' })}><Icon name="plus" />新建</Button>
     </div>}>
-    {!habits.length && <p className={muted + ' rounded-[10px] border border-dashed border-[var(--tb-border-strong)] bg-[var(--tb-surface-subtle)] px-3.5 py-3 text-[13px]'}>添加每天想坚持的小事，打卡会自动累计连胜。</p>}
-    {habits.length > 0 && <div className="grid min-w-0 gap-1">{habits.map(habit => {
+    {!habits.length && <p className={muted + ' rounded-[9px] border border-dashed border-[var(--tb-border-strong)] bg-[var(--tb-surface-subtle)] px-3 py-2.5 text-[12.5px]'}>添加每天想坚持的小事，打卡会自动累计连胜。</p>}
+    {habits.length > 0 && <div className="grid min-w-0 gap-0.5">{habits.map(habit => {
       const checked = habit.completedDates.includes(state.today)
       const streak = habitStreak(habit, state.today)
+      const dragging = sortable.isDragging(habit.id)
       return <div key={habit.id} data-habit-id={habit.id}
-        className={'group/row flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 rounded-[9px] px-2.5 py-2 transition-colors ' +
-          (checked ? 'bg-[var(--tb-success-surface)]/55' : 'hover:bg-[var(--tb-nav-hover)]')}>
+        {...sortable.itemProps(habit.id)}
+        className={'group/row relative flex min-w-0 items-center gap-2 rounded-[8px] py-1.5 pr-1.5 pl-2.5 transition-[background-color,opacity] duration-100 ' +
+          (dragging ? 'opacity-40 ' : '') +
+          (checked ? 'bg-[var(--tb-success-surface)]/50' : 'hover:bg-[var(--tb-nav-hover)]')}>
+        <DropLine position={sortable.dropPosition(habit.id)} />
+        {habits.length > 1 && <DragGrip className="!left-[1px]" />}
         <Checkbox shape="circle" tone="success" aria-label={'打卡 ' + habit.name} checked={checked} disabled={pending.includes(habit.id)} onChange={() => {
           setPending(ids => [...ids, habit.id])
           void call('checkHabit', { id: habit.id, day: state.today }).catch(() => {}).finally(() => setPending(ids => ids.filter(id => id !== habit.id)))
         }} />
-        <span className={'min-w-[min(5em,100%)] flex-1 text-[13.5px] leading-[1.45] [overflow-wrap:anywhere] ' + (checked ? 'font-medium text-[var(--tb-muted)] line-through decoration-[var(--tb-subtle)]' : 'font-medium text-[var(--tb-text)]')}>{habit.name}</span>
-        <span className={'inline-flex items-center gap-0.5 text-[11.5px] font-medium tabular-nums ' + (streak > 0 ? 'text-[var(--tb-warm)]' : 'text-[var(--tb-subtle)]')}>
+        <span className={'min-w-0 flex-1 text-[13.5px] leading-[1.45] [overflow-wrap:anywhere] ' + (checked ? 'font-normal text-[var(--tb-muted)] line-through decoration-[var(--tb-subtle)]' : 'font-medium text-[var(--tb-text)]')}>{habit.name}</span>
+        <span className={'inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium tabular-nums ' + (streak > 0 ? 'text-[var(--tb-warm)]' : 'text-[var(--tb-subtle)]')}>
           {streak > 0 && <Icon name="flame" className="size-3" />}
           {streak} 天
         </span>
         <PointBadge points={habit.rewardPoints} />
-        <IconButton label={'编辑习惯 ' + habit.name} className={quiet + ' ' + reveal} onClick={() => open({ type: 'habit', id: habit.id })}><Icon name="edit" /></IconButton>
+        <IconButton label={'编辑习惯 ' + habit.name} className={'!size-6 !min-h-6 !p-0 ' + reveal} onClick={() => open({ type: 'habit', id: habit.id })}><Icon name="edit" className="size-3.5" /></IconButton>
       </div>
     })}</div>}
   </Section>
 }
 
-function QuickAdd({ call, input, range, draft, onDraft, selection, onReminder, focusRequest }: {
-  call: Call; input: RefObject<HTMLInputElement | null>; range: TaskRange; draft: string; onDraft: (next: string) => void
-  selection: QuickReminder; onReminder: (next: QuickReminder) => void; focusRequest: number
+function QuickComposer({ call, input, range, draft, onDraft, selection, onReminder, onClose }: {
+  call: Call
+  input: RefObject<HTMLInputElement | null>
+  range: TaskRange
+  draft: string
+  onDraft: (next: string) => void
+  selection: QuickReminder
+  onReminder: (next: QuickReminder) => void
+  onClose: () => void
 }) {
   const [adding, setAdding] = useState(false)
   const [clock, setClock] = useState(Date.now)
   const [timeOpen, setTimeOpen] = useState(false)
   const reminder = selection === undefined ? defaultTodoReminder(clock, quickDays[range]) : selection
-  useEffect(() => { if (focusRequest) input.current?.focus() }, [focusRequest, input])
+
   useEffect(() => {
-    // Let a time draft survive a minute boundary without the clock replacing the value underneath it.
+    const frame = requestAnimationFrame(() => input.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [input])
+
+  useEffect(() => {
     if (timeOpen) return
     let timer: ReturnType<typeof setTimeout>
     const refresh = () => {
@@ -269,36 +313,47 @@ function QuickAdd({ call, input, range, draft, onDraft, selection, onReminder, f
     finally { setAdding(false) }
   }
 
-  const placeholder = range === 'today' ? '添加今日待办，按 Enter 快速录入…'
-    : range === 'week' ? '添加本周待办…'
-      : '添加未来待办…'
-  const chip = '!bg-[var(--tb-surface-subtle)] !border-[var(--tb-border)] hover:!border-[var(--tb-border-strong)]'
+  const placeholder = range === 'today' ? '输入今日待办，Enter 立即添加…'
+    : range === 'week' ? '输入本周待办…'
+      : '输入未来待办…'
+
   return <form data-quick-add
-    className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 rounded-[12px] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] p-2 shadow-[var(--tb-shadow-sm)] transition-[border-color,box-shadow] duration-150 focus-within:border-[var(--tb-warm)] focus-within:ring-3 focus-within:ring-[var(--tb-warm-surface)]"
+    className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 rounded-[11px] border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-surface)] p-1.5 shadow-[var(--tb-shadow-sm)] ring-2 ring-[var(--tb-warm-surface)]"
     onSubmit={event => { event.preventDefault(); void add() }}>
-    <div className="group flex min-w-0 flex-1 basis-48 items-center gap-1.5 pl-2 max-sm:basis-full">
-      <Icon name="plus" className="size-4 text-[var(--tb-muted)] transition-colors group-focus-within:text-[var(--tb-warm)]" />
+    <div className="group flex min-w-0 flex-1 basis-44 items-center gap-1.5 pl-2 max-sm:basis-full">
+      <Icon name="plus" className="size-3.5 text-[var(--tb-warm)]" />
       <Input ref={input} aria-label="添加待办" placeholder={placeholder} value={draft} readOnly={adding} onChange={event => onDraft(event.currentTarget.value)}
         onKeyDown={event => {
+          if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+            event.preventDefault()
+            event.stopPropagation()
+            if (!draft.trim()) onClose()
+            else onDraft('')
+            return
+          }
           if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
           event.preventDefault()
           if (!event.repeat) event.currentTarget.form?.requestSubmit()
         }}
-        className="flex-1 !border-0 !bg-transparent !px-1 !py-1.5 !text-[14.5px] !shadow-none !ring-0" />
+        className="flex-1 !border-0 !bg-transparent !px-1 !py-1 !text-[14px] !shadow-none !ring-0" />
     </div>
     <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
-      {reminder ? <>
-        <DatePicker compact className={chip} name="quickReminderDate" aria-label={'提醒日期 ' + reminder.date} value={reminder.date} today={dayKey(clock)}
+      {reminder ? <div className="inline-flex max-w-full items-center gap-0.5 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-[2px]">
+        <DatePicker compact className="!border-0 !bg-transparent !shadow-none" name="quickReminderDate" aria-label={'提醒日期 ' + reminder.date} value={reminder.date} today={dayKey(clock)}
           disabled={adding} onChange={date => onReminder({ ...reminder, date })} />
-        <TimePicker compact className={chip} name="quickReminderTime" aria-label={'提醒时间 ' + reminder.time} value={reminder.time}
+        <span aria-hidden="true" className="h-3.5 w-px bg-[var(--tb-border)]" />
+        <TimePicker compact className="!border-0 !bg-transparent !shadow-none" name="quickReminderTime" aria-label={'提醒时间 ' + reminder.time} value={reminder.time}
           disabled={adding} onOpenChange={setTimeOpen} onChange={time => onReminder({ ...reminder, time })} />
-        <IconButton label="清除提醒" disabled={adding} onClick={() => { setTimeOpen(false); onReminder(null); input.current?.focus() }}>
-          <Icon name="close" className="size-3.5" />
+        <IconButton label="清除提醒" title="清除提醒" className="!size-6 !rounded-[6px]" disabled={adding} onClick={() => { setTimeOpen(false); onReminder(null); input.current?.focus() }}>
+          <Icon name="close" className="size-3" />
         </IconButton>
-      </> : <Button tone="quiet" disabled={adding} className="!min-h-[30px] !px-2.5 !py-1 !text-[12px]" onClick={() => onReminder(undefined)}>
-        <Icon name="clock" className="size-3.5" />+30 分钟提醒
+      </div> : <Button tone="quiet" disabled={adding} className="!min-h-[26px] !px-2 !py-0.5 !text-[11.5px]" onClick={() => onReminder(undefined)}>
+        <Icon name="clock" className="size-3" />+30 分钟提醒
       </Button>}
-      <Button type="submit" tone="primary" disabled={adding || !draft.trim()} className="!min-h-[32px] !px-3.5 !py-1">添加</Button>
+      <Button type="submit" tone="primary" disabled={adding || !draft.trim()} className="!min-h-[28px] !px-3 !py-0.5 !text-[12.5px]">添加</Button>
+      <IconButton label="收起添加栏" title="收起 (Esc)" className="!size-7" disabled={adding} onClick={onClose}>
+        <Icon name="close" className="size-3.5" />
+      </IconButton>
     </div>
   </form>
 }
@@ -309,6 +364,19 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
   manageReflections: () => void; focusRequest: number
 }) {
   const [moving, setMoving] = useState(false)
+  const [composerOpen, setComposerOpen] = useState(() => Boolean(draft.trim()))
+  const handledFocus = useRef(0)
+
+  useEffect(() => {
+    if (focusRequest > handledFocus.current) {
+      handledFocus.current = focusRequest
+      setComposerOpen(true)
+      requestAnimationFrame(() => input.current?.focus())
+    }
+  }, [focusRequest, input])
+
+  const showComposer = composerOpen || Boolean(draft.trim())
+
   const { today } = state
   const all = state.docs.todos.todos.filter(live)
   const byId = new Map(all.map(row => [row.id, row]))
@@ -318,147 +386,160 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
   const planName = (row: Todo) => planNames.get(row.planId ?? '')
   const overdue = grouped.today.filter(row => (taskDay(row, byId) ?? today) < today)
   const completed = all.filter(row => row.done && (row.doneAt !== null ? dayKey(row.doneAt) : taskDay(row, byId)) === today)
-  const ordered = (items: Todo[]) => [...items].sort((a, b) => {
-    const aDate = taskDay(a, byId) ?? '9999', bDate = taskDay(b, byId) ?? '9999'
-    return aDate < bDate ? -1 : aDate > bDate ? 1 : b.createdAt - a.createdAt
-  })
-  const renderList = (items: Todo[], move = false) => {
-    const map = new Map(items.map(row => [row.id, row]))
-    const children = new Map<string, Todo[]>()
-    const parents = ordered(items).filter(row => {
-      if (!row.parentId || !map.has(row.parentId) || map.get(row.parentId)?.parentId) return true
-      appendGroup(children, row.parentId, row)
-      return false
-    })
-    return <div className={'min-w-0 grid gap-0.5 ' + dividers}>{parents.map(task => <TaskRow key={task.id} task={task} childrenRows={children.get(task.id)}
-      {...{ call, openDrawer, move, planName, toast }} />)}</div>
-  }
+
   const sections = new Map<string, Todo[]>()
-  if (range !== 'today') for (const task of ordered(grouped[range])) {
-    const date = taskDay(task, byId)
-    const label = !date ? '未定日期' : range === 'future' ? (date.slice(0, 7) === today.slice(0, 7) ? '本月' : '更远 · ' + date.slice(0, 7))
-      : date === addDays(today, 1) ? '明天' : '周' + weekdayLabels[new Date(date + 'T00:00:00Z').getUTCDay()] + ' ' + date.slice(5)
-    appendGroup(sections, label, task)
+  if (range !== 'today') {
+    const dated = [...grouped[range]].sort((a, b) => {
+      const aDate = taskDay(a, byId) ?? '9999', bDate = taskDay(b, byId) ?? '9999'
+      return aDate < bDate ? -1 : aDate > bDate ? 1 : b.createdAt - a.createdAt
+    })
+    for (const task of dated) {
+      const date = taskDay(task, byId)
+      const label = !date ? '未定日期' : range === 'future' ? (date.slice(0, 7) === today.slice(0, 7) ? '本月' : '更远 · ' + date.slice(0, 7))
+        : date === addDays(today, 1) ? '明天' : '周' + weekdayLabels[new Date(date + 'T00:00:00Z').getUTCDay()] + ' ' + date.slice(5)
+      appendGroup(sections, label, task)
+    }
   }
 
   const todayDoneCount = completed.length
   const todayPendingCount = grouped.today.length
-  const heroTitle = range === 'today' ? formatMonthDay(today) : range === 'week' ? '本周安排' : '未来与待定'
-  const heroSub = range === 'today'
-    ? `已完成 ${todayDoneCount} 项 · 剩余 ${todayPendingCount} 项`
-    : range === 'week'
-      ? `未来 7 天待办 · 共 ${grouped.week.length} 项`
-      : `更远排期与未定日期 · 共 ${grouped.future.length} 项`
+  const todayTotalCount = todayDoneCount + todayPendingCount
 
-  return <div data-tasks-view={range} className="grid min-w-0 gap-5">
-    <header className="flex min-w-0 flex-wrap items-end justify-between gap-x-4 gap-y-3">
-      <div className="grid min-w-0 gap-1">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-2.5">
-          <h1 className="m-0 font-[family-name:var(--tb-display)] text-[24px] leading-[1.2] font-semibold tracking-[-0.02em] text-[var(--tb-text)]">
-            {heroTitle}
-          </h1>
-          {range === 'today' && <span className="text-[14px] font-medium text-[var(--tb-muted)]">{formatWeekday(today)}</span>}
-        </div>
-        <p className="m-0 text-[13px] leading-[1.45] tabular-nums text-[var(--tb-muted)]">{heroSub}</p>
+  const openComposer = () => {
+    setComposerOpen(true)
+    requestAnimationFrame(() => input.current?.focus())
+  }
+
+  const rangeHeader = <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+      <div role="group" aria-label="待办日期范围"
+        className="inline-flex max-w-full flex-wrap gap-0.5 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-segment-track)] p-[3px]">
+        {(Object.keys(ranges) as TaskRange[]).map(key => {
+          const active = range === key
+          return <button key={key} type="button" data-task-range={key} aria-pressed={active}
+            className={'inline-flex min-h-[28px] cursor-pointer items-baseline gap-1.5 rounded-[7px] border-0 px-3 py-1 font-[inherit] text-[13px] transition-[background-color,color,box-shadow] duration-150 ' +
+              (active
+                ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-segment-shadow)]'
+                : 'bg-transparent font-medium text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}
+            onClick={() => onRange(key)}>
+            {ranges[key]}
+            <span className={'text-[11.5px] font-medium tabular-nums ' + (active ? 'text-[var(--tb-text)]/80' : 'text-[var(--tb-subtle)]')}>{grouped[key].length}</span>
+          </button>
+        })}
       </div>
 
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <div role="group" aria-label="待办日期范围" className="inline-flex max-w-full flex-wrap gap-0.5 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-segment-track)] p-[3px]">
-          {(Object.keys(ranges) as TaskRange[]).map(key => {
-            const active = range === key
-            return <button key={key} type="button" data-task-range={key} aria-pressed={active}
-              className={'inline-flex min-h-[30px] cursor-pointer items-baseline gap-1.5 rounded-[7px] border-0 px-3 py-1 font-[inherit] text-[13px] transition-[background-color,color,box-shadow] duration-150 ' +
-                (active
-                  ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-shadow-xs)]'
-                  : 'bg-transparent font-medium text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}
-              onClick={() => onRange(key)}>
-              {ranges[key]}
-              <span className={'text-[11.5px] font-medium tabular-nums ' + (active ? 'text-[var(--tb-text)]/75' : 'text-[var(--tb-subtle)]')}>{grouped[key].length}</span>
-            </button>
-          })}
-        </div>
-        <Button tone="neutral" className="!min-h-[34px] !px-3 !text-[12.5px]" onClick={() => open({ type: 'todo' })}><Icon name="plus" className="size-3.5" />新建待办</Button>
-      </div>
-    </header>
+      {range === 'today' && <div className="flex min-w-0 items-center gap-2 text-[12.5px] text-[var(--tb-muted)]">
+        <span className="font-medium text-[var(--tb-text)]/85">{formatMonthDay(today)}</span>
+        <span className="text-[var(--tb-subtle)]">{formatWeekday(today)}</span>
+        {todayDoneCount > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-[var(--tb-success-surface)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--tb-success)]">
+          <Icon name="check" className="size-3" />
+          {todayDoneCount}/{todayTotalCount}
+        </span>}
+      </div>}
+    </div>
 
-    {range === 'today' && <FocusHero tracker={state.settings.focusTracker} {...{ call, open }} />}
+    <div className="flex shrink-0 items-center gap-1.5">
+      <Button tone="primary" data-quick-add-trigger title="添加待办 (N / Ctrl+N)"
+        className="!min-h-[30px] !rounded-[8px] !px-2.5 !py-1 !text-[12.5px]"
+        onClick={openComposer}>
+        <Icon name="plus" className="size-3.5" />添加
+      </Button>
+      <IconButton label="完整新建待办" title="完整新建待办（重复/规划/积分）"
+        className="!size-[30px] !border-[var(--tb-border)] !bg-[var(--tb-surface)] hover:!border-[var(--tb-border-strong)]"
+        onClick={() => open({ type: 'todo' })}>
+        <Icon name="more" className="size-3.5" />
+      </IconButton>
+    </div>
+  </div>
 
-    <QuickAdd {...{ call, input, range, draft, onDraft, selection, onReminder, focusRequest }} />
+  const composerNode = showComposer && <QuickComposer {...{ call, input, range, draft, onDraft, selection, onReminder }}
+    onClose={() => { setComposerOpen(false); if (!draft.trim()) onReminder(undefined) }} />
 
-    {range === 'today' ? <div className="grid min-w-0 items-start gap-6 @min-[960px]/workspace:grid-cols-[minmax(0,1fr)_344px]">
-      <section className="grid min-w-0 gap-3.5">
-        <div className="flex min-w-0 items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <h2 className="m-0 font-[family-name:var(--tb-display)] text-[15px] font-semibold tracking-[-0.01em] text-[var(--tb-text)]">今日待办</h2>
-            <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-0.5 text-[11.5px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">
-              {grouped.today.length}
-            </span>
-          </div>
-          {todayDoneCount > 0 && todayPendingCount > 0 && <span className="text-[12px] tabular-nums text-[var(--tb-subtle)]">
-            今日进度 {todayDoneCount}/{todayDoneCount + todayPendingCount}
-          </span>}
-        </div>
+  return <div data-tasks-view={range} className="grid min-w-0 gap-4">
+    {range === 'today' ? <div className="grid min-w-0 items-start gap-5 @min-[920px]/workspace:grid-cols-[minmax(0,1fr)_332px]">
+      <section className="grid min-w-0 gap-3">
+        {rangeHeader}
+        {composerNode}
 
-        {overdue.length > 0 && <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-[10px] border border-solid border-[var(--tb-warning)]/25 bg-[var(--tb-warning-surface)] px-3.5 py-2 text-[13px] text-[var(--tb-warning)]">
+        {overdue.length > 0 && <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-[10px] border border-solid border-[var(--tb-warning)]/25 bg-[var(--tb-warning-surface)] px-3.5 py-2 text-[12.5px] text-[var(--tb-warning)]">
           <span className="inline-flex items-center gap-1.5 font-medium">
             <Icon name="alert" className="size-3.5" />
             {overdue.length} 项待顺延
           </span>
-          <Button tone="neutral" className="!min-h-7 !border-[var(--tb-warning)]/30 !bg-[var(--tb-surface)] !px-2.5 !py-0.5 !text-[12px] !text-[var(--tb-warning)]" disabled={moving} onClick={() => {
+          <Button tone="neutral" className="!min-h-[26px] !border-[var(--tb-warning)]/30 !bg-[var(--tb-surface)] !px-2.5 !py-0.5 !text-[12px] !text-[var(--tb-warning)]" disabled={moving} onClick={() => {
             setMoving(true)
             void call('postpone', { ids: overdue.map(row => row.id) }).then(() => toast?.('已顺延今日'), () => {}).finally(() => setMoving(false))
           }}>顺延今日</Button>
         </div>}
 
-        {grouped.today.length ? renderList(grouped.today) : <div className="grid min-w-0 justify-items-start gap-3 rounded-[14px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-6 py-7 shadow-[var(--tb-shadow-sm)]">
-          <div className={'grid size-10 place-items-center rounded-[11px] border border-solid ' +
-            (todayDoneCount > 0
-              ? 'border-[var(--tb-success-border)] bg-[var(--tb-success-surface)] text-[var(--tb-success)]'
-              : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)]')}>
-            <Icon name={todayDoneCount > 0 ? 'check' : 'today'} className="size-5" />
+        {grouped.today.length ? <div className={listCard}>
+          <TaskGroupList groupKey="todo:today" items={grouped.today} {...{ byId, call, openDrawer, planName, toast }} />
+        </div> : <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-3.5 shadow-[var(--tb-shadow-sm)]">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className={'grid size-8 shrink-0 place-items-center rounded-[9px] border border-solid ' +
+              (todayDoneCount > 0
+                ? 'border-[var(--tb-success-border)] bg-[var(--tb-success-surface)] text-[var(--tb-success)]'
+                : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)]')}>
+              <Icon name={todayDoneCount > 0 ? 'check' : 'today'} className="size-4" />
+            </span>
+            <div className="grid min-w-0 gap-0.5">
+              <span className="text-[14px] font-semibold text-[var(--tb-text)]">
+                {todayDoneCount > 0 ? '今日待办已清空' : '今日暂无待办'}
+              </span>
+              <span className="text-[12.5px] text-[var(--tb-muted)]">
+                {todayDoneCount > 0 ? `已完成 ${todayDoneCount} 项，按 N 随时补充或看看本周安排。` : '按 N 快速添加，或从本周安排里挑几项移到今天。'}
+              </span>
+            </div>
           </div>
-          <div className="grid gap-1">
-            <h3 className="m-0 font-[family-name:var(--tb-display)] text-[16px] font-semibold text-[var(--tb-text)]">
-              {todayDoneCount > 0 ? '今日待办已清空' : '今天还没有待办'}
-            </h3>
-            <p className="m-0 max-w-[44ch] text-[13.5px] leading-[1.6] text-[var(--tb-muted)]">
-              {todayDoneCount > 0
-                ? `今天已完成 ${todayDoneCount} 项任务。可以进入一段专注时段，或看看本周安排。`
-                : '在上方输入框快速记下今天最重要的事，或从本周安排里挑几项移到今天。'}
-            </p>
-          </div>
-          {grouped.week.length > 0 && <div className="flex flex-wrap items-center gap-2 pt-0.5">
-            <Button tone="neutral" className="!min-h-8 !text-[12.5px]" onClick={() => onRange('week')}>
-              查看本周 {grouped.week.length} 项
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            {grouped.week.length > 0 && <Button tone="neutral" className="!min-h-7 !px-2.5 !text-[12px]" onClick={() => onRange('week')}>
+              本周 {grouped.week.length} 项
+            </Button>}
+            <Button tone="quiet" className={quiet + ' !text-[var(--tb-warm)] hover:!bg-[var(--tb-warm-surface)]'} onClick={openComposer}>
+              <Icon name="plus" className="size-3.5" />记一件
             </Button>
-          </div>}
+          </div>
         </div>}
 
-        {completed.length > 0 && <details className="group/done min-w-0 rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-3 py-2">
-          <summary className="flex cursor-pointer list-none items-center gap-2 px-1 py-1 text-[13px] font-medium text-[var(--tb-muted)] select-none hover:text-[var(--tb-text)]">
+        {completed.length > 0 && <details className="group/done min-w-0 overflow-hidden rounded-[11px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)]">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-3.5 py-2 text-[12.5px] font-medium text-[var(--tb-muted)] select-none transition-colors hover:text-[var(--tb-text)]">
             <Icon name="chevron" className="size-3.5 text-[var(--tb-subtle)] transition-transform duration-150 group-open/done:rotate-90" />
-            <span>已完成 ({completed.length})</span>
+            <span>今日已完成</span>
+            <span className="rounded-full bg-[var(--tb-surface-2)] px-1.5 py-0.5 text-[11px] leading-none tabular-nums text-[var(--tb-muted)]">{completed.length}</span>
           </summary>
-          <div className="mt-1.5 border-0 border-t border-solid border-[var(--tb-border)] pt-1.5">
-            {renderList(completed)}
+          <div className="border-0 border-t border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface)]/55">
+            <TaskGroupList groupKey="todo:done" items={completed} allowReorder={false} {...{ byId, call, openDrawer, planName, toast }} />
           </div>
         </details>}
       </section>
 
-      <aside className="grid min-w-0 gap-5 rounded-[14px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-5 shadow-[var(--tb-shadow-sm)]">
-        <HabitList {...{ state, call, open, toast }} />
-        <div className="border-0 border-t border-solid border-[var(--tb-border)] pt-5">
-          <TodayReflections {...{ state, call, open, toast }} manage={manageReflections} />
+      <aside className="grid min-w-0 gap-3.5">
+        <FocusWidget tracker={state.settings.focusTracker} {...{ call, open }} />
+        <div className="grid min-w-0 gap-4 rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-4 shadow-[var(--tb-shadow-sm)]">
+          <HabitList {...{ state, call, open, toast }} />
+          <div className="border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-3.5">
+            <TodayReflections {...{ state, call, open, toast }} manage={manageReflections} />
+          </div>
         </div>
       </aside>
-    </div> : <div className="grid min-w-0 gap-5">
-      {!sections.size && <div className="grid min-w-0 justify-items-start gap-2 rounded-[14px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-6 py-7 shadow-[var(--tb-shadow-sm)]">
-        <h3 className="m-0 font-[family-name:var(--tb-display)] text-[15.5px] font-semibold text-[var(--tb-text)]">这段时间还没有待办</h3>
-        <p className={muted}>在上方输入新待办，自动排入当前时间段。</p>
+    </div> : <div className="grid min-w-0 gap-3.5">
+      {rangeHeader}
+      {composerNode}
+      {!sections.size ? <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-4 shadow-[var(--tb-shadow-sm)]">
+        <div className="grid gap-0.5">
+          <span className="text-[14px] font-semibold text-[var(--tb-text)]">这段时间还没有待办</span>
+          <span className="text-[12.5px] text-[var(--tb-muted)]">点击「添加」或按 N 安排新任务。</span>
+        </div>
+        <Button tone="neutral" className="!min-h-7 !px-2.5 !text-[12px]" onClick={openComposer}><Icon name="plus" className="size-3.5" />添加待办</Button>
+      </div> : <div className={'grid min-w-0 items-start gap-4 ' + (sections.size > 1 ? '@min-[920px]/workspace:grid-cols-2' : '')}>
+        {[...sections].map(([label, tasks]) => <div key={label} className={listCard}>
+          <div className="flex items-center justify-between gap-2 border-0 border-b border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/65 px-3.5 py-2">
+            <h3 className="m-0 font-[family-name:var(--tb-display)] text-[13px] font-semibold text-[var(--tb-text)]">{label}</h3>
+            <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[2px] text-[11px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{tasks.length}</span>
+          </div>
+          <TaskGroupList groupKey={'todo:sec:' + range + ':' + label} items={tasks} move {...{ byId, call, openDrawer, planName, toast }} />
+        </div>)}
       </div>}
-      {[...sections].map(([label, tasks]) => <div key={label} className="rounded-[14px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-4 shadow-[var(--tb-shadow-sm)]">
-        <Section title={label} count={tasks.length}>{renderList(tasks, true)}</Section>
-      </div>)}
     </div>}
   </div>
 }

@@ -54,22 +54,22 @@ function ThoughtDetail({ item, call, open }: { item: Thought; call: Call; open: 
   }, next => next.title.trim() ? '' : '标题不能为空')
   const charCount = writing.value.content.replace(/\s+/g, '').length
 
-  return <article className="min-w-0 rounded-[14px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-5 shadow-[var(--tb-shadow-sm)] @min-[700px]/workspace:px-8 @min-[700px]/workspace:py-7">
-    <div className="mx-auto grid min-w-0 max-w-[68ch] gap-4">
-      <header className="grid min-w-0 gap-2 border-0 border-b border-solid border-[var(--tb-border)] pb-4">
+  return <article className="min-w-0 rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-5 shadow-[var(--tb-shadow-sm)] @min-[700px]/workspace:px-7 @min-[700px]/workspace:py-6">
+    <div className="mx-auto grid min-w-0 max-w-[68ch] gap-3.5">
+      <header className="grid min-w-0 gap-1.5 border-0 border-b border-solid border-[var(--tb-border-subtle)] pb-3.5">
         <div className="flex min-w-0 items-center gap-2">
           <Input aria-label="思考标题" value={writing.value.title}
-            className="w-full min-w-0 flex-1 !border-transparent !bg-transparent !px-0 !py-0.5 !font-[family-name:var(--tb-display)] !text-[22px] !leading-[1.3] !font-semibold !tracking-[-0.02em] !shadow-none !ring-0"
+            className="w-full min-w-0 flex-1 !border-transparent !bg-transparent !px-0 !py-0.5 !font-[family-name:var(--tb-display)] !text-[20px] !leading-[1.3] !font-semibold !tracking-[-0.02em] !shadow-none !ring-0"
             onChange={event => writing.change({ title: event.currentTarget.value })} onBlur={() => { void writing.flush() }} />
           <div className="inline-flex shrink-0 items-center gap-0.5 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-segment-track)] p-[2px]">
             <button type="button" aria-pressed={!preview} onClick={() => setPreview(false)}
-              className={'min-h-6 cursor-pointer rounded-[6px] border-0 px-2 py-0.5 font-[inherit] text-[12px] transition-colors ' +
-                (!preview ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-shadow-xs)]' : 'bg-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
+              className={'min-h-6 cursor-pointer rounded-[6px] border-0 px-2.5 py-0.5 font-[inherit] text-[12px] transition-[background-color,color,box-shadow] ' +
+                (!preview ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-segment-shadow)]' : 'bg-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
               编辑
             </button>
             <button type="button" aria-pressed={preview} onClick={() => setPreview(true)}
-              className={'min-h-6 cursor-pointer rounded-[6px] border-0 px-2 py-0.5 font-[inherit] text-[12px] transition-colors ' +
-                (preview ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-shadow-xs)]' : 'bg-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
+              className={'min-h-6 cursor-pointer rounded-[6px] border-0 px-2.5 py-0.5 font-[inherit] text-[12px] transition-[background-color,color,box-shadow] ' +
+                (preview ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-segment-shadow)]' : 'bg-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
               预览
             </button>
           </div>
@@ -95,36 +95,38 @@ function ThoughtDetail({ item, call, open }: { item: Thought; call: Call; open: 
 export function Thinking({ state, call, open, selected, onSelect }: ViewProps & { selected: string; onSelect: (id: string) => void }) {
   const entries = [...state.docs.thoughts.thoughts.filter(live)].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt)
   const item = entries.find(row => row.id === selected) ?? entries[0]
-  return <div data-thinking-view className="grid min-w-0 items-start gap-6 @min-[680px]/workspace:grid-cols-[248px_minmax(0,1fr)]">
-    <aside className="grid min-w-0 gap-3 rounded-[14px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-3.5 shadow-[var(--tb-shadow-sm)]">
-      <Section title="主题思考" count={entries.length} actions={<Button tone="quiet" className={quiet} onClick={() => open({ type: 'thought' })}><Icon name="plus" />新建主题</Button>}>
-        {entries.length === 0 ? <p className={muted + ' px-1 text-[13px]'}>还没有笔记主题。</p>
-          : <div className="grid min-w-0 gap-1">
+  return <div data-thinking-view className="grid min-w-0 items-start gap-5 @min-[680px]/workspace:grid-cols-[240px_minmax(0,1fr)]">
+    <aside className="grid min-w-0 gap-2.5 rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-3 shadow-[var(--tb-shadow-sm)]">
+      <Section title="主题思考" count={entries.length} actions={<Button tone="quiet" className={quiet} onClick={() => open({ type: 'thought' })}><Icon name="plus" />新建</Button>}>
+        {entries.length === 0 ? <p className={muted + ' px-1 text-[12.5px]'}>还没有笔记主题。</p>
+          : <div className="grid min-w-0 gap-0.5">
             {entries.map(row => {
               const active = row.id === item?.id
               const excerpt = row.content.trim().replace(/^#+\s*/gm, '').replace(/\s+/g, ' ')
               return <button key={row.id} type="button" aria-pressed={active} onClick={() => onSelect(row.id)}
-                className={'grid min-w-0 cursor-pointer gap-1 rounded-[10px] border border-solid px-2.5 py-2.5 text-left font-[inherit] transition-[background-color,border-color,box-shadow] duration-150 ' +
+                className={'grid min-w-0 cursor-pointer gap-1 rounded-[9px] border border-solid px-2.5 py-2 text-left font-[inherit] transition-[background-color,border-color,box-shadow] duration-150 ' +
                   (active
-                    ? 'border-[var(--tb-border-strong)] bg-[var(--tb-surface-subtle)] shadow-[var(--tb-shadow-xs)]'
+                    ? 'border-[var(--tb-border-strong)] bg-[var(--tb-segment-active)] shadow-[var(--tb-segment-shadow)]'
                     : 'border-transparent bg-transparent hover:bg-[var(--tb-nav-hover)]')}>
                 <div className="flex min-w-0 items-center gap-1.5">
                   {row.pinned && <Icon name="pin" className="size-3 shrink-0 text-[var(--tb-warm)]" />}
                   <span className={'min-w-0 flex-1 truncate text-[13.5px] ' + (active ? 'font-semibold text-[var(--tb-text)]' : 'font-medium text-[var(--tb-text)]/90')}>{row.title}</span>
                 </div>
-                {excerpt && <span className="line-clamp-2 text-[12px] leading-[1.45] text-[var(--tb-muted)]">{excerpt}</span>}
+                {excerpt && <span className="line-clamp-2 text-[11.5px] leading-[1.45] text-[var(--tb-muted)]">{excerpt}</span>}
               </button>
             })}
           </div>}
       </Section>
     </aside>
-    {item ? <ThoughtDetail key={item.id} {...{ item, open, call }} /> : <div className="grid min-w-0 justify-items-start gap-3 rounded-[14px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-6 py-8 shadow-[var(--tb-shadow-sm)]">
-      <div className="grid size-10 place-items-center rounded-[11px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)]">
-        <Icon name="thinking" className="size-5" />
-      </div>
-      <div className="grid gap-1">
-        <h2 className="m-0 font-[family-name:var(--tb-display)] text-[16px] font-semibold text-[var(--tb-text)]">留出安静的一页</h2>
-        <p className={muted}>新建一个主题，用来沉淀长期思考、读书笔记或项目方案。</p>
+    {item ? <ThoughtDetail key={item.id} {...{ item, open, call }} /> : <div className="flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-5 shadow-[var(--tb-shadow-sm)]">
+      <div className="flex min-w-0 items-center gap-3.5">
+        <div className="grid size-9 shrink-0 place-items-center rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)]">
+          <Icon name="thinking" className="size-4.5" />
+        </div>
+        <div className="grid gap-0.5">
+          <h2 className="m-0 font-[family-name:var(--tb-display)] text-[15px] font-semibold text-[var(--tb-text)]">留出安静的一页</h2>
+          <p className={muted + ' !text-[12.5px]'}>新建一个主题，用来沉淀长期思考、读书笔记或项目方案。</p>
+        </div>
       </div>
       <Button tone="primary" onClick={() => open({ type: 'thought' })}><Icon name="plus" />新建主题</Button>
     </div>}
@@ -154,32 +156,32 @@ export function Points({ state, call, open, toast }: ViewProps) {
     void call(method, { id }).then(() => toast?.(message), () => {}).finally(() => setPending(ids => ids.filter(key => key !== id)))
   }
 
-  return <div data-points-view className="grid min-w-0 items-start gap-6 @min-[820px]/workspace:grid-cols-[minmax(0,1fr)_356px]">
-    <div className="grid min-w-0 gap-5">
-      <Card className="relative min-w-0 overflow-hidden !bg-[linear-gradient(135deg,var(--tb-gold-surface)_0%,var(--tb-surface)_52%)] !p-6">
-        <div className="grid min-w-0 gap-4">
-          <div className="flex min-w-0 flex-wrap items-start justify-between gap-4">
-            <div className="grid gap-1">
-              <h1 className="m-0 text-[13.5px] font-semibold text-[var(--tb-muted)]">当前积分余额</h1>
-              <div className="flex items-baseline gap-2">
-                <p data-point-balance className="m-0 font-[family-name:var(--tb-display)] text-[46px] leading-[1.05] font-semibold tracking-[-0.03em] text-[var(--tb-text)] tabular-nums [overflow-wrap:anywhere]">{balance}</p>
-                <span className="text-[14px] font-medium text-[var(--tb-muted)]">分</span>
+  return <div data-points-view className="grid min-w-0 items-start gap-5 @min-[820px]/workspace:grid-cols-[minmax(0,1fr)_344px]">
+    <div className="grid min-w-0 gap-4">
+      <Card className="relative min-w-0 overflow-hidden !bg-[linear-gradient(135deg,var(--tb-gold-surface)_0%,var(--tb-surface)_52%)] !p-5">
+        <div className="grid min-w-0 gap-2.5">
+          <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+            <div className="grid gap-0.5">
+              <h1 className="m-0 text-[12.5px] font-semibold text-[var(--tb-muted)]">当前积分余额</h1>
+              <div className="flex items-baseline gap-1.5">
+                <p data-point-balance className="m-0 font-[family-name:var(--tb-display)] text-[38px] leading-[1.05] font-semibold tracking-[-0.03em] text-[var(--tb-text)] tabular-nums [overflow-wrap:anywhere]">{balance}</p>
+                <span className="text-[13px] font-medium text-[var(--tb-muted)]">分</span>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {todayEarned > 0 && <span className="inline-flex items-center rounded-full border border-solid border-[var(--tb-gold-border)] bg-[var(--tb-surface)] px-2.5 py-1 text-[12px] font-semibold tabular-nums text-[var(--tb-gold)]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {todayEarned > 0 && <span className="inline-flex items-center rounded-full border border-solid border-[var(--tb-gold-border)] bg-[var(--tb-surface)] px-2.5 py-0.5 text-[11.5px] font-semibold tabular-nums text-[var(--tb-gold)]">
                 今日 +{todayEarned}
               </span>}
-              {todaySpent < 0 && <span className="inline-flex items-center rounded-full border border-solid border-[var(--tb-danger-border)] bg-[var(--tb-surface)] px-2.5 py-1 text-[12px] font-semibold tabular-nums text-[var(--tb-danger)]">
+              {todaySpent < 0 && <span className="inline-flex items-center rounded-full border border-solid border-[var(--tb-danger-border)] bg-[var(--tb-surface)] px-2.5 py-0.5 text-[11.5px] font-semibold tabular-nums text-[var(--tb-danger)]">
                 今日 {todaySpent}
               </span>}
-              {pendingFocusPoints > 0 && <span className="inline-flex items-center gap-1 rounded-full border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-surface)] px-2.5 py-1 text-[12px] font-medium tabular-nums text-[var(--tb-warm)]">
+              {pendingFocusPoints > 0 && <span className="inline-flex items-center gap-1 rounded-full border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-surface)] px-2.5 py-0.5 text-[11.5px] font-medium tabular-nums text-[var(--tb-warm)]">
                 <Icon name="clock" className="size-3" />
                 明日专注预计 +{pendingFocusPoints} 分
               </span>}
             </div>
           </div>
-          <p className="m-0 text-[13px] leading-[1.6] text-[var(--tb-muted)]">
+          <p className="m-0 text-[12.5px] leading-[1.55] text-[var(--tb-muted)]">
             待办、规划和反思默认 0 分，仅在自定义设分项完成时入账；每日专注时长于次日自动兑换。
           </p>
         </div>

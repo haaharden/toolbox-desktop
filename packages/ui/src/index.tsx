@@ -26,7 +26,7 @@ function CloseIcon() {
 }
 
 export function Card({ className, ...props }: ComponentPropsWithoutRef<'div'>) {
-  return <div className={classes('rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-5 shadow-[var(--tb-shadow-sm)]', className)} {...props} />
+  return <div className={classes('rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-4 shadow-[var(--tb-shadow-sm)]', className)} {...props} />
 }
 
 type Tone = 'primary' | 'warm' | 'neutral' | 'quiet' | 'danger'
@@ -127,8 +127,8 @@ export function Checkbox({ children, className, shape = 'square', tone = 'defaul
 }) {
   const circle = shape === 'circle'
   const radius = circle ? 'rounded-full' : 'rounded-[5px]'
-  const size = circle ? 'size-[19px]' : 'size-[17px]'
-  const fill = circle ? 'bg-transparent' : 'bg-[var(--tb-surface-subtle)]'
+  const size = circle ? 'size-[18px]' : 'size-[17px]'
+  const fill = circle ? 'bg-transparent' : 'bg-transparent'
   return <label className={classes('inline-flex min-w-0 cursor-pointer items-center gap-2.5 text-[14px] [overflow-wrap:anywhere] has-disabled:cursor-default', circle && !children && '-m-1.5 p-1.5', className)}>
     <span className={classes('relative inline-flex shrink-0 transition-transform duration-150 motion-reduce:transition-none active:scale-90', size)}>
       <input {...props} type="checkbox" className={classes(
@@ -180,8 +180,8 @@ export function Tabs({ label, items, value, onChange }: {
         const selected = tab === active
         return <button key={tab.id} id={uid + '-tab-' + tab.id} type="button" role="tab" aria-selected={selected}
           aria-controls={selected ? uid + '-content-' + tab.id : undefined} tabIndex={selected ? 0 : -1}
-          className={classes('min-h-[28px] cursor-pointer rounded-[7px] border-0 px-3 py-1 font-[inherit] text-[13px] transition-[background-color,color,transform] duration-150 motion-reduce:transition-none active:scale-[0.985]', focus,
-            selected ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-shadow-xs)]' : 'bg-transparent font-normal text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}
+          className={classes('min-h-[28px] cursor-pointer rounded-[7px] border-0 px-3 py-1 font-[inherit] text-[13px] transition-[background-color,color,box-shadow,transform] duration-150 motion-reduce:transition-none active:scale-[0.985]', focus,
+            selected ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-segment-shadow)]' : 'bg-transparent font-normal text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}
           onClick={() => onChange(tab.id)} onKeyDown={event => move(event, index)}>{tab.label}</button>
       })}
     </div>

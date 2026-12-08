@@ -13,6 +13,7 @@ export const enumOf = <const T extends string>(...values: T[]): Decoder<T> => (v
 const defaultTo = <T>(decode: Decoder<T>, value: T | (() => T)): Decoder<T> => (input, path, known) =>
   input === undefined ? (typeof value === 'function' ? (value as () => T)() : value) : decode(input, path, known)
 const optional = <T>(decode: Decoder<T>): Decoder<T | null> => (v, p, k) => v === null || v === undefined ? null : decode(v, p, k)
+const omitUndefined = <T>(decode: Decoder<T>): Decoder<T | undefined> => (v, p, k) => v === undefined ? undefined : decode(v, p, k)
 const array = <T>(decode: Decoder<T>): Decoder<T[]> => defaultTo((value, path, known) =>
   Array.isArray(value) ? value.map((item, index) => decode(item, path + '[' + index + ']', known)) : invalid(path), () => [])
 const unique = <T extends { id: string }>(decode: Decoder<T>): Decoder<T[]> => (value, path, known) => {
@@ -23,8 +24,11 @@ const unique = <T extends { id: string }>(decode: Decoder<T>): Decoder<T[]> => (
 function object<S extends Record<string, Decoder<unknown>>>(shape: S): Decoder<Extensions & { [K in keyof S]: Decoded<S[K]> }> {
   return (value, path = '文档', known) => {
     const input = record(value, path)
-    const entries = Object.entries(shape).map(([key, decode]) => [key, decode(Object.hasOwn(input, key) ? input[key] : undefined, path + '.' + key, known)])
-    return { ...(known ? {} : input), ...Object.fromEntries(entries) } as Extensions & { [K in keyof S]: Decoded<S[K]> }
+    const entries = Object.entries(shape)
+      .map(([key, decode]) => [key, decode(Object.hasOwn(input, key) ? input[key] : undefined, path + '.' + key, known)] as const)
+      .filter(([, decoded]) => decoded !== undefined)
+    const base = known ? {} : Object.fromEntries(Object.entries(input).filter(([key]) => !Object.hasOwn(shape, key)))
+    return { ...base, ...Object.fromEntries(entries) } as Extensions & { [K in keyof S]: Decoded<S[K]> }
   }
 }
 const text = defaultTo(string, '')
@@ -75,18 +79,18 @@ export const todo = timestamped({ text: string, done: flag, doneAt: nullableInt,
   strongAlert: flag, pinned: flag, parentId: nullableString, planScope: optional(enumOf('day', 'backlog', 'week', 'month')),
   planTarget: nullableString, planId: nullableString, priority: defaultTo(enumOf(...priorities), 'p2'),
   energy: optional(enumOf(...energies)), timeSlot: optional(enumOf(...timeSlots)), nextStep: text, focusOrder: optional(focusSlot),
-  bucket: optional(enumOf('active', 'radar')), rewardPoints: zero })
+  bucket: optional(enumOf('active', 'radar')), rewardPoints: zero, sortOrder: omitUndefined(integer) })
 export const habitsKinds = ['daily', 'weekdays', 'weeklyCount'] as const
 export const habit = timestamped({ name: string, frequencyKind: defaultTo(enumOf(...habitsKinds), 'daily'), weekdays,
   weeklyTarget: defaultTo(integer, 3), reminderTime: nullableString, color: paint, completedDates: dates,
-  checkUpdatedAt: recentChecks, archived: flag, planId: nullableString, rewardPoints: zero })
+  checkUpdatedAt: recentChecks, archived: flag, planId: nullableString, rewardPoints: zero, sortOrder: omitUndefined(integer) })
 export const memo = timestamped({ content: string, archived: flag, archivedAt: nullableInt })
 export const planStatuses = ['idea', 'active', 'completed', 'archived'] as const
 export const horizonTypes = ['open', 'month', 'quarter', 'year', 'custom'] as const
 export const plan = timestamped({ title: string, note: text, done: flag, doneAt: nullableInt, parentId: nullableString,
   status: defaultTo(enumOf(...planStatuses), 'active'), horizonType: defaultTo(enumOf(...horizonTypes), 'open'), periodKey: nullableString,
   color: paint, pinned: flag, manualProgress: nullableInt, milestones: unique(object({ id: string, title: string, done: flag })),
-  stage: optional(enumOf('now', 'next', 'later')), weight: optional(enumOf('primary', 'secondary', 'maintenance')), rewardPoints: zero })
+  stage: optional(enumOf('now', 'next', 'later')), weight: optional(enumOf('primary', 'secondary', 'maintenance')), rewardPoints: zero, sortOrder: omitUndefined(integer) })
 export const stageFocus = object({ text, updatedAt: zero, guardrails: array(string) })
 export const thought = timestamped({ title: string, content: text, pinned: flag })
 export const moods = ['fulfilled', 'calm', 'happy', 'tired', 'lost'] as const

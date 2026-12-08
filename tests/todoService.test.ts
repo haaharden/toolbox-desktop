@@ -6,7 +6,8 @@ import type { DesktopPluginMain, PluginHostContext } from '@toolbox/sdk'
 import { PluginManager } from '../apps/host/src/main/pluginManager'
 import { dayKey, isRadarTodo, isToday } from '../plugins/todo/src/dates'
 import { GithubContents } from '../plugins/todo/src/main/githubSync'
-import { merge } from '../plugins/todo/src/main/merge'
+import { forCloud, merge } from '../plugins/todo/src/main/merge'
+import { reorderIds, sortByOrder } from '../plugins/todo/src/ui/dnd'
 import { rewardBalance } from '../plugins/todo/src/main/rewards'
 import { advanceReminders } from '../plugins/todo/src/main/scheduler'
 import { decodeDocument, reminder } from '../plugins/todo/src/model'
@@ -1300,4 +1301,92 @@ it('starts the built-in Todo plugin, executes actions from another plugin and ke
     await restarted.setEnabled('todo', true)
     await expect(restarted.actions.execute('todo_list_today', { include_done: true })).resolves.toMatchObject({ todos: [{ text: 'From a different plugin', done: true }] })
   } finally { await restarted.stop() }
+})
+
+it('reorders todos, plans, habits and reflection topics, persists across restart, cloud merge and vault round-trip', async () => {
+  const root = await scratch()
+  const dataDir = join(root, 'data')
+  const vaultDir = join(root, 'vault')
+  let clock = now
+  const start = async (dir = dataDir) => {
+    const svc = new TodoService(context(dir).ctx, undefined, () => clock++, 'UTC', vaultDir)
+    await svc.start()
+    return svc
+  }
+
+  let ids!: { t1: string; t2: string; t3: string; cat1: string; cat2: string; p1: string; p2: string; h1: string; h2: string; top1: string; top2: string }
+  const first = await start()
+  try {
+    const t1 = await first.rpc.saveTodo({ text: 'Task 1', planScope: 'day', planTarget: '2026-12-05' })
+    const t2 = await first.rpc.saveTodo({ text: 'Task 2', planScope: 'day', planTarget: '2026-12-05' })
+    const t3 = await first.rpc.saveTodo({ text: 'Task 3', planScope: 'day', planTarget: '2026-12-05' })
+    const cat1 = await first.rpc.savePlan({ title: 'Cat 1' })
+    const cat2 = await first.rpc.savePlan({ title: 'Cat 2' })
+    const p1 = await first.rpc.savePlan({ title: 'Plan 1', parentId: cat1.id })
+    const p2 = await first.rpc.savePlan({ title: 'Plan 2', parentId: cat1.id })
+    const h1 = await first.rpc.saveHabit({ name: 'Habit 1' })
+    const h2 = await first.rpc.saveHabit({ name: 'Habit 2' })
+    const top1 = await first.rpc.saveReflectionTopic({ name: 'Topic 1' })
+    const top2 = await first.rpc.saveReflectionTopic({ name: 'Topic 2' })
+    ids = { t1: t1.id, t2: t2.id, t3: t3.id, cat1: cat1.id, cat2: cat2.id, p1: p1.id, p2: p2.id, h1: h1.id, h2: h2.id, top1: top1.id, top2: top2.id }
+
+    await first.rpc.reorder({ kind: 'todo', ids: [t3.id, t1.id, t2.id] })
+    await first.rpc.reorder({ kind: 'plan', ids: [cat2.id, cat1.id] })
+    await first.rpc.reorder({ kind: 'plan', ids: [p2.id, p1.id] })
+    await first.rpc.reorder({ kind: 'habit', ids: [h2.id, h1.id] })
+    await first.rpc.reorder({ kind: 'topic', ids: [top2.id, top1.id] })
+
+    // A newly created item in an already-reordered sibling group leads the list.
+    const t4 = await first.rpc.saveTodo({ text: 'Task 4', planScope: 'day', planTarget: '2026-12-05' })
+    expect(t4.sortOrder).toBe(-1)
+    await first.rpc.deleteTodo({ id: t4.id })
+
+    await first.rpc.syncVault()
+    expect(first.snapshot().vault.warning).toBeNull()
+  } finally {
+    await first.stop()
+  }
+
+  // Restart on the same dataDir preserves custom order.
+  const restarted = await start()
+  try {
+    const snap = restarted.snapshot()
+    expect(sortByOrder(snap.docs.todos.todos.filter(row => row.deletedAt === null)).map(row => row.id)).toEqual([ids.t3, ids.t1, ids.t2])
+    expect(sortByOrder(snap.docs.todos.plans.filter(row => row.parentId === null)).map(row => row.id)).toEqual([ids.cat2, ids.cat1])
+    expect(sortByOrder(snap.docs.todos.plans.filter(row => row.parentId === ids.cat1)).map(row => row.id)).toEqual([ids.p2, ids.p1])
+    expect(sortByOrder(snap.docs.todos.habits).map(row => row.id)).toEqual([ids.h2, ids.h1])
+    expect(snap.docs.journals.reflectionTopics.map(row => row.id)).toEqual([ids.top2, ids.top1])
+
+    // Cloud merge & forCloud keep newer local sortOrder instead of letting stale remote clobber it.
+    const localTodos = snap.docs.todos
+    const staleRemote = structuredClone(localTodos)
+    for (const row of staleRemote.todos) {
+      row.sortOrder = 99
+      row.updatedAt -= 10
+    }
+    const merged = merge('todos', localTodos, staleRemote, clock)
+    const uploaded = forCloud('todos', merged, staleRemote)
+    expect(sortByOrder(uploaded.todos.filter(row => row.deletedAt === null)).map(row => row.id)).toEqual([ids.t3, ids.t1, ids.t2])
+  } finally {
+    await restarted.stop()
+  }
+
+  // Fresh profile adopting the Markdown Vault preserves sortOrder and topic order.
+  const adopted = await start(join(root, 'adopted'))
+  try {
+    const snap = adopted.snapshot()
+    expect(snap.vault.warning).toBeNull()
+    expect(sortByOrder(snap.docs.todos.todos.filter(row => row.deletedAt === null)).map(row => row.id)).toEqual([ids.t3, ids.t1, ids.t2])
+    expect(sortByOrder(snap.docs.todos.plans.filter(row => row.parentId === null)).map(row => row.id)).toEqual([ids.cat2, ids.cat1])
+    expect(sortByOrder(snap.docs.todos.plans.filter(row => row.parentId === ids.cat1)).map(row => row.id)).toEqual([ids.p2, ids.p1])
+    expect(sortByOrder(snap.docs.todos.habits).map(row => row.id)).toEqual([ids.h2, ids.h1])
+    expect(snap.docs.journals.reflectionTopics.map(row => row.id)).toEqual([ids.top2, ids.top1])
+  } finally {
+    await adopted.stop()
+  }
+
+  // Pure reorderIds helper edge cases.
+  expect(reorderIds(['a', 'b', 'c'], 'c', 'a', 'before')).toEqual(['c', 'a', 'b'])
+  expect(reorderIds(['a', 'b', 'c'], 'a', 'b', 'after')).toEqual(['b', 'a', 'c'])
+  expect(reorderIds(['a', 'b', 'c'], 'a', 'b', 'before')).toBeNull()
 })

@@ -95,6 +95,11 @@ function placeFocus(items: Todo[], item: Todo, slot: Todo['focusOrder'], now: nu
   return item
 }
 
+function nextLeadingOrder(items: readonly { sortOrder?: number }[]) {
+  const orders = items.map(item => item.sortOrder).filter((order): order is number => order !== undefined)
+  return orders.length ? Math.min(...orders) - 1 : undefined
+}
+
 function saveTask(service: TodoService, docs: Documents, p: Extensions, now: number) {
   const data = docs.todos
   const previous = typeof p.id === 'string' ? active(data.todos, p.id) : undefined
@@ -133,6 +138,11 @@ function saveTask(service: TodoService, docs: Documents, p: Extensions, now: num
     }
   }
   if (previous && Object.keys(patch).length === 1) return previous
+  if (!previous && !Object.hasOwn(patch, 'sortOrder')) {
+    const targetParent = typeof patch.parentId === 'string' ? patch.parentId : null
+    const leading = nextLeadingOrder(data.todos.filter(row => live(row) && !row.done && row.parentId === targetParent))
+    if (leading !== undefined) patch.sortOrder = leading
+  }
   const item = save(data.todos, patch, todo, now, todoEffectiveTs)
   if (Object.hasOwn(patch, 'focusOrder') && item.focusOrder !== null) placeFocus(data.todos, item, item.focusOrder, now, service.zone)
   return item
@@ -293,6 +303,10 @@ export function handlers(service: TodoService) {
       patch.name = required(p.name ?? existing?.name, '习惯名称')
       if (patch.strongAlert !== undefined) boolean(patch.strongAlert)
       if (patch.reminderTime != null && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(string(patch.reminderTime))) throw new Error('提醒时间无效')
+      if (!existing && !Object.hasOwn(patch, 'sortOrder')) {
+        const leading = nextLeadingOrder(docs.todos.habits.filter(row => live(row) && !row.archived))
+        if (leading !== undefined) patch.sortOrder = leading
+      }
       return save(docs.todos.habits, patch, habit, now)
     }),
     checkHabit: (value: unknown) => service.change((docs, _settings, now) => {
@@ -319,6 +333,11 @@ export function handlers(service: TodoService) {
       const desired = patch.status
       if (desired === 'completed') patch.status = previous?.status ?? 'active'
       else if (previous && planDone(previous) && desired !== undefined) patch.status = previous.status
+      if (!previous && !Object.hasOwn(patch, 'sortOrder')) {
+        const targetParent = typeof parentId === 'string' ? parentId : null
+        const leading = nextLeadingOrder(data.plans.filter(row => live(row) && row.status !== 'archived' && row.parentId === targetParent))
+        if (leading !== undefined) patch.sortOrder = leading
+      }
       const item = save(data.plans, patch, plan, now)
       if (desired === 'completed' && !planDone(item)) setPlanDone(docs, item.id, true, now, service.zone, item.updatedAt)
       else if (typeof desired === 'string' && desired !== 'completed' && planDone(item)) {
@@ -333,6 +352,50 @@ export function handlers(service: TodoService) {
     }),
     deletePlan: (value: unknown) => service.change((docs, _settings, now) => {
       removeBranch(docs.todos.plans, id(args(value)), now)
+    }),
+    reorder: (value: unknown) => service.change((docs, _settings, now) => {
+      const p = args(value)
+      const kind = enumOf('todo', 'plan', 'habit', 'topic')(p.kind)
+      const uniqueIds = [...new Set(stringArray(p.ids))]
+      if (!uniqueIds.length) return []
+      if (kind === 'topic') {
+        const byId = new Map(docs.journals.reflectionTopics.filter(live).map(row => [row.id, row]))
+        uniqueIds.forEach((itemId, index) => {
+          const row = byId.get(itemId)
+          if (!row || row.order === index) return
+          row.order = index
+          row.updatedAt = monotonicTs(now, effectiveTs(row))
+        })
+        return uniqueIds
+      }
+      if (kind === 'todo') {
+        const byId = new Map(docs.todos.todos.filter(live).map(row => [row.id, row]))
+        uniqueIds.forEach((itemId, index) => {
+          const row = byId.get(itemId)
+          if (!row || row.sortOrder === index) return
+          row.sortOrder = index
+          row.updatedAt = monotonicTs(now, todoEffectiveTs(row))
+        })
+        return uniqueIds
+      }
+      if (kind === 'plan') {
+        const byId = new Map(docs.todos.plans.filter(live).map(row => [row.id, row]))
+        uniqueIds.forEach((itemId, index) => {
+          const row = byId.get(itemId)
+          if (!row || row.sortOrder === index) return
+          row.sortOrder = index
+          row.updatedAt = monotonicTs(now, effectiveTs(row))
+        })
+        return uniqueIds
+      }
+      const byId = new Map(docs.todos.habits.filter(live).map(row => [row.id, row]))
+      uniqueIds.forEach((itemId, index) => {
+        const row = byId.get(itemId)
+        if (!row || row.sortOrder === index) return
+        row.sortOrder = index
+        row.updatedAt = monotonicTs(now, effectiveTs(row))
+      })
+      return uniqueIds
     }),
     sendPlan: (value: unknown) => service.change((docs, _settings, now) => sendPlanToTodayTodo(docs.todos, id(args(value)), now, service.zone, service.zone)),
     saveFocus: (value: unknown) => service.change((docs, _settings, now) => {

@@ -22,8 +22,9 @@ export interface ViewProps {
   openDrawer?: OpenDrawer
   toast?: (text: string) => void
 }
-export const muted = 'm-0 text-[13.5px] leading-[1.6] text-[var(--tb-muted)]'
-export const dividers = '[&>*+*]:border-0 [&>*+*]:border-t [&>*+*]:border-solid [&>*+*]:border-[var(--tb-border)]'
+export const muted = 'm-0 text-[13px] leading-[1.6] text-[var(--tb-muted)]'
+export const dividers = '[&>*+*]:border-0 [&>*+*]:border-t [&>*+*]:border-solid [&>*+*]:border-[var(--tb-border-subtle)]'
+export const listCard = 'min-w-0 overflow-hidden rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)]'
 export const reveal = '[@media(hover:hover)_and_(pointer:fine)_and_(min-width:840px)]:opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-within:opacity-100 transition-opacity duration-150'
 export const localTime = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 export const localDateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' })
@@ -55,11 +56,11 @@ export const quietControl = 'inline-flex shrink-0 cursor-pointer items-center ju
 
 
 export function Section({ title, count, actions, children }: { title: string; count?: number; actions?: ReactNode; children: ReactNode }) {
-  return <section className="grid min-w-0 gap-3">
+  return <section className="grid min-w-0 gap-2.5">
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
       <div className="flex min-w-0 items-center gap-2">
-        <h3 className="m-0 font-[family-name:var(--tb-display)] text-[14.5px] font-semibold tracking-[-0.01em] text-[var(--tb-text)]">{title}</h3>
-        {count !== undefined && <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-0.5 text-[11.5px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{count}</span>}
+        <h3 className="m-0 font-[family-name:var(--tb-display)] text-[13.5px] font-semibold tracking-[-0.01em] text-[var(--tb-text)]">{title}</h3>
+        {count !== undefined && <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[2px] text-[11px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{count}</span>}
       </div>
       {actions}
     </div>

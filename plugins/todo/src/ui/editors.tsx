@@ -170,7 +170,7 @@ export function Edit({ editor, state, call, close }: { editor: Editor; state: Sn
     const item = row(state.docs.todos.habits)
     return dialog(item ? '编辑习惯' : '新建习惯', <>
       <TextField label="名称" name="name" value={item?.name} required autoFocus />
-      <TextField label="提醒时间" name="reminderTime" value={item?.reminderTime} type="time" />
+      <FieldGroup label="提醒时间">{labelId => <TimePicker aria-labelledby={labelId} name="reminderTime" defaultValue={item?.reminderTime ?? ''} clearable placeholder="未设置" />}</FieldGroup>
       <TextField label="完成加分 (默认 0)" name="rewardPoints" value={item?.rewardPoints ?? 0} type="number" />
       {item && <Checkbox name="archived" defaultChecked={item.archived}>归档习惯</Checkbox>}
     </>, form => send('saveHabit', { name: formText(form, 'name'), reminderTime: formOptional(form, 'reminderTime'),

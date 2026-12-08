@@ -2,90 +2,99 @@
   .tb-theme,
   [data-theme='light'],
   [data-theme='dark'] {
-    /* Architectural Obsidian (Dark) × Porcelain Gallery Stone (Light) */
-    --tb-bg: light-dark(#F6F5F1, #121214);
-    --tb-rail: light-dark(#ECEBE6, #0D0D0F);
-    --tb-surface: light-dark(#FFFFFF, #1A1A1E);
-    --tb-surface-elevated: light-dark(#FFFFFF, #202025);
-    --tb-surface-2: light-dark(#E8E6DF, #24242A);
-    --tb-surface-subtle: light-dark(#F2F1EC, #151518);
-    --tb-surface-well: light-dark(#EAE9E3, #101012);
+    /* Precision Obsidian (Dark) × Crisp Alabaster Studio (Light) */
+    --tb-bg: light-dark(#F3F4F6, #0B0C0E);
+    --tb-rail: light-dark(#EAECEF, #07080A);
+    --tb-surface: light-dark(#FFFFFF, #131519);
+    --tb-surface-elevated: light-dark(#FFFFFF, #1A1D23);
+    --tb-surface-2: light-dark(#E8EAEE, #1E2128);
+    --tb-surface-subtle: light-dark(#F7F8FA, #0F1115);
+    --tb-surface-well: light-dark(#ECEEF2, #0A0B0D);
 
-    /* Delicate surface lighting & hairline structure */
-    --tb-border: light-dark(rgba(22, 22, 24, 0.075), rgba(255, 255, 255, 0.075));
-    --tb-border-strong: light-dark(rgba(22, 22, 24, 0.135), rgba(255, 255, 255, 0.13));
-    --tb-control-border: light-dark(rgba(22, 22, 24, 0.24), rgba(255, 255, 255, 0.22));
-    --tb-checkbox-border: light-dark(rgba(22, 22, 24, 0.42), rgba(255, 255, 255, 0.34));
-    --tb-sheen: light-dark(inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.055));
-    --tb-sheen-strong: light-dark(inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 1px 0 rgba(255, 255, 255, 0.09));
+    /* Crisp architectural hairlines & top-edge specular sheen */
+    --tb-border: light-dark(rgba(15, 20, 30, 0.082), rgba(255, 255, 255, 0.075));
+    --tb-border-subtle: light-dark(rgba(15, 20, 30, 0.055), rgba(255, 255, 255, 0.048));
+    --tb-border-strong: light-dark(rgba(15, 20, 30, 0.145), rgba(255, 255, 255, 0.135));
+    --tb-control-border: light-dark(rgba(15, 20, 30, 0.24), rgba(255, 255, 255, 0.22));
+    --tb-checkbox-border: light-dark(rgba(15, 20, 30, 0.36), rgba(255, 255, 255, 0.30));
+    --tb-sheen: light-dark(inset 0 1px 0 rgba(255, 255, 255, 0.96), inset 0 1px 0 rgba(255, 255, 255, 0.055));
+    --tb-sheen-strong: light-dark(inset 0 1px 0 rgba(255, 255, 255, 1), inset 0 1px 0 rgba(255, 255, 255, 0.095));
 
-    /* Ink hierarchy calibrated for crisp Chinese legibility */
-    --tb-text: light-dark(#161618, #F4F3F0);
-    --tb-muted: light-dark(#5C5A55, #9D9B95);
-    --tb-subtle: light-dark(#827F78, #706E69);
+    /* Ink hierarchy calibrated for crisp Chinese & tabular legibility */
+    --tb-text: light-dark(#14161B, #F2F3F6);
+    --tb-muted: light-dark(#585D6A, #9398A4);
+    --tb-subtle: light-dark(#828896, #666B78);
 
-    /* Navigation & Segmented Controls */
-    --tb-nav-hover: light-dark(rgba(22, 22, 24, 0.05), rgba(255, 255, 255, 0.055));
-    --tb-nav-active: light-dark(rgba(22, 22, 24, 0.085), rgba(255, 255, 255, 0.095));
-    --tb-segment-track: light-dark(#E7E5DE, #0F0F12);
-    --tb-segment-active: light-dark(#FFFFFF, #24242A);
+    /* Navigation, Flush Rows & Precision Segmented Controls */
+    --tb-nav-hover: light-dark(rgba(15, 20, 30, 0.046), rgba(255, 255, 255, 0.05));
+    --tb-nav-active: light-dark(rgba(15, 20, 30, 0.082), rgba(255, 255, 255, 0.09));
+    --tb-row-hover: light-dark(rgba(15, 20, 30, 0.025), rgba(255, 255, 255, 0.032));
+    --tb-segment-track: light-dark(#E5E7EC, #0D0E12);
+    --tb-segment-active: light-dark(#FFFFFF, #20232B);
+    --tb-segment-shadow: light-dark(
+      0 1px 2px rgba(15, 20, 30, 0.09),
+      inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 1px 3px rgba(0, 0, 0, 0.52)
+    );
 
-    /* Monochrome Ink Primary CTA (Save, Add, Redeem) */
-    --tb-accent: light-dark(#18181B, #F2F0EB);
-    --tb-accent-hover: light-dark(#2D2D32, #FFFFFF);
-    --tb-accent-fg: light-dark(#FAF9F6, #141416);
-    --tb-accent-surface: light-dark(#E9E7E0, rgba(244, 243, 240, 0.1));
+    /* Monochrome Ink Primary CTA */
+    --tb-accent: light-dark(#16181D, #F0F1F4);
+    --tb-accent-hover: light-dark(#2A2D35, #FFFFFF);
+    --tb-accent-fg: light-dark(#FAFBFD, #101216);
+    --tb-accent-surface: light-dark(rgba(22, 24, 29, 0.075), rgba(240, 241, 244, 0.1));
 
-    /* Restrained Focal Accent: Burnished Amber-Copper (Focus CTA & Living Focus) */
-    --tb-warm: light-dark(#C2562A, #E88254);
-    --tb-warm-hover: light-dark(#AA4820, #F29368);
-    --tb-warm-fg: light-dark(#FFFDFB, #16100D);
-    --tb-warm-surface: light-dark(rgba(194, 86, 42, 0.095), rgba(232, 130, 84, 0.14));
-    --tb-warm-border: light-dark(rgba(194, 86, 42, 0.24), rgba(232, 130, 84, 0.30));
-    --tb-warm-glow: light-dark(0 6px 20px -6px rgba(194, 86, 42, 0.34), 0 8px 24px -6px rgba(232, 130, 84, 0.34));
+    /* Restrained Focal Accent: Burnished Copper-Amber */
+    --tb-warm: light-dark(#C75022, #E87D4B);
+    --tb-warm-hover: light-dark(#B04319, #F28E60);
+    --tb-warm-fg: light-dark(#FFFDFB, #160E0A);
+    --tb-warm-surface: light-dark(rgba(199, 80, 34, 0.095), rgba(232, 125, 75, 0.145));
+    --tb-warm-border: light-dark(rgba(199, 80, 34, 0.24), rgba(232, 125, 75, 0.30));
+    --tb-warm-glow: light-dark(
+      inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 18px -6px rgba(199, 80, 34, 0.36),
+      inset 0 1px 0 rgba(255, 255, 255, 0.20), 0 8px 22px -6px rgba(232, 125, 75, 0.38)
+    );
 
-    /* Points Economy Accent: Burnished Gold-Ochre */
-    --tb-gold: light-dark(#9A5A0F, #F0B45A);
-    --tb-gold-surface: light-dark(rgba(180, 110, 20, 0.10), rgba(240, 180, 90, 0.13));
-    --tb-gold-border: light-dark(rgba(180, 110, 20, 0.20), rgba(240, 180, 90, 0.24));
+    /* Points Economy Accent: Burnished Gold */
+    --tb-gold: light-dark(#9A5B0E, #EAB354);
+    --tb-gold-surface: light-dark(rgba(180, 110, 20, 0.10), rgba(234, 179, 84, 0.13));
+    --tb-gold-border: light-dark(rgba(180, 110, 20, 0.20), rgba(234, 179, 84, 0.24));
 
     /* Calibrated Semantics */
-    --tb-success: light-dark(#1D7A52, #4CC98E);
-    --tb-success-surface: light-dark(rgba(29, 122, 82, 0.10), rgba(76, 201, 142, 0.13));
-    --tb-success-border: light-dark(rgba(29, 122, 82, 0.22), rgba(76, 201, 142, 0.24));
+    --tb-success: light-dark(#197B50, #3EC985);
+    --tb-success-surface: light-dark(rgba(25, 123, 80, 0.095), rgba(62, 201, 133, 0.13));
+    --tb-success-border: light-dark(rgba(25, 123, 80, 0.22), rgba(62, 201, 133, 0.24));
     --tb-warning: light-dark(#A65D14, #E8A656);
-    --tb-warning-surface: light-dark(rgba(166, 93, 20, 0.10), rgba(232, 166, 86, 0.12));
+    --tb-warning-surface: light-dark(rgba(166, 93, 20, 0.095), rgba(232, 166, 86, 0.12));
     --tb-danger: light-dark(#C03A3A, #F07373);
     --tb-danger-surface: light-dark(rgba(192, 58, 58, 0.09), rgba(240, 115, 115, 0.13));
     --tb-danger-border: light-dark(rgba(192, 58, 58, 0.22), rgba(240, 115, 115, 0.26));
 
     /* Plan color tags stay consistent across cards, drawers and rails. */
-    --tb-plan-pine: #2E7D5B;
-    --tb-plan-terracotta: #C4613C;
-    --tb-plan-amber: #B8721C;
-    --tb-plan-slate: #5B6472;
-    --tb-plan-indigo: #4C5E91;
-    --tb-plan-rose: #A94A5A;
+    --tb-plan-pine: #2E8560;
+    --tb-plan-terracotta: #C75D38;
+    --tb-plan-amber: #C47A1E;
+    --tb-plan-slate: #626C7C;
+    --tb-plan-indigo: #5267A3;
+    --tb-plan-rose: #B44E61;
 
     /* Reserve crimson for urgent text, not a tinted surface. */
     --tb-p0: light-dark(#B83232, #DC6B6B);
-    --tb-drawer-shadow: -16px 0 44px -10px light-dark(rgba(22, 22, 24, 0.16), rgba(0, 0, 0, 0.65));
+    --tb-drawer-shadow: -16px 0 48px -10px light-dark(rgba(15, 20, 30, 0.16), rgba(0, 0, 0, 0.72));
 
-    --tb-overlay: light-dark(rgba(22, 22, 24, 0.34), rgba(0, 0, 0, 0.64));
+    --tb-overlay: light-dark(rgba(15, 20, 30, 0.34), rgba(0, 0, 0, 0.68));
     --tb-radius-sm: 8px;
     --tb-radius: 12px;
-    --tb-radius-lg: 16px;
+    --tb-radius-lg: 15px;
 
     /* Tactile Depth System */
-    --tb-shadow-xs: 0 1px 2px light-dark(rgba(22, 22, 24, 0.055), rgba(0, 0, 0, 0.36));
+    --tb-shadow-xs: 0 1px 2px light-dark(rgba(15, 20, 30, 0.06), rgba(0, 0, 0, 0.44));
     --tb-shadow-sm: var(--tb-sheen),
-      0 1px 2px light-dark(rgba(22, 22, 24, 0.045), rgba(0, 0, 0, 0.32)),
-      0 4px 12px -4px light-dark(rgba(22, 22, 24, 0.05), rgba(0, 0, 0, 0.24));
+      0 1px 2px light-dark(rgba(15, 20, 30, 0.045), rgba(0, 0, 0, 0.40)),
+      0 6px 16px -6px light-dark(rgba(15, 20, 30, 0.06), rgba(0, 0, 0, 0.32));
     --tb-shadow-md: var(--tb-sheen-strong),
-      0 12px 32px -8px light-dark(rgba(22, 22, 24, 0.15), rgba(0, 0, 0, 0.62)),
-      0 2px 6px -1px light-dark(rgba(22, 22, 24, 0.06), rgba(0, 0, 0, 0.36));
+      0 14px 36px -10px light-dark(rgba(15, 20, 30, 0.16), rgba(0, 0, 0, 0.68)),
+      0 2px 6px -1px light-dark(rgba(15, 20, 30, 0.06), rgba(0, 0, 0, 0.42));
     --tb-shadow-lg: var(--tb-sheen-strong),
-      0 24px 54px -14px light-dark(rgba(22, 22, 24, 0.2), rgba(0, 0, 0, 0.76));
+      0 26px 60px -16px light-dark(rgba(15, 20, 30, 0.22), rgba(0, 0, 0, 0.82));
 
     --tb-font: 'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI', 'HarmonyOS Sans SC', 'MiSans', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
     --tb-display: 'Segoe UI Variable Display', 'Segoe UI Variable', 'Segoe UI', 'HarmonyOS Sans SC', 'MiSans', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
@@ -135,7 +144,7 @@
 
   @keyframes tb-pulse-ember {
     0%, 100% { opacity: 1; transform: scale(1); }
-    50% { opacity: 0.48; transform: scale(0.82); }
+    50% { opacity: 0.45; transform: scale(0.8); }
   }
 
   .tb-focus-pulse {

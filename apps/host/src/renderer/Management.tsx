@@ -156,9 +156,9 @@ export function GlobalSettings({ settings, dataDir, toast }: { settings: Setting
                 void update({ theme: next.value })
                 event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[nextIndex]?.focus()
               }}
-              className={'min-h-[26px] cursor-pointer rounded-[6px] border-0 px-2.5 py-0.5 font-[inherit] text-[12px] transition-[background-color,color,transform] duration-150 motion-reduce:transition-none active:scale-[0.98] disabled:cursor-default disabled:opacity-55 ' +
+              className={'min-h-[26px] cursor-pointer rounded-[6px] border-0 px-2.5 py-0.5 font-[inherit] text-[12px] transition-[background-color,color,box-shadow,transform] duration-150 motion-reduce:transition-none active:scale-[0.98] disabled:cursor-default disabled:opacity-55 ' +
                 (active
-                  ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-shadow-xs)]'
+                  ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-segment-shadow)]'
                   : 'bg-transparent font-normal text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
               {option.label}
             </button>

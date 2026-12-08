@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { Button, Checkbox, ConfirmDialog, Drawer, IconButton, Input } from '@toolbox/ui'
 import { live } from '../model'
 import type { Plan, Snapshot, Todo } from '../model'
+import { sortByOrder } from './dnd'
 import { taskForm, TodoFields } from './editors'
 import { Icon } from './icons'
 import { dividers, errorText, formNumber, formText, PointBadge, quiet, Section, TextField } from './shared'
@@ -52,7 +53,7 @@ function TodoDetail({ task, state, call, open, onClose, openDrawer }: {
   task: Todo; state: Snapshot; call: Call; open: Open; onClose: () => void; openDrawer: OpenDrawer
 }) {
   const initial = useRef(task).current
-  const children = state.docs.todos.todos.filter(row => live(row) && row.parentId === task.id)
+  const children = sortByOrder(state.docs.todos.todos.filter(row => live(row) && row.parentId === task.id))
   return <Detail title="待办详情" onClose={onClose} save={async form => call('quickPatchTodo', { id: task.id, patch: taskForm(form, state.today, initial) })}
     remove={() => call('deleteTodo', { id: task.id })}>
     <TodoFields task={initial} state={state} />
