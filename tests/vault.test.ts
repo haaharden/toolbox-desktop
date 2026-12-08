@@ -286,6 +286,57 @@ it('removes an indexed month’s archive after reopening its last completed task
   } finally { await service.stop() }
 })
 
+it('keeps tied and newer local Focus when adopting an unchanged foreign Focus file', async () => {
+  const { root, vault, service, rpc, read, write } = await setup()
+  await service.start()
+  await rpc.saveFocus({ text: 'Foreign focus', guardrails: ['Foreign guardrail'] })
+  await service.stop()
+  const files = ['FOCUS.md', '.toolbox-vault-index.json']
+  const original = await Promise.all(files.map(read))
+  for (const updatedAt of [now, now + 50]) {
+    for (const [i, file] of files.entries()) await write(file, original[i]!)
+    const touched = new Date(now + 500)
+    await utimes(join(vault, 'FOCUS.md'), touched, touched)
+    const data = join(root, `focus-${updatedAt}`), storage = new Storage(data)
+    const local = { text: 'Local focus', guardrails: ['Keep local'], updatedAt }
+    await storage.load()
+    await storage.commit({ todos: decodeDocument('todos', { stageFocus: local }) })
+    const adopted = new TodoService(context(data), undefined, () => now + 100, 'UTC', vault)
+    await adopted.start()
+    try {
+      expect(adopted.snapshot().docs.todos.stageFocus).toEqual(local)
+      expect(await read('FOCUS.md')).toContain('Local focus')
+    } finally { await adopted.stop() }
+  }
+})
+
+it('adopts a strictly newer archived completion without replaying it or touching newer local tasks', async () => {
+  const { root, vault, service, rpc, read } = await setup()
+  await service.start()
+  const older = await rpc.saveTodo({ text: 'Foreign completed task' })
+  const tied = await rpc.saveTodo({ text: 'Equal-clock task' })
+  const newer = await rpc.saveTodo({ text: 'Newer reopened task' })
+  const deleted = await rpc.saveTodo({ text: 'Deleted locally' })
+  for (const task of [older, tied, newer, deleted]) await rpc.toggleTodo({ id: task.id })
+  const completed = service.snapshot().docs.todos.todos.find(row => row.id === older.id)!
+  await service.stop()
+  const data = join(root, 'archive-profile'), storage = new Storage(data)
+  const keeps = [{ ...tied, updatedAt: completed.updatedAt }, { ...newer, updatedAt: now + 60 }, { ...deleted, deletedAt: now + 10 }]
+  await storage.load()
+  await storage.commit({ todos: decodeDocument('todos', { todos: [{ ...older, text: 'Keep local task text' }, ...keeps] }) })
+  const adopted = new TodoService(context(data), undefined, () => now + 100, 'UTC', vault)
+  await adopted.start()
+  try {
+    const { docs } = adopted.snapshot()
+    const byId = new Map(docs.todos.todos.map(row => [row.id, row]))
+    expect(byId.get(older.id)).toMatchObject({ text: 'Keep local task text', done: true, doneAt: completed.doneAt, updatedAt: now + 100 })
+    for (const task of keeps) expect(byId.get(task.id)).toEqual(task)
+    expect(docs.rewards.ledger).toEqual([])
+    expect(await read('tasks/archive/2026-12.md')).toContain(older.id)
+    expect(await read('tasks/active.md')).not.toContain(older.id)
+  } finally { await adopted.stop() }
+})
+
 it('watches CRLF agent edits, normalizes anonymous IDs, commits Storage, and runs the debounced four-file GitHub bridge', async () => {
   const writes = new Map<string, unknown>()
   const fake = vi.fn<typeof fetch>(async (input, init) => {

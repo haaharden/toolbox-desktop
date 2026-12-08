@@ -88,6 +88,11 @@ function editablePatch(row: Extensions, fields?: Fields) {
   return patch
 }
 
+// An unchanged export keeps its record clock. A real edit can use the file clock.
+function foreignTimestamp(source: Source, prior: IndexEntry | undefined, recordTs: number, edited: boolean) {
+  return Math.max(recordTs, edited && source.hash !== prior?.hash ? Math.trunc(source.mtimeMs) : 0)
+}
+
 const newIndexEntry = (hash: string, parsed: Markdown): IndexEntry => ({ hash,
   rows: Object.fromEntries(parsed.rows.map(row => [rowKey(row), hashFields(row.value)])),
   ...(parsed.focus ? { focus: hashFields(parsed.focus) } : {}) })
@@ -383,12 +388,16 @@ export class VaultManager {
       const recovering = this.recovering.has(name)
       if (parsed.focus) {
         const previous = docs.todos.stageFocus
+        const foreignTs = scan.adopting ? foreignTimestamp(scan.sources.get(name)!, prior, parsed.focus.updatedAt,
+          Object.keys(editablePatch(parsed.focus, prior?.focus)).length > 0) : 0
+        if (scan.adopting && foreignTs <= previous.updatedAt) continue
         const empty = !previous.text && !previous.guardrails.length && previous.updatedAt === 0
         const importing = empty && (!prior || scan.adopting || recovering)
         const fields = patchFields(parsed.focus, importing ? undefined : scan.adopting ? hashFields(previous) : prior?.focus)
         delete fields.updatedAt
         if (importing || Object.keys(fields).some(key => canonical(previous[key]) !== canonical(fields[key]))) {
-          docs.todos.stageFocus = { ...previous, ...fields, updatedAt: importing ? parsed.focus.updatedAt : monotonicTs(now, previous.updatedAt) }
+          const updatedAt = importing ? parsed.focus.updatedAt : monotonicTs(now, previous.updatedAt)
+          docs.todos.stageFocus = { ...previous, ...fields, updatedAt: Math.max(foreignTs, updatedAt) }
         }
       }
       for (const row of parsed.rows) {
@@ -408,9 +417,8 @@ export class VaultManager {
         const previousTs = vaultEffectiveTs(row.kind, previous)
         let foreignTs = 0
         if (scan.adopting) {
-          const source = scan.sources.get(name)!
-          const edited = source.hash !== prior?.hash && Object.keys(editablePatch(row.value, priorInFile)).length > 0
-          foreignTs = Math.max(vaultEffectiveTs(row.kind, row.value), edited ? Math.trunc(source.mtimeMs) : 0)
+          foreignTs = foreignTimestamp(scan.sources.get(name)!, prior, vaultEffectiveTs(row.kind, row.value),
+            Object.keys(editablePatch(row.value, priorInFile)).length > 0)
           if (foreignTs <= previousTs) continue
         }
         const reviving = previous.deletedAt !== null && (scan.adopting || !priorInFile || Object.keys(editablePatch(row.value, priorInFile)).length > 0)
@@ -437,10 +445,19 @@ export class VaultManager {
     }
     for (const [name, parsed] of scan.edits) if (archiveFile(name) && !this.deferred(scan, name)) {
       for (const row of parsed.rows) {
-        const key = rowKey(row)
-        if (rowsByKey.has(key)) continue
-        lists.todo.push(row.value as Todo)
-        rowsByKey.set(key, row.value)
+        const key = rowKey(row), previous = rowsByKey.get(key)
+        const archived = row.value as Todo
+        if (!previous) {
+          lists.todo.push(archived)
+          rowsByKey.set(key, archived)
+        } else if (scan.adopting && live(previous) && previous.done === false) {
+          const previousTs = vaultEffectiveTs('todo', previous)
+          const foreignTs = foreignTimestamp(scan.sources.get(name)!, this.index.get(name), vaultEffectiveTs('todo', archived), true)
+          if (foreignTs <= previousTs) continue
+          // Copy historical completion without firing the live completion workflow again.
+          Object.assign(previous, { done: true, doneAt: archived.doneAt ?? archived.updatedAt,
+            updatedAt: Math.max(foreignTs, monotonicTs(now, previousTs)) })
+        }
       }
     }
     for (const [name, entry] of this.index) if (scan.sources.has(name) && (!scan.edits.has(name) || this.deferred(scan, name))) {
