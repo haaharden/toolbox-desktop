@@ -168,7 +168,7 @@ function TodoFields({ item: current, defaultBucket, state, call, onEditSubtask }
       reminderAt: reminder ? wallToEpoch(reminder.date, reminder.time, reminder.timeZone) : null }
   })
   const initialScope = item?.planScope ?? (item ? '' : 'day')
-  const initialTarget = item?.planTarget ?? (initialScope === 'day' ? today : '')
+  const initialTarget = item?.planTarget ?? (initialScope === 'day' ? (!item && defaultBucket === 'radar' ? addDays(today, 15) : today) : '')
   const [scope, setScope] = useState(initialScope)
   const [planTarget, setPlanTarget] = useState(initialTarget)
   const [customDate, setCustomDate] = useState(initialScope === 'day' && Boolean(initialTarget) && initialTarget !== today && initialTarget !== tomorrow)
@@ -352,6 +352,9 @@ function PlanFields({ item, defaultStage, isSubplan, today }: { item?: Plan; def
 
 function RuleFields({ item, state }: { item?: RewardRule; state: Snapshot }) {
   const [triggerKind, setTriggerKind] = useState<RewardRule['triggerKind']>(item?.triggerKind ?? 'manual_action')
+  const [usageMetric, setUsageMetric] = useState<RewardRule['usageMetric']>(item?.usageMetric ?? 'unlocks_under')
+  const [maxUnlocks, setMaxUnlocks] = useState(String(item?.maxUnlocks ?? 25))
+  const [maxScreenMinutes, setMaxScreenMinutes] = useState(String(item?.maxScreenMinutes ?? 120))
   const categories = state.docs.todos.categories.filter(live).map(value => ({ id: value.id, label: value.name }))
   const habits = state.docs.todos.habits.filter(live).map(value => ({ id: value.id, label: value.name }))
   return <>
@@ -385,11 +388,15 @@ function RuleFields({ item, state }: { item?: RewardRule; state: Snapshot }) {
     {triggerKind === 'phone_usage' && <div className="grid min-w-0 gap-3 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5">
       <span className="text-[12px] font-semibold text-[var(--tb-muted)]">手机使用阈值</span>
       <input type="hidden" name="tierGroupPresent" value="1" />
-      <Options name="usageMetric" label="手机使用指标" value={item?.usageMetric ?? 'unlocks_under'}
+      <Options name="usageMetric" label="手机使用指标" value={usageMetric} onChange={setUsageMetric}
         choices={{ unlocks_under: '解锁次数', screen_minutes_under: '屏幕时间', both_under: '解锁次数与屏幕时间' }} />
-      <div className="grid min-w-0 grid-cols-2 gap-2.5">
-        <TextField name="maxUnlocks" label="最多解锁次数" type="number" min={0} value={item?.maxUnlocks ?? 25} required />
-        <TextField name="maxScreenMinutes" label="最多使用分钟" type="number" min={0} value={item?.maxScreenMinutes ?? 120} required />
+      <div className={'grid min-w-0 grid-cols-1 gap-2.5 ' + (usageMetric === 'both_under' ? 'sm:grid-cols-2' : '')}>
+        {usageMetric !== 'screen_minutes_under' && <Field label="最多解锁次数">
+          <Input name="maxUnlocks" type="number" min={0} required value={maxUnlocks} onChange={e => setMaxUnlocks(e.target.value)} />
+        </Field>}
+        {usageMetric !== 'unlocks_under' && <Field label="最多使用分钟">
+          <Input name="maxScreenMinutes" type="number" min={0} required value={maxScreenMinutes} onChange={e => setMaxScreenMinutes(e.target.value)} />
+        </Field>}
       </div>
       <Checkbox name="tierGroup" defaultChecked={item?.tierGroup ?? true}>同指标只取最高分</Checkbox>
     </div>}
@@ -401,24 +408,56 @@ function SettingsFields({ state, call }: { state: Snapshot; call: Call }) {
   const [testing, setTesting] = useState(false)
   const [verified, setVerified] = useState(false)
   const [syncingVault, setSyncingVault] = useState(false)
+  const [syncingCloud, setSyncingCloud] = useState(false)
   const s = state.settings
   const v = state.vault
+  const [vaultEnabled, setVaultEnabled] = useState(s.vaultEnabled)
+  const [vaultPath, setVaultPath] = useState(s.vaultPath)
+  const [githubEnabled, setGithubEnabled] = useState(s.githubSyncEnabled)
+  const [repo, setRepo] = useState(s.githubSyncRepo)
+  const [pat, setPat] = useState('')
+  const [clearPat, setClearPat] = useState(false)
+  const gitReady = githubEnabled && Boolean(repo.trim()) && !clearPat && (Boolean(pat.trim()) || state.hasPat)
+  const vaultChanged = vaultEnabled !== s.vaultEnabled || vaultPath.trim() !== s.vaultPath
+  const githubChanged = githubEnabled !== s.githubSyncEnabled || repo.trim() !== s.githubSyncRepo || Boolean(pat.trim())
+  const running = testing || syncingVault || syncingCloud || state.sync.running
+
+  async function vaultAction(method: 'syncVault' | 'openVault') {
+    setSyncingVault(true)
+    try {
+      if (vaultChanged) await call('configure', { vaultEnabled, vaultPath })
+      await call(method)
+    } catch { /* RPC wrapper shows the error */ }
+    finally { setSyncingVault(false) }
+  }
+
+  async function cloudSync() {
+    setSyncingCloud(true)
+    try {
+      if (githubChanged) await call('configure', { githubSyncEnabled: githubEnabled, githubSyncRepo: repo, pat: pat.trim() || undefined })
+      setPat('')
+      await call('sync')
+    } catch { /* RPC wrapper shows the error */ }
+    finally { setSyncingCloud(false) }
+  }
+
   return <>
     <section className="grid gap-2.5 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3">
       <div className="flex items-center justify-between gap-2">
         <span className="text-[13px] font-semibold text-[var(--tb-text)]">本地 Markdown Vault</span>
-        <Badge tone={!v.enabled ? 'muted' : v.warning ? 'warning' : 'success'}>
-          {!v.enabled ? '未启用' : v.warning ? '有解析警告' : '双向同步中'}
+        <Badge tone={!vaultEnabled ? 'muted' : vaultChanged ? 'muted' : v.warning ? 'warning' : 'success'}>
+          {vaultChanged ? '待应用' : !vaultEnabled ? '未启用' : v.warning ? '有解析警告' : '双向同步中'}
         </Badge>
       </div>
-      <Checkbox name="vaultEnabled" defaultChecked={s.vaultEnabled}>启用本地 Markdown 明文双向镜像</Checkbox>
-      <TextField name="vaultPath" label="Vault 目录路径（留空使用默认目录）" value={s.vaultPath} placeholder={v.path} />
+      <Checkbox name="vaultEnabled" checked={vaultEnabled} aria-disabled={syncingVault || undefined} onChange={e => { if (!syncingVault) setVaultEnabled(e.target.checked) }}>启用本地 Markdown 明文双向镜像</Checkbox>
+      <Field label="Vault 目录路径（留空使用默认目录）">
+        <Input name="vaultPath" value={vaultPath} placeholder={v.path} readOnly={syncingVault} onChange={e => setVaultPath(e.target.value)} />
+      </Field>
       <div className="flex flex-wrap items-center gap-2">
-        <Button disabled={!v.enabled || syncingVault} onClick={() => {
-          setSyncingVault(true)
-          void call('syncVault').finally(() => setSyncingVault(false))
-        }}>{syncingVault ? '同步中…' : '立即同步 Vault'}</Button>
-        <Button disabled={!v.enabled} onClick={() => { void call('openVault') }}>打开明文目录</Button>
+        <Button disabled={!vaultEnabled || running} onClick={() => { void vaultAction('syncVault') }}>
+          {syncingVault ? '处理中…' : vaultChanged ? '保存并同步 Vault' : '立即同步 Vault'}
+        </Button>
+        <Button disabled={!vaultEnabled || running} onClick={() => { void vaultAction('openVault') }}>{vaultChanged ? '保存并打开目录' : '打开明文目录'}</Button>
       </div>
       {v.lastSyncedAt !== null && <p className={muted + ' !text-[12px] tabular-nums'}>上次 Vault 同步 {localDateTime.format(v.lastSyncedAt)}</p>}
       {v.warning && <p role="status" className="m-0 text-[12px] text-[var(--tb-warning)] [overflow-wrap:anywhere]">{v.warning}</p>}
@@ -426,20 +465,29 @@ function SettingsFields({ state, call }: { state: Snapshot; call: Call }) {
 
     <section className="grid gap-2.5 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3">
       <span className="text-[13px] font-semibold text-[var(--tb-text)]">GitHub 云端同步</span>
-      <Checkbox name="githubSyncEnabled" defaultChecked={s.githubSyncEnabled}>启用 GitHub 同步</Checkbox>
-      <TextField name="githubSyncRepo" label="私有仓库" value={s.githubSyncRepo} placeholder="owner/repo" />
-      <TextField name="pat" label="GitHub 访问令牌" placeholder={state.hasPat ? '已配置' : '输入访问令牌'} type="password" />
-      {state.hasPat && <Checkbox name="clearPat">清除令牌并断开</Checkbox>}
+      <Checkbox name="githubSyncEnabled" checked={githubEnabled} aria-disabled={testing || syncingCloud || undefined} onChange={e => {
+        if (!testing && !syncingCloud) { setGithubEnabled(e.target.checked); setVerified(false) }
+      }}>启用 GitHub 同步</Checkbox>
+      <Field label="私有仓库">
+        <Input name="githubSyncRepo" value={repo} placeholder="owner/repo" readOnly={testing || syncingCloud} onChange={e => { setRepo(e.target.value); setVerified(false) }} />
+      </Field>
+      <Field label="GitHub 访问令牌">
+        <Input name="pat" type="password" value={pat} placeholder={state.hasPat ? '已配置' : '输入访问令牌'} readOnly={testing || syncingCloud}
+          onChange={e => { setPat(e.target.value); setVerified(false) }} />
+      </Field>
+      {state.hasPat && <Checkbox name="clearPat" checked={clearPat} aria-disabled={testing || syncingCloud || undefined} onChange={e => {
+        if (!testing && !syncingCloud) { setClearPat(e.target.checked); setVerified(false) }
+      }}>清除令牌并断开</Checkbox>}
       <div className="flex flex-wrap items-center gap-2">
-        <Button disabled={testing} onClick={event => {
-          if (!event.currentTarget.form) return
-          const data = new FormData(event.currentTarget.form)
+        <Button disabled={!gitReady || running} onClick={() => {
           setVerified(false)
           setTesting(true)
-          void call('testConnection', { repo: formText(data, 'githubSyncRepo'), pat: formText(data, 'pat') })
+          void call('testConnection', { repo: repo.trim(), pat: pat.trim() || undefined })
             .then(() => setVerified(true), () => {}).finally(() => setTesting(false))
         }}>{testing ? '测试中…' : '测试连接'}</Button>
-        <Button disabled={!s.githubSyncEnabled || state.sync.running} onClick={() => { void call('sync') }}>立即同步</Button>
+        <Button disabled={!gitReady || running} onClick={() => { void cloudSync() }}>
+          {syncingCloud || state.sync.running ? '同步中…' : githubChanged ? '保存并同步' : '立即同步'}
+        </Button>
         {verified && <Badge tone="success">连接成功</Badge>}
       </div>
       {s.lastSyncAt !== null && <p className={muted + ' !text-[12px] tabular-nums'}>上次成功同步 {localDateTime.format(s.lastSyncAt)}</p>}
@@ -530,7 +578,7 @@ export function Edit({ editor, state, call, close, open }: { editor: Editor; sta
           <Options name="energyLevel" label="精力 (1–5)" value={item?.energyLevel != null ? String(item.energyLevel) : ''} choices={{ '': '未设', '1': '1 很低', '2': '2 偏低', '3': '3 平稳', '4': '4 充沛', '5': '5 极佳' }} />
         </div>
         <TextField name="tomorrowOneThing" label="明天最重要的一件事" value={item?.tomorrowOneThing} placeholder="只写一件最值得推进的事…" />
-        <TextField name="content" label="正文" value={item?.content ?? suggested?.body} area rows={7} autoGrow maxHeight={400} required /></>
+        <TextField name="content" label="正文" value={item?.content ?? suggested?.body} area rows={7} autoGrow maxHeight={400} /></>
       save = form => call('saveJournal', { id, title: formText(form, 'title'), dateKey: formText(form, 'dateKey'), mood: formOptional(form, 'mood'),
         energyLevel: formNumber(form, 'energyLevel'), tomorrowOneThing: formText(form, 'tomorrowOneThing'), content: formText(form, 'content') })
       if (id) remove = () => call('deleteJournal', { id })
