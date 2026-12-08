@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { Dispatch, FormEvent, RefObject, SetStateAction } from 'react'
 import { Badge, Button, Checkbox, EmptyState, IconButton, Input, Textarea } from '@toolbox/ui'
 import { parseQuickCapture } from '../capture'
-import { addDays, dayKey, isCarryover, isToday, reminderDisplay } from '../dates'
+import { addDays, dayKey, isCarryoverTodo, isRadarTodo, isToday, reminderDisplay } from '../dates'
 import { live, moods, moodLabels, planDone } from '../model'
 import type { Habit, Journal, Plan, Snapshot, Todo } from '../model'
 import { Icon } from './icons'
@@ -14,7 +14,6 @@ import {
   dividers,
   effectivePlanStage,
   energyShort,
-  isRadarTodo,
   localTime,
   muted,
   planDotColor,
@@ -69,9 +68,9 @@ function indexTasks(data: Snapshot['docs']['todos'], today: string, now: number)
     const reminderAt = item.reminder ? reminderDisplay(item.reminder) : null
     const reminderDay = reminderAt !== null ? dayKey(reminderAt) : null
     const radar = isRadarTodo(item, today)
-    const carryover = !radar && isCarryover(item, today)
+    const carryover = isCarryoverTodo(item, today)
     const due = !item.done && Boolean(item.reminder && (item.reminder.lastFiredAt !== null || (reminderAt !== null && reminderAt <= now)))
-    const shownToday = !radar && !item.done && ((item.planScope === 'day' && item.planTarget === today) || isToday(item, today, undefined, now))
+    const shownToday = !radar && isToday(item, today, undefined, now)
     const reminderLabel = reminderAt !== null
       ? (reminderDay === today ? '' : reminderDay + ' ') + localTime.format(reminderAt)
       : item.reminder ? `${item.reminder.date} ${item.reminder.time}` : ''

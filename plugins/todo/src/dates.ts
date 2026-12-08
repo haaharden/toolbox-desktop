@@ -98,8 +98,9 @@ export function reminderDisplay(value: Reminder) {
   return value.lastFiredAt ?? value.nextAt ?? wallToEpoch(value.date, value.time, value.timeZone)
 }
 
-export function isCarryover(value: Todo, today: string, zone = localZone) {
-  if (value.done || value.deletedAt !== null) return false
+export function isCarryoverTodo(value: Todo, today: string, zone = localZone) {
+  if (value.done || value.deletedAt !== null || isRadarTodo(value, today)) return false
+  // An independently rescheduled reminder takes precedence over a stale planned day.
   const epoch = value.reminder && reminderDisplay(value.reminder)
   if (epoch !== null) return dayKey(epoch, zone) < today
   if (value.planScope === 'day') return value.planTarget !== null && value.planTarget < today
@@ -124,7 +125,8 @@ export function matchesDay(value: Todo, target: string, zone = localZone) {
 
 export function isToday(value: Todo, today: string, zone = localZone, now = Date.now()) {
   if (value.done || value.deletedAt !== null) return false
-  if (isCarryover(value, today, zone) || matchesDay(value, today, zone)) return true
+  if (value.planScope === 'day' && value.planTarget === today) return true
+  if (isCarryoverTodo(value, today, zone) || matchesDay(value, today, zone)) return true
   const reminder = value.reminder
   return reminder ? reminder.lastFiredAt !== null || reminder.nextAt === null || reminder.nextAt <= now
     : value.planScope === null && value.pinned

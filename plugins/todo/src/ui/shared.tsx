@@ -5,8 +5,6 @@ import type { DialogSize } from '@toolbox/ui'
 import { dayKey, dayMs, isDateKey } from '../dates'
 import type { Plan, Snapshot, Todo } from '../model'
 
-export { isRadarTodo } from '../dates'
-
 export type Call = (method: string, payload?: unknown) => Promise<unknown>
 export type Editor = {
   type: 'todo' | 'habit' | 'plan' | 'thought' | 'journal' | 'rule' | 'reward' | 'category' | 'settings'

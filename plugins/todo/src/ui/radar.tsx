@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { Badge, Button, Checkbox, EmptyState } from '@toolbox/ui'
+import { isRadarTodo } from '../dates'
 import { live } from '../model'
 import type { Todo } from '../model'
 import { Icon } from './icons'
@@ -9,7 +10,6 @@ import {
   contentText,
   daysBetween,
   dividers,
-  isRadarTodo,
   planDotColor,
   priorityShort,
   taskTargetDate,

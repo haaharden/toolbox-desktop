@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { isRadarTodo } from '../dates'
 import { live } from '../model'
 import type { Snapshot } from '../model'
 import { Icon } from './icons'
 import type { IconName } from './icons'
-import { effectivePlanStage, isRadarTodo, planStageLabels, priorityShort, taskTargetDate } from './shared'
+import { effectivePlanStage, planStageLabels, priorityShort, taskTargetDate } from './shared'
 
 export type PaletteItem = {
   id: string

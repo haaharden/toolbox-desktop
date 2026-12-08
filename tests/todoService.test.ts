@@ -98,6 +98,17 @@ it('uses a planned day before the reminder date when sorting Active and Radar to
   })
 })
 
+it('reuses a Today todo whose reminder is 16 days away', async () => {
+  await withService(async (svc, rpc) => {
+    const today = svc.snapshot().today
+    const plan = await rpc.savePlan({ title: 'Start now, remind later' })
+    const existing = await rpc.saveTodo({ text: plan.title, planScope: 'day', planTarget: today,
+      reminder: { date: '2026-12-21', time: '19:00' } })
+    expect(await rpc.sendPlan({ id: plan.id })).toEqual({ reused: true, task: existing })
+    expect(svc.snapshot().docs.todos.todos).toHaveLength(1)
+  })
+})
+
 it.each(['backlog', 'today'] as const)('moves only carryover children with their carryover parent to %s', async action => {
   await withService(async (svc, rpc) => {
     const yesterday = '2026-12-04'
@@ -107,6 +118,10 @@ it.each(['backlog', 'today'] as const)('moves only carryover children with their
       reminder: { date: yesterday, time: '19:00' } })
     const future = await rpc.saveTodo({ text: 'Tomorrow child', parentId: parent.id, planScope: 'day', planTarget: '2026-12-06',
       reminder: { date: '2026-12-06', time: '19:00' } })
+    const rescheduledChild = await rpc.saveTodo({ text: 'Child with only its reminder rescheduled', parentId: parent.id,
+      reminder: { date: yesterday, time: '19:00' } })
+    const rescheduled = await rpc.quickPatchTodo({ id: rescheduledChild.id, patch: { reminder: { date: '2026-12-06', time: '19:00' } } })
+    const radar = await rpc.saveTodo({ text: 'Child kept on Radar', parentId: parent.id, bucket: 'radar' })
     const completed = await rpc.saveTodo({ text: 'Completed child', parentId: parent.id })
     await rpc.toggleTodo({ id: completed.id, done: true })
     const deleted = await rpc.saveTodo({ text: 'Deleted child', parentId: parent.id })
@@ -120,7 +135,8 @@ it.each(['backlog', 'today'] as const)('moves only carryover children with their
       expect(rows.find(item => item.id === moved.id)).toMatchObject({ ...schedule, reminder: null, focusOrder: null })
     }
     expect(rows.find(item => item.id === future.id)).toMatchObject({ planTarget: future.planTarget, reminder: future.reminder })
-    for (const untouched of [completed, deleted, unrelated]) {
+    expect(rows.find(item => item.id === rescheduled.id)).toMatchObject({ planTarget: yesterday, reminder: rescheduled.reminder })
+    for (const untouched of [completed, deleted, unrelated, radar]) {
       expect(rows.find(item => item.id === untouched.id)?.planTarget).toBe(yesterday)
     }
     expect(snap.settings.morningResetDate).toBe(snap.today)
