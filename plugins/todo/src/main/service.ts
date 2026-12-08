@@ -50,6 +50,7 @@ export class TodoService {
   private reminderSync?: Promise<void>
   private suspended = false
   private vault?: VaultManager
+  private vaultProfileId!: string
   private vaultRun?: { vault: VaultManager; run: Promise<void> }
   private dueAlerts: Snapshot['dueAlerts'] = { todos: [], habits: [] }
 
@@ -68,6 +69,7 @@ export class TodoService {
     if (createBackup) this.backupTimer = setTimeout(() => {
       this.backupRun = createBackup().catch(error => console.warn('Todo backup:', errorMessage(error)))
     }, 4_000)
+    this.vaultProfileId = await this.storage.vaultProfileId()
     const { settings, ...docs } = state
     this.docs = docs
     this.settings = settings
@@ -87,8 +89,6 @@ export class TodoService {
   }
 
   async stop() {
-    if (this.vault?.pending || this.vaultRun) await this.refreshVault()
-    this.vault?.close()
     this.stopping = true
     clearInterval(this.syncTimer)
     clearTimeout(this.reminderTimer)
@@ -96,15 +96,21 @@ export class TodoService {
     if (this.clearDebounce()) this.syncRequested = true
 
     let deadline: ReturnType<typeof setTimeout> | undefined
-    const flush = this.chain.then(() => this.drainSync()).catch(error => this.warnSync(error))
+    const flush = (async () => {
+      await this.chain
+      await this.vaultRun?.run
+      await this.refreshVault(false, true)
+      await this.drainSync()
+      await Promise.all([this.backupRun, this.chain])
+    })().catch(error => this.warnSync(error))
     try {
       await Promise.race([flush, new Promise<void>(resolve => { deadline = setTimeout(resolve, flushTimeout) })])
     } finally {
       clearTimeout(deadline)
       this.ready = false
+      this.vault?.close()
       this.connection.abort()
     }
-    await Promise.all([this.backupRun, this.chain])
   }
 
   private state(): Snapshot {
@@ -252,7 +258,7 @@ export class TodoService {
     const path = this.vaultDirectory()
     if (this.settings.vaultEnabled ? this.vault?.path === path : !this.vault) return false
     this.vault?.close()
-    this.vault = this.settings.vaultEnabled ? new VaultManager(path, () => {
+    this.vault = this.settings.vaultEnabled ? new VaultManager(path, this.vaultProfileId, () => {
       if (!this.ready || this.stopping) return
       if (this.vaultRun?.vault === this.vault) this.vault?.request()
       else void this.refreshVault()
@@ -260,22 +266,27 @@ export class TodoService {
     return true
   }
 
-  private refreshVault(publishStatus = true): Promise<void> {
+  private refreshVault(publishStatus = true, closing = false): Promise<void> {
     const vault = this.vault
-    if (!vault || this.stopping) return Promise.resolve()
+    if (!vault || !this.ready || this.stopping && !closing) return Promise.resolve()
     if (this.vaultRun?.vault === vault) return this.vaultRun.run
-    const run = (async () => {
-      const old = { ...vault.status }
+    const run = this.locked(async () => {
+      if (this.vault !== vault) return
+      const old = { ...vault.status }, now = this.clock()
       try {
-        const scan = await vault.scan(this.docs, this.clock(), this.zone)
-        if (this.vault !== vault) return
-        if (scan.edits.size || scan.absent.size) await this.change((docs, _settings, now) => {
-          if (this.vault === vault) vault.apply(scan, docs, now, this.zone)
-        }, false, 'local')
-        if (this.vault === vault) await vault.finish(scan, this.docs, this.clock(), this.zone)
+        const scan = await vault.scan(this.docs, now, this.zone)
+        if (!this.ready) return
+        if (scan.edits.size || scan.absent.size) {
+          const docs = structuredClone(this.docs)
+          vault.apply(scan, docs, now, this.zone)
+          if (await this.write(docs, this.settings, 'local', now)) this.publish()
+        }
+        if (this.ready) await vault.finish(scan, this.docs, now, this.zone)
       } catch (error) { vault.status.warning = errorMessage(error) }
-      if (publishStatus && this.vault === vault && !isDeepStrictEqual(old, vault.status)) this.publish()
-    })().finally(() => {
+      if (publishStatus && !isDeepStrictEqual(old, vault.status)) this.publish()
+    }, closing).catch(error => {
+      if (this.ready && this.vault === vault) { vault.status.warning = errorMessage(error); this.publish() }
+    }).finally(() => {
       if (this.vaultRun?.run === run) this.vaultRun = undefined
     })
     this.vaultRun = { vault, run }

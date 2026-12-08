@@ -31,6 +31,15 @@ export class Storage {
     this.pending = join(directory, '.pending-transaction.json')
   }
 
+  async vaultProfileId() {
+    const path = join(this.directory, '.vault-profile-id')
+    const previous = await readFile(path, 'utf8').catch(error => { if (!missing(error)) throw error })
+    if (previous && /^[0-9a-f-]{36}$/.test(previous.trim())) return previous.trim()
+    const id = randomUUID()
+    await atomic(path, id + '\n')
+    return id
+  }
+
   private async writeFiles(changes: Partial<Files>) {
     for (const key of fileKeys) {
       if (changes[key] !== undefined) await atomic(join(this.directory, filename(key)), JSON.stringify(changes[key]) + '\n')

@@ -1,4 +1,5 @@
-import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, readdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { PluginActionBus } from '@toolbox/sdk'
@@ -11,6 +12,15 @@ import { TodoService } from '../plugins/todo/src/main/service'
 import { Storage } from '../plugins/todo/src/main/storage'
 import { vaultPath } from '../plugins/todo/src/main/vault'
 import { scratch } from './support'
+
+const fsRace = vi.hoisted(() => ({ beforeClaim: undefined as ((path: string) => void) | undefined }))
+vi.mock('node:fs', async importOriginal => {
+  const real = await importOriginal<typeof import('node:fs')>()
+  return { ...real, renameSync: ((from, to) => {
+    if (String(to).endsWith('.vault-recovery')) fsRace.beforeClaim?.(String(from))
+    return real.renameSync(from, to)
+  }) as typeof real.renameSync }
+})
 
 const today = '2026-12-05'
 const now = Date.parse(today + 'T12:00:00Z')
@@ -34,7 +44,7 @@ async function setup(clock = () => now, fetcher?: typeof fetch) {
   return { root, data, vault, ctx, service, rpc: service.rpc, read, write }
 }
 
-it('round-trips rendered vault entities into an empty JSON store without losing body lines or metadata', async () => {
+it('adopts an existing indexed vault from an empty profile without losing editable rows or its audit mirror', async () => {
   const { root, data, vault, service, read } = await setup()
   const decoded: Documents = {
     todos: decodeDocument('todos', {
@@ -87,15 +97,29 @@ it('round-trips rendered vault entities into an empty JSON store without losing 
     expect(planFile).toContain('## Linked active tasks (read-only)')
     expect(await read('AGENT_GUIDE.md')).toContain('Toolbox Vault')
   } finally { await service.stop() }
-  // Simulate taking the Markdown to a new installation. The local machine index is not needed.
-  await rm(join(vault, '.toolbox-vault-index.json'))
+  const originalIndex = JSON.parse(await read('.toolbox-vault-index.json'))
+  const archivedLedger = await read('rewards/ledger-2026-12.md')
   const restored = new TodoService(context(join(root, 'restored')), undefined, () => now, 'UTC', vault)
   await restored.start()
   try {
     const normalized = JSON.parse(JSON.stringify(decoded).replaceAll('\\r\\n', '\\n')) as Documents
     expect(restored.snapshot().vault.warning).toBeNull()
+    normalized.rewards.ledger = [] // The ledger is an export-only audit mirror, never a source of credit.
     for (const key of documentKeys) expect(restored.snapshot().docs[key]).toEqual(merge(key, normalized[key], normalized[key], now))
+    expect(JSON.parse(await read('.toolbox-vault-index.json')).profileId).not.toBe(originalIndex.profileId)
+    expect(await read('rewards/ledger-2026-12.md')).toBe(archivedLedger)
   } finally { await restored.stop() }
+}, 15_000)
+
+it('re-adopts the vault after the same profile’s JSON store was reset', async () => {
+  const { data, vault, service, rpc, ctx } = await setup()
+  await service.start()
+  const memo = await rpc.saveMemo({ content: 'Recover this reset profile' })
+  await service.stop()
+  await new Storage(data).commit({ todos: decodeDocument('todos', {}) })
+  const restarted = new TodoService(ctx, undefined, () => now, 'UTC', vault)
+  await restarted.start()
+  try { expect(restarted.snapshot().docs.todos.memos).toEqual([memo]) } finally { await restarted.stop() }
 })
 
 it('watches CRLF agent edits, normalizes anonymous IDs, commits Storage, and runs the debounced four-file GitHub bridge', async () => {
@@ -253,6 +277,162 @@ it('keeps stable IDs through a filename-only rename and allows a second anonymou
   } finally { await service.stop() }
 })
 
+it('defers fresh header-only lists and revives restored IDs after settled deletions', async () => {
+  const { vault, service, rpc, read, write } = await setup()
+  await service.start()
+  try {
+    const memo = await rpc.saveMemo({ content: 'Keep capture' })
+    const task = await rpc.saveTodo({ text: 'Keep active task' })
+    const radar = await rpc.saveTodo({ text: 'Keep radar task', bucket: 'radar' })
+    await rpc.saveThought({ title: 'Restored note', content: 'The same note' })
+    await rpc.syncVault()
+    const files = ['INBOX.md', 'tasks/active.md', 'tasks/radar.md']
+    const headers = ['# Inbox', '# Active Tasks', '# Radar']
+    const original = await Promise.all(files.map(read))
+    const setHeaders = async () => { for (const [i, file] of files.entries()) await write(file, headers[i]!) }
+    const state = () => service.snapshot().docs
+    await setHeaders()
+    await rpc.syncVault()
+    expect(state().todos.memos.filter(live).map(row => row.id)).toEqual([memo.id])
+    expect(state().todos.todos.filter(live).map(row => row.id).sort()).toEqual([task.id, radar.id].sort())
+    for (const [i, file] of files.entries()) expect(await read(file)).toBe(headers[i])
+    for (const [i, file] of files.entries()) await write(file, original[i]!)
+    await rpc.syncVault()
+    expect(state().todos.todos.filter(live)).toHaveLength(2)
+
+    await setHeaders()
+    const old = new Date(Date.now() - 5_000)
+    for (const file of files) await utimes(join(vault, file), old, old)
+    await rpc.syncVault()
+    const deleted = [...state().todos.memos, ...state().todos.todos]
+    expect(deleted.every(row => row.deletedAt !== null)).toBe(true)
+    for (const [i, file] of files.entries()) await write(file, original[i]!)
+    await rpc.syncVault()
+    const revived = [...state().todos.memos, ...state().todos.todos]
+    expect(revived.map(row => row.id)).toEqual(deleted.map(row => row.id))
+    for (const row of revived) {
+      expect(row.deletedAt).toBeNull()
+      expect(row.updatedAt).toBeGreaterThan(deleted.find(previous => previous.id === row.id)!.updatedAt)
+    }
+    const note = state().thoughts.thoughts[0]!
+    const filename = join(vault, 'notes', (await readdir(join(vault, 'notes')))[0]!)
+    await rename(filename, filename + '.editor-temp')
+    await rpc.syncVault()
+    await rpc.syncVault()
+    const tombstone = state().thoughts.thoughts[0]!
+    expect(tombstone.deletedAt).not.toBeNull()
+    await rename(filename + '.editor-temp', filename)
+    await rpc.syncVault()
+    expect(state().thoughts.thoughts[0]).toMatchObject({ id: note.id, content: note.content, deletedAt: null })
+    expect(state().thoughts.thoughts[0]!.updatedAt).toBeGreaterThan(tombstone.updatedAt)
+  } finally { await service.stop() }
+})
+
+it('preserves an atomic editor replace during Desktop publication and resolves active/radar duplicates', async () => {
+  const { vault, service, rpc, read, write } = await setup()
+  const fs = await vi.importActual<typeof import('node:fs')>('node:fs')
+  await service.start()
+  try {
+    const moving = await rpc.saveTodo({ text: 'Moving task' })
+    const sibling = await rpc.saveTodo({ text: 'Old sibling title' })
+    await rpc.syncVault()
+    const source = await read('tasks/active.md')
+    const path = join(vault, 'tasks/active.md'), replacement = path + '.editor-temp'
+    await writeFile(replacement, source.replace('Old sibling title', 'Edited during rename'))
+    await rpc.quickPatchTodo({ id: moving.id, patch: { bucket: 'radar' } })
+    let replaced = false
+    fsRace.beforeClaim = file => {
+      if (file !== path || replaced) return
+      fs.renameSync(replacement, path)
+      replaced = true
+    }
+    await rpc.syncVault()
+    expect(replaced).toBe(true)
+    expect(await read('tasks/active.md')).toContain('Edited during rename')
+    expect(await read('tasks/radar.md')).not.toContain('Moving task')
+    await rpc.syncVault()
+    expect(await read('tasks/active.md')).not.toContain('Moving task')
+    expect(await read('tasks/radar.md')).toContain('Moving task')
+
+    // Simulate a stale buffer which still contains A while it edits B a second time.
+    await write('tasks/active.md', source.replace('Old sibling title', 'Edited stale sibling'))
+    await rpc.syncVault()
+    const snapshot = service.snapshot()
+    expect(snapshot.vault.warning).toBeNull()
+    expect(snapshot.docs.todos.todos.find(row => row.id === moving.id)?.bucket).toBe('radar')
+    expect(snapshot.docs.todos.todos.find(row => row.id === sibling.id)?.text).toBe('Edited stale sibling')
+    expect(await read('tasks/active.md')).not.toContain('Moving task')
+    expect(await read('tasks/radar.md')).toContain('Moving task')
+  } finally { fsRace.beforeClaim = undefined; await service.stop() }
+})
+
+it('keeps a sibling task’s snooze, reminder timestamps and update clock while importing a different task edit', async () => {
+  let tick = now
+  const { service, rpc, read, write } = await setup(() => tick)
+  await service.start()
+  try {
+    const task = await rpc.saveTodo({ text: 'Snoozed task', reminder: { date: today, time: '12:01' } })
+    const sibling = await rpc.saveTodo({ text: 'Other task' })
+    tick += 60_000
+    await service.reminderTick()
+    await rpc.syncVault()
+    const active = await read('tasks/active.md')
+    const snoozed = await rpc.snoozeTodo({ id: task.id, mode: '15m' })
+    expect(snoozed.reminder?.nextAt).toBe(tick + 15 * 60_000)
+    await write('tasks/active.md', active.replace('Other task', 'Changed task'))
+    await rpc.syncVault()
+    const tasks = service.snapshot().docs.todos.todos
+    expect(tasks.find(row => row.id === sibling.id)?.text).toBe('Changed task')
+    expect(tasks.find(row => row.id === task.id)).toEqual(snoozed)
+  } finally { await service.stop() }
+})
+
+it('rebuilds a tampered audit mirror without importing revocations or deleting valid re-earned credit', async () => {
+  const { data, service, rpc, read, write } = await setup()
+  const rewards = decodeDocument('rewards', { ledger: [
+    { id: 'old', kind: 'earn', pointsDelta: 10, title: 'Revoked old entry', detail: 'Original detail', dayKey: today,
+      createdAt: now - 40, revokedAt: now - 30, sourceKey: 'manual:shared' },
+    { id: 'new', kind: 'earn', pointsDelta: 10, title: 'Valid earned credit', dayKey: today, createdAt: now - 20, sourceKey: 'manual:shared' },
+  ] })
+  const storage = new Storage(data)
+  await storage.load()
+  await storage.commit({ rewards })
+  await service.start()
+  try {
+    const original = service.snapshot().docs.rewards.ledger
+    const file = 'rewards/ledger-2026-12.md', mirror = await read(file)
+    await write(file, mirror.replace('Original detail', 'Altered audit line'))
+    await rpc.syncVault()
+    expect(service.snapshot().docs.rewards.ledger).toEqual(original)
+    expect(service.snapshot().docs.rewards.ledger.find(row => row.id === 'new')?.revokedAt).toBeNull()
+    expect(await read(file)).toBe(mirror)
+    expect(await read('AGENT_GUIDE.md')).toContain('export-only audit mirrors')
+  } finally { await service.stop() }
+})
+
+it('normalizes legacy CRLF next steps and guardrails in vault Markdown and flushes local writes on shutdown', async () => {
+  const { root, data, vault, service, rpc, read } = await setup()
+  const storage = new Storage(data)
+  const { todos } = await storage.load()
+  await storage.commit({ todos: decodeDocument('todos', { ...todos,
+    todos: [{ id: 'legacy', text: 'Legacy task', nextStep: 'Open\r\nDraft\rWrite' }],
+    stageFocus: { text: 'Focus', guardrails: ['First\r\nSecond', 'Third\rFourth'], updatedAt: now },
+  }) })
+  await service.start()
+  await rpc.saveMemo({ content: 'Commit this before shutdown' })
+  await service.stop()
+  const active = await read('tasks/active.md'), focus = await read('FOCUS.md')
+  expect(active).toContain('> 第一步：Open\\nDraft\\nWrite')
+  expect(focus).not.toContain('\\r')
+  expect(await read('INBOX.md')).toContain('Commit this before shutdown')
+  const adopted = new TodoService(context(join(root, 'restored-crlf')), undefined, () => now, 'UTC', vault)
+  await adopted.start()
+  try {
+    expect(adopted.snapshot().docs.todos.todos[0]?.nextStep).toBe('Open\nDraft\nWrite')
+    expect(adopted.snapshot().docs.todos.stageFocus.guardrails).toEqual(['First\nSecond', 'Third\nFourth'])
+  } finally { await adopted.stop() }
+})
+
 it('captures inline hints, preserves plain text, and atomically triages each memo target', async () => {
   expect(parseQuickCapture('Read attentively !P0 @deep 明天 16:30', today)).toEqual({ text: 'Read attentively', priority: 'p0', energy: 'deep', date: '2026-12-06', time: '16:30' })
   expect(parseQuickCapture('2026-12-08 Review #顺手 !p3', today)).toEqual({ text: 'Review', priority: 'p3', energy: 'quick', date: '2026-12-08' })
@@ -336,7 +516,7 @@ it('maintains three focus slots, handles reminder alerts and snooze, and complet
 
 it('resolves only an isolated default under test, honors an isolated override, and leaves the live vault alone', async () => {
   const { data, root } = await setup()
-  const livePath = 'C:\\Users\\HP\\Desktop\\Self\\toolbox-vault'
+  const livePath = join(homedir(), 'Desktop', 'Self', 'toolbox-vault')
   const stamp = () => lstat(livePath).then(stat => stat.mtimeMs, (error: NodeJS.ErrnoException) => error.code)
   const before = process.platform === 'win32' ? await stamp() : undefined
   vi.stubEnv('TOOLBOX_VAULT_DIR', '')
@@ -348,6 +528,14 @@ it('resolves only an isolated default under test, honors an isolated override, a
     if (process.platform === 'win32') {
       vi.stubEnv('TOOLBOX_VAULT_DIR', livePath)
       expect(vaultPath(settingsDecoder({}), data)).toBe(join(data, 'vault'))
+      const liveParent = join(homedir(), 'Desktop', 'Self')
+      const exists = await lstat(liveParent).then(() => true, () => false)
+      if (exists) {
+        const alias = join(root, 'real-vault-junction')
+        await symlink(liveParent, alias, 'junction')
+        vi.stubEnv('TOOLBOX_VAULT_DIR', join(alias, 'toolbox-vault'))
+        expect(vaultPath(settingsDecoder({}), data)).toBe(join(data, 'vault'))
+      }
       expect(await stamp()).toBe(before)
     }
   } finally { vi.unstubAllEnvs() }

@@ -278,6 +278,8 @@ it('reschedules for a new reminder, the next habit, and midnight without waiting
   vi.setSystemTime(new Date('2026-12-05T23:57:00Z'))
   try {
     await svc.start()
+    // This test advances a fake clock by minutes while real disk I/O cannot advance with it.
+    await svc.rpc.configure({ vaultEnabled: false })
     let notify!: () => void
     host.ctx.notify.mockImplementation(() => notify())
     const task = new Promise<void>(resolve => { notify = resolve })
@@ -301,6 +303,37 @@ it('reschedules for a new reminder, the next habit, and midnight without waiting
     await svc.stop()
     vi.useRealTimers()
   }
+})
+
+it('snoozes a recurring delivery without moving the original daily recurrence', async () => {
+  let tick = Date.parse('2026-12-05T12:00:00Z')
+  await withService(async (svc, rpc, { ctx }) => {
+    const task = await rpc.saveTodo({ text: 'Daily at 12:01', reminder: { date: '2026-12-05', time: '12:01', repeat: { kind: 'daily' } } })
+    const current = () => svc.snapshot().docs.todos.todos.find(row => row.id === task.id)!
+    const original = task.reminder!
+    tick = original.nextAt!
+    await svc.reminderTick()
+    expect(current().reminder).toMatchObject({ lastFiredAt: tick, nextAt: Date.parse('2026-12-06T12:01:00Z') })
+    const snoozed = await rpc.snoozeTodo({ id: task.id, mode: '15m' })
+    tick += 15 * 60_000
+    expect(snoozed.reminder).toEqual({ ...original, nextAt: tick, lastFiredAt: null })
+    await svc.reminderTick()
+    expect(current().reminder).toEqual({ ...original, lastFiredAt: tick, nextAt: Date.parse('2026-12-06T12:01:00Z') })
+    expect(current().updatedAt).toBe(snoozed.updatedAt)
+    expect(ctx.notify).toHaveBeenCalledTimes(2)
+  }, undefined, () => tick)
+})
+
+it('normalizes CRLF and standalone CR in next steps and guardrails without discarding lines', async () => {
+  await withService(async (svc, rpc) => {
+    const task = await rpc.saveTodo({ text: 'Task', nextStep: 'A\r\nB\rC' })
+    expect(task.nextStep).toBe('A\nB\nC')
+    await rpc.quickPatchTodo({ id: task.id, patch: { nextStep: 'First\r\nSecond\rThird' } })
+    await rpc.saveFocus({ text: 'Focus', guardrails: ['Start\r\nFinish', 'Pause\rResume'] })
+    await rpc.saveFocus({ text: 'Updated' })
+    expect(svc.snapshot().docs.todos.todos[0]?.nextStep).toBe('First\nSecond\nThird')
+    expect(svc.snapshot().docs.todos.stageFocus.guardrails).toEqual(['Start\nFinish', 'Pause\nResume'])
+  })
 })
 
 it('commits due reminders once, fires quick-add and reverses repeating parent and child rewards together', async () => {

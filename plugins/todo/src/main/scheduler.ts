@@ -60,6 +60,7 @@ export function advanceReminders(data: TodoData, due: Todo[], now: number): Todo
     const reminder = todo.reminder
     const triggerAt = todoReminderAt(todo)
     if (!reminder || triggerAt == null || triggerAt > now || triggers.get(todo.id) !== triggerAt) return todo
+    // nextAt may be a snooze. The recurrence rule still uses the original date and wall time.
     return { ...todo, reminder: { ...reminder, lastFiredAt: triggerAt,
       nextAt: reminder.repeat.kind === 'none' ? null : nextOccurrence(reminder, now) } }
   })

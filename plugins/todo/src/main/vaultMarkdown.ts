@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto'
 import { addDays, dayKey, isClockTime, isDateKey, nextOccurrence } from '../dates'
-import { journal, ledgerEntry, live, memo, plan, planDone, record, reminder, repeatKinds, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
+import { journal, live, memo, plan, planDone, record, reminder, repeatKinds, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
 import type { Documents, Extensions, Plan, Todo } from '../model'
 import { canonical, compare } from './merge'
 
-const decoders = { todo, memo, plan, thought, journal, rule: rewardRule, reward: rewardItem, ledger: ledgerEntry }
+const decoders = { todo, memo, plan, thought, journal, rule: rewardRule, reward: rewardItem }
 export type Kind = keyof typeof decoders
-export type VaultRow = { kind: Kind; value: ReturnType<typeof todo> | ReturnType<typeof memo> | ReturnType<typeof plan>
-  | ReturnType<typeof thought> | ReturnType<typeof journal> | ReturnType<typeof rewardRule> | ReturnType<typeof rewardItem> | ReturnType<typeof ledgerEntry> }
+export type VaultRow = { kind: Kind; relocated?: boolean; value: ReturnType<typeof todo> | ReturnType<typeof memo> | ReturnType<typeof plan>
+  | ReturnType<typeof thought> | ReturnType<typeof journal> | ReturnType<typeof rewardRule> | ReturnType<typeof rewardItem> }
 export type Markdown = { rows: VaultRow[]; focus?: ReturnType<typeof stageFocus> }
 export const rowKey = ({ kind, value }: VaultRow) => kind + ':' + value.id
 export const fingerprint = (source: string | Uint8Array) => createHash('sha256').update(source).digest('hex')
@@ -76,7 +76,10 @@ function inline(text: string) {
   return lf(text).split('\n').map((line, i) => i === 0 && (!line || /^(?:\\|\s)|\s$|<!--\s*id:/.test(line))
     ? '\\' + JSON.stringify(line) : line)
 }
-const singleLine = (value: string) => value.includes('\n') ? '\\' + JSON.stringify(lf(value)) : inline(value)[0]!
+const singleLine = (value: string) => {
+  const text = lf(value)
+  return text.includes('\n') ? '\\' + JSON.stringify(text) : inline(text)[0]!
+}
 const uninline = (line: string) => line.startsWith('\\"') ? string(JSON.parse(line.slice(1))) : line
 const machine = (data: Extensions) => '<!-- data: ' + canonical(Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined))).replaceAll('-->', '--\\u003e') + ' -->'
 const readMachine = (line: string) => {
@@ -105,9 +108,10 @@ function taskLines(row: Todo, plans: Map<string, string>, radar: boolean, indent
   const tail = [date ? '📅' + date : '', r && r.repeat.kind !== 'none' ? '🔁' + r.repeat.kind : '',
     row.strongAlert ? '🔔强' : '', planLabel !== null ? '@' + (/^[^\s"\\<>]+$/u.test(planLabel) ? planLabel : JSON.stringify(planLabel)) : ''].filter(Boolean)
   const metadata = omit(row, 'id', 'text', 'done', 'priority', 'energy', 'timeSlot', 'focusOrder', 'strongAlert', 'nextStep')
+  const nextStep = lf(row.nextStep)
   return [`- [${row.done ? 'x' : ' '}] ${[...tags, clean, ...tail].join(' ')}${ident(row.id)}`,
-    ...body.map(line => '  ' + escapedBody(line)), ...(row.nextStep ? ['  > 第一步：' + inline(row.nextStep.replaceAll('\n', '\\n'))[0]] : []),
-    '  ' + machine({ ...metadata, _nextStep: row.nextStep.includes('\n') || row.nextStep.includes('\\n') ? row.nextStep : undefined,
+    ...body.map(line => '  ' + escapedBody(line)), ...(nextStep ? ['  > 第一步：' + inline(nextStep.replaceAll('\n', '\\n'))[0]] : []),
+    '  ' + machine({ ...metadata, _nextStep: nextStep.includes('\n') || nextStep.includes('\\n') ? nextStep : undefined,
       _planLabel: planLabel, _radar: radar })].map(line => indent + line).join('\n')
 }
 
@@ -187,10 +191,10 @@ function parseTasks(source: string, name: string, now: number, zone: string, pla
     const previous = id === undefined ? undefined : previousTodos.get(id)
     if (date && time) {
       const saved = extra.reminder == null ? null : reminder(extra.reminder)
-      const anchor = previous?.reminder ?? saved
-      const same = (r: typeof saved) => r?.date === date && r.time === time && r.repeat.kind === kind
-      if (same(saved) && same(anchor)) taskReminder = saved
+      // Match the on-disk projection first. A pending local snooze is not an edit to this line.
+      if (saved?.date === date && saved.time === time && saved.repeat.kind === kind) taskReminder = saved
       else {
+        const anchor = saved ?? previous?.reminder
         const base = reminder({ ...anchor, date, time, timeZone: anchor?.timeZone ?? zone,
           repeat: { ...anchor?.repeat, kind }, lastFiredAt: null })
         base.nextAt = nextOccurrence(base, now - 1)
@@ -198,7 +202,8 @@ function parseTasks(source: string, name: string, now: number, zone: string, pla
       }
     } else if (kind !== 'none') return fail('重复提醒需要日期和钟点')
     const step = block.step?.replaceAll('\\n', '\n') ?? ''
-    const nextStep = typeof extra._nextStep === 'string' && extra._nextStep.replaceAll('\n', '\\n') === block.step ? extra._nextStep : step
+    const savedStep = typeof extra._nextStep === 'string' ? lf(extra._nextStep) : undefined
+    const nextStep = savedStep?.replaceAll('\n', '\\n') === block.step && savedStep !== undefined ? savedStep : step
     const input = { ...omit(extra, '_nextStep', '_radar', '_planLabel'), id, text, done: block.done, strongAlert, priority, energy, timeSlot, focusOrder,
       planId, nextStep, reminder: taskReminder, bucket: extra._radar === radar ? extra.bucket : radar ? 'radar' : extra.bucket === 'radar' ? 'active' : extra.bucket }
     if (date && !time) Object.assign(input, { planScope: 'day', planTarget: date })
@@ -208,6 +213,7 @@ function parseTasks(source: string, name: string, now: number, zone: string, pla
       Object.assign(input, { parentId: parent })
     }
     const row = add('todo', input)
+    row.relocated = typeof extra._radar === 'boolean' && extra._radar !== radar
     if (!block.indent) parent = row.value.id
   }
 }
@@ -232,7 +238,7 @@ export function parseMarkdown(name: string, raw: string, docs: Documents, now: n
       do id = uuid(seed + '\0' + ordinal++); while (ids.has(kind + ':' + id) || tracked.has(kind + ':' + id))
     }
     if (!id.trim()) return fail('ID 不能为空')
-    const stamps = kind === 'ledger' ? { createdAt: now } : { createdAt: now, updatedAt: input.createdAt ?? now }
+    const stamps = { createdAt: now, updatedAt: input.createdAt ?? now }
     const result = { kind, value: decoders[kind]({ ...stamps, ...input, id }, kind) }
     const key = rowKey(result)
     if (ids.has(key)) return fail('重复记录 ID：' + id)
@@ -252,7 +258,7 @@ export function parseMarkdown(name: string, raw: string, docs: Documents, now: n
       const heading = /^## Guardrails[ \t]*$/m.exec(text)
       if (heading) { list = text.slice(heading.index); text = text.slice(0, heading.index).replace(/\n+$/, '') }
     }
-    const guardrails = list === undefined ? [] : blocks(list, false).map(block => uninline(block.line))
+    const guardrails = list === undefined ? [] : blocks(list, false).map(block => lf(uninline(block.line)))
     return { rows, focus: stageFocus({ ...meta, text: unprotect(text), guardrails }) }
   }
   if (name === 'INBOX.md') {
@@ -295,14 +301,6 @@ export function parseMarkdown(name: string, raw: string, docs: Documents, now: n
         const { values } = unfront('---\n' + match[2] + '\n---\n')
         add(kind, { ...values, id, name: hasText(uninline(title)) })
       }
-    }
-  } else if (name.startsWith('rewards/ledger-')) {
-    for (const block of blocks(source, false)) {
-      const [line, id] = pullId(block.line)
-      const score = /^([+-]?\d+) · (.*)$/.exec(line)
-      if (!score) return fail('流水条目缺少积分')
-      add('ledger', { ...block.extra, id, pointsDelta: Number(score[1]), title: uninline(score[2]!),
-        detail: block.body.join('\n'), dayKey: asDate(block.extra.dayKey) })
     }
   }
   return { rows }
@@ -404,7 +402,7 @@ export function renderMarkdown(docs: Documents, now: number, zone: string) {
       const title = singleLine(row.title), delta = (row.pointsDelta >= 0 ? '+' : '') + row.pointsDelta
       return `- ${delta} · ${title}${ident(row.id)}\n` + [...(row.detail ? lf(row.detail).split('\n').map(escapedBody) : []),
         machine(omit(row, 'id', 'title', 'detail', 'pointsDelta'))].map(line => '  ' + line).join('\n')
-    }).join('\n') + '\n', 'ledger', rows)
+    }).join('\n') + '\n')
   }
   return files
 }
@@ -424,7 +422,7 @@ Edit these UTF-8 Markdown files. Toolbox imports valid changes and gives new ite
 - **plans/** — one file per domain. Root and child metadata (including milestones) are in YAML. Keep child separators. Linked tasks at the end are a read-only mirror.
 - **notes/** — add a .md file with optional YAML (title, pinned) and a Markdown body. Without a title, the first heading or filename is used.
 - **journal/** — use YYYY-MM-DD.md. Optional YAML fields include title, mood, energyLevel (1–5) and tomorrowOneThing. Markdown below is the journal body.
-- **rewards/** — rule and reward fields are in YAML blocks. Monthly ledger entries include audit metadata. Use Toolbox to revoke credit, not line deletion.
+- **rewards/** — rule and reward fields are in YAML blocks. Monthly ledger files are export-only audit mirrors. Toolbox ignores edits to them. Use Toolbox to revoke credit.
 
 YAML accepts plain or quoted strings, booleans, integers, null, JSON-style inline lists and objects, and indented scalar lists. If a task title contains a literal metadata token, quote it like \`\\"A title @literal"\`. Do not edit .toolbox-vault-index.json.
 `

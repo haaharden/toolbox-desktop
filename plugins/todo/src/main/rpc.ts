@@ -94,6 +94,7 @@ function saveTask(service: TodoService, docs: Documents, p: Extensions, now: num
   const previous = typeof p.id === 'string' ? active(data.todos, p.id) : undefined
   const patch = fields(p, ['id', 'parentId', ...todoPatchFields])
   if (!previous || Object.hasOwn(patch, 'text')) patch.text = required(patch.text, '待办内容')
+  if (Object.hasOwn(patch, 'nextStep')) patch.nextStep = normalizeText(string(patch.nextStep, '第一步'))
   const parentId = patch.parentId
   if (typeof parentId === 'string') {
     const parent = requireParent(data.todos, parentId, previous, '待办')
@@ -188,7 +189,10 @@ export function handlers(service: TodoService) {
         const later = mode === 'tomorrow' ? undefined : now + (mode === '1h' ? 60 : 15) * 60_000
         const wall = later === undefined ? { date: addDays(dayKey(now, zone), 1), time: task.reminder?.time ?? wallParts(now, zone).time }
           : wallParts(later, zone)
-        task.reminder = reminder({ ...task.reminder, ...wall, timeZone: zone, nextAt: later ?? wallToEpoch(wall.date, wall.time, zone), lastFiredAt: null })
+        const nextAt = later ?? wallToEpoch(wall.date, wall.time, zone)
+        const previous = task.reminder
+        task.reminder = previous && previous.repeat.kind !== 'none' ? { ...previous, nextAt, lastFiredAt: null }
+          : reminder({ ...previous, ...wall, timeZone: zone, nextAt, lastFiredAt: null })
         task.updatedAt = monotonicTs(now, todoEffectiveTs(task))
         return task
       })
@@ -334,7 +338,9 @@ export function handlers(service: TodoService) {
     saveFocus: (value: unknown) => service.change((docs, _settings, now) => {
       const previous = docs.todos.stageFocus
       const p = args(value)
-      docs.todos.stageFocus = stageFocus({ ...previous, ...fields(p, ['guardrails']), text: normalizeText(string(p.text)), updatedAt: monotonicTs(now, previous.updatedAt) })
+      const patch = fields(p, ['guardrails'])
+      if (Array.isArray(patch.guardrails)) patch.guardrails = patch.guardrails.map(line => normalizeText(string(line, '原则')))
+      docs.todos.stageFocus = stageFocus({ ...previous, ...patch, text: normalizeText(string(p.text)), updatedAt: monotonicTs(now, previous.updatedAt) })
     }),
     saveThought: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value), existing = typeof p.id === 'string' ? active(docs.thoughts.thoughts, p.id) : undefined
