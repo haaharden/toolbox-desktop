@@ -1,10 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { isRadarTodo } from '../dates'
 import { live } from '../model'
 import type { Snapshot } from '../model'
 import { Icon } from './icons'
 import type { IconName } from './icons'
-import { effectivePlanStage, planStageLabels, priorityShort, quietControl, taskTargetDate } from './shared'
+import { quietControl, signedPoints } from './shared'
+import { taskDay } from './tasks'
 
 export type PaletteItem = {
   id: string
@@ -17,7 +17,7 @@ export type PaletteItem = {
 }
 
 const pages = [
-  ['today', '今日'], ['plans', '规划'], ['radar', '雷达'], ['thinking', '思考'], ['points', '积分'],
+  ['tasks', '待办'], ['plans', '规划'], ['reflections', '反思'], ['thinking', '思考'], ['points', '积分'],
 ] as const
 const commands = '快捷操作'
 
@@ -29,58 +29,44 @@ type PaletteProps = {
     newTodo: () => void
     newPlan: () => void
     newThought: () => void
-    newJournal: () => void
+    newTopic: () => void
     openSettings: () => void
     navigate: (page: typeof pages[number][0]) => void
     startFocus: () => void
     openVault: () => void
-    copyAgentPrompt: () => void
     syncCloud: () => void
-    openTodo: (id: string, radar: boolean) => void
+    openTodo: (id: string) => void
     openPlan: (id: string) => void
     openThought: (id: string) => void
-    openJournal: (id: string) => void
-    jumpInbox: (id: string) => void
   }
 }
 
 function collectItems(state: Snapshot, actions: PaletteProps['actions']): PaletteItem[] {
   const { githubSyncEnabled, githubSyncRepo } = state.settings
   const items: PaletteItem[] = [
-    { id: 'act:new-todo', group: commands, title: '新建待办', subtitle: '聚焦今日快速捕获', icon: 'plus', run: actions.newTodo },
-    { id: 'act:focus', group: commands, title: '进入专注', subtitle: '开始 25 分钟单焦计时', icon: 'play', run: actions.startFocus },
+    { id: 'act:new-todo', group: commands, title: '新建待办', subtitle: '打开添加待办输入框', icon: 'plus', run: actions.newTodo },
+    { id: 'act:focus', group: commands, title: '开始专注', subtitle: '启动独立计时器', icon: 'play', run: actions.startFocus },
     ...pages.map(([page, title]): PaletteItem => ({ id: `nav:${page}`, group: commands, title: `切换到：${title}`, icon: page, run: () => actions.navigate(page) })),
     { id: 'act:new-plan', group: commands, title: '新建规划', icon: 'plans', run: actions.newPlan },
     { id: 'act:new-thought', group: commands, title: '新建思考', icon: 'thinking', run: actions.newThought },
-    { id: 'act:new-journal', group: commands, title: '新建日记', subtitle: '记录日记或复盘', icon: 'journal', run: actions.newJournal },
+    { id: 'act:new-topic', group: commands, title: '新建反思主题', icon: 'reflections', run: actions.newTopic },
     { id: 'act:settings', group: commands, title: '打开待办设置', icon: 'settings', run: actions.openSettings },
     { id: 'act:vault', group: commands, title: '打开明文目录', subtitle: state.vault.path, icon: 'folder', run: actions.openVault },
-    { id: 'act:agent', group: commands, title: '复制 Agent 整理指令', subtitle: '复制收件箱与北极星整理提示词', icon: 'spark', run: actions.copyAgentPrompt },
     { id: 'act:sync', group: commands, title: '同步云端', subtitle: githubSyncEnabled ? githubSyncRepo : '打开设置，启用 GitHub 同步', icon: 'sync', run: githubSyncEnabled ? actions.syncCloud : actions.openSettings },
   ]
   const rows = state.docs.todos.todos.filter(row => live(row) && !row.done)
-  for (const radar of [false, true]) {
-    for (const row of rows) {
-      if (isRadarTodo(row, state.today) !== radar) continue
-      items.push({ id: `todo:${row.id}`, group: radar ? '远期雷达' : '今日与活跃待办', title: row.text.split('\n')[0] ?? row.text,
-        subtitle: [row.nextStep, taskTargetDate(row)].filter(Boolean).join(' · ') || undefined,
-        icon: radar ? 'radar' : 'today', badge: priorityShort[row.priority], run: () => actions.openTodo(row.id, radar) })
-    }
+  for (const row of rows) {
+    items.push({ id: 'todo:' + row.id, group: '待办', title: row.text.split('\n')[0] ?? row.text,
+      subtitle: taskDay(row) ?? undefined, icon: 'tasks', badge: row.rewardPoints ? signedPoints(row.rewardPoints) : undefined,
+      run: () => actions.openTodo(row.id) })
   }
-  for (const row of state.docs.todos.plans.filter(live)) {
-    items.push({ id: `plan:${row.id}`, group: '规划地图', title: row.title, subtitle: row.note.split('\n')[0] || undefined,
-      icon: 'plans', badge: planStageLabels[effectivePlanStage(row)], run: () => actions.openPlan(row.id) })
+  for (const row of state.docs.todos.plans.filter(row => live(row) && row.status !== 'archived')) {
+    items.push({ id: 'plan:' + row.id, group: '规划', title: row.title, subtitle: row.note.split('\n')[0] || undefined,
+      icon: 'plans', run: () => actions.openPlan(row.id) })
   }
   for (const row of state.docs.thoughts.thoughts.filter(live)) {
-    items.push({ id: `thought:${row.id}`, group: '思考与复盘', title: row.title, subtitle: row.content.slice(0, 60).replace(/\s+/g, ' ') || undefined,
+    items.push({ id: 'thought:' + row.id, group: '思考', title: row.title, subtitle: row.content.slice(0, 60).replace(/\s+/g, ' ') || undefined,
       icon: 'thinking', run: () => actions.openThought(row.id) })
-  }
-  for (const row of state.docs.journals.entries.filter(live)) {
-    items.push({ id: `journal:${row.id}`, group: '思考与复盘', title: row.title || row.dateKey,
-      subtitle: [row.dateKey, row.tomorrowOneThing].filter(Boolean).join(' · '), icon: 'journal', run: () => actions.openJournal(row.id) })
-  }
-  for (const row of state.docs.todos.memos.filter(row => live(row) && !row.archived)) {
-    items.push({ id: `memo:${row.id}`, group: '收件箱', title: row.content.split('\n')[0] ?? row.content, icon: 'inbox', run: () => actions.jumpInbox(row.id) })
   }
   return items
 }

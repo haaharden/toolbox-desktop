@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto'
 import type { DesktopPluginMain } from '@toolbox/sdk'
 import { parseQuickCapture } from '../capture'
 import { addDays, dayKey, isCarryoverTodo, isDateKey, nextOccurrence, wallParts, wallToEpoch } from '../dates'
-import { boolean, category, enumOf, habit, integer, journal, live, memo, plan, planDone, record, reminder, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
+import { boolean, category, enumOf, habit, integer, journal, live, memo, plan, planDone, record, reflectionTopic, reminder, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
 import type { Decoder, Documents, Extensions, Settings, Todo } from '../model'
-import { focusBonus, manualEarn, redeem, revoke } from './rewards'
+import { manualEarn, redeem, revoke } from './rewards'
+import { rolloverFocus, stopFocus } from './focus'
+import { saveReflection } from './reflections'
 import { active, checkHabit, migrateLegacy, postpone, sendPlanToTodayTodo, setPlanDone, toggleTodo } from './state'
 import type { TodoService } from './service'
 import { categoryEffectiveTs, effectiveTs, memoEffectiveTs, monotonicTs, todoEffectiveTs } from './timestamps'
@@ -51,11 +53,8 @@ function removeBranch<T extends TreeItem>(items: T[], id: string, now: number, e
   for (const child of items) if (isChild(child, parent)) remove(child, now, effective)
 }
 
-function removeTodoBranch(items: Todo[], settings: Settings, todoId: string, now: number) {
+function removeTodoBranch(items: Todo[], todoId: string, now: number) {
   removeBranch(items, todoId, now, todoEffectiveTs)
-  if (settings.focusSession && !items.some(item => item.id === settings.focusSession?.todoId && live(item))) {
-    settings.focusSession = null
-  }
 }
 
 function requireParent<T extends TreeItem>(items: T[], parentId: string, previous: T | undefined, label: string) {
@@ -67,7 +66,7 @@ function requireParent<T extends TreeItem>(items: T[], parentId: string, previou
 }
 
 const todoPatchFields = ['text', 'categoryId', 'planId', 'strongAlert', 'pinned', 'planScope', 'planTarget',
-  'reminder', 'priority', 'energy', 'timeSlot', 'nextStep', 'focusOrder', 'bucket']
+  'reminder', 'priority', 'energy', 'timeSlot', 'nextStep', 'focusOrder', 'bucket', 'rewardPoints']
 
 function archiveMemo(docs: Documents, id: string, archived: boolean, now: number) {
   const row = active(docs.todos.memos, id)
@@ -170,7 +169,7 @@ export function handlers(service: TodoService) {
       } else if (target === 'plan') {
         if (typeof patch.parentId === 'string') requireParent(docs.todos.plans, patch.parentId, undefined, '规划')
         result = save(docs.todos.plans, { title: required(patch.title ?? row.content.split('\n')[0], '规划标题'),
-          note: row.content, ...fields(patch, ['note', 'parentId', 'stage', 'weight', 'color', 'manualProgress', 'milestones', 'horizonType', 'periodKey']) }, plan, now)
+          note: row.content, ...fields(patch, ['note', 'parentId', 'stage', 'weight', 'color', 'manualProgress', 'milestones', 'horizonType', 'periodKey', 'rewardPoints']) }, plan, now)
       } else {
         result = save(docs.thoughts.thoughts, { title: required(patch.title ?? row.content.split('\n')[0], '主题标题'),
           content: row.content, ...fields(patch, ['content', 'pinned']) }, thought, now)
@@ -221,7 +220,7 @@ export function handlers(service: TodoService) {
       for (const { task, action } of decisions) {
         if (task.done || !live(task)) continue
         if (action === 'drop') {
-          removeTodoBranch(docs.todos.todos, settings, task.id, now)
+          removeTodoBranch(docs.todos.todos, task.id, now)
           continue
         }
         const children = docs.todos.todos.filter(child => isChild(child, task) && isCarryoverTodo(child, today, service.zone))
@@ -235,35 +234,19 @@ export function handlers(service: TodoService) {
       }
       settings.morningResetDate = today
     }),
-    focusControl: (value: unknown) => service.change((docs, settings, now) => {
-      const p = args(value), session = settings.focusSession, minute = 60_000
-      switch (enumOf('start', 'pause', 'resume', 'stop', 'complete')(p.action)) {
-        case 'start': {
-          const task = active(docs.todos.todos, string(p.todoId, 'ID')), durationMin = integer(p.durationMin ?? 25)
-          if (task.done || durationMin < 1 || durationMin > 1440) throw new Error('专注待办或时长无效')
-          settings.focusSession = { todoId: task.id, startedAt: now, durationMin, pausedRemainingMs: null }
-          break
+    standaloneFocus: (value: unknown) => service.change((docs, settings, now) => {
+      const p = args(value), tracker = settings.focusTracker
+      rolloverFocus(docs.rewards, tracker, now, service.zone)
+      switch (enumOf('start', 'stop', 'setRate')(p.action)) {
+        case 'start': tracker.runningStartedAt ??= now; break
+        case 'stop': stopFocus(tracker, now); break
+        case 'setRate': {
+          const rate = integer(p.pointsPerMinute, '每分钟积分')
+          if (rate < 0) throw new Error('每分钟积分不能小于 0')
+          tracker.pointsPerMinute = rate
         }
-        case 'pause':
-          if (session && session.pausedRemainingMs === null) session.pausedRemainingMs = Math.max(0, Math.min(session.durationMin * minute, session.startedAt + session.durationMin * minute - now))
-          break
-        case 'resume':
-          if (session && session.pausedRemainingMs !== null) {
-            session.startedAt = now - session.durationMin * minute + session.pausedRemainingMs
-            session.pausedRemainingMs = null
-          }
-          break
-        case 'complete': {
-          if (session) {
-            const task = docs.todos.todos.find(task => task.id === session.todoId && live(task))
-            if (task) focusBonus(docs.rewards, task, dayKey(now, service.zone), now, session.startedAt)
-          }
-          settings.focusSession = null
-          break
-        }
-        case 'stop': settings.focusSession = null; break
       }
-      return settings.focusSession
+      return tracker
     }),
     parseQuickCapture: (value: unknown) => {
       const p = args(value)
@@ -283,8 +266,8 @@ export function handlers(service: TodoService) {
       const { todoId } = args(value)
       return service.undoTodo(todoId === undefined ? undefined : string(todoId, '待办 ID'))
     },
-    deleteTodo: (value: unknown) => service.change((docs, settings, now) => {
-      removeTodoBranch(docs.todos.todos, settings, id(args(value)), now)
+    deleteTodo: (value: unknown) => service.change((docs, _settings, now) => {
+      removeTodoBranch(docs.todos.todos, id(args(value)), now)
     }),
     postpone: (value: unknown) => service.change((docs, _settings, now) => postpone(docs.todos, stringArray(args(value).ids), now, service.zone)),
     migrate: (value: unknown) => service.change((docs, _settings, now) => migrateLegacy(docs.todos, args(value).destination === 'plan' ? 'plan' : 'backlog', now)),
@@ -306,7 +289,7 @@ export function handlers(service: TodoService) {
     saveHabit: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
       const existing = typeof p.id === 'string' ? active(docs.todos.habits, p.id) : undefined
-      const patch = fields(p, ['id', 'name', 'frequencyKind', 'weekdays', 'weeklyTarget', 'reminderTime', 'color', 'archived', 'planId', 'strongAlert'])
+      const patch = fields(p, ['id', 'name', 'frequencyKind', 'weekdays', 'weeklyTarget', 'reminderTime', 'color', 'archived', 'planId', 'strongAlert', 'rewardPoints'])
       patch.name = required(p.name ?? existing?.name, '习惯名称')
       if (patch.strongAlert !== undefined) boolean(patch.strongAlert)
       if (patch.reminderTime != null && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(string(patch.reminderTime))) throw new Error('提醒时间无效')
@@ -319,7 +302,7 @@ export function handlers(service: TodoService) {
     savePlan: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value), data = docs.todos
       const previous = typeof p.id === 'string' ? active(data.plans, p.id) : undefined
-      const patch = fields(p, ['id', 'parentId', 'title', 'note', 'status', 'horizonType', 'periodKey', 'pinned', 'color', 'manualProgress', 'milestones', 'stage', 'weight'])
+      const patch = fields(p, ['id', 'parentId', 'title', 'note', 'status', 'horizonType', 'periodKey', 'pinned', 'color', 'manualProgress', 'milestones', 'stage', 'weight', 'rewardPoints'])
       patch.title = required(p.title ?? previous?.title, '规划标题')
       if (Object.hasOwn(patch, 'note')) patch.note = optional(patch.note, '备注')
       const parentId = Object.hasOwn(patch, 'parentId') ? patch.parentId : previous?.parentId
@@ -370,7 +353,7 @@ export function handlers(service: TodoService) {
       const p = args(value), entries = docs.journals.entries
       const byId = typeof p.id === 'string' ? active(entries, p.id) : undefined
       const date = dateKey(p.dateKey ?? byId?.dateKey ?? dayKey(now, service.zone))
-      const existing = byId ?? (p.upsertByDate === true ? entries.find(entry => live(entry) && entry.dateKey === date) : undefined)
+      const existing = byId ?? (p.upsertByDate === true ? entries.find(entry => live(entry) && entry.topicId === null && entry.dateKey === date) : undefined)
       const content = normalizeText(string(p.content ?? existing?.content ?? ''))
       const patch = fields(p, ['title', 'mood', 'energyLevel', 'tomorrowOneThing'])
       if (Object.hasOwn(patch, 'title')) patch.title = optional(patch.title, '标题')
@@ -383,6 +366,25 @@ export function handlers(service: TodoService) {
       }, now)
     }),
     deleteJournal: (value: unknown) => service.change((docs, _settings, now) => remove(active(docs.journals.entries, id(args(value))), now)),
+    saveReflectionTopic: (value: unknown) => service.change((docs, _settings, now) => {
+      const p = args(value), topics = docs.journals.reflectionTopics
+      const previous = typeof p.id === 'string' ? active(topics, p.id) : undefined
+      const patch = fields(p, ['id', 'prompt', 'points', 'order', 'archived'])
+      if (Object.hasOwn(patch, 'prompt')) patch.prompt = normalizeText(string(patch.prompt, '提示'))
+      if (!previous && patch.order === undefined) patch.order = Math.max(-1, ...topics.filter(live).map(topic => topic.order)) + 1
+      return save(topics, { ...patch, name: required(p.name ?? previous?.name, '主题名称') }, reflectionTopic, now)
+    }),
+    deleteReflectionTopic: (value: unknown) => service.change((docs, _settings, now) =>
+      remove(active(docs.journals.reflectionTopics, id(args(value))), now)),
+    saveReflectionEntry: (value: unknown) => service.change((docs, _settings, now) => {
+      const p = args(value), topic = active(docs.journals.reflectionTopics, string(p.topicId, '主题 ID'))
+      return saveReflection(docs, topic, dateKey(p.dateKey), normalizeText(string(p.content, '正文')), now)
+    }),
+    markReflectionDone: (value: unknown) => service.change((docs, _settings, now) => {
+      const p = args(value), topic = active(docs.journals.reflectionTopics, string(p.topicId, '主题 ID')), date = dateKey(p.dateKey)
+      const existing = docs.journals.entries.find(row => live(row) && row.dateKey === date && row.topicId === topic.id)
+      return existing?.content.trim() ? existing : saveReflection(docs, topic, date, '今日已复盘', now)
+    }),
     saveRule: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
       const patch = fields(p, ['id', 'name', 'points', 'triggerKind', 'enabled', 'dailyLimit', 'iconKey', 'todoScope',
@@ -391,7 +393,7 @@ export function handlers(service: TodoService) {
       if (Object.hasOwn(patch, 'keyword')) patch.keyword = optional(patch.keyword, '关键词')
       const rule = save(docs.rewards.rules, patch, rewardRule, now)
       required(rule.name, '规则名称')
-      if (rule.points <= 0) throw new Error('积分必须大于 0')
+      if (rule.points === 0) throw new Error('积分不能为 0')
       return rule
     }),
     deleteRule: (value: unknown) => service.change((docs, _settings, now) => remove(active(docs.rewards.rules, id(args(value))), now)),

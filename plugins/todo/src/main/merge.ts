@@ -1,4 +1,4 @@
-import { category, decodeDocument, habit, journal, ledgerEntry, memo, plan, rewardItem, rewardRule, stageFocus, thought, todo } from '../model'
+import { category, decodeDocument, habit, journal, ledgerEntry, memo, plan, reflectionTopic, rewardItem, rewardRule, stageFocus, thought, todo } from '../model'
 import type { Decoder, DocumentKey, Documents, Extensions, Habit, LedgerEntry, Todo } from '../model'
 import { categoryEffectiveTs, effectiveTs, memoEffectiveTs, todoEffectiveTs } from './timestamps'
 
@@ -158,7 +158,9 @@ const mergers: { [K in DocumentKey]: (a: Documents[K], b: Documents[K], now: num
   thoughts: (a, b, now) => ({ version: 1, thoughts: recent(union(a.thoughts, b.thoughts, lww(thought)), now)
     .sort((l, r) => Number(r.pinned) - Number(l.pinned) || r.updatedAt - l.updatedAt || newest(l, r)) }),
   journals: (a, b, now) => ({ version: 1, entries: recent(union(a.entries, b.entries, lww(journal)), now)
-    .sort((l, r) => compare(r.dateKey, l.dateKey) || r.createdAt - l.createdAt || r.updatedAt - l.updatedAt || idOrder(l, r)) }),
+    .sort((l, r) => compare(r.dateKey, l.dateKey) || r.createdAt - l.createdAt || r.updatedAt - l.updatedAt || idOrder(l, r)),
+    reflectionTopics: recent(union(a.reflectionTopics, b.reflectionTopics, lww(reflectionTopic)), now)
+      .sort((l, r) => l.order - r.order || oldest(l, r)) }),
   rewards: (a, b, now) => ({ version: 1, rules: recent(union(a.rules, b.rules, lww(rewardRule)), now).sort(oldest),
     rewards: recent(union(a.rewards, b.rewards, lww(rewardItem)), now).sort(oldest), ledger: mergeLedger(a.ledger, b.ledger),
     settledUsageDays: [...new Set([...a.settledUsageDays, ...b.settledUsageDays])].sort(compare).slice(-180) }),

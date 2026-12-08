@@ -2,39 +2,28 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
 import type { PluginUIProps } from '@toolbox/sdk'
 import { Button, Card } from '@toolbox/ui'
-import { isRadarTodo } from '../dates'
 import { live, planDone } from '../model'
-import type { Plan, Snapshot, Todo } from '../model'
+import type { Snapshot } from '../model'
 import { CommandPalette } from './commandPalette'
 import { Points, Thinking } from './domains'
 import { PlanDrawer, TodoDrawer } from './drawer'
 import { Edit } from './editors'
 import { Icon } from './icons'
-import { usePendingFields } from './pendingField'
-import type { PlanDrafts, PlanMilestones, TodoDrafts } from './pendingField'
 import { Plans } from './plans'
-import { Radar } from './radar'
-import { copyToClipboard, errorText, localDateTime } from './shared'
+import { Reflections } from './reflections'
+import { errorText, localDateTime } from './shared'
 import type { Call, DrawerTarget, Editor, Open } from './shared'
-import { Tasks } from './tasks'
+import { taskRange, Tasks } from './tasks'
+import type { TaskRange } from './tasks'
 
 const domains = [
-  { id: 'today', title: '今日', fullTitle: '今日驾驶舱' },
-  { id: 'plans', title: '规划', fullTitle: '规划地图' },
-  { id: 'radar', title: '雷达', fullTitle: '远期雷达' },
-  { id: 'thinking', title: '思考', fullTitle: '思考与复盘' },
-  { id: 'points', title: '积分', fullTitle: '积分与习惯' },
+  { id: 'tasks', title: '待办' },
+  { id: 'plans', title: '规划' },
+  { id: 'reflections', title: '反思' },
+  { id: 'thinking', title: '思考' },
+  { id: 'points', title: '积分' },
 ] as const
 type Domain = typeof domains[number]['id']
-
-const createActions = {
-  today: { type: 'todo', label: '新建待办' },
-  plans: { type: 'plan', label: '新建规划' },
-  radar: { type: 'todo', label: '记入雷达', bucket: 'radar' as const },
-  thought: { type: 'thought', label: '新建主题' },
-  journal: { type: 'journal', label: '新建复盘' },
-  points: { type: 'rule', label: '新建规则' },
-} as const
 
 const SIDEBAR_STORAGE_KEY = 'toolbox.todo.sidebarWidth'
 const SIDEBAR_DEFAULT = 168
@@ -90,19 +79,16 @@ function SyncButton({ state, running, enabled, warnings, syncStatus, onManualSyn
 }
 
 function WorkspaceNav({
-  state, domain, choose, action, call, onManualSync, onOpenPalette, onCopyAgentPrompt, open, onNewTodo,
+  state, domain, choose, call, onManualSync, onOpenPalette, open,
   sidebarWidth, collapsed, onToggleCollapsed, dragging, onResizeStart, onResizeReset, onResizeStep,
 }: {
   state?: Snapshot
   domain: Domain
   choose: (id: Domain) => void
-  action: typeof createActions[keyof typeof createActions]
   call: Call
   onManualSync: () => void
   onOpenPalette: () => void
-  onCopyAgentPrompt: () => void
   open: Open
-  onNewTodo: () => void
   sidebarWidth: number
   collapsed: boolean
   onToggleCollapsed: () => void
@@ -112,24 +98,12 @@ function WorkspaceNav({
   onResizeStep: (delta: number) => void
 }) {
   const docs = state?.docs
-  const todayKey = state?.today ?? ''
-  const counts = useMemo(() => {
-    if (!docs) return undefined
-    let activeCount = 0
-    let radarCount = 0
-    for (const item of docs.todos.todos) {
-      if (!live(item) || item.done) continue
-      if (isRadarTodo(item, todayKey)) radarCount++
-      else activeCount++
-    }
-    return {
-      today: activeCount,
-      plans: docs.todos.plans.filter(item => live(item) && !planDone(item)).length,
-      radar: radarCount,
-      thinking: docs.thoughts.thoughts.filter(live).length + docs.journals.entries.filter(live).length,
-      points: docs.rewards.rules.filter(live).length + docs.rewards.rewards.filter(live).length,
-    }
-  }, [docs, todayKey])
+  const counts = useMemo(() => !docs ? undefined : ({
+    tasks: docs.todos.todos.filter(item => live(item) && !item.done).length,
+    plans: docs.todos.plans.filter(item => live(item) && !planDone(item) && item.parentId !== null && item.status !== 'archived').length,
+    reflections: docs.journals.reflectionTopics.filter(item => live(item) && !item.archived).length,
+    thinking: docs.thoughts.thoughts.filter(live).length,
+  }), [docs])
 
   const warnings = Object.values(state?.sync.warnings ?? {}).map(errorText)
   const running = state?.sync.running ?? false
@@ -162,23 +136,19 @@ function WorkspaceNav({
       </button>
     </div>
 
-    <Button tone="primary" aria-label={action.label} title={action.label} disabled={!state}
-      className={'min-w-0 !min-h-[30px] !rounded-[7px] !gap-1.5 !px-2.5 !py-1 !text-[13px] ' + (collapsed ? 'min-[840px]:!w-8 min-[840px]:!px-0' : 'min-[840px]:w-full min-[840px]:!justify-start')}
-      onClick={() => action === createActions.today ? onNewTodo() : open({ type: action.type, ...('bucket' in action ? { bucket: action.bucket } : {}) })}>
-      <Icon name="plus" /><span className={'truncate' + railLabel}>{action.label}</span>
-    </Button>
+
 
     <nav aria-label="待办主导航" className="order-last grid w-full min-w-0 grid-cols-5 gap-1 min-[840px]:order-none min-[840px]:grid-cols-1 min-[840px]:gap-0.5">
-      {domains.map(({ id, title, fullTitle }) => {
+      {domains.map(({ id, title }) => {
         const active = id === domain
-        return <button key={id} data-domain={id} aria-label={title} title={fullTitle} aria-current={active ? 'page' : undefined} type="button"
+        return <button key={id} data-domain={id} aria-label={title} title={title} aria-current={active ? 'page' : undefined} type="button"
           className={'flex min-h-8 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-[7px] border-0 px-1 font-[inherit] text-[12px] transition-colors motion-reduce:transition-none min-[840px]:text-[13px] ' +
             (collapsed ? 'min-[840px]:mx-auto min-[840px]:w-8 ' : 'min-[840px]:justify-start min-[840px]:gap-2 min-[840px]:px-2 ') +
             (active ? 'bg-[var(--tb-nav-active)] font-semibold text-[var(--tb-text)]' : 'bg-transparent text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]')}
           onClick={() => choose(id)}>
           <Icon name={id} className={'max-[460px]:hidden ' + (active ? 'text-[var(--tb-text)]' : 'text-[var(--tb-muted)]')} />
           <span className={'truncate' + railLabel}>{title}</span>
-          {counts && !collapsed && <span className="ml-auto hidden text-[12px] text-[var(--tb-subtle)] tabular-nums min-[840px]:inline" aria-hidden="true">{counts[id]}</span>}
+          {counts && id !== 'points' && !collapsed && <span className="ml-auto hidden text-[12px] text-[var(--tb-subtle)] tabular-nums min-[840px]:inline" aria-hidden="true">{counts[id]}</span>}
         </button>
       })}
     </nav>
@@ -194,9 +164,7 @@ function WorkspaceNav({
         <span className={'truncate' + railLabel}>{vault.warning ? 'Vault 警告' : vault.enabled ? '明文 Vault' : 'Vault 关闭'}</span>
         {collapsed && <Icon name="folder" className="hidden size-3.5 min-[840px]:block" />}
       </button>}
-      {vault && <button type="button" aria-label="复制 Agent 整理指令" title="复制 Agent 整理指令" onClick={onCopyAgentPrompt} className={utilityButton}>
-        <Icon name="spark" className="size-3.5" />
-      </button>}
+
       <button type="button" aria-label="搜索" title="搜索与命令 (Ctrl+K)" disabled={!state} onClick={onOpenPalette} className={utilityButton + ' min-[840px]:hidden'}>
         <Icon name="search" className="size-3.5" />
       </button>
@@ -222,18 +190,15 @@ function WorkspaceNav({
 
 export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
   const [state, setState] = useState<Snapshot>()
-  const [domain, setDomain] = useState<Domain>('today')
-  const [thinkingMode, setThinkingMode] = useState('thought')
-  const [thinkingSelected, setThinkingSelected] = useState({ thought: '', journal: '' })
+  const [domain, setDomain] = useState<Domain>('tasks')
+  const [range, setRange] = useState<TaskRange>('today')
+  const [planSelected, setPlanSelected] = useState('')
+  const [thoughtSelected, setThoughtSelected] = useState('')
   const [editor, setEditor] = useState<Editor>()
   const [drawer, setDrawer] = useState<DrawerTarget | null>(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
-  const [quickCaptureDraft, setQuickCaptureDraft] = useState('')
-  const [capturePending, setCapturePending] = useState(false)
-  const [captureFocus, requestCaptureFocus] = useState(0)
-  const onCaptureFocused = useCallback(() => requestCaptureFocus(0), [])
-  const [memoJump, setMemoJump] = useState<{ id: string } | null>(null)
-  const finishMemoJump = useCallback(() => setMemoJump(null), [])
+  const [draft, setDraft] = useState('')
+  const [focusRequest, requestCaptureFocus] = useState(0)
   const [error, setError] = useState('')
   const [reloading, setReloading] = useState(false)
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth)
@@ -251,7 +216,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
   const input = useRef<HTMLInputElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const workspace = useRef<HTMLElement>(null)
-  const scrollByDomain = useRef<Record<Domain, number>>({ today: 0, plans: 0, radar: 0, thinking: 0, points: 0 })
+  const scrollByDomain = useRef<Record<Domain, number>>({ tasks: 0, plans: 0, reflections: 0, thinking: 0, points: 0 })
   const closeEditor = useCallback(() => setEditor(undefined), [])
   const closeDrawer = useCallback(() => setDrawer(null), [])
 
@@ -340,7 +305,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
     closeEditor()
     closeDrawer()
     setPaletteOpen(false)
-    if (domain !== 'today') choose('today')
+    if (domain !== 'tasks') choose('tasks')
     requestCaptureFocus(value => value + 1)
   }, [domain, choose, closeEditor, closeDrawer])
 
@@ -359,25 +324,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
     return request
   }, [invoke, toast])
 
-  const { get: getTodoDraft, failed: failedTodoDraft, track: trackTodo } = usePendingFields<Todo, keyof Parameters<TodoDrafts['save']>[1]>(state?.docs.todos.todos)
-  const saveTodoDraft = useCallback<TodoDrafts['save']>((id, patch) => {
-    const request = call('quickPatchTodo', { id, patch }) as Promise<Todo>
-    trackTodo(id, patch, request)
-    return request
-  }, [call, trackTodo])
-  const todoDrafts: TodoDrafts = { get: getTodoDraft, failed: failedTodoDraft, save: saveTodoDraft }
 
-  const { get: getPlanDraft, failed: failedPlanDraft, track: trackPlan } = usePendingFields<Plan, keyof Parameters<PlanDrafts['save']>[1]>(state?.docs.todos.plans)
-  const savePlanDraft = useCallback<PlanDrafts['save']>((id, patch) => {
-    const request = call('savePlan', { id, ...patch }) as Promise<Plan>
-    trackPlan(id, patch, request)
-    return request
-  }, [call, trackPlan])
-  const planDrafts: PlanDrafts = { get: getPlanDraft, failed: failedPlanDraft, save: savePlanDraft }
-  const planMilestones: PlanMilestones = {
-    get: plan => getPlanDraft(plan, 'milestones'),
-    edit: (plan, update) => savePlanDraft(plan.id, { milestones: update(getPlanDraft(plan, 'milestones')) }),
-  }
 
   const onManualSync = useCallback(() => {
     void call('sync').then(result => {
@@ -387,17 +334,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
     }, () => {})
   }, [call, toast])
 
-  const onCopyAgentPrompt = useCallback(() => {
-    void call('getAgentPrompt', { kind: 'triage_inbox' }).then(async result => {
-      const text = String(result ?? '')
-      if (text) {
-        await copyToClipboard(text)
-        toast('已复制 Agent 整理指令')
-      }
-    }, () => {})
-  }, [call, toast])
 
-  const action = createActions[domain === 'thinking' ? thinkingMode === 'journal' ? 'journal' : 'thought' : domain]
 
   useEffect(() => {
     if (!state) return
@@ -433,57 +370,41 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
   const paletteActions = useMemo(() => ({
     newTodo: focusQuickCapture,
     newPlan: () => { closeDrawer(); choose('plans'); setEditor({ type: 'plan' }) },
-    newThought: () => { closeDrawer(); choose('thinking'); setThinkingMode('thought'); setEditor({ type: 'thought' }) },
-    newJournal: () => { closeDrawer(); choose('thinking'); setThinkingMode('journal'); setEditor({ type: 'journal' }) },
+    newThought: () => { closeDrawer(); choose('thinking'); setEditor({ type: 'thought' }) },
+    newTopic: () => { closeDrawer(); choose('reflections'); setEditor({ type: 'topic' }) },
     openSettings: () => setEditor({ type: 'settings' }),
     navigate: (next: Domain) => { closeDrawer(); choose(next) },
     startFocus: () => {
-      if (!state) return
-      const candidates = state.docs.todos.todos.filter(t => live(t) && !t.done && !isRadarTodo(t, state.today))
-      const top = candidates.find(t => t.focusOrder === 1) ?? candidates.find(t => t.focusOrder !== null) ?? candidates[0]
       closeDrawer()
-      choose('today')
-      if (top) {
-        void call('focusControl', { action: 'start', todoId: top.id, durationMin: 25 }).then(() => toast('已开始 25 分钟专注'), () => {})
-      } else {
-        toast('暂无可专注的活跃待办')
-      }
+      choose('tasks')
+      void call('standaloneFocus', { action: 'start' }).catch(() => {})
     },
-    openVault: () => { void call('openVault') },
-    copyAgentPrompt: onCopyAgentPrompt,
+    openVault: () => { void call('openVault').catch(() => {}) },
     syncCloud: onManualSync,
-    openTodo: (id: string, radar: boolean) => {
-      choose(radar ? 'radar' : 'today')
+    openTodo: (id: string) => {
+      if (!state) return
+      const byId = new Map(state.docs.todos.todos.filter(live).map(row => [row.id, row]))
+      const row = byId.get(id)
+      if (!row) return
+      setRange(taskRange(row, state.today, byId))
+      choose('tasks')
       setDrawer({ kind: 'todo', id })
     },
     openPlan: (id: string) => {
+      const row = state?.docs.todos.plans.find(item => item.id === id && live(item))
+      if (!row) return
+      setPlanSelected(row.parentId ?? row.id)
       choose('plans')
       setDrawer({ kind: 'plan', id })
     },
-    openThought: (id: string) => {
-      closeDrawer()
-      choose('thinking')
-      setThinkingMode('thought')
-      setThinkingSelected(prev => ({ ...prev, thought: id }))
-    },
-    openJournal: (id: string) => {
-      closeDrawer()
-      choose('thinking')
-      setThinkingMode('journal')
-      setThinkingSelected(prev => ({ ...prev, journal: id }))
-    },
-    jumpInbox: (id: string) => {
-      closeDrawer()
-      choose('today')
-      setMemoJump({ id })
-    },
-  }), [state, choose, closeDrawer, call, toast, focusQuickCapture, onCopyAgentPrompt, onManualSync])
+    openThought: (id: string) => { closeDrawer(); choose('thinking'); setThoughtSelected(id) },
+  }), [state, choose, closeDrawer, call, focusQuickCapture, onManualSync])
 
   return <div ref={rootRef} className={'flex h-full min-h-full min-w-0 flex-col overflow-hidden bg-[var(--tb-bg)] font-[family-name:var(--tb-font)] min-[840px]:flex-row' + (dragging ? ' select-none cursor-col-resize' : '')} data-desk-todo>
     <WorkspaceNav {...{
-      state, domain, action, choose, call, onManualSync, onCopyAgentPrompt, sidebarWidth, collapsed, onToggleCollapsed, dragging,
+      state, domain, choose, call, onManualSync, sidebarWidth, collapsed, onToggleCollapsed, dragging,
       onResizeStart, onResizeReset, onResizeStep,
-    }} onOpenPalette={() => setPaletteOpen(true)} onNewTodo={focusQuickCapture} open={setEditor} />
+    }} onOpenPalette={() => setPaletteOpen(true)} open={setEditor} />
 
     <section ref={workspace} data-todo-workspace={domain}
       onScroll={event => { scrollByDomain.current[domain] = event.currentTarget.scrollTop }}
@@ -499,27 +420,23 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
         </Button>
       </Card>}
       {!error && !state && <p role="status" className="text-sm text-[var(--tb-muted)]">正在读取待办…</p>}
-      {state && domain === 'today' && <Tasks {...{ state, call, input, toast, memoJump, finishMemoJump, onCopyAgentPrompt,
-        quickCaptureDraft, setQuickCaptureDraft, captureFocus, onCaptureFocused, capturePending, setCapturePending }} open={setEditor} openDrawer={setDrawer} onJumpDomain={choose} />}
-      {state && domain === 'plans' && <Plans {...{ state, call, toast, planMilestones }} open={setEditor} openDrawer={setDrawer} />}
-      {state && domain === 'radar' && <Radar {...{ state, call, toast }} open={setEditor} openDrawer={setDrawer} />}
-      {state && domain === 'thinking' && <Thinking {...{ state, call, toast }} open={setEditor} mode={thinkingMode} onMode={setThinkingMode}
-        selectedIds={thinkingSelected} onSelectId={(kind, id) => setThinkingSelected(prev => ({ ...prev, [kind]: id }))} />}
+      {state && domain === 'tasks' && <Tasks {...{ state, call, input, toast, draft, range, focusRequest }} open={setEditor} openDrawer={setDrawer}
+        onRange={setRange} onDraft={setDraft} manageReflections={() => choose('reflections')} />}
+      {state && domain === 'plans' && <Plans {...{ state, call, toast }} selected={planSelected} onSelect={setPlanSelected} open={setEditor} openDrawer={setDrawer} />}
+      {state && domain === 'reflections' && <Reflections {...{ state, call, toast }} open={setEditor} />}
+      {state && domain === 'thinking' && <Thinking {...{ state, call, toast }} open={setEditor} selected={thoughtSelected} onSelect={setThoughtSelected} />}
       {state && domain === 'points' && <Points {...{ state, call, toast }} open={setEditor} />}
     </section>
 
-    {/* Right Slide-Over Auto-Saving Detail Drawers */}
     {state && drawer?.kind === 'todo' && <TodoDrawer key={'todo:' + drawer.id} todoId={drawer.id} state={state} call={call}
-      drafts={todoDrafts}
-      onClose={closeDrawer} onSelectTodo={id => setDrawer({ kind: 'todo', id })} toast={toast} />}
-    {state && drawer?.kind === 'plan' && <PlanDrawer key={'plan:' + drawer.id} planId={drawer.id} state={state} call={call}
-      onClose={closeDrawer} open={setEditor} openDrawer={setDrawer} toast={toast} drafts={planDrafts} planMilestones={planMilestones} />}
+      onClose={closeDrawer} open={setEditor} openDrawer={setDrawer} />}
+    {state && drawer?.kind === 'plan' && <PlanDrawer key={'plan:' + drawer.id} planId={drawer.id} state={state} call={call} onClose={closeDrawer} />}
 
     {/* Global Ctrl+K Command Palette */}
     {state && <CommandPalette open={paletteOpen} state={state} onClose={() => setPaletteOpen(false)} actions={paletteActions} />}
 
     {/* Modal Dialogs for Creation & Settings */}
-    {editor && state && <Edit key={[editor.type, editor.id, editor.parent, editor.template, editor.bucket, editor.stage].join(':')}
-      {...{ editor, state, call }} close={closeEditor} open={setEditor} />}
+    {editor && state && <Edit key={[editor.type, editor.id, editor.parent, editor.date].join(':')}
+      {...{ editor, state, call }} close={closeEditor} />}
   </div>
 }

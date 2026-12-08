@@ -2,17 +2,14 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode, RefObject } from 'react'
 import { Button, ConfirmDialog, Dialog, Input, Select, Textarea } from '@toolbox/ui'
 import type { DialogSize } from '@toolbox/ui'
-import { dayKey, dayMs, isDateKey } from '../dates'
-import type { Plan, Snapshot, Todo } from '../model'
+import type { Snapshot } from '../model'
 
 export type Call = (method: string, payload?: unknown) => Promise<unknown>
 export type Editor = {
-  type: 'todo' | 'habit' | 'plan' | 'thought' | 'journal' | 'rule' | 'reward' | 'category' | 'settings'
+  type: 'todo' | 'habit' | 'plan' | 'thought' | 'topic' | 'rule' | 'reward' | 'settings' | 'focusRate'
   id?: string
   parent?: string
-  template?: 'review' | 'weekly'
-  bucket?: 'active' | 'radar'
-  stage?: 'now' | 'next' | 'later'
+  date?: string
 }
 export type Open = (editor: Editor) => void
 export type DrawerTarget = { kind: 'todo'; id: string } | { kind: 'plan'; id: string }
@@ -26,10 +23,8 @@ export interface ViewProps {
   toast?: (text: string) => void
 }
 export const muted = 'm-0 text-[13px] leading-relaxed text-[var(--tb-muted)]'
-export const contentText = 'min-w-0 flex-1 [overflow-wrap:anywhere]'
 export const dividers = '[&>*+*]:border-0 [&>*+*]:border-t [&>*+*]:border-solid [&>*+*]:border-[var(--tb-border)]'
 export const reveal = '[@media(hover:hover)_and_(pointer:fine)_and_(min-width:840px)]:opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-within:opacity-100'
-export const localDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' })
 export const localTime = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 export const localDateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' })
 
@@ -45,119 +40,10 @@ export function appendGroup<K, V>(groups: Map<K, V[]>, key: K, value: V) {
 }
 
 export const weekdayLabels = ['日', '一', '二', '三', '四', '五', '六']
-export { moodLabels } from '../model'
-export const statusLabels = { idea: '构想', active: '进行中', completed: '已完成', archived: '已归档' }
-export const horizonLabels = { open: '不限期', month: '月度', quarter: '季度', year: '年度', custom: '指定日期' }
 export const recurrenceLabels = { none: '不重复', daily: '每日', weekly: '每周', monthly: '每月', yearly: '每年' }
-export const triggerLabels = { manual_action: '手动打卡', todo_complete: '完成待办', habit_checkin: '习惯打卡', plan_complete: '完成规划', phone_usage: '手机使用' }
-
-export const priorityLabels: Record<Todo['priority'], string> = {
-  p0: 'P0 紧急',
-  p1: 'P1 重要',
-  p2: 'P2 常规',
-  p3: 'P3 暂缓',
-}
-export const priorityShort: Record<Todo['priority'], string> = {
-  p0: 'P0',
-  p1: 'P1',
-  p2: 'P2',
-  p3: 'P3',
-}
-export const priorityRank: Record<Todo['priority'], number> = { p0: 0, p1: 1, p2: 2, p3: 3 }
-
-export const energyLabels: Record<NonNullable<Todo['energy']>, string> = {
-  deep: '高脑力深度',
-  steady: '常规推进',
-  quick: '5分钟顺手',
-}
-export const energyShort: Record<NonNullable<Todo['energy']>, string> = {
-  deep: '深度',
-  steady: '常规',
-  quick: '顺手',
-}
 
 export const quietControl = 'inline-flex shrink-0 cursor-pointer items-center justify-center gap-1 rounded-[7px] border-0 bg-transparent px-1.5 py-1 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] disabled:cursor-default disabled:opacity-45'
-export const timeSlotLabels: Record<NonNullable<Todo['timeSlot']>, string> = {
-  morning: '上午',
-  afternoon: '下午',
-  evening: '晚间',
-  any: '随时',
-}
-export const planStageLabels: Record<NonNullable<Plan['stage']>, string> = {
-  now: '当前主攻',
-  next: '近期排期',
-  later: '远期孵化',
-}
-export const planWeightLabels: Record<NonNullable<Plan['weight']>, string> = {
-  primary: '主线',
-  secondary: '支线',
-  maintenance: '维护',
-}
-export const planWeightRank: Record<NonNullable<Plan['weight']>, number> = {
-  primary: 0,
-  secondary: 1,
-  maintenance: 2,
-}
 
-export const planColorPalette: Record<string, { label: string; dot: string }> = {
-  pine: { label: '松绿', dot: 'var(--tb-plan-pine)' },
-  terracotta: { label: '赤陶', dot: 'var(--tb-plan-terracotta)' },
-  amber: { label: '琥珀', dot: 'var(--tb-plan-amber)' },
-  slate: { label: '石板', dot: 'var(--tb-plan-slate)' },
-  indigo: { label: '靛蓝', dot: 'var(--tb-plan-indigo)' },
-  rose: { label: '暮红', dot: 'var(--tb-plan-rose)' },
-}
-
-export function planDotColor(paint: string | undefined) {
-  return (paint ? planColorPalette[paint]?.dot : undefined) ?? planColorPalette.pine!.dot
-}
-
-export function todoDates(task: Todo): string[] {
-  const dates: string[] = []
-  const remDate = task.reminder?.nextAt != null ? dayKey(task.reminder.nextAt) : task.reminder?.date
-  if (remDate && isDateKey(remDate)) dates.push(remDate)
-  if (task.planScope === 'day' && task.planTarget && isDateKey(task.planTarget)) dates.push(task.planTarget)
-  return dates.sort()
-}
-
-export function taskTargetDate(task: Todo): string | null {
-  return todoDates(task)[0] ?? null
-}
-
-export function daysBetween(targetDate: string, today: string): number {
-  return Math.round((Date.parse(targetDate + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / dayMs)
-}
-
-export function effectivePlanStage(item: Plan): NonNullable<Plan['stage']> {
-  if (item.stage) return item.stage
-  if (item.status === 'idea') return 'later'
-  return 'now'
-}
-
-export function effectivePlanWeight(item: Plan): NonNullable<Plan['weight']> {
-  return item.weight ?? 'primary'
-}
-
-export async function copyToClipboard(text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    return true
-  } catch {
-    try {
-      const area = document.createElement('textarea')
-      area.value = text
-      area.style.position = 'fixed'
-      area.style.opacity = '0'
-      document.body.appendChild(area)
-      area.select()
-      const ok = document.execCommand('copy')
-      document.body.removeChild(area)
-      return ok
-    } catch {
-      return false
-    }
-  }
-}
 
 export function Section({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
   return <section className="grid min-w-0 gap-2">
@@ -168,12 +54,7 @@ export function Section({ title, actions, children }: { title: string; actions?:
   </section>
 }
 
-export function PageTitle({ children, detail }: { children: ReactNode; detail?: ReactNode }) {
-  return <header className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-    <h2 className="m-0 font-[family-name:var(--tb-display)] text-[20px] leading-tight font-semibold text-[var(--tb-text)]">{children}</h2>
-    {detail && <span className="text-[12px] font-normal text-[var(--tb-muted)] tabular-nums">{detail}</span>}
-  </header>
-}
+
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label className="grid min-w-0 gap-1.5 text-[13px] leading-tight font-semibold text-[var(--tb-text)]">{label}{children}</label>
@@ -284,4 +165,9 @@ export function EditorDialog({ title, leading, size, children, close, save, remo
 export const formText = (form: FormData, name: string) => String(form.get(name) ?? '').replace(/\r\n?/g, '\n')
 export const formOptional = (form: FormData, name: string) => formText(form, name) || null
 export const formCheck = (form: FormData, name: string) => form.has(name)
+export const quiet = '!min-h-7 !gap-1 !px-2 !text-[12px]'
+export const signedPoints = (points: number) => (points > 0 ? '+' : '') + points + '分'
+export function PointBadge({ points }: { points: number }) {
+  return points === 0 ? null : <span className="shrink-0 rounded-md bg-[var(--tb-surface-2)] px-1.5 py-0.5 text-[11px] tabular-nums text-[var(--tb-muted)]">{signedPoints(points)}</span>
+}
 export const formNumber = (form: FormData, name: string) => formOptional(form, name) === null ? null : Number(formText(form, name))

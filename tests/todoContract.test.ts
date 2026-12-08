@@ -41,7 +41,7 @@ function expand(fixture: Fixture, key: keyof MergeCase) {
 }
 
 describe('shared mobile/Desktop Todo goldens', () => {
-  it('runs all eight checked-in JSON fixtures', () => expect(names).toHaveLength(8))
+  it('runs all nine checked-in JSON fixtures', () => expect(names).toHaveLength(9))
   it.each(names)('%s', name => {
     const fixture: Fixture = JSON.parse(readFileSync(new URL(name, directory), 'utf8'))
     const now = fixture.nowMs
@@ -53,7 +53,7 @@ describe('shared mobile/Desktop Todo goldens', () => {
         expect(docs.todos).toEqual(expected)
         expect(docs.todos.todos.find(item => item.id === fixture.manualToggleId)?.reminder?.nextAt).toBe(fixture.expectedNextAt)
       }
-    } else if (name === 'ergonomic-fields-merge.json') {
+    } else if (name === 'ergonomic-fields-merge.json' || name === 'custom-points-reflections.json') {
       for (const key of ['todos', 'journals'] as const) check(key, fixture[key], now)
     } else if (name === 'thought-journal-merge.json') {
       for (const key of ['thoughts', 'journals'] as const) check(key, fixture[key], now)

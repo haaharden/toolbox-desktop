@@ -75,24 +75,25 @@ export const todo = timestamped({ text: string, done: flag, doneAt: nullableInt,
   strongAlert: flag, pinned: flag, parentId: nullableString, planScope: optional(enumOf('day', 'backlog', 'week', 'month')),
   planTarget: nullableString, planId: nullableString, priority: defaultTo(enumOf(...priorities), 'p2'),
   energy: optional(enumOf(...energies)), timeSlot: optional(enumOf(...timeSlots)), nextStep: text, focusOrder: optional(focusSlot),
-  bucket: optional(enumOf('active', 'radar')) })
+  bucket: optional(enumOf('active', 'radar')), rewardPoints: zero })
 export const habitsKinds = ['daily', 'weekdays', 'weeklyCount'] as const
 export const habit = timestamped({ name: string, frequencyKind: defaultTo(enumOf(...habitsKinds), 'daily'), weekdays,
   weeklyTarget: defaultTo(integer, 3), reminderTime: nullableString, color: paint, completedDates: dates,
-  checkUpdatedAt: recentChecks, archived: flag, planId: nullableString })
+  checkUpdatedAt: recentChecks, archived: flag, planId: nullableString, rewardPoints: zero })
 export const memo = timestamped({ content: string, archived: flag, archivedAt: nullableInt })
 export const planStatuses = ['idea', 'active', 'completed', 'archived'] as const
 export const horizonTypes = ['open', 'month', 'quarter', 'year', 'custom'] as const
 export const plan = timestamped({ title: string, note: text, done: flag, doneAt: nullableInt, parentId: nullableString,
   status: defaultTo(enumOf(...planStatuses), 'active'), horizonType: defaultTo(enumOf(...horizonTypes), 'open'), periodKey: nullableString,
   color: paint, pinned: flag, manualProgress: nullableInt, milestones: unique(object({ id: string, title: string, done: flag })),
-  stage: optional(enumOf('now', 'next', 'later')), weight: optional(enumOf('primary', 'secondary', 'maintenance')) })
+  stage: optional(enumOf('now', 'next', 'later')), weight: optional(enumOf('primary', 'secondary', 'maintenance')), rewardPoints: zero })
 export const stageFocus = object({ text, updatedAt: zero, guardrails: array(string) })
 export const thought = timestamped({ title: string, content: text, pinned: flag })
 export const moods = ['fulfilled', 'calm', 'happy', 'tired', 'lost'] as const
 export const moodLabels = { fulfilled: '充实', calm: '平静', happy: '开心', tired: '疲惫', lost: '迷茫' }
 export const journal = timestamped({ dateKey: string, title: text, content: text, mood: optional(enumOf(...moods)),
-  energyLevel: optional((v, p) => Math.max(1, Math.min(5, integer(v, p)))), tomorrowOneThing: text })
+  energyLevel: optional((v, p) => Math.max(1, Math.min(5, integer(v, p)))), tomorrowOneThing: text, topicId: nullableString })
+export const reflectionTopic = timestamped({ name: string, prompt: text, points: zero, order: zero, archived: flag })
 export const triggers = ['manual_action', 'todo_complete', 'habit_checkin', 'plan_complete', 'phone_usage'] as const
 export const todoScopes = ['any', 'top_level', 'subtask', 'pinned'] as const
 export const planScopes = ['any', 'top_level', 'subplan'] as const
@@ -113,7 +114,7 @@ export const documents = {
   todos: object({ version: version(6), categories: unique(category), todos: unique(todo), habits: unique(habit), memos: unique(memo),
     plans: unique(plan), stageFocus: defaultTo(stageFocus, () => stageFocus({})), inboxCollapsed: flag, memoLastTidiedAt: nullableInt }),
   thoughts: object({ version: version(1), thoughts: unique(thought) }),
-  journals: object({ version: version(1), entries: unique(journal) }),
+  journals: object({ version: version(1), entries: unique(journal), reflectionTopics: unique(reflectionTopic) }),
   rewards: object({ version: version(1), rules: unique(rewardRule), rewards: unique(rewardItem), ledger: unique(ledgerEntry), settledUsageDays: dates }),
 }
 export type DocumentKey = keyof typeof documents
@@ -124,6 +125,7 @@ export type Plan = Decoded<typeof plan>
 export type Reminder = Decoded<typeof reminder>
 export type Thought = Decoded<typeof thought>
 export type Journal = Decoded<typeof journal>
+export type ReflectionTopic = Decoded<typeof reflectionTopic>
 export type RewardRule = Decoded<typeof rewardRule>
 export type RewardItem = Decoded<typeof rewardItem>
 export type LedgerEntry = Decoded<typeof ledgerEntry>
@@ -147,13 +149,20 @@ export interface Settings {
   vaultEnabled: boolean
   vaultPath: string
   morningResetDate: string | null
-  focusSession: { todoId: string; startedAt: number; durationMin: number; pausedRemainingMs: number | null } | null
+  customPointsMigrated: boolean
+  focusTracker: Decoded<typeof focusTracker>
 }
+const nonnegative: Decoder<number> = (v, p) => {
+  const n = integer(v, p)
+  return n >= 0 ? n : invalid(p)
+}
+const focusTracker = object({ dayKey: text, todaySeconds: zero, monthKey: text, monthSeconds: zero,
+  runningStartedAt: nullableInt, pointsPerMinute: defaultTo(nonnegative, 1), settledDays: dates })
 export const settingsDecoder: Decoder<Settings> = (v, p) => object({ githubSyncEnabled: flag, githubSyncRepo: text, showDone: yes,
   lastSyncAt: nullableInt, collapsedTasks: dates, habitRemindedOn: defaultTo((value, path) => Object.fromEntries(
     Object.entries(record(value, path)).map(([id, day]) => [id, string(day, path)])), () => ({})),
   vaultEnabled: yes, vaultPath: text, morningResetDate: nullableString,
-  focusSession: optional(object({ todoId: string, startedAt: integer, durationMin: integer, pausedRemainingMs: nullableInt })) })(v, p, true)
+  customPointsMigrated: flag, focusTracker: defaultTo(focusTracker, () => focusTracker({})) })(v, p, true)
 export interface SyncStatus { running: boolean; warnings: Partial<Record<DocumentKey | 'connection', string>> }
 export interface VaultStatus { enabled: boolean; path: string; lastSyncedAt: number | null; warning: string | null }
 export interface DueAlerts {

@@ -4,26 +4,26 @@ import type { FSWatcher } from 'node:fs'
 import { lstat, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { dayKey } from '../dates'
 import { monotonicTs, vaultEffectiveTs } from './timestamps'
 import { live } from '../model'
-import type { Documents, Extensions, Settings, Todo, VaultStatus } from '../model'
+import type { Documents, Extensions, Journal, ReflectionTopic, Settings, Todo, VaultStatus } from '../model'
 import { canonical, compare } from './merge'
 import { toggleTodo } from './state'
-import { fingerprint, isRadar, parseMarkdown, renderMarkdown, rowKey } from './vaultMarkdown'
+import { settleReflection } from './reflections'
+import { disableLegacyAutoRules, revokeSource } from './rewards'
+import { fingerprint, parseMarkdown, renderMarkdown, rowKey } from './vaultMarkdown'
 import type { Kind, Markdown, VaultRow } from './vaultMarkdown'
 
-const directories = ['', 'tasks', 'tasks/archive', 'plans', 'notes', 'journal', 'rewards']
+const directories = ['', 'tasks', 'tasks/archive', 'plans', 'notes', 'journal', 'reflections', 'rewards']
 const indexName = '.toolbox-vault-index.json'
-const fixed = ['AGENT_GUIDE.md', 'FOCUS.md', 'INBOX.md', 'tasks/active.md', 'tasks/radar.md', 'rewards/config.md']
-const singleEntry = /^(?:notes|journal)\//
-const recognized = (name: string) => fixed.includes(name) || /^(?:(?:notes|plans)\/[^/\\]+|journal\/\d{4}-\d{2}-\d{2}|tasks\/archive\/\d{4}-\d{2}|rewards\/ledger-\d{4}-\d{2})\.md$/.test(name)
+const fixed = ['AGENT_GUIDE.md', 'INBOX.md', 'tasks/active.md', 'habits.md', 'reflections/topics.md', 'rewards/config.md']
+const legacy = new Set(['FOCUS.md', 'tasks/radar.md'])
+const singleEntry = /^(?:notes|journal|reflections)\//
+const recognized = (name: string) => fixed.includes(name) || /^(?:(?:notes|plans)\/[^/\\]+|(?:journal|reflections)\/\d{4}-\d{2}-\d{2}|tasks\/archive\/\d{4}-\d{2}|rewards\/ledger-\d{4}-\d{2})\.md$/.test(name)
 const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 const prodVault = join(homedir(), 'Desktop', 'Self', 'toolbox-vault')
-const pair = ['tasks/active.md', 'tasks/radar.md']
-const paired = (name: string) => pair.includes(name)
-const listFile = (name: string) => paired(name) || name === 'INBOX.md'
+const listFile = (name: string) => fixed.includes(name) && name !== 'AGENT_GUIDE.md'
 const archiveFile = (name: string) => name.startsWith('tasks/archive/')
 const exportOnly = (name: string) => name.startsWith('rewards/ledger-') || archiveFile(name)
 const recoverySuffix = /\.[a-f0-9-]{36}\.vault-recovery$/
@@ -64,7 +64,7 @@ export function vaultPath(settings: Settings, dataDir: string, defaultVaultPath?
 }
 
 type Fields = Record<string, string>
-interface IndexEntry { hash: string; rows: Record<string, Fields>; focus?: Fields }
+interface IndexEntry { hash: string; rows: Record<string, Fields> }
 type Index = Map<string, IndexEntry>
 interface Source { hash: string; text: string; mtimeMs: number }
 interface Scan {
@@ -94,8 +94,7 @@ function foreignTimestamp(source: Source, prior: IndexEntry | undefined, recordT
 }
 
 const newIndexEntry = (hash: string, parsed: Markdown): IndexEntry => ({ hash,
-  rows: Object.fromEntries(parsed.rows.map(row => [rowKey(row), hashFields(row.value)])),
-  ...(parsed.focus ? { focus: hashFields(parsed.focus) } : {}) })
+  rows: Object.fromEntries(parsed.rows.map(row => [rowKey(row), hashFields(row.value)])) })
 
 function installExclusive(source: string, destination: string) {
   try { linkSync(source, destination); return true }
@@ -139,7 +138,8 @@ const validFields = (value: unknown): value is Fields => value !== null && typeo
   && Object.values(value).every(hash => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash))
 
 const collections = (docs: Documents) => ({ todo: docs.todos.todos, memo: docs.todos.memos, plan: docs.todos.plans,
-  thought: docs.thoughts.thoughts, journal: docs.journals.entries, rule: docs.rewards.rules,
+  thought: docs.thoughts.thoughts, journal: docs.journals.entries, habit: docs.todos.habits,
+  topic: docs.journals.reflectionTopics, rule: docs.rewards.rules,
   reward: docs.rewards.rewards })
 const planTitles = (docs: Documents) => new Map(docs.todos.plans.filter(live).map(row => [row.id, row.title.split(/\r?\n/)[0]!]))
 
@@ -149,7 +149,6 @@ export class VaultManager {
   private indexHash?: string
   private loaded = false
   private adopting = false
-  private importingArchives = false
   private readonly recovering = new Set<string>()
   private timer?: ReturnType<typeof setTimeout>
   private closed = false
@@ -209,13 +208,13 @@ export class VaultManager {
     return { path, created }
   }
 
-  private async read(name: string, importingArchive = false): Promise<Source | undefined> {
+  private async read(name: string): Promise<Source | undefined> {
     const path = join(this.path, name)
     try {
       const info = await lstat(path)
       if (!info.isFile() || info.isSymbolicLink()) throw new Error('不是普通文件')
       const bytes = await readFile(path)
-      return { hash: fingerprint(bytes), text: exportOnly(name) && !importingArchive ? '' : new TextDecoder('utf-8', { fatal: true }).decode(bytes), mtimeMs: info.mtimeMs }
+      return { hash: fingerprint(bytes), text: exportOnly(name) ? '' : new TextDecoder('utf-8', { fatal: true }).decode(bytes), mtimeMs: info.mtimeMs }
     } catch (error) { if (!missing(error)) throw error }
   }
 
@@ -224,28 +223,25 @@ export class VaultManager {
     this.loaded = true
     try {
       const source = await this.read(indexName)
-      this.importingArchives = !source || !docs.todos.todos.length
       if (!source) return
       this.indexHash = source.hash
       const value = JSON.parse(source.text)
       if (value?.version !== 1 || !value.files || typeof value.files !== 'object' || Array.isArray(value.files)) throw new Error('索引格式无效')
-      const entries = Object.entries<IndexEntry>(value.files)
+      const entries = Object.entries<IndexEntry>(value.files).filter(([name]) => !legacy.has(name))
       for (const [name, entry] of entries) {
         if (!recognized(name) || !entry || !validFields({ hash: entry.hash }) || !entry.rows || typeof entry.rows !== 'object'
-          || Array.isArray(entry.rows) || !Object.values(entry.rows).every(validFields) || (entry.focus !== undefined && !validFields(entry.focus))) {
+          || Array.isArray(entry.rows) || !Object.values(entry.rows).every(validFields)) {
           throw new Error('索引项目格式无效')
         }
       }
       const local = collections(docs)
-      this.index = new Map(entries.map(([name, entry]) => [name, exportOnly(name) ? { hash: entry.hash, rows: {} } : entry]))
       this.adopting = value.profileId !== this.profileId
-      this.importingArchives ||= this.adopting
+      this.index = new Map(entries.filter(([name]) => !archiveFile(name) || !this.adopting && docs.todos.todos.length)
+        .map(([name, entry]) => [name, exportOnly(name) ? { hash: entry.hash, rows: {} } : entry]))
       // Recover each missing collection independently. Tombstones still count as local records.
       for (const [name, entry] of this.index) {
         if (Object.keys(entry.rows).some(key => local[key.slice(0, key.indexOf(':')) as Kind]?.length === 0)) this.recovering.add(name)
-        const focus = docs.todos.stageFocus
-        if (name === 'FOCUS.md' && !focus.text && !focus.guardrails.length && focus.updatedAt === 0 && entry.focus
-          && Object.keys(editablePatch(focus, entry.focus)).length) this.recovering.add(name)
+
       }
     } catch (error) { warnings.push(indexName + ': ' + message(error)) }
   }
@@ -284,7 +280,7 @@ export class VaultManager {
     for (const name of names) {
       if (this.blocked(scan, name)) continue
       try {
-        const source = await this.read(name, this.importingArchives && archiveFile(name))
+        const source = await this.read(name)
         const old = this.index.get(name)
         if (source) {
           scan.sources.set(name, source)
@@ -295,10 +291,9 @@ export class VaultManager {
         }
       } catch (error) { block(name, error) }
     }
-    const toParse = new Set(scan.dirty)
-    if (this.importingArchives) for (const name of scan.sources.keys()) if (archiveFile(name)) toParse.add(name)
-    if (pair.some(name => scan.dirty.has(name))) for (const name of pair) if (scan.sources.has(name)) toParse.add(name)
-    const paths = [...toParse].sort((a, b) => Number(b.startsWith('plans/')) - Number(a.startsWith('plans/')) || compare(a, b))
+    const parseFirst = (name: string) => name === 'reflections/topics.md' || name.startsWith('plans/')
+    const paths = [...scan.dirty].sort((a, b) => Number(parseFirst(b)) - Number(parseFirst(a)) || compare(a, b))
+    const catalog = { ...docs, journals: { ...docs.journals, reflectionTopics: [...docs.journals.reflectionTopics] } }
     let retry = this.missingOnce.size ? 350 : Infinity
     for (const name of paths) {
       const source = scan.sources.get(name)!, old = this.index.get(name)
@@ -307,14 +302,7 @@ export class VaultManager {
         const indexed = Object.keys(old?.rows ?? {})
         const previousId = indexed.length === 1 ? indexed[0]!.slice(indexed[0]!.indexOf(':') + 1) : undefined
         const sourceTime = scan.adopting ? Math.trunc(source.mtimeMs) : now
-        if (archiveFile(name)) {
-          // Archives share the task list grammar, but only completed rows are adopted.
-          const monthTime = Date.parse(name.slice('tasks/archive/'.length, -3) + '-15T12:00:00Z')
-          const parsed = parseMarkdown('tasks/active.md', source.text, docs, Number.isFinite(monthTime) ? monthTime : sourceTime, zone, titles, tracked)
-          scan.edits.set(name, { rows: parsed.rows.filter(row => row.value.done === true && live(row.value)) })
-          continue
-        }
-        const parsed = parseMarkdown(name, source.text, docs, sourceTime, zone, titles, tracked, previousId)
+        const parsed = parseMarkdown(name, source.text, catalog, sourceTime, zone, titles, tracked)
         const age = Math.max(0, Date.now() - source.mtimeMs)
         if (listFile(name) && indexed.length && !parsed.rows.length && age < settleMs) {
           scan.deferred.add(name)
@@ -322,7 +310,13 @@ export class VaultManager {
           continue
         }
         scan.edits.set(name, parsed)
-        for (const row of parsed.rows) if (row.kind === 'plan') titles.set(row.value.id, String(row.value.title).split('\n')[0]!)
+        for (const row of parsed.rows) {
+          if (row.kind === 'plan') titles.set(row.value.id, String(row.value.title).split('\n')[0]!)
+          if (row.kind === 'topic') {
+            const topics = catalog.journals.reflectionTopics
+            catalog.journals.reflectionTopics = [...topics.filter(topic => topic.id !== row.value.id), row.value as ReflectionTopic]
+          }
+        }
       } catch (error) { block(name, error) }
     }
     if (Number.isFinite(retry)) this.request(retry)
@@ -341,24 +335,8 @@ export class VaultManager {
       if (scan.edits.has(name) || !scan.sources.has(name) && !this.blocked(scan, name)) continue
       for (const key of Object.keys(entry.rows)) owners.get(key)?.push(name)
     }
-    const todos = new Map(docs.todos.todos.map(task => ['todo:' + task.id, task]))
     for (const [key, files] of owners) if (files.length > 1) {
-      if (files.length === 2 && files.every(name => paired(name) && scan.edits.has(name))) {
-        const row = (name: string) => scan.edits.get(name)!.rows.find(value => rowKey(value) === key)!
-        const touched = (name: string) => {
-          const candidate = row(name), current = todos.get(key)
-          const prior = scan.adopting ? current && hashFields(current) : get(this.index.get(name)?.rows, key)
-          const fields = editablePatch(candidate.value, scan.adopting ? prior : prior ?? trackedRows.get(key))
-          if (!prior) delete fields.bucket // A stale copy can still carry the previous file's placement.
-          return Object.keys(fields).length ? 2 : candidate.relocated ? 1 : 0
-        }
-        const task = todos.get(key)
-        const target = task && live(task) ? pair[Number(isRadar(task, dayKey(now, zone), zone))] : undefined
-        const [, stale] = files.sort((a, b) => touched(b) - touched(a) || Number(b === target) - Number(a === target)
-          || Number(scan.dirty.has(b)) - Number(scan.dirty.has(a)) || scan.sources.get(b)!.mtimeMs - scan.sources.get(a)!.mtimeMs || compare(a, b))
-        const parsed = scan.edits.get(stale!)!
-        parsed.rows = parsed.rows.filter(row => rowKey(row) !== key)
-      } else for (const name of files) block(name, '记录 ID 同时出现在多个文件：' + key)
+      for (const name of files) block(name, '记录 ID 同时出现在多个文件：' + key)
     }
     return scan
   }
@@ -368,12 +346,11 @@ export class VaultManager {
   }
 
   private deferred(scan: Scan, name: string) {
-    const unsafe = (name: string) => this.blocked(scan, name) || scan.deferred.has(name) || paired(name) && this.missingOnce.has(name)
-    return unsafe(name) || paired(name) && pair.some(unsafe)
+    return this.blocked(scan, name) || scan.deferred.has(name) || listFile(name) && this.missingOnce.has(name)
   }
 
   private deletedNote(scan: Scan, name: string) {
-    return singleEntry.test(name) && scan.absent.has(name) && scan.sources.has('FOCUS.md') && scan.sources.has('tasks/active.md')
+    return !fixed.includes(name) && singleEntry.test(name) && scan.absent.has(name) && scan.sources.has('tasks/active.md')
   }
 
   apply(scan: Scan, docs: Documents, now: number, zone: string) {
@@ -382,24 +359,15 @@ export class VaultManager {
     const old = new Map([...this.index.values()].flatMap(entry => Object.entries(entry.rows)))
     const present = new Set<string>()
     const toggles: { id: string; done: boolean; parent: boolean }[] = []
+    const touched = new Map<Journal, boolean>()
+    const markReflection = (kind: Kind, row: VaultRow['value'], wasFilled: boolean) => {
+      if (kind === 'journal' && (row as Journal).topicId !== null) touched.set(row as Journal, wasFilled)
+    }
     for (const [name, parsed] of scan.edits) {
       if (this.deferred(scan, name) || archiveFile(name)) continue
       const prior = this.index.get(name)
       const recovering = this.recovering.has(name)
-      if (parsed.focus) {
-        const previous = docs.todos.stageFocus
-        const foreignTs = scan.adopting ? foreignTimestamp(scan.sources.get(name)!, prior, parsed.focus.updatedAt,
-          Object.keys(editablePatch(parsed.focus, prior?.focus)).length > 0) : 0
-        if (scan.adopting && foreignTs <= previous.updatedAt) continue
-        const empty = !previous.text && !previous.guardrails.length && previous.updatedAt === 0
-        const importing = empty && (!prior || scan.adopting || recovering)
-        const fields = patchFields(parsed.focus, importing ? undefined : scan.adopting ? hashFields(previous) : prior?.focus)
-        delete fields.updatedAt
-        if (importing || Object.keys(fields).some(key => canonical(previous[key]) !== canonical(fields[key]))) {
-          const updatedAt = importing ? parsed.focus.updatedAt : monotonicTs(now, previous.updatedAt)
-          docs.todos.stageFocus = { ...previous, ...fields, updatedAt: Math.max(foreignTs, updatedAt) }
-        }
-      }
+
       for (const row of parsed.rows) {
         const key = rowKey(row), previous = rowsByKey.get(key)
         present.add(key)
@@ -412,6 +380,7 @@ export class VaultManager {
           const list = lists[row.kind] as VaultRow['value'][]
           list.push(row.value)
           rowsByKey.set(key, row.value)
+          markReflection(row.kind, row.value, false)
           continue
         }
         const previousTs = vaultEffectiveTs(row.kind, previous)
@@ -431,6 +400,7 @@ export class VaultManager {
           if (typeof patch.done === 'boolean' && task.done !== patch.done) toggles.push({ id: task.id, done: patch.done, parent: task.parentId === null })
           delete patch.done
           delete patch.doneAt
+          if (priorInFile && !Object.hasOwn(priorInFile, 'rewardPoints') && patch.rewardPoints === 0) delete patch.rewardPoints
           // Delivery state belongs to the scheduler, not a stale editor buffer.
           if (patch.reminder && task.reminder) {
             const next = patch.reminder as Todo['reminder']
@@ -440,26 +410,11 @@ export class VaultManager {
           }
         }
         if (!reviving && !Object.keys(patch).some(key => canonical(previous[key]) !== canonical(patch[key]))) continue
+        if (reviving || Object.hasOwn(patch, 'content')) markReflection(row.kind, previous, live(previous) && Boolean((previous as Journal).content?.trim()))
         Object.assign(previous, patch, { deletedAt: null, updatedAt: Math.max(foreignTs, monotonicTs(now, previousTs)) })
       }
     }
-    for (const [name, parsed] of scan.edits) if (archiveFile(name) && !this.deferred(scan, name)) {
-      for (const row of parsed.rows) {
-        const key = rowKey(row), previous = rowsByKey.get(key)
-        const archived = row.value as Todo
-        if (!previous) {
-          lists.todo.push(archived)
-          rowsByKey.set(key, archived)
-        } else if (scan.adopting && live(previous) && previous.done === false) {
-          const previousTs = vaultEffectiveTs('todo', previous)
-          const foreignTs = foreignTimestamp(scan.sources.get(name)!, this.index.get(name), vaultEffectiveTs('todo', archived), true)
-          if (foreignTs <= previousTs) continue
-          // Copy historical completion without firing the live completion workflow again.
-          Object.assign(previous, { done: true, doneAt: archived.doneAt ?? archived.updatedAt,
-            updatedAt: Math.max(foreignTs, monotonicTs(now, previousTs)) })
-        }
-      }
-    }
+
     for (const [name, entry] of this.index) if (scan.sources.has(name) && (!scan.edits.has(name) || this.deferred(scan, name))) {
       for (const key of Object.keys(entry.rows)) present.add(key)
     }
@@ -470,8 +425,17 @@ export class VaultManager {
         const previous = rowsByKey.get(key)
         const kind = key.slice(0, key.indexOf(':')) as Kind
         if (!previous || previous.deletedAt !== null) continue
+        markReflection(kind, previous, true)
         previous.updatedAt = previous.deletedAt = monotonicTs(now, vaultEffectiveTs(kind, previous))
       }
+    }
+    disableLegacyAutoRules(docs.rewards, now)
+    for (const [row, wasFilled] of touched) {
+      const topic = lists.topic.find(topic => topic.id === row.topicId && live(topic))
+      if (topic && live(row)) {
+        row.title = topic.name
+        settleReflection(docs.rewards, topic, row.dateKey, row.content, now, wasFilled)
+      } else if (!live(row) || !row.content.trim()) revokeSource(docs.rewards, 'reflection', row.topicId!, row.dateKey, now)
     }
     for (const entry of toggles.sort((a, b) => Number(b.parent) - Number(a.parent))) {
       const task = rowsByKey.get('todo:' + entry.id) as Todo
@@ -480,7 +444,6 @@ export class VaultManager {
   }
 
   async finish(scan: Scan, docs: Documents, now: number, zone: string) {
-    this.importingArchives = false
     const rendered = renderMarkdown(docs, now, zone), titles = planTitles(docs)
     const next = new Map(this.index)
     const accepted = [...scan.edits].filter(([name]) => scan.dirty.has(name) && !this.deferred(scan, name))
@@ -491,28 +454,20 @@ export class VaultManager {
     for (const name of scan.absent) if (this.deletedNote(scan, name)) next.delete(name)
     const destinations = new Set([...rendered.values()].flatMap(file => file.keys)), covered = new Set<string>()
     const adoptPending = scan.adopting && (scan.deferred.size > 0 || scan.blocked.size > 0 || this.missingOnce.size > 0)
-    let pairConflict = false
-    if (!pair.some(name => this.deferred(scan, name))) {
-      try {
-        for (const name of pair) if ((await this.read(name))?.hash !== scan.sources.get(name)?.hash) pairConflict = true
-      } catch (error) { pairConflict = true; scan.warnings.push('tasks: ' + message(error)) }
-      if (pairConflict) this.request()
-    }
+
     for (const [name, file] of rendered) {
-      if (this.deferred(scan, name) || paired(name) && pairConflict || this.closed || this.missingOnce.has(name) && !file.keys.some(key => moved.has(key))) continue
+      if (this.deferred(scan, name) || this.closed || this.missingOnce.has(name) && !file.keys.some(key => moved.has(key))) continue
       try {
         const hash = fingerprint(file.text)
         const expected = scan.sources.get(name)?.hash
         const entry = this.index.get(name)?.hash === hash ? this.index.get(name)! : newIndexEntry(hash, parseMarkdown(name, file.text, docs, now, zone, titles))
         if (hash !== expected && !await atomic(join(this.path, name), file.text, expected, () => !this.closed)) {
-          if (paired(name)) pairConflict = true
           this.request()
           continue
         }
         next.set(name, entry)
         for (const key of file.keys) covered.add(key)
       } catch (error) {
-        if (paired(name)) pairConflict = true
         scan.warnings.push(name + ': ' + message(error))
       }
     }

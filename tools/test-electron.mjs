@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { cp, mkdir, mkdtemp, rm, rmdir, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import electron from 'electron'
@@ -18,6 +18,9 @@ try {
       platform: 'node', format: 'esm', target: 'node24', external: ['electron'] }),
     buildRenderer({ configFile: resolve('apps/host/vite.config.ts'), logLevel: 'warn', build: { outDir: renderer }, plugins: [{
       name: 'sample-smoke-registry', enforce: 'pre',
+      async load(id) {
+        if (id.endsWith('/renderer/styles.css')) return (await readFile(id, 'utf8')) + '\n@source "../../../../tests/fixtures/sample";\n'
+      },
       resolveId(id, importer) {
         if (id === './registry' && importer?.endsWith('/PluginSurface.tsx')) return resolve('tests/fixtures/sample/registry.ts')
       },

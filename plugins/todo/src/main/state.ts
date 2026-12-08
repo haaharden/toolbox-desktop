@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { dayKey, defaultPlanReminder, isRadarTodo, isToday, matchesDay, nextOccurrence, onLocalDay } from '../dates'
+import { dayKey, defaultPlanReminder, nextOccurrence, onLocalDay, scheduledTodoDay } from '../dates'
 import { live, plan, planDone, todo } from '../model'
 import type { Documents, Habit, Plan, Todo } from '../model'
 import { award, revokeSource, revokeTodo } from './rewards'
@@ -105,12 +105,13 @@ export function sendPlanToTodayTodo(data: Documents['todos'], id: string, now: n
   const item = active(data.plans, id)
   const today = dayKey(now, zone)
   const reminder = defaultPlanReminder(reminderZone, now)
-  const target = dayKey(reminder.nextAt ?? now, zone)
   const title = item.title.trim()
   if (!title) throw new Error('规划标题为空')
-  const existing = data.todos.find(value => live(value) && !value.done && !isRadarTodo(value, today)
-    && value.text.trim().toLowerCase() === title.toLowerCase()
-    && (isToday(value, today, zone, now) || matchesDay(value, target, zone)))
+  const existing = data.todos.find(value => {
+    if (!live(value) || value.done || value.text.trim().toLowerCase() !== title.toLowerCase()) return false
+    const scheduled = scheduledTodoDay(value, zone)
+    return scheduled !== null && scheduled <= today
+  })
   if (existing) {
     if (existing.planId === null) {
       existing.planId = item.id
@@ -118,7 +119,7 @@ export function sendPlanToTodayTodo(data: Documents['todos'], id: string, now: n
     }
     return { task: existing, reused: true }
   }
-  const task = todo({ id: randomUUID(), text: title, createdAt: now, planScope: 'day', planTarget: target, planId: item.id, reminder })
+  const task = todo({ id: randomUUID(), text: title, createdAt: now, planScope: 'day', planTarget: today, planId: item.id, reminder })
   data.todos.unshift(task)
   return { task, reused: false }
 }
@@ -162,7 +163,7 @@ export function migrateLegacy(data: Documents['todos'], destination: 'plan' | 'b
     const monday = weekly ? weekStart(item.planTarget!) : null
     data.plans.push(plan({ id: ids.get(item.id), title: item.text, createdAt: item.createdAt, updatedAt: now,
       parentId: (item.parentId && ids.get(item.parentId)) || null, done: item.done, doneAt: item.doneAt,
-      status: item.done ? 'completed' : 'active', pinned: item.pinned, horizonType: monthly ? 'month' : monday ? 'custom' : 'open',
+      rewardPoints: item.rewardPoints, status: item.done ? 'completed' : 'active', pinned: item.pinned, horizonType: monthly ? 'month' : monday ? 'custom' : 'open',
       periodKey: monthly ? item.planTarget : monday }))
     item.updatedAt = item.deletedAt = monotonicTs(now, todoEffectiveTs(item))
   }

@@ -7,7 +7,8 @@ import type { DocumentKey, Documents, Settings, Snapshot, SyncStatus, Todo } fro
 import { GithubContents, githubErrorMessage, normalizePat, repositoryName, syncDocuments } from './githubSync'
 import type { SyncUpdate } from './githubSync'
 import { canonical, merge } from './merge'
-import { rewardCatalogEmpty, revoke, seedRewards } from './rewards'
+import { disableLegacyAutoRules, rewardCatalogEmpty, revoke, seedPenalties, seedRewards } from './rewards'
+import { rolloverFocus } from './focus'
 import { handlers } from './rpc'
 import { advanceReminders, dueReminders, enqueueDueAlerts, nextReminderWakeAt } from './scheduler'
 import { Storage } from './storage'
@@ -74,8 +75,17 @@ export class TodoService {
     this.docs = docs
     this.settings = settings
     this.pat = pat
-    this.today = dayKey(this.clock(), this.zone)
+    const now = this.clock()
+    this.today = dayKey(now, this.zone)
+    if (!settings.customPointsMigrated) {
+      const rewards = structuredClone(this.docs.rewards)
+      disableLegacyAutoRules(rewards, now)
+      seedPenalties(rewards)
+      // Commit the flag and catalog together, without normalizing any existing ledger rows.
+      await this.write({ ...this.docs, rewards }, { ...settings, customPointsMigrated: true }, 'preferences', now)
+    }
     this.ready = true
+    await this.change((draft, local, time) => rolloverFocus(draft.rewards, local.focusTracker, time, this.zone))
     this.bindVault()
     await this.refreshVault(false)
     this.restartSyncTimer()
@@ -310,9 +320,9 @@ export class TodoService {
   getAgentPrompt(kind: 'triage_inbox' | 'daily_review' | 'plan_breakdown') {
     const path = (name: string) => '`' + join(this.vaultDirectory(), name).replaceAll('`', '') + '`'
     const instructions = {
-      triage_inbox: 'Review ' + path('INBOX.md') + ' against ' + path('FOCUS.md') + '. Check ' + path('tasks/active.md') + ' for duplicates and ' + path('plans') + ' for possible links. Propose what to keep, schedule, or archive. Wait for my approval.',
-      daily_review: 'Review ' + path('FOCUS.md') + ', ' + path('INBOX.md') + ', and ' + path('tasks/active.md') + '. Suggest up to three priorities, one first step for each, and what can wait. Wait for approval before editing.',
-      plan_breakdown: 'Read ' + path('plans') + ', ' + path('FOCUS.md') + ', and ' + path('tasks/active.md') + '. Break the selected plan into milestones and small next steps. Propose changes before editing.',
+      triage_inbox: 'Review ' + path('INBOX.md') + ' and ' + path('tasks/active.md') + ' for duplicates. Check ' + path('plans') + ' for possible links. Propose what to keep, schedule, or archive.',
+      daily_review: 'Review recent entries in ' + path('reflections') + ' and the checklist in ' + path('tasks/active.md') + '. Summarize recurring themes and suggest a next step.',
+      plan_breakdown: 'Read ' + path('plans') + ' and ' + path('tasks/active.md') + '. Break the selected plan into milestones and small next steps.',
     }
     return 'Read ' + path('AGENT_GUIDE.md') + ' first and preserve stable IDs. ' + instructions[kind]
   }
@@ -425,13 +435,20 @@ export class TodoService {
         const now = this.clock(), date = dayKey(now, this.zone)
         const due = dueReminders(this.docs.todos, this.settings, now, date, this.zone)
         let changed = false
-        if (due.todos.length || due.habits.length) {
+        const rollover = date !== this.settings.focusTracker.dayKey
+        if (rollover || due.todos.length || due.habits.length) {
           const docs = { ...this.docs, todos: advanceReminders(this.docs.todos, due.todos, now) }
-          const settings = due.habits.length ? { ...this.settings, habitRemindedOn: { ...this.settings.habitRemindedOn,
-            ...Object.fromEntries(due.habits.map(habit => [habit.id, date])) } } : this.settings
+          const settings = { ...this.settings }
+          if (rollover) {
+            docs.rewards = structuredClone(docs.rewards)
+            settings.focusTracker = structuredClone(settings.focusTracker)
+            rolloverFocus(docs.rewards, settings.focusTracker, now, this.zone)
+          }
+          if (due.habits.length) settings.habitRemindedOn = { ...settings.habitRemindedOn,
+            ...Object.fromEntries(due.habits.map(habit => [habit.id, date])) }
           changed = await this.write(docs, settings, 'local', now)
-          this.dueAlerts = enqueueDueAlerts(this.dueAlerts, due, now)
         }
+        if (due.todos.length || due.habits.length) this.dueAlerts = enqueueDueAlerts(this.dueAlerts, due, now)
         if (changed || date !== this.today) {
           this.today = date
           this.publish()

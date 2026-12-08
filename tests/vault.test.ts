@@ -82,18 +82,18 @@ it('adopts an existing indexed vault from an empty profile without losing editab
   try {
     expect(service.snapshot().vault.warning).toBeNull()
     const tasks = await read('tasks/active.md')
-    expect(tasks).toContain('## 今日必做 Top 3')
-    expect(tasks).toContain('[P1] #1 [🧠深度] [上午]')
-    expect(tasks).toContain('  - [ ] [⚡顺手] Check detail')
-    expect(tasks).toContain('  > 第一步：Open notebook')
+    expect(tasks).not.toContain('今日必做 Top 3')
+    expect(tasks).toContain('  - [ ] Check detail')
+    expect(tasks).not.toContain('  > 第一步：Open notebook')
     expect(tasks).not.toContain('\r')
-    const radar = await read('tasks/radar.md')
-    expect(radar.indexOf('Earlier countdown')).toBeLessThan(radar.indexOf('2027 rendezvous'))
-    expect(radar).toContain('📅2027-03-02 12:00 🔁weekly 🔔强')
+    expect(tasks).toContain('2027 rendezvous 📅2027-03-02 12:00 🔁weekly 🔔强')
+    expect(tasks).toContain('Earlier countdown 📅2027-01-01')
+    await expect(read('tasks/radar.md')).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(read('FOCUS.md')).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await read('tasks/archive/2026-11.md')).toContain('- [x] Done')
     const planFile = await read('plans/r-d-plan0012.md')
-    expect(planFile).toContain('## Next')
-    expect(planFile).toContain('## Completed')
+    expect(planFile).not.toContain('## Next')
+    expect(planFile).toContain('rewardPoints: 0')
     expect(planFile).toContain('## Linked active tasks (read-only)')
     expect(await read('AGENT_GUIDE.md')).toContain('Toolbox Vault')
   } finally { await service.stop() }
@@ -106,6 +106,9 @@ it('adopts an existing indexed vault from an empty profile without losing editab
     const normalized = JSON.parse(JSON.stringify(decoded).replaceAll('\\r\\n', '\\n')) as Documents
     expect(restored.snapshot().vault.warning).toBeNull()
     normalized.rewards.ledger = [] // Reward ledgers are never imported.
+    normalized.rewards.rules.push(...restored.snapshot().docs.rewards.rules.filter(rule => rule.id.startsWith('rule_penalty_')))
+    normalized.todos.todos = normalized.todos.todos.filter(row => !row.done)
+    normalized.todos.stageFocus = decodeDocument('todos', {}).stageFocus
     for (const key of documentKeys) expect(restored.snapshot().docs[key]).toEqual(merge(key, normalized[key], normalized[key], now))
     expect(JSON.parse(await read('.toolbox-vault-index.json')).profileId).not.toBe(originalIndex.profileId)
     expect(await read('rewards/ledger-2026-12.md')).toBe(archivedLedger)
@@ -173,7 +176,7 @@ it('adopts unchanged Markdown from a foreign index over stale local records with
     const { docs } = adopted.snapshot()
     expect(docs.todos.todos[0]).toMatchObject({ id: task.id, text: task.text, priority: 'p0', updatedAt: now + 50 })
     expect(docs.thoughts.thoughts[0]).toMatchObject({ id: note.id, title: note.title, content: note.content })
-    expect(docs.todos.stageFocus).toMatchObject({ text: 'Newer focus', guardrails: ['Keep this principle'] })
+    expect(docs.todos.stageFocus).toMatchObject({ text: 'Stale local focus', guardrails: [] })
     expect(await read('tasks/active.md')).not.toContain('Stale local task')
     expect(JSON.parse(await read('.toolbox-vault-index.json')).profileId).not.toBe(foreignProfile)
   } finally { await adopted.stop() }
@@ -237,30 +240,22 @@ it('protects newer or tied local records and tombstones when adopting a foreign 
   } finally { await adopted.stop() }
 })
 
-it('imports completed archive rows once on adoption and again only after a store reset', async () => {
-  const { data, vault, ctx, service, rpc, read, write } = await setup()
-  const storage = new Storage(data)
-  await storage.load()
-  await storage.commit({ todos: decodeDocument('todos', { todos: [{ id: 'local', text: 'Local stays active', createdAt: now }] }) })
-  const file = 'tasks/archive/2026-11.md'
-  await mkdir(join(vault, 'tasks/archive'), { recursive: true })
-  await write(file, '# Completed 2026-11\n\n- [x] Historical completed task <!-- id:history -->\n- [x] Duplicate ID <!-- id:local -->\n- [ ] Not completed <!-- id:open -->\n')
+it('leaves task archives export-only even on a fresh profile or a store reset', async () => {
+  const { service, rpc, data, ctx, vault, read, write } = await setup()
   await service.start()
-  try {
-    const rows = service.snapshot().docs.todos.todos
-    expect(rows.find(row => row.id === 'history')).toMatchObject({ done: true, text: 'Historical completed task' })
-    expect(rows.find(row => row.id === 'local')).toMatchObject({ done: false, text: 'Local stays active' })
-    expect(rows.some(row => row.id === 'open')).toBe(false)
-    await write(file, (await read(file)) + '- [x] Added during watch <!-- id:watch -->\n')
-    await rpc.syncVault()
-    expect(service.snapshot().docs.todos.todos.some(row => row.id === 'watch')).toBe(false)
-    expect(await read(file)).not.toContain('id:watch')
-  } finally { await service.stop() }
+  const directory = 'tasks/archive/2026-12.md'
+  const history = '# External archive\n\n- [x] Historical task <!-- id:external -->\n'
+  await write(directory, history)
+  await rpc.syncVault()
+  expect(service.snapshot().docs.todos.todos).toEqual([])
+  await service.stop()
+  const storage = new Storage(data)
   await storage.commit({ todos: decodeDocument('todos', {}) })
   const restarted = new TodoService(ctx, undefined, () => now, 'UTC', vault)
   await restarted.start()
   try {
-    expect(restarted.snapshot().docs.todos.todos).toMatchObject([{ id: 'local', done: false }, { id: 'history', done: true }])
+    expect(restarted.snapshot().docs.todos.todos).toEqual([])
+    expect(await read(directory)).toBe(history)
   } finally { await restarted.stop() }
 })
 
@@ -286,55 +281,32 @@ it('removes an indexed month’s archive after reopening its last completed task
   } finally { await service.stop() }
 })
 
-it('keeps tied and newer local Focus when adopting an unchanged foreign Focus file', async () => {
-  const { root, vault, service, rpc, read, write } = await setup()
+it('ignores legacy Focus and Radar files, including entries in an existing index', async () => {
+  const { service, rpc, vault, data, ctx, read, write } = await setup()
   await service.start()
-  await rpc.saveFocus({ text: 'Foreign focus', guardrails: ['Foreign guardrail'] })
+  const task = await rpc.saveTodo({ text: 'Saved far-future task', bucket: 'radar', planTarget: '2027-04-01' })
+  await rpc.saveFocus({ text: 'Keep synced focus' })
   await service.stop()
-  const files = ['FOCUS.md', '.toolbox-vault-index.json']
-  const original = await Promise.all(files.map(read))
-  for (const updatedAt of [now, now + 50]) {
-    for (const [i, file] of files.entries()) await write(file, original[i]!)
-    const touched = new Date(now + 500)
-    await utimes(join(vault, 'FOCUS.md'), touched, touched)
-    const data = join(root, `focus-${updatedAt}`), storage = new Storage(data)
-    const local = { text: 'Local focus', guardrails: ['Keep local'], updatedAt }
-    await storage.load()
-    await storage.commit({ todos: decodeDocument('todos', { stageFocus: local }) })
-    const adopted = new TodoService(context(data), undefined, () => now + 100, 'UTC', vault)
-    await adopted.start()
-    try {
-      expect(adopted.snapshot().docs.todos.stageFocus).toEqual(local)
-      expect(await read('FOCUS.md')).toContain('Local focus')
-    } finally { await adopted.stop() }
-  }
-})
-
-it('adopts a strictly newer archived completion without replaying it or touching newer local tasks', async () => {
-  const { root, vault, service, rpc, read } = await setup()
-  await service.start()
-  const older = await rpc.saveTodo({ text: 'Foreign completed task' })
-  const tied = await rpc.saveTodo({ text: 'Equal-clock task' })
-  const newer = await rpc.saveTodo({ text: 'Newer reopened task' })
-  const deleted = await rpc.saveTodo({ text: 'Deleted locally' })
-  for (const task of [older, tied, newer, deleted]) await rpc.toggleTodo({ id: task.id })
-  const completed = service.snapshot().docs.todos.todos.find(row => row.id === older.id)!
-  await service.stop()
-  const data = join(root, 'archive-profile'), storage = new Storage(data)
-  const keeps = [{ ...tied, updatedAt: completed.updatedAt }, { ...newer, updatedAt: now + 60 }, { ...deleted, deletedAt: now + 10 }]
-  await storage.load()
-  await storage.commit({ todos: decodeDocument('todos', { todos: [{ ...older, text: 'Keep local task text' }, ...keeps] }) })
-  const adopted = new TodoService(context(data), undefined, () => now + 100, 'UTC', vault)
-  await adopted.start()
+  const focus = '# North Star\n\nDo not import me\n'
+  const radar = '# Radar\n\n- [ ] Legacy-only task\n'
+  await write('FOCUS.md', focus)
+  await write('tasks/radar.md', radar)
+  const name = '.toolbox-vault-index.json'
+  const index = JSON.parse(await read(name))
+  index.files['FOCUS.md'] = index.files['tasks/active.md']
+  index.files['tasks/radar.md'] = index.files['tasks/active.md']
+  await write(name, JSON.stringify(index))
+  const next = new TodoService(ctx, undefined, () => now, 'UTC', vault)
+  await next.start()
   try {
-    const { docs } = adopted.snapshot()
-    const byId = new Map(docs.todos.todos.map(row => [row.id, row]))
-    expect(byId.get(older.id)).toMatchObject({ text: 'Keep local task text', done: true, doneAt: completed.doneAt, updatedAt: now + 100 })
-    for (const task of keeps) expect(byId.get(task.id)).toEqual(task)
-    expect(docs.rewards.ledger).toEqual([])
-    expect(await read('tasks/archive/2026-12.md')).toContain(older.id)
-    expect(await read('tasks/active.md')).not.toContain(older.id)
-  } finally { await adopted.stop() }
+    expect(next.snapshot().vault.warning).toBeNull()
+    expect(next.snapshot().docs.todos.stageFocus.text).toBe('Keep synced focus')
+    expect(next.snapshot().docs.todos.todos.map(row => row.id)).toEqual([task.id])
+    expect(await read('tasks/active.md')).toContain(task.text)
+    expect(await read('FOCUS.md')).toBe(focus)
+    expect(await read('tasks/radar.md')).toBe(radar)
+    expect(Object.keys(JSON.parse(await read(name)).files)).not.toContain('FOCUS.md')
+  } finally { await next.stop() }
 })
 
 it('watches CRLF agent edits, normalizes anonymous IDs, commits Storage, and runs the debounced four-file GitHub bridge', async () => {
@@ -358,10 +330,8 @@ it('watches CRLF agent edits, normalizes anonymous IDs, commits Storage, and run
     await rpc.sync()
     await rpc.syncVault()
     const active = (await read('tasks/active.md')).replace('- [ ] Finish me', '- [x] Finish me')
-    await write('tasks/active.md', (active + '- [ ] [P0] #2 [⚡顺手] Added by Agent\n  Extra detail\n  > 第一步：Open file\n').replaceAll('\n', '\r\n'))
-    await write('tasks/radar.md', (await read('tasks/radar.md')) + '- [ ] Beyond the horizon 📅2027-04-01\n')
+    await write('tasks/active.md', (active + '- [ ] Added by Agent ⭐+20分\n  Extra detail\n- [ ] Beyond the horizon 📅2027-04-01\n').replaceAll('\n', '\r\n'))
     await write('INBOX.md', '# Inbox\n\n- New capture\n  second line\n')
-    await write('FOCUS.md', '# North Star\n\nBuild carefully\n\n## Guardrails\n\n- Review one thing at a time\n- Keep notes\n')
     await write('notes/new-idea.md', '---\ntitle: New Idea\npinned: true\n---\nMarkdown\n\nBody\n')
     await write('journal/2026-12-09.md', '---\ntitle: New Journal\nenergyLevel: 9\ntomorrowOneThing: Take a walk\n---\nMorning\n\nEvening')
     await vi.waitFor(() => {
@@ -369,11 +339,10 @@ it('watches CRLF agent edits, normalizes anonymous IDs, commits Storage, and run
       expect(vault.warning).toBeNull()
       expect(docs.todos.todos.find(row => row.id === task.id)?.done).toBe(true)
       expect(docs.todos.todos.find(row => row.text.startsWith('Added by Agent'))).toMatchObject({ text: 'Added by Agent\nExtra detail',
-        priority: 'p0', focusOrder: 2, energy: 'quick', nextStep: 'Open file' })
-      expect(docs.todos.todos.find(row => row.text === 'Beyond the horizon')).toMatchObject({ bucket: 'radar', planTarget: '2027-04-01' })
+        rewardPoints: 20 })
+      expect(docs.todos.todos.find(row => row.text === 'Beyond the horizon')).toMatchObject({ bucket: null, planTarget: '2027-04-01' })
       expect(docs.todos.memos.find(row => row.id === memo.id)?.deletedAt).not.toBeNull()
       expect(docs.todos.memos.filter(live)).toMatchObject([{ content: 'New capture\nsecond line' }])
-      expect(docs.todos.stageFocus).toMatchObject({ text: 'Build carefully', guardrails: ['Review one thing at a time', 'Keep notes'] })
       expect(docs.thoughts.thoughts[0]).toMatchObject({ title: 'New Idea', pinned: true, content: 'Markdown\n\nBody\n' })
       expect(docs.journals.entries[0]).toMatchObject({ dateKey: '2026-12-09', energyLevel: 5, tomorrowOneThing: 'Take a walk', content: 'Morning\n\nEvening' })
     }, { timeout: 4_000 })
@@ -382,7 +351,7 @@ it('watches CRLF agent edits, normalizes anonymous IDs, commits Storage, and run
     expect(JSON.parse(await readFile(join(data, 'todos.json'), 'utf8')).todos).toContainEqual(added)
     await vi.waitFor(() => {
       expect([...writes.keys()].sort()).toEqual(['journals.json', 'rewards.json', 'sync-data.json', 'thoughts.json'])
-      expect(writes.get('sync-data.json')).toMatchObject({ version: 6, stageFocus: { text: 'Build carefully' } })
+      expect(writes.get('sync-data.json')).toMatchObject({ version: 6, todos: expect.arrayContaining([expect.objectContaining({ rewardPoints: 20 })]) })
       expect(writes.get('thoughts.json')).toMatchObject({ version: 1, thoughts: [{ title: 'New Idea' }] })
       expect(writes.get('journals.json')).toMatchObject({ version: 1, entries: [{ energyLevel: 5 }] })
     }, { timeout: 6_000 })
@@ -457,7 +426,7 @@ it('ingests offline edits by field, keeps newer JSON changes, preserves identity
     await restored.rpc.openVault()
     expect(ctx.openPath).toHaveBeenCalledWith(relocated)
     expect(restored.rpc.getAgentPrompt({ kind: 'daily_review' })).toContain(join(relocated, 'tasks/active.md'))
-    expect(await readFile(join(relocated, 'FOCUS.md'), 'utf8')).toContain('North Star')
+    expect(await readFile(join(relocated, 'AGENT_GUIDE.md'), 'utf8')).toContain('reflections/YYYY-MM-DD.md')
     await restored.rpc.configure({ vaultEnabled: false })
     expect(restored.snapshot().vault.enabled).toBe(false)
     await expect(restored.rpc.openVault()).rejects.toThrow('未启用')
@@ -501,8 +470,8 @@ it('defers fresh header-only lists and revives restored IDs after settled deleti
     const radar = await rpc.saveTodo({ text: 'Keep radar task', bucket: 'radar' })
     await rpc.saveThought({ title: 'Restored note', content: 'The same note' })
     await rpc.syncVault()
-    const files = ['INBOX.md', 'tasks/active.md', 'tasks/radar.md']
-    const headers = ['# Inbox', '# Active Tasks', '# Radar']
+    const files = ['INBOX.md', 'tasks/active.md']
+    const headers = ['# Inbox', '# Active Tasks']
     const original = await Promise.all(files.map(read))
     const setHeaders = async () => { for (const [i, file] of files.entries()) await write(file, headers[i]!) }
     const state = () => service.snapshot().docs
@@ -543,18 +512,18 @@ it('defers fresh header-only lists and revives restored IDs after settled deleti
   } finally { await service.stop() }
 })
 
-it('preserves an atomic editor replace during Desktop publication and resolves active/radar duplicates', async () => {
-  const { vault, service, rpc, read, write } = await setup()
+it('preserves an atomic editor replacement during Desktop publication of a different task', async () => {
+  const { vault, service, rpc, read } = await setup()
   const fs = await vi.importActual<typeof import('node:fs')>('node:fs')
   await service.start()
   try {
-    const moving = await rpc.saveTodo({ text: 'Moving task' })
+    const task = await rpc.saveTodo({ text: 'Change points' })
     const sibling = await rpc.saveTodo({ text: 'Old sibling title' })
     await rpc.syncVault()
     const source = await read('tasks/active.md')
     const path = join(vault, 'tasks/active.md'), replacement = path + '.editor-temp'
     await writeFile(replacement, source.replace('Old sibling title', 'Edited during rename'))
-    await rpc.quickPatchTodo({ id: moving.id, patch: { bucket: 'radar' } })
+    await rpc.quickPatchTodo({ id: task.id, patch: { rewardPoints: -7 } })
     let replaced = false
     fsRace.beforeClaim = file => {
       if (file !== path || replaced) return
@@ -564,20 +533,9 @@ it('preserves an atomic editor replace during Desktop publication and resolves a
     await rpc.syncVault()
     expect(replaced).toBe(true)
     expect(await read('tasks/active.md')).toContain('Edited during rename')
-    expect(await read('tasks/radar.md')).not.toContain('Moving task')
     await rpc.syncVault()
-    expect(await read('tasks/active.md')).not.toContain('Moving task')
-    expect(await read('tasks/radar.md')).toContain('Moving task')
-
-    // Simulate a stale buffer which still contains A while it edits B a second time.
-    await write('tasks/active.md', source.replace('Old sibling title', 'Edited stale sibling'))
-    await rpc.syncVault()
-    const snapshot = service.snapshot()
-    expect(snapshot.vault.warning).toBeNull()
-    expect(snapshot.docs.todos.todos.find(row => row.id === moving.id)?.bucket).toBe('radar')
-    expect(snapshot.docs.todos.todos.find(row => row.id === sibling.id)?.text).toBe('Edited stale sibling')
-    expect(await read('tasks/active.md')).not.toContain('Moving task')
-    expect(await read('tasks/radar.md')).toContain('Moving task')
+    expect(await read('tasks/active.md')).toContain('⭐-7分')
+    expect(service.snapshot().docs.todos.todos.find(row => row.id === sibling.id)?.text).toBe('Edited during rename')
   } finally { fsRace.beforeClaim = undefined; await service.stop() }
 })
 
@@ -625,7 +583,7 @@ it('rebuilds a tampered audit mirror without importing revocations or deleting v
   } finally { await service.stop() }
 })
 
-it('normalizes legacy CRLF next steps and guardrails in vault Markdown and flushes local writes on shutdown', async () => {
+it('keeps legacy task metadata through Markdown and flushes local writes on shutdown', async () => {
   const { root, data, vault, service, rpc, read } = await setup()
   const storage = new Storage(data)
   const { todos } = await storage.load()
@@ -636,15 +594,16 @@ it('normalizes legacy CRLF next steps and guardrails in vault Markdown and flush
   await service.start()
   await rpc.saveMemo({ content: 'Commit this before shutdown' })
   await service.stop()
-  const active = await read('tasks/active.md'), focus = await read('FOCUS.md')
-  expect(active).toContain('> 第一步：Open\\nDraft\\nWrite')
-  expect(focus).not.toContain('\\r')
+  const active = await read('tasks/active.md')
+  expect(active).not.toContain('> 第一步：')
+  expect(active).toContain('"nextStep":')
+  await expect(read('FOCUS.md')).rejects.toMatchObject({ code: 'ENOENT' })
   expect(await read('INBOX.md')).toContain('Commit this before shutdown')
   const adopted = new TodoService(context(join(root, 'restored-crlf')), undefined, () => now, 'UTC', vault)
   await adopted.start()
   try {
     expect(adopted.snapshot().docs.todos.todos[0]?.nextStep).toBe('Open\nDraft\nWrite')
-    expect(adopted.snapshot().docs.todos.stageFocus.guardrails).toEqual(['First\nSecond', 'Third\nFourth'])
+    expect(adopted.snapshot().docs.todos.stageFocus.guardrails).toEqual([])
   } finally { await adopted.stop() }
 })
 
@@ -676,57 +635,74 @@ it('captures inline hints, preserves plain text, and atomically triages each mem
   } finally { await service.stop() }
 })
 
-it('maintains three focus slots, handles reminder alerts and snooze, and completes morning reset and focus rituals', async () => {
+it('keeps reminder alerts and snooze working without a task-linked focus timer', async () => {
   let tick = now
   const { service, rpc, ctx } = await setup(() => tick)
   await service.start()
   try {
-    const tasks = await Promise.all(['One', 'Two', 'Three', 'Four'].map(text => rpc.saveTodo({ text, planScope: null })))
-    for (const [i, row] of tasks.entries()) await rpc.setFocusSlot({ id: row.id, slot: i % 3 + 1 })
-    const state = () => service.snapshot()
-    const get = (i: number) => state().docs.todos.todos.find(row => row.id === tasks[i]!.id)!
-    expect(state().docs.todos.todos.map(row => row.focusOrder).sort()).toEqual([1, 2, 3, null])
-    expect(get(0).focusOrder).toBeNull()
-    expect(get(3)).toMatchObject({ focusOrder: 1, planScope: 'day', planTarget: today })
-    const before = get(3).updatedAt
-    await rpc.quickPatchTodo({ id: get(3).id, patch: { priority: 'p0', nextStep: 'Write a heading', reminder: { date: today, time: '12:01' }, strongAlert: true } })
-    expect(get(3).updatedAt).toBeGreaterThan(before)
+    const task = await rpc.saveTodo({ text: 'Reminder', reminder: { date: today, time: '12:01' }, strongAlert: true })
     const habit = await rpc.saveHabit({ name: 'Stretch', reminderTime: '12:01' })
     tick += 60_000
     await service.reminderTick()
-    expect(state().dueAlerts.todos).toEqual([{ id: get(3).id, text: 'Four', priority: 'p0', strongAlert: true, firedAt: tick }])
-    expect(state().dueAlerts.habits).toEqual([{ id: habit.id, name: 'Stretch', firedAt: tick }])
+    const state = () => service.snapshot()
+    expect(state().dueAlerts.todos).toMatchObject([{ id: task.id, firedAt: tick }])
+    expect(state().dueAlerts.habits).toMatchObject([{ id: habit.id, firedAt: tick }])
     expect(ctx.notify).toHaveBeenCalledTimes(2)
     await service.reminderTick()
     expect(state().dueAlerts.todos).toHaveLength(1)
-    await rpc.snoozeTodo({ id: get(3).id, mode: '15m' })
+    await rpc.snoozeTodo({ id: task.id, mode: '15m' })
     expect(state().dueAlerts.todos).toHaveLength(0)
-    expect(get(3).reminder).toMatchObject({ date: today, time: '12:16', nextAt: tick + 15 * 60_000, lastFiredAt: null })
+    expect(state().docs.todos.todos.find(row => row.id === task.id)?.reminder).toMatchObject({ time: '12:16', nextAt: tick + 15 * 60_000 })
     rpc.dismissAlert({ id: habit.id, kind: 'habit' })
     expect(state().dueAlerts.habits).toHaveLength(0)
-    await rpc.snoozeTodo({ id: get(3).id, mode: 'tomorrow' })
-    expect(get(3).reminder?.date).toBe('2026-12-06')
-    await rpc.completeMorningReset({ actions: [{ id: get(0).id, action: 'today' }, { id: get(1).id, action: 'backlog' }, { id: get(2).id, action: 'drop' }] })
-    expect(get(0)).toMatchObject({ planScope: 'day', planTarget: today })
-    expect(get(1)).toMatchObject({ planScope: 'backlog', planTarget: null, focusOrder: null })
-    expect(get(2).deletedAt).not.toBeNull()
-    expect(state().settings.morningResetDate).toBe(today)
-    await rpc.focusControl({ action: 'start', todoId: get(3).id, durationMin: 10 })
-    tick += 4 * 60_000
-    await rpc.focusControl({ action: 'pause' })
-    expect(state().settings.focusSession?.pausedRemainingMs).toBe(6 * 60_000)
-    tick += 30 * 60_000
-    await rpc.focusControl({ action: 'resume' })
-    expect(state().settings.focusSession).toMatchObject({ startedAt: tick - 4 * 60_000, pausedRemainingMs: null })
-    tick += 6 * 60_000
-    await rpc.focusControl({ action: 'complete' })
-    await rpc.focusControl({ action: 'complete' })
-    expect(state().settings.focusSession).toBeNull()
-    expect(state().docs.rewards.ledger).toMatchObject([{ kind: 'earn', pointsDelta: 15, sourceKey: expect.stringContaining('focus:') }])
-    await rpc.focusControl({ action: 'start', todoId: get(0).id, durationMin: 5 })
-    await rpc.focusControl({ action: 'complete' })
-    expect(state().docs.rewards.ledger.map(row => row.pointsDelta).sort()).toEqual([10, 15])
   } finally { await service.stop() }
+})
+
+it('round-trips two reflection topics and dated Markdown, edits signed item points, and revokes erased reflections', async () => {
+  const { service, rpc, read, write, vault, root } = await setup()
+  await service.start()
+  const first = await rpc.saveReflectionTopic({ name: 'KC / 饮食', prompt: '一道菜\n一份观察', points: 12, order: 1 })
+  const second = await rpc.saveReflectionTopic({ name: '活动', points: -3, order: 2 })
+  const firstEntry = await rpc.saveReflectionEntry({ topicId: first.id, dateKey: today, content: 'Lunch\n\n## Markdown subheading\n\n<!-- toolbox:reflection -->\n' })
+  const secondEntry = await rpc.markReflectionDone({ topicId: second.id, dateKey: today })
+  const task = await rpc.saveTodo({ text: 'Signed item', rewardPoints: -5 })
+  const plan = await rpc.savePlan({ title: 'Signed plan', rewardPoints: 20 })
+  const habit = await rpc.saveHabit({ name: 'Signed habit', rewardPoints: 8 })
+  const file = 'reflections/' + today + '.md'
+  try {
+    await rpc.syncVault()
+    expect(service.snapshot().vault.warning).toBeNull()
+    const date = await read(file), topics = await read('reflections/topics.md')
+    expect(date).toContain('## KC / 饮食\n<!-- data:')
+    expect(date).toContain('## 活动\n<!-- data:')
+    expect(date).toContain('## Markdown subheading')
+    expect(topics).toContain('name: "KC / 饮食"')
+    expect(topics).toContain('points: 12')
+    expect(await read('tasks/active.md')).toContain('⭐-5分')
+    const plans = await readdir(join(vault, 'plans'))
+    expect(await read('plans/' + plans[0])).toContain('rewardPoints: 20')
+    expect(await read('habits.md')).toContain('rewardPoints: 8')
+    await write('tasks/active.md', (await read('tasks/active.md')).replace('⭐-5分', '⭐+10分'))
+    await write('habits.md', (await read('habits.md')).replace('rewardPoints: 8', 'rewardPoints: -2'))
+    await write(file, date.replace('Lunch', 'Edited lunch').replace(secondEntry.content, ''))
+    await rpc.syncVault()
+    const { docs } = service.snapshot()
+    expect(docs.journals.entries.find(row => row.id === firstEntry.id)?.content).toBe(firstEntry.content.replace('Lunch', 'Edited lunch'))
+    expect(docs.journals.entries.find(row => row.id === secondEntry.id)?.content).toBe('')
+    expect(docs.rewards.ledger.filter(row => row.revokedAt === null)).toMatchObject([{ pointsDelta: 12 }])
+    expect(docs.todos.todos.find(row => row.id === task.id)?.rewardPoints).toBe(10)
+    expect(docs.todos.habits.find(row => row.id === habit.id)?.rewardPoints).toBe(-2)
+  } finally { await service.stop() }
+  const adopted = new TodoService(context(join(root, 'reflection-import')), undefined, () => now, 'UTC', vault)
+  await adopted.start()
+  try {
+    const { docs } = adopted.snapshot()
+    expect(adopted.snapshot().vault.warning).toBeNull()
+    expect(docs.journals.reflectionTopics).toMatchObject([first, second])
+    expect(docs.journals.entries.find(row => row.id === firstEntry.id)?.content).toBe(firstEntry.content.replace('Lunch', 'Edited lunch'))
+    expect(docs.journals.entries.find(row => row.id === secondEntry.id)?.content).toBe('')
+    expect(docs.todos.plans.find(row => row.id === plan.id)?.rewardPoints).toBe(20)
+  } finally { await adopted.stop() }
 })
 
 it('resolves only an isolated default under test, honors an isolated override, and leaves the live vault alone', async () => {

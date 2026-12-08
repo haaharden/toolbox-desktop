@@ -1,14 +1,13 @@
 import { createHash } from 'node:crypto'
-import { addDays, dayKey, isClockTime, isDateKey, nextOccurrence } from '../dates'
-import { journal, live, memo, plan, planDone, record, reminder, repeatKinds, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
-import type { Documents, Extensions, Plan, Todo } from '../model'
-import { canonical, compare } from './merge'
+import { dayKey, isClockTime, isDateKey, nextOccurrence } from '../dates'
+import { habit, journal, live, memo, plan, record, reflectionTopic, reminder, repeatKinds, rewardItem, rewardRule, string, thought, todo } from '../model'
+import type { Documents, Extensions, Todo } from '../model'
+import { canonical } from './merge'
 
-const decoders = { todo, memo, plan, thought, journal, rule: rewardRule, reward: rewardItem }
+const decoders = { todo, memo, plan, thought, journal, habit, topic: reflectionTopic, rule: rewardRule, reward: rewardItem }
 export type Kind = keyof typeof decoders
-export type VaultRow = { kind: Kind; relocated?: boolean; value: ReturnType<typeof todo> | ReturnType<typeof memo> | ReturnType<typeof plan>
-  | ReturnType<typeof thought> | ReturnType<typeof journal> | ReturnType<typeof rewardRule> | ReturnType<typeof rewardItem> }
-export type Markdown = { rows: VaultRow[]; focus?: ReturnType<typeof stageFocus> }
+export type VaultRow = { kind: Kind; value: ReturnType<(typeof decoders)[Kind]> }
+export type Markdown = { rows: VaultRow[] }
 export const rowKey = ({ kind, value }: VaultRow) => kind + ':' + value.id
 export const fingerprint = (source: string | Uint8Array) => createHash('sha256').update(source).digest('hex')
 const fail = (message: string): never => { throw new Error(message) }
@@ -94,25 +93,21 @@ const labels = (map: Record<string, string>, token: string) => Object.keys(map).
 const timeSlotTokens = /^(?:\[上午\]|\[下午\]|\[晚上\]|\[任意\]) /
 const energyTokens = /^(?:\[🧠深度\]|\[🛠常规\]|\[⚡顺手\]) /
 const taskPrefix = /^(?:\[P[0-3]\]|#[123]|\[(?:🧠深度|🛠常规|⚡顺手|上午|下午|晚上|任意)\]) /i
-const taskSuffix = / (?:📅|🔁|🔔|@)/
+const taskSuffix = / (?:📅|🔁|🔔|@|⭐[+-]\d+分)/
 const quoteText = (title: string) => title.startsWith('\\') || taskPrefix.test(title) || taskSuffix.test(title) ? '\\' + JSON.stringify(title) : title
-function taskLines(row: Todo, plans: Map<string, string>, radar: boolean, indent: string) {
+function taskLines(row: Todo, plans: Map<string, string>, indent: string) {
   const [title, ...body] = inline(row.text)
   const clean = title!.startsWith('\\"') ? title! : quoteText(title!)
   const r = row.reminder
   const target = row.planScope === 'day' && row.planTarget && isDateKey(row.planTarget) ? row.planTarget : null
   const planLabel = row.planId === null ? null : plans.get(row.planId) ?? row.planId
-  const tags = [row.priority === 'p2' ? '' : `[${row.priority.toUpperCase()}]`, row.focusOrder === null ? '' : '#' + row.focusOrder,
-    row.energy ? energies[row.energy] : '', row.timeSlot ? slots[row.timeSlot] : ''].filter(Boolean)
   const date = r ? r.date + ' ' + r.time : target
+  const points = row.rewardPoints ? '⭐' + (row.rewardPoints > 0 ? '+' : '') + row.rewardPoints + '分' : ''
   const tail = [date ? '📅' + date : '', r && r.repeat.kind !== 'none' ? '🔁' + r.repeat.kind : '',
-    row.strongAlert ? '🔔强' : '', planLabel !== null ? '@' + (/^[^\s"\\<>]+$/u.test(planLabel) ? planLabel : JSON.stringify(planLabel)) : ''].filter(Boolean)
-  const metadata = omit(row, 'id', 'text', 'done', 'priority', 'energy', 'timeSlot', 'focusOrder', 'strongAlert', 'nextStep')
-  const nextStep = lf(row.nextStep)
-  return [`- [${row.done ? 'x' : ' '}] ${[...tags, clean, ...tail].join(' ')}${ident(row.id)}`,
-    ...body.map(line => '  ' + escapedBody(line)), ...(nextStep ? ['  > 第一步：' + inline(nextStep.replaceAll('\n', '\\n'))[0]] : []),
-    '  ' + machine({ ...metadata, _nextStep: nextStep.includes('\n') || nextStep.includes('\\n') ? nextStep : undefined,
-      _planLabel: planLabel, _radar: radar })].map(line => indent + line).join('\n')
+    row.strongAlert ? '🔔强' : '', planLabel !== null ? '@' + (/^[^\s"\\<>]+$/u.test(planLabel) ? planLabel : JSON.stringify(planLabel)) : '', points].filter(Boolean)
+  const metadata = omit(row, 'id', 'text', 'done', 'strongAlert', 'rewardPoints')
+  return ['- [' + (row.done ? 'x' : ' ') + '] ' + [clean, ...tail].join(' ') + ident(row.id),
+    ...body.map(line => '  ' + escapedBody(line)), '  ' + machine({ ...metadata, _planLabel: planLabel })].map(line => indent + line).join('\n')
 }
 
 type ListBlock = { indent: number; line: string; done: boolean | undefined; body: string[]; extra: Extensions; step?: string }
@@ -144,15 +139,14 @@ function blocks(source: string, checks: boolean, allowChildren = false) {
   return result
 }
 
-function parseTasks(source: string, name: string, now: number, zone: string, plans: Map<string, string>, docs: Documents,
+function parseTasks(source: string, now: number, zone: string, plans: Map<string, string>, docs: Documents,
   add: (kind: Kind, input: Extensions) => VaultRow) {
-  const radar = name === 'tasks/radar.md'
   const previousTodos = new Map(docs.todos.todos.map(row => [row.id, row]))
   let parent: string | undefined
   for (const block of blocks(source, true, true)) {
     const [raw, id] = pullId(block.line)
     const extra = block.extra
-    let line = raw, priority = 'p2', energy: string | null = null, timeSlot: string | null = null, focusOrder: number | null = null
+    let line = raw, priority = extra.priority, energy = extra.energy, timeSlot = extra.timeSlot, focusOrder = extra.focusOrder
     while (taskPrefix.test(line)) {
       const token = line.slice(0, line.indexOf(' '))
       if (/^\[p[0-3]\]$/i.test(token)) priority = token.slice(1, -1).toLowerCase()
@@ -166,9 +160,9 @@ function parseTasks(source: string, name: string, now: number, zone: string, pla
     const title = quoted ? string(JSON.parse(quoted[1]!)) : tailStart < 0 ? line : line.slice(0, tailStart)
     let tail = tailStart < 0 ? '' : line.slice(tailStart).trim()
     let date: string | undefined, time: string | undefined, kind: typeof repeatKinds[number] = 'none', strongAlert = false
-    let planId: string | null = null
+    let planId: string | null = null, rewardPoints = 0
     while (tail) {
-      const token = /^(📅\S+(?: [0-9]{2}:[0-9]{2})?|🔁\S+|🔔强|@(?:"(?:[^"\\]|\\.)*"|\S+))(?= |$)/u.exec(tail)?.[0]
+      const token = /^(📅\S+(?: [0-9]{2}:[0-9]{2})?|🔁\S+|🔔强|⭐[+-]\d+分|@(?:"(?:[^"\\]|\\.)*"|\S+))(?= |$)/u.exec(tail)?.[0]
       if (!token) return fail('待办标记无效：' + tail.slice(0, 80))
       if (token.startsWith('📅')) {
         const [d, t] = token.slice('📅'.length).split(' ')
@@ -178,6 +172,7 @@ function parseTasks(source: string, name: string, now: number, zone: string, pla
       } else if (token.startsWith('🔁')) {
         kind = repeatKinds.find(value => token === '🔁' + value) ?? fail('重复周期无效')
       } else if (token === '🔔强') strongAlert = true
+      else if (token.startsWith('⭐')) rewardPoints = Number(token.slice('⭐'.length, -1))
       else {
         const key = token.slice(1), name = key.startsWith('"') ? string(JSON.parse(key)) : key
         planId = (name === extra._planLabel && typeof extra.planId === 'string' ? extra.planId : undefined)
@@ -203,9 +198,9 @@ function parseTasks(source: string, name: string, now: number, zone: string, pla
     } else if (kind !== 'none') return fail('重复提醒需要日期和钟点')
     const step = block.step?.replaceAll('\\n', '\n') ?? ''
     const savedStep = typeof extra._nextStep === 'string' ? lf(extra._nextStep) : undefined
-    const nextStep = savedStep?.replaceAll('\n', '\\n') === block.step && savedStep !== undefined ? savedStep : step
+    const nextStep = savedStep?.replaceAll('\n', '\\n') === block.step && savedStep !== undefined ? savedStep : block.step === undefined && typeof extra.nextStep === 'string' ? lf(extra.nextStep) : step
     const input = { ...omit(extra, '_nextStep', '_radar', '_planLabel'), id, text, done: block.done, strongAlert, priority, energy, timeSlot, focusOrder,
-      planId, nextStep, reminder: taskReminder, bucket: extra._radar === radar ? extra.bucket : radar ? 'radar' : extra.bucket === 'radar' ? 'active' : extra.bucket }
+      planId, nextStep, rewardPoints, reminder: taskReminder }
     if (date && !time) Object.assign(input, { planScope: 'day', planTarget: date })
     else if (!date && extra.planScope === 'day' && typeof extra.planTarget === 'string' && isDateKey(extra.planTarget)) Object.assign(input, { planScope: null, planTarget: null })
     if (block.indent) {
@@ -213,17 +208,15 @@ function parseTasks(source: string, name: string, now: number, zone: string, pla
       Object.assign(input, { parentId: parent })
     }
     const row = add('todo', input)
-    row.relocated = typeof extra._radar === 'boolean' && extra._radar !== radar
     if (!block.indent) parent = row.value.id
   }
 }
 
 const separator = (label: string) => '\n<!-- toolbox:' + label + ' -->\n'
-const control = /^\\*<!-- toolbox:(?:plan|group|links|guardrails|journal)\b.* -->$/
+const control = /^\\*<!-- toolbox:(?:plan|group|links|journal|reflection)\b.* -->$/
 const protect = (body: string) => lf(body).split('\n').map(line => control.test(line) ? '\\' + line : line).join('\n')
 const unprotect = (body: string) => body.split('\n').map(line => line.startsWith('\\') && control.test(line) ? line.slice(1) : line).join('\n')
-const markdownHeading = /^# North Star(?:\n\n|\n|$)/
-const focusData = /\n<!-- toolbox:focus-data (.+) -->\n?$/
+
 
 export function parseMarkdown(name: string, raw: string, docs: Documents, now: number, zone: string,
   planTitles: Map<string, string>, tracked = new Set<string>(), previousId?: string): Markdown {
@@ -246,21 +239,7 @@ export function parseMarkdown(name: string, raw: string, docs: Documents, now: n
     rows.push(result)
     return result
   }
-  if (name === 'FOCUS.md') {
-    const header = source.replace(markdownHeading, '')
-    const match = focusData.exec(header)
-    const meta = match ? record(JSON.parse(match[1]!)) : {}
-    const body = match ? header.slice(0, match.index) : header
-    const parts = body.split(separator('guardrails'))
-    let text = parts[0]!, list = parts[1]
-    if (parts.length > 2) return fail('重复的 Guardrails 标记')
-    if (list === undefined) {
-      const heading = /^## Guardrails[ \t]*$/m.exec(text)
-      if (heading) { list = text.slice(heading.index); text = text.slice(0, heading.index).replace(/\n+$/, '') }
-    }
-    const guardrails = list === undefined ? [] : blocks(list, false).map(block => lf(uninline(block.line)))
-    return { rows, focus: stageFocus({ ...meta, text: unprotect(text), guardrails }) }
-  }
+
   if (name === 'INBOX.md') {
     for (const block of blocks(source, false)) {
       const [title, id] = pullId(block.line)
@@ -268,7 +247,7 @@ export function parseMarkdown(name: string, raw: string, docs: Documents, now: n
       hasText(content)
       add('memo', { ...block.extra, id, content, archived: false })
     }
-  } else if (name === 'tasks/active.md' || name === 'tasks/radar.md') parseTasks(source, name, now, zone, planTitles, docs, add)
+  } else if (name === 'tasks/active.md') parseTasks(source, now, zone, planTitles, docs, add)
   else if (name.startsWith('notes/')) {
     const { values, body } = source.startsWith('---') ? unfront(source) : { values: {}, body: source }
     const fallback = /^# (.+)/m.exec(body)?.[1] ?? name.slice('notes/'.length, -3)
@@ -277,6 +256,34 @@ export function parseMarkdown(name: string, raw: string, docs: Documents, now: n
     for (const entry of source.split(separator('journal'))) {
       const { values, body } = entry.startsWith('---') ? unfront(entry) : { values: {}, body: entry }
       add('journal', { ...values, dateKey: asDate(values.dateKey ?? name.slice('journal/'.length, -3)), content: unprotect(body) })
+    }
+  } else if (name === 'reflections/topics.md' || name === 'habits.md') {
+    const isHabit = name === 'habits.md'
+    const chunks = source.split(/^## /m)
+    if (chunks.shift()?.trim().replace(/^# [^\n]+$/, '')) return fail('条目需要 ## 标题')
+    for (const chunk of chunks) {
+      const match = /^(.*)\n```yaml\n([\s\S]+?)\n```\s*$/.exec(chunk)
+      if (!match) return fail('条目缺少 YAML 代码块')
+      const [title, id] = pullId(match[1]!)
+      const { values } = unfront('---\n' + match[2] + '\n---\n')
+      add(isHabit ? 'habit' : 'topic', { ...values, id, name: hasText(string(values.name ?? uninline(title))) })
+    }
+  } else if (name.startsWith('reflections/')) {
+    const dateKey = asDate(name.slice('reflections/'.length, -3))
+    const chunks = source.split(separator('reflection'))
+    if (!chunks[0]?.trim().replace(/^# [^\n]+$/, '')) chunks.shift()
+    const topics = new Set<string>()
+    for (const chunk of chunks) {
+      const match = /^## ([^\n]+)\n(?:(<!-- data: .* -->)\n)?\n/.exec(chunk)
+      if (!match) return fail('反思条目需要 ## 主题名和正文之间的空行')
+      const title = uninline(match[1]!)
+      const meta = match[2] ? readMachine(match[2]) : {}
+      const topicId = string(meta.topicId ?? docs.journals.reflectionTopics.find(topic => live(topic) && topic.name === title)?.id, '反思主题 ID')
+      if (topics.has(topicId)) return fail('反思主题重复：' + title)
+      topics.add(topicId)
+      const id = meta.id ?? docs.journals.entries.find(row => live(row) && row.dateKey === dateKey && row.topicId === topicId)?.id
+        ?? 'reflection:' + topicId + ':' + dateKey
+      add('journal', { ...meta, id, topicId, dateKey, title, content: unprotect(chunk.slice(match[0].length)) })
     }
   } else if (name.startsWith('plans/')) {
     const body = source.split(separator('links'))[0]!
@@ -327,22 +334,13 @@ function grouped<T>(values: T[], key: (item: T) => string) {
   return map
 }
 const firstLine = (value: string) => lf(value).split('\n')[0]!
-const dateOf = (task: Todo, zone: string) => [task.reminder?.nextAt != null ? dayKey(task.reminder.nextAt, zone) : task.reminder?.date,
-  task.planScope === 'day' ? task.planTarget : null].filter((date): date is string => typeof date === 'string' && isDateKey(date)).sort(compare)
-const taskDate = (task: Todo, zone: string) => dateOf(task, zone)[0] ?? '9999-12-31'
-export const isRadar = (task: Todo, today: string, zone: string) => !task.done && (task.bucket === 'radar'
-  || (task.bucket === null && dateOf(task, zone).some(date => date > addDays(today, 14))))
+
 
 export function renderMarkdown(docs: Documents, now: number, zone: string) {
   const files = new Map<string, { text: string; keys: string[] }>()
   const add = (name: string, text: string, kind?: Kind, values: { id: string }[] = []) => files.set(name,
     { text: lf(text), keys: kind ? values.map(value => kind + ':' + value.id) : [] })
-  const today = dayKey(now, zone)
-  const { stageFocus: focus } = docs.todos
   add('AGENT_GUIDE.md', agentGuide)
-  add('FOCUS.md', '# North Star\n\n' + protect(focus.text) + separator('guardrails') + '## Guardrails\n\n'
-    + focus.guardrails.map(line => '- ' + singleLine(line)).join('\n')
-    + '\n<!-- toolbox:focus-data ' + canonical(omit(focus, 'text', 'guardrails')).replaceAll('-->', '--\\u003e') + ' -->\n')
   const memos = docs.todos.memos.filter(row => live(row) && !row.archived)
   add('INBOX.md', '# Inbox\n\n' + memos.map(row => {
     const [title, ...body] = inline(row.content)
@@ -351,36 +349,22 @@ export function renderMarkdown(docs: Documents, now: number, zone: string) {
   }).join('\n') + '\n', 'memo', memos)
   const plans = docs.todos.plans.filter(live)
   const titles = new Map(plans.map(row => [row.id, firstLine(row.title)]))
-  const tasks = docs.todos.todos.filter(live), active = tasks.filter(row => !row.done && !isRadar(row, today, zone)),
-    radar = tasks.filter(row => isRadar(row, today, zone)).sort((a, b) => compare(taskDate(a, zone), taskDate(b, zone)) || compare(a.id, b.id))
-  const outlines = (rows: Todo[], groups: (task: Todo) => string, radar = false) => {
+  const tasks = docs.todos.todos.filter(live), active = tasks.filter(row => !row.done)
+  const outlines = (rows: Todo[]) => {
     const ids = new Set(rows.map(row => row.id))
-    const roots = new Set(rows.filter(row => !row.parentId || !ids.has(row.parentId)).map(row => row.id))
-    const children = grouped(rows.filter(row => !roots.has(row.id)), row => row.parentId!)
-    return [...grouped(rows.filter(row => roots.has(row.id)), groups)].map(([label, parents]) =>
-      (label ? '## ' + label + '\n\n' : '') + parents.map(row => [taskLines(row, titles, radar, ''),
-        ...(children.get(row.id) ?? []).map(child => taskLines(child, titles, radar, '  '))].join('\n')).join('\n')).join('\n\n')
+    const roots = rows.filter(row => !row.parentId || !ids.has(row.parentId))
+    const children = grouped(rows.filter(row => row.parentId && ids.has(row.parentId)), row => row.parentId!)
+    return roots.map(row => [taskLines(row, titles, ''), ...(children.get(row.id) ?? [])
+      .map(child => taskLines(child, titles, '  '))].join('\n')).join('\n')
   }
-  const top = active.filter(row => row.focusOrder !== null).sort((a, b) => a.focusOrder! - b.focusOrder!)
-  const sections = ['今日必做 Top 3', 'P0', 'P1', 'P2', 'P3']
-  const rank = (row: Todo) => row.focusOrder === null ? row.priority.toUpperCase() : sections[0]!
-  const activeText = outlines([...top, ...active.filter(row => row.focusOrder === null)].sort((a, b) => sections.indexOf(rank(a)) - sections.indexOf(rank(b))), rank)
-  add('tasks/active.md', '# Active Tasks\n\n' + activeText + '\n', 'todo', active)
-  add('tasks/radar.md', '# Radar\n\n' + outlines(radar, () => '', true) + '\n', 'todo', radar)
+  add('tasks/active.md', '# Active Tasks\n\n' + outlines(active) + '\n', 'todo', active)
   for (const [month, rows] of grouped(tasks.filter(row => row.done), row => dayKey(row.doneAt ?? row.updatedAt, zone).slice(0, 7))) {
-    add(`tasks/archive/${month}.md`, `# Completed ${month}\n\n` + outlines(rows, () => '') + '\n', 'todo', rows)
+    add(`tasks/archive/${month}.md`, `# Completed ${month}\n\n` + outlines(rows) + '\n', 'todo', rows)
   }
   for (const root of plans.filter(row => row.parentId === null && row.status !== 'archived')) {
     const children = plans.filter(row => row.parentId === root.id && row.status !== 'archived')
-    const group = (row: Plan) => planDone(row) ? 'Completed' : ({ now: 'Now', next: 'Next', later: 'Later' })[row.stage ?? 'later']
-    const order = ['Now', 'Next', 'Later', 'Completed']
-    const block = (row: Plan) => front(omit(row, 'note', 'parentId'), protect(row.note))
-    let previous = ''
-    const body = children.sort((a, b) => order.indexOf(group(a)) - order.indexOf(group(b))).map(child => {
-      const label = group(child), heading = label !== previous ? '## ' + label + '\n\n' : ''
-      previous = label
-      return separator('plan') + heading + block(child)
-    }).join('')
+    const block = (row: Documents['todos']['plans'][number]) => front(omit(row, 'note', 'parentId'), protect(row.note))
+    const body = children.map(child => separator('plan') + block(child)).join('')
     const linked = new Set([root.id, ...children.map(row => row.id)])
     const links = tasks.filter(row => !row.done && row.planId && linked.has(row.planId))
     add(itemFile('plans', root.title, root.id, files), block(root) + body + separator('links') + '## Linked active tasks (read-only)\n\n'
@@ -389,8 +373,20 @@ export function renderMarkdown(docs: Documents, now: number, zone: string) {
   for (const row of docs.thoughts.thoughts.filter(live)) {
     add(itemFile('notes', row.title, row.id, files), front(omit(row, 'content'), row.content), 'thought', [row])
   }
-  for (const [date, rows] of grouped(docs.journals.entries.filter(row => live(row) && isDateKey(row.dateKey)), row => row.dateKey)) {
+  for (const [date, rows] of grouped(docs.journals.entries.filter(row => live(row) && row.topicId === null && isDateKey(row.dateKey)), row => row.dateKey)) {
     add(`journal/${date}.md`, rows.map(row => front(omit(row, 'content'), protect(row.content))).join(separator('journal')), 'journal', rows)
+  }
+  const topics = docs.journals.reflectionTopics.filter(live)
+  const topicNames = new Map(topics.map(row => [row.id, row.name]))
+  const records = (rows: (typeof topics[number] | Documents['todos']['habits'][number])[], includeName = false) => rows.map(row =>
+    '## ' + singleLine(row.name) + ident(row.id) + '\n```yaml\n' + front(omit(row, 'id', ...(includeName ? [] : ['name']))).slice(4, -5) + '\n```\n').join('\n')
+  const habits = docs.todos.habits.filter(live)
+  add('habits.md', '# Habits\n\n' + records(habits), 'habit', habits)
+  add('reflections/topics.md', '# Reflection topics\n\n' + records(topics, true), 'topic', topics)
+  const reflections = docs.journals.entries.filter(row => live(row) && row.topicId !== null && isDateKey(row.dateKey))
+  for (const [date, rows] of grouped(reflections, row => row.dateKey)) {
+    add('reflections/' + date + '.md', '# Reflections ' + date + '\n' + rows.map(row => separator('reflection')
+      + '## ' + singleLine(topicNames.get(row.topicId!) ?? row.title) + '\n' + machine(omit(row, 'title', 'content')) + '\n\n' + protect(row.content)).join(''), 'journal', rows)
   }
   const { rules, rewards, ledger } = docs.rewards
   const config = (rows: (typeof rules[number] | typeof rewards[number])[]) => rows.filter(live).map(row =>
@@ -411,17 +407,20 @@ const agentGuide = `# Toolbox Vault
 
 Edit these UTF-8 Markdown files. Toolbox imports valid changes and gives new items stable IDs. Use LF. Keep existing ID comments and generated data comments. Broken files are skipped until fixed.
 
-- **FOCUS.md** — North Star text and a bullet list under Guardrails. Keep the section separator.
-- **INBOX.md** — add a bullet per capture. Indent continuation lines by two spaces. Removing a tracked bullet deletes that capture. Use Toolbox triage to archive and create its target together.
-- **tasks/active.md** and **tasks/radar.md** — add a checkbox per task. Toggle the checkbox to change completion. Optional tags look like the sample below. A date without a time schedules a day without a notification. Put nested checkboxes and body lines two spaces in; indent a subtask's own details another two spaces. Removing a tracked task line soft-deletes that record. Completed tasks move into the monthly archive. Files under **tasks/archive/** are export-only mirrors. Edit tasks and toggle checkboxes in active.md or radar.md, not in an archive.
+- **INBOX.md** — legacy captures. Add one bullet per capture and indent continuations by two spaces.
+- **tasks/active.md** — one checkbox per task. A date without a time schedules a day without a notification. Indent subtasks two spaces and their details another two. Removing a tracked task soft-deletes it. Completed checkboxes move to the export-only **tasks/archive/**.
 
-  \`- [ ] [P0] #1 [🧠深度] [上午] Write draft 📅2026-12-08 13:30 🔁weekly 🔔强 @Plan\`
+  \`- [ ] Write draft 📅2026-12-08 13:30 🔁weekly @Plan ⭐+20分\`
 
-  \`  > 第一步：Open the document\`
+  Remove the star tag to set points to zero. Negative points use ⭐-5分.
+
 
 - **plans/** — one file per domain. Root and child metadata (including milestones) are in YAML. Keep child separators. Linked tasks at the end are a read-only mirror.
 - **notes/** — add a .md file with optional YAML (title, pinned) and a Markdown body. Without a title, the first heading or filename is used.
-- **journal/** — use YYYY-MM-DD.md. Optional YAML fields include title, mood, energyLevel (1–5) and tomorrowOneThing. Markdown below is the journal body.
+- **habits.md** — one heading and YAML block per habit. Edit rewardPoints to set completion points.
+- **reflections/topics.md** — one heading and YAML block per topic. Edit name, prompt, points, order or archived while keeping the ID.
+- **reflections/YYYY-MM-DD.md** — one ## Topic Name section per entry. Keep the separators and topic metadata, and write Markdown below the blank line. Clearing the body revokes its points.
+- **journal/** — legacy journal entries. Use YYYY-MM-DD.md. Optional YAML fields include title, mood, energyLevel (1–5) and tomorrowOneThing. Markdown below is the journal body.
 - **rewards/** — rule and reward fields are in YAML blocks. Monthly ledger files are export-only audit mirrors. Toolbox ignores edits to them. Use Toolbox to revoke credit.
 
 YAML accepts plain or quoted strings, booleans, integers, null, JSON-style inline lists and objects, and indented scalar lists. If a task title contains a literal metadata token, quote it like \`\\"A title @literal"\`. Do not edit .toolbox-vault-index.json.

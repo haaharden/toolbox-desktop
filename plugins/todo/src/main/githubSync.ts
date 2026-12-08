@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { decodeBytes, decodeDocument, documentKeys } from '../model'
 import type { DocumentKey, Documents, SyncStatus } from '../model'
 import { equivalentForUpload, forCloud, merge, preserveLocalFold } from './merge'
-import { rewardCatalogEmpty } from './rewards'
+import { disableLegacyAutoRules, rewardCatalogEmpty } from './rewards'
 
 const cloudNames = { todos: 'sync-data.json', thoughts: 'thoughts.json', journals: 'journals.json', rewards: 'rewards.json' }
 const api = 'https://api.github.com/repos/'
@@ -116,7 +116,13 @@ export async function syncDocuments(repo: string, pat: string, signal: AbortSign
 }
 
 async function syncFile<K extends DocumentKey>(client: GithubContents, key: K, signal: AbortSignal, store: SyncStore) {
-  const candidate = (local: Documents[K], remote: Documents[K], now: number) => forCloud(key, merge(key, local, remote, now), remote)
+  const reconcile = (local: Documents[K], remote: Documents[K], now: number) => {
+    const result = merge(key, local, remote, now)
+    // The first pull can discover auto rules that were not present at local migration time.
+    if (key === 'rewards') disableLegacyAutoRules(result as Documents['rewards'], now)
+    return result
+  }
+  const candidate = (local: Documents[K], remote: Documents[K], now: number) => forCloud(key, reconcile(local, remote, now), remote)
   let lastPulled: (() => Promise<boolean>) | undefined
   const applyBeforeFailure = async (error: unknown) => {
     if (!signal.aborted) await lastPulled?.()
@@ -132,7 +138,7 @@ async function syncFile<K extends DocumentKey>(client: GithubContents, key: K, s
     const apply = () => store.apply(key, local => {
       signal.throwIfAborted()
       // Reapply the original remote snapshot to the latest local document before pruning either side's evidence.
-      const merged = merge(key, local, remote, now)
+      const merged = reconcile(local, remote, now)
       const latest = forCloud(key, merged, remote)
       const document = (key === 'todos' ? preserveLocalFold(merged as Documents['todos'], local as Documents['todos']) : merged) as Documents[K]
       return { document, settled: equivalentForUpload(key, latest, uploaded) }

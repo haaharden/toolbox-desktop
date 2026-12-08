@@ -98,6 +98,13 @@ export function reminderDisplay(value: Reminder) {
   return value.lastFiredAt ?? value.nextAt ?? wallToEpoch(value.date, value.time, value.timeZone)
 }
 
+// A planned day controls placement even when notification delivery falls on another day.
+export function scheduledTodoDay(value: Todo, zone = localZone): string | null {
+  if (value.planScope === 'day' && value.planTarget && isDateKey(value.planTarget)) return value.planTarget
+  const at = value.reminder && reminderDisplay(value.reminder)
+  return at === null ? null : dayKey(at, zone)
+}
+
 export function isCarryoverTodo(value: Todo, today: string, zone = localZone) {
   if (value.done || value.deletedAt !== null || isRadarTodo(value, today)) return false
   // An independently rescheduled reminder takes precedence over a stale planned day.
