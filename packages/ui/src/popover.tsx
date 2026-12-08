@@ -87,7 +87,7 @@ export function FloatingPopover({ open, anchorRef, panelRef, onClose, matchWidth
         const anchor = anchorRef.current
         if (!anchor) return
         if (anchor.matches('button, [tabindex]')) anchor.focus()
-        else anchor.querySelector<HTMLElement>('button, [tabindex]')?.focus()
+        else anchor.querySelector<HTMLElement>('button:not(:disabled), [tabindex]:not([tabindex="-1"])')?.focus()
       })
     }
     const handlePointerDown = (event: PointerEvent) => {

@@ -7,10 +7,18 @@ import { HOST_PAGE } from './protocols'
 
 const minWidth = 440
 const minHeight = 540
-const captionHeight = 36
+const captionHeight = 34
 const minCaptionWidth = 120
 const defaultSize = { width: 1200, height: 780 }
 const backgroundColor = () => nativeTheme.shouldUseDarkColors ? '#1B1B19' : '#FAF9F6'
+
+function isWorkAreaBounds(bounds: Rectangle, area: Rectangle) {
+  // Windows can include the invisible resize frame in maximized bounds.
+  const frame = 16
+  return Math.abs(bounds.x - area.x) <= frame && Math.abs(bounds.y - area.y) <= frame
+    && bounds.width >= area.width && bounds.width <= area.width + frame * 2
+    && bounds.height >= area.height && bounds.height <= area.height + frame * 2
+}
 
 export function restoreBounds(saved: Partial<Rectangle>): Rectangle {
   const { x, y, width, height } = saved
@@ -21,12 +29,17 @@ export function restoreBounds(saved: Partial<Rectangle>): Rectangle {
     height: valid(height) && height >= minHeight ? height : defaultSize.height,
   }
   const bounds = valid(x) && valid(y) && width === size.width && height === size.height ? { x, y, ...size } : undefined
+  const matched = bounds && screen.getDisplayMatching(bounds).workArea
+  if (bounds && matched && isWorkAreaBounds(bounds, matched)) {
+    const width = Math.min(defaultSize.width, Math.max(minWidth, matched.width - 48), matched.width)
+    const height = Math.min(defaultSize.height, Math.max(minHeight, matched.height - 48), matched.height)
+    return { width, height, x: matched.x + Math.round((matched.width - width) / 2), y: matched.y + Math.round((matched.height - height) / 2) }
+  }
   if (bounds && screen.getAllDisplays().some(({ workArea: area }) =>
-    bounds.y >= area.y && bounds.y + captionHeight <= area.y + area.height
-    && Math.min(bounds.x + bounds.width, area.x + area.width) - Math.max(bounds.x, area.x) >= minCaptionWidth)) {
+    bounds.x >= area.x && bounds.y >= area.y && bounds.y + captionHeight <= area.y + area.height
+    && Math.min(bounds.width, area.x + area.width - bounds.x) >= minCaptionWidth)) {
     return bounds
   }
-  const matched = bounds && screen.getDisplayMatching(bounds).workArea
   const intersects = bounds && matched && bounds.x < matched.x + matched.width && bounds.y < matched.y + matched.height
     && bounds.x + bounds.width > matched.x && bounds.y + bounds.height > matched.y
   const area = intersects ? matched : screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
@@ -60,7 +73,8 @@ export function createWindow(dist: string, root: string, saved: SavedWindow, cha
     backgroundColor: backgroundColor(), title: 'Toolbox', icon: join(dist, 'icon.png'),
     webPreferences: { preload: join(dist, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   })
-  bounds = window.getNormalBounds()
+  const initial = window.getNormalBounds()
+  if (!isWorkAreaBounds(initial, screen.getDisplayMatching(initial).workArea)) bounds = restoreBounds(initial)
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', event => event.preventDefault())
   window.webContents.on('will-attach-webview', event => event.preventDefault())
@@ -77,8 +91,16 @@ export function createWindow(dist: string, root: string, saved: SavedWindow, cha
   window.on('resize', rememberBounds)
   window.on('maximize', stateChanged)
   window.on('unmaximize', stateChanged)
-  window.on('enter-full-screen', fullscreenChanged)
-  window.on('leave-full-screen', fullscreenChanged)
+  window.on('enter-full-screen', () => {
+    restoreMaximized = maximized
+    fullscreenTransition = false
+    changed()
+  })
+  window.on('leave-full-screen', () => {
+    if (restoreMaximized && !window.isMaximized()) window.maximize()
+    fullscreenTransition = false
+    stateChanged()
+  })
 
   function save() {
     const state = JSON.stringify({ ...bounds, maximized })
@@ -91,20 +113,17 @@ export function createWindow(dist: string, root: string, saved: SavedWindow, cha
   }
   function rememberBounds() {
     if (fullscreenTransition || window.isFullScreen() || window.isMaximized() || window.isMinimized()) return
-    bounds = window.getNormalBounds()
+    const current = window.getNormalBounds()
+    if (!isWorkAreaBounds(current, screen.getDisplayMatching(current).workArea)) bounds = restoreBounds(current)
     scheduleSave()
   }
   function stateChanged() {
     if (!fullscreenTransition && !window.isFullScreen()) {
       maximized = window.isMaximized()
-      scheduleSave()
+      if (maximized) scheduleSave()
+      else rememberBounds()
     }
     changed()
-  }
-  function fullscreenChanged() {
-    fullscreenTransition = false
-    if (!window.isFullScreen() && restoreMaximized && !window.isMaximized()) window.maximize()
-    stateChanged()
   }
   function show() {
     if (window.isDestroyed()) return
@@ -128,7 +147,6 @@ export function createWindow(dist: string, root: string, saved: SavedWindow, cha
   function toggleFullscreen() {
     if (fullscreenTransition) return
     const fullscreen = window.isFullScreen()
-    if (!fullscreen) restoreMaximized = window.isMaximized()
     fullscreenTransition = true
     window.setFullScreen(!fullscreen)
   }
@@ -136,9 +154,16 @@ export function createWindow(dist: string, root: string, saved: SavedWindow, cha
   return {
     window, show, minimize, toggle, toggleMaximize, toggleFullscreen,
     close: () => { if (!window.isDestroyed()) window.close() },
-    state: (): WindowState => ({ maximized: window.isMaximized(), fullscreen: window.isFullScreen() }),
+    state: (): WindowState => ({ maximized, fullscreen: window.isFullScreen() }),
     load: () => window.loadURL(HOST_PAGE),
-    launch() { if (maximized) window.maximize(); show() },
+    launch() {
+      if (!maximized) { show(); return }
+      // On Windows maximize already shows the hidden window. A separate show
+      // can paint its normal bounds before snapping to the maximized frame.
+      window.maximize()
+      if (process.platform !== 'win32' && !window.isVisible()) window.show()
+      window.focus()
+    },
     async stop() { clearTimeout(saveTimer); await save() },
   }
 }

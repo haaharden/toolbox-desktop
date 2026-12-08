@@ -52,6 +52,7 @@ export interface HostSnapshot {
 
 export interface ToolboxHost {
   snapshot(): Promise<HostSnapshot>
+  rendererReady(): Promise<void>
   subscribe(listener: (snapshot: HostSnapshot) => void): () => void
   subscribeEvents(listener: (pluginId: string, event: string, payload: unknown) => void): () => void
   setEnabled(id: string, enabled: boolean): Promise<void>

@@ -139,6 +139,12 @@ export function DatePicker({
   const triggerRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
 
+  useLayoutEffect(() => {
+    if (!open) return
+    const frame = requestAnimationFrame(() => panelRef.current?.focus({ preventScroll: true }))
+    return () => cancelAnimationFrame(frame)
+  }, [open])
+
   function commit(next: string) {
     if (!controlled) setInner(next)
     onChange?.(next)
@@ -189,8 +195,8 @@ export function DatePicker({
       <SmallCloseIcon />
     </button>}
     <FloatingPopover open={open} anchorRef={containerRef} panelRef={panelRef} onClose={() => setOpen(false)}
-      minWidth={272} role="dialog" aria-label="选择日期" data-datepicker-popover={name ?? ''}
-      className={classes(popoverShell, 'w-[276px] overflow-y-auto overscroll-contain p-3')}>
+      minWidth={272} role="dialog" aria-label="选择日期" tabIndex={-1} data-datepicker-popover={name ?? ''}
+      className={classes(popoverShell, 'w-[276px] overflow-y-auto overscroll-contain p-3 focus:outline-none')}>
       <div className="mb-2.5 flex items-center justify-between gap-1">
         <button type="button" aria-label="上个月" onClick={() => shiftMonth(-1)}
           className={classes('grid size-7 cursor-pointer place-items-center rounded-[7px] border-0 bg-transparent p-0 text-[var(--tb-muted)] transition-colors hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]', focus)}>
@@ -439,11 +445,6 @@ export function TimePicker({
         : <span className="truncate text-[var(--tb-subtle)]">{placeholder}</span>}
       <ClockIcon className={open ? 'text-[var(--tb-warm)]' : 'text-[var(--tb-muted)]'} />
     </button>
-    {clearable && current && !disabled && <button type="button" aria-label="清除时间" title="清除时间"
-      onClick={() => { commit(''); setOpen(false) }}
-      className={classes('mr-1.5 grid size-6 shrink-0 cursor-pointer place-items-center rounded-[5px] border-0 bg-transparent p-0 text-[var(--tb-subtle)] transition-colors hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]', focus)}>
-      <SmallCloseIcon />
-    </button>}
     <FloatingPopover open={open} anchorRef={containerRef} panelRef={panelRef} onClose={() => closePopover(false)}
       minWidth={264} role="dialog" aria-label="选择时间" data-timepicker-popover={name ?? ''}
       className={classes(popoverShell, 'flex w-[268px] flex-col gap-2.5 overflow-hidden p-3')}>
@@ -488,13 +489,13 @@ export function TimePicker({
         {QUICK_TIMES.map(time => {
           const active = current === time
           return <button key={time} type="button" data-quick-time={time} aria-pressed={active}
-            onClick={() => pickFull(time)}
+            onClick={() => { commit(time); setOpen(false); triggerRef.current?.focus() }}
             className={classes(
               'min-h-[26px] cursor-pointer rounded-[6px] border border-solid font-[inherit] text-[12px] tabular-nums transition-[background-color,border-color,color,transform] duration-100 active:scale-95',
               focus,
               active
                 ? 'border-[var(--tb-accent)] bg-[var(--tb-accent)] font-semibold text-[var(--tb-accent-fg)] shadow-[var(--tb-shadow-xs)]'
-                : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] font-medium text-[var(--tb-muted)] hover:border-[var(--tb-warm)]/45 hover:bg-[var(--tb-warm-surface)] hover:text-[var(--tb-warm)]',
+                : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] font-medium text-[var(--tb-muted)] hover:border-[var(--tb-border-strong)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]',
             )}>
             {time}
           </button>
@@ -513,7 +514,7 @@ export function TimePicker({
                   focus,
                   active
                     ? 'bg-[var(--tb-accent)] font-semibold text-[var(--tb-accent-fg)] shadow-[var(--tb-shadow-xs)]'
-                    : 'bg-transparent text-[var(--tb-text)] hover:bg-[var(--tb-warm-surface)] hover:text-[var(--tb-warm)]',
+                    : 'bg-transparent text-[var(--tb-text)] hover:bg-[var(--tb-nav-hover)]',
                 )}>
                 {hour}
               </button>
@@ -532,7 +533,7 @@ export function TimePicker({
                   focus,
                   active
                     ? 'bg-[var(--tb-accent)] font-semibold text-[var(--tb-accent-fg)] shadow-[var(--tb-shadow-xs)]'
-                    : 'bg-transparent text-[var(--tb-text)] hover:bg-[var(--tb-warm-surface)] hover:text-[var(--tb-warm)]',
+                    : 'bg-transparent text-[var(--tb-text)] hover:bg-[var(--tb-nav-hover)]',
                 )}>
                 {minute}
               </button>
@@ -549,7 +550,7 @@ export function TimePicker({
                 'min-h-[24px] cursor-pointer rounded-[5px] border border-solid px-1.5 font-[inherit] text-[11px] tabular-nums transition-colors',
                 focus,
                 active
-                  ? 'border-[var(--tb-warm)]/45 bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-warm)]'
+                  ? 'border-[var(--tb-border-strong)] bg-[var(--tb-accent-surface)] font-semibold text-[var(--tb-text)]'
                   : 'border-[var(--tb-border)] bg-transparent text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]',
               )}>
               :{min}

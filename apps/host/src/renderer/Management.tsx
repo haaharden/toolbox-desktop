@@ -78,7 +78,7 @@ export function Management({ plugins, updates, updateRepo, toast }: { plugins: I
       </p>}
     </Card>
 
-    {plugins.length ? <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-2 lg:grid-cols-3">{plugins.map(plugin =>
+    {plugins.length ? <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-2">{plugins.map(plugin =>
       <Card key={plugin.id} className="min-w-0 !p-3.5">
         <div className="flex items-center gap-2.5">
           <div className="grid size-8 shrink-0 place-items-center rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-text)]">
@@ -133,7 +133,7 @@ export function GlobalSettings({ settings, dataDir, toast }: { settings: Setting
       <h1 id="settings-heading" className={heading}>全局设置</h1>
       <span className="text-[12px] text-[var(--tb-muted)]">外观、启动项、快捷键与更新源</span>
     </div>
-    <Card className="overflow-hidden !p-0">
+    <Card className="!p-0">
       <div className={settingRow}>
         <div>
           <span id={themeId} className="block text-[13px] font-semibold text-[var(--tb-text)]">外观主题</span>
@@ -178,7 +178,7 @@ export function GlobalSettings({ settings, dataDir, toast }: { settings: Setting
           <label htmlFor={shortcutId} className="block text-[13px] font-semibold text-[var(--tb-text)]">全局唤起快捷键</label>
           <p className="m-0 text-[12px] text-[var(--tb-muted)]">在任意窗口快速呼出 Toolbox</p>
         </div>
-        <div className="flex w-[268px] max-w-full items-center gap-1.5">
+        <div className="flex w-full items-center gap-1.5 sm:w-[268px]">
           <Input id={shortcutId} className={compactField} value={shortcut} onChange={event => setShortcut(event.target.value)} maxLength={80} placeholder="Ctrl+Alt+T" />
           <Button tone={shortcutDirty ? 'primary' : 'neutral'} className={compactControl} type="submit" disabled={saving || !shortcutDirty}>保存</Button>
         </div>
@@ -188,7 +188,7 @@ export function GlobalSettings({ settings, dataDir, toast }: { settings: Setting
           <label htmlFor={updateRepoId} className="block text-[13px] font-semibold text-[var(--tb-text)]">更新源</label>
           <p className="m-0 text-[12px] text-[var(--tb-muted)]">GitHub Release 宿主更新仓库（owner/repo）</p>
         </div>
-        <div className="flex w-[268px] max-w-full items-center gap-1.5">
+        <div className="flex w-full items-center gap-1.5 sm:w-[268px]">
           <Input id={updateRepoId} className={compactField + ' font-[family-name:var(--tb-mono)]'} value={updateRepo} onChange={event => setUpdateRepo(event.target.value)} maxLength={120} placeholder="haaharden/toolbox-desktop" />
           <Button tone={repoDirty ? 'primary' : 'neutral'} className={compactControl} type="submit" disabled={saving || !repoDirty}>保存</Button>
         </div>

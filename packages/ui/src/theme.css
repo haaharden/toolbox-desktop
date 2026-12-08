@@ -8,8 +8,8 @@
     --tb-surface: light-dark(#FFFFFF, #232320);
     --tb-surface-2: light-dark(#EBE9E2, #2D2C28);
     --tb-surface-subtle: light-dark(#F5F3EE, #1F1F1C);
-    --tb-border: light-dark(rgba(28, 25, 23, 0.075), rgba(250, 247, 240, 0.08));
-    --tb-border-strong: light-dark(rgba(28, 25, 23, 0.14), rgba(250, 247, 240, 0.15));
+    --tb-border: light-dark(rgba(28, 25, 23, 0.07), rgba(250, 247, 240, 0.07));
+    --tb-border-strong: light-dark(rgba(28, 25, 23, 0.13), rgba(250, 247, 240, 0.12));
     --tb-control-border: light-dark(rgba(28, 25, 23, 0.24), rgba(250, 247, 240, 0.25));
     --tb-text: light-dark(#1A1918, #F2F0EA);
     --tb-muted: light-dark(#64615A, #A39F96);
@@ -47,17 +47,16 @@
     --tb-plan-indigo: #4C5E91;
     --tb-plan-rose: #A94A5A;
 
-    /* Cognitive-Ergonomic Priority Rails & Focus Shield */
-    --tb-p0: var(--tb-danger);
-    --tb-p0-surface: var(--tb-danger-surface);
-    --tb-p1: var(--tb-warning);
-    --tb-p1-surface: var(--tb-warning-surface);
-    --tb-p2: light-dark(rgba(28, 25, 23, 0.22), rgba(250, 247, 240, 0.22));
-    --tb-p3: light-dark(rgba(28, 25, 23, 0.09), rgba(250, 247, 240, 0.09));
-    --tb-focus-surface: light-dark(#FBF4EF, #2A221D);
-    --tb-focus-border: light-dark(rgba(196, 97, 60, 0.28), rgba(222, 126, 87, 0.34));
-    --tb-drawer-shadow: -12px 0 36px -8px light-dark(rgba(26, 25, 24, 0.14), rgba(0, 0, 0, 0.56)),
-      -1px 0 0 0 light-dark(rgba(26, 25, 24, 0.08), rgba(255, 252, 245, 0.08));
+    /* Reserve crimson for a priority mark or urgent text, not a tinted surface. */
+    --tb-p0: light-dark(#B83232, #DC6B6B);
+    --tb-p0-surface: var(--tb-surface-2);
+    --tb-p1: light-dark(#1A1918, #E8E4DC);
+    --tb-p1-surface: var(--tb-surface-2);
+    --tb-p2: light-dark(#64615A, #9C988F);
+    --tb-p3: light-dark(#9A968E, #63605A);
+    --tb-focus-surface: light-dark(#F4F2EC, #24231F);
+    --tb-focus-border: light-dark(rgba(28, 25, 23, 0.15), rgba(250, 247, 240, 0.14));
+    --tb-drawer-shadow: -12px 0 36px -8px light-dark(rgba(26, 25, 24, 0.14), rgba(0, 0, 0, 0.56));
 
     --tb-overlay: light-dark(rgba(24, 22, 20, 0.34), rgba(0, 0, 0, 0.6));
     --tb-radius-sm: 7px;
@@ -65,16 +64,13 @@
     --tb-radius-lg: 15px;
 
     /* Select the shadow colors separately from the lengths. */
-    --tb-shadow-xs: 0 1px 2px light-dark(rgba(26, 25, 24, 0.05), rgba(0, 0, 0, 0.28)),
-      0 0 0 1px light-dark(rgba(26, 25, 24, 0.045), rgba(255, 252, 245, 0.05));
+    --tb-shadow-xs: 0 1px 2px light-dark(rgba(26, 25, 24, 0.05), rgba(0, 0, 0, 0.28));
     --tb-shadow-sm: 0 1px 2px light-dark(rgba(26, 25, 24, 0.035), rgba(0, 0, 0, 0.24)),
       0 2px 6px -2px light-dark(rgba(26, 25, 24, 0.03), transparent);
     --tb-shadow-md: 0 10px 28px -8px light-dark(rgba(26, 25, 24, 0.14), rgba(0, 0, 0, 0.52)),
-      0 2px 6px -1px light-dark(rgba(26, 25, 24, 0.05), rgba(0, 0, 0, 0.32)),
-      0 0 0 1px light-dark(rgba(26, 25, 24, 0.05), rgba(255, 252, 245, 0.06));
+      0 2px 6px -1px light-dark(rgba(26, 25, 24, 0.05), rgba(0, 0, 0, 0.32));
     --tb-shadow-lg: 0 20px 46px -14px light-dark(rgba(26, 25, 24, 0.18), transparent),
-      0 24px 56px -12px light-dark(transparent, rgba(0, 0, 0, 0.62)),
-      0 0 0 1px light-dark(rgba(26, 25, 24, 0.05), rgba(255, 252, 245, 0.06));
+      0 24px 56px -12px light-dark(transparent, rgba(0, 0, 0, 0.62));
 
     --tb-font: 'Segoe UI Variable', 'Segoe UI', 'HarmonyOS Sans SC', 'MiSans', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
     --tb-display: 'Segoe UI Variable', 'Segoe UI', 'HarmonyOS Sans SC', 'MiSans', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
@@ -110,10 +106,6 @@
 
   :where(.tb-theme, .tb-theme *)::-webkit-scrollbar-corner {
     background: transparent;
-  }
-
-  :where(.tb-theme) main {
-    scrollbar-gutter: stable;
   }
 
   :where(.tb-theme, .tb-theme *):focus-visible {

@@ -57,13 +57,14 @@ it('links Plan completion, reopens only affected rows, deduplicates promotion an
     await rpc.saveTodo({ text: 'Move a Plan', planScope: 'day', planTarget: '2026-12-06',
       reminder: { date: '2026-12-08', time: '09:00', timeZone: 'UTC' } })
     const [added, duplicate] = await Promise.all([rpc.sendPlan({ id: parent.id }), rpc.sendPlan({ id: parent.id })])
-    expect(added).toMatchObject({ reused: false, task: { planTarget: '2026-12-06', parentId: null, planId: null,
+    expect(added).toMatchObject({ reused: false, task: { planTarget: '2026-12-06', parentId: null, planId: parent.id,
       reminder: { date: '2026-12-06', time: '00:16', timeZone: 'UTC', nextAt: Date.parse('2026-12-06T00:16:00Z') } } })
     expect(duplicate).toMatchObject({ reused: true, task: { id: added.task.id } })
     await rpc.saveHabit({ name: 'Practice', planId: parent.id })
     await rpc.deletePlan({ id: parent.id })
     expect(svc.snapshot().docs.todos.habits[0]?.planId).toBe(parent.id)
     expect(svc.snapshot().docs.todos.todos.find(item => item.id === legacy.id)?.planId).toBe(parent.id)
+    expect(svc.snapshot().docs.todos.todos.find(item => item.id === added.task.id)?.planId).toBe(parent.id)
   })
 })
 
@@ -168,6 +169,26 @@ it('allows two manual journals on the same day', async () => {
     await rpc.saveJournal({ id: first.id, energyLevel: 5, upsertByDate: true })
     expect(svc.snapshot().docs.journals.entries.find(entry => entry.id === first.id)?.energyLevel).toBe(5)
     expect(svc.snapshot().docs.journals.entries.find(entry => entry.id === second.id)?.energyLevel).toBeNull()
+  })
+})
+
+it.each([{ mood: 'calm' }, { energyLevel: 4 }, { tomorrowOneThing: 'Finish the draft' }])(
+  'accepts bodyless journal creation and editing with %o', async reflection => {
+    await withService(async (svc, rpc) => {
+      const created = await rpc.saveJournal({ ...reflection, content: '' })
+      expect(created).toMatchObject({ ...reflection, title: '', content: '' })
+      await rpc.saveJournal({ id: created.id, content: 'A first draft' })
+      const edited = await rpc.saveJournal({ id: created.id, content: '' })
+      expect(edited).toMatchObject({ ...reflection, id: created.id, content: '' })
+      expect(svc.snapshot().docs.journals.entries).toEqual([edited])
+    })
+  },
+)
+
+it('rejects an empty journal even when whitespace is supplied', async () => {
+  await withService(async (svc, rpc) => {
+    await expect(rpc.saveJournal({ title: ' ', content: '', tomorrowOneThing: '  ' })).rejects.toThrow('请填写至少一项日记内容')
+    expect(svc.snapshot().docs.journals.entries).toEqual([])
   })
 })
 

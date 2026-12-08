@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button, EmptyState, ToastHost } from '@toolbox/ui'
-import type { ResolvedTheme } from '@toolbox/sdk'
+import type { ToastMessage } from '@toolbox/ui'
+import type { ResolvedTheme, ToastInput } from '@toolbox/sdk'
 import type { Destination, HostSnapshot, InstalledPlugin, WindowState } from '../bridge'
 import { HostIcon } from './icons'
 import { GlobalSettings, Management, message } from './Management'
@@ -19,8 +20,13 @@ function App() {
   const [snapshot, setSnapshot] = useState<HostSnapshot>()
   const [selection, setSelection] = useState<Destination>()
   const [systemDark, setSystemDark] = useState(dark.matches)
-  const [messages, setMessages] = useState<{ id: number; text: string }[]>([])
+  const [messages, setMessages] = useState<ToastMessage[]>([])
   const [mounted, setMounted] = useState(new Map<string, string>())
+  const [readySurfaces, setReadySurfaces] = useState(new Set<string>())
+  const rendererSignalled = useRef(false)
+  const surfaceReady = useCallback((revision: string) => {
+    if (!rendererSignalled.current) setReadySurfaces(old => old.has(revision) ? old : new Set(old).add(revision))
+  }, [])
   const [badges, setBadges] = useState(new Map<string, Badge>())
   const revisions = useRef(new Map<string, string>())
   const scroll = useRef(new Map<string, number>())
@@ -43,10 +49,15 @@ function App() {
     timers.current.delete(id)
     setMessages(old => old.filter(item => item.id !== id))
   }, [])
-  const toast = useCallback((text: string) => {
+  const toast = useCallback((input: ToastInput) => {
+    const { text, action, durationMs } = typeof input === 'string' ? { text: input } : input
     const id = ++serial.current
-    setMessages(old => [...old.slice(-2), { id, text }])
-    timers.current.set(id, setTimeout(() => dismiss(id), 5000))
+    if (timers.current.size >= 3) {
+      const oldest = timers.current.keys().next().value
+      if (oldest !== undefined) dismiss(oldest)
+    }
+    timers.current.set(id, setTimeout(() => dismiss(id), durationMs ?? (action ? 5000 : 3200)))
+    setMessages(old => [...old, { id, text, action }])
   }, [dismiss])
 
   useEffect(() => {
@@ -81,6 +92,7 @@ function App() {
       unsubscribeEvents()
       dark.removeEventListener('change', preference)
       for (const timer of timers.current.values()) clearTimeout(timer)
+      timers.current.clear()
     }
   }, [setBadge, toast])
 
@@ -102,9 +114,23 @@ function App() {
     if (viewport.current) viewport.current.scrollTop = scroll.current.get(page) ?? 0
   }, [activeId, activeRevision, page])
 
+  const initialContentReady = Boolean(snapshot && (!activeRevision || readySurfaces.has(activeRevision)))
+  useEffect(() => {
+    if (!initialContentReady || rendererSignalled.current) return
+    let afterPaint = 0
+    const frame = requestAnimationFrame(() => {
+      afterPaint = requestAnimationFrame(() => {
+        rendererSignalled.current = true
+        void host.rendererReady().catch(console.warn)
+      })
+    })
+    return () => { cancelAnimationFrame(frame); cancelAnimationFrame(afterPaint) }
+  }, [initialContentReady, page])
+
   const badgeValues = useMemo(() => Object.fromEntries([...badges].map(([id, badge]) => [id, badge.value])), [badges])
 
-  return <div className="relative flex size-full flex-col overflow-hidden bg-[var(--tb-bg)]">
+  return <div data-maximized={snapshot?.windowState.maximized ? 'true' : 'false'}
+    className="relative flex size-full flex-col overflow-hidden bg-[var(--tb-bg)]">
     <TopBar plugins={plugins} pluginId={activeId} panel={panel}
       badges={badgeValues}
       hasAnyUpdate={hasAnyUpdate} state={snapshot?.windowState ?? initialWindowState}
@@ -113,7 +139,7 @@ function App() {
       onScroll={event => scroll.current.set(page, event.currentTarget.scrollTop)}>
       {plugins.map(item => item.enabled && (item.revision === activeRevision || mounted.get(item.id) === item.revision) &&
         <div key={item.revision} hidden={item.revision !== activeRevision} className="h-full">
-          <PluginSurface plugin={item} {...{ theme, toast, initialBadge }} />
+          <PluginSurface plugin={item} {...{ theme, toast, initialBadge, surfaceReady }} />
         </div>)}
       {snapshot && (panel === 'plugins' ? <Management plugins={plugins} updates={snapshot.updates} updateRepo={snapshot.settings.updateRepo} toast={toast} />
         : panel === 'settings' ? <GlobalSettings settings={snapshot.settings} dataDir={snapshot.dataDir} toast={toast} />

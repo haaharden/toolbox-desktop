@@ -141,12 +141,15 @@ export interface DesktopPluginMain {
   rpc?: Readonly<Record<string, (payload: unknown, ctx: PluginHostContext) => unknown | Promise<unknown>>>
 }
 
+export interface ToastAction { label: string; onAction: () => void }
+export type ToastInput = string | { text: string; action?: ToastAction; durationMs?: number }
+
 export interface PluginUIProps {
   pluginId: string
   invoke(method: string, payload?: unknown): Promise<unknown>
   onEvent(event: string, handler: (payload: unknown) => void): () => void
   theme: ResolvedTheme
-  toast(message: string): void
+  toast(input: ToastInput): void
   windowControls: Pick<PluginWindow, 'show' | 'hide' | 'toggle'>
 }
 

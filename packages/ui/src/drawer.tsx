@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 const classes = (...list: (string | undefined | false)[]) => list.filter(Boolean).join(' ')
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--tb-warm)]'
 const focusable = 'button, input, select, textarea, a[href], [tabindex], [contenteditable="true"]'
+const pendingFocus = new WeakMap<Document, { panel: HTMLElement; opener: HTMLElement | null }>()
 
 function CloseIcon() {
   return <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
@@ -40,13 +41,27 @@ export function Drawer({ open, title, leading, status, footer, children, onClose
     if (!open) return
     const panel = panelRef.current
     if (!panel) return
-    const previousFocus = document.activeElement
+    const doc = panel.ownerDocument
+    const previousFocus = doc.activeElement
+    const pending = pendingFocus.get(doc)
+    pendingFocus.delete(doc)
+    const opener = pending && (previousFocus === doc.body || pending.panel.contains(previousFocus)) ? pending.opener
+      : previousFocus instanceof HTMLElement ? previousFocus : null
     const target = panel.querySelector<HTMLElement>('[data-autofocus]') ?? panel
     target.focus()
     return () => {
-      if (panel.contains(document.activeElement) && previousFocus instanceof HTMLElement && previousFocus.isConnected) {
-        previousFocus.focus({ preventScroll: true })
-      }
+      if (doc.activeElement !== doc.body && !panel.contains(doc.activeElement)) return
+      // A keyed drawer replacement can mount in the same commit. Hand off the
+      // original opener without moving focus out and back into the new drawer.
+      const ticket = { panel, opener }
+      pendingFocus.set(doc, ticket)
+      queueMicrotask(() => {
+        if (pendingFocus.get(doc) !== ticket) return
+        pendingFocus.delete(doc)
+        if (opener?.isConnected && (doc.activeElement === doc.body || panel.contains(doc.activeElement))) {
+          opener.focus({ preventScroll: true })
+        }
+      })
     }
   }, [open])
 
@@ -95,7 +110,7 @@ export function Drawer({ open, title, leading, status, footer, children, onClose
       if (document.querySelector('[data-ui-popover], dialog[open]')) return
       onClose()
     }}
-    className="fixed inset-0 z-40 flex justify-end bg-[var(--tb-overlay)]/55 transition-opacity duration-150 motion-reduce:transition-none">
+    className="fixed inset-x-0 bottom-0 top-[34px] z-40 flex justify-end bg-[var(--tb-overlay)]/55 transition-opacity duration-150 motion-reduce:transition-none">
     <aside ref={panelRef} data-ui-drawer="" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
       className={classes(
         'flex h-full max-w-full flex-col border-0 border-l border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] text-[var(--tb-text)] shadow-[var(--tb-drawer-shadow)] focus:outline-none',
@@ -117,7 +132,7 @@ export function Drawer({ open, title, leading, status, footer, children, onClose
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
         {children}
       </div>
-      {footer && <footer className="shrink-0 border-0 border-t border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)]/75 px-4 py-2.5">
+      {footer && <footer className="shrink-0 border-0 border-t border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-3">
         {footer}
       </footer>}
     </aside>

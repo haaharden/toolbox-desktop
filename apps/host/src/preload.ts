@@ -8,6 +8,7 @@ ipcRenderer.on('tb:event', (_event, id: string, name: string, payload: unknown) 
 
 const host: ToolboxHost = {
   snapshot: () => ipcRenderer.invoke('tb:snapshot'),
+  rendererReady: () => ipcRenderer.invoke('tb:rendererReady'),
   subscribe: listener => {
     const handler = (_event: Electron.IpcRendererEvent, snapshot: HostSnapshot) => listener(snapshot)
     ipcRenderer.on('tb:snapshot', handler)

@@ -112,7 +112,7 @@ export function sendPlanToTodayTodo(data: Documents['todos'], id: string, now: n
     && value.text.trim().toLowerCase() === title.toLowerCase()
     && (isToday(value, today, zone, now) || matchesDay(value, target, zone)))
   if (existing) return { task: existing, reused: true }
-  const task = todo({ id: randomUUID(), text: title, createdAt: now, planScope: 'day', planTarget: target, reminder })
+  const task = todo({ id: randomUUID(), text: title, createdAt: now, planScope: 'day', planTarget: target, planId: item.id, reminder })
   data.todos.unshift(task)
   return { task, reused: false }
 }

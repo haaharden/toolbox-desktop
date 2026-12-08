@@ -127,7 +127,7 @@ export function Checkbox({ children, className, shape = 'square', tone = 'defaul
   const radius = circle ? 'rounded-full' : 'rounded-[5px]'
   const size = circle ? 'size-[18px]' : 'size-4'
   const fill = circle ? 'bg-transparent' : 'bg-[var(--tb-surface)]'
-  return <label className={classes('inline-flex cursor-pointer items-center gap-2.5 text-[14px] has-disabled:cursor-default', circle && !children && '-m-1.5 p-1.5', className)}>
+  return <label className={classes('inline-flex min-w-0 cursor-pointer items-center gap-2.5 text-[14px] [overflow-wrap:anywhere] has-disabled:cursor-default', circle && !children && '-m-1.5 p-1.5', className)}>
     <span className={classes('relative inline-flex shrink-0 transition-transform duration-150 motion-reduce:transition-none active:scale-90', size)}>
       <input {...props} type="checkbox" className={classes(
         'peer m-0 cursor-inherit appearance-none border-[1.5px] border-solid transition-[background-color,border-color] duration-150 motion-reduce:transition-none checked:border-[var(--tb-accent)] checked:bg-[var(--tb-accent)] disabled:opacity-50 forced-colors:appearance-auto',
@@ -151,8 +151,8 @@ const badgeTones = {
   success: 'bg-[var(--tb-success-surface)] text-[var(--tb-success)]',
 }
 
-export function Badge({ children, tone = 'muted' }: { children: ReactNode; tone?: keyof typeof badgeTones }) {
-  return <span className={classes('inline-flex items-center rounded-full px-2 py-0.5 text-[12px] leading-4 font-medium tabular-nums', badgeTones[tone])}>
+export function Badge({ children, tone = 'muted', className }: { children: ReactNode; tone?: keyof typeof badgeTones; className?: string }) {
+  return <span className={classes('inline-flex items-center rounded-full px-2 py-0.5 text-[12px] leading-4 font-medium tabular-nums', badgeTones[tone], className)}>
     {children}
   </span>
 }
@@ -290,31 +290,31 @@ export function EmptyState({ title, description, icon, action }: { title: string
   </div>
 }
 
+export type ToastMessage = { id: number; text: string; action?: { label: string; onAction: () => void } }
+
 export function ToastHost({ messages, dismiss, dismissLabel }: {
-  messages: readonly { id: number; text: string }[]; dismiss: (id: number) => void; dismissLabel: string
+  messages: readonly ToastMessage[]; dismiss: (id: number) => void; dismissLabel: string
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const hasMessages = messages.length > 0
   useLayoutEffect(() => {
-    const el = ref.current as (HTMLDivElement & { showPopover?: () => void; hidePopover?: () => void }) | null
+    const el = ref.current
     if (!el || typeof el.showPopover !== 'function') return
-    try {
-      if (hasMessages) {
-        if (el.matches(':popover-open')) el.hidePopover()
-        el.showPopover()
-      } else if (el.matches(':popover-open')) {
-        el.hidePopover()
-      }
-    } catch { /* ignore in non-popover environments */ }
-  }, [hasMessages, messages])
+    const isOpen = el.matches(':popover-open')
+    if (hasMessages && !isOpen) el.showPopover()
+    else if (!hasMessages && isOpen) el.hidePopover()
+  }, [hasMessages])
 
   return <div ref={ref} popover="manual" role="status" aria-live="polite"
     className={classes(
       'pointer-events-none fixed inset-auto right-4 bottom-4 left-4 z-50 m-0 h-auto w-auto justify-items-end gap-2 overflow-visible border-0 bg-transparent p-0 text-[var(--tb-text)]',
       hasMessages ? 'grid' : 'hidden',
     )}>
-    {messages.map(({ id, text }) => <div key={id} className="pointer-events-auto flex w-fit max-w-[min(100%,24rem)] items-center gap-3 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] py-2 pr-2 pl-3.5 text-[13px] shadow-[var(--tb-shadow-lg)]">
-      <span className="min-w-0 [overflow-wrap:anywhere]">{text}</span><IconButton label={dismissLabel} onClick={() => dismiss(id)}><CloseIcon /></IconButton>
+    {messages.map(({ id, text, action }) => <div key={id} className="pointer-events-auto flex w-fit max-w-[min(100%,24rem)] items-center gap-2 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] py-2 pr-2 pl-3.5 text-[13px] shadow-[var(--tb-shadow-md)]">
+      <span className="min-w-0 [overflow-wrap:anywhere]">{text}</span>
+      {action && <Button tone="quiet" className="!min-h-7 !rounded-full !bg-[var(--tb-accent-surface)] !px-2.5 !py-0 !text-[12px] !font-semibold !text-[var(--tb-text)] enabled:hover:!bg-[var(--tb-nav-active)]"
+        onClick={() => { try { action.onAction() } finally { dismiss(id) } }}>{action.label}</Button>}
+      <IconButton label={dismissLabel} onClick={() => dismiss(id)}><CloseIcon /></IconButton>
     </div>)}
   </div>
 }

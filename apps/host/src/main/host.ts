@@ -41,6 +41,10 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   let destination: Destination | undefined
   let destinationId = 0
   const win = createWindow(dist, root, savedWindow, () => changed())
+  let launched = false
+  let startupComplete = false
+  const show = () => { if (launched) win.show() }
+  const toggle = () => { if (launched) win.toggle() }
   const secrets = new SecretStore(join(root, 'secrets'), desktopCipher)
   const notifications = new Set<Notification>()
   const hotkeys = new Hotkeys(globalShortcut)
@@ -48,7 +52,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     destination = target
     destinationId++
     changed()
-    win.show()
+    show()
   }
   const focus = (pluginId: string) => {
     if (manager.list().some(item => item.id === pluginId && item.enabled)) select({ pluginId })
@@ -84,7 +88,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
         void Promise.resolve().then(callback).catch(console.warn)
       }),
       unregisterHotkeys: () => hotkeys.unregister(id),
-      window: { show: win.show, hide: win.minimize, toggle: win.toggle, focusPlugin: focus },
+      window: { show, hide: win.minimize, toggle, focusPlugin: focus },
       emit: (event, payload) => {
         if (!win.window.isDestroyed()) win.window.webContents.send('tb:event', id, event, payload)
       },
@@ -105,9 +109,9 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     return { plugins: manager.list(), settings, updates: updater.snapshot(), dataDir: root, windowState: win.state(), destination, destinationId }
   }
   function changed() {
-    if (!win.window.isDestroyed()) win.window.webContents.send('tb:snapshot', snapshot())
+    if (startupComplete && !win.window.isDestroyed()) win.window.webContents.send('tb:snapshot', snapshot())
   }
-  const useShortcut = (accelerator: string) => hotkeys.register('$host', 'toggle', accelerator, win.toggle)
+  const useShortcut = (accelerator: string) => hotkeys.register('$host', 'toggle', accelerator, toggle)
   if (!useShortcut(settings.accelerator)) console.warn('Unable to register the Toolbox global shortcut:', settings.accelerator)
   const login = (enabled: boolean) => app.setLoginItemSettings({
     openAtLogin: enabled,
@@ -143,8 +147,11 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     return next
   }
 
+  let markRendererReady!: () => void
+  const rendererReady = new Promise<void>(resolve => { markRendererReady = resolve })
   const handlers = {
-    snapshot: async () => snapshot(),
+    snapshot: async () => { await startup; return snapshot() },
+    rendererReady: async () => { markRendererReady() },
     setEnabled: async (id: string, enabled: boolean) => {
       if (typeof enabled !== 'boolean') throw new Error('插件状态无效')
       await startup
@@ -167,7 +174,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
       const error = await shell.openPath(root)
       if (error) throw new Error(error)
     },
-    show: win.show, toggle: win.toggle,
+    show, toggle,
     minimize: async () => win.minimize(),
     toggleMaximize: async () => win.toggleMaximize(),
     toggleFullscreen: async () => win.toggleFullscreen(),
@@ -212,13 +219,20 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   })
 
   installProtocols(join(dist, 'renderer'))
-  open = win.show
-  const shown = new Promise<void>(resolve => win.window.once('ready-to-show', () => {
+  open = show
+  const readyToShow = new Promise<void>(resolve => { win.window.once('ready-to-show', resolve) })
+  const startup = manager.start().then(() => { startupComplete = true })
+  let fallbackTimer: ReturnType<typeof setTimeout> | undefined
+  const fallback = new Promise<void>(resolve => { fallbackTimer = setTimeout(resolve, 800) })
+  const hydrated = Promise.race([Promise.allSettled([startup, rendererReady]), fallback])
+    .finally(() => clearTimeout(fallbackTimer))
+  const shown = Promise.all([readyToShow, hydrated]).then(() => {
+    if (exiting || win.window.isDestroyed()) return
+    launched = true
     win.launch()
-    resolve()
-  }))
-  const startup = manager.start()
-  await Promise.all([win.load(), startup, shown])
+  })
+  try { await Promise.all([win.load(), startup, shown]) }
+  finally { clearTimeout(fallbackTimer) }
   if (!exiting && !process.argv.includes('--toolbox-smoke')) {
     updateTimer = setTimeout(() => { void updater.checkUpdates().catch(() => {}) }, 4_000)
   }

@@ -371,9 +371,13 @@ export function handlers(service: TodoService) {
       const content = normalizeText(string(p.content ?? existing?.content ?? ''))
       const patch = fields(p, ['title', 'mood', 'energyLevel', 'tomorrowOneThing'])
       if (Object.hasOwn(patch, 'title')) patch.title = optional(patch.title, '标题')
-      const titleText = typeof patch.title === 'string' ? patch.title : (existing?.title ?? '')
-      if (!content.trim() && !titleText.trim()) throw new Error('请填写日记标题或正文')
-      return save(entries, { ...patch, id: existing?.id, content, dateKey: date }, journal, now)
+      return save(entries, { ...patch, id: existing?.id, content, dateKey: date }, value => {
+        const entry = journal(value)
+        if (!entry.content.trim() && !entry.title.trim() && !entry.mood && entry.energyLevel === null && !entry.tomorrowOneThing.trim()) {
+          throw new Error('请填写至少一项日记内容')
+        }
+        return entry
+      }, now)
     }),
     deleteJournal: (value: unknown) => service.change((docs, _settings, now) => remove(active(docs.journals.entries, id(args(value))), now)),
     saveRule: (value: unknown) => service.change((docs, _settings, now) => {

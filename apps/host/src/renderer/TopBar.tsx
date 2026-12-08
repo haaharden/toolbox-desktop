@@ -75,11 +75,10 @@ export function TopBar({ plugins, pluginId, panel, badges, hasAnyUpdate, state, 
   }
 
   return <header data-toolbox-topbar
-    className="flex h-[34px] shrink-0 select-none items-center border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-rail)] pl-2.5 text-[var(--tb-text)] [-webkit-app-region:drag]"
-    onDoubleClick={() => void host.toggleMaximize()}>
+    className="flex h-[34px] shrink-0 select-none items-center border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-rail)] pl-2.5 text-[var(--tb-text)] [-webkit-app-region:drag]">
     <ToolboxMark size={18} />
     <nav aria-label="Toolbox 导航" className="flex h-full min-w-0 flex-1 items-center gap-1 pl-2">
-      <div className="flex min-w-0 max-w-full items-center gap-0.5 [-webkit-app-region:no-drag]" onDoubleClick={event => event.stopPropagation()}>
+      <div className="flex min-w-0 max-w-full items-center gap-0.5 [-webkit-app-region:no-drag]">
         {scrollState.overflow && <button type="button" aria-label="向左滚动插件栏" title="向左滚动" disabled={!scrollState.left}
           className={scrollButton} onClick={() => nudge(-140)}>
           <HostIcon name="chevronLeft" size={13} strokeWidth={1.8} />
@@ -112,7 +111,7 @@ export function TopBar({ plugins, pluginId, panel, badges, hasAnyUpdate, state, 
         </button>}
       </div>
       <div className="h-full min-w-[28px] flex-1 [-webkit-app-region:drag]" />
-      <div className="flex shrink-0 items-center gap-0.5 pr-1.5 [-webkit-app-region:no-drag]" onDoubleClick={event => event.stopPropagation()}>
+      <div className="flex shrink-0 items-center gap-0.5 pr-1.5 [-webkit-app-region:no-drag]">
         <button type="button" className={utilButton} aria-label={hasAnyUpdate ? '插件管理（发现新版本）' : '插件管理'} title={hasAnyUpdate ? '插件管理（发现新版本）' : '插件管理'}
           aria-pressed={panel === 'plugins'} onClick={() => navigate('plugins')}>
           <HostIcon name="box" size={14} strokeWidth={1.7} />
@@ -125,7 +124,7 @@ export function TopBar({ plugins, pluginId, panel, badges, hasAnyUpdate, state, 
       </div>
     </nav>
     <span aria-hidden="true" className="h-[14px] w-px shrink-0 bg-[var(--tb-border-strong)]" />
-    <div className="flex h-full shrink-0 [-webkit-app-region:no-drag]" onDoubleClick={event => event.stopPropagation()}>
+    <div className="flex h-full shrink-0 [-webkit-app-region:no-drag]">
       <CaptionButton label={state.fullscreen ? '退出全屏 (F11)' : '全屏 (F11)'} action={host.toggleFullscreen}>
         <HostIcon name={state.fullscreen ? 'exitFullscreen' : 'fullscreen'} size={13} strokeWidth={1.65} />
       </CaptionButton>
