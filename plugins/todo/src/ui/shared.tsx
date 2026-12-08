@@ -2,13 +2,29 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode, RefObject } from 'react'
 import { Button, ConfirmDialog, Dialog, Input, Select, Textarea } from '@toolbox/ui'
 import type { DialogSize } from '@toolbox/ui'
-import type { Snapshot } from '../model'
+import { addDays, dayKey, dayMs, isDateKey } from '../dates'
+import type { Plan, Snapshot, Todo } from '../model'
 
 export type Call = (method: string, payload?: unknown) => Promise<unknown>
-export type Editor = { type: 'todo' | 'habit' | 'plan' | 'focus' | 'thought' | 'journal' | 'rule' | 'reward' | 'category' | 'settings'; id?: string; parent?: string; template?: 'review' | 'weekly' }
+export type Editor = {
+  type: 'todo' | 'habit' | 'plan' | 'focus' | 'thought' | 'journal' | 'rule' | 'reward' | 'category' | 'settings'
+  id?: string
+  parent?: string
+  template?: 'review' | 'weekly'
+  bucket?: 'active' | 'radar'
+  stage?: 'now' | 'next' | 'later'
+}
 export type Open = (editor: Editor) => void
+export type DrawerTarget = { kind: 'todo'; id: string } | { kind: 'plan'; id: string }
+export type OpenDrawer = (target: DrawerTarget) => void
 export type EditorActions = { saveAndThen: (next: () => void) => void }
-export interface ViewProps { state: Snapshot; call: Call; open: Open }
+export interface ViewProps {
+  state: Snapshot
+  call: Call
+  open: Open
+  openDrawer?: OpenDrawer
+  toast?: (text: string) => void
+}
 export const muted = 'm-0 text-[13px] leading-relaxed text-[var(--tb-muted)]'
 export const contentText = 'min-w-0 flex-1 [overflow-wrap:anywhere]'
 export const dividers = '[&>*+*]:border-0 [&>*+*]:border-t [&>*+*]:border-solid [&>*+*]:border-[var(--tb-border)]'
@@ -27,12 +43,127 @@ export function appendGroup<K, V>(groups: Map<K, V[]>, key: K, value: V) {
   if (group) group.push(value)
   else groups.set(key, [value])
 }
+
 export const weekdayLabels = ['日', '一', '二', '三', '四', '五', '六']
 export { moodLabels } from '../model'
 export const statusLabels = { idea: '构想', active: '进行中', completed: '已完成', archived: '已归档' }
 export const horizonLabels = { open: '不限期', month: '月度', quarter: '季度', year: '年度', custom: '指定日期' }
 export const recurrenceLabels = { none: '不重复', daily: '每日', weekly: '每周', monthly: '每月', yearly: '每年' }
 export const triggerLabels = { manual_action: '手动打卡', todo_complete: '完成待办', habit_checkin: '习惯打卡', plan_complete: '完成规划', phone_usage: '手机使用' }
+
+export const priorityLabels: Record<Todo['priority'], string> = {
+  p0: 'P0 紧急',
+  p1: 'P1 重要',
+  p2: 'P2 常规',
+  p3: 'P3 暂缓',
+}
+export const priorityShort: Record<Todo['priority'], string> = {
+  p0: 'P0',
+  p1: 'P1',
+  p2: 'P2',
+  p3: 'P3',
+}
+export const priorityRank: Record<Todo['priority'], number> = { p0: 0, p1: 1, p2: 2, p3: 3 }
+
+export const energyLabels: Record<NonNullable<Todo['energy']>, string> = {
+  deep: '🧠 高脑力深度',
+  steady: '🛠 常规推进',
+  quick: '⚡ 5分钟顺手',
+}
+export const energyShort: Record<NonNullable<Todo['energy']>, string> = {
+  deep: '🧠 深度',
+  steady: '🛠 常规',
+  quick: '⚡ 顺手',
+}
+export const timeSlotLabels: Record<NonNullable<Todo['timeSlot']>, string> = {
+  morning: '上午',
+  afternoon: '下午',
+  evening: '晚间',
+  any: '随时',
+}
+export const planStageLabels: Record<NonNullable<Plan['stage']>, string> = {
+  now: '当前主攻',
+  next: '近期排期',
+  later: '远期孵化',
+}
+export const planWeightLabels: Record<NonNullable<Plan['weight']>, string> = {
+  primary: '主线',
+  secondary: '支线',
+  maintenance: '维护',
+}
+export const planWeightRank: Record<NonNullable<Plan['weight']>, number> = {
+  primary: 0,
+  secondary: 1,
+  maintenance: 2,
+}
+
+export const planColorPalette: Record<string, { label: string; dot: string }> = {
+  pine: { label: '松绿', dot: '#2E7D5B' },
+  terracotta: { label: '赤陶', dot: '#C4613C' },
+  amber: { label: '琥珀', dot: '#B8721C' },
+  slate: { label: '石板', dot: '#5B6472' },
+  indigo: { label: '靛蓝', dot: '#4C5E91' },
+  rose: { label: '暮红', dot: '#A94A5A' },
+}
+
+export function planDotColor(paint: string | undefined) {
+  return (paint ? planColorPalette[paint]?.dot : undefined) ?? '#2E7D5B'
+}
+
+export function todoDates(task: Todo): string[] {
+  const dates: string[] = []
+  const remDate = task.reminder?.nextAt != null ? dayKey(task.reminder.nextAt) : task.reminder?.date
+  if (remDate && isDateKey(remDate)) dates.push(remDate)
+  if (task.planScope === 'day' && task.planTarget && isDateKey(task.planTarget)) dates.push(task.planTarget)
+  return dates.sort()
+}
+
+export function taskTargetDate(task: Todo): string | null {
+  return todoDates(task)[0] ?? null
+}
+
+export function isRadarTodo(task: Todo, today: string): boolean {
+  if (task.done || task.deletedAt !== null) return false
+  if (task.bucket === 'radar') return true
+  if (task.bucket === 'active') return false
+  const cutoff = addDays(today, 14)
+  return todoDates(task).some(date => date > cutoff)
+}
+
+export function daysBetween(targetDate: string, today: string): number {
+  return Math.round((Date.parse(targetDate + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / dayMs)
+}
+
+export function effectivePlanStage(item: Plan): NonNullable<Plan['stage']> {
+  if (item.stage) return item.stage
+  if (item.status === 'idea') return 'later'
+  return 'now'
+}
+
+export function effectivePlanWeight(item: Plan): NonNullable<Plan['weight']> {
+  return item.weight ?? 'primary'
+}
+
+export async function copyToClipboard(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    try {
+      const area = document.createElement('textarea')
+      area.value = text
+      area.style.position = 'fixed'
+      area.style.opacity = '0'
+      document.body.appendChild(area)
+      area.select()
+      const ok = document.execCommand('copy')
+      document.body.removeChild(area)
+      return ok
+    } catch {
+      return false
+    }
+  }
+}
 
 export function Section({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
   return <section className="grid min-w-0 gap-2">

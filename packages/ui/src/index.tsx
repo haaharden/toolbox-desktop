@@ -3,6 +3,8 @@ import type { ButtonHTMLAttributes, ComponentPropsWithRef, ComponentPropsWithout
 
 export { DatePicker, Select, TimePicker } from './pickers'
 export type { DatePickerProps, SelectOption, SelectProps, TimePickerProps } from './pickers'
+export { Drawer } from './drawer'
+export type { DrawerProps, DrawerSize } from './drawer'
 
 const classes = (...list: (string | undefined | false)[]) => list.filter(Boolean).join(' ')
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--tb-warm)]'
