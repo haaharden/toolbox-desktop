@@ -28,7 +28,7 @@
     --tb-accent-surface: light-dark(#ECEAE3, rgba(242, 240, 234, 0.1));
 
     /* Whisper Terracotta Brand Highlight (harmonizes with Toolbox icon) */
-    --tb-warm: light-dark(#C4613C, #DE7E57);
+    --tb-warm: light-dark(#A2492C, #DE7E57);
     --tb-warm-surface: light-dark(rgba(196, 97, 60, 0.095), rgba(222, 126, 87, 0.14));
 
     /* Apple-Calibrated Muted Semantics */
@@ -38,6 +38,14 @@
     --tb-warning-surface: light-dark(#FCF6EB, rgba(230, 164, 84, 0.09));
     --tb-danger: light-dark(#BC3A3A, #E86B6B);
     --tb-danger-surface: light-dark(#FCEFEF, rgba(232, 107, 107, 0.12));
+
+    /* Plan color tags stay consistent across cards, drawers and rails. */
+    --tb-plan-pine: #2E7D5B;
+    --tb-plan-terracotta: #C4613C;
+    --tb-plan-amber: #B8721C;
+    --tb-plan-slate: #5B6472;
+    --tb-plan-indigo: #4C5E91;
+    --tb-plan-rose: #A94A5A;
 
     /* Cognitive-Ergonomic Priority Rails & Focus Shield */
     --tb-p0: var(--tb-danger);

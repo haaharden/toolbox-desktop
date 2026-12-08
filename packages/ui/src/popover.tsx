@@ -66,7 +66,7 @@ export function FloatingPopover({ open, anchorRef, panelRef, onClose, matchWidth
   useLayoutEffect(() => {
     if (!open) return
     const anchor = anchorRef.current
-    setPortalTarget(anchor?.closest('dialog') ?? document.body)
+    setPortalTarget(anchor?.closest('dialog, [data-ui-drawer]') ?? document.body)
   }, [open, anchorRef])
 
   useLayoutEffect(() => {

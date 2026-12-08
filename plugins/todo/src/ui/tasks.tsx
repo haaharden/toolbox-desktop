@@ -71,7 +71,7 @@ function indexTasks(data: Snapshot['docs']['todos'], today: string, now: number)
     const radar = isRadarTodo(item, today)
     const carryover = !radar && isCarryover(item, today)
     const due = !item.done && Boolean(item.reminder && (item.reminder.lastFiredAt !== null || (reminderAt !== null && reminderAt <= now)))
-    const shownToday = !radar && isToday(item, today, undefined, now)
+    const shownToday = !radar && !item.done && ((item.planScope === 'day' && item.planTarget === today) || isToday(item, today, undefined, now))
     const reminderLabel = reminderAt !== null
       ? (reminderDay === today ? '' : reminderDay + ' ') + localTime.format(reminderAt)
       : item.reminder ? `${item.reminder.date} ${item.reminder.time}` : ''
@@ -216,7 +216,7 @@ function NorthStarStrip({ state, index, call, openDrawer }: {
         <Button tone="primary" className="!min-h-7 !px-3 !text-[12px]" disabled={saving} onClick={() => { void save() }}>保存方向</Button>
       </div>
     </div> : <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-2">
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-[1_1_16rem]">
         <div className="flex min-w-0 items-center gap-2">
           <span className="text-[12px] font-semibold text-[var(--tb-warm)]">北极星</span>
           <button type="button" aria-label="编辑北极星与护栏" onClick={startEdit}
@@ -236,12 +236,12 @@ function NorthStarStrip({ state, index, call, openDrawer }: {
           </span>)}
         </div>}
       </div>
-      {index.imminentDeadlines.length > 0 && <div data-imminent-deadlines className="flex shrink-0 flex-wrap items-center gap-1.5">
+      {index.imminentDeadlines.length > 0 && <div data-imminent-deadlines className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
         {index.imminentDeadlines.map(({ entry, target }) => {
           const diff = daysBetween(target, state.today)
           const dayLabel = diff <= 0 ? '今日到期' : diff === 1 ? '明天' : `${diff}天后`
           return <button key={entry.item.id} type="button" onClick={() => openDrawer({ kind: 'todo', id: entry.item.id })}
-            className="inline-flex max-w-[220px] cursor-pointer items-center gap-1.5 rounded-full border border-solid border-[var(--tb-danger)]/28 bg-[var(--tb-danger-surface)] px-2.5 py-1 font-[inherit] text-[12px] font-medium text-[var(--tb-danger)] transition-colors hover:border-[var(--tb-danger)]/55">
+            className="inline-flex min-w-0 max-w-[min(100%,220px)] cursor-pointer items-center gap-1.5 rounded-full border border-solid border-[var(--tb-danger)]/28 bg-[var(--tb-danger-surface)] px-2.5 py-1 font-[inherit] text-[12px] font-medium text-[var(--tb-danger)] transition-colors hover:border-[var(--tb-danger)]/55">
             <span className="shrink-0 font-semibold tabular-nums">{dayLabel}</span>
             <span className="truncate">{entry.item.text.split('\n')[0]}</span>
           </button>
@@ -571,7 +571,7 @@ function FocusSlotCard({ slot, entry, candidates, index, call, openDrawer, toast
         onBlur={() => commitStep(step)}
         onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); commitStep(step) } }}
         className="box-border w-full rounded-[6px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2 py-1 font-[inherit] text-[12px] text-[var(--tb-text)] placeholder:text-[var(--tb-subtle)] focus:border-[var(--tb-warm)] focus:bg-[var(--tb-surface)] focus:outline-none" />
-      <div className="flex items-center justify-between gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
         <Button tone="neutral" className="!min-h-7 !gap-1 !px-2 !text-[12px]" onClick={() => {
           void call('focusControl', { action: 'start', todoId: item.id, durationMin: 25 })
           toast?.('已开始 25 分钟专注')
@@ -586,6 +586,8 @@ function FocusSlotCard({ slot, entry, candidates, index, call, openDrawer, toast
 }
 
 type QuickCaptureProps = {
+  capturePending: boolean
+  setCapturePending: (pending: boolean) => void
   quickCaptureDraft: string
   setQuickCaptureDraft: Dispatch<SetStateAction<string>>
   quickCaptureMode: 'inbox' | 'todo'
@@ -594,12 +596,10 @@ type QuickCaptureProps = {
 
 const QuickCaptureBar = memo(function QuickCaptureBar({ input, today, call, open, toast,
   quickCaptureDraft: quick, setQuickCaptureDraft: setQuick,
-  quickCaptureMode: mode, setQuickCaptureMode: setMode,
+  quickCaptureMode: mode, setQuickCaptureMode: setMode, capturePending: adding, setCapturePending: setAdding,
 }: QuickCaptureProps & {
   input: RefObject<HTMLInputElement | null>; today: string; call: Call; open: Open; toast?: (text: string) => void
 }) {
-  const [adding, setAdding] = useState(false)
-
   const parsed = useMemo(() => quick.trim() ? parseQuickCapture(quick, today) : null, [quick, today])
   const hasSmartTokens = Boolean(parsed && (parsed.priority || parsed.energy || parsed.date || parsed.time))
   const effectiveTodo = mode === 'todo' || hasSmartTokens
@@ -822,6 +822,7 @@ function QuickReflectionCard({ state, doneTodayCount, call, toast }: {
       try {
         const currentEntry = entryRef.current
         const saved = await call('saveJournal', {
+          upsertByDate: true,
           ...(currentEntry ? { id: currentEntry.id } : { title: `${state.today} 日复盘`, content: `今日完成 ${doneTodayCount} 项待办。` }),
           dateKey: state.today,
           ...(dirty.mood ? { mood: snapshotDraft.mood } : {}),
@@ -1085,7 +1086,7 @@ function PulseRail({ state, index, call, open, openDrawer, onJumpDomain, toast, 
 const todayLabel = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' })
 
 export function Tasks({ input, state, call, open, openDrawer, onJumpDomain, toast, memoJump, finishMemoJump,
-  quickCaptureDraft, setQuickCaptureDraft, quickCaptureMode, setQuickCaptureMode,
+  quickCaptureDraft, setQuickCaptureDraft, quickCaptureMode, setQuickCaptureMode, capturePending, setCapturePending,
 }: ViewProps & QuickCaptureProps & MemoJumpProps & {
   input: RefObject<HTMLInputElement | null>
   openDrawer: OpenDrawer
@@ -1216,7 +1217,7 @@ export function Tasks({ input, state, call, open, openDrawer, onJumpDomain, toas
             <h3 className="m-0 text-[13px] font-semibold text-[var(--tb-text)]">今日必做 Top 3</h3>
             <span className="text-[11px] text-[var(--tb-subtle)]">先定三件事，每件只写一句 2 分钟起步动作</span>
           </div>
-          <div className="grid min-w-0 grid-cols-1 gap-2.5 min-[900px]:grid-cols-3">
+          <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-2.5">
             {([1, 2, 3] as const).map(slot => <FocusSlotCard key={slot} slot={slot}
               entry={index.focusSlots.get(slot)} candidates={focusCandidates} index={index} call={call} openDrawer={openDrawer} toast={toast} />)}
           </div>
@@ -1224,7 +1225,7 @@ export function Tasks({ input, state, call, open, openDrawer, onJumpDomain, toas
 
         {/* F1. 0.5-Second Zero-Friction Capture Bar */}
         <QuickCaptureBar input={input} today={state.today} call={call} open={open} toast={toast}
-          {...{ quickCaptureDraft, setQuickCaptureDraft, quickCaptureMode, setQuickCaptureMode }} />
+          {...{ quickCaptureDraft, setQuickCaptureDraft, quickCaptureMode, setQuickCaptureMode, capturePending, setCapturePending }} />
 
         {/* F2. Scope & Energy Wave Filter Strip */}
         <div className="flex flex-wrap items-center justify-between gap-2">

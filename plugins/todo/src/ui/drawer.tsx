@@ -5,7 +5,7 @@ import { live, planDone } from '../model'
 import type { Plan, Snapshot, Todo } from '../model'
 import { toggleSubtaskToday } from './editors'
 import { Icon } from './icons'
-import type { PlanMilestones, TodoDraft, TodoDrafts } from './pendingField'
+import type { PlanDrafts, PlanMilestones, TodoDrafts } from './pendingField'
 import {
   FieldGroup,
   contentText,
@@ -32,6 +32,10 @@ const pillIdle = 'border-[var(--tb-border-strong)] bg-[var(--tb-surface)] text-[
 const pillActive = 'border-[var(--tb-accent)] bg-[var(--tb-accent)] font-semibold text-[var(--tb-accent-fg)] shadow-[var(--tb-shadow-xs)]'
 const pillWarm = 'border-[var(--tb-warm)]/45 bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-warm)]'
 const pillDanger = 'border-[var(--tb-danger)]/50 bg-[var(--tb-danger-surface)] font-semibold text-[var(--tb-danger)]'
+
+function RetryDraft({ onRetry }: { onRetry: () => void }) {
+  return <Button tone="quiet" className="!min-h-7 !px-2 !text-[11px] !text-[var(--tb-danger)]" onClick={onRetry}>重试保存</Button>
+}
 
 function SubtasksPanel({ parentId, state, call, onNavigate }: {
   parentId: string; state: Snapshot; call: Call; onNavigate: (id: string) => void
@@ -124,8 +128,8 @@ export function TodoDrawer({ todoId, state, call, onClose, onSelectTodo, toast, 
   const item = state.docs.todos.todos.find(row => row.id === todoId && live(row))
   const owningParent = item?.parentId ? state.docs.todos.todos.find(row => live(row) && row.id === item.parentId) : undefined
 
-  const latestText = item ? drafts.text(item) : ''
-  const latestNextStep = item ? drafts.nextStep(item) : ''
+  const latestText = item ? drafts.get(item, 'text') : ''
+  const latestNextStep = item ? drafts.get(item, 'nextStep') : ''
   const [textDraft, setTextDraft] = useState(latestText)
   const [nextStepDraft, setNextStepDraft] = useState(latestNextStep)
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
@@ -138,9 +142,9 @@ export function TodoDrawer({ todoId, state, call, onClose, onSelectTodo, toast, 
     return item?.planScope === 'day' && Boolean(t) && t !== today && t !== tomorrow
   })
 
-  const dirtyRef = useRef<TodoDraft>({})
-  const saveDraftRef = useRef(drafts.save)
-  saveDraftRef.current = drafts.save
+  const dirtyRef = useRef<Parameters<TodoDrafts['save']>[1]>({})
+  const draftsRef = useRef(drafts)
+  draftsRef.current = drafts
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const itemIdRef = useRef(todoId)
   itemIdRef.current = todoId
@@ -168,16 +172,17 @@ export function TodoDrawer({ todoId, state, call, onClose, onSelectTodo, toast, 
   const runPatch = useCallback((patch: Record<string, unknown>) =>
     runSave(() => callRef.current('quickPatchTodo', { id: itemIdRef.current, patch })), [runSave])
 
-  const flushTextDrafts = useCallback(() => {
+  const flushTextDrafts = useCallback((retryFailed = false) => {
     if (timerRef.current) {
       clearTimeout(timerRef.current)
       timerRef.current = undefined
     }
-    const patch = dirtyRef.current
+    const id = itemIdRef.current
+    const patch = { ...(retryFailed ? draftsRef.current.failed(id) : {}), ...dirtyRef.current }
     dirtyRef.current = {}
     if (patch.text !== undefined && !patch.text.trim()) delete patch.text
     if (Object.keys(patch).length > 0) {
-      void runSave(() => saveDraftRef.current(itemIdRef.current, patch))
+      void runSave(() => draftsRef.current.save(id, patch))
     }
   }, [runSave])
 
@@ -260,6 +265,8 @@ export function TodoDrawer({ todoId, state, call, onClose, onSelectTodo, toast, 
     pickReminderPreset(dayKey(target), localTime.format(target))
   }
 
+  function retryDraft() { flushTextDrafts(true) }
+  const hasFailedDraft = Object.keys(drafts.failed(todoId)).length > 0
   const isFocusedNow = state.settings.focusSession?.todoId === item.id
   const statusBadge = saveState === 'saving'
     ? <span className="text-[11px] text-[var(--tb-muted)]">保存中…</span>
@@ -270,7 +277,8 @@ export function TodoDrawer({ todoId, state, call, onClose, onSelectTodo, toast, 
         : <span className="text-[11px] text-[var(--tb-subtle)]">自动保存</span>
 
   return <>
-    <Drawer open title={owningParent ? '子任务详情' : '待办详情'} onClose={handleClose} status={statusBadge}
+    <Drawer open title={owningParent ? '子任务详情' : '待办详情'} onClose={handleClose}
+      status={hasFailedDraft ? <RetryDraft onRetry={retryDraft} /> : statusBadge}
       leading={owningParent && <Button tone="quiet" className="-ml-1 !min-h-7 !gap-1 !px-1.5 !text-[12px]"
         onClick={() => handleNavigate(owningParent.id)}><Icon name="back" />返回父任务</Button>}
       footer={<div className="flex flex-wrap items-center gap-1.5">
@@ -302,7 +310,7 @@ export function TodoDrawer({ todoId, state, call, onClose, onSelectTodo, toast, 
               dirtyRef.current.text = next
               scheduleTextFlush()
             }}
-            onBlur={flushTextDrafts}
+            onBlur={() => flushTextDrafts()}
             className="!text-[15px] !font-medium !leading-[1.5]" />
         </div>
 
@@ -319,7 +327,7 @@ export function TodoDrawer({ todoId, state, call, onClose, onSelectTodo, toast, 
               dirtyRef.current.nextStep = next
               scheduleTextFlush()
             }}
-            onBlur={flushTextDrafts}
+            onBlur={() => flushTextDrafts()}
             onKeyDown={event => {
               if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
                 event.preventDefault()
@@ -514,8 +522,9 @@ export function TodoDrawer({ todoId, state, call, onClose, onSelectTodo, toast, 
   </>
 }
 
-export function PlanDrawer({ planId, state, call, onClose, open, openDrawer, toast, planMilestones }: {
+export function PlanDrawer({ planId, state, call, onClose, open, openDrawer, toast, drafts, planMilestones }: {
   planId: string
+  drafts: PlanDrafts
   planMilestones: PlanMilestones
   state: Snapshot
   call: Call
@@ -525,15 +534,21 @@ export function PlanDrawer({ planId, state, call, onClose, open, openDrawer, toa
   toast?: (text: string) => void
 }) {
   const item = state.docs.todos.plans.find(row => row.id === planId && live(row))
-  const [titleDraft, setTitleDraft] = useState(item?.title ?? '')
-  const [noteDraft, setNoteDraft] = useState(item?.note ?? '')
-  const [periodDraft, setPeriodDraft] = useState(item?.periodKey ?? '')
+  const latestTitle = item ? drafts.get(item, 'title') : ''
+  const latestNote = item ? drafts.get(item, 'note') : ''
+  const [titleDraft, setTitleDraft] = useState(latestTitle)
+  const [noteDraft, setNoteDraft] = useState(latestNote)
+  const horizon = item ? drafts.get(item, 'horizonType') : 'open'
+  const latestPeriod = (item && drafts.get(item, 'periodKey')) ?? ''
+  const [periodDraft, setPeriodDraft] = useState(latestPeriod)
   const [milestoneDraft, setMilestoneDraft] = useState('')
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
   const [saveError, setSaveError] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
 
-  const dirtyRef = useRef<{ title?: string; note?: string }>({})
+  const dirtyRef = useRef<Parameters<PlanDrafts['save']>[1]>({})
+  const draftsRef = useRef(drafts)
+  draftsRef.current = drafts
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const planIdRef = useRef(planId)
   planIdRef.current = planId
@@ -541,11 +556,11 @@ export function PlanDrawer({ planId, state, call, onClose, open, openDrawer, toa
   callRef.current = call
 
   useEffect(() => {
-    if (!item) return
-    if (dirtyRef.current.title === undefined) setTitleDraft(item.title)
-    if (dirtyRef.current.note === undefined) setNoteDraft(item.note)
-    setPeriodDraft(item.periodKey ?? '')
-  }, [item?.title, item?.note, item?.periodKey, item])
+    if (dirtyRef.current.title === undefined) setTitleDraft(latestTitle)
+    if (dirtyRef.current.note === undefined) setNoteDraft(latestNote)
+  }, [latestTitle, latestNote])
+
+  useEffect(() => { setPeriodDraft(latestPeriod) }, [latestPeriod, horizon])
 
   const patchPlan = useCallback(async (patch: Record<string, unknown> | (() => Promise<unknown>)) => {
     setSaveState('saving')
@@ -560,17 +575,16 @@ export function PlanDrawer({ planId, state, call, onClose, open, openDrawer, toa
     }
   }, [])
 
-  const flush = useCallback(() => {
+  const flush = useCallback((retryFailed = false) => {
     if (timerRef.current) {
       clearTimeout(timerRef.current)
       timerRef.current = undefined
     }
-    const dirty = dirtyRef.current
-    const patch: Record<string, unknown> = {}
-    if (dirty.title !== undefined && dirty.title.trim()) patch.title = dirty.title
-    if (dirty.note !== undefined) patch.note = dirty.note
+    const id = planIdRef.current
+    const patch = { ...(retryFailed ? draftsRef.current.failed(id) : {}), ...dirtyRef.current }
     dirtyRef.current = {}
-    if (Object.keys(patch).length > 0) void patchPlan(patch)
+    if (patch.title !== undefined && !patch.title.trim()) delete patch.title
+    if (Object.keys(patch).length > 0) void patchPlan(() => draftsRef.current.save(id, patch))
   }, [patchPlan])
 
   useEffect(() => () => { flush() }, [flush])
@@ -591,6 +605,8 @@ export function PlanDrawer({ planId, state, call, onClose, open, openDrawer, toa
   const linkedTodos = state.docs.todos.todos.filter(t => live(t) && t.planId === item.id && !t.parentId)
 
   const milestones = planMilestones.get(item)
+  const hasFailedDraft = Object.keys(drafts.failed(planId)).length > 0
+  function retryDraft() { flush(true) }
 
   function editMilestones(update: Parameters<PlanMilestones['edit']>[1]) {
     if (item) void patchPlan(() => planMilestones.edit(item, update))
@@ -612,15 +628,19 @@ export function PlanDrawer({ planId, state, call, onClose, open, openDrawer, toa
     editMilestones(current => current.filter(m => m.id !== mid))
   }
 
-  function commitPeriod(nextPeriod: string, horizon: Plan['horizonType']) {
+  function savePeriod(horizonType: Plan['horizonType'], periodKey: Plan['periodKey']) {
+    void patchPlan(() => drafts.save(planId, { horizonType, periodKey }))
+  }
+
+  function commitPeriod(nextPeriod: string) {
     const trimmed = nextPeriod.trim()
     if (!trimmed) {
-      void patchPlan({ horizonType: horizon, periodKey: null })
+      savePeriod(horizon, null)
       return
     }
     const patterns: Record<string, RegExp> = { month: /^\d{4}-(0[1-9]|1[0-2])$/, quarter: /^\d{4}-Q[1-4]$/, year: /^\d{4}$/, custom: /^\d{4}-\d{2}-\d{2}$/ }
     if (horizon !== 'open' && patterns[horizon]?.test(trimmed)) {
-      void patchPlan({ horizonType: horizon, periodKey: trimmed })
+      savePeriod(horizon, trimmed)
     }
   }
 
@@ -633,7 +653,8 @@ export function PlanDrawer({ planId, state, call, onClose, open, openDrawer, toa
         : <span className="text-[11px] text-[var(--tb-subtle)]">自动保存</span>
 
   return <>
-    <Drawer open title={item.parentId ? '子规划详情' : '规划详情'} onClose={() => { flush(); onClose() }} status={statusBadge}
+    <Drawer open title={item.parentId ? '子规划详情' : '规划详情'} onClose={() => { flush(); onClose() }}
+      status={hasFailedDraft ? <RetryDraft onRetry={retryDraft} /> : statusBadge}
       footer={<div className="flex flex-wrap items-center gap-1.5">
         <Button tone="primary" className="!min-h-[30px] !px-2.5 !text-[12px]" onClick={() => {
           void call('sendPlan', { id: item.id }).then(() => toast?.('已发到今日待办'), () => {})
@@ -658,7 +679,7 @@ export function PlanDrawer({ planId, state, call, onClose, open, openDrawer, toa
               dirtyRef.current.title = next
               scheduleFlush()
             }}
-            onBlur={flush} className="!text-[15px] !font-semibold" />
+            onBlur={() => flush()} className="!text-[15px] !font-semibold" />
         </div>
 
         <div className="grid gap-1.5">
@@ -670,7 +691,7 @@ export function PlanDrawer({ planId, state, call, onClose, open, openDrawer, toa
               dirtyRef.current.note = next
               scheduleFlush()
             }}
-            onBlur={flush} />
+            onBlur={() => flush()} />
         </div>
 
         <div className="grid gap-3 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)]/65 p-3">
@@ -720,26 +741,26 @@ export function PlanDrawer({ planId, state, call, onClose, open, openDrawer, toa
               onValueChange={next => { void patchPlan({ status: next }) }} />
           }</FieldGroup>
           <FieldGroup label="周期">{labelId =>
-            <Select value={item.horizonType} aria-labelledby={labelId}
+            <Select value={horizon} aria-labelledby={labelId}
               options={(Object.entries(horizonLabels) as [string, string][]).map(([value, label]) => ({ value, label }))}
               onValueChange={next => {
                 const nextHorizon = next as Plan['horizonType']
                 setPeriodDraft('')
-                void patchPlan({ horizonType: nextHorizon, periodKey: null })
+                savePeriod(nextHorizon, null)
               }} />
           }</FieldGroup>
         </div>
 
-        {item.horizonType === 'custom' && <FieldGroup label="目标日期">{labelId =>
+        {horizon === 'custom' && <FieldGroup label="目标日期">{labelId =>
           <DatePicker today={state.today} value={periodDraft} clearable aria-labelledby={labelId}
-            onChange={next => { setPeriodDraft(next); commitPeriod(next, 'custom') }} />
+            onChange={next => { setPeriodDraft(next); commitPeriod(next) }} />
         }</FieldGroup>}
-        {(item.horizonType === 'month' || item.horizonType === 'quarter' || item.horizonType === 'year') && <div className="grid gap-1.5">
+        {(horizon === 'month' || horizon === 'quarter' || horizon === 'year') && <div className="grid gap-1.5">
           <label className="text-[12px] font-semibold text-[var(--tb-muted)]">目标周期</label>
-          <Input value={periodDraft} placeholder={item.horizonType === 'month' ? '例如 2027-05' : item.horizonType === 'quarter' ? '例如 2027-Q2' : '例如 2027'}
+          <Input value={periodDraft} placeholder={horizon === 'month' ? '例如 2027-05' : horizon === 'quarter' ? '例如 2027-Q2' : '例如 2027'}
             onChange={event => setPeriodDraft(event.target.value)}
-            onBlur={() => commitPeriod(periodDraft, item.horizonType)}
-            onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commitPeriod(periodDraft, item.horizonType) } }} />
+            onBlur={() => commitPeriod(periodDraft)}
+            onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commitPeriod(periodDraft) } }} />
         </div>}
 
         <div className="flex items-center justify-between gap-3">

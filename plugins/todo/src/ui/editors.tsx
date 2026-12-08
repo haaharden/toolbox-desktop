@@ -504,17 +504,6 @@ export function Edit({ editor, state, call, close, open }: { editor: Editor; sta
       if (id) remove = () => call('deletePlan', { id })
       break
     }
-    case 'focus':
-      title = '编辑北极星与护栏'
-      children = <>
-        <TextField name="text" label="当前北极星方向" value={data.todos.stageFocus.text} area rows={3} autoGrow autoFocus />
-        <TextField name="guardrails" label="护栏原则（每行一条）" value={data.todos.stageFocus.guardrails.join('\n')} area rows={3} autoGrow placeholder="例如：23:30 前合上电脑" />
-      </>
-      save = form => call('saveFocus', {
-        text: formText(form, 'text'),
-        guardrails: formText(form, 'guardrails').split(/\r?\n/).map(line => line.trim()).filter(Boolean),
-      })
-      break
     case 'thought': {
       const item = data.thoughts.thoughts.find(value => value.id === id)
       title = item ? '编辑思考主题' : '新建思考主题'

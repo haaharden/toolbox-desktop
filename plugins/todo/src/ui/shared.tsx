@@ -2,12 +2,14 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode, RefObject } from 'react'
 import { Button, ConfirmDialog, Dialog, Input, Select, Textarea } from '@toolbox/ui'
 import type { DialogSize } from '@toolbox/ui'
-import { addDays, dayKey, dayMs, isDateKey } from '../dates'
+import { dayKey, dayMs, isDateKey } from '../dates'
 import type { Plan, Snapshot, Todo } from '../model'
+
+export { isRadarTodo } from '../dates'
 
 export type Call = (method: string, payload?: unknown) => Promise<unknown>
 export type Editor = {
-  type: 'todo' | 'habit' | 'plan' | 'focus' | 'thought' | 'journal' | 'rule' | 'reward' | 'category' | 'settings'
+  type: 'todo' | 'habit' | 'plan' | 'thought' | 'journal' | 'rule' | 'reward' | 'category' | 'settings'
   id?: string
   parent?: string
   template?: 'review' | 'weekly'
@@ -98,16 +100,16 @@ export const planWeightRank: Record<NonNullable<Plan['weight']>, number> = {
 }
 
 export const planColorPalette: Record<string, { label: string; dot: string }> = {
-  pine: { label: '松绿', dot: '#2E7D5B' },
-  terracotta: { label: '赤陶', dot: '#C4613C' },
-  amber: { label: '琥珀', dot: '#B8721C' },
-  slate: { label: '石板', dot: '#5B6472' },
-  indigo: { label: '靛蓝', dot: '#4C5E91' },
-  rose: { label: '暮红', dot: '#A94A5A' },
+  pine: { label: '松绿', dot: 'var(--tb-plan-pine)' },
+  terracotta: { label: '赤陶', dot: 'var(--tb-plan-terracotta)' },
+  amber: { label: '琥珀', dot: 'var(--tb-plan-amber)' },
+  slate: { label: '石板', dot: 'var(--tb-plan-slate)' },
+  indigo: { label: '靛蓝', dot: 'var(--tb-plan-indigo)' },
+  rose: { label: '暮红', dot: 'var(--tb-plan-rose)' },
 }
 
 export function planDotColor(paint: string | undefined) {
-  return (paint ? planColorPalette[paint]?.dot : undefined) ?? '#2E7D5B'
+  return (paint ? planColorPalette[paint]?.dot : undefined) ?? planColorPalette.pine!.dot
 }
 
 export function todoDates(task: Todo): string[] {
@@ -120,14 +122,6 @@ export function todoDates(task: Todo): string[] {
 
 export function taskTargetDate(task: Todo): string | null {
   return todoDates(task)[0] ?? null
-}
-
-export function isRadarTodo(task: Todo, today: string): boolean {
-  if (task.done || task.deletedAt !== null) return false
-  if (task.bucket === 'radar') return true
-  if (task.bucket === 'active') return false
-  const cutoff = addDays(today, 14)
-  return todoDates(task).some(date => date > cutoff)
 }
 
 export function daysBetween(targetDate: string, today: string): number {

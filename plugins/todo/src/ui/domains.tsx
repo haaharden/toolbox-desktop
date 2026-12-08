@@ -76,6 +76,7 @@ function EveningReflectionBar({ state, call, toast }: { state: ViewProps['state'
       try {
         const current = entryRef.current
         const saved = await call('saveJournal', {
+          upsertByDate: true,
           ...(current ? { id: current.id } : { title: `${state.today} 日复盘` }),
           dateKey: state.today,
           ...(dirty.mood ? { mood: snap.mood } : {}),

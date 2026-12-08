@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DesktopPluginMain } from '@toolbox/sdk'
 import { parseQuickCapture } from '../capture'
-import { addDays, dayKey, isDateKey, nextOccurrence, wallParts, wallToEpoch } from '../dates'
+import { addDays, dayKey, isDateKey, nextOccurrence, reminderDisplay, wallParts, wallToEpoch } from '../dates'
 import { boolean, category, enumOf, habit, integer, journal, live, memo, plan, planDone, record, reminder, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
 import type { Decoder, Documents, Extensions, Settings, Todo } from '../model'
 import { focusBonus, manualEarn, redeem, revoke } from './rewards'
@@ -213,6 +213,7 @@ export function handlers(service: TodoService) {
     completeMorningReset: (value: unknown) => service.change((docs, settings, now) => {
       const p = args(value)
       if (!Array.isArray(p.actions)) throw new Error('缺少晨间整理操作')
+      const today = dayKey(now, service.zone)
       const decisions = p.actions.map(entry => {
         const row = args(entry)
         return { task: active(docs.todos.todos, id(row)), action: enumOf('today', 'backlog', 'drop')(row.action) }
@@ -223,16 +224,21 @@ export function handlers(service: TodoService) {
           removeTodoBranch(docs.todos.todos, settings, task.id, now)
           continue
         }
-        const children = docs.todos.todos.filter(child => isChild(child, task) && !child.done)
+        const children = docs.todos.todos.filter(child => {
+          if (!isChild(child, task) || child.done) return false
+          if (child.planScope === 'day' && child.planTarget && child.planTarget < today) return true
+          const reminderAt = child.reminder && reminderDisplay(child.reminder)
+          return reminderAt !== null && dayKey(reminderAt, service.zone) < today
+        })
         const planScope = action === 'today' ? 'day' : 'backlog'
-        const planTarget = action === 'today' ? dayKey(now, service.zone) : null
+        const planTarget = action === 'today' ? today : null
         if (action === 'today') postpone(docs.todos, [task.id], now, service.zone)
         for (const item of action === 'today' ? children : [task, ...children]) {
           Object.assign(item, { planScope, planTarget, reminder: null, focusOrder: null,
             updatedAt: monotonicTs(now, todoEffectiveTs(item)) })
         }
       }
-      settings.morningResetDate = dayKey(now, service.zone)
+      settings.morningResetDate = today
     }),
     focusControl: (value: unknown) => service.change((docs, settings, now) => {
       const p = args(value), session = settings.focusSession, minute = 60_000
@@ -366,7 +372,7 @@ export function handlers(service: TodoService) {
       const p = args(value), entries = docs.journals.entries
       const byId = typeof p.id === 'string' ? active(entries, p.id) : undefined
       const date = dateKey(p.dateKey ?? byId?.dateKey ?? dayKey(now, service.zone))
-      const existing = byId ?? entries.find(entry => live(entry) && entry.dateKey === date)
+      const existing = byId ?? (p.upsertByDate === true ? entries.find(entry => live(entry) && entry.dateKey === date) : undefined)
       const content = normalizeText(string(p.content ?? existing?.content ?? ''))
       const patch = fields(p, ['title', 'mood', 'energyLevel', 'tomorrowOneThing'])
       if (Object.hasOwn(patch, 'title')) patch.title = optional(patch.title, '标题')

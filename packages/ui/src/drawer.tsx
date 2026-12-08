@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 
 const classes = (...list: (string | undefined | false)[]) => list.filter(Boolean).join(' ')
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--tb-warm)]'
+const focusable = 'button, input, select, textarea, a[href], [tabindex], [contenteditable="true"]'
 
 function CloseIcon() {
   return <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
@@ -29,7 +30,7 @@ export type DrawerProps = {
 }
 
 export function Drawer({ open, title, leading, status, footer, children, onClose, size = 'md' }: DrawerProps) {
-  const panelRef = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLElement>(null)
   const backdropDown = useRef(false)
   const titleId = useId()
   const onCloseRef = useRef(onClose)
@@ -39,15 +40,35 @@ export function Drawer({ open, title, leading, status, footer, children, onClose
     if (!open) return
     const panel = panelRef.current
     if (!panel) return
-    const target = panel.querySelector<HTMLElement>('[data-autofocus]')
-    if (target) target.focus()
-    else panel.focus()
+    const previousFocus = document.activeElement
+    const target = panel.querySelector<HTMLElement>('[data-autofocus]') ?? panel
+    target.focus()
+    return () => {
+      if (panel.contains(document.activeElement) && previousFocus instanceof HTMLElement && previousFocus.isConnected) {
+        previousFocus.focus({ preventScroll: true })
+      }
+    }
   }, [open])
 
   useEffect(() => {
     if (!open) return
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat) return
+      if (event.defaultPrevented || document.querySelector('dialog[open], [aria-modal="true"]:not([data-ui-drawer])')) return
+      if (event.key === 'Tab') {
+        const panel = panelRef.current
+        if (!panel) return
+        const tabbable = [...panel.querySelectorAll<HTMLElement>(focusable)].filter(node =>
+          node.tabIndex >= 0 && !node.matches(':disabled') && !node.closest('[inert]') && node.checkVisibility({ visibilityProperty: true }))
+        const first = tabbable[0], last = tabbable.at(-1)
+        const active = document.activeElement
+        if (!active || !tabbable.includes(active as HTMLElement) || active === (event.shiftKey ? first : last)) {
+          event.preventDefault()
+          const next = (event.shiftKey ? last : first) ?? panel
+          next.focus()
+        }
+        return
+      }
+      if (event.key !== 'Escape' || event.repeat) return
       if (document.querySelector('[data-ui-popover], dialog[open]')) return
       event.preventDefault()
       event.stopPropagation()
@@ -75,7 +96,7 @@ export function Drawer({ open, title, leading, status, footer, children, onClose
       onClose()
     }}
     className="fixed inset-0 z-40 flex justify-end bg-[var(--tb-overlay)]/55 transition-opacity duration-150 motion-reduce:transition-none">
-    <aside ref={panelRef} data-ui-drawer="" role="dialog" aria-labelledby={titleId} tabIndex={-1}
+    <aside ref={panelRef} data-ui-drawer="" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
       className={classes(
         'flex h-full max-w-full flex-col border-0 border-l border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] text-[var(--tb-text)] shadow-[var(--tb-drawer-shadow)] focus:outline-none',
         drawerWidths[size],

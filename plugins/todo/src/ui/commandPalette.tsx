@@ -35,6 +35,7 @@ export function CommandPalette({ open, state, onClose, actions }: {
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const resultsRef = useRef<HTMLDivElement>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
@@ -144,6 +145,13 @@ export function CommandPalette({ open, state, onClose, actions }: {
 
   if (!open) return null
 
+  function moveSelection(direction: number) {
+    if (!filtered.length) return
+    const next = (activeIndex + direction + filtered.length) % filtered.length
+    setActiveIndex(next)
+    resultsRef.current?.children.item(next)?.scrollIntoView({ block: 'nearest' })
+  }
+
   function choose(item: PaletteItem | undefined) {
     if (!item) return
     onClose()
@@ -160,14 +168,16 @@ export function CommandPalette({ open, state, onClose, actions }: {
           onChange={e => setQuery(e.target.value)}
           placeholder="搜索待办、雷达、规划、复盘，或执行快捷动作…"
           onKeyDown={e => {
-            if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIndex(i => filtered.length ? (i + 1) % filtered.length : 0) }
-            else if (e.key === 'ArrowUp') { e.preventDefault(); setActiveIndex(i => filtered.length ? (i - 1 + filtered.length) % filtered.length : 0) }
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault()
+              moveSelection(e.key === 'ArrowDown' ? 1 : -1)
+            }
             else if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); choose(filtered[activeIndex]) }
           }}
           className="min-w-0 flex-1 border-0 bg-transparent font-[inherit] text-[14px] text-[var(--tb-text)] placeholder:text-[var(--tb-subtle)] focus:outline-none" />
         <kbd className="rounded-[5px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-1.5 py-0.5 font-[family-name:var(--tb-mono)] text-[11px] text-[var(--tb-subtle)]">Esc</kbd>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5" role="listbox">
+      <div ref={resultsRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5" role="listbox">
         {filtered.length === 0 ? <p className="m-0 px-3 py-6 text-center text-[13px] text-[var(--tb-muted)]">没有匹配的结果</p>
           : filtered.map((item, idx) => {
             const active = idx === activeIndex

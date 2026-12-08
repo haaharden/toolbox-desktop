@@ -106,6 +106,14 @@ export function isCarryover(value: Todo, today: string, zone = localZone) {
   return value.planScope === null && dayKey(value.createdAt, zone) < today
 }
 
+export function isRadarTodo(task: Todo, today: string): boolean {
+  if (task.done || task.deletedAt !== null) return false
+  if (task.bucket === 'radar') return true
+  if (task.bucket === 'active') return false
+  const target = (task.planScope === 'day' ? task.planTarget : null) || task.reminder?.date
+  return Boolean(target && isDateKey(target) && target > addDays(today, 14))
+}
+
 export function matchesDay(value: Todo, target: string, zone = localZone) {
   if (value.reminder) {
     const epoch = reminderDisplay(value.reminder)

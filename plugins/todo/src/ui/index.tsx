@@ -9,8 +9,8 @@ import { Points, Thinking } from './domains'
 import { PlanDrawer, TodoDrawer } from './drawer'
 import { Edit } from './editors'
 import { Icon } from './icons'
-import { usePendingField } from './pendingField'
-import type { PlanMilestones, TodoDrafts } from './pendingField'
+import { usePendingFields } from './pendingField'
+import type { PlanDrafts, PlanMilestones, TodoDrafts } from './pendingField'
 import { Plans } from './plans'
 import { Radar } from './radar'
 import { copyToClipboard, errorText, isRadarTodo, localDateTime } from './shared'
@@ -252,6 +252,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
   const [drawer, setDrawer] = useState<DrawerTarget | null>(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [quickCaptureDraft, setQuickCaptureDraft] = useState('')
+  const [capturePending, setCapturePending] = useState(false)
   const [quickCaptureMode, setQuickCaptureMode] = useState<'inbox' | 'todo'>('todo')
   const [memoJump, setMemoJump] = useState<{ id: string } | null>(null)
   const finishMemoJump = useCallback(() => setMemoJump(null), [])
@@ -371,23 +372,25 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
     return request
   }, [invoke, toast])
 
-  const [draftText, trackText] = usePendingField(state?.docs.todos.todos, 'text')
-  const [draftNextStep, trackNextStep] = usePendingField(state?.docs.todos.todos, 'nextStep')
-  const saveDraft = useCallback<TodoDrafts['save']>((id, patch) => {
+  const { get: getTodoDraft, failed: failedTodoDraft, track: trackTodo } = usePendingFields<Todo, keyof Parameters<TodoDrafts['save']>[1]>(state?.docs.todos.todos)
+  const saveTodoDraft = useCallback<TodoDrafts['save']>((id, patch) => {
     const request = call('quickPatchTodo', { id, patch }) as Promise<Todo>
-    if (patch.text !== undefined) trackText(id, patch.text, request)
-    if (patch.nextStep !== undefined) trackNextStep(id, patch.nextStep, request)
+    trackTodo(id, patch, request)
     return request
-  }, [call, trackText, trackNextStep])
+  }, [call, trackTodo])
+  const todoDrafts: TodoDrafts = { get: getTodoDraft, failed: failedTodoDraft, save: saveTodoDraft }
 
-  const [getMilestones, trackMilestones] = usePendingField(state?.docs.todos.plans, 'milestones')
-  const editMilestones = useCallback<PlanMilestones['edit']>((plan, update) => {
-    const milestones = update(getMilestones(plan))
-    const request = call('savePlan', { id: plan.id, milestones }) as Promise<Plan>
-    trackMilestones(plan.id, milestones, request)
+  const { get: getPlanDraft, failed: failedPlanDraft, track: trackPlan } = usePendingFields<Plan, keyof Parameters<PlanDrafts['save']>[1]>(state?.docs.todos.plans)
+  const savePlanDraft = useCallback<PlanDrafts['save']>((id, patch) => {
+    const request = call('savePlan', { id, ...patch }) as Promise<Plan>
+    trackPlan(id, patch, request)
     return request
-  }, [call, getMilestones, trackMilestones])
-  const planMilestones = { get: getMilestones, edit: editMilestones }
+  }, [call, trackPlan])
+  const planDrafts: PlanDrafts = { get: getPlanDraft, failed: failedPlanDraft, save: savePlanDraft }
+  const planMilestones: PlanMilestones = {
+    get: plan => getPlanDraft(plan, 'milestones'),
+    edit: (plan, update) => savePlanDraft(plan.id, { milestones: update(getPlanDraft(plan, 'milestones')) }),
+  }
 
   const onManualSync = useCallback(() => {
     void call('sync').then(result => {
@@ -503,7 +506,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
       </Card>}
       {!error && !state && <p role="status" className="text-sm text-[var(--tb-muted)]">正在读取待办…</p>}
       {state && domain === 'today' && <Tasks {...{ state, call, input, toast, memoJump, finishMemoJump,
-        quickCaptureDraft, setQuickCaptureDraft, quickCaptureMode, setQuickCaptureMode }} open={setEditor} openDrawer={setDrawer} onJumpDomain={choose} />}
+        quickCaptureDraft, setQuickCaptureDraft, quickCaptureMode, setQuickCaptureMode, capturePending, setCapturePending }} open={setEditor} openDrawer={setDrawer} onJumpDomain={choose} />}
       {state && domain === 'plans' && <Plans {...{ state, call, toast, planMilestones }} open={setEditor} openDrawer={setDrawer} />}
       {state && domain === 'radar' && <Radar {...{ state, call, toast }} open={setEditor} openDrawer={setDrawer} />}
       {state && domain === 'thinking' && <Thinking {...{ state, call, toast }} open={setEditor} mode={thinkingMode} onMode={setThinkingMode}
@@ -513,10 +516,10 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
 
     {/* Right Slide-Over Auto-Saving Detail Drawers */}
     {state && drawer?.kind === 'todo' && <TodoDrawer key={'todo:' + drawer.id} todoId={drawer.id} state={state} call={call}
-      drafts={{ text: draftText, nextStep: draftNextStep, save: saveDraft }}
+      drafts={todoDrafts}
       onClose={closeDrawer} onSelectTodo={id => setDrawer({ kind: 'todo', id })} toast={toast} />}
     {state && drawer?.kind === 'plan' && <PlanDrawer key={'plan:' + drawer.id} planId={drawer.id} state={state} call={call}
-      onClose={closeDrawer} open={setEditor} openDrawer={setDrawer} toast={toast} planMilestones={planMilestones} />}
+      onClose={closeDrawer} open={setEditor} openDrawer={setDrawer} toast={toast} drafts={planDrafts} planMilestones={planMilestones} />}
 
     {/* Global Ctrl+K Command Palette */}
     {state && <CommandPalette open={paletteOpen} state={state} onClose={() => setPaletteOpen(false)} actions={paletteActions} />}
