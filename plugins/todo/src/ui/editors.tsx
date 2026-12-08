@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Badge, Button, Checkbox, Input, Select } from '@toolbox/ui'
+import { Badge, Button, Checkbox, DatePicker, Input, Select, TimePicker } from '@toolbox/ui'
 import { dayKey, defaultTodoReminder, reminderDisplay } from '../dates'
 import { live } from '../model'
 import type { Snapshot, Todo } from '../model'
@@ -19,8 +19,8 @@ export function TodoFields({ state, task, date, autoFocus = false }: { state: Sn
   return <>
     <TextField label="标题" name="text" value={task?.text} area rows={2} autoGrow required autoFocus={autoFocus} />
     <div className="grid min-w-0 gap-3 min-[410px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-      <TextField label="排期" name="planTarget" type="date" value={target} />
-      <TextField label="提醒时间" name="reminderTime" type="time" value={reminder?.time ?? newReminder?.time} />
+      <FieldGroup label="排期">{id => <DatePicker aria-labelledby={id} name="planTarget" defaultValue={target ?? ''} today={state.today} clearable placeholder="选择排期" />}</FieldGroup>
+      <FieldGroup label="提醒时间">{id => <TimePicker aria-labelledby={id} name="reminderTime" defaultValue={reminder?.time ?? newReminder?.time ?? ''} clearable placeholder="未设置" />}</FieldGroup>
     </div>
     <Options label="重复提醒" name="repeat" value={reminder?.repeat.kind ?? 'none'} choices={recurrenceLabels} />
     <FieldGroup label="关联规划">{id => <Select aria-labelledby={id} name="planId" options={options} defaultValue={task?.planId ?? ''} />}</FieldGroup>

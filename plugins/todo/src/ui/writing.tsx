@@ -83,7 +83,8 @@ export function useWritingDraft<T extends object>(source: Revision<T>, save: (pa
 
 export function WritingStatus({ phase, error, flush }: { phase: SavePhase; error: string; flush: () => Promise<void> }) {
   return <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-    <span role="status" className={'text-[11px] ' + (error ? 'text-[var(--tb-danger)]' : 'text-[var(--tb-muted)]')}>
+    <span role="status" className={'inline-flex items-center gap-1.5 text-[12px] ' + (error ? 'text-[var(--tb-danger)]' : phase === 'saved' ? 'text-[var(--tb-success)]' : 'text-[var(--tb-muted)]')}>
+      {!error && <span aria-hidden="true" className={'size-1.5 rounded-full ' + (phase === 'saved' ? 'bg-[var(--tb-success)]' : phase === 'saving' || phase === 'dirty' ? 'bg-[var(--tb-warm)]' : 'bg-[var(--tb-subtle)]/60')} />}
       {error || (phase === 'dirty' ? '编辑中' : phase === 'saving' ? '保存中…' : phase === 'saved' ? '已保存' : '自动保存')}
     </span>
     {phase === 'error' && <Button tone="quiet" className={quiet} onClick={() => { void flush() }}>重试</Button>}

@@ -4,8 +4,8 @@ import { FloatingPopover } from './popover'
 
 const classes = (...list: (string | undefined | false)[]) => list.filter(Boolean).join(' ')
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--tb-warm)]'
-const popoverShell = 'box-border rounded-[12px] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] text-[var(--tb-text)] shadow-[var(--tb-shadow-md)]'
-const triggerShell = 'box-border flex min-w-0 items-center rounded-[var(--tb-radius-sm)] border border-solid bg-[var(--tb-surface)] font-[inherit] text-[14px] leading-5 text-[var(--tb-text)] transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none'
+const popoverShell = 'box-border rounded-[12px] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface-elevated)] text-[var(--tb-text)] shadow-[var(--tb-shadow-md)]'
+const triggerShell = 'box-border flex min-w-0 items-center rounded-[var(--tb-radius-sm)] border border-solid bg-[var(--tb-surface-subtle)] font-[inherit] text-[14px] leading-5 text-[var(--tb-text)] transition-[background-color,border-color,box-shadow] duration-150 motion-reduce:transition-none'
 
 function CalendarIcon({ className }: { className?: string }) {
   return <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" className={classes('shrink-0', className)}>

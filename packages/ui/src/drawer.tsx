@@ -112,16 +112,16 @@ export function Drawer({ open, title, leading, status, footer, children, onClose
       if (document.querySelector('[data-ui-popover], dialog[open]')) return
       onClose()
     }}
-    className="fixed inset-x-0 bottom-0 top-[34px] z-40 flex justify-end bg-[var(--tb-overlay)]/55 transition-opacity duration-150 motion-reduce:transition-none">
+    className="fixed inset-x-0 bottom-0 top-[34px] z-40 flex justify-end bg-[var(--tb-overlay)]/60 backdrop-blur-[2px] transition-opacity duration-150 motion-reduce:transition-none">
     <aside ref={panelRef} data-ui-drawer="" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
       className={classes(
         'flex h-full max-w-full flex-col border-0 border-l border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] text-[var(--tb-text)] shadow-[var(--tb-drawer-shadow)] focus:outline-none',
         drawerWidths[size],
       )}>
-      <header className="flex shrink-0 items-center justify-between gap-2 border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-3">
-        <div className="flex min-w-0 items-center gap-2">
+      <header className="flex shrink-0 items-center justify-between gap-2.5 border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-3.5">
+        <div className="flex min-w-0 items-center gap-2.5">
           {leading}
-          <h2 id={titleId} className="m-0 min-w-0 truncate font-[family-name:var(--tb-display)] text-[15px] font-semibold text-[var(--tb-text)]">{title}</h2>
+          <h2 id={titleId} className="m-0 min-w-0 truncate font-[family-name:var(--tb-display)] text-[16px] font-semibold tracking-[-0.01em] text-[var(--tb-text)]">{title}</h2>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {status}
@@ -131,10 +131,10 @@ export function Drawer({ open, title, leading, status, footer, children, onClose
           </button>
         </div>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5">
         {children}
       </div>
-      {footer && <footer className="shrink-0 border-0 border-t border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-3">
+      {footer && <footer className="shrink-0 border-0 border-t border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-5 py-3.5">
         {footer}
       </footer>}
     </aside>

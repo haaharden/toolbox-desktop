@@ -22,9 +22,9 @@ export interface ViewProps {
   openDrawer?: OpenDrawer
   toast?: (text: string) => void
 }
-export const muted = 'm-0 text-[13px] leading-relaxed text-[var(--tb-muted)]'
+export const muted = 'm-0 text-[13.5px] leading-[1.6] text-[var(--tb-muted)]'
 export const dividers = '[&>*+*]:border-0 [&>*+*]:border-t [&>*+*]:border-solid [&>*+*]:border-[var(--tb-border)]'
-export const reveal = '[@media(hover:hover)_and_(pointer:fine)_and_(min-width:840px)]:opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-within:opacity-100'
+export const reveal = '[@media(hover:hover)_and_(pointer:fine)_and_(min-width:840px)]:opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-within:opacity-100 transition-opacity duration-150'
 export const localTime = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 export const localDateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' })
 
@@ -42,13 +42,26 @@ export function appendGroup<K, V>(groups: Map<K, V[]>, key: K, value: V) {
 export const weekdayLabels = ['日', '一', '二', '三', '四', '五', '六']
 export const recurrenceLabels = { none: '不重复', daily: '每日', weekly: '每周', monthly: '每月', yearly: '每年' }
 
-export const quietControl = 'inline-flex shrink-0 cursor-pointer items-center justify-center gap-1 rounded-[7px] border-0 bg-transparent px-1.5 py-1 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] disabled:cursor-default disabled:opacity-45'
+export function formatMonthDay(iso: string) {
+  const [, month, day] = iso.split('-').map(Number)
+  return `${month}月${day}日`
+}
+
+export function formatWeekday(iso: string) {
+  return '周' + weekdayLabels[new Date(iso + 'T00:00:00Z').getUTCDay()]
+}
+
+export const quietControl = 'inline-flex shrink-0 cursor-pointer items-center justify-center gap-1 rounded-[7px] border-0 bg-transparent px-2 py-1 font-[inherit] text-[12px] text-[var(--tb-muted)] transition-colors hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] disabled:cursor-default disabled:opacity-45'
 
 
-export function Section({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
-  return <section className="grid min-w-0 gap-2">
+export function Section({ title, count, actions, children }: { title: string; count?: number; actions?: ReactNode; children: ReactNode }) {
+  return <section className="grid min-w-0 gap-3">
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
-      <h3 className="m-0 text-[13px] font-semibold text-[var(--tb-text)]">{title}</h3>{actions}
+      <div className="flex min-w-0 items-center gap-2">
+        <h3 className="m-0 font-[family-name:var(--tb-display)] text-[14.5px] font-semibold tracking-[-0.01em] text-[var(--tb-text)]">{title}</h3>
+        {count !== undefined && <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-0.5 text-[11.5px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{count}</span>}
+      </div>
+      {actions}
     </div>
     {children}
   </section>
@@ -165,9 +178,17 @@ export function EditorDialog({ title, leading, size, children, close, save, remo
 export const formText = (form: FormData, name: string) => String(form.get(name) ?? '').replace(/\r\n?/g, '\n')
 export const formOptional = (form: FormData, name: string) => formText(form, name) || null
 export const formCheck = (form: FormData, name: string) => form.has(name)
-export const quiet = '!min-h-7 !gap-1 !px-2 !text-[12px]'
+export const quiet = '!min-h-7 !gap-1 !px-2.5 !text-[12px]'
 export const signedPoints = (points: number) => (points > 0 ? '+' : '') + points + '分'
-export function PointBadge({ points }: { points: number }) {
-  return points === 0 ? null : <span className="shrink-0 rounded-md bg-[var(--tb-surface-2)] px-1.5 py-0.5 text-[11px] tabular-nums text-[var(--tb-muted)]">{signedPoints(points)}</span>
+export function PointBadge({ points, size = 'sm' }: { points: number; size?: 'sm' | 'md' }) {
+  if (points === 0) return null
+  const positive = points > 0
+  return <span className={
+    'inline-flex shrink-0 items-center rounded-full border border-solid font-semibold tabular-nums leading-none ' +
+    (size === 'md' ? 'px-2.5 py-1 text-[12.5px] ' : 'px-2 py-[3px] text-[11.5px] ') +
+    (positive
+      ? 'border-[var(--tb-gold-border)] bg-[var(--tb-gold-surface)] text-[var(--tb-gold)]'
+      : 'border-[var(--tb-danger-border)] bg-[var(--tb-danger-surface)] text-[var(--tb-danger)]')
+  }>{signedPoints(points)}</span>
 }
 export const formNumber = (form: FormData, name: string) => formOptional(form, name) === null ? null : Number(formText(form, name))

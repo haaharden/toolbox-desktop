@@ -26,9 +26,9 @@ const domains = [
 type Domain = typeof domains[number]['id']
 
 const SIDEBAR_STORAGE_KEY = 'toolbox.todo.sidebarWidth'
-const SIDEBAR_DEFAULT = 168
-const SIDEBAR_MIN = 148
-const SIDEBAR_MAX = 240
+const SIDEBAR_DEFAULT = 184
+const SIDEBAR_MIN = 156
+const SIDEBAR_MAX = 248
 const SIDEBAR_COLLAPSED_KEY = 'toolbox.todo.sidebarCollapsed'
 
 function readSidebarCollapsed() {
@@ -66,7 +66,7 @@ function isEditableTarget(target: EventTarget | null) {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
 }
 
-const utilityButton = 'grid size-7 shrink-0 cursor-pointer place-items-center rounded-[7px] border-0 bg-transparent p-0 text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] disabled:cursor-default disabled:opacity-45'
+const utilityButton = 'grid size-7 shrink-0 cursor-pointer place-items-center rounded-[8px] border-0 bg-transparent p-0 text-[var(--tb-muted)] transition-[background-color,color,transform] duration-150 hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] active:scale-95 disabled:cursor-default disabled:opacity-45'
 
 function SyncButton({ state, running, enabled, warnings, syncStatus, onManualSync, open }: {
   state?: Snapshot; running: boolean; enabled: boolean; warnings: string[]; syncStatus: string
@@ -122,13 +122,13 @@ function WorkspaceNav({
   const railLabel = collapsed ? ' min-[840px]:sr-only' : ''
 
   return <aside data-todo-sidebar data-sidebar-collapsed={collapsed} style={sidebarStyle}
-    className={'relative flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-rail)] px-3 py-2 min-[840px]:w-[var(--todo-sidebar-w)] min-[840px]:flex-nowrap min-[840px]:flex-col min-[840px]:justify-start min-[840px]:gap-2 min-[840px]:border-r min-[840px]:border-b-0 min-[840px]:py-2.5 ' +
-      (collapsed ? 'min-[840px]:items-center min-[840px]:px-1' : 'min-[840px]:items-stretch min-[840px]:px-2.5')}>
-    <div className={'hidden min-w-0 items-center gap-1 min-[840px]:flex ' + (collapsed ? 'flex-col' : '')}>
+    className={'relative flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-2 border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-rail)] px-3 py-2.5 min-[840px]:w-[var(--todo-sidebar-w)] min-[840px]:flex-nowrap min-[840px]:flex-col min-[840px]:justify-start min-[840px]:gap-3 min-[840px]:border-r min-[840px]:border-b-0 min-[840px]:py-3.5 ' +
+      (collapsed ? 'min-[840px]:items-center min-[840px]:px-1.5' : 'min-[840px]:items-stretch min-[840px]:px-3')}>
+    <div className={'hidden min-w-0 items-center gap-1.5 min-[840px]:flex ' + (collapsed ? 'flex-col' : '')}>
       <button type="button" aria-label="打开命令搜索" title="搜索与命令 (Ctrl+K)" data-palette-trigger disabled={!state} onClick={onOpenPalette}
-        className={collapsed ? utilityButton + ' ml-0.5' : 'flex min-h-7 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-[7px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-1.5 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:border-[var(--tb-control-border)] hover:text-[var(--tb-text)] disabled:opacity-45'}>
-        <Icon name="search" className="size-3.5" /><span className={'truncate' + railLabel}>搜索</span>
-        {!collapsed && <kbd className="ml-auto whitespace-nowrap text-[10px] text-[var(--tb-subtle)]">Ctrl K</kbd>}
+        className={collapsed ? utilityButton : 'flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2.5 font-[inherit] text-[12px] text-[var(--tb-muted)] transition-[background-color,border-color,color] duration-150 hover:border-[var(--tb-border-strong)] hover:bg-[var(--tb-surface)] hover:text-[var(--tb-text)] disabled:opacity-45'}>
+        <Icon name="search" className="size-3.5 text-[var(--tb-subtle)]" /><span className={'truncate' + railLabel}>搜索</span>
+        {!collapsed && <kbd className="ml-auto rounded-[5px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-1.5 py-0.5 font-[family-name:var(--tb-mono)] text-[10px] leading-none text-[var(--tb-subtle)]">Ctrl K</kbd>}
       </button>
       <button type="button" data-sidebar-toggle aria-label={collapsed ? '展开侧栏' : '折叠侧栏'} aria-expanded={!collapsed}
         onClick={onToggleCollapsed} className={utilityButton} title={collapsed ? '展开侧栏' : '折叠侧栏'}>
@@ -136,42 +136,45 @@ function WorkspaceNav({
       </button>
     </div>
 
-
-
-    <nav aria-label="待办主导航" className="order-last grid w-full min-w-0 grid-cols-5 gap-1 min-[840px]:order-none min-[840px]:grid-cols-1 min-[840px]:gap-0.5">
+    <nav aria-label="待办主导航" className="order-last grid w-full min-w-0 grid-cols-5 gap-1 min-[840px]:order-none min-[840px]:grid-cols-1 min-[840px]:gap-1">
       {domains.map(({ id, title }) => {
         const active = id === domain
         return <button key={id} data-domain={id} aria-label={title} title={title} aria-current={active ? 'page' : undefined} type="button"
-          className={'flex min-h-8 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-[7px] border-0 px-1 font-[inherit] text-[12px] transition-colors motion-reduce:transition-none min-[840px]:text-[13px] ' +
-            (collapsed ? 'min-[840px]:mx-auto min-[840px]:w-8 ' : 'min-[840px]:justify-start min-[840px]:gap-2 min-[840px]:px-2 ') +
-            (active ? 'bg-[var(--tb-nav-active)] font-semibold text-[var(--tb-text)]' : 'bg-transparent text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]')}
+          className={'relative flex min-h-9 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-[9px] border border-solid px-1.5 font-[inherit] text-[12.5px] transition-[background-color,border-color,color,box-shadow] duration-150 motion-reduce:transition-none min-[840px]:text-[13.5px] ' +
+            (collapsed ? 'min-[840px]:mx-auto min-[840px]:w-9 ' : 'min-[840px]:justify-start min-[840px]:gap-2.5 min-[840px]:px-2.5 ') +
+            (active
+              ? 'border-[var(--tb-border)] bg-[var(--tb-surface)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-shadow-xs)]'
+              : 'border-transparent bg-transparent font-medium text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]')}
           onClick={() => choose(id)}>
-          <Icon name={id} className={'max-[460px]:hidden ' + (active ? 'text-[var(--tb-text)]' : 'text-[var(--tb-muted)]')} />
+          {active && !collapsed && <span aria-hidden="true" className="hidden min-[840px]:block absolute left-0 top-1/2 h-4 w-[2.5px] -translate-y-1/2 rounded-r-full bg-[var(--tb-warm)]" />}
+          <Icon name={id} className={'size-[15px] max-[460px]:hidden ' + (active ? 'text-[var(--tb-warm)]' : 'text-[var(--tb-muted)]')} />
           <span className={'truncate' + railLabel}>{title}</span>
-          {counts && id !== 'points' && !collapsed && <span className="ml-auto hidden text-[12px] text-[var(--tb-subtle)] tabular-nums min-[840px]:inline" aria-hidden="true">{counts[id]}</span>}
+          {counts && id !== 'points' && !collapsed && <span className={'ml-auto hidden rounded-full px-1.5 py-0.5 text-[11.5px] leading-none tabular-nums min-[840px]:inline ' + (active ? 'bg-[var(--tb-surface-2)] font-semibold text-[var(--tb-text)]' : 'text-[var(--tb-subtle)]')} aria-hidden="true">{counts[id]}</span>}
         </button>
       })}
     </nav>
 
     <span role="status" className="sr-only">{syncStatus}</span>
 
-    <div className={'flex min-w-0 flex-wrap items-center gap-0.5 min-[840px]:mt-auto min-[840px]:border-0 min-[840px]:border-t min-[840px]:border-solid min-[840px]:border-[var(--tb-border)] min-[840px]:pt-2 ' +
-      (collapsed ? 'min-[840px]:flex-col' : 'min-[840px]:grid min-[840px]:grid-cols-[minmax(0,1fr)_auto] min-[840px]:gap-1')}>
+    <div className={'flex min-w-0 flex-wrap items-center gap-1 min-[840px]:mt-auto min-[840px]:border-0 min-[840px]:border-t min-[840px]:border-solid min-[840px]:border-[var(--tb-border)] min-[840px]:pt-3 ' +
+      (collapsed ? 'min-[840px]:flex-col' : 'min-[840px]:flex-nowrap min-[840px]:justify-between')}>
       {vault && <button data-vault-pill type="button" aria-label="打开明文目录" title={vaultTitle} disabled={!vault.enabled} onClick={() => { void call('openVault').catch(() => {}) }}
-        className="flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-[7px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-1.5 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] disabled:cursor-default disabled:opacity-55 min-[840px]:justify-self-start">
+        className="flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2 font-[inherit] text-[11.5px] font-medium text-[var(--tb-muted)] shadow-[var(--tb-shadow-xs)] transition-[background-color,border-color,color] duration-150 hover:border-[var(--tb-border-strong)] hover:text-[var(--tb-text)] disabled:cursor-default disabled:opacity-55">
         <span data-vault-dot={vault.warning ? 'warning' : vault.enabled ? 'synced' : 'off'} aria-hidden="true"
-          className={'size-1.5 shrink-0 rounded-full ' + (vault.enabled && !vault.warning ? 'bg-[var(--tb-text)]' : 'bg-[var(--tb-subtle)]')} />
+          className={'size-1.5 shrink-0 rounded-full ' + (vault.warning ? 'bg-[var(--tb-warning)]' : vault.enabled ? 'bg-[var(--tb-success)]' : 'bg-[var(--tb-subtle)]')} />
         <span className={'truncate' + railLabel}>{vault.warning ? 'Vault 警告' : vault.enabled ? '明文 Vault' : 'Vault 关闭'}</span>
         {collapsed && <Icon name="folder" className="hidden size-3.5 min-[840px]:block" />}
       </button>}
 
-      <button type="button" aria-label="搜索" title="搜索与命令 (Ctrl+K)" disabled={!state} onClick={onOpenPalette} className={utilityButton + ' min-[840px]:hidden'}>
-        <Icon name="search" className="size-3.5" />
-      </button>
-      <SyncButton {...{ state, running, enabled, warnings, syncStatus, onManualSync, open }} />
-      <button type="button" aria-label="待办设置" title="待办设置" disabled={!state} onClick={() => open({ type: 'settings' })} className={utilityButton}>
-        <Icon name="settings" className="size-3.5" />
-      </button>
+      <div className={'flex shrink-0 items-center gap-0.5 ' + (collapsed ? 'min-[840px]:flex-col' : '')}>
+        <button type="button" aria-label="搜索" title="搜索与命令 (Ctrl+K)" disabled={!state} onClick={onOpenPalette} className={utilityButton + ' min-[840px]:hidden'}>
+          <Icon name="search" className="size-3.5" />
+        </button>
+        <SyncButton {...{ state, running, enabled, warnings, syncStatus, onManualSync, open }} />
+        <button type="button" aria-label="待办设置" title="待办设置" disabled={!state} onClick={() => open({ type: 'settings' })} className={utilityButton}>
+          <Icon name="settings" className="size-3.5" />
+        </button>
+      </div>
     </div>
 
     {!collapsed &&     <div role="separator" tabIndex={0} aria-orientation="vertical" aria-label="调整侧栏宽度"
@@ -409,13 +412,14 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
 
     <section ref={workspace} data-todo-workspace={domain}
       onScroll={event => { scrollByDomain.current[domain] = event.currentTarget.scrollTop }}
-      className="@container/workspace min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto scroll-smooth bg-[var(--tb-bg)] px-4 py-3.5 motion-reduce:scroll-auto min-[840px]:px-5 min-[840px]:py-4 min-[1200px]:px-6">
+      className="@container/workspace min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto scroll-smooth bg-[var(--tb-bg)] px-4 py-4 motion-reduce:scroll-auto min-[840px]:px-7 min-[840px]:py-6 min-[1200px]:px-9">
+      <div className="mx-auto min-w-0 max-w-[1160px]">
       {error && <Card role="alert" className="mx-auto my-4 grid max-w-md justify-items-start gap-3 border-[var(--tb-border-strong)] bg-[var(--tb-surface)]">
         <div className="flex items-center gap-2 text-[var(--tb-text)]">
-          <Icon name="alert" className="size-4" />
-          <span className="text-[14px] font-semibold">无法读取待办数据</span>
+          <Icon name="alert" className="size-4 text-[var(--tb-danger)]" />
+          <span className="text-[14.5px] font-semibold">无法读取待办数据</span>
         </div>
-        <p className="m-0 text-[13px] leading-relaxed text-[var(--tb-muted)] [overflow-wrap:anywhere]">{error}</p>
+        <p className="m-0 text-[13.5px] leading-relaxed text-[var(--tb-muted)] [overflow-wrap:anywhere]">{error}</p>
         <Button tone="neutral" disabled={reloading} onClick={() => { void loadState() }}>
           {reloading ? '正在重试…' : '重试'}
         </Button>
@@ -427,6 +431,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
       {state && domain === 'reflections' && <Reflections {...{ state, call, toast }} open={setEditor} />}
       {state && domain === 'thinking' && <Thinking {...{ state, call, toast }} open={setEditor} selected={thoughtSelected} onSelect={setThoughtSelected} />}
       {state && domain === 'points' && <Points {...{ state, call, toast }} open={setEditor} />}
+      </div>
     </section>
 
     {state && drawer?.kind === 'todo' && <TodoDrawer key={'todo:' + drawer.id} todoId={drawer.id} state={state} call={call}

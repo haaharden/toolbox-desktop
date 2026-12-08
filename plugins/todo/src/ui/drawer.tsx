@@ -25,16 +25,16 @@ function Detail({ title, onClose, save, remove, children }: {
   }
   return <>
     <Drawer open title={title} onClose={onClose} footer={<div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-      <Button tone="quiet" disabled={pending} onClick={() => setConfirm(true)}><Icon name="trash" />删除</Button>
+      <Button tone="danger" disabled={pending} onClick={() => setConfirm(true)}><Icon name="trash" />删除</Button>
       <Button tone="primary" form={id} type="submit" disabled={pending}>{pending ? '保存中…' : '保存'}</Button>
     </div>}>
       <form id={id} onSubmit={e => {
         e.preventDefault()
         const form = new FormData(e.currentTarget)
         void run(() => save(form))
-      }} className="grid min-w-0 gap-4">
+      }} className="grid min-w-0 gap-4.5">
         {children}
-        {error && <p role="alert" className="m-0 text-[12px] text-[var(--tb-danger)] [overflow-wrap:anywhere]">{error}</p>}
+        {error && <p role="alert" className="m-0 rounded-[8px] border border-solid border-[var(--tb-danger-border)] bg-[var(--tb-danger-surface)] px-3 py-2 text-[12.5px] text-[var(--tb-danger)] [overflow-wrap:anywhere]">{error}</p>}
       </form>
     </Drawer>
     <ConfirmDialog open={confirm} title="删除这条记录？" confirmLabel="删除" cancelLabel="取消" description="此记录将从列表中移除。" onClose={() => setConfirm(false)} onConfirm={() => { void run(remove) }} />
@@ -56,14 +56,17 @@ function TodoDetail({ task, state, call, open, onClose, openDrawer }: {
   return <Detail title="待办详情" onClose={onClose} save={async form => call('quickPatchTodo', { id: task.id, patch: taskForm(form, state.today, initial) })}
     remove={() => call('deleteTodo', { id: task.id })}>
     <TodoFields task={initial} state={state} />
-    {!task.parentId && <Section title="子任务" actions={<Button tone="quiet" className={quiet} onClick={() => open({ type: 'todo', parent: task.id, date: task.planTarget ?? state.today })}>
-      <Icon name="plus" />添加子任务</Button>}>
-      <div className={dividers}>{children.map(child => <div key={child.id} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-2">
-        <Checkbox aria-label={'完成 ' + child.text} checked={child.done} onChange={e => { void call('toggleTodo', { id: child.id, done: e.currentTarget.checked }).catch(() => {}) }} />
-        <button type="button" onClick={() => openDrawer({ kind: 'todo', id: child.id })} className="min-w-[min(6rem,100%)] flex-1 cursor-pointer border-0 bg-transparent p-0 text-left text-[13px] text-[var(--tb-text)] [overflow-wrap:anywhere]">{child.text}</button>
-        <PointBadge points={child.rewardPoints} />
-      </div>)}</div>
-    </Section>}
+    {!task.parentId && <div className="rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5">
+      <Section title="子任务" count={children.length} actions={<Button tone="quiet" className={quiet} onClick={() => open({ type: 'todo', parent: task.id, date: task.planTarget ?? state.today })}>
+        <Icon name="plus" />添加子任务</Button>}>
+        {children.length === 0 ? <p className="m-0 text-[12.5px] text-[var(--tb-subtle)]">还没有子任务，可按步骤拆分。</p>
+          : <div className={dividers}>{children.map(child => <div key={child.id} className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 py-2.5">
+          <Checkbox aria-label={'完成 ' + child.text} checked={child.done} onChange={e => { void call('toggleTodo', { id: child.id, done: e.currentTarget.checked }).catch(() => {}) }} />
+          <button type="button" onClick={() => openDrawer({ kind: 'todo', id: child.id })} className={'min-w-[min(6rem,100%)] flex-1 cursor-pointer border-0 bg-transparent p-0 text-left text-[13.5px] [overflow-wrap:anywhere] ' + (child.done ? 'text-[var(--tb-muted)] line-through' : 'text-[var(--tb-text)]')}>{child.text}</button>
+          <PointBadge points={child.rewardPoints} />
+        </div>)}</div>}
+      </Section>
+    </div>}
   </Detail>
 }
 
@@ -86,14 +89,17 @@ function PlanDetail({ plan, call, onClose }: { plan: Plan; call: Call; onClose: 
     <TextField label="标题" name="title" value={initial.title} required />
     <TextField label="备注" name="note" value={initial.note} area rows={4} autoGrow />
     <TextField label="完成加分 (默认 0)" name="rewardPoints" type="number" value={initial.rewardPoints} />
-    <Section title="里程碑" actions={<Button tone="quiet" className={quiet} onClick={() => {
-      setMilestones(rows => [...rows, { id: crypto.randomUUID(), title: '', done: false }])
-    }}><Icon name="plus" />添加里程碑</Button>}>
-      <div className="grid min-w-0 gap-1.5">{milestones.map((row, index) => <div key={row.id} className="flex min-w-0 items-center gap-2">
-        <Checkbox aria-label={'完成里程碑 ' + (index + 1)} checked={row.done} onChange={e => change(row.id, { done: e.currentTarget.checked })} />
-        <Input aria-label={'里程碑 ' + (index + 1)} value={row.title} placeholder="里程碑名称" className="min-w-0 flex-1" onChange={e => change(row.id, { title: e.currentTarget.value })} />
-        <IconButton label={'移除里程碑 ' + (index + 1)} className={quiet} onClick={() => setMilestones(items => items.filter(item => item.id !== row.id))}><Icon name="close" /></IconButton>
-      </div>)}</div>
-    </Section>
+    <div className="rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5">
+      <Section title="里程碑" count={milestones.length} actions={<Button tone="quiet" className={quiet} onClick={() => {
+        setMilestones(rows => [...rows, { id: crypto.randomUUID(), title: '', done: false }])
+      }}><Icon name="plus" />添加里程碑</Button>}>
+        {milestones.length === 0 ? <p className="m-0 text-[12.5px] text-[var(--tb-subtle)]">添加关键节点，跟踪推进进度。</p>
+          : <div className="grid min-w-0 gap-2">{milestones.map((row, index) => <div key={row.id} className="flex min-w-0 items-center gap-2">
+          <Checkbox aria-label={'完成里程碑 ' + (index + 1)} checked={row.done} onChange={e => change(row.id, { done: e.currentTarget.checked })} />
+          <Input aria-label={'里程碑 ' + (index + 1)} value={row.title} placeholder="里程碑名称" className="min-w-0 flex-1 !bg-[var(--tb-surface)]" onChange={e => change(row.id, { title: e.currentTarget.value })} />
+          <IconButton label={'移除里程碑 ' + (index + 1)} className={quiet} onClick={() => setMilestones(items => items.filter(item => item.id !== row.id))}><Icon name="close" /></IconButton>
+        </div>)}</div>}
+      </Section>
+    </div>
   </Detail>
 }

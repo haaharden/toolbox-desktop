@@ -98,6 +98,14 @@ export async function todoSmoke() {
     assert(!frame.isEmpty())
     await writeFile(join(target, name + '.png'), frame.toPNG())
   }
+  async function shotBoth(name: string) {
+    if (!shotDir) return
+    await theme('dark')
+    await shot(name + '-dark')
+    await theme('light')
+    await shot(name + '-light')
+    await theme('dark')
+  }
   const task = (row: Todo) => '[data-todo-id="' + row.id + '"]'
   const field = (topic: ReflectionTopic) => '[data-reflection-topic="' + topic.id + '"] textarea'
   const quick = 'input[aria-label="添加待办"]'
@@ -185,6 +193,7 @@ export async function todoSmoke() {
 
   await click('[data-focus-toggle]')
   await has('[data-focus-toggle]', '停止专注')
+  await shot('today-focus-running-dark')
   assert((await snapshot()).settings.focusTracker.runningStartedAt !== null)
   await click('[data-focus-toggle]')
   await has('[data-focus-toggle]', '开始专注')
@@ -295,7 +304,7 @@ export async function todoSmoke() {
   await click('[data-plan-category="' + category.id + '"]')
   await has('[data-plan-id="' + project.id + '"]', '+25分')
   assert.equal(await evaluate(`${query(workspace)}.textContent.includes('全部方向') || ${query(workspace)}.textContent.includes('近期排期')`), false)
-  await shot('plans-dark')
+  await shotBoth('plans')
   await click('[data-plan-id="' + project.id + '"] button')
   await wait('[data-ui-drawer] input[aria-label="里程碑 1"]')
   await button('保存', '[data-ui-drawer]')
@@ -304,7 +313,7 @@ export async function todoSmoke() {
   await show('reflections')
   await until(query(field(mood)) + '.value === "写下来的那一刻。"')
   await has('[data-reflection-total]', '+15分')
-  await shot('reflections-dark')
+  await shotBoth('reflections')
   await click('[data-reflection-date="' + addDays(today, -1) + '"]')
   await until(query(field(food)) + '.value.includes("清炒时蔬")')
   await click('[data-reflection-date="' + today + '"]')
@@ -314,6 +323,7 @@ export async function todoSmoke() {
   await show('thinking')
   await wait('textarea[aria-label="思考正文"]')
   assert.equal(await evaluate(`${query(workspace)}.textContent.includes('每日复盘')`), false)
+  await shotBoth('thinking')
   await fill('textarea[aria-label="思考正文"]', '保留为长文。')
   await has('[data-thinking-view]', '已保存')
 
@@ -324,7 +334,7 @@ export async function todoSmoke() {
   const penalty = (await snapshot()).docs.rewards.rules.find(row => row.name === '咬手指')!
   await button('扣 5 分', '[data-point-rule="' + penalty.id + '"]')
   await until(`${query('[data-points-ledger]')}.textContent.includes('咬手指')`)
-  await shot('points-dark')
+  await shotBoth('points')
   const applied = (await snapshot()).docs.rewards.ledger.find(row => row.ruleId === penalty.id && row.revokedAt === null)!
   const entry = '[data-ledger-id="' + applied.id + '"]'
   const visibleCount = await evaluate<number>('document.querySelectorAll("[data-ledger-id]").length')

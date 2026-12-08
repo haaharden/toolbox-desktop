@@ -8,7 +8,7 @@ export type { DrawerProps, DrawerSize } from './drawer'
 
 const classes = (...list: (string | undefined | false)[]) => list.filter(Boolean).join(' ')
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--tb-warm)]'
-const field = 'box-border min-w-0 w-full rounded-[var(--tb-radius-sm)] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] px-3 py-2 font-[inherit] text-[14px] leading-5 text-[var(--tb-text)] placeholder:text-[var(--tb-subtle)] transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none focus:border-[var(--tb-warm)] focus:outline-none focus:ring-3 focus:ring-[var(--tb-warm-surface)] disabled:opacity-55'
+const field = 'box-border min-w-0 w-full rounded-[var(--tb-radius-sm)] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface-subtle)] px-3 py-2 font-[inherit] text-[14px] leading-[1.55] text-[var(--tb-text)] placeholder:text-[var(--tb-subtle)] transition-[background-color,border-color,box-shadow] duration-150 motion-reduce:transition-none hover:border-[var(--tb-control-border)] focus:border-[var(--tb-warm)] focus:bg-[var(--tb-surface)] focus:outline-none focus:ring-3 focus:ring-[var(--tb-warm-surface)] disabled:opacity-55'
 
 function mergeRefs<T>(...refs: (Ref<T> | undefined)[]) {
   return (node: T | null) => {
@@ -26,17 +26,18 @@ function CloseIcon() {
 }
 
 export function Card({ className, ...props }: ComponentPropsWithoutRef<'div'>) {
-  return <div className={classes('rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-4 shadow-[var(--tb-shadow-sm)]', className)} {...props} />
+  return <div className={classes('rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-5 shadow-[var(--tb-shadow-sm)]', className)} {...props} />
 }
 
-type Tone = 'primary' | 'neutral' | 'quiet' | 'danger'
+type Tone = 'primary' | 'warm' | 'neutral' | 'quiet' | 'danger'
 const buttonTones: Record<Tone, string> = {
   primary: 'border-transparent bg-[var(--tb-accent)] font-semibold text-[var(--tb-accent-fg)] shadow-[var(--tb-shadow-xs)] enabled:hover:bg-[var(--tb-accent-hover)]',
-  neutral: 'border-[var(--tb-border-strong)] bg-[var(--tb-surface)] font-medium text-[var(--tb-text)] shadow-[var(--tb-shadow-xs)] enabled:hover:bg-[var(--tb-surface-2)]',
+  warm: 'border-transparent bg-[var(--tb-warm)] font-semibold text-[var(--tb-warm-fg)] shadow-[var(--tb-warm-glow)] enabled:hover:bg-[var(--tb-warm-hover)]',
+  neutral: 'border-[var(--tb-border-strong)] bg-[var(--tb-surface)] font-medium text-[var(--tb-text)] shadow-[var(--tb-shadow-xs)] enabled:hover:border-[var(--tb-control-border)] enabled:hover:bg-[var(--tb-surface-2)]',
   quiet: 'border-transparent bg-transparent font-normal text-[var(--tb-muted)] enabled:hover:bg-[var(--tb-nav-hover)] enabled:hover:text-[var(--tb-text)]',
-  danger: 'border-[var(--tb-border-strong)] bg-[var(--tb-surface)] font-medium text-[var(--tb-danger)] enabled:hover:border-[var(--tb-danger)] enabled:hover:bg-[var(--tb-danger-surface)]',
+  danger: 'border-[var(--tb-danger-border)] bg-[var(--tb-surface)] font-medium text-[var(--tb-danger)] enabled:hover:border-[var(--tb-danger)] enabled:hover:bg-[var(--tb-danger-surface)]',
 }
-const button = 'tb-button box-border inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 border border-solid font-[inherit] text-[13px] transition-[background-color,border-color,color,transform] duration-150 motion-reduce:transition-none enabled:active:scale-[0.985] disabled:cursor-default disabled:opacity-38 ' + focus
+const button = 'tb-button box-border inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 border border-solid font-[inherit] text-[13px] transition-[background-color,border-color,color,box-shadow,transform] duration-150 motion-reduce:transition-none enabled:active:scale-[0.98] disabled:cursor-default disabled:opacity-38 ' + focus
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { tone?: Tone }
 
@@ -112,8 +113,9 @@ export function Textarea({ className, autoGrow = false, maxHeight = 320, ref, on
 }
 
 const checkboxBorders = {
-  default: 'border-[var(--tb-checkbox-border)] hover:border-[var(--tb-text)]/65',
+  default: 'border-[var(--tb-checkbox-border)] hover:border-[var(--tb-text)]/70',
   warm: 'border-[var(--tb-warm)]/80 hover:border-[var(--tb-warm)]',
+  success: 'border-[var(--tb-checkbox-border)] hover:border-[var(--tb-success)] checked:!border-[var(--tb-success)] checked:!bg-[var(--tb-success)]',
   warning: 'border-[var(--tb-warning)]/85 hover:border-[var(--tb-warning)]',
   danger: 'border-[var(--tb-danger)]/85 hover:border-[var(--tb-danger)]',
 }
@@ -125,16 +127,16 @@ export function Checkbox({ children, className, shape = 'square', tone = 'defaul
 }) {
   const circle = shape === 'circle'
   const radius = circle ? 'rounded-full' : 'rounded-[5px]'
-  const size = circle ? 'size-[18px]' : 'size-4'
-  const fill = circle ? 'bg-transparent' : 'bg-[var(--tb-surface)]'
+  const size = circle ? 'size-[19px]' : 'size-[17px]'
+  const fill = circle ? 'bg-transparent' : 'bg-[var(--tb-surface-subtle)]'
   return <label className={classes('inline-flex min-w-0 cursor-pointer items-center gap-2.5 text-[14px] [overflow-wrap:anywhere] has-disabled:cursor-default', circle && !children && '-m-1.5 p-1.5', className)}>
     <span className={classes('relative inline-flex shrink-0 transition-transform duration-150 motion-reduce:transition-none active:scale-90', size)}>
       <input {...props} type="checkbox" className={classes(
-        'peer m-0 cursor-inherit appearance-none border-[1.5px] border-solid transition-[background-color,border-color] duration-150 motion-reduce:transition-none checked:border-[var(--tb-accent)] checked:bg-[var(--tb-accent)] disabled:opacity-50 forced-colors:appearance-auto',
+        'peer m-0 cursor-inherit appearance-none border-[1.5px] border-solid transition-[background-color,border-color,box-shadow] duration-150 motion-reduce:transition-none checked:border-[var(--tb-accent)] checked:bg-[var(--tb-accent)] disabled:opacity-50 forced-colors:appearance-auto',
         checkboxBorders[tone], fill, size, radius, focus,
       )} />
-      <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"
-        className={classes('pointer-events-none absolute inset-0 hidden text-[var(--tb-accent-fg)] peer-checked:block peer-disabled:opacity-55 forced-colors:invisible', size)}>
+      <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"
+        className={classes('pointer-events-none absolute inset-0 hidden peer-checked:block peer-disabled:opacity-55 forced-colors:invisible', tone === 'success' ? 'text-white' : 'text-[var(--tb-accent-fg)]', size)}>
         <path d="m4.2 8.2 2.4 2.4L11.8 5.2" />
       </svg>
     </span>
@@ -252,12 +254,12 @@ export function Dialog({ open, title, leading, footer, formProps, children, onCl
       if (!startedOutside || event.target !== dialog || dialog.querySelector('[data-ui-popover]')) return
       if (outsideDialog(dialog, event.clientX, event.clientY)) onClose()
     }}
-    className={classes('box-border m-auto max-w-none overflow-hidden rounded-[var(--tb-radius-lg)] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] p-0 text-[var(--tb-text)] shadow-[var(--tb-shadow-lg)] backdrop:bg-[var(--tb-overlay)] focus:outline-none', dialogWidths[size])}>
+    className={classes('box-border m-auto max-w-none overflow-hidden rounded-[var(--tb-radius-lg)] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] p-0 text-[var(--tb-text)] shadow-[var(--tb-shadow-lg)] backdrop:bg-[var(--tb-overlay)] backdrop:backdrop-blur-[2px] focus:outline-none', dialogWidths[size])}>
     <div className="flex max-h-[min(calc(100dvh-2rem),780px)] flex-col">
-      <header className="flex shrink-0 items-center justify-between gap-3 border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-3.5">
-        <div className="flex min-w-0 items-center gap-2">
+      <header className="flex shrink-0 items-center justify-between gap-3 border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-4">
+        <div className="flex min-w-0 items-center gap-2.5">
           {leading}
-          <h2 id={titleId} className="m-0 min-w-0 font-[family-name:var(--tb-display)] text-[16px] font-semibold [overflow-wrap:anywhere]">{title}</h2>
+          <h2 id={titleId} className="m-0 min-w-0 font-[family-name:var(--tb-display)] text-[16px] font-semibold tracking-[-0.01em] [overflow-wrap:anywhere]">{title}</h2>
         </div>
         <IconButton label="关闭" onClick={onClose}><CloseIcon /></IconButton>
       </header>
