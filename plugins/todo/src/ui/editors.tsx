@@ -6,8 +6,8 @@ import { addDays, dayKey, dayMs, isToday, localZone, wallToEpoch } from '../date
 import { live } from '../model'
 import type { Habit, Plan, RewardRule, Snapshot, Todo } from '../model'
 import { Icon } from './icons'
-import { EditorDialog, Field, FieldGroup, Options, TextField, contentText, dividers, errorText, formCheck, formNumber, formOptional, formText, horizonLabels, localDateTime,
-  localTime, moodLabels, muted, recurrenceLabels, statusLabels, triggerLabels, weekdayLabels } from './shared'
+import { EditorDialog, Field, FieldGroup, Options, TextField, contentText, dividers, energyLabels, errorText, formCheck, formNumber, formOptional, formText, horizonLabels, localDateTime,
+  localTime, moodLabels, muted, planColorPalette, planStageLabels, planWeightLabels, priorityLabels, recurrenceLabels, statusLabels, triggerLabels, weekdayLabels } from './shared'
 import type { Call, Editor, EditorActions, Open } from './shared'
 
 function RecordSelector({ name, label, value, records, emptyLabel = '不限', missingLabel = '原记录已删除' }: {
@@ -45,9 +45,17 @@ function Days({ value }: { value: number[] }) {
 
 const weekdays = (form: FormData) => form.getAll('weekday').map(Number)
 function todoForm(form: FormData) {
+  const priority = formOptional(form, 'priority')
+  const energy = formOptional(form, 'energy')
+  const bucket = formOptional(form, 'bucket')
+  const nextStep = form.has('nextStep') ? formText(form, 'nextStep') : undefined
   return { text: formText(form, 'text'), planId: formOptional(form, 'planId'), categoryId: formOptional(form, 'categoryId'),
     pinned: formCheck(form, 'pinned'), planScope: formOptional(form, 'planScope'), planTarget: formOptional(form, 'planTarget'),
     strongAlert: formCheck(form, 'strongAlert'),
+    ...(priority ? { priority } : {}),
+    ...(form.has('energy') ? { energy } : {}),
+    ...(nextStep !== undefined ? { nextStep } : {}),
+    ...(bucket ? { bucket } : {}),
     reminder: formCheck(form, 'hasReminder') ? { date: formText(form, 'reminderDate'), time: formText(form, 'time'),
       repeat: { kind: formText(form, 'repeat'), interval: formNumber(form, 'interval') ?? 1, weekdays: weekdays(form) } } : null }
 }
@@ -151,8 +159,8 @@ function SubtasksCard({ parentId, state, call, onEditSubtask }: {
   </section>
 }
 
-function TodoFields({ item: current, state, call, onEditSubtask }: {
-  item?: Todo; state: Snapshot; call: Call; onEditSubtask: (id: string) => void
+function TodoFields({ item: current, defaultBucket, state, call, onEditSubtask }: {
+  item?: Todo; defaultBucket?: 'active' | 'radar'; state: Snapshot; call: Call; onEditSubtask: (id: string) => void
 }) {
   const [{ item, today, tomorrow, reminderAt }] = useState(() => {
     const reminder = current?.reminder
@@ -218,6 +226,12 @@ function TodoFields({ item: current, state, call, onEditSubtask }: {
 
   return <>
     <TextField name="text" label="待办内容" value={item?.text} required area rows={2} autoGrow autoFocus />
+    <TextField name="nextStep" label="最小第一步" value={item?.nextStep} placeholder="例如：打开文件写下前两行…" />
+    <div className="grid min-w-0 grid-cols-3 gap-2">
+      <Options name="priority" label="优先级" value={item?.priority ?? 'p2'} choices={priorityLabels} />
+      <Options name="energy" label="精力档位" value={item?.energy ?? ''} choices={{ '': '未设置', ...energyLabels }} />
+      <Options name="bucket" label="执行归属" value={item?.bucket ?? defaultBucket ?? 'active'} choices={{ active: '活跃执行', radar: '远期雷达' }} />
+    </div>
     {item && !item.parentId && <SubtasksCard parentId={item.id} {...{ state, call, onEditSubtask }} />}
     <div className="grid min-w-0 gap-1.5">
       <span className="text-[13px] leading-tight font-semibold text-[var(--tb-text)]">排期</span>
@@ -305,7 +319,7 @@ const periodPlaceholders: Record<'month' | 'quarter' | 'year', string> = {
   year: '例如 2027',
 }
 
-function PlanFields({ item, today }: { item?: Plan; today: string }) {
+function PlanFields({ item, defaultStage, isSubplan, today }: { item?: Plan; defaultStage?: 'now' | 'next' | 'later'; isSubplan: boolean; today: string }) {
   const [horizon, setHorizon] = useState<Plan['horizonType']>(item?.horizonType ?? 'open')
   const [periodKey, setPeriodKey] = useState(item?.periodKey ?? '')
   function changeHorizon(next: Plan['horizonType']) {
@@ -317,9 +331,15 @@ function PlanFields({ item, today }: { item?: Plan; today: string }) {
     <TextField name="title" label="规划标题" value={item?.title} required autoFocus />
     <TextField name="note" label="备注" value={item?.note} area rows={3} autoGrow />
     <div className="grid min-w-0 grid-cols-2 gap-2.5">
+      <Options name="stage" label="时间视角" value={item?.stage ?? defaultStage ?? 'now'} choices={planStageLabels} />
+      {!isSubplan ? <Options name="weight" label="赛道权重" value={item?.weight ?? 'primary'} choices={planWeightLabels} />
+        : <Options name="color" label="色标" value={item?.color ?? 'pine'} choices={Object.fromEntries(Object.entries(planColorPalette).map(([k, v]) => [k, v.label])) as Record<string, string>} />}
+    </div>
+    <div className="grid min-w-0 grid-cols-2 gap-2.5">
       <Options name="status" label="状态" value={item?.done ? 'completed' : item?.status ?? 'active'} choices={statusLabels} />
       <Options name="horizonType" label="周期" value={horizon} onChange={changeHorizon} choices={horizonLabels} />
     </div>
+    {!isSubplan && <Options name="color" label="色标" value={item?.color ?? 'pine'} choices={Object.fromEntries(Object.entries(planColorPalette).map(([k, v]) => [k, v.label])) as Record<string, string>} />}
     {horizon === 'custom' && <FieldGroup label="目标日期">{labelId =>
       <DatePicker name="periodKey" today={today} value={periodKey} onChange={setPeriodKey} clearable placeholder="选择目标日期" aria-labelledby={labelId} />
     }</FieldGroup>}
@@ -380,35 +400,61 @@ function RuleFields({ item, state }: { item?: RewardRule; state: Snapshot }) {
 function SettingsFields({ state, call }: { state: Snapshot; call: Call }) {
   const [testing, setTesting] = useState(false)
   const [verified, setVerified] = useState(false)
+  const [syncingVault, setSyncingVault] = useState(false)
   const s = state.settings
+  const v = state.vault
   return <>
-    <Checkbox name="githubSyncEnabled" defaultChecked={s.githubSyncEnabled}>启用 GitHub 同步</Checkbox>
-    <TextField name="githubSyncRepo" label="私有仓库" value={s.githubSyncRepo} placeholder="owner/repo" />
-    <TextField name="pat" label="GitHub 访问令牌" placeholder={state.hasPat ? '已配置' : '输入访问令牌'} type="password" />
-    {state.hasPat && <Checkbox name="clearPat">清除令牌并断开</Checkbox>}
-    <div className="flex flex-wrap items-center gap-2">
-      <Button disabled={testing} onClick={event => {
-        if (!event.currentTarget.form) return
-        const data = new FormData(event.currentTarget.form)
-        setVerified(false)
-        setTesting(true)
-        void call('testConnection', { repo: formText(data, 'githubSyncRepo'), pat: formText(data, 'pat') })
-          .then(() => setVerified(true), () => {}).finally(() => setTesting(false))
-      }}>{testing ? '测试中…' : '测试连接'}</Button>
-      <Button disabled={!s.githubSyncEnabled || state.sync.running} onClick={() => { void call('sync') }}>立即同步</Button>
-      {verified && <Badge tone="success">连接成功</Badge>}
-    </div>
-    {s.lastSyncAt !== null && <p className={muted + ' tabular-nums'}>上次成功同步 {localDateTime.format(s.lastSyncAt)}</p>}
-    {Object.values(state.sync.warnings).length > 0 && <div role="status" className="grid gap-1 text-[13px] text-[var(--tb-warning)]">
-      {Object.entries(state.sync.warnings).map(([key, value]) => <p key={key} className="m-0 [overflow-wrap:anywhere]">{errorText(value)}</p>)}
-    </div>}
+    <section className="grid gap-2.5 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[13px] font-semibold text-[var(--tb-text)]">本地 Markdown Vault</span>
+        <Badge tone={!v.enabled ? 'muted' : v.warning ? 'warning' : 'success'}>
+          {!v.enabled ? '未启用' : v.warning ? '有解析警告' : '双向同步中'}
+        </Badge>
+      </div>
+      <Checkbox name="vaultEnabled" defaultChecked={s.vaultEnabled}>启用本地 Markdown 明文双向镜像</Checkbox>
+      <TextField name="vaultPath" label="Vault 目录路径（留空使用默认目录）" value={s.vaultPath} placeholder={v.path} />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button disabled={!v.enabled || syncingVault} onClick={() => {
+          setSyncingVault(true)
+          void call('syncVault').finally(() => setSyncingVault(false))
+        }}>{syncingVault ? '同步中…' : '立即同步 Vault'}</Button>
+        <Button disabled={!v.enabled} onClick={() => { void call('openVault') }}>打开明文目录</Button>
+      </div>
+      {v.lastSyncedAt !== null && <p className={muted + ' !text-[12px] tabular-nums'}>上次 Vault 同步 {localDateTime.format(v.lastSyncedAt)}</p>}
+      {v.warning && <p role="status" className="m-0 text-[12px] text-[var(--tb-warning)] [overflow-wrap:anywhere]">{v.warning}</p>}
+    </section>
+
+    <section className="grid gap-2.5 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3">
+      <span className="text-[13px] font-semibold text-[var(--tb-text)]">GitHub 云端同步</span>
+      <Checkbox name="githubSyncEnabled" defaultChecked={s.githubSyncEnabled}>启用 GitHub 同步</Checkbox>
+      <TextField name="githubSyncRepo" label="私有仓库" value={s.githubSyncRepo} placeholder="owner/repo" />
+      <TextField name="pat" label="GitHub 访问令牌" placeholder={state.hasPat ? '已配置' : '输入访问令牌'} type="password" />
+      {state.hasPat && <Checkbox name="clearPat">清除令牌并断开</Checkbox>}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button disabled={testing} onClick={event => {
+          if (!event.currentTarget.form) return
+          const data = new FormData(event.currentTarget.form)
+          setVerified(false)
+          setTesting(true)
+          void call('testConnection', { repo: formText(data, 'githubSyncRepo'), pat: formText(data, 'pat') })
+            .then(() => setVerified(true), () => {}).finally(() => setTesting(false))
+        }}>{testing ? '测试中…' : '测试连接'}</Button>
+        <Button disabled={!s.githubSyncEnabled || state.sync.running} onClick={() => { void call('sync') }}>立即同步</Button>
+        {verified && <Badge tone="success">连接成功</Badge>}
+      </div>
+      {s.lastSyncAt !== null && <p className={muted + ' !text-[12px] tabular-nums'}>上次成功同步 {localDateTime.format(s.lastSyncAt)}</p>}
+      {Object.values(state.sync.warnings).length > 0 && <div role="status" className="grid gap-1 text-[12px] text-[var(--tb-warning)]">
+        {Object.entries(state.sync.warnings).map(([key, value]) => <p key={key} className="m-0 [overflow-wrap:anywhere]">{errorText(value)}</p>)}
+      </div>}
+    </section>
+
     <Checkbox name="showDone" defaultChecked={s.showDone}>显示已完成待办</Checkbox>
   </>
 }
 
 export function Edit({ editor, state, call, close, open }: { editor: Editor; state: Snapshot; call: Call; close: () => void; open?: Open }) {
   const actionsRef = useRef<EditorActions | null>(null)
-  const { type, id, parent, template } = editor
+  const { type, id, parent, template, bucket, stage } = editor
   const data = state.docs
   let title: string, leading: ReactNode, children: ReactNode, save: (form: FormData, initial: FormData) => Promise<unknown>
   let remove: (() => Promise<unknown>) | undefined
@@ -427,7 +473,7 @@ export function Edit({ editor, state, call, close, open }: { editor: Editor; sta
           onClick={() => navigateTodo(owningParent.id)}><Icon name="back" />返回父任务</Button>
       }
       save = (form, initial) => saveTodoForm(id, form, initial, call)
-      children = <><TodoFields {...{ item, state, call }} onEditSubtask={navigateTodo} />{item && !item.done && <div className="flex flex-wrap gap-1">
+      children = <><TodoFields {...{ item, state, call }} defaultBucket={bucket} onEditSubtask={navigateTodo} />{item && !item.done && <div className="flex flex-wrap gap-1">
         <Button tone="quiet" onClick={() => { void call('postpone', { ids: [item.id] }).then(close, () => {}) }}>顺延今日</Button>
         {item.reminder && item.reminder.repeat.kind !== 'none' && <Button tone="quiet"
           onClick={() => { void call('toggleTodo', { id: item.id, permanent: true }).then(close, () => {}) }}>永久结束重复</Button>}
@@ -446,18 +492,28 @@ export function Edit({ editor, state, call, close, open }: { editor: Editor; sta
     }
     case 'plan': {
       const item = data.todos.plans.find(value => value.id === id)
+      const isSubplan = Boolean(item?.parentId ?? parent)
       title = item ? '编辑规划' : parent ? '新建子规划' : '新建规划'
-      children = <PlanFields item={item} today={state.today} />
+      children = <PlanFields item={item} defaultStage={stage} isSubplan={isSubplan} today={state.today} />
       save = form => call('savePlan', { id, parentId: item?.parentId ?? parent ?? null, title: formText(form, 'title'), note: formText(form, 'note'),
         status: formText(form, 'status'), horizonType: formText(form, 'horizonType'), periodKey: formText(form, 'horizonType') === 'open' ? null : formOptional(form, 'periodKey'),
+        stage: formOptional(form, 'stage') ?? 'now',
+        ...(isSubplan ? {} : { weight: formOptional(form, 'weight') ?? 'primary' }),
+        color: formOptional(form, 'color') ?? item?.color ?? 'pine',
         pinned: formCheck(form, 'pinned') })
       if (id) remove = () => call('deletePlan', { id })
       break
     }
     case 'focus':
-      title = '编辑阶段聚焦'
-      children = <TextField name="text" label="当前重点" value={data.todos.stageFocus.text} area rows={4} autoGrow autoFocus />
-      save = form => call('saveFocus', { text: formText(form, 'text') })
+      title = '编辑北极星与护栏'
+      children = <>
+        <TextField name="text" label="当前北极星方向" value={data.todos.stageFocus.text} area rows={3} autoGrow autoFocus />
+        <TextField name="guardrails" label="护栏原则（每行一条）" value={data.todos.stageFocus.guardrails.join('\n')} area rows={3} autoGrow placeholder="例如：23:30 前合上电脑" />
+      </>
+      save = form => call('saveFocus', {
+        text: formText(form, 'text'),
+        guardrails: formText(form, 'guardrails').split(/\r?\n/).map(line => line.trim()).filter(Boolean),
+      })
       break
     case 'thought': {
       const item = data.thoughts.thoughts.find(value => value.id === id)
@@ -477,14 +533,17 @@ export function Edit({ editor, state, call, close, open }: { editor: Editor; sta
       title = item ? '编辑日记' : '新建日记'
       size = 'lg'
       children = <><TextField name="title" label="标题" value={item?.title ?? suggested?.title} autoFocus />
-        <div className="grid min-w-0 grid-cols-2 gap-2.5">
+        <div className="grid min-w-0 grid-cols-3 gap-2">
           <FieldGroup label="日期">{labelId =>
             <DatePicker name="dateKey" today={state.today} defaultValue={item?.dateKey ?? state.today} required aria-labelledby={labelId} />
           }</FieldGroup>
           <Options name="mood" label="心情" value={item?.mood ?? ''} choices={{ '': '无', ...moodLabels }} />
+          <Options name="energyLevel" label="精力 (1–5)" value={item?.energyLevel != null ? String(item.energyLevel) : ''} choices={{ '': '未设', '1': '1 很低', '2': '2 偏低', '3': '3 平稳', '4': '4 充沛', '5': '5 极佳' }} />
         </div>
-        <TextField name="content" label="正文" value={item?.content ?? suggested?.body} area rows={8} autoGrow maxHeight={420} required /></>
-      save = form => call('saveJournal', { id, title: formText(form, 'title'), dateKey: formText(form, 'dateKey'), mood: formOptional(form, 'mood'), content: formText(form, 'content') })
+        <TextField name="tomorrowOneThing" label="明天最重要的一件事" value={item?.tomorrowOneThing} placeholder="只写一件最值得推进的事…" />
+        <TextField name="content" label="正文" value={item?.content ?? suggested?.body} area rows={7} autoGrow maxHeight={400} required /></>
+      save = form => call('saveJournal', { id, title: formText(form, 'title'), dateKey: formText(form, 'dateKey'), mood: formOptional(form, 'mood'),
+        energyLevel: formNumber(form, 'energyLevel'), tomorrowOneThing: formText(form, 'tomorrowOneThing'), content: formText(form, 'content') })
       if (id) remove = () => call('deleteJournal', { id })
       break
     }
@@ -531,6 +590,7 @@ export function Edit({ editor, state, call, close, open }: { editor: Editor; sta
         const disconnect = formCheck(form, 'clearPat')
         return call('configure', { githubSyncEnabled: !disconnect && formCheck(form, 'githubSyncEnabled'),
           githubSyncRepo: formText(form, 'githubSyncRepo'), showDone: formCheck(form, 'showDone'),
+          vaultEnabled: formCheck(form, 'vaultEnabled'), vaultPath: formText(form, 'vaultPath'),
           pat: disconnect ? null : formText(form, 'pat') || undefined })
       }
       break
