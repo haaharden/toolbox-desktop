@@ -3,6 +3,7 @@ import { Badge, Button, Checkbox, EmptyState, IconButton, Input } from '@toolbox
 import { live, planDone } from '../model'
 import type { Plan, Snapshot } from '../model'
 import { Icon } from './icons'
+import type { PlanMilestones } from './pendingField'
 import {
   PageTitle,
   appendGroup,
@@ -64,8 +65,9 @@ function indexPlans(data: Snapshot['docs']['todos']) {
   return { plans, byId, roots, subplansByParent, linkedTasks, progressById }
 }
 
-function PlanCard({ plan, parent, progress, activeTaskCount, call, open, openDrawer, toast }: {
+function PlanCard({ plan, parent, progress, activeTaskCount, call, open, openDrawer, toast, planMilestones }: {
   plan: Plan
+  planMilestones: PlanMilestones
   parent?: Plan
   progress: number
   activeTaskCount: number
@@ -79,11 +81,15 @@ function PlanCard({ plan, parent, progress, activeTaskCount, call, open, openDra
   const done = planDone(plan)
   const stage = effectivePlanStage(plan)
   const weight = effectivePlanWeight(plan)
-  const msDone = plan.milestones.filter(m => m.done).length
+  const milestones = planMilestones.get(plan)
+  const msDone = milestones.filter(m => m.done).length
+
+  function editMilestones(update: Parameters<PlanMilestones['edit']>[1]) {
+    void planMilestones.edit(plan, update).catch(() => { /* RPC wrapper shows toast */ })
+  }
 
   function toggleMilestone(mid: string) {
-    const next = plan.milestones.map(m => m.id === mid ? { ...m, done: !m.done } : m)
-    void call('savePlan', { id: plan.id, milestones: next })
+    editMilestones(current => current.map(m => m.id === mid ? { ...m, done: !m.done } : m))
   }
 
   function addMilestone() {
@@ -92,7 +98,7 @@ function PlanCard({ plan, parent, progress, activeTaskCount, call, open, openDra
     const id = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'ms-' + Date.now()
     setMsDraft('')
     setAddingMs(false)
-    void call('savePlan', { id: plan.id, milestones: [...plan.milestones, { id, title, done: false }] })
+    editMilestones(current => [...current, { id, title, done: false }])
   }
 
   return <article data-plan-card data-plan-id={plan.id}
@@ -127,7 +133,7 @@ function PlanCard({ plan, parent, progress, activeTaskCount, call, open, openDra
     <div className="grid gap-1.5">
       <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--tb-subtle)] tabular-nums">
         <div className="flex items-center gap-2">
-          <span>里程碑 {msDone}/{plan.milestones.length}</span>
+          <span>里程碑 {msDone}/{milestones.length}</span>
           {activeTaskCount > 0 && <span>关联待办 {activeTaskCount}</span>}
         </div>
         <span>{progress}%</span>
@@ -137,16 +143,16 @@ function PlanCard({ plan, parent, progress, activeTaskCount, call, open, openDra
         <div className={'h-full rounded-full transition-[width] duration-300 ' + (done ? 'bg-[var(--tb-success)]' : 'bg-[var(--tb-warm)]')}
           style={{ width: `${progress}%` }} />
       </div>
-      {plan.milestones.length > 0 && <div className="mt-0.5 grid gap-1">
-        {plan.milestones.slice(0, 4).map(ms => <div key={ms.id} className="flex min-w-0 items-start gap-1.5">
+      {milestones.length > 0 && <div className="mt-0.5 grid gap-1">
+        {milestones.slice(0, 4).map(ms => <div key={ms.id} className="flex min-w-0 items-start gap-1.5">
           <Checkbox shape="square" checked={ms.done} aria-label={'里程碑 ' + ms.title}
             onChange={() => toggleMilestone(ms.id)} className="!gap-1.5 !text-[12px]">
             <span className={'min-w-0 [overflow-wrap:anywhere] ' + (ms.done ? 'text-[var(--tb-subtle)] line-through' : 'text-[var(--tb-muted)]')}>{ms.title}</span>
           </Checkbox>
         </div>)}
-        {plan.milestones.length > 4 && <button type="button" onClick={() => openDrawer({ kind: 'plan', id: plan.id })}
+        {milestones.length > 4 && <button type="button" onClick={() => openDrawer({ kind: 'plan', id: plan.id })}
           className="cursor-pointer border-0 bg-transparent p-0 text-left text-[11px] text-[var(--tb-subtle)] hover:text-[var(--tb-text)]">
-          查看全部 {plan.milestones.length} 个里程碑…
+          查看全部 {milestones.length} 个里程碑…
         </button>}
       </div>}
       {addingMs ? <div className="flex items-center gap-1 pt-0.5">
@@ -188,7 +194,7 @@ function PlanCard({ plan, parent, progress, activeTaskCount, call, open, openDra
   </article>
 }
 
-export function Plans({ state, call, open, openDrawer, toast }: ViewProps & { openDrawer: OpenDrawer }) {
+export function Plans({ state, call, open, openDrawer, toast, planMilestones }: ViewProps & { openDrawer: OpenDrawer; planMilestones: PlanMilestones }) {
   const data = state.docs.todos
   const { byId, roots, subplansByParent, linkedTasks, progressById } = useMemo(() => indexPlans(data), [data])
   const [selectedTrack, setSelectedTrack] = useState<string>('all')
@@ -338,7 +344,7 @@ export function Plans({ state, call, open, openDrawer, toast }: ViewProps & { op
                     parent={plan.parentId ? byId.get(plan.parentId) : undefined}
                     progress={progressById.get(plan.id) ?? 0}
                     activeTaskCount={linkedTasks.get(plan.id)?.active ?? 0}
-                    call={call} open={open} openDrawer={openDrawer} toast={toast} />)}
+                    {...{ call, open, openDrawer, toast, planMilestones }} />)}
                 </div> : <p className={muted + ' px-1.5 py-2 !text-[12px]'}>暂无事项</p>}
               </section>
             })}
@@ -356,7 +362,7 @@ export function Plans({ state, call, open, openDrawer, toast }: ViewProps & { op
                 parent={plan.parentId ? byId.get(plan.parentId) : undefined}
                 progress={100}
                 activeTaskCount={linkedTasks.get(plan.id)?.active ?? 0}
-                call={call} open={open} openDrawer={openDrawer} toast={toast} />)}
+                {...{ call, open, openDrawer, toast, planMilestones }} />)}
             </div>}
           </section>}
         </div>

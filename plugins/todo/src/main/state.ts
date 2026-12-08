@@ -108,7 +108,7 @@ export function sendPlanToTodayTodo(data: Documents['todos'], id: string, now: n
   const target = dayKey(reminder.nextAt ?? now, zone)
   const title = item.title.trim()
   if (!title) throw new Error('规划标题为空')
-  const existing = data.todos.find(value => live(value) && !value.done && value.text.trim().toLowerCase() === title.toLowerCase()
+  const existing = data.todos.find(value => live(value) && !value.done && value.bucket !== 'radar' && value.text.trim().toLowerCase() === title.toLowerCase()
     && (isToday(value, today, zone, now) || matchesDay(value, target, zone)))
   if (existing) return { task: existing, reused: true }
   const task = todo({ id: randomUUID(), text: title, createdAt: now, planScope: 'day', planTarget: target, reminder })

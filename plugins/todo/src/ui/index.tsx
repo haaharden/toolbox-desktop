@@ -3,12 +3,14 @@ import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
 import type { PluginUIProps } from '@toolbox/sdk'
 import { Button, Card } from '@toolbox/ui'
 import { live, planDone } from '../model'
-import type { Snapshot } from '../model'
+import type { Plan, Snapshot, Todo } from '../model'
 import { CommandPalette } from './commandPalette'
 import { Points, Thinking } from './domains'
 import { PlanDrawer, TodoDrawer } from './drawer'
 import { Edit } from './editors'
 import { Icon } from './icons'
+import { usePendingField } from './pendingField'
+import type { PlanMilestones, TodoDrafts } from './pendingField'
 import { Plans } from './plans'
 import { Radar } from './radar'
 import { copyToClipboard, errorText, isRadarTodo, localDateTime } from './shared'
@@ -249,6 +251,10 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
   const [editor, setEditor] = useState<Editor>()
   const [drawer, setDrawer] = useState<DrawerTarget | null>(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [quickCaptureDraft, setQuickCaptureDraft] = useState('')
+  const [quickCaptureMode, setQuickCaptureMode] = useState<'inbox' | 'todo'>('todo')
+  const [memoJump, setMemoJump] = useState<{ id: string } | null>(null)
+  const finishMemoJump = useCallback(() => setMemoJump(null), [])
   const [error, setError] = useState('')
   const [reloading, setReloading] = useState(false)
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth)
@@ -365,6 +371,24 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
     return request
   }, [invoke, toast])
 
+  const [draftText, trackText] = usePendingField(state?.docs.todos.todos, 'text')
+  const [draftNextStep, trackNextStep] = usePendingField(state?.docs.todos.todos, 'nextStep')
+  const saveDraft = useCallback<TodoDrafts['save']>((id, patch) => {
+    const request = call('quickPatchTodo', { id, patch }) as Promise<Todo>
+    if (patch.text !== undefined) trackText(id, patch.text, request)
+    if (patch.nextStep !== undefined) trackNextStep(id, patch.nextStep, request)
+    return request
+  }, [call, trackText, trackNextStep])
+
+  const [getMilestones, trackMilestones] = usePendingField(state?.docs.todos.plans, 'milestones')
+  const editMilestones = useCallback<PlanMilestones['edit']>((plan, update) => {
+    const milestones = update(getMilestones(plan))
+    const request = call('savePlan', { id: plan.id, milestones }) as Promise<Plan>
+    trackMilestones(plan.id, milestones, request)
+    return request
+  }, [call, getMilestones, trackMilestones])
+  const planMilestones = { get: getMilestones, edit: editMilestones }
+
   const onManualSync = useCallback(() => {
     void call('sync').then(result => {
       const snap = result as Snapshot | undefined
@@ -395,6 +419,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
       if (document.querySelector('dialog[open]')) return
       const key = event.key.toLowerCase()
       if (key === 'k') {
+        if (!paletteOpen && (isEditableTarget(event.target) || isEditableTarget(document.activeElement))) return
         event.preventDefault()
         setPaletteOpen(v => !v)
         return
@@ -439,20 +464,23 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
       setDrawer({ kind: 'plan', id })
     },
     openThought: (id: string) => {
+      closeDrawer()
       choose('thinking')
       setThinkingMode('thought')
       setThinkingSelected(prev => ({ ...prev, thought: id }))
     },
     openJournal: (id: string) => {
+      closeDrawer()
       choose('thinking')
       setThinkingMode('journal')
       setThinkingSelected(prev => ({ ...prev, journal: id }))
     },
-    jumpInbox: () => {
+    jumpInbox: (id: string) => {
+      closeDrawer()
       choose('today')
-      requestAnimationFrame(() => workspace.current?.querySelector('[data-inbox-rail]')?.scrollIntoView({ block: 'nearest' }))
+      setMemoJump({ id })
     },
-  }), [state, choose, call, toast, onCopyAgentPrompt, onManualSync])
+  }), [state, choose, closeDrawer, call, toast, onCopyAgentPrompt, onManualSync])
 
   return <div ref={rootRef} className={'flex h-full min-h-full min-w-0 flex-col overflow-hidden bg-[var(--tb-bg)] font-[family-name:var(--tb-font)] min-[840px]:flex-row' + (dragging ? ' select-none cursor-col-resize' : '')} data-desk-todo>
     <WorkspaceNav {...{
@@ -474,8 +502,9 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
         </Button>
       </Card>}
       {!error && !state && <p role="status" className="text-sm text-[var(--tb-muted)]">正在读取待办…</p>}
-      {state && domain === 'today' && <Tasks {...{ state, call, input, toast }} open={setEditor} openDrawer={setDrawer} onJumpDomain={choose} />}
-      {state && domain === 'plans' && <Plans {...{ state, call, toast }} open={setEditor} openDrawer={setDrawer} />}
+      {state && domain === 'today' && <Tasks {...{ state, call, input, toast, memoJump, finishMemoJump,
+        quickCaptureDraft, setQuickCaptureDraft, quickCaptureMode, setQuickCaptureMode }} open={setEditor} openDrawer={setDrawer} onJumpDomain={choose} />}
+      {state && domain === 'plans' && <Plans {...{ state, call, toast, planMilestones }} open={setEditor} openDrawer={setDrawer} />}
       {state && domain === 'radar' && <Radar {...{ state, call, toast }} open={setEditor} openDrawer={setDrawer} />}
       {state && domain === 'thinking' && <Thinking {...{ state, call, toast }} open={setEditor} mode={thinkingMode} onMode={setThinkingMode}
         selectedIds={thinkingSelected} onSelectId={(kind, id) => setThinkingSelected(prev => ({ ...prev, [kind]: id }))} />}
@@ -484,9 +513,10 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
 
     {/* Right Slide-Over Auto-Saving Detail Drawers */}
     {state && drawer?.kind === 'todo' && <TodoDrawer key={'todo:' + drawer.id} todoId={drawer.id} state={state} call={call}
+      drafts={{ text: draftText, nextStep: draftNextStep, save: saveDraft }}
       onClose={closeDrawer} onSelectTodo={id => setDrawer({ kind: 'todo', id })} toast={toast} />}
     {state && drawer?.kind === 'plan' && <PlanDrawer key={'plan:' + drawer.id} planId={drawer.id} state={state} call={call}
-      onClose={closeDrawer} open={setEditor} openDrawer={setDrawer} toast={toast} />}
+      onClose={closeDrawer} open={setEditor} openDrawer={setDrawer} toast={toast} planMilestones={planMilestones} />}
 
     {/* Global Ctrl+K Command Palette */}
     {state && <CommandPalette open={paletteOpen} state={state} onClose={() => setPaletteOpen(false)} actions={paletteActions} />}

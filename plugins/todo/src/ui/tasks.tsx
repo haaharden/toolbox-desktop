@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import type { FormEvent, RefObject } from 'react'
+import type { Dispatch, FormEvent, RefObject, SetStateAction } from 'react'
 import { Badge, Button, Checkbox, EmptyState, IconButton, Input, Textarea } from '@toolbox/ui'
 import { parseQuickCapture } from '../capture'
 import { addDays, dayKey, isCarryover, isToday, reminderDisplay } from '../dates'
@@ -367,12 +367,11 @@ function MorningResetStrip({ carryover, call, toast }: {
   </section>
 }
 
-function ActiveFocusBanner({ state, call, singleFocus, onToggleSingleFocus, openDrawer, toast }: {
-  state: Snapshot; call: Call; singleFocus: boolean; onToggleSingleFocus: () => void; openDrawer: OpenDrawer; toast?: (text: string) => void
+function ActiveFocusBanner({ state, task, call, singleFocus, onToggleSingleFocus, openDrawer, toast }: {
+  state: Snapshot; task: Todo | undefined; call: Call; singleFocus: boolean; onToggleSingleFocus: () => void; openDrawer: OpenDrawer; toast?: (text: string) => void
 }) {
   const session = state.settings.focusSession
   const [now, setNow] = useState(Date.now)
-  const task = session ? state.docs.todos.todos.find(t => live(t) && t.id === session.todoId) : undefined
   const [stepDraft, setStepDraft] = useState(task?.nextStep ?? '')
 
   useEffect(() => {
@@ -380,11 +379,11 @@ function ActiveFocusBanner({ state, call, singleFocus, onToggleSingleFocus, open
   }, [task?.id, task?.nextStep])
 
   useEffect(() => {
-    if (!session || session.pausedRemainingMs !== null) return
+    if (!session || !task || session.pausedRemainingMs !== null) return
     setNow(Date.now())
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
-  }, [session])
+  }, [session, task?.id])
 
   if (!session || !task) return null
 
@@ -586,18 +585,20 @@ function FocusSlotCard({ slot, entry, candidates, index, call, openDrawer, toast
   </article>
 }
 
-const QuickCaptureBar = memo(function QuickCaptureBar({ input, today, call, open, toast }: {
+type QuickCaptureProps = {
+  quickCaptureDraft: string
+  setQuickCaptureDraft: Dispatch<SetStateAction<string>>
+  quickCaptureMode: 'inbox' | 'todo'
+  setQuickCaptureMode: (mode: 'inbox' | 'todo') => void
+}
+
+const QuickCaptureBar = memo(function QuickCaptureBar({ input, today, call, open, toast,
+  quickCaptureDraft: quick, setQuickCaptureDraft: setQuick,
+  quickCaptureMode: mode, setQuickCaptureMode: setMode,
+}: QuickCaptureProps & {
   input: RefObject<HTMLInputElement | null>; today: string; call: Call; open: Open; toast?: (text: string) => void
 }) {
-  const [quick, setQuick] = useState('')
-  const [mode, setMode] = useState<'inbox' | 'todo'>('todo')
   const [adding, setAdding] = useState(false)
-  const value = useRef('')
-
-  function update(next: string) {
-    value.current = next
-    setQuick(next)
-  }
 
   const parsed = useMemo(() => quick.trim() ? parseQuickCapture(quick, today) : null, [quick, today])
   const hasSmartTokens = Boolean(parsed && (parsed.priority || parsed.energy || parsed.date || parsed.time))
@@ -625,7 +626,7 @@ const QuickCaptureBar = memo(function QuickCaptureBar({ input, today, call, open
           ...(cap.time ? { reminder: { date, time: cap.time } } : {}),
         })
       }
-      if (value.current === quick) update('')
+      setQuick(current => current === quick ? '' : current)
       input.current?.focus()
     } catch { /* RPC wrapper displays error toast */ }
     finally { setAdding(false) }
@@ -648,7 +649,7 @@ const QuickCaptureBar = memo(function QuickCaptureBar({ input, today, call, open
           直接建待办
         </button>
       </div>
-      <Input ref={input} aria-label="快速添加待办" value={quick} onChange={event => update(event.target.value)}
+      <Input ref={input} aria-label="快速添加待办" value={quick} onChange={event => setQuick(event.target.value)}
         placeholder={mode === 'inbox' ? '随手丢进收件箱… 或输入 !p0 @quick 明天 18:00 自动解析' : '快速建待办… 支持 !p0 @deep/@quick 明天 18:00'}
         className="min-w-[120px] flex-1 !border-0 !bg-transparent !px-1.5 !py-1 !shadow-none !ring-0 focus:!outline-none" />
       <Button type="submit" tone="quiet" aria-label="快速添加" disabled={!quick.trim() || adding} className="!min-h-7 !gap-1 !px-1.5 disabled:!opacity-55">
@@ -816,23 +817,16 @@ function QuickReflectionCard({ state, doneTodayCount, call, toast }: {
 
   function enqueueSave(showToast: boolean) {
     const snapshotDraft = { ...draftRef.current }
+    const dirty = { ...dirtyRef.current }
     chainRef.current = chainRef.current.then(async () => {
       try {
         const currentEntry = entryRef.current
-        const existingTitle = currentEntry?.title?.trim() ?? ''
-        const existingContent = currentEntry?.content?.trim() ?? ''
-        const title = existingTitle || `${state.today} 日复盘`
-        const content = existingContent || (snapshotDraft.tomorrowOneThing.trim()
-          ? `今日完成 ${doneTodayCount} 项待办。\n明日最重要的一件事：${snapshotDraft.tomorrowOneThing.trim()}`
-          : `今日完成 ${doneTodayCount} 项待办。`)
         const saved = await call('saveJournal', {
-          ...(currentEntry ? { id: currentEntry.id } : {}),
+          ...(currentEntry ? { id: currentEntry.id } : { title: `${state.today} 日复盘`, content: `今日完成 ${doneTodayCount} 项待办。` }),
           dateKey: state.today,
-          title,
-          content,
-          mood: snapshotDraft.mood,
-          energyLevel: snapshotDraft.energyLevel,
-          tomorrowOneThing: snapshotDraft.tomorrowOneThing,
+          ...(dirty.mood ? { mood: snapshotDraft.mood } : {}),
+          ...(dirty.energyLevel ? { energyLevel: snapshotDraft.energyLevel } : {}),
+          ...(dirty.tomorrowOneThing ? { tomorrowOneThing: snapshotDraft.tomorrowOneThing } : {}),
         }) as Journal | undefined
         if (saved && saved.id) entryRef.current = saved
         if (draftRef.current.mood === snapshotDraft.mood) dirtyRef.current.mood = false
@@ -906,7 +900,9 @@ function QuickReflectionCard({ state, doneTodayCount, call, toast }: {
   </section>
 }
 
-function PulseRail({ state, index, call, open, openDrawer, onJumpDomain, toast }: {
+type MemoJumpProps = { memoJump: { id: string } | null; finishMemoJump: () => void }
+
+function PulseRail({ state, index, call, open, openDrawer, onJumpDomain, toast, memoJump, finishMemoJump }: MemoJumpProps & {
   state: Snapshot
   index: TaskIndex
   call: Call
@@ -916,10 +912,28 @@ function PulseRail({ state, index, call, open, openDrawer, onJumpDomain, toast }
   toast?: (text: string) => void
 }) {
   const [expanded, setExpanded] = useState(false)
+  const [revealedMemoId, setRevealedMemoId] = useState<string>()
+  const targetMemo = useRef<HTMLDivElement>(null)
   const memos = useMemo(
     () => state.docs.todos.memos.filter(m => live(m) && !m.archived).sort((a, b) => b.createdAt - a.createdAt),
     [state.docs.todos.memos],
   )
+  const shownMemos = memos.slice(0, 8)
+  const revealedMemo = memos.find(item => item.id === revealedMemoId)
+  if (revealedMemo && !shownMemos.includes(revealedMemo)) shownMemos.push(revealedMemo)
+
+  useEffect(() => {
+    if (!memoJump) return
+    if (!expanded || revealedMemoId !== memoJump.id) {
+      setExpanded(true)
+      setRevealedMemoId(memoJump.id)
+      return
+    }
+    targetMemo.current?.focus({ preventScroll: true })
+    targetMemo.current?.scrollIntoView({ block: 'nearest' })
+    finishMemoJump()
+  }, [memoJump, expanded, revealedMemoId, finishMemoJump])
+
   const nowPlans = useMemo(() => {
     const activePlans = index.plans.filter(p => !planDone(p) && p.status !== 'archived' && effectivePlanStage(p) === 'now')
     const subplansByParent = new Map<string, Plan[]>()
@@ -985,7 +999,9 @@ function PulseRail({ state, index, call, open, openDrawer, onJumpDomain, toast }
         </div>
         {memos.length === 0 ? <p className={muted + ' !text-[12px]'}>收件箱清空了。脑中闪过的杂念可随时丢进来，稍后一键分拣。</p>
           : <div className={dividers}>
-            {memos.slice(0, 8).map(memoItem => <div key={memoItem.id} data-memo-row={memoItem.id} className="grid gap-1.5 py-2 first:pt-1 last:pb-0">
+            {shownMemos.map(memoItem => <div key={memoItem.id} data-memo-row={memoItem.id} data-memo-id={memoItem.id}
+              ref={memoItem.id === revealedMemoId ? targetMemo : undefined} tabIndex={-1}
+              className="grid gap-1.5 py-2 first:pt-1 last:pb-0">
               <p className="m-0 whitespace-pre-wrap text-[13px] leading-snug text-[var(--tb-text)] [overflow-wrap:anywhere]">{memoItem.content}</p>
               <div className="flex flex-wrap items-center gap-1">
                 <button type="button" onClick={() => { void call('triageMemo', { id: memoItem.id, target: 'todo' }).then(() => toast?.('已转为待办'), () => {}) }}
@@ -1068,7 +1084,9 @@ function PulseRail({ state, index, call, open, openDrawer, onJumpDomain, toast }
 
 const todayLabel = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' })
 
-export function Tasks({ input, state, call, open, openDrawer, onJumpDomain, toast }: ViewProps & {
+export function Tasks({ input, state, call, open, openDrawer, onJumpDomain, toast, memoJump, finishMemoJump,
+  quickCaptureDraft, setQuickCaptureDraft, quickCaptureMode, setQuickCaptureMode,
+}: ViewProps & QuickCaptureProps & MemoJumpProps & {
   input: RefObject<HTMLInputElement | null>
   openDrawer: OpenDrawer
   onJumpDomain: (domain: 'plans' | 'radar' | 'points') => void
@@ -1076,17 +1094,19 @@ export function Tasks({ input, state, call, open, openDrawer, onJumpDomain, toas
   const [scope, setScope] = useState<'today' | 'all'>('today')
   const [filter, setFilter] = useState<EnergyFilter>('all')
   const [doneOpen, setDoneOpen] = useState(false)
-  const [singleFocus, setSingleFocus] = useState(false)
+  const [focusShield, setFocusShield] = useState(false)
   const hoveredTaskRef = useRef<string | null>(null)
 
   const data = state.docs.todos
   const index = useMemo(() => indexTasks(data, state.today, Date.now()), [data, state.today])
   const folded = useMemo(() => new Set(state.settings.collapsedTasks), [state.settings.collapsedTasks])
 
-  // Exit single focus automatically when focus session ends.
+  const session = state.settings.focusSession
+  const focusedTodo = session ? data.todos.find(todo => todo.id === session.todoId && live(todo)) : undefined
+  const shieldActive = focusShield && Boolean(focusedTodo)
   useEffect(() => {
-    if (!state.settings.focusSession && singleFocus) setSingleFocus(false)
-  }, [state.settings.focusSession, singleFocus])
+    if (!focusedTodo || memoJump) setFocusShield(false)
+  }, [focusedTodo, memoJump])
 
   // Keyboard 1/2/3/4 quick priority assignment on hovered or focused task row.
   useEffect(() => {
@@ -1174,11 +1194,11 @@ export function Tasks({ input, state, call, open, openDrawer, onJumpDomain, toas
     <DueAlertsBanner state={state} call={call} openDrawer={openDrawer} toast={toast} />
 
     {/* D. Active Focus Bar / Single-Focus Shield */}
-    <ActiveFocusBanner state={state} call={call} singleFocus={singleFocus}
-      onToggleSingleFocus={() => setSingleFocus(v => !v)} openDrawer={openDrawer} toast={toast} />
+    <ActiveFocusBanner state={state} task={focusedTodo} call={call} singleFocus={shieldActive}
+      onToggleSingleFocus={() => setFocusShield(v => !v)} openDrawer={openDrawer} toast={toast} />
 
-    {/* Main Content (hidden when singleFocus shield is active) */}
-    {!singleFocus && <div className="grid min-w-0 items-start gap-4 min-[1120px]:grid-cols-[minmax(0,1fr)_296px]">
+    {/* Main Content (hidden when single-focus shield is active) */}
+    {!shieldActive && <div className="grid min-w-0 items-start gap-4 min-[1120px]:grid-cols-[minmax(0,1fr)_296px]">
       <div data-task-stream className="grid min-w-0 gap-3.5">
         {/* C. Zero-Shame 60-Second Morning Reset */}
         {showMorningReset && <MorningResetStrip carryover={index.carryover} call={call} toast={toast} />}
@@ -1203,7 +1223,8 @@ export function Tasks({ input, state, call, open, openDrawer, onJumpDomain, toas
         </section>
 
         {/* F1. 0.5-Second Zero-Friction Capture Bar */}
-        <QuickCaptureBar input={input} today={state.today} call={call} open={open} toast={toast} />
+        <QuickCaptureBar input={input} today={state.today} call={call} open={open} toast={toast}
+          {...{ quickCaptureDraft, setQuickCaptureDraft, quickCaptureMode, setQuickCaptureMode }} />
 
         {/* F2. Scope & Energy Wave Filter Strip */}
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1267,7 +1288,7 @@ export function Tasks({ input, state, call, open, openDrawer, onJumpDomain, toas
       </div>
 
       {/* H. Right Pulse Rail */}
-      <PulseRail state={state} index={index} call={call} open={open} openDrawer={openDrawer} onJumpDomain={onJumpDomain} toast={toast} />
+      <PulseRail {...{ state, index, call, open, openDrawer, onJumpDomain, toast, memoJump, finishMemoJump }} />
     </div>}
   </div>
 }

@@ -67,6 +67,79 @@ it('links Plan completion, reopens only affected rows, deduplicates promotion an
   })
 })
 
+it('creates a visible Today task instead of reusing a matching radar-only todo', async () => {
+  await withService(async (svc, rpc) => {
+    const date = svc.snapshot().today
+    const plan = await rpc.savePlan({ title: 'Ship the plan' })
+    const hidden = await rpc.saveTodo({ text: plan.title, planScope: 'day', planTarget: date, bucket: 'radar' })
+    const added = await rpc.sendPlan({ id: plan.id })
+    expect(added).toMatchObject({ reused: false, task: { bucket: null, planTarget: date } })
+    expect(isToday(added.task, date, svc.zone)).toBe(true)
+    expect(added.task.id).not.toBe(hidden.id)
+    expect(svc.snapshot().docs.todos.todos.find(item => item.id === hidden.id)?.bucket).toBe('radar')
+    expect(await rpc.sendPlan({ id: plan.id })).toMatchObject({ reused: true, task: { id: added.task.id } })
+  }, undefined, () => Date.parse('2026-12-05T09:00:00Z'))
+})
+
+it.each(['backlog', 'today'] as const)('moves a carryover parent and its open children to %s', async action => {
+  await withService(async (svc, rpc) => {
+    const yesterday = '2026-12-04'
+    const parent = await rpc.saveTodo({ text: 'Carryover parent', planScope: 'day', planTarget: yesterday })
+    const child = await rpc.saveTodo({ text: 'Carryover child', parentId: parent.id, focusOrder: 1,
+      reminder: { date: yesterday, time: '19:00' } })
+    const completed = await rpc.saveTodo({ text: 'Completed child', parentId: parent.id })
+    await rpc.toggleTodo({ id: completed.id, done: true })
+    const deleted = await rpc.saveTodo({ text: 'Deleted child', parentId: parent.id })
+    await rpc.deleteTodo({ id: deleted.id })
+    const unrelated = await rpc.saveTodo({ text: 'Other carryover', planScope: 'day', planTarget: yesterday })
+    await rpc.completeMorningReset({ actions: [{ id: parent.id, action }] })
+    const snap = svc.snapshot(), rows = snap.docs.todos.todos
+    const schedule = action === 'today' ? { planScope: 'day', planTarget: snap.today } : { planScope: 'backlog', planTarget: null }
+    expect(rows.find(item => item.id === parent.id)).toMatchObject(schedule)
+    expect(rows.find(item => item.id === child.id)).toMatchObject({ ...schedule, reminder: null, focusOrder: null })
+    for (const untouched of [completed, deleted, unrelated]) {
+      expect(rows.find(item => item.id === untouched.id)?.planTarget).toBe(yesterday)
+    }
+    expect(snap.settings.morningResetDate).toBe(snap.today)
+  })
+})
+
+it.each([false, true])('clears focus when deleting its todo or parent (delete parent: %s)', async deleteParent => {
+  await withService(async (svc, rpc) => {
+    const parent = await rpc.saveTodo({ text: 'Parent' })
+    const child = await rpc.saveTodo({ text: 'Child', parentId: parent.id })
+    const unrelated = await rpc.saveTodo({ text: 'Unrelated' })
+    await rpc.focusControl({ action: 'start', todoId: child.id })
+    await rpc.deleteTodo({ id: unrelated.id })
+    expect(svc.snapshot().settings.focusSession?.todoId).toBe(child.id)
+    await rpc.deleteTodo({ id: deleteParent ? parent.id : child.id })
+    const snap = svc.snapshot()
+    expect(snap.settings.focusSession).toBeNull()
+    expect(snap.docs.todos.todos.find(item => item.id === child.id)?.deletedAt).toEqual(expect.any(Number))
+  })
+})
+
+it('upserts a live journal by date when rapid reflection writes omit the id', async () => {
+  await withService(async (svc, rpc) => {
+    const date = svc.snapshot().today
+    const deleted = await rpc.saveJournal({ dateKey: date, title: 'Removed entry' })
+    await rpc.deleteJournal({ id: deleted.id })
+    const other = await rpc.saveJournal({ dateKey: '2026-12-04', title: 'Yesterday' })
+    const [initial, updated, final] = await Promise.all([
+      rpc.saveJournal({ dateKey: date, title: 'Reflection', content: 'Keep this body', tomorrowOneThing: 'A' }),
+      rpc.saveJournal({ energyLevel: 4, tomorrowOneThing: 'B' }),
+      rpc.saveJournal({ dateKey: date, mood: 'fulfilled' }),
+    ])
+    expect(initial.id).not.toBe(deleted.id)
+    expect(updated.id).toBe(initial.id)
+    expect(final).toMatchObject({ id: initial.id, title: 'Reflection', content: 'Keep this body', dateKey: date,
+      tomorrowOneThing: 'B', energyLevel: 4, mood: 'fulfilled' })
+    const liveEntries = svc.snapshot().docs.journals.entries.filter(item => item.deletedAt === null)
+    expect(liveEntries.filter(item => item.dateKey === date).map(item => item.id)).toEqual([initial.id])
+    expect(liveEntries.find(item => item.id === other.id)).toMatchObject({ title: 'Yesterday', energyLevel: null })
+  })
+})
+
 it('seeds deterministic mobile rules only in an empty catalog and migrates completed legacy tasks', async () => {
   await withService(async (svc, rpc) => {
     const long = '完整标题'.repeat(200)

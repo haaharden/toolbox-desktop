@@ -5,6 +5,7 @@ import { live, planDone } from '../model'
 import type { Plan, Snapshot, Todo } from '../model'
 import { toggleSubtaskToday } from './editors'
 import { Icon } from './icons'
+import type { PlanMilestones, TodoDraft, TodoDrafts } from './pendingField'
 import {
   FieldGroup,
   contentText,
@@ -111,8 +112,9 @@ function SubtasksPanel({ parentId, state, call, onNavigate }: {
   </section>
 }
 
-export function TodoDrawer({ todoId, state, call, onClose, onSelectTodo, toast }: {
+export function TodoDrawer({ todoId, state, call, onClose, onSelectTodo, toast, drafts }: {
   todoId: string
+  drafts: TodoDrafts
   state: Snapshot
   call: Call
   onClose: () => void
@@ -122,8 +124,10 @@ export function TodoDrawer({ todoId, state, call, onClose, onSelectTodo, toast }
   const item = state.docs.todos.todos.find(row => row.id === todoId && live(row))
   const owningParent = item?.parentId ? state.docs.todos.todos.find(row => live(row) && row.id === item.parentId) : undefined
 
-  const [textDraft, setTextDraft] = useState(item?.text ?? '')
-  const [nextStepDraft, setNextStepDraft] = useState(item?.nextStep ?? '')
+  const latestText = item ? drafts.text(item) : ''
+  const latestNextStep = item ? drafts.nextStep(item) : ''
+  const [textDraft, setTextDraft] = useState(latestText)
+  const [nextStepDraft, setNextStepDraft] = useState(latestNextStep)
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
   const [saveError, setSaveError] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -134,7 +138,9 @@ export function TodoDrawer({ todoId, state, call, onClose, onSelectTodo, toast }
     return item?.planScope === 'day' && Boolean(t) && t !== today && t !== tomorrow
   })
 
-  const dirtyRef = useRef<{ text?: string; nextStep?: string }>({})
+  const dirtyRef = useRef<TodoDraft>({})
+  const saveDraftRef = useRef(drafts.save)
+  saveDraftRef.current = drafts.save
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const itemIdRef = useRef(todoId)
   itemIdRef.current = todoId
@@ -143,16 +149,15 @@ export function TodoDrawer({ todoId, state, call, onClose, onSelectTodo, toast }
 
   // Sync external updates only for fields that are NOT currently being edited locally.
   useEffect(() => {
-    if (!item) return
-    if (dirtyRef.current.text === undefined) setTextDraft(item.text)
-    if (dirtyRef.current.nextStep === undefined) setNextStepDraft(item.nextStep)
-  }, [item?.text, item?.nextStep, item])
+    if (dirtyRef.current.text === undefined) setTextDraft(latestText)
+    if (dirtyRef.current.nextStep === undefined) setNextStepDraft(latestNextStep)
+  }, [latestText, latestNextStep])
 
-  const runPatch = useCallback(async (patch: Record<string, unknown>) => {
+  const runSave = useCallback(async (save: () => Promise<unknown>) => {
     setSaveState('saving')
     setSaveError('')
     try {
-      await callRef.current('quickPatchTodo', { id: itemIdRef.current, patch })
+      await save()
       setSaveState('saved')
     } catch (reason) {
       setSaveState('error')
@@ -160,25 +165,21 @@ export function TodoDrawer({ todoId, state, call, onClose, onSelectTodo, toast }
     }
   }, [])
 
+  const runPatch = useCallback((patch: Record<string, unknown>) =>
+    runSave(() => callRef.current('quickPatchTodo', { id: itemIdRef.current, patch })), [runSave])
+
   const flushTextDrafts = useCallback(() => {
     if (timerRef.current) {
       clearTimeout(timerRef.current)
       timerRef.current = undefined
     }
-    const dirty = dirtyRef.current
-    const patch: Record<string, unknown> = {}
-    if (dirty.text !== undefined) {
-      const trimmed = dirty.text.trim()
-      if (trimmed) patch.text = dirty.text
-    }
-    if (dirty.nextStep !== undefined) {
-      patch.nextStep = dirty.nextStep
-    }
+    const patch = dirtyRef.current
     dirtyRef.current = {}
+    if (patch.text !== undefined && !patch.text.trim()) delete patch.text
     if (Object.keys(patch).length > 0) {
-      void runPatch(patch)
+      void runSave(() => saveDraftRef.current(itemIdRef.current, patch))
     }
-  }, [runPatch])
+  }, [runSave])
 
   useEffect(() => () => { flushTextDrafts() }, [flushTextDrafts])
 
@@ -513,8 +514,9 @@ export function TodoDrawer({ todoId, state, call, onClose, onSelectTodo, toast }
   </>
 }
 
-export function PlanDrawer({ planId, state, call, onClose, open, openDrawer, toast }: {
+export function PlanDrawer({ planId, state, call, onClose, open, openDrawer, toast, planMilestones }: {
   planId: string
+  planMilestones: PlanMilestones
   state: Snapshot
   call: Call
   onClose: () => void
@@ -545,11 +547,12 @@ export function PlanDrawer({ planId, state, call, onClose, open, openDrawer, toa
     setPeriodDraft(item.periodKey ?? '')
   }, [item?.title, item?.note, item?.periodKey, item])
 
-  const patchPlan = useCallback(async (patch: Record<string, unknown>) => {
+  const patchPlan = useCallback(async (patch: Record<string, unknown> | (() => Promise<unknown>)) => {
     setSaveState('saving')
     setSaveError('')
     try {
-      await callRef.current('savePlan', { id: planIdRef.current, ...patch })
+      if (typeof patch === 'function') await patch()
+      else await callRef.current('savePlan', { id: planIdRef.current, ...patch })
       setSaveState('saved')
     } catch (reason) {
       setSaveState('error')
@@ -587,10 +590,14 @@ export function PlanDrawer({ planId, state, call, onClose, open, openDrawer, toa
   const weight = effectivePlanWeight(item)
   const linkedTodos = state.docs.todos.todos.filter(t => live(t) && t.planId === item.id && !t.parentId)
 
+  const milestones = planMilestones.get(item)
+
+  function editMilestones(update: Parameters<PlanMilestones['edit']>[1]) {
+    if (item) void patchPlan(() => planMilestones.edit(item, update))
+  }
+
   function toggleMilestone(mid: string) {
-    if (!item) return
-    const next = item.milestones.map(m => m.id === mid ? { ...m, done: !m.done } : m)
-    void patchPlan({ milestones: next })
+    editMilestones(current => current.map(m => m.id === mid ? { ...m, done: !m.done } : m))
   }
 
   function addMilestone() {
@@ -598,12 +605,11 @@ export function PlanDrawer({ planId, state, call, onClose, open, openDrawer, toa
     if (!title || !item) return
     const id = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'ms-' + Date.now()
     setMilestoneDraft('')
-    void patchPlan({ milestones: [...item.milestones, { id, title, done: false }] })
+    editMilestones(current => [...current, { id, title, done: false }])
   }
 
   function deleteMilestone(mid: string) {
-    if (!item) return
-    void patchPlan({ milestones: item.milestones.filter(m => m.id !== mid) })
+    editMilestones(current => current.filter(m => m.id !== mid))
   }
 
   function commitPeriod(nextPeriod: string, horizon: Plan['horizonType']) {
@@ -746,11 +752,11 @@ export function PlanDrawer({ planId, state, call, onClose, open, openDrawer, toa
           <div className="flex items-center justify-between">
             <h3 className="m-0 text-[12px] font-semibold text-[var(--tb-muted)]">里程碑</h3>
             <span className="text-[12px] text-[var(--tb-subtle)] tabular-nums">
-              {item.milestones.filter(m => m.done).length}/{item.milestones.length}
+              {milestones.filter(m => m.done).length}/{milestones.length}
             </span>
           </div>
-          {item.milestones.length > 0 && <div className={'overflow-hidden rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] ' + dividers}>
-            {item.milestones.map(ms => <div key={ms.id} className="flex items-center gap-2 px-2.5 py-2">
+          {milestones.length > 0 && <div className={'overflow-hidden rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] ' + dividers}>
+            {milestones.map(ms => <div key={ms.id} className="flex items-center gap-2 px-2.5 py-2">
               <Checkbox shape="circle" checked={ms.done} aria-label={'里程碑 ' + ms.title} onChange={() => toggleMilestone(ms.id)}>
                 <span className={'text-[13px] ' + (ms.done ? 'text-[var(--tb-subtle)] line-through' : 'text-[var(--tb-text)]')}>{ms.title}</span>
               </Checkbox>

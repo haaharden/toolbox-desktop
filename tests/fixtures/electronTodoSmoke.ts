@@ -17,6 +17,7 @@ export async function todoSmoke() {
   const { manager, win } = host
   const installed = manager.list().find(item => item.id === 'todo')
   assert.equal(installed?.status, 'active')
+  const pluginId = installed.id
   const todoRpc = (method: string, payload?: unknown) => manager.invoke(installed.id, installed.revision, method, payload)
   assert((await stat(join(data, 'plugins', 'todo', 'data', 'todos.json'))).isFile())
   const initialSnap = await todoRpc('state') as Snapshot
@@ -69,6 +70,34 @@ export async function todoSmoke() {
       Object.getOwnPropertyDescriptor(type.prototype, 'value').set.call(field, ${JSON.stringify(value)});
       field.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     })()`)
+  }
+
+  function key(keyCode: string, modifiers: Electron.InputEvent['modifiers'] = []) {
+    contents.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
+    contents.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
+  }
+
+  // Hold writes before they reach the service so the renderer has no updated snapshots to read.
+  async function withHeldWrites(method: string, count: number, exercise: () => Promise<void>) {
+    const original = manager.invoke
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const writes: Promise<unknown>[] = []
+    manager.invoke = (id, revision, name, payload) => {
+      if (id !== pluginId || name !== method) return original.call(manager, id, revision, name, payload)
+      const request = gate.then(() => original.call(manager, id, revision, name, payload))
+      writes.push(request)
+      return request
+    }
+    try {
+      await exercise()
+      for (let retry = 0; writes.length < count && retry < 100; retry++) await setTimeout(20)
+      assert.equal(writes.length, count, 'Unexpected number of in-flight ' + method + ' writes')
+    } finally {
+      manager.invoke = original
+      release()
+      await Promise.all(writes)
+    }
   }
 
   const nav = 'nav[aria-label="待办主导航"]'
@@ -196,6 +225,24 @@ export async function todoSmoke() {
   // Verify Top-3 slot #1 renders the task
   await wait('[data-focus-slot="1"]', '&& ' + element('[data-focus-slot="1"]') + '.textContent.includes("抽屉自动保存")')
 
+  // Reopen the same todo before either edit has reached the service.
+  const drawerText = '[data-ui-drawer] textarea[name="text"]'
+  const drawerClose = '[data-ui-drawer] button[aria-label="关闭抽屉"]'
+  await withHeldWrites('quickPatchTodo', 2, async () => {
+    await click(taskRow)
+    await wait(drawerText)
+    await fill(drawerText, editedTitle + ' B')
+    await click(drawerClose)
+    await wait(workspace, '&& ' + element(drawerText) + ' === null')
+    await click(taskRow)
+    await wait(drawerText)
+    const reopened = await evaluate<string>(element(drawerText) + '.value')
+    assert.equal(reopened, editedTitle + ' B', 'Reopened drawer must display the in-flight draft')
+    await fill(drawerText, reopened + ' C')
+    await click(drawerClose)
+  })
+  await wait(taskCard + ' [data-task-title]', '&& ' + element(taskCard + ' [data-task-title]') + '.textContent === ' + JSON.stringify(editedTitle + ' B C'))
+
   // Verify multiline preservation
   const multilineRaw = '多行待办第一行\r\n第二行详情\n第三行收尾'
   const multilineExpected = '多行待办第一行\n第二行详情\n第三行收尾'
@@ -244,9 +291,15 @@ export async function todoSmoke() {
   await wait('[data-task-stream]', `&& ${element(`[data-todo-id="${taskId}"]`)} !== null && ${element(`[data-todo-id="${quickWin.id}"]`)} === null`)
   await click('[data-energy-filter="all"]')
 
-  // 5. Zero-friction Inbox capture (saveMemo) + 1-click triage (triageMemo)
+  // 5. Preserve the quick-capture text and Inbox mode when navigating away mid-draft.
+  const captureInput = 'input[aria-label="快速添加待办"]'
+  const captureMemo = '灵光一闪：整理年底健康体检清单'
   await click('[data-capture-mode="inbox"]')
-  await fill('input[aria-label="快速添加待办"]', '灵光一闪：整理年底健康体检清单')
+  await fill(captureInput, captureMemo)
+  await show('plans')
+  await show('today')
+  await wait(captureInput, '&& ' + element(captureInput) + '.value === ' + JSON.stringify(captureMemo))
+  await wait('[data-capture-mode="inbox"][aria-pressed="true"]')
   await click('[data-capture-bar] button[type="submit"]')
   await wait('[data-inbox-rail]', '&& ' + element('[data-inbox-rail]') + '.textContent.includes("整理年底健康体检清单")')
   assert(await button('→ 待办', '[data-inbox-rail]'))
@@ -260,15 +313,40 @@ export async function todoSmoke() {
   const afterFocusSnap = await todoRpc('state') as Snapshot
   assert(afterFocusSnap.docs.rewards.ledger.some(e => e.pointsDelta > 0), 'completing focus should award points in ledger')
 
+  // Deleting the focused task while the shield is enabled restores Today controls.
+  await todoRpc('focusControl', { action: 'start', todoId: quickWin.id })
+  await wait('[data-focus-countdown]')
+  assert(await button('沉浸单焦', '[data-focus-bar]'))
+  await wait('[data-focus-bar]', '&& ' + element(captureInput) + ' === null')
+  assert(await button(quickWin.text, '[data-focus-bar]'))
+  await wait(drawerText)
+  assert(await button('删除', '[data-ui-drawer] footer'))
+  await wait('dialog[open]')
+  assert(await button('确认删除', 'dialog[open]'))
+  await wait(captureInput, '&& ' + element('[data-focus-countdown]') + ' === null')
+  assert.equal((await todoRpc('state') as Snapshot).settings.focusSession, null)
+  await todoRpc('focusControl', { action: 'start', todoId: taskId })
+  await wait('[data-focus-bar]', '&& ' + element(captureInput) + ' !== null')
+  await todoRpc('focusControl', { action: 'stop' })
+
   // 7. 30-second Quick Reflection saving to today's Journal
-  await click('[data-quick-reflection] [data-reflection-mood="fulfilled"]')
-  await click('[data-quick-reflection] [data-reflection-energy="4"]')
   await fill('[data-quick-reflection] input[aria-label="明天最重要的一件事"]', '完成 v0.4.0 发布验收')
   assert(await button('保存复盘', '[data-quick-reflection]'))
-  await setTimeout(150)
-  const journalSnap = await todoRpc('state') as Snapshot
-  const todayJournal = journalSnap.docs.journals.entries.find(e => e.dateKey === snapshotToday)
-  assert(todayJournal && todayJournal.mood === 'fulfilled' && todayJournal.energyLevel === 4 && todayJournal.tomorrowOneThing === '完成 v0.4.0 发布验收', JSON.stringify(todayJournal))
+  await click('[data-quick-reflection] [data-reflection-mood="fulfilled"]')
+  await click('[data-quick-reflection] [data-reflection-energy="4"]')
+  await fill('[data-quick-reflection] input[aria-label="明天最重要的一件事"]', '核对 v0.4.0 候选版')
+  assert(await button('保存复盘', '[data-quick-reflection]'))
+  let todayJournals: Snapshot['docs']['journals']['entries'] = []
+  for (let i = 0; i < 50; i++) {
+    const journalSnap = await todoRpc('state') as Snapshot
+    todayJournals = journalSnap.docs.journals.entries.filter(e => e.deletedAt === null && e.dateKey === snapshotToday)
+    if (todayJournals.some(e => e.tomorrowOneThing === '核对 v0.4.0 候选版')) break
+    await setTimeout(40)
+  }
+  assert.equal(todayJournals.length, 1)
+  const [todayJournal] = todayJournals
+  assert(todayJournal && todayJournal.mood === 'fulfilled' && todayJournal.energyLevel === 4 && todayJournal.tomorrowOneThing === '核对 v0.4.0 候选版', JSON.stringify(todayJournal))
+  assert(!todayJournal.content.includes('完成 v0.4.0 发布验收') && !todayJournal.content.includes('核对 v0.4.0 候选版'))
 
   // 8. Far-Future Radar (>14d / 2027 item isolated from Today!)
   const radarTodo = await todoRpc('saveTodo', { text: '2027 年云盘订阅续费检查', planScope: 'day', planTarget: '2027-06-15' }) as Todo
@@ -279,7 +357,10 @@ export async function todoSmoke() {
   await wait('[data-radar-month="2027-06"]')
 
   // 9. Plan Map (Now / Next / Later columns & Domain weight)
-  const mainPlan = await todoRpc('savePlan', { title: '工作主线：Toolbox 2026', weight: 'primary', stage: 'now' }) as { id: string }
+  const mainPlan = await todoRpc('savePlan', { title: '工作主线：Toolbox 2026', weight: 'primary', stage: 'now', milestones: [
+    { id: 'rc-build', title: '构建候选版', done: false },
+    { id: 'rc-check', title: '验收候选版', done: false },
+  ] }) as { id: string }
   await todoRpc('savePlan', { title: '近期支线：知识库迁移', weight: 'secondary', stage: 'next' })
   await todoRpc('savePlan', { title: '远期孵化：AI 自动化脚本', weight: 'maintenance', stage: 'later' })
   await show('plans')
@@ -288,18 +369,76 @@ export async function todoSmoke() {
   await wait('[data-horizon-column="later"]', '&& ' + element('[data-horizon-column="later"]') + '.textContent.includes("AI 自动化脚本")')
   await wait('[data-plan-tracks]', '&& ' + element('[data-plan-tracks]') + '.textContent.includes("主线赛道")')
 
+  // Back-to-back milestone toggles persist both changes in the card and in the drawer.
+  const planCard = '[data-plan-card][data-plan-id="' + mainPlan.id + '"]'
+  const cardMilestone = planCard + ' input[aria-label="里程碑 构建候选版"]'
+  await wait(cardMilestone)
+  async function toggleBoth(scope: string, done: boolean) {
+    await withHeldWrites('savePlan', 2, async () => {
+      await evaluate(`for (const input of ${element(scope)}.querySelectorAll('input[aria-label^="里程碑 "]')) input.click()`)
+    })
+    const snapshot = await todoRpc('state') as Snapshot
+    assert.deepEqual(snapshot.docs.todos.plans.find(p => p.id === mainPlan.id)?.milestones.map(m => m.done), [done, done])
+  }
+  await toggleBoth(planCard, true)
+  await click(planCard + ' [data-plan-title]')
+  const planDrawer = '[data-plan-drawer="' + mainPlan.id + '"]'
+  await wait(planDrawer + ' input[aria-label="里程碑 构建候选版"]:checked')
+  await toggleBoth(planDrawer, false)
+  await click(drawerClose)
+  await wait(workspace, '&& ' + element(planDrawer) + ' === null')
+
   // 10. Ctrl+K Command Palette search & jump
-  contents.sendInputEvent({ type: 'keyDown', keyCode: 'K', modifiers: ['control'] })
-  contents.sendInputEvent({ type: 'keyUp', keyCode: 'K', modifiers: ['control'] })
+  key('K', ['control'])
   await wait('[data-command-palette]')
   await fill('[data-command-palette] input', '2027 年云盘订阅')
   await wait(`[data-palette-item="todo:${radarTodo.id}"]`)
   await click(`[data-palette-item="todo:${radarTodo.id}"]`)
   await wait('[data-ui-drawer]')
   assert.equal(await evaluate(`${element('[data-ui-drawer] textarea[name="text"]')}.value`), '2027 年云盘订阅续费检查')
-  contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
-  contents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' })
-  await wait('[data-todo-workspace]', '&& ' + element('[data-ui-drawer]') + ' === null')
+  // Ctrl+K must not steal focus from a drawer input. From the drawer itself it can overlay it.
+  await evaluate(element(drawerText) + '.focus()')
+  key('K', ['control'])
+  await wait(drawerText, '&& document.activeElement === ' + element(drawerText))
+  assert.equal(await evaluate(element('[data-command-palette]') + ' === null'), true)
+  await evaluate(element('[data-ui-drawer]') + '.focus()')
+  key('K', ['control'])
+  const paletteInput = '[data-command-palette] input'
+  await wait(paletteInput, '&& document.activeElement === ' + element(paletteInput))
+  await evaluate(element('[data-command-palette] [role="option"]') + '.focus()')
+  key('Escape')
+  await wait(drawerText, '&& ' + element('[data-command-palette]') + ' === null')
+  await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', repeat: true }))")
+  assert.equal(await evaluate(element('[data-ui-drawer]') + ' !== null'), true)
+
+  const thought = await todoRpc('saveThought', { title: '宽屏主题', content: '在阅读区查看完整主题正文。' }) as { id: string }
+  key('K', ['control'])
+  await wait(paletteInput)
+  await fill(paletteInput, '宽屏主题')
+  const thoughtOption = '[data-palette-item="thought:' + thought.id + '"]'
+  await wait(thoughtOption)
+  await click(thoughtOption)
+  await wait('[data-thinking-reader] article', '&& ' + element('[data-thinking-reader] article') + '.textContent.includes("在阅读区查看完整主题正文。")')
+  assert.equal(await evaluate(element('[data-ui-drawer]') + ' === null'), true)
+
+  // A palette jump to an older memo opens the collapsed rail and finds the exact row.
+  window.setSize(820, 650)
+  const olderMemo = await todoRpc('saveMemo', { content: '定位一条较旧的收件箱记录' }) as { id: string }
+  for (let i = 0; i < 8; i++) await todoRpc('saveMemo', { content: '测试新收件箱记录 ' + i })
+  await show('today')
+  await wait('[data-pulse-rail] button[aria-expanded="false"]')
+  assert.equal(await evaluate(element('[data-inbox-rail]') + '.offsetHeight'), 0)
+  key('K', ['control'])
+  await wait(paletteInput)
+  await fill(paletteInput, '定位一条较旧')
+  const memoOption = '[data-palette-item="memo:' + olderMemo.id + '"]'
+  await wait(memoOption)
+  await click(memoOption)
+  const memoRow = '[data-memo-id="' + olderMemo.id + '"]'
+  await wait(memoRow, '&& document.activeElement === ' + element(memoRow))
+  await wait('[data-pulse-rail] button[aria-expanded="true"]')
+  window.setSize(1280, 800)
+  await wait(sidebar, '&& ' + element(sidebar) + '.offsetWidth === 176')
 
   // 11. Vault status badge & live external Markdown change reflection (isolated temp vault ONLY)
   await show('today')
@@ -313,10 +452,8 @@ export async function todoSmoke() {
   await wait('[data-north-star-text]', '&& ' + element('[data-north-star-text]') + '.textContent.includes("Vault 外部实时编辑生效")')
 
   // 12. Thinking & Points quick verification + Settings Vault UI check
-  const thought = await todoRpc('saveThought', { title: '宽屏主题', content: '在阅读区查看完整主题正文。' }) as { id: string }
   await show('thinking')
   await wait('[data-thinking-index]')
-  await click('[data-thinking-index] button[aria-pressed="false"]:not([aria-label])')
   await wait('[data-thinking-reader] article', '&& ' + element('[data-thinking-reader] article') + '.textContent.includes("在阅读区查看完整主题正文。")')
   await show('points')
   await wait('[data-points-ledger]')
@@ -346,8 +483,6 @@ export async function todoSmoke() {
     manager.invoke = origInvoke
   }
 
-  // Silence unused var lint
-  assert(mainPlan.id && thought.id)
   assert.deepEqual(errors, [])
   console.log('Electron ' + process.versions.electron + ' | v0.4.0 Command Center, North Star, Morning Reset, Top-3 & Auto-Saving Drawer, Priority 1-4, Energy Filters, Inbox Triage, Focus Timer, Plan Map, Far-Future Radar, Ctrl+K Palette, Quick Reflection & Isolated Vault Live Sync passed')
   app.quit()

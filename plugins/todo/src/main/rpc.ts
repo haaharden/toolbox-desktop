@@ -51,6 +51,13 @@ function removeBranch<T extends TreeItem>(items: T[], id: string, now: number, e
   for (const child of items) if (isChild(child, parent)) remove(child, now, effective)
 }
 
+function removeTodoBranch(items: Todo[], settings: Settings, todoId: string, now: number) {
+  removeBranch(items, todoId, now, todoEffectiveTs)
+  if (settings.focusSession && !items.some(item => item.id === settings.focusSession?.todoId && live(item))) {
+    settings.focusSession = null
+  }
+}
+
 function requireParent<T extends TreeItem>(items: T[], parentId: string, previous: T | undefined, label: string) {
   const parent = active(items, parentId)
   if (parent.id === previous?.id || parent.parentId || (previous && items.some(item => isChild(item, previous)))) {
@@ -212,11 +219,17 @@ export function handlers(service: TodoService) {
       })
       for (const { task, action } of decisions) {
         if (task.done || !live(task)) continue
-        switch (action) {
-          case 'today': postpone(docs.todos, [task.id], now, service.zone); break
-          case 'backlog': Object.assign(task, { planScope: 'backlog', planTarget: null, reminder: null,
-            focusOrder: null, updatedAt: monotonicTs(now, todoEffectiveTs(task)) }); break
-          case 'drop': removeBranch(docs.todos.todos, task.id, now, todoEffectiveTs); break
+        if (action === 'drop') {
+          removeTodoBranch(docs.todos.todos, settings, task.id, now)
+          continue
+        }
+        const children = docs.todos.todos.filter(child => isChild(child, task) && !child.done)
+        const planScope = action === 'today' ? 'day' : 'backlog'
+        const planTarget = action === 'today' ? dayKey(now, service.zone) : null
+        if (action === 'today') postpone(docs.todos, [task.id], now, service.zone)
+        for (const item of action === 'today' ? children : [task, ...children]) {
+          Object.assign(item, { planScope, planTarget, reminder: null, focusOrder: null,
+            updatedAt: monotonicTs(now, todoEffectiveTs(item)) })
         }
       }
       settings.morningResetDate = dayKey(now, service.zone)
@@ -266,8 +279,8 @@ export function handlers(service: TodoService) {
       return toggleTodo(docs, task.id, now, service.zone, terminal)
     }, true),
     undoTodo: () => service.undoTodo(),
-    deleteTodo: (value: unknown) => service.change((docs, _settings, now) => {
-      removeBranch(docs.todos.todos, id(args(value)), now, todoEffectiveTs)
+    deleteTodo: (value: unknown) => service.change((docs, settings, now) => {
+      removeTodoBranch(docs.todos.todos, settings, id(args(value)), now)
     }),
     postpone: (value: unknown) => service.change((docs, _settings, now) => postpone(docs.todos, stringArray(args(value).ids), now, service.zone)),
     migrate: (value: unknown) => service.change((docs, _settings, now) => migrateLegacy(docs.todos, args(value).destination === 'plan' ? 'plan' : 'backlog', now)),
@@ -350,14 +363,16 @@ export function handlers(service: TodoService) {
     }),
     deleteThought: (value: unknown) => service.change((docs, _settings, now) => remove(active(docs.thoughts.thoughts, id(args(value))), now)),
     saveJournal: (value: unknown) => service.change((docs, _settings, now) => {
-      const p = args(value), existing = typeof p.id === 'string' ? active(docs.journals.entries, p.id) : undefined
+      const p = args(value), entries = docs.journals.entries
+      const byId = typeof p.id === 'string' ? active(entries, p.id) : undefined
+      const date = dateKey(p.dateKey ?? byId?.dateKey ?? dayKey(now, service.zone))
+      const existing = byId ?? entries.find(entry => live(entry) && entry.dateKey === date)
       const content = normalizeText(string(p.content ?? existing?.content ?? ''))
-      const patch = fields(p, ['id', 'title', 'mood', 'energyLevel', 'tomorrowOneThing'])
+      const patch = fields(p, ['title', 'mood', 'energyLevel', 'tomorrowOneThing'])
       if (Object.hasOwn(patch, 'title')) patch.title = optional(patch.title, '标题')
       const titleText = typeof patch.title === 'string' ? patch.title : (existing?.title ?? '')
       if (!content.trim() && !titleText.trim()) throw new Error('请填写日记标题或正文')
-      return save(docs.journals.entries, { ...patch, content,
-        dateKey: dateKey(p.dateKey ?? existing?.dateKey ?? dayKey(now, service.zone)) }, journal, now)
+      return save(entries, { ...patch, id: existing?.id, content, dateKey: date }, journal, now)
     }),
     deleteJournal: (value: unknown) => service.change((docs, _settings, now) => remove(active(docs.journals.entries, id(args(value))), now)),
     saveRule: (value: unknown) => service.change((docs, _settings, now) => {

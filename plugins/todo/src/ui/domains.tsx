@@ -71,19 +71,16 @@ function EveningReflectionBar({ state, call, toast }: { state: ViewProps['state'
 
   function enqueueSave(showToast: boolean) {
     const snap = { ...draftRef.current }
+    const dirty = { ...dirtyRef.current }
     chainRef.current = chainRef.current.then(async () => {
       try {
         const current = entryRef.current
-        const title = current?.title?.trim() || `${state.today} 日复盘`
-        const content = current?.content?.trim() || (snap.tomorrow.trim() ? `明日最重要的一件事：${snap.tomorrow.trim()}` : `${state.today} 每日复盘`)
         const saved = await call('saveJournal', {
-          ...(current ? { id: current.id } : {}),
+          ...(current ? { id: current.id } : { title: `${state.today} 日复盘` }),
           dateKey: state.today,
-          title,
-          content,
-          mood: snap.mood,
-          energyLevel: snap.energy,
-          tomorrowOneThing: snap.tomorrow,
+          ...(dirty.mood ? { mood: snap.mood } : {}),
+          ...(dirty.energy ? { energyLevel: snap.energy } : {}),
+          ...(dirty.tomorrow ? { tomorrowOneThing: snap.tomorrow } : {}),
         }) as Journal | undefined
         if (saved && saved.id) entryRef.current = saved
         if (draftRef.current.mood === snap.mood) dirtyRef.current.mood = false

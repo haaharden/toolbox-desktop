@@ -47,7 +47,7 @@ export function Drawer({ open, title, leading, status, footer, children, onClose
   useEffect(() => {
     if (!open) return
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat) return
       if (document.querySelector('[data-ui-popover], dialog[open]')) return
       event.preventDefault()
       event.stopPropagation()

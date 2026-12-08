@@ -29,19 +29,33 @@ export function CommandPalette({ open, state, onClose, actions }: {
     openPlan: (id: string) => void
     openThought: (id: string) => void
     openJournal: (id: string) => void
-    jumpInbox: () => void
+    jumpInbox: (id: string) => void
   }
 }) {
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
 
   useEffect(() => {
     if (!open) return
     setQuery('')
     setActiveIndex(0)
+    const previousFocus = document.activeElement
     const frame = requestAnimationFrame(() => inputRef.current?.focus())
-    return () => cancelAnimationFrame(frame)
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || document.querySelector('dialog[open]')) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      onCloseRef.current()
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus({ preventScroll: true })
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      cancelAnimationFrame(frame)
+      window.removeEventListener('keydown', onKeyDown, true)
+    }
   }, [open])
 
   const allItems = useMemo<PaletteItem[]>(() => {
@@ -107,7 +121,7 @@ export function CommandPalette({ open, state, onClose, actions }: {
         group: '收件箱',
         title: m.content.split('\n')[0] ?? m.content,
         icon: 'inbox',
-        run: actions.jumpInbox,
+        run: () => actions.jumpInbox(m.id),
       })
     }
 
@@ -146,8 +160,7 @@ export function CommandPalette({ open, state, onClose, actions }: {
           onChange={e => setQuery(e.target.value)}
           placeholder="搜索待办、雷达、规划、复盘，或执行快捷动作…"
           onKeyDown={e => {
-            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose() }
-            else if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIndex(i => filtered.length ? (i + 1) % filtered.length : 0) }
+            if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIndex(i => filtered.length ? (i + 1) % filtered.length : 0) }
             else if (e.key === 'ArrowUp') { e.preventDefault(); setActiveIndex(i => filtered.length ? (i - 1 + filtered.length) % filtered.length : 0) }
             else if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); choose(filtered[activeIndex]) }
           }}
