@@ -26,8 +26,8 @@ const domains = [
 type Domain = typeof domains[number]['id']
 
 const SIDEBAR_STORAGE_KEY = 'toolbox.todo.sidebarWidth'
-const SIDEBAR_DEFAULT = 184
-const SIDEBAR_MIN = 156
+const SIDEBAR_DEFAULT = 192
+const SIDEBAR_MIN = 176
 const SIDEBAR_MAX = 248
 const SIDEBAR_COLLAPSED_KEY = 'toolbox.todo.sidebarCollapsed'
 
@@ -126,9 +126,9 @@ function WorkspaceNav({
       (collapsed ? 'min-[840px]:items-center min-[840px]:px-1.5' : 'min-[840px]:items-stretch min-[840px]:px-3')}>
     <div className={'hidden min-w-0 items-center gap-1.5 min-[840px]:flex ' + (collapsed ? 'flex-col' : '')}>
       <button type="button" aria-label="打开命令搜索" title="搜索与命令 (Ctrl+K)" data-palette-trigger disabled={!state} onClick={onOpenPalette}
-        className={collapsed ? utilityButton : 'flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2.5 font-[inherit] text-[12px] text-[var(--tb-muted)] transition-[background-color,border-color,color] duration-150 hover:border-[var(--tb-border-strong)] hover:bg-[var(--tb-surface)] hover:text-[var(--tb-text)] disabled:opacity-45'}>
-        <Icon name="search" className="size-3.5 text-[var(--tb-subtle)]" /><span className={'truncate' + railLabel}>搜索</span>
-        {!collapsed && <kbd className="ml-auto rounded-[5px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-1.5 py-0.5 font-[family-name:var(--tb-mono)] text-[10px] leading-none text-[var(--tb-subtle)]">Ctrl K</kbd>}
+        className={collapsed ? utilityButton : 'flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2 font-[inherit] text-[12px] text-[var(--tb-muted)] transition-[background-color,border-color,color] duration-150 hover:border-[var(--tb-border-strong)] hover:bg-[var(--tb-surface)] hover:text-[var(--tb-text)] disabled:opacity-45'}>
+        <Icon name="search" className="size-3.5 shrink-0 text-[var(--tb-subtle)]" /><span className={'shrink-0 whitespace-nowrap' + railLabel}>搜索</span>
+        {!collapsed && <kbd className="ml-auto shrink-0 whitespace-nowrap rounded-[5px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-1 py-0.5 font-[family-name:var(--tb-mono)] text-[10px] leading-none text-[var(--tb-subtle)]">Ctrl K</kbd>}
       </button>
       <button type="button" data-sidebar-toggle aria-label={collapsed ? '展开侧栏' : '折叠侧栏'} aria-expanded={!collapsed}
         onClick={onToggleCollapsed} className={utilityButton} title={collapsed ? '展开侧栏' : '折叠侧栏'}>

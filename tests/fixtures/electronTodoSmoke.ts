@@ -173,7 +173,23 @@ export async function todoSmoke() {
   const mood = await todoRpc<ReflectionTopic>('saveReflectionTopic', { name: '今日一想', prompt: '今天哪一刻值得记住？', points: 5 })
   await todoRpc('saveReflectionEntry', { dateKey: addDays(today, -1), topicId: food.id, content: '午饭有一份清炒时蔬，吃完去走了一圈。' })
   await todoRpc('saveReflectionEntry', { dateKey: today, topicId: food.id, content: '午饭多加了一份青菜。先慢下来，再决定要不要添饭。' })
-  await todoRpc('saveThought', { title: '给自己留半页空白', content: '# 工作札记\n\n日程不必用满。真正难的是给重要但不紧急的事情留位置。' })
+  await todoRpc('saveThought', {
+    title: '给自己留半页空白',
+    pinned: true,
+    content: [
+      '## 核心定位',
+      '- 日程不必塞满，真正困难的是给**重要但不紧急**的事情留出完整时段，并减少无意义的切换成本。',
+      '- 长笔记应当铺满阅读与编辑面板宽度，让一段完整的判断与推演尽量在两三行内读完，而不是被过窄的居中列强行折断。',
+      '',
+      '## 工作节奏与边界',
+      '- **先做减法**：每次只推进最核心的一两个目标，避免并行开启过多支线导致注意力碎片化。',
+      '- **留出复盘窗口**：把踩过的坑、关键取舍和验证结论沉淀到 `Markdown` 笔记中，方便下一次直接复用。',
+      '> 好的工具界面应当安静退居幕后，把空间还给文字与思考本身。',
+      '',
+      '## 后续迭代备忘',
+      '- 持续检查高频界面的空间利用率与视觉对齐，保持编辑态与预览态一致的排版节奏。',
+    ].join('\n'),
+  })
   const carry = await todoRpc<Todo>('saveTodo', { text: '整理桌面草稿', planScope: 'day', planTarget: addDays(today, -1) })
   const parent = await todoRpc<Todo>('saveTodo', { text: '完成作品集的开场页', planScope: 'day', planTarget: today,
     rewardPoints: 20, planId: project.id, reminder: { date: today, time: '23:59' } })
@@ -426,7 +442,53 @@ export async function todoSmoke() {
   await show('thinking')
   await wait('textarea[aria-label="思考正文"]')
   assert.equal(await evaluate(`${query(workspace)}.textContent.includes('每日复盘')`), false)
+  const paletteMetrics = await evaluate<{ btnOverflow: number; labelText: string; labelOverflow: number; labelWidth: number; kbdHeight: number }>(`(() => {
+    const btn = document.querySelector('[data-palette-trigger]');
+    const label = btn.querySelector('span');
+    const kbd = btn.querySelector('kbd');
+    return {
+      btnOverflow: btn.scrollWidth - btn.clientWidth,
+      labelText: label.textContent.trim(),
+      labelOverflow: label.scrollWidth - label.clientWidth,
+      labelWidth: label.getBoundingClientRect().width,
+      kbdHeight: kbd.getBoundingClientRect().height,
+    };
+  })()`)
+  assert(paletteMetrics.btnOverflow === 0 && paletteMetrics.labelText === '搜索' && paletteMetrics.labelOverflow === 0 && paletteMetrics.labelWidth >= 20 && paletteMetrics.kbdHeight <= 22,
+    'sidebar search button should show full 搜索 label and single-line Ctrl K: ' + JSON.stringify(paletteMetrics))
+  const editMetrics = await evaluate<{ articleWidth: number; textareaWidth: number; headerPadLeft: string; bodyPadLeft: string; bodyPadRight: string }>(`(() => {
+    const article = document.querySelector('[data-thought-detail]');
+    const header = article.querySelector('header');
+    const textarea = article.querySelector('textarea[aria-label="思考正文"]');
+    return {
+      articleWidth: article.clientWidth,
+      textareaWidth: textarea.clientWidth,
+      headerPadLeft: getComputedStyle(header).paddingLeft,
+      bodyPadLeft: getComputedStyle(textarea).paddingLeft,
+      bodyPadRight: getComputedStyle(textarea).paddingRight,
+    };
+  })()`)
+  assert(Math.abs(editMetrics.articleWidth - editMetrics.textareaWidth) <= 2 && editMetrics.bodyPadLeft === editMetrics.headerPadLeft && editMetrics.bodyPadLeft === editMetrics.bodyPadRight,
+    'thinking editor should fill the right article card width with matching padding: ' + JSON.stringify(editMetrics))
   await shotBoth('thinking')
+  await button('预览', '[data-thought-detail]')
+  await wait('[data-thought-preview]')
+  const previewMetrics = await evaluate<{ articleWidth: number; previewWidth: number; previewPadLeft: string; previewPadRight: string }>(`(() => {
+    const article = document.querySelector('[data-thought-detail]');
+    const preview = article.querySelector('[data-thought-preview]');
+    return {
+      articleWidth: article.clientWidth,
+      previewWidth: preview.clientWidth,
+      previewPadLeft: getComputedStyle(preview).paddingLeft,
+      previewPadRight: getComputedStyle(preview).paddingRight,
+    };
+  })()`)
+  assert(Math.abs(previewMetrics.articleWidth - previewMetrics.previewWidth) <= 2 && previewMetrics.previewPadLeft === editMetrics.bodyPadLeft && previewMetrics.previewPadRight === editMetrics.bodyPadRight,
+    'thinking preview should match editor full width and padding: ' + JSON.stringify({ editMetrics, previewMetrics }))
+  await assertNoOverflow()
+  await shotBoth('thinking-preview')
+  await button('编辑', '[data-thought-detail]')
+  await wait('textarea[aria-label="思考正文"]')
   await fill('textarea[aria-label="思考正文"]', '保留为长文。')
   await has('[data-thinking-view]', '已保存')
 

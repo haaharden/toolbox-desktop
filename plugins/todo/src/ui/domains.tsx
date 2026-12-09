@@ -30,16 +30,16 @@ function renderInlineMarkdown(line: string): ReactNode[] {
 
 function MarkdownPreview({ content }: { content: string }) {
   const lines = content.split(/\r?\n/)
-  if (!content.trim()) return <p className={muted + ' py-4'}>正文为空，切回编辑模式开始书写。</p>
-  return <div className="grid min-w-0 gap-2.5 py-2 text-[15px] leading-[1.8] text-[var(--tb-text)] [overflow-wrap:anywhere]">
+  if (!content.trim()) return <p className={muted + ' px-5 py-4 @min-[700px]/workspace:px-6 @min-[700px]/workspace:py-5'}>正文为空，切回编辑模式开始书写。</p>
+  return <div data-thought-preview className="grid min-w-0 gap-2.5 px-5 py-4 text-[15px] leading-[1.8] text-[var(--tb-text)] [overflow-wrap:anywhere] @min-[700px]/workspace:px-6 @min-[700px]/workspace:py-5">
     {lines.map((line, index) => {
       const trimmed = line.trim()
       if (!trimmed) return <div key={index} className="h-2" />
-      if (trimmed.startsWith('### ')) return <h3 key={index} className="m-0 pt-2 font-[family-name:var(--tb-display)] text-[16px] font-semibold text-[var(--tb-text)]">{renderInlineMarkdown(trimmed.slice(4))}</h3>
-      if (trimmed.startsWith('## ')) return <h2 key={index} className="m-0 pt-3 font-[family-name:var(--tb-display)] text-[18px] font-semibold tracking-[-0.01em] text-[var(--tb-text)]">{renderInlineMarkdown(trimmed.slice(3))}</h2>
-      if (trimmed.startsWith('# ')) return <h1 key={index} className="m-0 pt-3 font-[family-name:var(--tb-display)] text-[21px] font-semibold tracking-[-0.015em] text-[var(--tb-text)]">{renderInlineMarkdown(trimmed.slice(2))}</h1>
+      if (trimmed.startsWith('### ')) return <h3 key={index} className="m-0 pt-2 first:pt-0 font-[family-name:var(--tb-display)] text-[16px] font-semibold text-[var(--tb-text)]">{renderInlineMarkdown(trimmed.slice(4))}</h3>
+      if (trimmed.startsWith('## ')) return <h2 key={index} className="m-0 pt-3 first:pt-0 font-[family-name:var(--tb-display)] text-[18px] font-semibold tracking-[-0.01em] text-[var(--tb-text)]">{renderInlineMarkdown(trimmed.slice(3))}</h2>
+      if (trimmed.startsWith('# ')) return <h1 key={index} className="m-0 pt-3 first:pt-0 font-[family-name:var(--tb-display)] text-[21px] font-semibold tracking-[-0.015em] text-[var(--tb-text)]">{renderInlineMarkdown(trimmed.slice(2))}</h1>
       if (trimmed.startsWith('> ')) return <blockquote key={index} className="m-0 border-0 border-l-2 border-solid border-[var(--tb-warm)]/50 pl-3.5 text-[var(--tb-muted)]">{renderInlineMarkdown(trimmed.slice(2))}</blockquote>
-      if (/^[-*]\s+/.test(trimmed)) return <div key={index} className="flex items-start gap-2.5 pl-1"><span aria-hidden="true" className="mt-[10px] size-1.5 shrink-0 rounded-full bg-[var(--tb-warm)]/80" /><span>{renderInlineMarkdown(trimmed.replace(/^[-*]\s+/, ''))}</span></div>
+      if (/^[-*]\s+/.test(trimmed)) return <div key={index} className="flex min-w-0 items-start gap-2.5 pl-1"><span aria-hidden="true" className="mt-[10px] size-1.5 shrink-0 rounded-full bg-[var(--tb-warm)]/80" /><span className="min-w-0 flex-1">{renderInlineMarkdown(trimmed.replace(/^[-*]\s+/, ''))}</span></div>
       return <p key={index} className="m-0">{renderInlineMarkdown(line)}</p>
     })}
   </div>
@@ -54,41 +54,39 @@ function ThoughtDetail({ item, call, open }: { item: Thought; call: Call; open: 
   }, next => next.title.trim() ? '' : '标题不能为空')
   const charCount = writing.value.content.replace(/\s+/g, '').length
 
-  return <article className="min-w-0 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-5 shadow-[var(--tb-shadow-sm)] @min-[700px]/workspace:px-7 @min-[700px]/workspace:py-6">
-    <div className="mx-auto grid min-w-0 max-w-[68ch] gap-3.5">
-      <header className="grid min-w-0 gap-1.5 border-0 border-b border-solid border-[var(--tb-border-subtle)] pb-3.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <Input aria-label="思考标题" value={writing.value.title}
-            className="w-full min-w-0 flex-1 !border-transparent !bg-transparent !px-0 !py-0.5 !font-[family-name:var(--tb-display)] !text-[20px] !leading-[1.3] !font-semibold !tracking-[-0.02em] !shadow-none !ring-0"
-            onChange={event => writing.change({ title: event.currentTarget.value })} onBlur={() => { void writing.flush() }} />
-          <div className="inline-flex shrink-0 items-center gap-0.5 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-segment-track)] p-[2px]">
-            <button type="button" aria-pressed={!preview} onClick={() => setPreview(false)}
-              className={'min-h-6 cursor-pointer rounded-[6px] border-0 px-2.5 py-0.5 font-[inherit] text-[12px] transition-[background-color,color,box-shadow] ' +
-                (!preview ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-segment-shadow)]' : 'bg-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
-              编辑
-            </button>
-            <button type="button" aria-pressed={preview} onClick={() => setPreview(true)}
-              className={'min-h-6 cursor-pointer rounded-[6px] border-0 px-2.5 py-0.5 font-[inherit] text-[12px] transition-[background-color,color,box-shadow] ' +
-                (preview ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-segment-shadow)]' : 'bg-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
-              预览
-            </button>
-          </div>
-          <IconButton label="编辑主题设置" className={quiet} onClick={() => open({ type: 'thought', id: item.id })}><Icon name="edit" /></IconButton>
+  return <article data-thought-detail className="min-w-0 overflow-hidden rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)]">
+    <header className="grid min-w-0 gap-1.5 border-0 border-b border-solid border-[var(--tb-border-subtle)] px-5 pt-4 pb-3.5 @min-[700px]/workspace:px-6 @min-[700px]/workspace:pt-5 @min-[700px]/workspace:pb-3.5">
+      <div className="flex min-w-0 items-center gap-2">
+        <Input aria-label="思考标题" value={writing.value.title}
+          className="w-full min-w-0 flex-1 !border-transparent !bg-transparent !px-0 !py-0.5 !font-[family-name:var(--tb-display)] !text-[20px] !leading-[1.3] !font-semibold !tracking-[-0.02em] !shadow-none !ring-0"
+          onChange={event => writing.change({ title: event.currentTarget.value })} onBlur={() => { void writing.flush() }} />
+        <div className="inline-flex shrink-0 items-center gap-0.5 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-segment-track)] p-[2px]">
+          <button type="button" aria-pressed={!preview} onClick={() => setPreview(false)}
+            className={'min-h-6 cursor-pointer rounded-[6px] border-0 px-2.5 py-0.5 font-[inherit] text-[12px] transition-[background-color,color,box-shadow] ' +
+              (!preview ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-segment-shadow)]' : 'bg-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
+            编辑
+          </button>
+          <button type="button" aria-pressed={preview} onClick={() => setPreview(true)}
+            className={'min-h-6 cursor-pointer rounded-[6px] border-0 px-2.5 py-0.5 font-[inherit] text-[12px] transition-[background-color,color,box-shadow] ' +
+              (preview ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-segment-shadow)]' : 'bg-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
+            预览
+          </button>
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--tb-subtle)]">
-          {item.pinned && <span className="inline-flex items-center gap-1 font-medium text-[var(--tb-warm)]"><Icon name="pin" className="size-3" />已置顶</span>}
-          <span className="tabular-nums">{charCount} 字</span>
-          {item.updatedAt > 0 && <span className="tabular-nums">更新于 {localDateTime.format(item.updatedAt)}</span>}
-          <div className="ml-auto"><WritingStatus {...writing} /></div>
-        </div>
-      </header>
+        <IconButton label="编辑主题设置" className={quiet} onClick={() => open({ type: 'thought', id: item.id })}><Icon name="edit" /></IconButton>
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--tb-subtle)]">
+        {item.pinned && <span className="inline-flex items-center gap-1 font-medium text-[var(--tb-warm)]"><Icon name="pin" className="size-3" />已置顶</span>}
+        <span className="tabular-nums">{charCount} 字</span>
+        {item.updatedAt > 0 && <span className="tabular-nums">更新于 {localDateTime.format(item.updatedAt)}</span>}
+        <div className="ml-auto"><WritingStatus {...writing} /></div>
+      </div>
+    </header>
 
-      {preview ? <MarkdownPreview content={writing.value.content} />
-        : <Textarea aria-label="思考正文" value={writing.value.content} autoGrow rows={14} maxHeight={680} placeholder="把一件事慢慢想清楚… 支持 Markdown 标题、引用与列表。"
-          className="w-full min-w-0 !border-transparent !bg-transparent !px-0 !py-1 !text-[15px] !leading-[1.82] !shadow-none !ring-0 focus:!border-transparent focus:!bg-transparent"
-          onChange={event => writing.change({ content: event.currentTarget.value })}
-          onBlur={() => { void writing.flush() }} />}
-    </div>
+    {preview ? <MarkdownPreview content={writing.value.content} />
+      : <Textarea aria-label="思考正文" value={writing.value.content} autoGrow rows={16} maxHeight={760} placeholder="把一件事慢慢想清楚… 支持 Markdown 标题、引用与列表。"
+        className="block w-full min-w-0 !rounded-none !border-0 !bg-transparent !px-5 !py-4 !text-[15px] !leading-[1.8] !shadow-none !ring-0 focus:!border-transparent focus:!bg-transparent @min-[700px]/workspace:!px-6 @min-[700px]/workspace:!py-5"
+        onChange={event => writing.change({ content: event.currentTarget.value })}
+        onBlur={() => { void writing.flush() }} />}
   </article>
 }
 
