@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
@@ -83,6 +84,52 @@ it('downloads the installer after a GitHub redirect, then launches and quits exa
   expect(updater.snapshot().host.status).toBe('ready')
   expect(await readdir(tempDir)).not.toContain('toolbox-host-update-old')
   expect(await readdir(tempDir)).toContain('unrelated')
+})
+
+const manifest = asset('latest.yml')
+const digestOf = (text: string) => createHash('sha512').update(text).digest('base64')
+
+it.each(['top-level', 'files'])('verifies the downloaded installer with its %s SHA-512 before launch', async format => {
+  const installer = asset('Fallback.exe'), bytes = 'installer fixture', digest = digestOf(bytes)
+  const yaml = format === 'top-level' ? `path: '${installer.name}'\nsha512: ${digest}`
+    : `files:\n  - url: Other.exe\n    sha512: ${digestOf('other')}\n  - url: ${installer.name}\n    sha512: ${digest}`
+  const cdn = 'https://release-assets.githubusercontent.com/manifest'
+  const fetch = mockFetch({ [api(repo)]: () => release([installer, manifest]),
+    [installer.browser_download_url]: () => new Response(bytes), [manifest.browser_download_url]: () => Response.redirect(cdn),
+    [cdn]: () => new Response(yaml) })
+  const { updater, launchInstaller, quit } = await updaterFor(fetch)
+  expect((await updater.checkUpdates()).host.manifestUrl).toBe(manifest.browser_download_url)
+  await updater.installHostUpdate()
+  expect(launchInstaller).toHaveBeenCalledOnce()
+  expect(await readFile(launchInstaller.mock.calls[0]![0], 'utf8')).toBe(bytes)
+  expect(quit).toHaveBeenCalledOnce()
+})
+
+it.each([
+  ['mismatched digest', `path: ${setup.name}\nsha512: ${digestOf('different bytes')}`],
+  ['missing digest', `path: ${setup.name}`],
+  ['invalid digest', `path: ${setup.name}\nsha512: abc=`],
+  ['wrong filename', `path: Other.exe\nsha512: ${digestOf('installer fixture')}`],
+  ['conflicting digests', `path: ${setup.name}\nsha512: ${digestOf('installer fixture')}\nfiles:\n  - url: ${setup.name}\n    sha512: ${digestOf('other')}`],
+])('deletes the unlaunched installer when latest.yml has a %s', async (_reason, yaml) => {
+  const fetch = mockFetch({ [api(repo)]: () => release([setup, manifest]), [setup.browser_download_url]: () => new Response('installer fixture'),
+    [manifest.browser_download_url]: () => new Response(yaml) })
+  const { updater, tempDir, launchInstaller, quit } = await updaterFor(fetch)
+  await expect(updater.installHostUpdate()).rejects.toThrow('SHA-512')
+  expect(updater.snapshot().host.status).toBe('error')
+  expect(launchInstaller).not.toHaveBeenCalled()
+  expect(quit).not.toHaveBeenCalled()
+  expect(await readdir(tempDir)).toEqual([])
+})
+
+it('rejects an untrusted manifest redirect and removes the installer', async () => {
+  const fetch = mockFetch({ [api(repo)]: () => release([setup, manifest]), [setup.browser_download_url]: () => new Response('fixture'),
+    [manifest.browser_download_url]: () => Response.redirect('https://external.example/latest.yml') })
+  const { updater, tempDir, launchInstaller } = await updaterFor(fetch)
+  await expect(updater.installHostUpdate()).rejects.toThrow('GitHub HTTPS')
+  expect(fetch.mock.calls.map(([url]) => url)).not.toContain('https://external.example/latest.yml')
+  expect(launchInstaller).not.toHaveBeenCalled()
+  expect(await readdir(tempDir)).toEqual([])
 })
 
 it('opens the release page if no usable installer is attached', async () => {

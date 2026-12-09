@@ -152,7 +152,9 @@ export class VaultManager {
   private adopting = false
   private readonly recovering = new Set<string>()
   private timer?: ReturnType<typeof setTimeout>
+  private watching = true
   private closed = false
+  private pendingRemovals = new Map<string, { hash: string; since: number }>()
   private missingOnce = new Set<string>()
   private watchWarning: string | null = null
   readonly status: VaultStatus
@@ -164,7 +166,7 @@ export class VaultManager {
   get pending() { return this.timer !== undefined }
 
   request(delay = 350) {
-    if (this.closed) return
+    if (!this.watching) return
     clearTimeout(this.timer)
     this.timer = setTimeout(() => {
       this.timer = undefined
@@ -175,6 +177,11 @@ export class VaultManager {
 
   close() {
     this.closed = true
+    this.stopWatching()
+  }
+
+  stopWatching() {
+    this.watching = false
     clearTimeout(this.timer)
     this.timer = undefined
     for (const watcher of this.watchers.values()) watcher.close()
@@ -186,7 +193,7 @@ export class VaultManager {
     const created = await mkdir(path, { recursive: true }) !== undefined
     const info = await lstat(path)
     if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('不是普通目录')
-    if (!this.closed && !this.watchers.has(dir)) {
+    if (this.watching && !this.watchers.has(dir)) {
       const watcher = watch(path, { persistent: false }, (event, name) => {
         if (event === 'rename' && name && directories.includes([dir, String(name)].filter(Boolean).join('/'))) {
           const child = [dir, String(name)].filter(Boolean).join('/')
@@ -252,11 +259,13 @@ export class VaultManager {
     const block = (name: string, error: unknown) => { scan.blocked.add(name); scan.warnings.push(name + ': ' + message(error)) }
     const titles = planTitles(docs), names = new Set(fixed), recreated = new Set<string>()
     for (const dir of directories) {
+      if (this.closed) return scan
       if (dir && this.blocked(scan, dir)) continue
       try {
         const { path, created } = await this.directory(dir)
         if (created) recreated.add(dir)
         for (const entry of await readdir(path)) {
+          if (this.closed) return scan
           const name = dir ? dir + '/' + entry : entry
           if (recognized(name)) names.add(name)
           const original = name.replace(recoverySuffix, '')
@@ -296,19 +305,40 @@ export class VaultManager {
     const paths = [...scan.dirty].sort((a, b) => Number(parseFirst(b)) - Number(parseFirst(a)) || compare(a, b))
     const catalog = { ...docs, journals: { ...docs.journals, reflectionTopics: [...docs.journals.reflectionTopics] } }
     let retry = this.missingOnce.size ? 350 : Infinity
+    let baseline: ReturnType<typeof renderMarkdown> | undefined
+    const previousRemovals = this.pendingRemovals
+    this.pendingRemovals = new Map()
     for (const name of paths) {
       const source = scan.sources.get(name)!, old = this.index.get(name)
       try {
-        if (old && !singleEntry.test(name) && !source.text.trim()) throw new Error('文件为空，已保留现有数据')
         const indexed = Object.keys(old?.rows ?? {})
-        const previousId = indexed.length === 1 ? indexed[0]!.slice(indexed[0]!.indexOf(':') + 1) : undefined
+        if (indexed.length && !source.text.trim()) throw new Error('文件为空，已保留现有数据')
         const sourceTime = scan.adopting ? Math.trunc(source.mtimeMs) : now
         const parsed = parseMarkdown(name, source.text, catalog, sourceTime, zone, titles, tracked)
-        const age = Math.max(0, Date.now() - source.mtimeMs)
-        if (listFile(name) && indexed.length && !parsed.rows.length && age < settleMs) {
-          scan.deferred.add(name)
-          retry = Math.min(retry, settleMs - age + 20)
-          continue
+        const keys = new Set(parsed.rows.map(rowKey))
+        const removed = indexed.filter(key => !keys.has(key)).length
+        if (removed) {
+          if (removed > 1) {
+            baseline ??= renderMarkdown(docs, now, zone)
+            const prefix = source.text.replace(/\r\n/g, '\n').trimEnd()
+            if (removed === indexed.length || baseline.get(name)?.text.startsWith(prefix)) {
+              throw new Error('文件可能被截断，已保留现有数据，请检查文件内容')
+            }
+          }
+          if (name.startsWith('plans/') && !/^<!-- toolbox:links -->\r?$/m.test(source.text)) {
+            throw new Error('计划文件缺少关联任务章节，已保留现有数据')
+          }
+          // An editor can preserve mtime or leave a parseable prefix during an in-place save.
+          const previous = previousRemovals.get(name), observed = Date.now()
+          const since = previous?.hash === source.hash ? previous.since : observed
+          const remaining = settleMs - (observed - since)
+          if (remaining > 0) {
+            this.pendingRemovals.set(name, { hash: source.hash, since })
+            scan.deferred.add(name)
+            scan.warnings.push(name + ': 记录减少，正在等待文件写入稳定')
+            retry = Math.min(retry, remaining)
+            continue
+          }
         }
         scan.edits.set(name, parsed)
         for (const row of parsed.rows) {

@@ -25,6 +25,7 @@ export interface HostUpdateInfo {
   releaseUrl?: string
   assetUrl?: string
   assetName?: string
+  manifestUrl?: string
   status: 'idle' | 'downloading' | 'ready' | 'error'
   error?: string
 }

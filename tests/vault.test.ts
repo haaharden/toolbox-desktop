@@ -77,7 +77,8 @@ it('adopts an existing indexed vault from an empty profile without losing editab
         dayKey: today, ruleId: 'rule1', sourceKey: 'manual:test' }],
     }),
   }
-  await new Storage(data).commit({ ...await new Storage(data).load(), ...decoded })
+  const storage = new Storage(data)
+  await storage.commit({ ...await storage.load(), ...decoded })
   await service.start()
   try {
     expect(service.snapshot().vault.warning).toBeNull()
@@ -385,9 +386,11 @@ it('isolates malformed files, preserves tracked records, and accepts a repaired 
     await write(path, note)
     const removed = tasks.split('\n').filter((line, i, lines) => !line.includes('id:' + doomed.id) && !lines[i - 1]?.includes('id:' + doomed.id)).join('\n')
     await write('tasks/active.md', removed)
-    await rpc.syncVault()
-    expect(service.snapshot().vault.warning).toBeNull()
-    expect(service.snapshot().docs.todos.todos.find(row => row.id === doomed.id)?.deletedAt).toBeGreaterThan(now)
+    await vi.waitFor(async () => {
+      const snapshot = await rpc.syncVault()
+      expect(snapshot.docs.todos.todos.find(row => row.id === doomed.id)?.deletedAt).toBeGreaterThan(now)
+      expect(snapshot.vault.warning).toBeNull()
+    }, { timeout: 4_000 })
     expect(service.snapshot().docs.todos.todos.find(row => row.id === keep.id)).toEqual(keep)
     await rename(join(vault, 'tasks/active.md'), join(vault, 'tasks/active.tmp'))
     await rpc.syncVault()
@@ -461,13 +464,55 @@ it('keeps stable IDs through a filename-only rename and allows a second anonymou
   } finally { await service.stop() }
 })
 
-it('defers fresh header-only lists and revives restored IDs after settled deletions', async () => {
+it('preserves populated lists and their index across partial external saves, then imports the completed edits', async () => {
+  const { vault, data, service, rpc, read, write } = await setup()
+  await service.start()
+  try {
+    for (const name of ['First', 'Second', 'Third']) {
+      await rpc.saveTodo({ text: name })
+      await rpc.saveHabit({ name })
+      await rpc.saveReflectionTopic({ name })
+    }
+    const plan = await rpc.savePlan({ title: 'Root' })
+    await rpc.savePlan({ title: 'Child', parentId: plan.id })
+    await rpc.syncVault()
+    const planFile = 'plans/' + (await readdir(join(vault, 'plans')))[0]!
+    const files = ['tasks/active.md', 'habits.md', 'reflections/topics.md', planFile]
+    const [tasks, habits, topics, plans] = await Promise.all(files.map(read)) as [string, string, string, string]
+    const before = service.snapshot().docs, index = await read('.toolbox-vault-index.json')
+    const disk = () => Promise.all(['todos.json', 'journals.json'].map(name => readFile(join(data, name), 'utf8')))
+    const saved = await disk()
+    // One complete task, zero bytes, a valid list heading, and a complete root plan without its children or footer.
+    const partial = [tasks.split('\n- [ ]').slice(0, 2).join('\n- [ ]'), '', '# Reflection topics\n', plans.split('<!-- toolbox:plan -->')[0]!]
+    vi.useFakeTimers({ toFake: ['Date'] })
+    for (const [i, name] of files.entries()) {
+      await write(name, partial[i]!)
+      await utimes(join(vault, name), 1, 1)
+    }
+    for (const elapsed of [0, 10_000]) {
+      vi.setSystemTime(now + elapsed)
+      const snapshot = await rpc.syncVault()
+      for (const file of files) expect(snapshot.vault.warning).toContain(file)
+      expect(snapshot.docs).toEqual(before)
+      expect(await disk()).toEqual(saved)
+      expect(await read('.toolbox-vault-index.json')).toBe(index)
+      expect(await Promise.all(files.map(read))).toEqual(partial)
+    }
+    await Promise.all([write(files[0]!, tasks.replace('First', 'Edited')), write(files[1]!, habits),
+      write(files[2]!, topics), write(planFile, plans)])
+    const repaired = await rpc.syncVault()
+    expect(repaired.vault.warning).toBeNull()
+    expect(repaired.docs.todos.todos.filter(live)).toHaveLength(3)
+    expect(repaired.docs.todos.todos.some(task => task.text === 'Edited')).toBe(true)
+  } finally { vi.useRealTimers(); await service.stop() }
+})
+
+it('defers header-only lists and revives restored IDs after stable single-item deletions', async () => {
   const { vault, service, rpc, read, write } = await setup()
   await service.start()
   try {
     const memo = await rpc.saveMemo({ content: 'Keep capture' })
     const task = await rpc.saveTodo({ text: 'Keep active task' })
-    const radar = await rpc.saveTodo({ text: 'Keep radar task', bucket: 'radar' })
     await rpc.saveThought({ title: 'Restored note', content: 'The same note' })
     await rpc.syncVault()
     const files = ['INBOX.md', 'tasks/active.md']
@@ -478,18 +523,21 @@ it('defers fresh header-only lists and revives restored IDs after settled deleti
     await setHeaders()
     await rpc.syncVault()
     expect(state().todos.memos.filter(live).map(row => row.id)).toEqual([memo.id])
-    expect(state().todos.todos.filter(live).map(row => row.id).sort()).toEqual([task.id, radar.id].sort())
+    expect(state().todos.todos.filter(live).map(row => row.id)).toEqual([task.id])
     for (const [i, file] of files.entries()) expect(await read(file)).toBe(headers[i])
     for (const [i, file] of files.entries()) await write(file, original[i]!)
     await rpc.syncVault()
-    expect(state().todos.todos.filter(live)).toHaveLength(2)
+    expect(state().todos.todos.filter(live)).toHaveLength(1)
 
     await setHeaders()
     const old = new Date(Date.now() - 5_000)
     for (const file of files) await utimes(join(vault, file), old, old)
     await rpc.syncVault()
+    expect(state().todos.memos.filter(live)).toEqual([memo])
+    expect(state().todos.todos.filter(live)).toEqual([task])
+    await vi.waitFor(() => expect([...state().todos.memos, ...state().todos.todos].every(row => row.deletedAt !== null)).toBe(true), { timeout: 4_000 })
+    await rpc.syncVault()
     const deleted = [...state().todos.memos, ...state().todos.todos]
-    expect(deleted.every(row => row.deletedAt !== null)).toBe(true)
     for (const [i, file] of files.entries()) await write(file, original[i]!)
     await rpc.syncVault()
     const revived = [...state().todos.memos, ...state().todos.todos]

@@ -1,7 +1,9 @@
-import { createWriteStream } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { createReadStream, createWriteStream } from 'node:fs'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
+import { FAILSAFE_SCHEMA, load } from 'js-yaml'
 import { gt, valid } from 'semver'
 import type { UpdateSnapshot } from '../bridge'
 
@@ -43,21 +45,39 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
 
-async function* installerBytes(response: Response) {
+async function* boundedBytes(response: Response, limit: number) {
   if (!response.body) throw new Error('下载响应为空')
   const reader = response.body.getReader()
   let size = 0
   try {
-    if (Number(response.headers.get('content-length')) > installerLimit) throw new Error('下载文件大小超出限制')
+    if (Number(response.headers.get('content-length')) > limit) throw new Error('下载文件大小超出限制')
     for (;;) {
       const { done, value } = await reader.read()
       if (done) break
       size += value.byteLength
-      if (size > installerLimit) throw new Error('下载文件大小超出限制')
+      if (size > limit) throw new Error('下载文件大小超出限制')
       yield value
     }
     if (!size) throw new Error('下载响应为空')
   } finally { await reader.cancel().catch(() => {}) }
+}
+
+function installerDigest(source: string, filename: string): string {
+  const manifest = load(source, { schema: FAILSAFE_SCHEMA }) as { path?: unknown; sha512?: unknown; files?: unknown } | null
+  const matches = (name: unknown) => name === filename || name === encodeURIComponent(filename)
+  const digests: unknown[] = []
+  if (manifest && matches(manifest.path)) digests.push(manifest.sha512)
+  if (manifest?.files !== undefined) {
+    const files = Array.isArray(manifest.files) ? manifest.files.filter((file: { url?: string } | null) => matches(file?.url)) : []
+    if (files.length !== 1) throw new Error('latest.yml 缺少唯一匹配的安装程序')
+    digests.push(files[0].sha512)
+  }
+  const digest = digests[0]
+  if (typeof digest !== 'string' || !/^[A-Za-z0-9+/]{86}==$/.test(digest)
+    || Buffer.from(digest, 'base64').toString('base64') !== digest || digests.some(value => value !== digest)) {
+    throw new Error('latest.yml 缺少有效的安装程序 SHA-512')
+  }
+  return digest
 }
 
 export class Updater {
@@ -134,7 +154,9 @@ export class Updater {
       const assets: Asset[] = release.assets.filter((asset: Asset) => typeof asset?.name === 'string' && typeof asset.browser_download_url === 'string' && asset.browser_download_url)
       const installer = assets.find(asset => asset.name.toLowerCase() === setupName.toLowerCase())
         ?? assets.find(asset => /\.exe$/i.test(asset.name) && !/uninstall/i.test(asset.name))
+      const manifest = release.assets.find((asset: Asset) => asset?.name === 'latest.yml')
       Object.assign(host, { latestVersion: tag, isNewer: gt(tag, host.currentVersion),
+        manifestUrl: manifest ? trustedUrl(manifest.browser_download_url).href : undefined,
         notes: typeof release.body === 'string' ? release.body : undefined,
         releaseUrl: typeof release.html_url === 'string' && release.html_url || 'https://github.com/' + repo + '/releases',
         assetUrl: installer?.browser_download_url, assetName: installer?.name })
@@ -143,20 +165,26 @@ export class Updater {
     return this.snapshot()
   }
 
-  private async download(url: URL, path: string, signal: AbortSignal) {
-    signal = AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)])
+  private async download(url: URL, signal: AbortSignal) {
     for (let hop = 0; hop < 6; hop++) {
       const response = await this.fetch(url.href, { headers: this.headers, redirect: 'manual', signal })
-      if (response.ok) {
-        await pipeline(installerBytes(response), createWriteStream(path, { flags: 'wx', mode: 0o600 }), { signal })
-        return
-      }
+      if (response.ok) return response
       await response.body?.cancel()
       const redirect = response.headers.get('location')
       if (!redirect || ![301, 302, 303, 307, 308].includes(response.status)) throw new Error('下载失败（HTTP ' + response.status + '）')
       url = trustedUrl(new URL(redirect, url).href)
     }
     throw new Error('下载链接重定向次数过多')
+  }
+
+  private async verifyInstaller(path: string, filename: string, manifestUrl: string, signal: AbortSignal) {
+    const response = await this.download(trustedUrl(manifestUrl), AbortSignal.any([signal, AbortSignal.timeout(10_000)]))
+    const chunks: Uint8Array[] = []
+    for await (const chunk of boundedBytes(response, 256 * 1024)) chunks.push(chunk)
+    const expected = installerDigest(Buffer.concat(chunks).toString('utf8'), filename)
+    const hash = createHash('sha512')
+    for await (const chunk of createReadStream(path, { signal })) hash.update(chunk)
+    if (hash.digest('base64') !== expected) throw new Error('安装程序 SHA-512 校验失败')
   }
 
   installHostUpdate(): Promise<void> {
@@ -184,7 +212,10 @@ export class Updater {
         signal.throwIfAborted()
         temp = await mkdtemp(join(this.options.tempDir, tempPrefix))
         const path = join(temp, setupName)
-        await this.download(url, path, signal)
+        const timeout = AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)])
+        const response = await this.download(url, timeout)
+        await pipeline(boundedBytes(response, installerLimit), createWriteStream(path, { flags: 'wx', mode: 0o600 }), { signal: timeout })
+        if (host.manifestUrl) await this.verifyInstaller(path, host.assetName!, host.manifestUrl, signal)
         signal.throwIfAborted()
         await this.options.launchInstaller(path)
         host.status = 'ready'
@@ -195,7 +226,7 @@ export class Updater {
         throw new Error(host.error)
       } finally {
         // Windows can keep the executable locked after a successful launch.
-        if (temp && host.status !== 'ready') await rm(temp, { recursive: true, force: true }).catch(() => {})
+        if (temp && host.status !== 'ready') await rm(temp, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 })
         if (!signal.aborted) this.changed()
       }
     })

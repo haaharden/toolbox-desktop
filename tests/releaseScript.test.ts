@@ -11,7 +11,14 @@ it('packs only the compiled host into the one-click per-user Windows release', a
   }
   expect(config).not.toMatch(/extraResources|afterPack|baseline_plugins/)
   const script = await read('tools/build-release.mjs')
-  expect(script).toContain("execSync('npm run build', options)")
+  const steps = ["execSync('npm run typecheck', options)", "execSync('npm test', options)",
+    "execSync('npm run build', options)", "require.resolve('electron-builder/cli.js')"]
+  let last = -1
+  for (const step of steps) {
+    const position = script.indexOf(step)
+    expect(position).toBeGreaterThan(last)
+    last = position
+  }
   expect(script).toContain("'--win', '--x64', '--config', 'electron-builder.yml', '--publish', 'never'")
   expect(script).not.toMatch(/signing|\.tbdx|baseline|afterPack/)
 })

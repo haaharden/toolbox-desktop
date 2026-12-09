@@ -26,7 +26,7 @@ type Undo = { todoId: string; before: Todo[]; after: Map<string, Todo>; ledger: 
 export class TodoService {
   readonly rpc = handlers(this)
   readonly zone: string
-  private readonly storage: Storage
+  private storage!: Storage
   private docs!: Documents
   private settings!: Settings
   private pat?: string
@@ -59,15 +59,21 @@ export class TodoService {
   constructor(private readonly ctx: PluginHostContext, private readonly fetcher = fetch, readonly clock = Date.now,
     zone = localZone, private readonly defaultVaultPath?: string) {
     this.zone = validZone(zone)
-    this.storage = new Storage(ctx.dataDir)
   }
 
   async start() {
+    this.storage = new Storage(this.ctx.dataDir, () => {
+      this.stopScheduling()
+      this.ready = false
+      this.vault?.close()
+      this.connection.abort()
+    })
     let backup: (() => Promise<void>) | undefined
     const [state, pat] = await Promise.all([
       this.storage.load(job => { backup = job }), this.ctx.secrets.get(secretKey),
     ])
     const createBackup = backup
+    if (this.stopping) throw new Error('待办插件已停止')
     if (createBackup) this.backupTimer = setTimeout(() => {
       this.backupRun = createBackup().catch(error => console.warn('Todo backup:', errorMessage(error)))
     }, 4_000)
@@ -85,10 +91,12 @@ export class TodoService {
       // Commit the flag and catalog together, without normalizing any existing ledger rows.
       await this.write({ ...this.docs, rewards }, { ...settings, customPointsMigrated: true }, 'preferences', now)
     }
+    if (this.stopping) throw new Error('待办插件已停止')
     this.ready = true
     await this.change((draft, local, time) => rolloverFocus(draft.rewards, local.focusTracker, time, this.zone))
     this.bindVault()
     await this.refreshVault(false)
+    if (this.stopping) return
     this.restartSyncTimer()
     this.hostActivity('focus')
     this.ctx.registerHotkey('quick-add', 'Ctrl+Alt+N', () => {
@@ -99,13 +107,17 @@ export class TodoService {
     })
   }
 
-  async stop() {
+  private stopScheduling() {
     this.stopping = true
+    this.vault?.stopWatching()
     clearInterval(this.syncTimer)
     clearTimeout(this.reminderTimer)
     clearTimeout(this.backupTimer)
     if (this.clearDebounce()) this.syncRequested = true
+  }
 
+  async stop() {
+    this.stopScheduling()
     let deadline: ReturnType<typeof setTimeout> | undefined
     const flush = (async () => {
       await this.chain
@@ -118,9 +130,7 @@ export class TodoService {
       await Promise.race([flush, new Promise<void>(resolve => { deadline = setTimeout(resolve, flushTimeout) })])
     } finally {
       clearTimeout(deadline)
-      this.ready = false
-      this.vault?.close()
-      this.connection.abort()
+      this.storage?.close()
     }
   }
 
@@ -139,7 +149,7 @@ export class TodoService {
   }
 
   private locked<T>(job: () => Promise<T>, syncing = false) {
-    if (this.stopping && !syncing) return Promise.reject(new Error('待办插件已停止'))
+    if (!this.ready || this.stopping && !syncing) return Promise.reject(new Error('待办插件已停止'))
     const pending = this.chain.then(() => {
       if (!this.ready) throw new Error('待办插件已停止')
       return job()
@@ -303,6 +313,7 @@ export class TodoService {
   private vaultDirectory() { return vaultPath(this.settings, this.ctx.dataDir, this.defaultVaultPath) }
 
   private bindVault() {
+    if (this.stopping) return false
     const path = this.vaultDirectory()
     if (this.settings.vaultEnabled ? this.vault?.path === path : !this.vault) return false
     this.vault?.close()

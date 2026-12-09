@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { renameSync, unlinkSync } from 'node:fs'
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { documentKeys, documents, record, settingsDecoder } from '../model'
 import type { Decoder, Documents, Settings } from '../model'
@@ -14,57 +15,84 @@ const filename = (key: FileKey) => key + '.json'
 const recentBackupMs = 24 * 60 * 60_000
 const parseJson = (bytes: Uint8Array): unknown => JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
 
-async function atomic(path: string, value: string) {
-  const temp = path + '.' + randomUUID() + '.tmp'
-  try {
-    await writeFile(temp, value, { flag: 'wx', flush: true })
-    await rename(temp, path)
-  } finally { await rm(temp, { force: true }) }
-}
+// All plugin generations run in the same host main process.
+const owners = new Map<string, Storage>()
 
 export class Storage {
+  private readonly directoryKey: string
   private readonly backups: string
   private readonly pending: string
 
-  constructor(private readonly directory: string) {
+  constructor(private readonly directory: string, private readonly onClose?: () => void) {
+    this.directoryKey = process.platform === 'win32' ? resolve(directory).toLowerCase() : resolve(directory)
+    owners.get(this.directoryKey)?.close()
+    owners.set(this.directoryKey, this)
     this.backups = join(directory, 'backups')
     this.pending = join(directory, '.pending-transaction.json')
   }
 
+  close() {
+    if (owners.get(this.directoryKey) !== this) return
+    owners.delete(this.directoryKey)
+    this.onClose?.()
+  }
+
+  private assertOwner() {
+    if (owners.get(this.directoryKey) !== this) throw new Error('待办存储实例已关闭')
+  }
+
+  private async atomic(path: string, value: string) {
+    this.assertOwner()
+    const temp = path + '.' + randomUUID() + '.tmp'
+    try {
+      await writeFile(temp, value, { flag: 'wx', flush: true })
+      // Keep publication and the ownership check in one turn, including journal writes.
+      this.assertOwner()
+      renameSync(temp, path)
+    } finally { await rm(temp, { force: true }) }
+  }
+
   async vaultProfileId() {
+    this.assertOwner()
     const path = join(this.directory, '.vault-profile-id')
     const previous = await readFile(path, 'utf8').catch(error => { if (!missing(error)) throw error })
     if (previous && /^[0-9a-f-]{36}$/.test(previous.trim())) return previous.trim()
     const id = randomUUID()
-    await atomic(path, id + '\n')
+    await this.atomic(path, id + '\n')
     return id
   }
 
   private async writeFiles(changes: Partial<Files>) {
     for (const key of fileKeys) {
-      if (changes[key] !== undefined) await atomic(join(this.directory, filename(key)), JSON.stringify(changes[key]) + '\n')
+      if (changes[key] !== undefined) await this.atomic(join(this.directory, filename(key)), JSON.stringify(changes[key]) + '\n')
     }
   }
 
   private async recoverPending() {
+    this.assertOwner()
     const source = await readFile(this.pending, 'utf8').catch(error => { if (missing(error)) return; throw error })
     if (!source) return false
     const changes = record(JSON.parse(source))
     const checked = Object.fromEntries(fileKeys.filter(key => Object.hasOwn(changes, key)).map(key => [key,
       decoders[key](changes[key], key)]))
     await this.writeFiles(checked)
-    await rm(this.pending)
+    this.assertOwner()
+    unlinkSync(this.pending)
     return true
   }
 
   async commit(changes: Partial<Files>) {
+    this.assertOwner()
     const size = Object.keys(changes).length
     if (!size) return
     await this.recoverPending()
     if (size === 1) return this.writeFiles(changes)
-    await atomic(this.pending, JSON.stringify(changes))
+    await this.atomic(this.pending, JSON.stringify(changes))
     // The journal is the commit point. Replay an interrupted materialization before the next write or startup.
-    await this.recoverPending().catch(error => console.warn('Todo: 已保存事务，稍后恢复文件', error))
+    await this.recoverPending().catch(error => {
+      this.assertOwner()
+      console.warn('Todo: 已保存事务，稍后恢复文件', error)
+    })
   }
 
   private async backupMatches(name: string, state: Files) {
@@ -93,15 +121,22 @@ export class Storage {
     }
     const backup = join(this.backups, String(now) + '-' + randomUUID())
     const temporary = backup + '.tmp'
+    this.assertOwner()
     await mkdir(temporary)
     try {
-      for (const key of fileKeys) await writeFile(join(temporary, filename(key)), JSON.stringify(state[key]) + '\n', { flush: true })
-      await rename(temporary, backup)
+      for (const key of fileKeys) {
+        this.assertOwner()
+        await writeFile(join(temporary, filename(key)), JSON.stringify(state[key]) + '\n', { flush: true })
+      }
+      this.assertOwner()
+      renameSync(temporary, backup)
     } finally { await rm(temporary, { recursive: true, force: true }) }
+    this.assertOwner()
     await Promise.all(backupNames.slice(9).map(name => rm(join(this.backups, name), { recursive: true, force: true })))
   }
 
   async load(deferBackup?: (backup: () => Promise<void>) => void): Promise<Files> {
+    this.assertOwner()
     await mkdir(this.backups, { recursive: true })
     const recovered = await this.recoverPending()
     let backupNames: Promise<string[]> | undefined
@@ -122,7 +157,10 @@ export class Storage {
         try {
           const source = parseJson(bytes), decoded = decode(source)
           return isDeepStrictEqual(source, decoded) ? decoded : changed(decoded)
-        } catch { await rename(path, path + '.corrupt-' + randomUUID()) }
+        } catch {
+          this.assertOwner()
+          renameSync(path, path + '.corrupt-' + randomUUID())
+        }
       }
       for (const snapshot of await names()) {
         try {

@@ -19,6 +19,15 @@ import { builtinPlugins } from '../apps/host/src/main/registry'
 import sampleManifest from './fixtures/sample/plugin.json'
 import { scratch } from './support'
 
+const diskRace = vi.hoisted(() => ({ afterWrite: undefined as ((path: string) => Promise<void>) | undefined }))
+vi.mock('node:fs/promises', async importOriginal => {
+  const real = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...real, writeFile: async (...args: Parameters<typeof real.writeFile>) => {
+    await real.writeFile(...args)
+    await diskRace.afterWrite?.(String(args[0]))
+  } }
+})
+
 const now = Date.parse('2026-12-05T23:45:01.012Z')
 function context(dataDir: string) {
   const secrets = new Map<string, string>()
@@ -703,7 +712,8 @@ it.each(['success', 'failed pull', 'failed push', 'exhausted conflicts', 'failed
       expect(sync.warnings.todos).toContain('HTTP 503')
     }
     if (result === 'exhausted conflicts' || result === 'failed conflict retry') {
-      expect((await disk.load()).todos.todos.find(todo => todo.id === 'due')?.reminder).toBeNull()
+      const saved = decodeDocument('todos', JSON.parse(await readFile(join(host.ctx.dataDir, 'todos.json'), 'utf8')))
+      expect(saved.todos.find(todo => todo.id === 'due')?.reminder).toBeNull()
     }
     if (result === 'failed pull') {
       await vi.waitFor(() => expect(host.ctx.notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ body: 'Local reminder' })))
@@ -1114,6 +1124,51 @@ it.each(['syncNow', 'stop'] as const)('%s drains an edit queued after the Todo p
     finishFirstPass.resolve()
     finishQueuedEdit.resolve()
     await svc.stop()
+  }
+})
+
+it.each(['shutdown deadline', 'takeover during journal replay'])('fences an in-flight Todo write on %s', async scenario => {
+  const { ctx } = context(await scratch())
+  const first = new TodoService(ctx), next = new TodoService(ctx)
+  await first.start()
+  const staged = gate<void>(), release = gate<void>()
+  try {
+    await first.rpc.configure({ vaultEnabled: false })
+    const task = await first.rpc.saveTodo({ text: 'Original' })
+    const file = join(ctx.dataDir, 'todos.json')
+    diskRace.afterWrite = async path => {
+      if (!path.startsWith(file + '.') || !path.endsWith('.tmp')) return
+      diskRace.afterWrite = undefined
+      staged.resolve()
+      await release.promise
+    }
+    const write = first.change((docs, settings) => {
+      docs.todos.todos[0]!.text = 'Older edit'
+      if (scenario === 'takeover during journal replay') settings.showDone = !settings.showDone
+    })
+    await staged.promise
+    if (scenario === 'shutdown deadline') {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const stopping = first.stop()
+      await expect(first.rpc.saveTodo({ text: 'Too late' })).rejects.toThrow('已停止')
+      await vi.advanceTimersByTimeAsync(2_500)
+      await stopping
+      vi.useRealTimers()
+    }
+    await next.start()
+    await next.rpc.saveTodo({ id: task.id, text: 'New owner edit' })
+    const saved = await readFile(file, 'utf8')
+    expect(JSON.parse(saved).todos).toMatchObject([{ id: task.id, text: 'New owner edit' }])
+    release.resolve()
+    await expect(write).rejects.toThrow('存储实例已关闭')
+    expect(await readFile(file, 'utf8')).toBe(saved)
+    expect(await readdir(ctx.dataDir)).not.toContain('.pending-transaction.json')
+  } finally {
+    diskRace.afterWrite = undefined
+    release.resolve()
+    vi.useRealTimers()
+    await first.stop()
+    await next.stop()
   }
 })
 
