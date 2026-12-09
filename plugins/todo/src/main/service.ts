@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { HostActivity, PluginHostContext } from '@toolbox/sdk'
-import { dayKey, localZone } from '../dates'
+import { dayKey, isClockTime, localZone, wallToEpoch } from '../dates'
 import { documentKeys, live, settingsDecoder, validZone } from '../model'
 import type { DocumentKey, Documents, Settings, Snapshot, SyncStatus, Todo } from '../model'
 import { GithubContents, githubErrorMessage, normalizePat, repositoryName, syncDocuments } from './githubSync'
@@ -10,7 +10,8 @@ import { canonical, merge } from './merge'
 import { disableLegacyAutoRules, rewardCatalogEmpty, revoke, seedPenalties, seedRewards } from './rewards'
 import { rolloverFocus } from './focus'
 import { handlers } from './rpc'
-import { advanceReminders, dueReminders, enqueueDueAlerts, nextReminderWakeAt } from './scheduler'
+import { advanceReminders, dueReminders, enqueueDueAlerts, nextReminderWakeAt, reflectionStatus } from './scheduler'
+import { habitDueOn } from './state'
 import { Storage } from './storage'
 import { monotonicTs, todoEffectiveTs } from './timestamps'
 import { VaultManager, vaultPath } from './vault'
@@ -53,7 +54,7 @@ export class TodoService {
   private vault?: VaultManager
   private vaultProfileId!: string
   private vaultRun?: { vault: VaultManager; run: Promise<void> }
-  private dueAlerts: Snapshot['dueAlerts'] = { todos: [], habits: [] }
+  private dueAlerts: Snapshot['dueAlerts'] = { todos: [], habits: [], reflection: null }
 
   constructor(private readonly ctx: PluginHostContext, private readonly fetcher = fetch, readonly clock = Date.now,
     zone = localZone, private readonly defaultVaultPath?: string) {
@@ -161,14 +162,34 @@ export class TodoService {
     await this.storage.commit(changes)
     const { settings: savedSettings, ...documents } = changes
     this.docs = { ...this.docs, ...documents }
-    const habitScheduleChanged = savedSettings && !isDeepStrictEqual(this.settings.habitRemindedOn, savedSettings.habitRemindedOn)
+    const scheduleSettingsChanged = savedSettings !== undefined && (
+      !isDeepStrictEqual(this.settings.habitRemindedOn, savedSettings.habitRemindedOn) ||
+      this.settings.reflectionReminderTime !== savedSettings.reflectionReminderTime ||
+      this.settings.reflectionRemindedOn !== savedSettings.reflectionRemindedOn
+    )
     if (savedSettings) this.settings = savedSettings
-    if (documents.todos) {
-      const data = documents.todos
-      this.dueAlerts = { todos: this.dueAlerts.todos.filter(alert => data.todos.some(row => row.id === alert.id && live(row) && !row.done)),
-        habits: this.dueAlerts.habits.filter(alert => data.habits.some(row => row.id === alert.id && live(row) && !row.archived)) }
+    if (documents.todos || documents.journals || savedSettings) {
+      const today = dayKey(now, this.zone)
+      const todoData = this.docs.todos
+      const nextTodos = this.dueAlerts.todos.filter(alert => todoData.todos.some(row => row.id === alert.id && live(row) && !row.done))
+      const nextHabits = this.dueAlerts.habits.flatMap(alert => {
+        const row = todoData.habits.find(item => item.id === alert.id && live(item) && !item.archived)
+        if (!row || !row.reminderTime || row.completedDates.includes(today) || !habitDueOn(row, today)) return []
+        if (this.settings.habitRemindedOn[row.id] !== today) return []
+        return [{ ...alert, name: row.name }]
+      })
+      let nextReflection = this.dueAlerts.reflection
+      if (nextReflection) {
+        const status = reflectionStatus(this.docs.journals, nextReflection.date)
+        if (!this.settings.reflectionReminderTime || nextReflection.date !== today || this.settings.reflectionRemindedOn !== nextReflection.date || status.complete) {
+          nextReflection = null
+        } else {
+          nextReflection = { ...nextReflection, time: this.settings.reflectionReminderTime, pendingCount: status.pendingCount, totalCount: status.totalCount }
+        }
+      }
+      this.dueAlerts = { todos: nextTodos, habits: nextHabits, reflection: nextReflection }
     }
-    if (documents.todos || habitScheduleChanged) this.scheduleReminder()
+    if (documents.todos || documents.journals || scheduleSettingsChanged) this.scheduleReminder()
     const changedDocs = documentKeys.some(key => changes[key] !== undefined)
     if (changedDocs) this.vault?.request()
     if (origin === 'local' && changedDocs) this.scheduleSync()
@@ -221,7 +242,24 @@ export class TodoService {
 
   async configure(patch: Partial<Settings>, credential?: string | null) {
     const vaultChanged = await this.locked(async () => {
-      const settings = settingsDecoder({ ...this.settings, ...patch })
+      const now = this.clock()
+      const today = dayKey(now, this.zone)
+      const nextPatch: Partial<Settings> = { ...patch }
+      if (Object.hasOwn(nextPatch, 'reflectionReminderTime')) {
+        const raw = nextPatch.reflectionReminderTime
+        const normalized = raw === null || raw === '' ? null : raw
+        if (normalized !== null && (typeof normalized !== 'string' || !isClockTime(normalized))) {
+          throw new Error('提醒时间无效')
+        }
+        nextPatch.reflectionReminderTime = normalized
+        if (normalized !== null && normalized !== this.settings.reflectionReminderTime) {
+          const scheduledAt = wallToEpoch(today, normalized, this.zone)
+          if (scheduledAt !== null && scheduledAt > now && this.settings.reflectionRemindedOn === today) {
+            nextPatch.reflectionRemindedOn = null
+          }
+        }
+      }
+      const settings = settingsDecoder({ ...this.settings, ...nextPatch })
       if (settings.githubSyncRepo) settings.githubSyncRepo = repositoryName(settings.githubSyncRepo)
       const pat = credential === undefined ? this.pat : credential === null ? undefined : normalizePat(credential) || undefined
       if (credential === null) settings.githubSyncEnabled = false
@@ -233,7 +271,7 @@ export class TodoService {
       }
       const changed = pat !== previous || settings.githubSyncRepo !== this.settings.githubSyncRepo || settings.githubSyncEnabled !== this.settings.githubSyncEnabled
       if (changed) settings.lastSyncAt = null
-      try { await this.write(this.docs, settings, 'preferences', this.clock()) }
+      try { await this.write(this.docs, settings, 'preferences', now) }
       catch (error) {
         if (pat !== previous) {
           if (previous) await this.ctx.secrets.set(secretKey, previous)
@@ -327,9 +365,15 @@ export class TodoService {
     return 'Read ' + path('AGENT_GUIDE.md') + ' first and preserve stable IDs. ' + instructions[kind]
   }
 
-  dismissAlert(kind: 'todo' | 'habit', id: string) {
+  dismissAlert(kind: 'todo' | 'habit' | 'reflection', id?: string) {
+    if (kind === 'reflection') {
+      if (!this.dueAlerts.reflection) return
+      this.dueAlerts = { ...this.dueAlerts, reflection: null }
+      this.publish()
+      return
+    }
     const key = kind === 'todo' ? 'todos' : 'habits'
-    if (!this.dueAlerts[key].some(alert => alert.id === id)) return
+    if (!id || !this.dueAlerts[key].some(alert => alert.id === id)) return
     this.dueAlerts = { ...this.dueAlerts, [key]: this.dueAlerts[key].filter(alert => alert.id !== id) }
     this.publish()
   }
@@ -419,7 +463,7 @@ export class TodoService {
     clearTimeout(this.reminderTimer)
     if (this.remindersPaused() || this.reminderBusy) return
     const now = this.clock(), date = dayKey(now, this.zone)
-    const wake = date === this.today ? nextReminderWakeAt(this.docs.todos, this.settings, now, date, this.zone) : now
+    const wake = date === this.today ? nextReminderWakeAt(this.docs, this.settings, now, date, this.zone) : now
     this.reminderTimer = setTimeout(() => {
       void this.reminderTick().catch(error => console.warn('Todo reminder:', errorMessage(error)))
     }, Math.max(minimumDelay, wake - now))
@@ -433,10 +477,10 @@ export class TodoService {
       const due = await this.locked(async () => {
         if (this.remindersPaused()) return
         const now = this.clock(), date = dayKey(now, this.zone)
-        const due = dueReminders(this.docs.todos, this.settings, now, date, this.zone)
+        const due = dueReminders(this.docs, this.settings, now, date, this.zone)
         let changed = false
         const rollover = date !== this.settings.focusTracker.dayKey
-        if (rollover || due.todos.length || due.habits.length) {
+        if (rollover || due.todos.length || due.habits.length || due.reflection) {
           const docs = { ...this.docs, todos: advanceReminders(this.docs.todos, due.todos, now) }
           const settings = { ...this.settings }
           if (rollover) {
@@ -446,9 +490,17 @@ export class TodoService {
           }
           if (due.habits.length) settings.habitRemindedOn = { ...settings.habitRemindedOn,
             ...Object.fromEntries(due.habits.map(habit => [habit.id, date])) }
+          if (due.reflection) settings.reflectionRemindedOn = date
           changed = await this.write(docs, settings, 'local', now)
         }
-        if (due.todos.length || due.habits.length) this.dueAlerts = enqueueDueAlerts(this.dueAlerts, due, now)
+        if (due.todos.length || due.habits.length || due.reflection) this.dueAlerts = enqueueDueAlerts(this.dueAlerts, due, now)
+        if (date !== this.today) {
+          this.dueAlerts = {
+            ...this.dueAlerts,
+            habits: this.dueAlerts.habits.filter(alert => dayKey(alert.firedAt, this.zone) === date),
+            reflection: this.dueAlerts.reflection?.date === date ? this.dueAlerts.reflection : null,
+          }
+        }
         if (changed || date !== this.today) {
           this.today = date
           this.publish()
@@ -458,6 +510,12 @@ export class TodoService {
       if (due && this.ready && !this.stopping) {
         for (const task of due.todos) this.notify('待办提醒', task.text, task.strongAlert)
         for (const habit of due.habits) this.notify('习惯提醒', habit.name, habit.strongAlert === true)
+        if (due.reflection) {
+          const body = due.reflection.totalCount > 0
+            ? `还有 ${due.reflection.pendingCount} 个反思主题待记录，花几分钟复盘今天`
+            : '花几分钟记录今天的反思吧'
+          this.notify('今晚反思提醒', body, false)
+        }
       }
     } catch (error) {
       retryDelay = 5_000

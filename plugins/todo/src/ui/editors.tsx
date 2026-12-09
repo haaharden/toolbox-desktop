@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Badge, Button, Checkbox, DatePicker, Input, Select, TimePicker } from '@toolbox/ui'
 import { dayKey, defaultTodoReminder, reminderDisplay } from '../dates'
 import { live } from '../model'
-import type { Snapshot, Todo } from '../model'
+import type { Habit, Snapshot, Todo } from '../model'
 import { EditorDialog, Field, FieldGroup, formCheck, formNumber, formOptional, formText, errorText,
   localDateTime, muted, Options, recurrenceLabels, TextField } from './shared'
 import type { Call, Editor } from './shared'
@@ -49,6 +49,28 @@ export function taskForm(form: FormData, today: string, initial?: Todo) {
   } else if (!time && reminder) update.reminder = null
   if (repeat !== 'none' && !time) throw new Error('重复提醒需要时间')
   return update
+}
+
+const HABIT_DIALOG_QUICK_TIMES = ['07:30', '08:30', '09:00', '12:30', '18:00', '21:00'] as const
+
+function HabitFields({ item }: { item?: Habit }) {
+  const [reminderTime, setReminderTime] = useState(item?.reminderTime ?? '')
+  return <>
+    <TextField label="名称" name="name" value={item?.name} required autoFocus />
+    <FieldGroup label="每日提醒时间">{labelId => <div className="grid min-w-0 gap-1.5">
+      <div className="flex min-w-0 items-center gap-2">
+        <TimePicker aria-labelledby={labelId} name="reminderTime" value={reminderTime} onChange={setReminderTime}
+          clearable quickTimes={HABIT_DIALOG_QUICK_TIMES} suggestedTime="09:00" placeholder="未设置（不提醒）" className="min-w-0 flex-1" />
+        {!reminderTime && <Button tone="neutral" className="!min-h-[38px] !shrink-0 !px-2.5 !text-[12px]"
+          onClick={() => setReminderTime('09:00')}>默认 09:00</Button>}
+      </div>
+      <p className={muted + ' !text-[12px]'}>
+        {reminderTime ? `每日 ${reminderTime} 若尚未打卡将发出提醒，已打卡自动免打扰。` : '可选：设置每日到点提醒，已打卡时自动静默。'}
+      </p>
+    </div>}</FieldGroup>
+    <TextField label="完成加分 (默认 0)" name="rewardPoints" value={item?.rewardPoints ?? 0} type="number" />
+    {item && <Checkbox name="archived" defaultChecked={item.archived}>归档习惯</Checkbox>}
+  </>
 }
 
 function SettingsFields({ state, call }: { state: Snapshot; call: Call }) {
@@ -168,13 +190,9 @@ export function Edit({ editor, state, call, close }: { editor: Editor; state: Sn
   }
   if (type === 'habit') {
     const item = row(state.docs.todos.habits)
-    return dialog(item ? '编辑习惯' : '新建习惯', <>
-      <TextField label="名称" name="name" value={item?.name} required autoFocus />
-      <FieldGroup label="提醒时间">{labelId => <TimePicker aria-labelledby={labelId} name="reminderTime" defaultValue={item?.reminderTime ?? ''} clearable placeholder="未设置" />}</FieldGroup>
-      <TextField label="完成加分 (默认 0)" name="rewardPoints" value={item?.rewardPoints ?? 0} type="number" />
-      {item && <Checkbox name="archived" defaultChecked={item.archived}>归档习惯</Checkbox>}
-    </>, form => send('saveHabit', { name: formText(form, 'name'), reminderTime: formOptional(form, 'reminderTime'),
-      rewardPoints: formNumber(form, 'rewardPoints') ?? 0, archived: formCheck(form, 'archived') }))
+    return dialog(item ? '编辑习惯' : '新建习惯', <HabitFields item={item} />,
+      form => send('saveHabit', { name: formText(form, 'name'), reminderTime: formOptional(form, 'reminderTime'),
+        rewardPoints: formNumber(form, 'rewardPoints') ?? 0, archived: formCheck(form, 'archived') }))
   }
   if (type === 'topic') {
     const item = row(state.docs.journals.reflectionTopics)

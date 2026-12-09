@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
 import type { PluginUIProps } from '@toolbox/sdk'
-import { Button, Card } from '@toolbox/ui'
+import { Button, Card, IconButton } from '@toolbox/ui'
 import { live, planDone } from '../model'
 import type { Snapshot } from '../model'
 import { CommandPalette } from './commandPalette'
@@ -191,6 +191,115 @@ function WorkspaceNav({
   </aside>
 }
 
+function DueAlertsBanner({ state, call, toast, onFocusReflection, onOpenTodo }: {
+  state: Snapshot
+  call: Call
+  toast: PluginUIProps['toast']
+  onFocusReflection: () => void
+  onOpenTodo: (id: string) => void
+}) {
+  const { dueAlerts, today } = state
+  const [busyIds, setBusyIds] = useState<string[]>([])
+  const hasAlerts = Boolean(dueAlerts.reflection) || dueAlerts.habits.length > 0 || dueAlerts.todos.length > 0
+  if (!hasAlerts) return null
+
+  const runBusy = (key: string, op: () => Promise<unknown>) => {
+    setBusyIds(ids => [...ids, key])
+    void op().catch(() => {}).finally(() => setBusyIds(ids => ids.filter(id => id !== key)))
+  }
+
+  return <div data-due-alerts role="region" aria-label="到期提醒"
+    className="mb-3.5 grid min-w-0 overflow-hidden rounded-[12px] border border-solid border-[var(--tb-warm-border)] bg-[linear-gradient(115deg,var(--tb-warm-surface)_0%,var(--tb-surface)_72%)] shadow-[var(--tb-shadow-sm)] [&>*+*]:border-0 [&>*+*]:border-t [&>*+*]:border-solid [&>*+*]:border-[var(--tb-warm-border)]/45">
+    {dueAlerts.reflection && <div data-due-alert="reflection" className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3.5 py-2.5">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-[7px] bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]">
+          <Icon name="bell" className="size-3.5" />
+        </span>
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span className="text-[13px] font-semibold text-[var(--tb-text)]">今晚反思</span>
+          <span className="rounded-full border border-solid border-[var(--tb-warm-border)]/70 bg-[var(--tb-surface)] px-1.5 py-[1px] text-[11px] font-medium tabular-nums text-[var(--tb-warm)]">
+            {dueAlerts.reflection.time}
+          </span>
+          <span className="text-[12.5px] text-[var(--tb-muted)] [overflow-wrap:anywhere]">
+            {dueAlerts.reflection.totalCount > 0 ? `还有 ${dueAlerts.reflection.pendingCount} 个主题待记录` : '花几分钟记录今天的反思'}
+          </span>
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        <Button tone="warm" className="!min-h-[26px] !rounded-[7px] !px-2.5 !py-0.5 !text-[12px]" onClick={onFocusReflection}>
+          去反思
+        </Button>
+        <IconButton label="关闭反思提醒" title="关闭提醒" className="!size-6 !min-h-6"
+          onClick={() => { void call('dismissAlert', { kind: 'reflection' }).catch(() => {}) }}>
+          <Icon name="close" className="size-3.5" />
+        </IconButton>
+      </div>
+    </div>}
+
+    {dueAlerts.habits.map(alert => {
+      const busy = busyIds.includes('habit:' + alert.id)
+      return <div key={alert.id} data-due-alert="habit" data-due-habit-id={alert.id}
+        className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3.5 py-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-[7px] bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]">
+            <Icon name="clock" className="size-3.5" />
+          </span>
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="shrink-0 rounded-full bg-[var(--tb-warm-surface)] px-1.5 py-[1px] text-[11px] font-semibold text-[var(--tb-warm)]">习惯提醒</span>
+            <span className="min-w-0 text-[13px] font-medium text-[var(--tb-text)] [overflow-wrap:anywhere]">{alert.name}</span>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button tone="neutral" disabled={busy}
+            className="!min-h-[26px] !rounded-[7px] !border-[var(--tb-warm-border)] !bg-[var(--tb-surface)] !px-2.5 !py-0.5 !text-[12px] !font-semibold !text-[var(--tb-warm)] enabled:hover:!bg-[var(--tb-warm-surface)]"
+            onClick={() => runBusy('habit:' + alert.id, () => call('checkHabit', { id: alert.id, day: today }).then(() => toast('已打卡')))}>
+            <Icon name="check" className="size-3" />打卡
+          </Button>
+          <IconButton label={'关闭习惯提醒 ' + alert.name} title="关闭提醒" className="!size-6 !min-h-6" disabled={busy}
+            onClick={() => { void call('dismissAlert', { kind: 'habit', id: alert.id }).catch(() => {}) }}>
+            <Icon name="close" className="size-3.5" />
+          </IconButton>
+        </div>
+      </div>
+    })}
+
+    {dueAlerts.todos.map(alert => {
+      const busy = busyIds.includes('todo:' + alert.id)
+      return <div key={alert.id} data-due-alert="todo" data-due-todo-id={alert.id}
+        className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3.5 py-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-[7px] bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]">
+            <Icon name={alert.strongAlert ? 'alert' : 'clock'} className="size-3.5" />
+          </span>
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="shrink-0 rounded-full bg-[var(--tb-warm-surface)] px-1.5 py-[1px] text-[11px] font-semibold text-[var(--tb-warm)]">待办提醒</span>
+            <button type="button" onClick={() => onOpenTodo(alert.id)}
+              className="min-w-0 cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-[13px] font-medium text-[var(--tb-text)] [overflow-wrap:anywhere] hover:underline">
+              {alert.text}
+            </button>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button tone="neutral" disabled={busy}
+            className="!min-h-[26px] !rounded-[7px] !px-2 !py-0.5 !text-[12px]"
+            onClick={() => runBusy('todo:' + alert.id, () => call('toggleTodo', { id: alert.id, done: true }).then(() => toast('已完成')))}>
+            完成
+          </Button>
+          <Button tone="quiet" disabled={busy}
+            className="!min-h-[26px] !rounded-[7px] !px-2 !py-0.5 !text-[12px]"
+            onClick={() => runBusy('todo:' + alert.id, () => call('snoozeTodo', { id: alert.id, mode: '15m' }).then(() => toast('已延后 15 分钟')))}>
+            15分后
+          </Button>
+          <IconButton label={'关闭待办提醒 ' + alert.text} title="关闭提醒" className="!size-6 !min-h-6" disabled={busy}
+            onClick={() => { void call('dismissAlert', { kind: 'todo', id: alert.id }).catch(() => {}) }}>
+            <Icon name="close" className="size-3.5" />
+          </IconButton>
+        </div>
+      </div>
+    })}
+  </div>
+}
+
 export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
   const [state, setState] = useState<Snapshot>()
   const [domain, setDomain] = useState<Domain>('tasks')
@@ -203,6 +312,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
   const [draft, setDraft] = useState('')
   const [quickReminder, setQuickReminder] = useState<QuickReminder>()
   const [focusRequest, requestCaptureFocus] = useState(0)
+  const [reflectionFocusRequest, requestReflectionFocus] = useState(0)
   const [error, setError] = useState('')
   const [reloading, setReloading] = useState(false)
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth)
@@ -311,6 +421,17 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
     setPaletteOpen(false)
     if (domain !== 'tasks') choose('tasks')
     requestCaptureFocus(value => value + 1)
+  }, [domain, choose, closeEditor, closeDrawer])
+
+  const focusTodayReflection = useCallback(() => {
+    closeEditor()
+    closeDrawer()
+    setPaletteOpen(false)
+    if (domain !== 'reflections') {
+      setRange('today')
+      if (domain !== 'tasks') choose('tasks')
+    }
+    requestReflectionFocus(value => value + 1)
   }, [domain, choose, closeEditor, closeDrawer])
 
   const quickAdd = state?.quickAdd
@@ -433,10 +554,11 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
         </Button>
       </Card>}
       {!error && !state && <p role="status" className="text-sm text-[var(--tb-muted)]">正在读取待办…</p>}
-      {state && domain === 'tasks' && <Tasks {...{ state, call, input, toast, draft, range, focusRequest }} open={setEditor} openDrawer={setDrawer}
+      {state && <DueAlertsBanner state={state} call={call} toast={toast} onFocusReflection={focusTodayReflection} onOpenTodo={paletteActions.openTodo} />}
+      {state && domain === 'tasks' && <Tasks {...{ state, call, input, toast, draft, range, focusRequest, reflectionFocusRequest }} open={setEditor} openDrawer={setDrawer}
         onRange={setRange} onDraft={setDraft} selection={quickReminder} onReminder={setQuickReminder} manageReflections={() => choose('reflections')} />}
       {state && domain === 'plans' && <Plans {...{ state, call, toast }} selected={planSelected} onSelect={setPlanSelected} open={setEditor} openDrawer={setDrawer} />}
-      {state && domain === 'reflections' && <Reflections {...{ state, call, toast }} open={setEditor} />}
+      {state && domain === 'reflections' && <Reflections {...{ state, call, toast }} focusRequest={reflectionFocusRequest} open={setEditor} />}
       {state && domain === 'thinking' && <Thinking {...{ state, call, toast }} open={setEditor} selected={thoughtSelected} onSelect={setThoughtSelected} />}
       {state && domain === 'points' && <Points {...{ state, call, toast }} open={setEditor} />}
       </div>

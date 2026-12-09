@@ -1390,3 +1390,183 @@ it('reorders todos, plans, habits and reflection topics, persists across restart
   expect(reorderIds(['a', 'b', 'c'], 'a', 'b', 'after')).toEqual(['b', 'a', 'c'])
   expect(reorderIds(['a', 'b', 'c'], 'a', 'b', 'before')).toBeNull()
 })
+
+it('decodes legacy settings.json without reflection reminder fields while preserving existing preferences', async () => {
+  const dir = await scratch()
+  const legacy = {
+    githubSyncEnabled: false,
+    githubSyncRepo: 'owner/private',
+    showDone: false,
+    lastSyncAt: 12345,
+    collapsedTasks: ['t1'],
+    habitRemindedOn: { h1: '2026-12-05' },
+    vaultEnabled: true,
+    vaultPath: 'C:/custom/vault',
+    morningResetDate: '2026-12-05',
+    customPointsMigrated: true,
+    focusTracker: { dayKey: '2026-12-05', todaySeconds: 600, monthKey: '2026-12', monthSeconds: 3600, runningStartedAt: null, pointsPerMinute: 2, settledDays: [] },
+  }
+  await writeFile(join(dir, 'settings.json'), JSON.stringify(legacy))
+  const loaded = await new Storage(dir).load()
+  expect(loaded.settings).toEqual({
+    ...legacy,
+    reflectionReminderTime: null,
+    reflectionRemindedOn: null,
+  })
+})
+
+it('manages evening reflection reminders: save, clear, fire once, DND when complete, and re-arm when rescheduled later', async () => {
+  let tick = Date.parse('2026-12-06T21:00:00Z')
+  await withService(async (svc, rpc, { ctx }) => {
+    const today = '2026-12-06'
+    await expect(rpc.configure({ reflectionReminderTime: '25:99' })).rejects.toThrow('提醒时间无效')
+    await rpc.configure({ reflectionReminderTime: '21:30' })
+    expect(svc.snapshot().settings).toMatchObject({ reflectionReminderTime: '21:30', reflectionRemindedOn: null })
+
+    const t1 = await rpc.saveReflectionTopic({ name: '饮食' })
+    const t2 = await rpc.saveReflectionTopic({ name: '效率' })
+
+    // Before reminder time: silent.
+    await svc.reminderTick()
+    expect(ctx.notify).not.toHaveBeenCalled()
+    expect(svc.snapshot().dueAlerts.reflection).toBeNull()
+
+    // At/after reminder time with 2 unfinished topics: fires once and enqueues in-app alert.
+    tick = Date.parse('2026-12-06T21:30:00Z')
+    await svc.reminderTick()
+    await svc.reminderTick()
+    expect(ctx.notify).toHaveBeenCalledTimes(1)
+    expect(ctx.notify).toHaveBeenCalledWith(expect.objectContaining({ title: '今晚反思提醒', body: expect.stringContaining('2 个反思主题') }))
+    expect(svc.snapshot().settings.reflectionRemindedOn).toBe(today)
+    expect(svc.snapshot().dueAlerts.reflection).toMatchObject({ date: today, time: '21:30', pendingCount: 2, totalCount: 2 })
+
+    // Filling one topic updates pendingCount; dismissing clears alert without re-firing.
+    await rpc.saveReflectionEntry({ dateKey: today, topicId: t1.id, content: '吃得很清淡' })
+    expect(svc.snapshot().dueAlerts.reflection).toMatchObject({ pendingCount: 1, totalCount: 2 })
+    rpc.dismissAlert({ kind: 'reflection' })
+    expect(svc.snapshot().dueAlerts.reflection).toBeNull()
+    tick = Date.parse('2026-12-06T21:40:00Z')
+    await svc.reminderTick()
+    expect(ctx.notify).toHaveBeenCalledTimes(1)
+
+    // Rescheduling to an earlier/past time on the same day keeps reflectionRemindedOn and does NOT re-fire.
+    await rpc.configure({ reflectionReminderTime: '21:15' })
+    expect(svc.snapshot().settings.reflectionRemindedOn).toBe(today)
+    await svc.reminderTick()
+    expect(ctx.notify).toHaveBeenCalledTimes(1)
+
+    // Rescheduling to a later time today clears reflectionRemindedOn so it fires again at the new time.
+    await rpc.configure({ reflectionReminderTime: '22:00' })
+    expect(svc.snapshot().settings).toMatchObject({ reflectionReminderTime: '22:00', reflectionRemindedOn: null })
+    tick = Date.parse('2026-12-06T21:59:00Z')
+    await svc.reminderTick()
+    expect(ctx.notify).toHaveBeenCalledTimes(1)
+    tick = Date.parse('2026-12-06T22:00:00Z')
+    await svc.reminderTick()
+    expect(ctx.notify).toHaveBeenCalledTimes(2)
+    expect(svc.snapshot().dueAlerts.reflection).toMatchObject({ date: today, time: '22:00', pendingCount: 1, totalCount: 2 })
+
+    // Completing the remaining topic automatically clears the active reflection alert.
+    await rpc.saveReflectionEntry({ dateKey: today, topicId: t2.id, content: '完成了核心功能' })
+    expect(svc.snapshot().dueAlerts.reflection).toBeNull()
+
+    // DND when all active topics are already completed before the reminder time.
+    tick = Date.parse('2026-12-06T22:10:00Z')
+    await rpc.configure({ reflectionReminderTime: '22:30' })
+    expect(svc.snapshot().settings.reflectionRemindedOn).toBeNull()
+    tick = Date.parse('2026-12-06T22:35:00Z')
+    await svc.reminderTick()
+    expect(ctx.notify).toHaveBeenCalledTimes(2)
+    expect(svc.snapshot().dueAlerts.reflection).toBeNull()
+
+    // Clearing removes reminder time cleanly.
+    await rpc.configure({ reflectionReminderTime: null })
+    expect(svc.snapshot().settings.reflectionReminderTime).toBeNull()
+  }, undefined, () => tick, 'UTC')
+})
+
+it('applies reflection reminder DND when no active topics exist if today already has a journal record', async () => {
+  let tick = Date.parse('2026-12-06T21:00:00Z')
+  await withService(async (svc, rpc, { ctx }) => {
+    await rpc.configure({ reflectionReminderTime: '21:30' })
+    tick = Date.parse('2026-12-06T21:35:00Z')
+    await svc.reminderTick()
+    expect(ctx.notify).toHaveBeenCalledTimes(1)
+    expect(svc.snapshot().dueAlerts.reflection).toMatchObject({ date: '2026-12-06', time: '21:30', pendingCount: 0, totalCount: 0 })
+
+    // Adding a journal record auto-clears the alert and prevents re-firing if rescheduled later today.
+    await rpc.saveJournal({ dateKey: '2026-12-06', content: '今天的自由记录' })
+    expect(svc.snapshot().dueAlerts.reflection).toBeNull()
+    await rpc.configure({ reflectionReminderTime: '22:00' })
+    tick = Date.parse('2026-12-06T22:05:00Z')
+    await svc.reminderTick()
+    expect(ctx.notify).toHaveBeenCalledTimes(1)
+    expect(svc.snapshot().dueAlerts.reflection).toBeNull()
+  }, undefined, () => tick, 'UTC')
+})
+
+it('handles habit reminders by frequency, DND on check-in or weekly target, alert check-in clearing, and same-day reschedule', async () => {
+  // 2026-12-09 is Wednesday (UTC day = 3; week starts Monday 2026-12-07).
+  let tick = Date.parse('2026-12-09T08:00:00Z')
+  await withService(async (svc, rpc, { ctx }) => {
+    const today = '2026-12-09'
+    await expect(rpc.saveHabit({ name: 'Invalid time', reminderTime: '24:00' })).rejects.toThrow('提醒时间无效')
+
+    const daily = await rpc.saveHabit({ name: 'Daily water', reminderTime: '08:30', frequencyKind: 'daily' })
+    const checkedAlready = await rpc.saveHabit({ name: 'Early run', reminderTime: '08:30', frequencyKind: 'daily' })
+    await rpc.checkHabit({ id: checkedAlready.id, day: today })
+
+    const wedHit = await rpc.saveHabit({ name: 'Wed review', reminderTime: '08:30', frequencyKind: 'weekdays', weekdays: [1, 3, 5] })
+    const tueMiss = await rpc.saveHabit({ name: 'Tue stretch', reminderTime: '08:30', frequencyKind: 'weekdays', weekdays: [2, 4] })
+
+    const weeklyPending = await rpc.saveHabit({ name: 'Gym pending', reminderTime: '08:30', frequencyKind: 'weeklyCount', weeklyTarget: 3 })
+    await rpc.checkHabit({ id: weeklyPending.id, day: '2026-12-07' })
+
+    const weeklyMet = await rpc.saveHabit({ name: 'Gym met', reminderTime: '08:30', frequencyKind: 'weeklyCount', weeklyTarget: 2 })
+    await rpc.checkHabit({ id: weeklyMet.id, day: '2026-12-07' })
+    await rpc.checkHabit({ id: weeklyMet.id, day: '2026-12-08' })
+
+    // Trigger at 08:30 -> only daily, wedHit, weeklyPending should fire.
+    tick = Date.parse('2026-12-09T08:30:00Z')
+    await svc.reminderTick()
+    expect(ctx.notify.mock.calls.map(([n]) => n.body).sort()).toEqual(['Daily water', 'Gym pending', 'Wed review'])
+    expect(svc.snapshot().dueAlerts.habits.map(h => h.id).sort()).toEqual([daily.id, wedHit.id, weeklyPending.id].sort())
+    expect(svc.snapshot().settings.habitRemindedOn[checkedAlready.id]).toBeUndefined()
+    expect(svc.snapshot().settings.habitRemindedOn[tueMiss.id]).toBeUndefined()
+    expect(svc.snapshot().settings.habitRemindedOn[weeklyMet.id]).toBeUndefined()
+
+    // Checking in a due habit clears it from dueAlerts.habits.
+    await rpc.checkHabit({ id: wedHit.id, day: today })
+    expect(svc.snapshot().dueAlerts.habits.map(h => h.id).sort()).toEqual([daily.id, weeklyPending.id].sort())
+
+    // Dismissing a habit alert removes it from dueAlerts without clearing habitRemindedOn.
+    rpc.dismissAlert({ kind: 'habit', id: weeklyPending.id })
+    expect(svc.snapshot().dueAlerts.habits.map(h => h.id)).toEqual([daily.id])
+    expect(svc.snapshot().settings.habitRemindedOn[weeklyPending.id]).toBe(today)
+
+    // Rescheduling daily to a past time (08:40 at 09:00) keeps habitRemindedOn and does NOT re-fire.
+    tick = Date.parse('2026-12-09T09:00:00Z')
+    await rpc.saveHabit({ id: daily.id, reminderTime: '08:40' })
+    expect(svc.snapshot().settings.habitRemindedOn[daily.id]).toBe(today)
+    await svc.reminderTick()
+    expect(ctx.notify).toHaveBeenCalledTimes(3)
+
+    // Rescheduling daily to a later time today (10:00 at 09:00) clears habitRemindedOn & old alert and re-fires at 10:00.
+    await rpc.saveHabit({ id: daily.id, reminderTime: '10:00' })
+    expect(svc.snapshot().settings.habitRemindedOn[daily.id]).toBeUndefined()
+    expect(svc.snapshot().dueAlerts.habits).toEqual([])
+    tick = Date.parse('2026-12-09T09:59:00Z')
+    await svc.reminderTick()
+    expect(ctx.notify).toHaveBeenCalledTimes(3)
+    tick = Date.parse('2026-12-09T10:00:00Z')
+    await svc.reminderTick()
+    expect(ctx.notify).toHaveBeenCalledTimes(4)
+    expect(ctx.notify.mock.calls[3]?.[0]).toMatchObject({ title: '习惯提醒', body: 'Daily water' })
+    expect(svc.snapshot().dueAlerts.habits.map(h => h.id)).toEqual([daily.id])
+
+    // Clearing reminderTime clears active alert and persists null.
+    await rpc.saveHabit({ id: daily.id, reminderTime: null })
+    expect(svc.snapshot().docs.todos.habits.find(h => h.id === daily.id)?.reminderTime).toBeNull()
+    expect(svc.snapshot().dueAlerts.habits).toEqual([])
+  }, undefined, () => tick, 'UTC')
+})

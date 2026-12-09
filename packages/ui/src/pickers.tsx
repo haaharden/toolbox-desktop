@@ -1,5 +1,5 @@
 import { Children, Fragment, isValidElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { KeyboardEvent as ReactKeyboardEvent, ReactElement, ReactNode } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, ReactElement, ReactNode, RefObject } from 'react'
 import { FloatingPopover } from './popover'
 
 const classes = (...list: (string | undefined | false)[]) => list.filter(Boolean).join(' ')
@@ -307,6 +307,22 @@ function nowTimeString() {
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
 }
 
+export type TimePickerTriggerProps = {
+  open: boolean
+  value: string
+  disabled: boolean
+  toggle: () => void
+  ref: RefObject<HTMLButtonElement | null>
+  triggerAttrs: {
+    id?: string
+    'aria-haspopup': 'dialog'
+    'aria-expanded': boolean
+    'aria-label'?: string
+    'aria-labelledby'?: string
+    'data-timepicker-trigger': string
+  }
+}
+
 export type TimePickerProps = {
   name?: string
   id?: string
@@ -319,6 +335,9 @@ export type TimePickerProps = {
   disabled?: boolean
   placeholder?: string
   compact?: boolean
+  quickTimes?: readonly string[]
+  suggestedTime?: string
+  renderTrigger?: (props: TimePickerTriggerProps) => ReactNode
   className?: string
   'aria-label'?: string
   'aria-labelledby'?: string
@@ -326,7 +345,8 @@ export type TimePickerProps = {
 
 export function TimePicker({
   name, id, value, defaultValue = '', onChange, onOpenChange, required = false, clearable = false,
-  disabled = false, placeholder = '未设置', compact = false, className, 'aria-label': ariaLabel, 'aria-labelledby': ariaLabelledBy,
+  disabled = false, placeholder = '未设置', compact = false, quickTimes = QUICK_TIMES, suggestedTime,
+  renderTrigger, className, 'aria-label': ariaLabel, 'aria-labelledby': ariaLabelledBy,
 }: TimePickerProps) {
   const controlled = value !== undefined
   const [inner, setInner] = useState(defaultValue)
@@ -355,6 +375,9 @@ export function TimePicker({
   const validMatch = VALID_TIME.exec(current)
   const selectedHour = validMatch?.[1] ?? ''
   const selectedMinute = validMatch?.[2] ?? ''
+  const suggestedMatch = suggestedTime ? VALID_TIME.exec(suggestedTime) : null
+  const fallbackHour = suggestedMatch?.[1] ?? '09'
+  const fallbackMinute = suggestedMatch?.[2] ?? '00'
 
   function syncValue(next: string) {
     if (hiddenInputRef.current) hiddenInputRef.current.value = next
@@ -377,8 +400,8 @@ export function TimePicker({
   useLayoutEffect(() => {
     if (!open) return
     const frame = requestAnimationFrame(() => {
-      const hourIdx = selectedHour ? Number(selectedHour) : 9
-      const minuteIdx = selectedMinute ? Number(selectedMinute) : 0
+      const hourIdx = selectedHour ? Number(selectedHour) : Number(fallbackHour)
+      const minuteIdx = selectedMinute ? Number(selectedMinute) : Number(fallbackMinute)
       scrollColumnTo(hourListRef.current, hourIdx)
       scrollColumnTo(minuteListRef.current, minuteIdx)
       panelRef.current?.focus({ preventScroll: true })
@@ -405,9 +428,11 @@ export function TimePicker({
     }
   }
 
-  function closePopover(focusTrigger = false) {
+  function closePopover(focusTrigger = false, useSuggestedIfEmpty = false) {
     const trimmed = draftRef.current.trim()
-    if (!trimmed && clearable && current) {
+    if (!trimmed && useSuggestedIfEmpty && !current && suggestedMatch && suggestedTime) {
+      commit(suggestedTime)
+    } else if (!trimmed && clearable && current) {
       commit('')
     } else {
       const parsed = parseTimeString(trimmed)
@@ -423,12 +448,12 @@ export function TimePicker({
   }
 
   function pickHour(hour: string) {
-    const next = `${hour}:${selectedMinute || '00'}`
+    const next = `${hour}:${selectedMinute || fallbackMinute}`
     commit(next)
   }
 
   function pickMinute(minute: string) {
-    const next = `${selectedHour || '09'}:${minute}`
+    const next = `${selectedHour || fallbackHour}:${minute}`
     commit(next)
   }
 
@@ -438,32 +463,55 @@ export function TimePicker({
     scrollColumnTo(minuteListRef.current, Number(time.slice(3, 5)))
   }
 
-  return <div ref={containerRef} className={classes(
-    triggerShell,
-    open ? 'border-[var(--tb-warm)] ring-3 ring-[var(--tb-warm-surface)]' : 'border-[var(--tb-border-strong)] hover:border-[var(--tb-control-border)]',
-    disabled && 'opacity-55',
-    !compact && 'w-full',
-    className,
-  )}>
+  function toggleOpen() {
+    if (disabled) return
+    if (open) closePopover()
+    else changeOpen(true)
+  }
+
+  const triggerAttrs = {
+    id,
+    'aria-haspopup': 'dialog' as const,
+    'aria-expanded': open,
+    'aria-label': ariaLabel,
+    'aria-labelledby': ariaLabelledBy,
+    'data-timepicker-trigger': name ?? '',
+  }
+
+  return <div ref={containerRef} className={renderTrigger
+    ? classes('inline-flex min-w-0 items-center', className)
+    : classes(
+      triggerShell,
+      open ? 'border-[var(--tb-warm)] ring-3 ring-[var(--tb-warm-surface)]' : 'border-[var(--tb-border-strong)] hover:border-[var(--tb-control-border)]',
+      disabled && 'opacity-55',
+      !compact && 'w-full',
+      className,
+    )}>
     {name && <input ref={hiddenInputRef} type="time" name={name} value={current} required={required} disabled={disabled}
       tabIndex={-1} aria-hidden="true" className="sr-only"
       onChange={event => commit(event.currentTarget.value)}
       onInvalid={event => { event.preventDefault(); if (!disabled) changeOpen(true); triggerRef.current?.focus() }} />}
-    <button ref={triggerRef} id={id} type="button" disabled={disabled}
-      aria-haspopup="dialog" aria-expanded={open} aria-label={ariaLabel} aria-labelledby={ariaLabelledBy}
-      data-timepicker-trigger={name ?? ''}
-      onClick={() => { if (open) closePopover(); else changeOpen(true) }}
-      className={classes('flex min-w-0 flex-1 cursor-pointer items-center justify-between rounded-[var(--tb-radius-sm)] border-0 bg-transparent text-left font-[inherit] leading-5 disabled:cursor-default',
-        compact ? 'gap-1.5 px-2 py-1 text-[12px]' : 'gap-2 px-3 py-2 text-[14px]', focus)}>
-      {current ? <span className="truncate font-medium text-[var(--tb-text)] tabular-nums">{current}</span>
-        : <span className="truncate text-[var(--tb-subtle)]">{placeholder}</span>}
-      <ClockIcon className={open ? 'text-[var(--tb-warm)]' : 'text-[var(--tb-muted)]'} />
-    </button>
+    {renderTrigger ? renderTrigger({ open, value: current, disabled, toggle: toggleOpen, ref: triggerRef, triggerAttrs }) : <>
+      <button ref={triggerRef} type="button" disabled={disabled}
+        {...triggerAttrs}
+        onClick={toggleOpen}
+        className={classes('flex min-w-0 flex-1 cursor-pointer items-center justify-between rounded-[var(--tb-radius-sm)] border-0 bg-transparent text-left font-[inherit] leading-5 disabled:cursor-default',
+          compact ? 'gap-1.5 px-2 py-1 text-[12px]' : 'gap-2 px-3 py-2 text-[14px]', focus)}>
+        {current ? <span className="truncate font-medium text-[var(--tb-text)] tabular-nums">{current}</span>
+          : <span className="truncate text-[var(--tb-subtle)]">{placeholder}</span>}
+        <ClockIcon className={open ? 'text-[var(--tb-warm)]' : 'text-[var(--tb-muted)]'} />
+      </button>
+      {clearable && current && !disabled && !compact && <button type="button" aria-label="清除时间" title="清除时间"
+        onClick={() => { commit(''); changeOpen(false) }}
+        className={classes('mr-1.5 grid size-6 shrink-0 cursor-pointer place-items-center rounded-[5px] border-0 bg-transparent p-0 text-[var(--tb-subtle)] transition-colors hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]', focus)}>
+        <SmallCloseIcon />
+      </button>}
+    </>}
     <FloatingPopover open={open} anchorRef={containerRef} panelRef={panelRef} onClose={() => closePopover(false)}
       minWidth={264} role="dialog" aria-label="选择时间" tabIndex={-1} data-timepicker-popover={name ?? ''}
       className={classes(popoverShell, 'flex w-[268px] flex-col gap-2.5 overflow-hidden p-3 focus:outline-none')}>
       <div className="flex shrink-0 items-center gap-1.5">
-        <input type="text" inputMode="numeric" aria-label="输入时间" placeholder="HH:mm"
+        <input type="text" inputMode="numeric" aria-label="输入时间" placeholder={suggestedMatch ? suggestedTime : 'HH:mm'}
           value={draft}
           onChange={event => {
             const next = event.target.value
@@ -500,7 +548,7 @@ export function TimePicker({
         </button>}
       </div>
       <div className="grid shrink-0 grid-cols-3 gap-1" role="group" aria-label="常用时间">
-        {QUICK_TIMES.map(time => {
+        {quickTimes.map(time => {
           const active = current === time
           return <button key={time} type="button" data-quick-time={time} aria-pressed={active}
             onClick={() => { commit(time); changeOpen(false); triggerRef.current?.focus() }}
@@ -571,7 +619,7 @@ export function TimePicker({
             </button>
           })}
         </div>
-        <button type="button" onClick={() => closePopover(true)}
+        <button type="button" onClick={() => closePopover(true, true)}
           className={classes('min-h-[26px] shrink-0 cursor-pointer rounded-[6px] border-0 bg-[var(--tb-accent)] px-3 font-[inherit] text-[12px] font-semibold text-[var(--tb-accent-fg)] shadow-[var(--tb-shadow-xs)] transition-colors hover:bg-[var(--tb-accent-hover)]', focus)}>
           确定
         </button>

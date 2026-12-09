@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { dayKey, defaultPlanReminder, nextOccurrence, onLocalDay, scheduledTodoDay } from '../dates'
+import { addDays, dayKey, defaultPlanReminder, nextOccurrence, onLocalDay, scheduledTodoDay } from '../dates'
 import { live, plan, planDone, todo } from '../model'
 import type { Documents, Habit, Plan, Todo } from '../model'
 import { award, revokeSource, revokeTodo } from './rewards'
@@ -186,4 +186,18 @@ function weekStart(key: string) {
 
 export function habitDue(value: Habit, weekday: number) {
   return !value.archived && live(value) && (value.frequencyKind !== 'weekdays' || value.weekdays.includes(weekday))
+}
+
+export function habitWeeklyCompleted(value: Habit, date: string) {
+  const weekday = new Date(date + 'T00:00:00Z').getUTCDay()
+  const weekStart = addDays(date, -((weekday + 6) % 7))
+  const weekEnd = addDays(weekStart, 7)
+  return new Set(value.completedDates.filter(day => day >= weekStart && day < weekEnd)).size
+}
+
+export function habitDueOn(value: Habit, date: string) {
+  const weekday = new Date(date + 'T00:00:00Z').getUTCDay()
+  if (!habitDue(value, weekday)) return false
+  if (value.frequencyKind === 'weeklyCount') return habitWeeklyCompleted(value, date) < Math.max(1, value.weeklyTarget)
+  return true
 }

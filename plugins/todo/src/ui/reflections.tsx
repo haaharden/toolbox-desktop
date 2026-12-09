@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Button, IconButton, Textarea } from '@toolbox/ui'
+import { useEffect, useRef, useState } from 'react'
+import { Button, IconButton, Textarea, TimePicker } from '@toolbox/ui'
 import { addDays } from '../dates'
 import { live } from '../model'
 import type { Journal, ReflectionTopic, Snapshot } from '../model'
@@ -83,13 +83,92 @@ export function ReflectionField({ state, call, topic, date, compact }: {
   </article>
 }
 
-export function TodayReflections({ state, call, open, manage }: ViewProps & { manage: () => void }) {
+const REFLECTION_QUICK_TIMES = ['20:30', '21:00', '21:30', '22:00', '22:30', '23:00'] as const
+
+function ReflectionReminderControl({ time, call, variant = 'compact' }: {
+  time: string | null; call: Call; variant?: 'compact' | 'header'
+}) {
+  const [busy, setBusy] = useState(false)
+  const commit = (next: string) => {
+    const normalized = next || null
+    if (normalized === time) return
+    setBusy(true)
+    void call('configure', { reflectionReminderTime: normalized }).catch(() => {}).finally(() => setBusy(false))
+  }
+  return <TimePicker name="reflectionReminderTime" value={time ?? ''} clearable disabled={busy}
+    quickTimes={REFLECTION_QUICK_TIMES} suggestedTime="21:30" onChange={commit}
+    aria-label={time ? `每日反思提醒 ${time}，点击修改或清除` : '设置每日反思提醒'}
+    renderTrigger={({ open, toggle, ref, triggerAttrs }) => {
+      if (variant === 'header') {
+        return <button ref={ref} type="button" disabled={busy} {...triggerAttrs}
+          data-reflection-reminder={time ?? 'unset'}
+          title={time ? `每日 ${time} 反思提醒，点击修改或清除` : '设置每日反思提醒'}
+          onClick={toggle}
+          className={'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-solid px-2.5 font-[inherit] text-[12px] leading-none font-medium tabular-nums transition-[background-color,border-color,color] duration-150 disabled:cursor-default disabled:opacity-55 ' +
+            (open
+              ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]'
+              : time
+                ? 'border-[var(--tb-warm-border)]/75 bg-[var(--tb-warm-surface)]/55 text-[var(--tb-text)] hover:border-[var(--tb-warm-border)] hover:bg-[var(--tb-warm-surface)]'
+                : 'border-[var(--tb-border)] bg-[var(--tb-surface)] text-[var(--tb-muted)] hover:border-[var(--tb-border-strong)] hover:text-[var(--tb-text)]')}>
+          <Icon name={time ? 'clock' : 'bell'} className={'size-3.5 ' + (time || open ? 'text-[var(--tb-warm)]' : 'text-[var(--tb-muted)]')} />
+          <span>{time ? `每日 ${time}` : '每日提醒'}</span>
+        </button>
+      }
+      if (!time) {
+        return <button ref={ref} type="button" disabled={busy} {...triggerAttrs}
+          data-reflection-reminder="unset"
+          title="设置每日反思提醒"
+          onClick={toggle}
+          className={'grid size-6 shrink-0 cursor-pointer place-items-center rounded-[7px] border-0 p-0 transition-[background-color,color] duration-150 disabled:cursor-default disabled:opacity-55 ' +
+            (open
+              ? 'bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]'
+              : 'bg-transparent text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]')}>
+          <Icon name="bell" className="size-3.5" />
+        </button>
+      }
+      return <button ref={ref} type="button" disabled={busy} {...triggerAttrs}
+        data-reflection-reminder={time}
+        title={`每日 ${time} 反思提醒，点击修改或清除`}
+        onClick={toggle}
+        className={'inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-solid px-2 font-[inherit] text-[11px] leading-none font-medium tabular-nums transition-[background-color,border-color,color] duration-150 disabled:cursor-default disabled:opacity-55 ' +
+          (open
+            ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]'
+            : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)] hover:border-[var(--tb-border-strong)] hover:text-[var(--tb-text)]')}>
+        <Icon name="clock" className={'size-3 ' + (open ? 'text-[var(--tb-warm)]' : 'text-[var(--tb-warm)]/85')} />
+        <span>{time}</span>
+      </button>
+    }} />
+}
+
+export function TodayReflections({ state, call, open, manage, focusRequest = 0 }: ViewProps & { manage: () => void; focusRequest?: number }) {
   const topics = activeTopics(state)
-  return <Section title="今晚反思" actions={topics.length > 0 && <Button tone="quiet" className={quiet} onClick={manage}>管理 →</Button>}>
-    {topics.length ? <div className="grid min-w-0 gap-2.5">
-      {topics.map(topic => <ReflectionField key={state.today + topic.id} {...{ topic, state, call }} date={state.today} compact />)}
-    </div> : <Button tone="quiet" className={quiet + ' justify-self-start'} onClick={() => open({ type: 'topic' })}><Icon name="plus" />添加反思主题</Button>}
-  </Section>
+  const containerRef = useRef<HTMLDivElement>(null)
+  const handledFocus = useRef(0)
+
+  useEffect(() => {
+    if (focusRequest <= handledFocus.current) return
+    handledFocus.current = focusRequest
+    const frame = requestAnimationFrame(() => {
+      const root = containerRef.current
+      if (!root) return
+      root.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      const textareas = [...root.querySelectorAll<HTMLTextAreaElement>('textarea')]
+      const target = textareas.find(el => !el.value.trim()) ?? textareas[0] ?? root.querySelector<HTMLElement>('button')
+      target?.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [focusRequest])
+
+  return <div ref={containerRef} data-today-reflections className="min-w-0">
+    <Section title="今晚反思" actions={<div className="flex shrink-0 items-center gap-1">
+      <ReflectionReminderControl time={state.settings.reflectionReminderTime} call={call} variant="compact" />
+      {topics.length > 0 && <Button tone="quiet" className={quiet} onClick={manage}>管理 →</Button>}
+    </div>}>
+      {topics.length ? <div className="grid min-w-0 gap-2.5">
+        {topics.map(topic => <ReflectionField key={state.today + topic.id} {...{ topic, state, call }} date={state.today} compact />)}
+      </div> : <Button tone="quiet" className={quiet + ' justify-self-start'} onClick={() => open({ type: 'topic' })}><Icon name="plus" />添加反思主题</Button>}
+    </Section>
+  </div>
 }
 
 function formatDate(date: string) {
@@ -97,8 +176,25 @@ function formatDate(date: string) {
   return year + '年' + month + '月' + day + '日'
 }
 
-export function Reflections({ state, call, open }: ViewProps) {
+export function Reflections({ state, call, open, focusRequest = 0 }: ViewProps & { focusRequest?: number }) {
   const [selection, setSelection] = useState<string>()
+  const sectionRef = useRef<HTMLElement>(null)
+  const handledFocus = useRef(0)
+
+  useEffect(() => {
+    if (focusRequest <= handledFocus.current) return
+    handledFocus.current = focusRequest
+    setSelection(state.today)
+    const frame = requestAnimationFrame(() => {
+      const root = sectionRef.current
+      if (!root) return
+      const textareas = [...root.querySelectorAll<HTMLTextAreaElement>('textarea')]
+      const target = textareas.find(el => !el.value.trim()) ?? textareas[0]
+      target?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      target?.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [focusRequest, state.today])
   const allTopics = state.docs.journals.reflectionTopics.filter(live)
   const topics = activeTopics(state)
   const topicSortable = useSortableList('topic:all', allTopics.map(t => t.id), nextIds => {
@@ -206,7 +302,7 @@ export function Reflections({ state, call, open }: ViewProps) {
       </div>
     </aside>
 
-    <section className="grid min-w-0 gap-3.5">
+    <section ref={sectionRef} className="grid min-w-0 gap-3.5">
       <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-baseline gap-2.5">
           <h1 className="m-0 font-[family-name:var(--tb-display)] text-[20px] leading-[1.25] font-semibold tracking-[-0.02em] text-[var(--tb-text)] [overflow-wrap:anywhere]">
@@ -216,13 +312,16 @@ export function Reflections({ state, call, open }: ViewProps) {
             {formatWeekday(selected)} · {selected === state.today ? '今日反思' : '历史反思'}
           </span>
         </div>
-        <span data-reflection-total
-          className={'inline-flex items-center rounded-full border border-solid px-2.5 py-1 text-[12.5px] leading-none font-semibold tabular-nums ' +
-            (earned > 0
-              ? 'border-[var(--tb-gold-border)] bg-[var(--tb-gold-surface)] text-[var(--tb-gold)]'
-              : 'border-[var(--tb-border)] bg-[var(--tb-surface)] text-[var(--tb-muted)]')}>
-          {earned ? signedPoints(earned) : '0 分'}
-        </span>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <ReflectionReminderControl time={state.settings.reflectionReminderTime} call={call} variant="header" />
+          <span data-reflection-total
+            className={'inline-flex items-center rounded-full border border-solid px-2.5 py-1 text-[12.5px] leading-none font-semibold tabular-nums ' +
+              (earned > 0
+                ? 'border-[var(--tb-gold-border)] bg-[var(--tb-gold-surface)] text-[var(--tb-gold)]'
+                : 'border-[var(--tb-border)] bg-[var(--tb-surface)] text-[var(--tb-muted)]')}>
+            {earned ? signedPoints(earned) : '0 分'}
+          </span>
+        </div>
       </header>
 
       <div className="grid min-w-0 gap-3.5">

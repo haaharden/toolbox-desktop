@@ -1,7 +1,7 @@
 import { addDays, nextOccurrence, wallToEpoch } from '../dates'
 import { live } from '../model'
 import type { Documents, DueAlerts, Habit, Settings, Todo } from '../model'
-import { habitDue } from './state'
+import { habitDueOn } from './state'
 
 type TodoData = Documents['todos']
 const hour = 60 * 60_000
@@ -11,21 +11,50 @@ function todoReminderAt(todo: Todo) {
 }
 
 function habitReminderAt(date: string, zone: string, settings: Settings) {
-  const weekday = new Date(date + 'T00:00:00Z').getUTCDay()
   const times = new Map<string, number | null>()
   return (habit: Habit) => {
     const time = habit.reminderTime
-    if (!time || !habitDue(habit, weekday) || settings.habitRemindedOn[habit.id] === date || habit.completedDates.includes(date)) return null
+    if (!time || !habitDueOn(habit, date) || settings.habitRemindedOn[habit.id] === date || habit.completedDates.includes(date)) return null
     if (!times.has(time)) times.set(time, wallToEpoch(date, time, zone))
     return times.get(time)!
   }
 }
 
-export function dueReminders(data: TodoData, settings: Settings, now: number, date: string, zone: string) {
+export function reflectionStatus(journals: Documents['journals'], date: string) {
+  const topics = journals.reflectionTopics.filter(topic => live(topic) && !topic.archived)
+  const todayEntries = journals.entries.filter(row => live(row) && row.dateKey === date)
+  if (topics.length > 0) {
+    const filledIds = new Set(
+      todayEntries.filter(row => row.topicId !== null && row.content.trim().length > 0).map(row => row.topicId)
+    )
+    const filledCount = topics.filter(topic => filledIds.has(topic.id)).length
+    const pendingCount = topics.length - filledCount
+    return { complete: pendingCount === 0, pendingCount, totalCount: topics.length }
+  }
+  const hasAny = todayEntries.some(row => Boolean(
+    row.content.trim() || row.title.trim() || row.mood || row.energyLevel !== null || row.tomorrowOneThing.trim()
+  ))
+  return { complete: hasAny, pendingCount: 0, totalCount: 0 }
+}
+
+function reflectionReminderAt(journals: Documents['journals'], settings: Settings, date: string, zone: string) {
+  const time = settings.reflectionReminderTime
+  if (!time || settings.reflectionRemindedOn === date) return null
+  const status = reflectionStatus(journals, date)
+  if (status.complete) return null
+  const at = wallToEpoch(date, time, zone)
+  return at === null ? null : { at, date, time, pendingCount: status.pendingCount, totalCount: status.totalCount }
+}
+
+export function dueReminders(docs: Documents, settings: Settings, now: number, date: string, zone: string) {
   const habitAt = habitReminderAt(date, zone, settings)
+  const reflection = reflectionReminderAt(docs.journals, settings, date, zone)
   return {
-    todos: data.todos.filter(todo => { const at = todoReminderAt(todo); return at != null && at <= now }),
-    habits: data.habits.filter(habit => { const at = habitAt(habit); return at !== null && at <= now }),
+    todos: docs.todos.todos.filter(todo => { const at = todoReminderAt(todo); return at != null && at <= now }),
+    habits: docs.todos.habits.filter(habit => { const at = habitAt(habit); return at !== null && at <= now }),
+    reflection: reflection !== null && reflection.at <= now
+      ? { date: reflection.date, time: reflection.time, pendingCount: reflection.pendingCount, totalCount: reflection.totalCount }
+      : null,
   }
 }
 
@@ -34,22 +63,27 @@ export function enqueueDueAlerts(previous: DueAlerts, due: ReturnType<typeof due
     const ids = new Set(rows.map(row => row.id))
     return [...queue.filter(row => !ids.has(row.id)), ...rows]
   }
-  return { todos: replace(previous.todos, due.todos.map(({ id, text, priority, strongAlert }) => ({ id, text, priority, strongAlert, firedAt }))),
-    habits: replace(previous.habits, due.habits.map(({ id, name }) => ({ id, name, firedAt }))) }
+  return {
+    todos: replace(previous.todos, due.todos.map(({ id, text, priority, strongAlert }) => ({ id, text, priority, strongAlert, firedAt }))),
+    habits: replace(previous.habits, due.habits.map(({ id, name }) => ({ id, name, firedAt }))),
+    reflection: due.reflection ? { ...due.reflection, firedAt } : previous.reflection,
+  }
 }
 
-export function nextReminderWakeAt(data: TodoData, settings: Settings, now: number, date: string, zone: string) {
+export function nextReminderWakeAt(docs: Documents, settings: Settings, now: number, date: string, zone: string) {
   const midnight = wallToEpoch(addDays(date, 1), '00:00', zone)
   let next = Math.min(now + hour, midnight ?? Infinity)
-  for (const todo of data.todos) {
+  for (const todo of docs.todos.todos) {
     const at = todoReminderAt(todo)
     if (at != null) next = Math.min(next, at)
   }
   const habitAt = habitReminderAt(date, zone, settings)
-  for (const habit of data.habits) {
+  for (const habit of docs.todos.habits) {
     const at = habitAt(habit)
     if (at !== null) next = Math.min(next, at)
   }
+  const reflection = reflectionReminderAt(docs.journals, settings, date, zone)
+  if (reflection !== null) next = Math.min(next, reflection.at)
   return Math.max(next, now)
 }
 

@@ -30,7 +30,7 @@ export function sortByOrder<T extends { sortOrder?: number; createdAt: number; i
 
 function isDragBlockedTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false
-  return Boolean(target.closest('input, textarea, select, [contenteditable="true"]'))
+  return Boolean(target.closest('input, textarea, select, [contenteditable="true"], [data-no-drag]'))
 }
 
 export function useSortableList(

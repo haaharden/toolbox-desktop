@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DesktopPluginMain } from '@toolbox/sdk'
 import { parseQuickCapture } from '../capture'
-import { addDays, dayKey, isCarryoverTodo, isDateKey, nextOccurrence, wallParts, wallToEpoch } from '../dates'
+import { addDays, dayKey, isCarryoverTodo, isClockTime, isDateKey, nextOccurrence, wallParts, wallToEpoch } from '../dates'
 import { boolean, category, enumOf, habit, integer, journal, live, memo, plan, planDone, record, reflectionTopic, reminder, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
 import type { Decoder, Documents, Extensions, Settings, Todo } from '../model'
 import { manualEarn, redeem, revoke } from './rewards'
@@ -217,7 +217,8 @@ export function handlers(service: TodoService) {
     },
     dismissAlert: (value: unknown) => {
       const p = args(value)
-      service.dismissAlert(enumOf('todo', 'habit')(p.kind), id(p))
+      const kind = enumOf('todo', 'habit', 'reflection')(p.kind)
+      service.dismissAlert(kind, kind === 'reflection' ? undefined : id(p))
     },
     completeMorningReset: (value: unknown) => service.change((docs, settings, now) => {
       const p = args(value)
@@ -296,18 +297,27 @@ export function handlers(service: TodoService) {
         settings.collapsedTasks = [...folded]
       }
     }, false, 'preferences'),
-    saveHabit: (value: unknown) => service.change((docs, _settings, now) => {
+    saveHabit: (value: unknown) => service.change((docs, settings, now) => {
       const p = args(value)
       const existing = typeof p.id === 'string' ? active(docs.todos.habits, p.id) : undefined
       const patch = fields(p, ['id', 'name', 'frequencyKind', 'weekdays', 'weeklyTarget', 'reminderTime', 'color', 'archived', 'planId', 'strongAlert', 'rewardPoints'])
       patch.name = required(p.name ?? existing?.name, '习惯名称')
       if (patch.strongAlert !== undefined) boolean(patch.strongAlert)
-      if (patch.reminderTime != null && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(string(patch.reminderTime))) throw new Error('提醒时间无效')
+      if (patch.reminderTime === '') patch.reminderTime = null
+      if (patch.reminderTime != null && !isClockTime(string(patch.reminderTime))) throw new Error('提醒时间无效')
       if (!existing && !Object.hasOwn(patch, 'sortOrder')) {
         const leading = nextLeadingOrder(docs.todos.habits.filter(row => live(row) && !row.archived))
         if (leading !== undefined) patch.sortOrder = leading
       }
-      return save(docs.todos.habits, patch, habit, now)
+      const item = save(docs.todos.habits, patch, habit, now)
+      if (existing && Object.hasOwn(patch, 'reminderTime') && item.reminderTime !== existing.reminderTime && item.reminderTime !== null) {
+        const today = dayKey(now, service.zone)
+        const scheduledAt = wallToEpoch(today, item.reminderTime, service.zone)
+        if (scheduledAt !== null && scheduledAt > now && settings.habitRemindedOn[item.id] === today) {
+          delete settings.habitRemindedOn[item.id]
+        }
+      }
+      return item
     }),
     checkHabit: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
@@ -476,7 +486,7 @@ export function handlers(service: TodoService) {
     seed: () => service.seed(),
     configure: (value: unknown) => {
       const p = args(value)
-      return service.configure(fields(p, ['githubSyncEnabled', 'githubSyncRepo', 'showDone', 'vaultEnabled', 'vaultPath']) as Partial<Settings>,
+      return service.configure(fields(p, ['githubSyncEnabled', 'githubSyncRepo', 'showDone', 'vaultEnabled', 'vaultPath', 'reflectionReminderTime']) as Partial<Settings>,
         p.pat === undefined || p.pat === null ? p.pat : string(p.pat))
     },
     testConnection: (value: unknown) => {

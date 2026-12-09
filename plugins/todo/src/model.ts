@@ -150,6 +150,8 @@ export interface Settings {
   lastSyncAt: number | null
   collapsedTasks: string[]
   habitRemindedOn: Record<string, string>
+  reflectionReminderTime: string | null
+  reflectionRemindedOn: string | null
   vaultEnabled: boolean
   vaultPath: string
   morningResetDate: string | null
@@ -165,6 +167,7 @@ const focusTracker = object({ dayKey: text, todaySeconds: zero, monthKey: text, 
 export const settingsDecoder: Decoder<Settings> = (v, p) => object({ githubSyncEnabled: flag, githubSyncRepo: text, showDone: yes,
   lastSyncAt: nullableInt, collapsedTasks: dates, habitRemindedOn: defaultTo((value, path) => Object.fromEntries(
     Object.entries(record(value, path)).map(([id, day]) => [id, string(day, path)])), () => ({})),
+  reflectionReminderTime: nullableString, reflectionRemindedOn: nullableString,
   vaultEnabled: yes, vaultPath: text, morningResetDate: nullableString,
   customPointsMigrated: flag, focusTracker: defaultTo(focusTracker, () => focusTracker({})) })(v, p, true)
 export interface SyncStatus { running: boolean; warnings: Partial<Record<DocumentKey | 'connection', string>> }
@@ -172,6 +175,7 @@ export interface VaultStatus { enabled: boolean; path: string; lastSyncedAt: num
 export interface DueAlerts {
   todos: { id: string; text: string; priority: Todo['priority']; strongAlert: boolean; firedAt: number }[]
   habits: { id: string; name: string; firedAt: number }[]
+  reflection: { date: string; time: string; pendingCount: number; totalCount: number; firedAt: number } | null
 }
 export interface Snapshot {
   docs: Documents; settings: Settings; hasPat: boolean; sync: SyncStatus; canSeed: boolean; canUndo: boolean

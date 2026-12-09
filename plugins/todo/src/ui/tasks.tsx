@@ -222,10 +222,42 @@ function habitStreak(habit: Habit, today: string) {
   return count
 }
 
+const HABIT_QUICK_TIMES = ['07:30', '08:30', '09:00', '12:30', '18:00', '21:00'] as const
+
+function HabitReminderPill({ habit, checked, call, onOpenChange }: {
+  habit: Habit; checked: boolean; call: Call; onOpenChange: (open: boolean) => void
+}) {
+  const [busy, setBusy] = useState(false)
+  if (!habit.reminderTime) return null
+  return <TimePicker name={'habitReminder:' + habit.id} value={habit.reminderTime} clearable disabled={busy}
+    quickTimes={HABIT_QUICK_TIMES} suggestedTime="09:00" onOpenChange={onOpenChange}
+    aria-label={`${habit.name} 提醒时间 ${habit.reminderTime}，点击修改或清除`}
+    onChange={next => {
+      const normalized = next || null
+      if (normalized === habit.reminderTime) return
+      setBusy(true)
+      void call('saveHabit', { id: habit.id, reminderTime: normalized }).catch(() => {}).finally(() => setBusy(false))
+    }}
+    renderTrigger={({ open, toggle, ref, triggerAttrs }) => <button ref={ref} type="button" disabled={busy}
+      data-no-drag data-habit-reminder={habit.id} draggable={false} {...triggerAttrs}
+      title={`每日 ${habit.reminderTime} 提醒，点击修改或清除`}
+      onClick={event => { event.stopPropagation(); toggle() }}
+      className={'inline-flex h-[20px] shrink-0 cursor-pointer items-center gap-1 rounded-full border border-solid px-1.5 font-[inherit] text-[10.5px] leading-none font-medium tabular-nums transition-[background-color,border-color,color,opacity] duration-150 disabled:cursor-default disabled:opacity-50 ' +
+        (open
+          ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]'
+          : checked
+            ? 'border-[var(--tb-border)]/80 bg-[var(--tb-surface-subtle)]/70 text-[var(--tb-subtle)] opacity-75 hover:border-[var(--tb-border-strong)] hover:text-[var(--tb-text)] hover:opacity-100'
+            : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)] hover:border-[var(--tb-border-strong)] hover:text-[var(--tb-text)]')}>
+      <Icon name="clock" className={'size-2.5 ' + (open ? 'text-[var(--tb-warm)]' : checked ? 'text-[var(--tb-subtle)]' : 'text-[var(--tb-warm)]/80')} />
+      <span>{habit.reminderTime}</span>
+    </button>} />
+}
+
 function HabitList({ state, call, open }: ViewProps) {
   const habits = sortByOrder(state.docs.todos.habits.filter(row => live(row) && !row.archived))
   const doneCount = habits.filter(habit => habit.completedDates.includes(state.today)).length
   const [pending, setPending] = useState<string[]>([])
+  const [openPickerId, setOpenPickerId] = useState<string | null>(null)
   const sortable = useSortableList('habit:active', habits.map(h => h.id), nextIds => {
     void call('reorder', { kind: 'habit', ids: nextIds }).catch(() => {})
   })
@@ -239,9 +271,10 @@ function HabitList({ state, call, open }: ViewProps) {
       const checked = habit.completedDates.includes(state.today)
       const streak = habitStreak(habit, state.today)
       const dragging = sortable.isDragging(habit.id)
+      const pickerOpen = openPickerId === habit.id
       return <div key={habit.id} data-habit-id={habit.id}
-        {...sortable.itemProps(habit.id)}
-        className={'group/row relative flex min-w-0 items-center gap-2 rounded-[8px] py-1.5 pr-1.5 pl-2.5 transition-[background-color,opacity] duration-100 ' +
+        {...sortable.itemProps(habit.id, { disabled: pickerOpen })}
+        className={'group/row relative flex min-w-0 items-center gap-1.5 rounded-[8px] py-1.5 pr-1.5 pl-2.5 transition-[background-color,opacity] duration-100 ' +
           (dragging ? 'opacity-40 ' : '') +
           (checked ? 'bg-[var(--tb-success-surface)]/50' : 'hover:bg-[var(--tb-nav-hover)]')}>
         <DropLine position={sortable.dropPosition(habit.id)} />
@@ -250,7 +283,8 @@ function HabitList({ state, call, open }: ViewProps) {
           setPending(ids => [...ids, habit.id])
           void call('checkHabit', { id: habit.id, day: state.today }).catch(() => {}).finally(() => setPending(ids => ids.filter(id => id !== habit.id)))
         }} />
-        <span className={'min-w-0 flex-1 text-[13.5px] leading-[1.45] [overflow-wrap:anywhere] ' + (checked ? 'font-normal text-[var(--tb-muted)] line-through decoration-[var(--tb-subtle)]' : 'font-medium text-[var(--tb-text)]')}>{habit.name}</span>
+        <span className={'min-w-0 flex-1 pl-0.5 text-[13.5px] leading-[1.45] [overflow-wrap:anywhere] ' + (checked ? 'font-normal text-[var(--tb-muted)] line-through decoration-[var(--tb-subtle)]' : 'font-medium text-[var(--tb-text)]')}>{habit.name}</span>
+        <HabitReminderPill habit={habit} checked={checked} call={call} onOpenChange={isOpen => setOpenPickerId(current => isOpen ? habit.id : current === habit.id ? null : current)} />
         <span className={'inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium tabular-nums ' + (streak > 0 ? 'text-[var(--tb-warm)]' : 'text-[var(--tb-subtle)]')}>
           {streak > 0 && <Icon name="flame" className="size-3" />}
           {streak} 天
@@ -358,10 +392,10 @@ function QuickComposer({ call, input, range, draft, onDraft, selection, onRemind
   </form>
 }
 
-export function Tasks({ state, call, open, toast, openDrawer, input, range, onRange, draft, onDraft, selection, onReminder, manageReflections, focusRequest }: ViewProps & {
+export function Tasks({ state, call, open, toast, openDrawer, input, range, onRange, draft, onDraft, selection, onReminder, manageReflections, focusRequest, reflectionFocusRequest = 0 }: ViewProps & {
   openDrawer: OpenDrawer; input: RefObject<HTMLInputElement | null>; range: TaskRange; onRange: (next: TaskRange) => void
   draft: string; onDraft: (next: string) => void; selection: QuickReminder; onReminder: (next: QuickReminder) => void
-  manageReflections: () => void; focusRequest: number
+  manageReflections: () => void; focusRequest: number; reflectionFocusRequest?: number
 }) {
   const [moving, setMoving] = useState(false)
   const [composerOpen, setComposerOpen] = useState(() => Boolean(draft.trim()))
@@ -518,7 +552,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
         <div className="grid min-w-0 gap-4 rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-4 shadow-[var(--tb-shadow-sm)]">
           <HabitList {...{ state, call, open, toast }} />
           <div className="border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-3.5">
-            <TodayReflections {...{ state, call, open, toast }} manage={manageReflections} />
+            <TodayReflections {...{ state, call, open, toast }} manage={manageReflections} focusRequest={reflectionFocusRequest} />
           </div>
         </div>
       </aside>

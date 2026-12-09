@@ -2,7 +2,7 @@ import { Component, useCallback, useEffect, useId, useLayoutEffect, useRef } fro
 import type { ButtonHTMLAttributes, ComponentPropsWithRef, ComponentPropsWithoutRef, KeyboardEvent, ReactNode, Ref } from 'react'
 
 export { DatePicker, Select, TimePicker } from './pickers'
-export type { DatePickerProps, SelectOption, SelectProps, TimePickerProps } from './pickers'
+export type { DatePickerProps, SelectOption, SelectProps, TimePickerProps, TimePickerTriggerProps } from './pickers'
 export { Drawer } from './drawer'
 export type { DrawerProps, DrawerSize } from './drawer'
 
