@@ -54,9 +54,9 @@ function FocusWidget({ tracker, call, open }: { tracker: Snapshot['settings']['f
   const progressRatio = Math.min(1, todayTotal / (120 * 60))
 
   return <section data-standalone-focus aria-label="专注计时"
-    className={'relative overflow-hidden rounded-[12px] border border-solid px-3.5 py-3 shadow-[var(--tb-shadow-sm)] transition-[border-color,background-color,box-shadow] duration-200 ' +
+    className={'relative overflow-hidden rounded-[var(--tb-radius)] border border-solid px-3.5 py-3 shadow-[var(--tb-shadow-sm)] transition-[border-color,background-color,box-shadow] duration-200 ' +
       (running
-        ? 'border-[var(--tb-warm-border)] bg-[linear-gradient(115deg,var(--tb-warm-surface)_0%,var(--tb-surface)_68%)]'
+        ? 'border-[var(--tb-warm-border)] bg-[linear-gradient(115deg,var(--tb-warm-surface)_0%,var(--tb-surface)_64%)]'
         : 'border-[var(--tb-border)] bg-[var(--tb-surface)]')}>
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
       <Button tone={running ? 'neutral' : 'warm'} data-focus-toggle disabled={pending}
@@ -138,7 +138,7 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, move, toast, 
           void call('toggleTodo', { id: task.id, done }).then(() => { if (done) toast?.('已完成') }, () => {}).finally(() => setPending(false))
         }} />
       </div>
-      <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
+      <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-1">
         {editing ? <form className="min-w-[min(12rem,100%)] flex-1" onClick={e => e.stopPropagation()} onSubmit={e => { e.preventDefault(); save() }}>
           <Input name="inlineTitle" aria-label="编辑待办标题" value={draft} autoFocus className="w-full min-w-0 !py-0.5 !text-[14px]"
             onFocus={e => e.currentTarget.select()} onChange={e => setDraft(e.currentTarget.value)} onBlur={save}
@@ -148,14 +148,14 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, move, toast, 
             (task.done ? 'text-[var(--tb-muted)] line-through decoration-[var(--tb-subtle)]' : 'font-normal text-[var(--tb-text)]')}
           onClick={e => { e.stopPropagation(); clearTimeout(timer.current); if (!e.detail) open(); else if (e.detail === 1) timer.current = setTimeout(open, 220) }}
           onDoubleClick={e => { e.stopPropagation(); clearTimeout(timer.current); setDraft(task.text); setEditing(true) }}>{task.text}</button>}
-        <div className="mt-[1px] flex min-w-0 shrink-0 flex-wrap items-center gap-1.5 text-[11.5px] text-[var(--tb-muted)]">
+        <div className="mt-[1px] ml-auto flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-1.5 text-[11.5px] text-[var(--tb-muted)]">
           {task.reminder && <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2 py-[2px] text-[11px] leading-tight tabular-nums text-[var(--tb-muted)]">
             <Icon name="clock" className="size-3 text-[var(--tb-subtle)]" />
             {reminderTime != null ? localTime.format(reminderTime) : task.reminder.time}
           </span>}
-          {plan && <span className="max-w-[11rem] truncate rounded-full bg-[var(--tb-surface-2)] px-2 py-[2px] text-[11px] leading-tight text-[var(--tb-muted)]" title={plan}>{plan}</span>}
+          {plan && <span className="max-w-[12rem] truncate rounded-full bg-[var(--tb-surface-2)] px-2 py-[2px] text-[11px] leading-tight text-[var(--tb-muted)]" title={plan}>{plan}</span>}
           <PointBadge points={task.rewardPoints} />
-          {move && !task.done && <Button tone="quiet" className={'!min-h-[24px] !-my-[1px] !gap-1 !px-2 !py-0 !text-[11.5px] ' + reveal + ' !text-[var(--tb-warm)] hover:!bg-[var(--tb-warm-surface)]'} onClick={e => {
+          {move && !task.done && <Button tone="quiet" className="!min-h-[24px] !-my-[1px] !gap-1 !rounded-[7px] !px-2 !py-0 !text-[11.5px] !font-medium !text-[var(--tb-subtle)] transition-[color,background-color] duration-150 group-hover/row:!text-[var(--tb-warm)] hover:!bg-[var(--tb-warm-surface)] hover:!text-[var(--tb-warm)]" onClick={e => {
             e.stopPropagation()
             void call('postpone', { ids: [task.id, ...subList.filter(row => !row.done).map(row => row.id)] }).then(() => toast?.('已移到今日'), () => {})
           }}>→ 今日</Button>}
@@ -508,7 +508,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
 
         {grouped.today.length ? <div className={listCard}>
           <TaskGroupList groupKey="todo:today" items={grouped.today} {...{ byId, call, openDrawer, planName, toast }} />
-        </div> : <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-3.5 shadow-[var(--tb-shadow-sm)]">
+        </div> : <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-3.5 shadow-[var(--tb-shadow-sm)]">
           <div className="flex min-w-0 items-center gap-3">
             <span className={'grid size-8 shrink-0 place-items-center rounded-[9px] border border-solid ' +
               (todayDoneCount > 0
@@ -549,7 +549,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
 
       <aside className="grid min-w-0 gap-3.5">
         <FocusWidget tracker={state.settings.focusTracker} {...{ call, open }} />
-        <div className="grid min-w-0 gap-4 rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-4 shadow-[var(--tb-shadow-sm)]">
+        <div className="grid min-w-0 gap-4 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-4 shadow-[var(--tb-shadow-sm)]">
           <HabitList {...{ state, call, open, toast }} />
           <div className="border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-3.5">
             <TodayReflections {...{ state, call, open, toast }} manage={manageReflections} focusRequest={reflectionFocusRequest} />
@@ -559,17 +559,17 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
     </div> : <div className="grid min-w-0 gap-3.5">
       {rangeHeader}
       {composerNode}
-      {!sections.size ? <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-4 shadow-[var(--tb-shadow-sm)]">
+      {!sections.size ? <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-4 shadow-[var(--tb-shadow-sm)]">
         <div className="grid gap-0.5">
           <span className="text-[14px] font-semibold text-[var(--tb-text)]">这段时间还没有待办</span>
           <span className="text-[12.5px] text-[var(--tb-muted)]">点击「添加」或按 N 安排新任务。</span>
         </div>
         <Button tone="neutral" className="!min-h-7 !px-2.5 !text-[12px]" onClick={openComposer}><Icon name="plus" className="size-3.5" />添加待办</Button>
-      </div> : <div className={'grid min-w-0 items-start gap-4 ' + (sections.size > 1 ? '@min-[920px]/workspace:grid-cols-2' : '')}>
+      </div> : <div data-task-sections className="grid min-w-0 gap-3.5">
         {[...sections].map(([label, tasks]) => <div key={label} className={listCard}>
-          <div className="flex items-center justify-between gap-2 border-0 border-b border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/65 px-3.5 py-2">
-            <h3 className="m-0 font-[family-name:var(--tb-display)] text-[13px] font-semibold text-[var(--tb-text)]">{label}</h3>
-            <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[2px] text-[11px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{tasks.length}</span>
+          <div className="flex items-center justify-between gap-2 border-0 border-b border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/70 px-4 py-2.5">
+            <h3 className="m-0 font-[family-name:var(--tb-display)] text-[13px] font-semibold tracking-[-0.005em] text-[var(--tb-text)]">{label}</h3>
+            <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[2px] text-[11px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{tasks.length}</span>
           </div>
           <TaskGroupList groupKey={'todo:sec:' + range + ':' + label} items={tasks} move {...{ byId, call, openDrawer, planName, toast }} />
         </div>)}

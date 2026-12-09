@@ -11,7 +11,7 @@ const captionHeight = 34
 const resizeFrame = 16
 const minCaptionWidth = 120
 const defaultSize = { width: 1200, height: 780 }
-const backgroundColor = () => nativeTheme.shouldUseDarkColors ? '#1B1B19' : '#FAF9F6'
+const backgroundColor = () => nativeTheme.shouldUseDarkColors ? '#151513' : '#F8F7F3'
 
 function isWorkAreaBounds(bounds: Rectangle, area: Rectangle) {
   // Windows can include the invisible resize frame in maximized bounds.

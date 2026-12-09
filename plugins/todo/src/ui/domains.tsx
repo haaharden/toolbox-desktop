@@ -54,7 +54,7 @@ function ThoughtDetail({ item, call, open }: { item: Thought; call: Call; open: 
   }, next => next.title.trim() ? '' : '标题不能为空')
   const charCount = writing.value.content.replace(/\s+/g, '').length
 
-  return <article className="min-w-0 rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-5 shadow-[var(--tb-shadow-sm)] @min-[700px]/workspace:px-7 @min-[700px]/workspace:py-6">
+  return <article className="min-w-0 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-5 shadow-[var(--tb-shadow-sm)] @min-[700px]/workspace:px-7 @min-[700px]/workspace:py-6">
     <div className="mx-auto grid min-w-0 max-w-[68ch] gap-3.5">
       <header className="grid min-w-0 gap-1.5 border-0 border-b border-solid border-[var(--tb-border-subtle)] pb-3.5">
         <div className="flex min-w-0 items-center gap-2">
@@ -96,9 +96,16 @@ export function Thinking({ state, call, open, selected, onSelect }: ViewProps & 
   const entries = [...state.docs.thoughts.thoughts.filter(live)].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt)
   const item = entries.find(row => row.id === selected) ?? entries[0]
   return <div data-thinking-view className="grid min-w-0 items-start gap-5 @min-[680px]/workspace:grid-cols-[240px_minmax(0,1fr)]">
-    <aside className="grid min-w-0 gap-2.5 rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-3 shadow-[var(--tb-shadow-sm)]">
-      <Section title="主题思考" count={entries.length} actions={<Button tone="quiet" className={quiet} onClick={() => open({ type: 'thought' })}><Icon name="plus" />新建</Button>}>
-        {entries.length === 0 ? <p className={muted + ' px-1 text-[12.5px]'}>还没有笔记主题。</p>
+    <aside className="min-w-0 overflow-hidden rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)]">
+      <div className="flex min-w-0 items-center justify-between gap-2 border-0 border-b border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/70 px-3.5 py-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <h2 className="m-0 font-[family-name:var(--tb-display)] text-[13.5px] font-semibold tracking-[-0.01em] text-[var(--tb-text)]">主题思考</h2>
+          <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[2px] text-[11px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{entries.length}</span>
+        </div>
+        <Button tone="quiet" className={quiet} onClick={() => open({ type: 'thought' })}><Icon name="plus" />新建</Button>
+      </div>
+      <div className="p-2">
+        {entries.length === 0 ? <p className={muted + ' px-2 py-1.5 text-[12.5px]'}>还没有笔记主题。</p>
           : <div className="grid min-w-0 gap-0.5">
             {entries.map(row => {
               const active = row.id === item?.id
@@ -116,9 +123,9 @@ export function Thinking({ state, call, open, selected, onSelect }: ViewProps & 
               </button>
             })}
           </div>}
-      </Section>
+      </div>
     </aside>
-    {item ? <ThoughtDetail key={item.id} {...{ item, open, call }} /> : <div className="flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-5 shadow-[var(--tb-shadow-sm)]">
+    {item ? <ThoughtDetail key={item.id} {...{ item, open, call }} /> : <div className="flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-5 shadow-[var(--tb-shadow-sm)]">
       <div className="flex min-w-0 items-center gap-3.5">
         <div className="grid size-9 shrink-0 place-items-center rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)]">
           <Icon name="thinking" className="size-4.5" />
@@ -158,7 +165,7 @@ export function Points({ state, call, open, toast }: ViewProps) {
 
   return <div data-points-view className="grid min-w-0 items-start gap-5 @min-[820px]/workspace:grid-cols-[minmax(0,1fr)_344px]">
     <div className="grid min-w-0 gap-4">
-      <Card className="relative min-w-0 overflow-hidden !bg-[linear-gradient(135deg,var(--tb-gold-surface)_0%,var(--tb-surface)_52%)] !p-5">
+      <Card className="relative min-w-0 overflow-hidden !bg-[linear-gradient(125deg,var(--tb-gold-surface)_0%,var(--tb-surface)_46%)] !p-5">
         <div className="grid min-w-0 gap-2.5">
           <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
             <div className="grid gap-0.5">

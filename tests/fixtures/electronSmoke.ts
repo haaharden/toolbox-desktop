@@ -29,7 +29,7 @@ async function run() {
   contents.on('console-message', ({ level, message }) => { if (level === 'error') rendererErrors.push(message) })
   assert.equal(window.isVisible(), true)
   assert.equal(window.isAlwaysOnTop(), false)
-  assert.equal(window.getBackgroundColor().toLowerCase(), '#1b1b19')
+  assert.equal(window.getBackgroundColor().toLowerCase(), '#151513')
   const bounds = window.getNormalBounds()
   const { workArea } = screen.getDisplayMatching(bounds)
   const centeredX = workArea.x + Math.max(0, Math.round((workArea.width - bounds.width) / 2))
@@ -163,7 +163,7 @@ async function run() {
   await until(sample + '?.dataset.theme === "light"')
   assert.deepEqual(JSON.parse(readFileSync(settingsFile, 'utf8')), { ...savedSettings, theme: 'light' })
   assert.equal(await runJS('getComputedStyle(document.documentElement).colorScheme'), 'light')
-  assert.equal(window.getBackgroundColor().toLowerCase(), '#faf9f6')
+  assert.equal(window.getBackgroundColor().toLowerCase(), '#f8f7f3')
   await runJS(`(() => {
     const spacer = document.createElement('div');
     spacer.style.height = '1200px';

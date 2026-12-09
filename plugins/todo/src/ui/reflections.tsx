@@ -12,8 +12,10 @@ import { useWritingDraft, WritingStatus } from './writing'
 export const activeTopics = (state: Snapshot) => state.docs.journals.reflectionTopics.filter(topic => live(topic) && !topic.archived)
 const reflectionEntries = (state: Snapshot) => state.docs.journals.entries.filter(row => live(row) && row.topicId !== null)
 
-function formatPromptCue(prompt: string) {
-  return prompt.split(/\r?\n/).map(line => line.trim()).filter(Boolean).join(' · ')
+function parsePromptCue(prompt: string) {
+  const lines = prompt.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+  const tags = lines.length > 1 && lines.every(line => line.length <= 16)
+  return { lines, tags, inline: lines.join(' · ') }
 }
 
 export function ReflectionField({ state, call, topic, date, compact }: {
@@ -26,7 +28,7 @@ export function ReflectionField({ state, call, topic, date, compact }: {
   })
   const filled = Boolean(writing.value.content.trim())
   const settled = state.docs.rewards.ledger.find(row => row.revokedAt === null && row.sourceKey === 'reflection:' + topic.id + ':' + date + ':custom')
-  const promptCue = topic.prompt.trim()
+  const prompt = parsePromptCue(topic.prompt.trim())
 
   if (compact) {
     return <article data-reflection-topic={topic.id}
@@ -45,7 +47,7 @@ export function ReflectionField({ state, call, topic, date, compact }: {
           void writing.flush()
         }}><span aria-hidden="true" className="size-3.5 shrink-0 rounded-full border-[1.5px] border-solid border-[var(--tb-checkbox-border)] transition-colors hover:border-[var(--tb-success)]" /></IconButton>}
       </div>
-      {promptCue && <p className="m-0 text-[11.5px] leading-[1.45] text-[var(--tb-muted)] [overflow-wrap:anywhere]">{formatPromptCue(promptCue)}</p>}
+      {prompt.inline && <p className="m-0 text-[11.5px] leading-[1.45] text-[var(--tb-muted)] [overflow-wrap:anywhere]">{prompt.inline}</p>}
       <Textarea aria-label={topic.name + ' 反思正文'} autoGrow rows={2} maxHeight={260}
         className="w-full min-w-0 !border-[var(--tb-border)] !bg-[var(--tb-surface)] !px-2.5 !py-1.5 !text-[13px] !leading-[1.55]"
         placeholder="写下今天的记录…" value={writing.value.content}
@@ -55,28 +57,38 @@ export function ReflectionField({ state, call, topic, date, compact }: {
   }
 
   return <article data-reflection-topic={topic.id}
-    className={'grid min-w-0 gap-2.5 rounded-[12px] border border-solid p-4 shadow-[var(--tb-shadow-sm)] transition-[border-color] duration-150 ' +
-      (filled ? 'border-[var(--tb-success-border)] bg-[var(--tb-surface)]' : 'border-[var(--tb-border)] bg-[var(--tb-surface)]')}>
-    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
-      <h3 className="m-0 min-w-0 flex-1 font-[family-name:var(--tb-display)] text-[15.5px] font-semibold tracking-[-0.01em] text-[var(--tb-text)] [overflow-wrap:anywhere]">{topic.name}</h3>
-      <PointBadge points={settled?.pointsDelta ?? topic.points} size="md" />
-      <span className={'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11.5px] leading-tight font-semibold ' +
-        (settled
-          ? 'bg-[var(--tb-success-surface)] text-[var(--tb-success)]'
-          : filled
-            ? 'bg-[var(--tb-surface-2)] text-[var(--tb-text)]'
-            : 'bg-[var(--tb-surface-subtle)] text-[var(--tb-subtle)]')}>
-        {filled && <Icon name="check" className="size-3" />}
-        {settled ? '已计分' : filled ? '已填写' : '未填写'}
-      </span>
-      {!filled && <IconButton label={'标记已完成 ' + topic.name} title="标记已完成" className="!size-7 !min-h-7 !p-0" onClick={() => {
-        writing.change({ content: '今日已复盘' }, false)
-        void writing.flush()
-      }}><span aria-hidden="true" className="size-4 shrink-0 rounded-full border-[1.5px] border-solid border-[var(--tb-checkbox-border)] transition-colors hover:border-[var(--tb-success)]" /></IconButton>}
+    className="grid min-w-0 gap-2.5 px-5 py-4 transition-colors duration-150">
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+        <span aria-hidden="true" className={'size-1.5 shrink-0 rounded-full ' + (filled ? 'bg-[var(--tb-success)]' : 'bg-[var(--tb-border-strong)]')} />
+        <h3 className="m-0 font-[family-name:var(--tb-display)] text-[15px] leading-[1.35] font-semibold tracking-[-0.01em] text-[var(--tb-text)] [overflow-wrap:anywhere]">{topic.name}</h3>
+        {prompt.tags && <div className="flex min-w-0 flex-wrap items-center gap-1">
+          {prompt.lines.map((cue, index) => <span key={index}
+            className="inline-flex items-center rounded-full bg-[var(--tb-surface-2)] px-2 py-[2px] text-[11.5px] leading-tight text-[var(--tb-muted)]">
+            {cue}
+          </span>)}
+        </div>}
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        <PointBadge points={settled?.pointsDelta ?? topic.points} />
+        <span className={'inline-flex items-center gap-1 rounded-full px-2 py-[3px] text-[11.5px] leading-none font-medium ' +
+          (settled
+            ? 'bg-[var(--tb-success-surface)] text-[var(--tb-success)]'
+            : filled
+              ? 'bg-[var(--tb-surface-2)] text-[var(--tb-text)]'
+              : 'bg-[var(--tb-surface-subtle)] text-[var(--tb-subtle)]')}>
+          {filled && <Icon name="check" className="size-3" />}
+          {settled ? '已计分' : filled ? '已填写' : '未填写'}
+        </span>
+        {!filled && <IconButton label={'标记已完成 ' + topic.name} title="标记已完成" className="!size-6.5 !min-h-6.5 !p-0" onClick={() => {
+          writing.change({ content: '今日已复盘' }, false)
+          void writing.flush()
+        }}><span aria-hidden="true" className="size-3.5 shrink-0 rounded-full border-[1.5px] border-solid border-[var(--tb-checkbox-border)] transition-colors hover:border-[var(--tb-success)]" /></IconButton>}
+      </div>
     </div>
-    {promptCue && <p className="m-0 border-0 border-l-2 border-solid border-[var(--tb-warm)]/45 pl-2.5 text-[12.5px] leading-[1.55] whitespace-pre-wrap text-[var(--tb-muted)] [overflow-wrap:anywhere]">{promptCue}</p>}
-    <Textarea aria-label={topic.name + ' 反思正文'} autoGrow rows={3} maxHeight={440}
-      className="w-full min-w-0 !border-[var(--tb-border)] !bg-[var(--tb-surface-subtle)] !px-3 !py-2.5 !text-[14px] !leading-[1.7] focus:!bg-[var(--tb-surface)]"
+    {!prompt.tags && prompt.inline && <p className="m-0 pl-3.5 text-[12.5px] leading-[1.5] text-[var(--tb-muted)] [overflow-wrap:anywhere]">{prompt.inline}</p>}
+    <Textarea aria-label={topic.name + ' 反思正文'} autoGrow rows={2} maxHeight={420}
+      className="w-full min-w-0 !rounded-[10px] !border-[var(--tb-border)] !bg-[var(--tb-surface-subtle)]/80 !px-3.5 !py-2.5 !text-[14px] !leading-[1.68] hover:!border-[var(--tb-border-strong)] focus:!bg-[var(--tb-surface)]"
       placeholder="写下今天的想法、观察或一件值得记住的事…" value={writing.value.content}
       onChange={e => writing.change({ content: e.currentTarget.value })} onBlur={() => { void writing.flush() }} />
     {(writing.phase === 'error' || writing.phase === 'saving' || writing.phase === 'saved') && <WritingStatus {...writing} />}
@@ -237,12 +249,19 @@ export function Reflections({ state, call, open, focusRequest = 0 }: ViewProps &
     </button>
   }
 
-  return <div data-reflections-view className="grid min-w-0 items-start gap-5 @min-[700px]/workspace:grid-cols-[248px_minmax(0,1fr)]">
-    <aside className="grid min-w-0 gap-3.5">
-      <div className="rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-3.5 shadow-[var(--tb-shadow-sm)]">
-        <Section title="反思主题" count={allTopics.length} actions={<Button tone="quiet" className={quiet} onClick={() => open({ type: 'topic' })}><Icon name="plus" />新建</Button>}>
-          {allTopics.length === 0 && <p className={muted + ' text-[12.5px]'}>还没有主题</p>}
-          <div className="grid min-w-0 gap-0.5">
+  return <div data-reflections-view className="grid min-w-0 items-start gap-5 @min-[700px]/workspace:grid-cols-[252px_minmax(0,1fr)]">
+    <aside className="min-w-0 overflow-hidden rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)]">
+      <div className="flex min-w-0 items-center justify-between gap-2 border-0 border-b border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/70 px-3.5 py-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <h2 className="m-0 font-[family-name:var(--tb-display)] text-[13.5px] font-semibold tracking-[-0.01em] text-[var(--tb-text)]">反思主题</h2>
+          <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[2px] text-[11px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{allTopics.length}</span>
+        </div>
+        <Button tone="quiet" className={quiet} onClick={() => open({ type: 'topic' })}><Icon name="plus" />新建</Button>
+      </div>
+
+      <div className="p-2.5">
+        {allTopics.length === 0 ? <p className={muted + ' px-1.5 py-1 text-[12.5px]'}>还没有主题</p>
+          : <div className="grid min-w-0 gap-0.5">
             {allTopics.map(topic => {
               const dragging = topicSortable.isDragging(topic.id)
               return <div key={topic.id} data-topic-id={topic.id} {...topicSortable.itemProps(topic.id)}
@@ -257,11 +276,10 @@ export function Reflections({ state, call, open, focusRequest = 0 }: ViewProps &
                 <IconButton label={'编辑主题 ' + topic.name} className={'!size-6 !min-h-6 !p-0 ' + reveal} onClick={() => open({ type: 'topic', id: topic.id })}><Icon name="edit" className="size-3.5" /></IconButton>
               </div>
             })}
-          </div>
-        </Section>
+          </div>}
       </div>
 
-      <div className="grid min-w-0 gap-3 rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-3.5 shadow-[var(--tb-shadow-sm)]">
+      <div className="border-0 border-t border-solid border-[var(--tb-border-subtle)] px-3.5 py-3.5">
         <Section title="近 14 天节奏">
           <div className="grid grid-cols-7 gap-1" role="group" aria-label="近 14 天反思完成分布">
             {recent14.map(day => {
@@ -273,7 +291,7 @@ export function Reflections({ state, call, open, focusRequest = 0 }: ViewProps &
                 disabled={!hasEntries}
                 onClick={() => { if (hasEntries) setSelection(day) }}
                 className={'grid h-6.5 w-full place-items-center rounded-[6px] border border-solid font-[inherit] text-[11px] tabular-nums transition-colors ' +
-                  (hasEntries ? 'cursor-pointer ' : 'cursor-default opacity-50 ') +
+                  (hasEntries ? 'cursor-pointer ' : 'cursor-default opacity-45 ') +
                   (active ? 'border-[var(--tb-warm)] ring-2 ring-[var(--tb-warm-surface)] ' : 'border-transparent ') +
                   (complete
                     ? 'bg-[var(--tb-success-surface)] font-semibold text-[var(--tb-success)]'
@@ -285,37 +303,37 @@ export function Reflections({ state, call, open, focusRequest = 0 }: ViewProps &
             })}
           </div>
         </Section>
+      </div>
 
-        <div className="border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-3">
-          <Section title="历史日期">
-            <div className="grid min-w-0 gap-0.5">
-              {dateButton(state.today)}
-              <div className="grid max-h-[34vh] min-w-0 gap-2.5 overflow-auto pr-0.5">
-                {[...months].map(([month, dates]) => <div className="grid min-w-0 gap-0.5" key={month}>
-                  <div className="px-2.5 pt-1.5 pb-0.5 text-[11px] font-medium tabular-nums text-[var(--tb-subtle)]">{month}</div>
-                  {dates.map(dateButton)}
-                </div>)}
-              </div>
+      <div className="border-0 border-t border-solid border-[var(--tb-border-subtle)] px-3.5 py-3.5">
+        <Section title="历史日期">
+          <div className="grid min-w-0 gap-0.5">
+            {dateButton(state.today)}
+            <div className="grid max-h-[34vh] min-w-0 gap-2 overflow-auto pr-0.5">
+              {[...months].map(([month, dates]) => <div className="grid min-w-0 gap-0.5" key={month}>
+                <div className="px-2.5 pt-1.5 pb-0.5 text-[11px] font-medium tabular-nums text-[var(--tb-subtle)]">{month}</div>
+                {dates.map(dateButton)}
+              </div>)}
             </div>
-          </Section>
-        </div>
+          </div>
+        </Section>
       </div>
     </aside>
 
-    <section ref={sectionRef} className="grid min-w-0 gap-3.5">
-      <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-2.5">
-          <h1 className="m-0 font-[family-name:var(--tb-display)] text-[20px] leading-[1.25] font-semibold tracking-[-0.02em] text-[var(--tb-text)] [overflow-wrap:anywhere]">
+    <section ref={sectionRef} className="min-w-0 overflow-hidden rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)]">
+      <header className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-0 border-b border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/70 px-5 py-3">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+          <h1 className="m-0 font-[family-name:var(--tb-display)] text-[17px] leading-[1.3] font-semibold tracking-[-0.015em] text-[var(--tb-text)] [overflow-wrap:anywhere]">
             {formatDate(selected)}
           </h1>
-          <span className="text-[13px] font-medium text-[var(--tb-muted)]">
+          <span className="text-[12.5px] font-medium text-[var(--tb-muted)]">
             {formatWeekday(selected)} · {selected === state.today ? '今日反思' : '历史反思'}
           </span>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <ReflectionReminderControl time={state.settings.reflectionReminderTime} call={call} variant="header" />
           <span data-reflection-total
-            className={'inline-flex items-center rounded-full border border-solid px-2.5 py-1 text-[12.5px] leading-none font-semibold tabular-nums ' +
+            className={'inline-flex h-7 items-center rounded-full border border-solid px-2.5 text-[12px] leading-none font-semibold tabular-nums ' +
               (earned > 0
                 ? 'border-[var(--tb-gold-border)] bg-[var(--tb-gold-surface)] text-[var(--tb-gold)]'
                 : 'border-[var(--tb-border)] bg-[var(--tb-surface)] text-[var(--tb-muted)]')}>
@@ -324,20 +342,19 @@ export function Reflections({ state, call, open, focusRequest = 0 }: ViewProps &
         </div>
       </header>
 
-      <div className="grid min-w-0 gap-3.5">
+      {!shownTopics.length && !missing.length ? <div className="flex min-w-0 flex-wrap items-center justify-between gap-4 px-5 py-7">
+        <div className="grid gap-1">
+          <h3 className="m-0 font-[family-name:var(--tb-display)] text-[15px] font-semibold text-[var(--tb-text)]">开始每日反思</h3>
+          <p className={muted + ' !text-[12.5px]'}>新建一个反思主题（如饮食、运动、工作流），每天花几分钟沉淀经验。</p>
+        </div>
+        <Button tone="primary" onClick={() => open({ type: 'topic' })}><Icon name="plus" />新建主题</Button>
+      </div> : <div className="min-w-0 [&>*+*]:border-0 [&>*+*]:border-t [&>*+*]:border-solid [&>*+*]:border-[var(--tb-border-subtle)]">
         {shownTopics.map(topic => <ReflectionField key={selected + topic.id} {...{ state, call, topic }} date={selected} />)}
-        {missing.map(entry => <article key={entry.id} className="grid min-w-0 gap-2 rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-4 shadow-[var(--tb-shadow-sm)]">
+        {missing.map(entry => <article key={entry.id} className="grid min-w-0 gap-2 px-5 py-4">
           <h3 className="m-0 text-[14.5px] font-semibold [overflow-wrap:anywhere]">{entry.title}</h3>
           <p className={muted + ' whitespace-pre-wrap [overflow-wrap:anywhere]'}>{entry.content}</p>
         </article>)}
-        {!shownTopics.length && !missing.length && <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-5 shadow-[var(--tb-shadow-sm)]">
-          <div className="grid gap-0.5">
-            <h3 className="m-0 font-[family-name:var(--tb-display)] text-[15px] font-semibold text-[var(--tb-text)]">开始每日反思</h3>
-            <p className={muted + ' !text-[12.5px]'}>新建一个反思主题（如饮食、运动、工作流），每天花几分钟沉淀经验。</p>
-          </div>
-          <Button tone="primary" onClick={() => open({ type: 'topic' })}><Icon name="plus" />新建主题</Button>
-        </div>}
-      </div>
+      </div>}
     </section>
   </div>
 }

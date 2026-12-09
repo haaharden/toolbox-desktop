@@ -209,7 +209,7 @@ function DueAlertsBanner({ state, call, toast, onFocusReflection, onOpenTodo }: 
   }
 
   return <div data-due-alerts role="region" aria-label="到期提醒"
-    className="mb-3.5 grid min-w-0 overflow-hidden rounded-[12px] border border-solid border-[var(--tb-warm-border)] bg-[linear-gradient(115deg,var(--tb-warm-surface)_0%,var(--tb-surface)_72%)] shadow-[var(--tb-shadow-sm)] [&>*+*]:border-0 [&>*+*]:border-t [&>*+*]:border-solid [&>*+*]:border-[var(--tb-warm-border)]/45">
+    className="mb-3.5 grid min-w-0 overflow-hidden rounded-[var(--tb-radius)] border border-solid border-[var(--tb-warm-border)] bg-[linear-gradient(90deg,var(--tb-warm-surface)_0%,var(--tb-surface)_42%)] shadow-[var(--tb-shadow-sm)] [&>*+*]:border-0 [&>*+*]:border-t [&>*+*]:border-solid [&>*+*]:border-[var(--tb-warm-border)]/40">
     {dueAlerts.reflection && <div data-due-alert="reflection" className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3.5 py-2.5">
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
         <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-[7px] bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]">
