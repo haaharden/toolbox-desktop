@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { Button, IconButton, Textarea, TimePicker } from '@toolbox/ui'
 import { addDays } from '../dates'
 import { live } from '../model'
@@ -152,26 +152,10 @@ function ReflectionReminderControl({ time, call, variant = 'compact' }: {
     }} />
 }
 
-export function TodayReflections({ state, call, open, manage, focusRequest = 0 }: ViewProps & { manage: () => void; focusRequest?: number }) {
+export function TodayReflections({ state, call, open, manage }: ViewProps & { manage: () => void }) {
   const topics = activeTopics(state)
-  const containerRef = useRef<HTMLDivElement>(null)
-  const handledFocus = useRef(0)
 
-  useEffect(() => {
-    if (focusRequest <= handledFocus.current) return
-    handledFocus.current = focusRequest
-    const frame = requestAnimationFrame(() => {
-      const root = containerRef.current
-      if (!root) return
-      root.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-      const textareas = [...root.querySelectorAll<HTMLTextAreaElement>('textarea')]
-      const target = textareas.find(el => !el.value.trim()) ?? textareas[0] ?? root.querySelector<HTMLElement>('button')
-      target?.focus()
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [focusRequest])
-
-  return <div ref={containerRef} data-today-reflections className="min-w-0">
+  return <div data-today-reflections className="min-w-0">
     <Section title="今晚反思" actions={<div className="flex shrink-0 items-center gap-1">
       <ReflectionReminderControl time={state.settings.reflectionReminderTime} call={call} variant="compact" />
       {topics.length > 0 && <Button tone="quiet" className={quiet} onClick={manage}>管理 →</Button>}
@@ -188,25 +172,8 @@ function formatDate(date: string) {
   return year + '年' + month + '月' + day + '日'
 }
 
-export function Reflections({ state, call, open, focusRequest = 0 }: ViewProps & { focusRequest?: number }) {
+export function Reflections({ state, call, open }: ViewProps) {
   const [selection, setSelection] = useState<string>()
-  const sectionRef = useRef<HTMLElement>(null)
-  const handledFocus = useRef(0)
-
-  useEffect(() => {
-    if (focusRequest <= handledFocus.current) return
-    handledFocus.current = focusRequest
-    setSelection(state.today)
-    const frame = requestAnimationFrame(() => {
-      const root = sectionRef.current
-      if (!root) return
-      const textareas = [...root.querySelectorAll<HTMLTextAreaElement>('textarea')]
-      const target = textareas.find(el => !el.value.trim()) ?? textareas[0]
-      target?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-      target?.focus()
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [focusRequest, state.today])
   const allTopics = state.docs.journals.reflectionTopics.filter(live)
   const topics = activeTopics(state)
   const topicSortable = useSortableList('topic:all', allTopics.map(t => t.id), nextIds => {
@@ -320,7 +287,7 @@ export function Reflections({ state, call, open, focusRequest = 0 }: ViewProps &
       </div>
     </aside>
 
-    <section ref={sectionRef} className="min-w-0 overflow-hidden rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)]">
+    <section className="min-w-0 overflow-hidden rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)]">
       <header className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-0 border-b border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/70 px-5 py-3">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
           <h1 className="m-0 font-[family-name:var(--tb-display)] text-[17px] leading-[1.3] font-semibold tracking-[-0.015em] text-[var(--tb-text)] [overflow-wrap:anywhere]">

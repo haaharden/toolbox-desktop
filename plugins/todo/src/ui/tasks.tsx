@@ -392,10 +392,10 @@ function QuickComposer({ call, input, range, draft, onDraft, selection, onRemind
   </form>
 }
 
-export function Tasks({ state, call, open, toast, openDrawer, input, range, onRange, draft, onDraft, selection, onReminder, manageReflections, focusRequest, reflectionFocusRequest = 0 }: ViewProps & {
+export function Tasks({ state, call, open, toast, openDrawer, input, range, onRange, draft, onDraft, selection, onReminder, manageReflections, focusRequest }: ViewProps & {
   openDrawer: OpenDrawer; input: RefObject<HTMLInputElement | null>; range: TaskRange; onRange: (next: TaskRange) => void
   draft: string; onDraft: (next: string) => void; selection: QuickReminder; onReminder: (next: QuickReminder) => void
-  manageReflections: () => void; focusRequest: number; reflectionFocusRequest?: number
+  manageReflections: () => void; focusRequest: number
 }) {
   const [moving, setMoving] = useState(false)
   const [composerOpen, setComposerOpen] = useState(() => Boolean(draft.trim()))
@@ -552,7 +552,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
         <div className="grid min-w-0 gap-4 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-4 shadow-[var(--tb-shadow-sm)]">
           <HabitList {...{ state, call, open, toast }} />
           <div className="border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-3.5">
-            <TodayReflections {...{ state, call, open, toast }} manage={manageReflections} focusRequest={reflectionFocusRequest} />
+            <TodayReflections {...{ state, call, open, toast }} manage={manageReflections} />
           </div>
         </div>
       </aside>

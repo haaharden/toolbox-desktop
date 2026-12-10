@@ -441,43 +441,34 @@ export async function todoSmoke() {
   await manager.setEnabled('todo', true)
   await wait('[data-todo-workspace="tasks"]')
   await click('[data-task-range="today"]')
+  await todoRpc('configure', { reflectionReminderTime: '00:00' })
+  await todoRpc('saveHabit', { id: readBook.id, reminderTime: '00:00' })
   {
     const start = Date.now()
-    while (!(await snapshot()).dueAlerts.todos.some(alert => alert.id === dueTodo.id)) {
-      if (Date.now() - start > 5000) assert.fail('due todo alert did not fire in main process')
+    while (true) {
+      const snap = await snapshot()
+      const hasTodo = snap.dueAlerts.todos.some(alert => alert.id === dueTodo.id)
+      const hasReflection = snap.dueAlerts.reflection?.date === today
+      const hasHabit = snap.dueAlerts.habits.some(alert => alert.id === readBook.id)
+      if (hasTodo && hasReflection && hasHabit) break
+      if (Date.now() - start > 5000) {
+        assert.fail('due alerts did not all fire in main process: ' + JSON.stringify(snap.dueAlerts))
+      }
       await setTimeout(35)
     }
   }
-  await todoRpc('configure', { reflectionReminderTime: '00:00' })
-  await todoRpc('saveHabit', { id: readBook.id, reminderTime: '00:00' })
-  await wait('[data-due-alert="reflection"]')
-  await wait('[data-due-alert="habit"][data-due-habit-id="' + readBook.id + '"]')
-  assert.equal(await evaluate('!!document.querySelector(\'[data-due-alert="todo"]\')'), false,
-    'due todo must not render an in-app todo alert banner')
-  await assertNoOverflow()
-  await shotBoth('due-alerts')
-
-  // On the reflections domain, the redundant "今晚反思 · 去反思" banner must be hidden while habit alerts stay visible.
-  await show('reflections')
-  assert.equal(await evaluate('!!document.querySelector(\'[data-due-alert="reflection"]\')'), false,
-    'reflection alert banner must stay hidden when already on the reflections domain')
-  await wait('[data-due-alert="habit"][data-due-habit-id="' + readBook.id + '"]')
-  assert.equal(await evaluate('!!document.querySelector(\'[data-due-alert="todo"]\')'), false)
-
-  // Returning to tasks restores the reflection banner so the user can jump or dismiss it.
+  await painted()
+  // Main process reminder scheduling & dueAlerts tracking stay active, while no in-app top alert banner ever renders.
+  for (const domain of ['tasks', 'reflections', 'plans', 'thinking', 'points'] as const) {
+    await show(domain)
+    await painted()
+    assert.equal(await evaluate('!!document.querySelector("[data-due-alerts], [data-due-alert]")'), false,
+      `no in-app due alert banner may render on ${domain} domain`)
+    await assertNoOverflow()
+  }
   await show('tasks')
-  await wait('[data-due-alert="reflection"]')
-  await button('去反思', '[data-due-alert="reflection"]')
-  await until('document.activeElement === ' + query(field(mood)))
-  await click('[data-due-alert="reflection"] [aria-label="关闭反思提醒"]')
-  await until('!' + query('[data-due-alert="reflection"]'))
-  await button('打卡', '[data-due-alert="habit"][data-due-habit-id="' + readBook.id + '"]')
-  await until('!' + query('[data-due-alert="habit"][data-due-habit-id="' + readBook.id + '"]'))
-  assert((await snapshot()).docs.todos.habits.find(row => row.id === readBook.id)?.completedDates.includes(today))
-  assert((await snapshot()).dueAlerts.todos.some(alert => alert.id === dueTodo.id),
-    'due todo alert should still be tracked in service state')
-  assert.equal(await evaluate('!!document.querySelector("[data-due-alerts]")'), false,
-    'due alerts container must unmount when only due todo alerts remain')
+  await todoRpc('dismissAlert', { kind: 'reflection' })
+  await todoRpc('dismissAlert', { kind: 'habit', id: readBook.id })
   await todoRpc('deleteTodo', { id: dueTodo.id })
   await todoRpc('configure', { reflectionReminderTime: '21:30' })
   await todoRpc('saveHabit', { id: readBook.id, reminderTime: '23:55' })
