@@ -11,6 +11,7 @@ import type { Habit, Plan, ReflectionTopic, Snapshot, Todo } from '../../plugins
 const domains = ['tasks', 'plans', 'reflections', 'thinking', 'points'] as const
 
 export async function todoSmoke() {
+  process.env.TOOLBOX_DISABLE_OS_NOTIFICATIONS = '1'
   const data = join(import.meta.dirname, 'todo-userdata')
   const pluginData = join(data, 'plugins', 'todo', 'data')
   const vault = join(data, 'vault')

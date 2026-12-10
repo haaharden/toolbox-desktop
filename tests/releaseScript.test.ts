@@ -5,7 +5,7 @@ const read = (path: string) => readFile(new URL('../' + path, import.meta.url), 
 
 it('packs only the compiled host into the one-click per-user Windows release', async () => {
   const config = await read('electron-builder.yml')
-  for (const line of ['productName: ToolboxDesktop', 'target: [nsis, dir]', 'artifactName: ToolboxDesktop-Setup.${ext}',
+  for (const line of ['appId: com.self.toolbox.desktop', 'productName: ToolboxDesktop', 'target: [nsis, dir]', 'artifactName: ToolboxDesktop-Setup.${ext}',
     'oneClick: true', 'perMachine: false', 'createDesktopShortcut: true', 'createStartMenuShortcut: true', 'shortcutName: Toolbox', '  - dist/**', 'asarUnpack:', '  - dist/icon.png']) {
     expect(config).toContain(line)
   }

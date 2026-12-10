@@ -11,6 +11,7 @@ import { todoSmoke } from './electronTodoSmoke'
 import sampleManifest from './sample/plugin.json'
 
 async function run() {
+  process.env.TOOLBOX_DISABLE_OS_NOTIFICATIONS = '1'
   const data = join(import.meta.dirname, 'userdata')
   mkdirSync(data)
   const windowFile = join(data, 'window.json')

@@ -1,8 +1,9 @@
+import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { isAbsolute, join } from 'node:path'
-import { app, globalShortcut, ipcMain, nativeImage, nativeTheme, Notification, powerMonitor, safeStorage, session, shell } from 'electron'
-import type { IpcMainInvokeEvent, NativeImage } from 'electron'
+import { isAbsolute, join, resolve } from 'node:path'
+import { app, globalShortcut, ipcMain, nativeTheme, Notification, powerMonitor, safeStorage, session, shell } from 'electron'
+import type { IpcMainInvokeEvent, NotificationConstructorOptions } from 'electron'
 import { Hotkeys } from './hotkeys'
 import { PluginManager } from './pluginManager'
 import type { BuiltinPlugin } from './pluginManager'
@@ -13,6 +14,11 @@ import { DEFAULT_UPDATE_REPO, Updater, validUpdateRepo } from './updater'
 import { createWindow, readWindowBounds } from './window'
 import type { Destination, HostSnapshot, Settings, ToolboxHost } from '../bridge'
 
+export const APP_USER_MODEL_ID = 'com.self.toolbox.desktop'
+export const APP_DISPLAY_NAME = 'Toolbox'
+export const APP_ICON_BACKGROUND_COLOR = 'FF151513'
+export const WINDOWS_AUMID_REG_KEY = `HKCU\\Software\\Classes\\AppUserModelId\\${APP_USER_MODEL_ID}`
+
 const defaults: Settings = { theme: 'system', startOnLogin: false, accelerator: 'Ctrl+Alt+T', updateRepo: DEFAULT_UPDATE_REPO }
 export const desktopCipher = {
   isEncryptionAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
@@ -20,26 +26,122 @@ export const desktopCipher = {
   decryptString: async (bytes: Buffer) => (await safeStorage.decryptStringAsync(bytes)).result,
 }
 
-export function resolveNotificationIcon(dist: string): string | NativeImage | undefined {
+export function areOsNotificationsDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.TOOLBOX_DISABLE_OS_NOTIFICATIONS === '1'
+}
+
+export function resolveAppIconPath(dist: string): string | undefined {
   const bundled = join(dist, 'icon.png')
   const unpacked = join(dist.replace(/(^|[\\/])app\.asar(?=[\\/]|$)/i, '$1app.asar.unpacked'), 'icon.png')
-  if (unpacked !== bundled && existsSync(unpacked)) return unpacked
-  if (!existsSync(bundled)) return undefined
-  if (/(?:^|[\\/])app\.asar(?:[\\/]|$)/i.test(bundled)) {
-    const image = nativeImage.createFromPath(bundled)
-    return image.isEmpty() ? undefined : image
+  if (unpacked !== bundled && existsSync(unpacked)) return resolve(unpacked)
+  if (!existsSync(bundled) || /(?:^|[\\/])app\.asar(?:[\\/]|$)/i.test(bundled)) return undefined
+  return resolve(bundled)
+}
+
+export function shouldRegisterWindowsAumid(options?: {
+  platform?: NodeJS.Platform
+  env?: NodeJS.ProcessEnv
+  argv?: readonly string[]
+}): boolean {
+  const platform = options?.platform ?? process.platform
+  const env = options?.env ?? process.env
+  const argv = options?.argv ?? process.argv
+  return platform === 'win32'
+    && !areOsNotificationsDisabled(env)
+    && env.NODE_ENV !== 'test'
+    && !argv.includes('--toolbox-smoke')
+}
+
+export function buildWindowsAumidRegArgs(dist: string): string[][] {
+  const iconPath = resolveAppIconPath(dist)
+  const entries: Array<[string, string]> = [['DisplayName', APP_DISPLAY_NAME]]
+  if (iconPath) {
+    entries.push(['IconUri', iconPath], ['IconBackgroundColor', APP_ICON_BACKGROUND_COLOR])
   }
-  return bundled
+  return entries.map(([name, value]) => ['add', WINDOWS_AUMID_REG_KEY, '/v', name, '/t', 'REG_SZ', '/d', value, '/f'])
+}
+
+type RegRunner = (file: string, args: readonly string[]) => Promise<unknown>
+
+const defaultRegRunner: RegRunner = (file, args) => new Promise((resolvePromise, reject) => {
+  execFile(file, args, { windowsHide: true, timeout: 5_000 }, error => {
+    if (error) reject(error)
+    else resolvePromise(undefined)
+  })
+})
+
+export async function registerWindowsAumid(
+  dist: string,
+  options?: {
+    platform?: NodeJS.Platform
+    env?: NodeJS.ProcessEnv
+    argv?: readonly string[]
+    run?: RegRunner
+  },
+): Promise<boolean> {
+  if (!shouldRegisterWindowsAumid(options)) return false
+  const run = options?.run ?? defaultRegRunner
+  try {
+    for (const args of buildWindowsAumidRegArgs(dist)) {
+      await run('reg.exe', args)
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+export interface HostNotificationOptions {
+  title: string
+  body: string
+  silent?: boolean
+  onClick?: () => void
+}
+
+export function showHostNotification(
+  options: HostNotificationOptions,
+  deps: {
+    NotificationCtor?: typeof Notification
+    notifications?: Set<Notification>
+    canInvokeClick?: () => boolean
+    env?: NodeJS.ProcessEnv
+  } = {},
+): Notification | undefined {
+  const NotificationCtor = deps.NotificationCtor ?? Notification
+  if (areOsNotificationsDisabled(deps.env) || !NotificationCtor.isSupported()) return undefined
+  const { onClick, title, body, silent } = options
+  const notificationOptions: NotificationConstructorOptions = {
+    title,
+    body,
+    ...(silent !== undefined ? { silent } : {}),
+  }
+  const notification = new NotificationCtor(notificationOptions)
+  if (onClick) {
+    const notifications = deps.notifications
+    const release = () => { notifications?.delete(notification) }
+    notifications?.add(notification)
+    notification.once('close', release)
+    notification.once('failed', release)
+    notification.once('click', () => {
+      release()
+      if (!deps.canInvokeClick || deps.canInvokeClick()) {
+        void Promise.resolve().then(onClick).catch(console.warn)
+      }
+    })
+  }
+  notification.show()
+  return notification
 }
 
 export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins, dist = import.meta.dirname) {
   if (!app.requestSingleInstanceLock()) { app.quit(); return }
+  app.setAppUserModelId(APP_USER_MODEL_ID)
   registerSchemes()
+  void registerWindowsAumid(dist)
   let open: (() => void) | undefined
   app.on('second-instance', () => open?.())
   app.on('activate', () => open?.())
   await app.whenReady()
-  app.setAppUserModelId('com.self.toolbox.desktop')
   session.defaultSession.setPermissionRequestHandler((_sender, _permission, callback) => callback(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
 
@@ -60,7 +162,6 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   const toggle = () => { if (launched) win.toggle() }
   const secrets = new SecretStore(join(root, 'secrets'), desktopCipher)
   const notifications = new Set<Notification>()
-  const notificationIcon = resolveNotificationIcon(dist)
   const hotkeys = new Hotkeys(globalShortcut)
   const select = (target: Destination) => {
     destination = target
@@ -80,23 +181,12 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
         const error = await shell.openPath(directory)
         if (error) throw new Error(error)
       },
-      notify: ({ onClick, ...options }) => {
-        if (!Notification.isSupported()) return
-        const notification = new Notification({ ...(notificationIcon ? { icon: notificationIcon } : {}), ...options })
-        if (onClick) {
-          const revision = manager.list().find(plugin => plugin.id === id)?.revision
-          const release = () => { notifications.delete(notification) }
-          notifications.add(notification)
-          notification.once('close', release)
-          notification.once('failed', release)
-          notification.once('click', () => {
-            release()
-            if (manager.list().some(plugin => plugin.id === id && plugin.enabled && plugin.revision === revision)) {
-              void Promise.resolve().then(onClick).catch(console.warn)
-            }
-          })
-        }
-        notification.show()
+      notify: options => {
+        const revision = manager.list().find(plugin => plugin.id === id)?.revision
+        showHostNotification(options, {
+          notifications,
+          canInvokeClick: () => manager.list().some(plugin => plugin.id === id && plugin.enabled && plugin.revision === revision),
+        })
       },
       registerHotkey: (key, accelerator, callback) => hotkeys.register(id, key, accelerator, () => {
         void Promise.resolve().then(callback).catch(console.warn)

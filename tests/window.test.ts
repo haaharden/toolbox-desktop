@@ -1,7 +1,17 @@
+import { EventEmitter } from 'node:events'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import type { Notification, NotificationConstructorOptions } from 'electron'
 import { expect, it, vi } from 'vitest'
-import { resolveNotificationIcon } from '../apps/host/src/main/host'
+import {
+  APP_DISPLAY_NAME,
+  APP_ICON_BACKGROUND_COLOR,
+  WINDOWS_AUMID_REG_KEY,
+  buildWindowsAumidRegArgs,
+  registerWindowsAumid,
+  resolveAppIconPath,
+  showHostNotification,
+} from '../apps/host/src/main/host'
 import { restoreBounds } from '../apps/host/src/main/window'
 import { scratch } from './support'
 
@@ -10,9 +20,6 @@ vi.mock('electron', () => {
   const left = { workArea: { ...primary.workArea, x: -1280, y: -100 } }
   const right = { workArea: { ...primary.workArea, x: 1280 } }
   return {
-    nativeImage: {
-      createFromPath: (path: string) => ({ path, isEmpty: () => false }),
-    },
     screen: {
       getAllDisplays: () => [left, primary, right],
       getDisplayMatching: ({ x, width }: { x: number; width: number }) => {
@@ -42,27 +49,118 @@ it('preserves negative monitor coordinates and up to 16 px of resize frame overh
   expect(restoreBounds({ ...saved, y: -101 })).toEqual({ ...saved, x: -1280 })
 })
 
-it('resolves notification icon paths for dev, unpacked asar, asar fallback, and missing files', async () => {
+it('resolves physical icon paths and builds Windows AUMID registry args for dev and unpacked asar', async () => {
   const root = await scratch()
   const devDist = join(root, 'dev-dist')
   await mkdir(devDist, { recursive: true })
-  expect(resolveNotificationIcon(devDist)).toBeUndefined()
+  expect(resolveAppIconPath(devDist)).toBeUndefined()
+  expect(buildWindowsAumidRegArgs(devDist)).toEqual([
+    ['add', WINDOWS_AUMID_REG_KEY, '/v', 'DisplayName', '/t', 'REG_SZ', '/d', APP_DISPLAY_NAME, '/f'],
+  ])
+
   const devIcon = join(devDist, 'icon.png')
   await writeFile(devIcon, 'png')
-  expect(resolveNotificationIcon(devDist)).toBe(devIcon)
+  expect(resolveAppIconPath(devDist)).toBe(resolve(devIcon))
+  expect(buildWindowsAumidRegArgs(devDist)).toEqual([
+    ['add', WINDOWS_AUMID_REG_KEY, '/v', 'DisplayName', '/t', 'REG_SZ', '/d', APP_DISPLAY_NAME, '/f'],
+    ['add', WINDOWS_AUMID_REG_KEY, '/v', 'IconUri', '/t', 'REG_SZ', '/d', resolve(devIcon), '/f'],
+    ['add', WINDOWS_AUMID_REG_KEY, '/v', 'IconBackgroundColor', '/t', 'REG_SZ', '/d', APP_ICON_BACKGROUND_COLOR, '/f'],
+  ])
 
   const resources = join(root, 'resources')
   const asarDist = join(resources, 'app.asar', 'dist')
   const unpackedDist = join(resources, 'app.asar.unpacked', 'dist')
   await mkdir(asarDist, { recursive: true })
-  const asarIcon = join(asarDist, 'icon.png')
-  await writeFile(asarIcon, 'png')
-  // Without unpacked file, falls back to NativeImage decoded from app.asar.
-  expect(resolveNotificationIcon(asarDist)).toEqual(expect.objectContaining({ path: asarIcon }))
+  await writeFile(join(asarDist, 'icon.png'), 'png')
+  // Windows toast IconUri cannot read inside app.asar directly.
+  expect(resolveAppIconPath(asarDist)).toBeUndefined()
 
-  // With unpacked file (asarUnpack), prefers the physical file path outside app.asar.
+  // With asarUnpack, resolves the physical icon.png outside app.asar.
   await mkdir(unpackedDist, { recursive: true })
   const unpackedIcon = join(unpackedDist, 'icon.png')
   await writeFile(unpackedIcon, 'png')
-  expect(resolveNotificationIcon(asarDist)).toBe(unpackedIcon)
+  expect(resolveAppIconPath(asarDist)).toBe(resolve(unpackedIcon))
+  expect(buildWindowsAumidRegArgs(asarDist)).toEqual([
+    ['add', WINDOWS_AUMID_REG_KEY, '/v', 'DisplayName', '/t', 'REG_SZ', '/d', APP_DISPLAY_NAME, '/f'],
+    ['add', WINDOWS_AUMID_REG_KEY, '/v', 'IconUri', '/t', 'REG_SZ', '/d', resolve(unpackedIcon), '/f'],
+    ['add', WINDOWS_AUMID_REG_KEY, '/v', 'IconBackgroundColor', '/t', 'REG_SZ', '/d', APP_ICON_BACKGROUND_COLOR, '/f'],
+  ])
+})
+
+it('registers Windows AUMID only outside test/silent modes and swallows registry errors', async () => {
+  const root = await scratch()
+  const dist = join(root, 'dist')
+  await mkdir(dist, { recursive: true })
+  const icon = join(dist, 'icon.png')
+  await writeFile(icon, 'png')
+
+  const calls: Array<{ file: string; args: readonly string[] }> = []
+  const run = vi.fn(async (file: string, args: readonly string[]) => { calls.push({ file, args }) })
+
+  // Skips on non-Windows, when TOOLBOX_DISABLE_OS_NOTIFICATIONS=1, NODE_ENV=test, or --toolbox-smoke.
+  expect(await registerWindowsAumid(dist, { platform: 'darwin', env: {}, argv: [], run })).toBe(false)
+  expect(await registerWindowsAumid(dist, { platform: 'win32', env: { TOOLBOX_DISABLE_OS_NOTIFICATIONS: '1' }, argv: [], run })).toBe(false)
+  expect(await registerWindowsAumid(dist, { platform: 'win32', env: { NODE_ENV: 'test' }, argv: [], run })).toBe(false)
+  expect(await registerWindowsAumid(dist, { platform: 'win32', env: {}, argv: ['electron', '--toolbox-smoke'], run })).toBe(false)
+  expect(run).not.toHaveBeenCalled()
+
+  // Writes DisplayName, IconUri, and IconBackgroundColor in normal Windows runtime.
+  expect(await registerWindowsAumid(dist, { platform: 'win32', env: {}, argv: ['ToolboxDesktop.exe'], run })).toBe(true)
+  expect(calls).toEqual([
+    { file: 'reg.exe', args: ['add', WINDOWS_AUMID_REG_KEY, '/v', 'DisplayName', '/t', 'REG_SZ', '/d', 'Toolbox', '/f'] },
+    { file: 'reg.exe', args: ['add', WINDOWS_AUMID_REG_KEY, '/v', 'IconUri', '/t', 'REG_SZ', '/d', resolve(icon), '/f'] },
+    { file: 'reg.exe', args: ['add', WINDOWS_AUMID_REG_KEY, '/v', 'IconBackgroundColor', '/t', 'REG_SZ', '/d', 'FF151513', '/f'] },
+  ])
+
+  // Silently handles reg.exe failures without throwing.
+  const failing = vi.fn(async () => { throw new Error('registry denied') })
+  expect(await registerWindowsAumid(dist, { platform: 'win32', env: {}, argv: ['ToolboxDesktop.exe'], run: failing })).toBe(false)
+})
+
+it('shows OS notifications without injecting a content icon and skips them when disabled', async () => {
+  const constructed: NotificationConstructorOptions[] = []
+  let shown = 0
+  class FakeNotification extends EventEmitter {
+    static supported = true
+    static isSupported() { return FakeNotification.supported }
+    constructor(options: NotificationConstructorOptions) {
+      super()
+      constructed.push(options)
+    }
+    show() { shown++ }
+  }
+  const NotificationCtor = FakeNotification as unknown as typeof Notification
+  const notifications = new Set<Notification>()
+
+  // Disabled via TOOLBOX_DISABLE_OS_NOTIFICATIONS=1 -> no notification constructed or shown.
+  expect(showHostNotification(
+    { title: '待办提醒', body: '静默测试' },
+    { NotificationCtor, notifications, env: { TOOLBOX_DISABLE_OS_NOTIFICATIONS: '1' } },
+  )).toBeUndefined()
+  expect(constructed).toHaveLength(0)
+  expect(shown).toBe(0)
+
+  // Normal notification -> never passes `icon`, keeps click tracking & release.
+  const onClick = vi.fn()
+  const created = showHostNotification(
+    { title: '待办提醒', body: '开会', onClick },
+    { NotificationCtor, notifications, canInvokeClick: () => true, env: {} },
+  )
+  expect(created).toBeDefined()
+  expect(shown).toBe(1)
+  expect(constructed).toEqual([{ title: '待办提醒', body: '开会' }])
+  expect('icon' in constructed[0]!).toBe(false)
+  expect(notifications.size).toBe(1)
+  ;(created as unknown as EventEmitter).emit('click')
+  await Promise.resolve()
+  expect(onClick).toHaveBeenCalledTimes(1)
+  expect(notifications.size).toBe(0)
+
+  // Unsupported platform -> skips cleanly.
+  FakeNotification.supported = false
+  expect(showHostNotification(
+    { title: '待办提醒', body: '不支持' },
+    { NotificationCtor, notifications, env: {} },
+  )).toBeUndefined()
+  expect(shown).toBe(1)
 })
