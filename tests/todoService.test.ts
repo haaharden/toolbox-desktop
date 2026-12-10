@@ -10,11 +10,12 @@ import { forCloud, merge } from '../plugins/todo/src/main/merge'
 import { reorderIds, sortByOrder } from '../plugins/todo/src/ui/dnd'
 import { rewardBalance } from '../plugins/todo/src/main/rewards'
 import { advanceReminders } from '../plugins/todo/src/main/scheduler'
-import { decodeDocument, reminder } from '../plugins/todo/src/model'
+import { decodeDocument, reminder, todo as decodeTodo } from '../plugins/todo/src/model'
 import { TodoService } from '../plugins/todo/src/main/service'
 import { Storage } from '../plugins/todo/src/main/storage'
 import { taskForm } from '../plugins/todo/src/ui/editors'
 import { formText } from '../plugins/todo/src/ui/shared'
+import { sortTasks } from '../plugins/todo/src/ui/tasks'
 import { builtinPlugins } from '../apps/host/src/main/registry'
 import sampleManifest from './fixtures/sample/plugin.json'
 import { scratch } from './support'
@@ -1476,7 +1477,8 @@ it('manages evening reflection reminders: save, clear, fire once, DND when compl
     const today = '2026-12-06'
     await expect(rpc.configure({ reflectionReminderTime: '25:99' })).rejects.toThrow('提醒时间无效')
     await rpc.configure({ reflectionReminderTime: '21:30' })
-    expect(svc.snapshot().settings).toMatchObject({ reflectionReminderTime: '21:30', reflectionRemindedOn: null })
+    expect(svc.snapshot().docs.journals).toMatchObject({ reflectionReminderTime: '21:30', reflectionReminderUpdatedAt: tick })
+    expect(svc.snapshot().settings.reflectionRemindedOn).toBeNull()
 
     const t1 = await rpc.saveReflectionTopic({ name: '饮食' })
     const t2 = await rpc.saveReflectionTopic({ name: '效率' })
@@ -1512,7 +1514,8 @@ it('manages evening reflection reminders: save, clear, fire once, DND when compl
 
     // Rescheduling to a later time today clears reflectionRemindedOn so it fires again at the new time.
     await rpc.configure({ reflectionReminderTime: '22:00' })
-    expect(svc.snapshot().settings).toMatchObject({ reflectionReminderTime: '22:00', reflectionRemindedOn: null })
+    expect(svc.snapshot().docs.journals.reflectionReminderTime).toBe('22:00')
+    expect(svc.snapshot().settings.reflectionRemindedOn).toBeNull()
     tick = Date.parse('2026-12-06T21:59:00Z')
     await svc.reminderTick()
     expect(ctx.notify).toHaveBeenCalledTimes(1)
@@ -1535,8 +1538,11 @@ it('manages evening reflection reminders: save, clear, fire once, DND when compl
     expect(svc.snapshot().dueAlerts.reflection).toBeNull()
 
     // Clearing removes reminder time cleanly.
+    const beforeClear = svc.snapshot().docs.journals.reflectionReminderUpdatedAt
     await rpc.configure({ reflectionReminderTime: null })
-    expect(svc.snapshot().settings.reflectionReminderTime).toBeNull()
+    expect(svc.snapshot().docs.journals.reflectionReminderTime).toBeNull()
+    expect(svc.snapshot().docs.journals.reflectionReminderUpdatedAt).toBe(tick)
+    expect(svc.snapshot().docs.journals.reflectionReminderUpdatedAt).toBeGreaterThan(beforeClear)
   }, undefined, () => tick, 'UTC')
 })
 
@@ -1623,5 +1629,247 @@ it('handles habit reminders by frequency, DND on check-in or weekly target, aler
     await rpc.saveHabit({ id: daily.id, reminderTime: null })
     expect(svc.snapshot().docs.todos.habits.find(h => h.id === daily.id)?.reminderTime).toBeNull()
     expect(svc.snapshot().dueAlerts.habits).toEqual([])
+  }, undefined, () => tick, 'UTC')
+})
+
+it('sends audible notifications, keeps reflection body private, and emits navigate events on click', async () => {
+  let tick = Date.parse('2026-12-06T21:00:00Z')
+  await withService(async (svc, rpc, { ctx }) => {
+    const task = await rpc.saveTodo({ text: 'Normal reminder', reminder: { date: '2026-12-06', time: '21:30', timeZone: 'UTC' } })
+    const habit = await rpc.saveHabit({ name: 'Drink water', reminderTime: '21:30' })
+    await rpc.saveReflectionTopic({ name: '私密情绪记录' })
+    await rpc.saveReflectionTopic({ name: '个人财务复盘' })
+    await rpc.configure({ reflectionReminderTime: '21:30' })
+
+    tick = Date.parse('2026-12-06T21:30:00Z')
+    await svc.reminderTick()
+    expect(ctx.notify).toHaveBeenCalledTimes(3)
+    const [todoCall, habitCall, reflectionCall] = ctx.notify.mock.calls.map(([arg]) => arg)
+    expect(todoCall).toMatchObject({ title: '待办提醒', body: task.text, silent: false })
+    expect(habitCall).toMatchObject({ title: '习惯提醒', body: habit.name, silent: false })
+    expect(reflectionCall).toMatchObject({ title: '今晚反思提醒', silent: false })
+    expect(reflectionCall?.body).toContain('2 个反思主题')
+    expect(reflectionCall?.body).not.toContain('私密情绪记录')
+    expect(reflectionCall?.body).not.toContain('个人财务复盘')
+    expect(reflectionCall?.title).not.toContain('私密情绪记录')
+
+    ctx.emit.mockClear()
+    reflectionCall?.onClick?.()
+    expect(ctx.window.focusPlugin).toHaveBeenCalledWith('todo')
+    expect(ctx.emit).toHaveBeenCalledWith('navigate', { domain: 'reflections' })
+
+    ctx.emit.mockClear()
+    habitCall?.onClick?.()
+    expect(ctx.emit).toHaveBeenCalledWith('navigate', { domain: 'tasks', range: 'today' })
+
+    ctx.emit.mockClear()
+    todoCall?.onClick?.()
+    expect(ctx.emit).toHaveBeenCalledWith('navigate', { domain: 'tasks' })
+  }, undefined, () => tick, 'UTC')
+})
+
+it('migrates legacy local reflectionReminderTime into journals.json, preserves local reflectionRemindedOn, and syncs edits/clears to GitHub', async () => {
+  let tick = Date.parse('2026-12-06T20:00:00Z')
+  const host = context(await scratch())
+  const disk = new Storage(host.ctx.dataDir)
+  const loaded = await disk.load()
+  await disk.commit({
+    settings: { ...loaded.settings, reflectionReminderTime: '21:30', reflectionRemindedOn: '2026-12-06' },
+  })
+  const remote = new Map<string, { sha: string; text: string }>()
+  let seq = 0
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = new URL(String(input)).pathname
+    if (path === '/repos/test/private') return json({ private: true })
+    const name = path.split('/').at(-1)!
+    const file = remote.get(name)
+    if (init?.method !== 'PUT') return file ? json(asMeta(file.text, file.sha)) : json({}, 404)
+    const body = JSON.parse(String(init.body))
+    remote.set(name, { sha: 'sha-' + ++seq, text: Buffer.from(body.content, 'base64').toString() })
+    return json({}, 201)
+  }
+
+  const svc = new TodoService(host.ctx, fetcher, () => tick, 'UTC')
+  await svc.start()
+  try {
+    expect(svc.snapshot().docs.journals).toMatchObject({ reflectionReminderTime: '21:30', reflectionReminderUpdatedAt: tick })
+    expect(svc.snapshot().settings).toMatchObject({ reflectionReminderTime: null, reflectionRemindedOn: '2026-12-06' })
+
+    await svc.rpc.configure({ githubSyncEnabled: true, githubSyncRepo: 'test/private', pat: 'fixture' })
+    await svc.syncNow()
+    expect(JSON.parse(remote.get('journals.json')!.text)).toMatchObject({
+      version: 1, reflectionReminderTime: '21:30', reflectionReminderUpdatedAt: tick,
+    })
+
+    // Simulate mobile updating reminder time to 22:15 on the same day -> desktop pulls and re-arms today's reminder.
+    const remoteJournals = JSON.parse(remote.get('journals.json')!.text)
+    remoteJournals.reflectionReminderTime = '22:15'
+    remoteJournals.reflectionReminderUpdatedAt = tick + 500
+    remote.set('journals.json', { sha: 'sha-mobile-1', text: JSON.stringify(remoteJournals) })
+    await svc.syncNow()
+    expect(svc.snapshot().docs.journals).toMatchObject({ reflectionReminderTime: '22:15', reflectionReminderUpdatedAt: tick + 500 })
+    expect(svc.snapshot().settings.reflectionRemindedOn).toBeNull()
+
+    // Clearing on desktop uses monotonic timestamp above remote and syncs null to cloud.
+    await svc.rpc.configure({ reflectionReminderTime: null })
+    expect(svc.snapshot().docs.journals).toMatchObject({ reflectionReminderTime: null, reflectionReminderUpdatedAt: tick + 501 })
+    await svc.syncNow()
+    expect(JSON.parse(remote.get('journals.json')!.text)).toMatchObject({
+      reflectionReminderTime: null, reflectionReminderUpdatedAt: tick + 501,
+    })
+  } finally {
+    await svc.stop()
+  }
+})
+
+it('preserves all daily habit fields across storage, merge, GitHub sync, and Vault adoption', async () => {
+  const root = await scratch()
+  const dataDir = join(root, 'data')
+  const vaultDir = join(root, 'vault')
+  let tick = Date.parse('2026-12-09T08:00:00Z')
+  const remote = new Map<string, { sha: string; text: string }>()
+  let seq = 0
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = new URL(String(input)).pathname
+    if (path === '/repos/test/private') return json({ private: true })
+    const name = path.split('/').at(-1)!
+    const file = remote.get(name)
+    if (init?.method !== 'PUT') return file ? json(asMeta(file.text, file.sha)) : json({}, 404)
+    const body = JSON.parse(String(init.body))
+    remote.set(name, { sha: 'sha-' + ++seq, text: Buffer.from(body.content, 'base64').toString() })
+    return json({}, 201)
+  }
+
+  const first = new TodoService(context(dataDir).ctx, fetcher, () => tick++, 'UTC', vaultDir)
+  await first.start()
+  let habitId!: string
+  let planId!: string
+  try {
+    const plan = await first.rpc.savePlan({ title: 'Health' })
+    planId = plan.id
+    const created = await first.rpc.saveHabit({
+      name: 'Morning stretch',
+      frequencyKind: 'weekdays',
+      weekdays: [1, 3, 5],
+      weeklyTarget: 4,
+      reminderTime: '08:30',
+      color: 'ocean',
+      planId: plan.id,
+      rewardPoints: 15,
+    })
+    habitId = created.id
+    await first.rpc.reorder({ kind: 'habit', ids: [created.id] })
+    await first.rpc.checkHabit({ id: created.id, day: '2026-12-09' })
+    await first.rpc.configure({ githubSyncEnabled: true, githubSyncRepo: 'test/private', pat: 'fixture' })
+    await first.syncNow()
+    await first.rpc.syncVault()
+
+    const cloudTodos = decodeDocument('todos', JSON.parse(remote.get('sync-data.json')!.text))
+    const cloudHabit = cloudTodos.habits.find(row => row.id === habitId)!
+    expect(cloudHabit).toMatchObject({
+      id: habitId,
+      name: 'Morning stretch',
+      frequencyKind: 'weekdays',
+      weekdays: [1, 3, 5],
+      weeklyTarget: 4,
+      reminderTime: '08:30',
+      color: 'ocean',
+      planId,
+      rewardPoints: 15,
+      sortOrder: 0,
+      archived: false,
+      deletedAt: null,
+      completedDates: ['2026-12-09'],
+    })
+    expect(cloudHabit.checkUpdatedAt['2026-12-09']).toBeGreaterThan(0)
+
+    // Concurrent remote edit to metadata + different day check-in merges cleanly with local uncheck.
+    const remoteEdited = structuredClone(cloudTodos)
+    const rh = remoteEdited.habits[0]!
+    rh.reminderTime = '09:15'
+    rh.rewardPoints = 20
+    rh.archived = true
+    rh.updatedAt = tick + 100
+    rh.completedDates = ['2026-12-08', '2026-12-09']
+    rh.checkUpdatedAt['2026-12-08'] = tick + 100
+    remote.set('sync-data.json', { sha: 'sha-remote-edit', text: JSON.stringify(remoteEdited) })
+    await first.rpc.checkHabit({ id: habitId, day: '2026-12-09' }) // uncheck 12-09
+    tick += 200
+    await first.rpc.checkHabit({ id: habitId, day: '2026-12-09' }) // re-check 12-09 at newer stamp
+    await first.syncNow()
+    const mergedHabit = first.snapshot().docs.todos.habits.find(row => row.id === habitId)!
+    expect(mergedHabit).toMatchObject({
+      reminderTime: '09:15',
+      rewardPoints: 20,
+      archived: true,
+      sortOrder: 0,
+      planId,
+      completedDates: ['2026-12-08', '2026-12-09'],
+    })
+    await first.rpc.syncVault()
+  } finally {
+    await first.stop()
+  }
+
+  // Foreign profile with stale check-ins adopting the Vault merges check-ins instead of dropping them.
+  const staleDir = join(root, 'stale-profile')
+  const staleDisk = new Storage(staleDir)
+  await staleDisk.load()
+  await staleDisk.commit({
+    todos: decodeDocument('todos', {
+      habits: [{
+        id: habitId, name: 'Local name', reminderTime: '07:00', rewardPoints: 5,
+        completedDates: ['2026-12-07'], checkUpdatedAt: { '2026-12-07': tick + 500 },
+        createdAt: 1, updatedAt: tick + 500,
+      }],
+    }),
+  })
+  const adopted = new TodoService(context(staleDir).ctx, undefined, () => tick + 600, 'UTC', vaultDir)
+  await adopted.start()
+  try {
+    const adoptedHabit = adopted.snapshot().docs.todos.habits.find(row => row.id === habitId)!
+    expect(adoptedHabit.name).toBe('Local name')
+    expect(adoptedHabit.completedDates).toEqual(['2026-12-07', '2026-12-08', '2026-12-09'])
+  } finally {
+    await adopted.stop()
+  }
+})
+
+it('sorts same-day todos by reminder time ascending with reminded items before unreminded, and clears sortOrder when editing reminder', async () => {
+  const mk = (overrides: Record<string, unknown>) => decodeTodo({ id: 'id', text: 'T', planScope: 'day', planTarget: '2026-12-10', ...overrides })
+  const late = mk({ id: 'late', text: '08:40', createdAt: 300, reminder: { date: '2026-12-10', time: '08:40', timeZone: 'UTC' } })
+  const early = mk({ id: 'early', text: '08:30', createdAt: 100, reminder: { date: '2026-12-10', time: '08:30', timeZone: 'UTC' } })
+  const noRemNew = mk({ id: 'no-rem-new', text: 'No rem new', createdAt: 500, reminder: null })
+  const noRemOld = mk({ id: 'no-rem-old', text: 'No rem old', createdAt: 200, reminder: null })
+  const nextDay = mk({ id: 'next-day', text: 'Next day 07:00', planTarget: '2026-12-11', createdAt: 600, reminder: { date: '2026-12-11', time: '07:00', timeZone: 'UTC' } })
+
+  const items = [nextDay, noRemOld, late, noRemNew, early]
+  const byId = new Map(items.map(row => [row.id, row]))
+  expect(sortTasks(items, byId, true, 'UTC').map(row => row.id)).toEqual(['early', 'late', 'no-rem-new', 'no-rem-old', 'next-day'])
+
+  // When both items were manually reordered, sortOrder is respected.
+  const draggedA = { ...late, sortOrder: 0 }
+  const draggedB = { ...early, sortOrder: 1 }
+  expect(sortTasks([draggedB, draggedA], byId, true, 'UTC').map(row => row.id)).toEqual(['late', 'early'])
+
+  // Editing a manually reordered todo's reminder clears its sortOrder so it returns to its natural time slot,
+  // and cloud merge does not resurrect the stale sortOrder.
+  let tick = Date.parse('2026-12-10T07:00:00Z')
+  await withService(async (svc, rpc) => {
+    const a = await rpc.saveTodo({ text: 'A', planScope: 'day', planTarget: '2026-12-10', reminder: { date: '2026-12-10', time: '09:00' } })
+    const b = await rpc.saveTodo({ text: 'B', planScope: 'day', planTarget: '2026-12-10', reminder: { date: '2026-12-10', time: '10:00' } })
+    await rpc.reorder({ kind: 'todo', ids: [b.id, a.id] })
+    const beforeRemote = structuredClone(svc.snapshot().docs.todos)
+    expect(svc.snapshot().docs.todos.todos.find(row => row.id === b.id)?.sortOrder).toBe(0)
+
+    tick += 1_000
+    const edited = await rpc.quickPatchTodo({ id: b.id, patch: { reminder: { date: '2026-12-10', time: '08:30' } } })
+    expect(edited.sortOrder).toBeUndefined()
+    const current = svc.snapshot().docs.todos.todos
+    expect(sortTasks(current, new Map(current.map(row => [row.id, row])), true, 'UTC').map(row => row.id)).toEqual([b.id, a.id])
+
+    const merged = merge('todos', svc.snapshot().docs.todos, beforeRemote, tick)
+    expect(merged.todos.find(row => row.id === b.id)?.sortOrder).toBeUndefined()
+    expect(forCloud('todos', merged, beforeRemote).todos.find(row => row.id === b.id)?.sortOrder).toBeUndefined()
   }, undefined, () => tick, 'UTC')
 })

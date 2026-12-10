@@ -1,7 +1,8 @@
+import { existsSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
-import { app, globalShortcut, ipcMain, nativeTheme, Notification, powerMonitor, safeStorage, session, shell } from 'electron'
-import type { IpcMainInvokeEvent } from 'electron'
+import { app, globalShortcut, ipcMain, nativeImage, nativeTheme, Notification, powerMonitor, safeStorage, session, shell } from 'electron'
+import type { IpcMainInvokeEvent, NativeImage } from 'electron'
 import { Hotkeys } from './hotkeys'
 import { PluginManager } from './pluginManager'
 import type { BuiltinPlugin } from './pluginManager'
@@ -17,6 +18,18 @@ export const desktopCipher = {
   isEncryptionAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
   encryptString: (value: string) => safeStorage.encryptStringAsync(value),
   decryptString: async (bytes: Buffer) => (await safeStorage.decryptStringAsync(bytes)).result,
+}
+
+export function resolveNotificationIcon(dist: string): string | NativeImage | undefined {
+  const bundled = join(dist, 'icon.png')
+  const unpacked = join(dist.replace(/(^|[\\/])app\.asar(?=[\\/]|$)/i, '$1app.asar.unpacked'), 'icon.png')
+  if (unpacked !== bundled && existsSync(unpacked)) return unpacked
+  if (!existsSync(bundled)) return undefined
+  if (/(?:^|[\\/])app\.asar(?:[\\/]|$)/i.test(bundled)) {
+    const image = nativeImage.createFromPath(bundled)
+    return image.isEmpty() ? undefined : image
+  }
+  return bundled
 }
 
 export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins, dist = import.meta.dirname) {
@@ -47,6 +60,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   const toggle = () => { if (launched) win.toggle() }
   const secrets = new SecretStore(join(root, 'secrets'), desktopCipher)
   const notifications = new Set<Notification>()
+  const notificationIcon = resolveNotificationIcon(dist)
   const hotkeys = new Hotkeys(globalShortcut)
   const select = (target: Destination) => {
     destination = target
@@ -68,7 +82,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
       },
       notify: ({ onClick, ...options }) => {
         if (!Notification.isSupported()) return
-        const notification = new Notification(options)
+        const notification = new Notification({ ...(notificationIcon ? { icon: notificationIcon } : {}), ...options })
         if (onClick) {
           const revision = manager.list().find(plugin => plugin.id === id)?.revision
           const release = () => { notifications.delete(notification) }

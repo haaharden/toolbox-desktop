@@ -38,7 +38,7 @@ export function reflectionStatus(journals: Documents['journals'], date: string) 
 }
 
 function reflectionReminderAt(journals: Documents['journals'], settings: Settings, date: string, zone: string) {
-  const time = settings.reflectionReminderTime
+  const time = journals.reflectionReminderTime
   if (!time || settings.reflectionRemindedOn === date) return null
   const status = reflectionStatus(journals, date)
   if (status.complete) return null

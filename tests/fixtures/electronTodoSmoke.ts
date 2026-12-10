@@ -224,6 +224,16 @@ export async function todoSmoke() {
   await has('[data-habit-reminder="' + readBook.id + '"]', '23:55')
   await has('[data-habit-reminder="' + walk.id + '"]', '12:30')
 
+  // Verify sidebar does not render a persistent Vault pill, while settings dialog retains Vault controls.
+  assert.equal(await evaluate('!!document.querySelector("[data-vault-pill]")'), false,
+    'sidebar should not render a persistent Vault pill')
+  await click('button[aria-label="待办设置"]')
+  await wait('dialog[open] input[name="vaultPath"]')
+  assert.equal(await evaluate('document.querySelector("dialog[open]").textContent.includes("双向同步中") && document.querySelector("dialog[open]").textContent.includes("打开明文目录")'), true,
+    'settings dialog should retain Vault status and open directory entry')
+  await button('取消', 'dialog[open]')
+  await until('!' + query('dialog[open]'))
+
   // Verify setting evening reflection reminder via compact right-column TimePicker control.
   const todayReflectionReminder = '[data-today-reflections] [data-reflection-reminder]'
   await wait('[data-today-reflections] [data-reflection-reminder="unset"]')
@@ -232,7 +242,8 @@ export async function todoSmoke() {
   await click('[data-timepicker-popover="reflectionReminderTime"] [data-quick-time="21:30"]')
   await until('!' + query('[data-timepicker-popover="reflectionReminderTime"]'))
   await wait('[data-today-reflections] [data-reflection-reminder="21:30"]')
-  assert.equal((await snapshot()).settings.reflectionReminderTime, '21:30')
+  assert.equal((await snapshot()).docs.journals.reflectionReminderTime, '21:30')
+  assert((await snapshot()).docs.journals.reflectionReminderUpdatedAt > 0)
   if ((await snapshot()).dueAlerts.reflection) await todoRpc('dismissAlert', { kind: 'reflection' })
 
   await theme('dark')
@@ -414,13 +425,13 @@ export async function todoSmoke() {
   await click('[data-timepicker-popover="reflectionReminderTime"] [data-quick-time="22:00"]')
   await until('!' + query('[data-timepicker-popover="reflectionReminderTime"]'))
   await wait('[data-reflections-view] [data-reflection-reminder="22:00"]')
-  assert.equal((await snapshot()).settings.reflectionReminderTime, '22:00')
+  assert.equal((await snapshot()).docs.journals.reflectionReminderTime, '22:00')
   await click('[data-reflections-view] [data-reflection-reminder]')
   await wait('[data-timepicker-popover="reflectionReminderTime"]')
   await button('清除', '[data-timepicker-popover="reflectionReminderTime"]')
   await until('!' + query('[data-timepicker-popover="reflectionReminderTime"]'))
   await wait('[data-reflections-view] [data-reflection-reminder="unset"]')
-  assert.equal((await snapshot()).settings.reflectionReminderTime, null)
+  assert.equal((await snapshot()).docs.journals.reflectionReminderTime, null)
   await click('[data-reflection-date="' + addDays(today, -1) + '"]')
   await until(query(field(food)) + '.value.includes("清炒时蔬")')
   await click('[data-reflection-date="' + today + '"]')
@@ -467,6 +478,13 @@ export async function todoSmoke() {
     await assertNoOverflow()
   }
   await show('tasks')
+  // Verify main-process navigate event switches directly to reflections and back to tasks/today.
+  contents.send('tb:event', 'todo', 'navigate', { domain: 'reflections' })
+  await wait('[data-todo-workspace="reflections"]')
+  contents.send('tb:event', 'todo', 'navigate', { domain: 'tasks', range: 'today' })
+  await wait('[data-todo-workspace="tasks"]')
+  await wait('[data-tasks-view="today"]')
+
   await todoRpc('dismissAlert', { kind: 'reflection' })
   await todoRpc('dismissAlert', { kind: 'habit', id: readBook.id })
   await todoRpc('deleteTodo', { id: dueTodo.id })

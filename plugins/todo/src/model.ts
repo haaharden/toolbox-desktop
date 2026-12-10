@@ -118,7 +118,8 @@ export const documents = {
   todos: object({ version: version(6), categories: unique(category), todos: unique(todo), habits: unique(habit), memos: unique(memo),
     plans: unique(plan), stageFocus: defaultTo(stageFocus, () => stageFocus({})), inboxCollapsed: flag, memoLastTidiedAt: nullableInt }),
   thoughts: object({ version: version(1), thoughts: unique(thought) }),
-  journals: object({ version: version(1), entries: unique(journal), reflectionTopics: unique(reflectionTopic) }),
+  journals: object({ version: version(1), entries: unique(journal), reflectionTopics: unique(reflectionTopic),
+    reflectionReminderTime: nullableString, reflectionReminderUpdatedAt: zero }),
   rewards: object({ version: version(1), rules: unique(rewardRule), rewards: unique(rewardItem), ledger: unique(ledgerEntry), settledUsageDays: dates }),
 }
 export type DocumentKey = keyof typeof documents

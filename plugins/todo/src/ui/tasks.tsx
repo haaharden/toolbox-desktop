@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { Button, Checkbox, DatePicker, IconButton, Input, TimePicker } from '@toolbox/ui'
-import { addDays, dayKey, defaultTodoReminder, localZone, reminderDisplay, scheduledTodoDay } from '../dates'
+import { addDays, dayKey, defaultTodoReminder, localZone, reminderDisplay, scheduledTodoDay, wallParts } from '../dates'
 import { live } from '../model'
 import type { Habit, Snapshot, Todo } from '../model'
 import { DragGrip, DropLine, sortByOrder, useSortableList } from './dnd'
@@ -16,15 +16,53 @@ export type TaskRange = keyof typeof ranges
 export type QuickReminder = ReturnType<typeof defaultTodoReminder> | null | undefined
 const quickDays = { today: 0, week: 1, future: 15 } as const
 
-export function taskDay(task: Todo, all?: ReadonlyMap<string, Todo>): string | null {
-  const date = scheduledTodoDay(task)
+export function taskDay(task: Todo, all?: ReadonlyMap<string, Todo>, zone = localZone): string | null {
+  const date = scheduledTodoDay(task, zone)
   if (date !== null || task.planScope !== null) return date
   const parent = task.parentId && all?.get(task.parentId)
-  return parent ? scheduledTodoDay(parent) : null
+  return parent ? scheduledTodoDay(parent, zone) : null
 }
 export function taskRange(task: Todo, today: string, all?: ReadonlyMap<string, Todo>): TaskRange {
   const date = taskDay(task, all)
   return date === null || date > addDays(today, 7) ? 'future' : date > today ? 'week' : 'today'
+}
+
+function taskReminderSort(task: Todo, zone = localZone): { has: 0 | 1; epoch: number; time: string } {
+  if (!task.reminder) return { has: 1, epoch: Infinity, time: '' }
+  const epoch = reminderDisplay(task.reminder)
+  const time = epoch !== null ? wallParts(epoch, zone).time : task.reminder.time
+  return { has: 0, epoch: epoch ?? Infinity, time }
+}
+
+export function compareTodoSchedule(a: Todo, b: Todo, byId?: ReadonlyMap<string, Todo>, zone = localZone) {
+  const aDate = taskDay(a, byId, zone) ?? '9999'
+  const bDate = taskDay(b, byId, zone) ?? '9999'
+  if (aDate !== bDate) return aDate < bDate ? -1 : 1
+  const aRem = taskReminderSort(a, zone)
+  const bRem = taskReminderSort(b, zone)
+  if (aRem.has !== bRem.has) return aRem.has - bRem.has
+  if (aRem.has === 0) {
+    if (aRem.epoch !== bRem.epoch) return aRem.epoch - bRem.epoch
+    if (aRem.time !== bRem.time) return aRem.time < bRem.time ? -1 : 1
+  }
+  return b.createdAt - a.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+}
+
+export function sortTasks(rows: readonly Todo[], byId?: ReadonlyMap<string, Todo>, allowReorder = true, zone = localZone): Todo[] {
+  const compareSchedule = (a: Todo, b: Todo) => compareTodoSchedule(a, b, byId, zone)
+  if (!allowReorder) return [...rows].sort(compareSchedule)
+  const manual = rows.filter(row => row.sortOrder !== undefined)
+    .sort((a, b) => a.sortOrder! - b.sortOrder! || compareSchedule(a, b))
+  const auto = rows.filter(row => row.sortOrder === undefined).sort(compareSchedule)
+  if (!manual.length) return auto
+  if (!auto.length) return manual
+  const result = [...manual]
+  for (const item of auto) {
+    const index = result.findIndex(existing => compareSchedule(item, existing) < 0)
+    if (index === -1) result.push(item)
+    else result.splice(index, 0, item)
+  }
+  return result
 }
 
 function duration(seconds: number) {
@@ -180,16 +218,7 @@ function TaskGroupList({ groupKey, items, move = false, byId, call, openDrawer, 
   toast: ViewProps['toast']
   allowReorder?: boolean
 }) {
-  const ordered = (rows: Todo[]) => [...rows].sort((a, b) => {
-    if (allowReorder) {
-      const ao = a.sortOrder, bo = b.sortOrder
-      if (ao !== undefined && bo !== undefined && ao !== bo) return ao - bo
-      if (ao !== undefined && bo === undefined) return -1
-      if (ao === undefined && bo !== undefined) return 1
-    }
-    const aDate = taskDay(a, byId) ?? '9999', bDate = taskDay(b, byId) ?? '9999'
-    return aDate < bDate ? -1 : aDate > bDate ? 1 : b.createdAt - a.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-  })
+  const ordered = (rows: Todo[]) => sortTasks(rows, byId, allowReorder)
 
   const map = new Map(items.map(row => [row.id, row]))
   const children = new Map<string, Todo[]>()
@@ -423,10 +452,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
 
   const sections = new Map<string, Todo[]>()
   if (range !== 'today') {
-    const dated = [...grouped[range]].sort((a, b) => {
-      const aDate = taskDay(a, byId) ?? '9999', bDate = taskDay(b, byId) ?? '9999'
-      return aDate < bDate ? -1 : aDate > bDate ? 1 : b.createdAt - a.createdAt
-    })
+    const dated = sortTasks(grouped[range], byId, false)
     for (const task of dated) {
       const date = taskDay(task, byId)
       const label = !date ? '未定日期' : range === 'future' ? (date.slice(0, 7) === today.slice(0, 7) ? '本月' : '更远 · ' + date.slice(0, 7))

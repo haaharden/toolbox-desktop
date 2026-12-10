@@ -7,8 +7,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { monotonicTs, vaultEffectiveTs } from './timestamps'
 import { isDateKey } from '../dates'
 import { live } from '../model'
-import type { Documents, Extensions, Journal, ReflectionTopic, Settings, Todo, VaultStatus } from '../model'
-import { canonical, compare } from './merge'
+import type { Documents, Extensions, Habit, Journal, ReflectionTopic, Settings, Todo, VaultStatus } from '../model'
+import { canonical, compare, mergeHabitCheckins } from './merge'
 import { toggleTodo } from './state'
 import { settleReflection } from './reflections'
 import { disableLegacyAutoRules, revokeSource } from './rewards'
@@ -417,6 +417,10 @@ export class VaultManager {
         const previousTs = vaultEffectiveTs(row.kind, previous)
         let foreignTs = 0
         if (scan.adopting) {
+          if (row.kind === 'habit') {
+            const merged = mergeHabitCheckins(previous as Habit, row.value as Habit, now)
+            Object.assign(previous, merged)
+          }
           foreignTs = foreignTimestamp(scan.sources.get(name)!, prior, vaultEffectiveTs(row.kind, row.value),
             Object.keys(editablePatch(row.value, priorInFile)).length > 0)
           if (foreignTs <= previousTs) continue
@@ -426,6 +430,10 @@ export class VaultManager {
         // A completed task already moved out of this list is not reopened by a leftover checkbox.
         if (!scan.adopting && !reviving && row.kind === 'todo' && previous.done === true && !priorInFile) continue
         const patch = editablePatch(row.value, scan.adopting ? hashFields(previous) : priorInFile ?? old.get(key))
+        if (scan.adopting && row.kind === 'habit') {
+          delete patch.completedDates
+          delete patch.checkUpdatedAt
+        }
         if (row.kind === 'todo') {
           const task = previous as Todo
           if (typeof patch.done === 'boolean' && task.done !== patch.done) toggles.push({ id: task.id, done: patch.done, parent: task.parentId === null })

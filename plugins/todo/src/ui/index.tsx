@@ -79,13 +79,12 @@ function SyncButton({ state, running, enabled, warnings, syncStatus, onManualSyn
 }
 
 function WorkspaceNav({
-  state, domain, choose, call, onManualSync, onOpenPalette, open,
+  state, domain, choose, onManualSync, onOpenPalette, open,
   sidebarWidth, collapsed, onToggleCollapsed, dragging, onResizeStart, onResizeReset, onResizeStep,
 }: {
   state?: Snapshot
   domain: Domain
   choose: (id: Domain) => void
-  call: Call
   onManualSync: () => void
   onOpenPalette: () => void
   open: Open
@@ -111,12 +110,6 @@ function WorkspaceNav({
   const lastSync = state?.settings.lastSyncAt
   const syncStatus = running ? '正在同步' : warnings.length ? '同步有警告' : !enabled ? '未启用同步'
     : lastSync != null ? `上次同步 ${localDateTime.format(lastSync)}` : '等待首次同步'
-
-  const vault = state?.vault
-  const vaultTitle = !vault ? 'Markdown Vault'
-    : !vault.enabled ? 'Markdown Vault 已关闭'
-      : vault.warning ? `Vault 警告：${vault.warning}\n目录：${vault.path}`
-        : `Markdown Vault 已同步\n目录：${vault.path}`
 
   const sidebarStyle = { '--todo-sidebar-w': `${collapsed ? 52 : sidebarWidth}px` } as CSSProperties
   const railLabel = collapsed ? ' min-[840px]:sr-only' : ''
@@ -156,25 +149,15 @@ function WorkspaceNav({
 
     <span role="status" className="sr-only">{syncStatus}</span>
 
-    <div className={'flex min-w-0 flex-wrap items-center gap-1 min-[840px]:mt-auto min-[840px]:border-0 min-[840px]:border-t min-[840px]:border-solid min-[840px]:border-[var(--tb-border)] min-[840px]:pt-3 ' +
-      (collapsed ? 'min-[840px]:flex-col' : 'min-[840px]:flex-nowrap min-[840px]:justify-between')}>
-      {vault && <button data-vault-pill type="button" aria-label="打开明文目录" title={vaultTitle} disabled={!vault.enabled} onClick={() => { void call('openVault').catch(() => {}) }}
-        className="flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2 font-[inherit] text-[11.5px] font-medium text-[var(--tb-muted)] shadow-[var(--tb-shadow-xs)] transition-[background-color,border-color,color] duration-150 hover:border-[var(--tb-border-strong)] hover:text-[var(--tb-text)] disabled:cursor-default disabled:opacity-55">
-        <span data-vault-dot={vault.warning ? 'warning' : vault.enabled ? 'synced' : 'off'} aria-hidden="true"
-          className={'size-1.5 shrink-0 rounded-full ' + (vault.warning ? 'bg-[var(--tb-warning)]' : vault.enabled ? 'bg-[var(--tb-success)]' : 'bg-[var(--tb-subtle)]')} />
-        <span className={'truncate' + railLabel}>{vault.warning ? 'Vault 警告' : vault.enabled ? '明文 Vault' : 'Vault 关闭'}</span>
-        {collapsed && <Icon name="folder" className="hidden size-3.5 min-[840px]:block" />}
-      </button>}
-
-      <div className={'flex shrink-0 items-center gap-0.5 ' + (collapsed ? 'min-[840px]:flex-col' : '')}>
-        <button type="button" aria-label="搜索" title="搜索与命令 (Ctrl+K)" disabled={!state} onClick={onOpenPalette} className={utilityButton + ' min-[840px]:hidden'}>
-          <Icon name="search" className="size-3.5" />
-        </button>
-        <SyncButton {...{ state, running, enabled, warnings, syncStatus, onManualSync, open }} />
-        <button type="button" aria-label="待办设置" title="待办设置" disabled={!state} onClick={() => open({ type: 'settings' })} className={utilityButton}>
-          <Icon name="settings" className="size-3.5" />
-        </button>
-      </div>
+    <div className={'ml-auto flex min-w-0 shrink-0 items-center gap-0.5 min-[840px]:mt-auto min-[840px]:ml-0 min-[840px]:border-0 min-[840px]:border-t min-[840px]:border-solid min-[840px]:border-[var(--tb-border)] min-[840px]:pt-3 ' +
+      (collapsed ? 'min-[840px]:flex-col min-[840px]:justify-center' : 'min-[840px]:justify-end min-[840px]:gap-1')}>
+      <button type="button" aria-label="搜索" title="搜索与命令 (Ctrl+K)" disabled={!state} onClick={onOpenPalette} className={utilityButton + ' min-[840px]:hidden'}>
+        <Icon name="search" className="size-3.5" />
+      </button>
+      <SyncButton {...{ state, running, enabled, warnings, syncStatus, onManualSync, open }} />
+      <button type="button" aria-label="待办设置" title="待办设置" disabled={!state} onClick={() => open({ type: 'settings' })} className={utilityButton}>
+        <Icon name="settings" className="size-3.5" />
+      </button>
     </div>
 
     {!collapsed &&     <div role="separator" tabIndex={0} aria-orientation="vertical" aria-label="调整侧栏宽度"
@@ -295,9 +278,25 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
   }, [invoke, onEvent, receive])
 
   const choose = useCallback((next: Domain) => {
-    if (workspace.current) scrollByDomain.current[domain] = workspace.current.scrollTop
-    setDomain(next)
-  }, [domain])
+    setDomain(current => {
+      if (workspace.current) scrollByDomain.current[current] = workspace.current.scrollTop
+      return next
+    })
+  }, [])
+
+  useEffect(() => onEvent('navigate', payload => {
+    if (!payload || typeof payload !== 'object') return
+    const target = payload as { domain?: unknown; range?: unknown }
+    if (typeof target.domain === 'string' && domains.some(item => item.id === target.domain)) {
+      closeEditor()
+      closeDrawer()
+      setPaletteOpen(false)
+      choose(target.domain as Domain)
+    }
+    if (target.range === 'today' || target.range === 'week' || target.range === 'future') {
+      setRange(target.range)
+    }
+  }), [onEvent, choose, closeEditor, closeDrawer])
 
   useLayoutEffect(() => {
     if (workspace.current) {
@@ -414,7 +413,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
 
   return <div ref={rootRef} className={'flex h-full min-h-full min-w-0 flex-col overflow-hidden bg-[var(--tb-bg)] font-[family-name:var(--tb-font)] min-[840px]:flex-row' + (dragging ? ' select-none cursor-col-resize' : '')} data-desk-todo>
     <WorkspaceNav {...{
-      state, domain, choose, call, onManualSync, sidebarWidth, collapsed, onToggleCollapsed, dragging,
+      state, domain, choose, onManualSync, sidebarWidth, collapsed, onToggleCollapsed, dragging,
       onResizeStart, onResizeReset, onResizeStep,
     }} onOpenPalette={() => setPaletteOpen(true)} open={setEditor} />
 

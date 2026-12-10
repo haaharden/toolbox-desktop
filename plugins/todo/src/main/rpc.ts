@@ -4,6 +4,7 @@ import { parseQuickCapture } from '../capture'
 import { addDays, dayKey, isCarryoverTodo, isClockTime, isDateKey, nextOccurrence, wallParts, wallToEpoch } from '../dates'
 import { boolean, category, enumOf, habit, integer, journal, live, memo, plan, planDone, record, reflectionTopic, reminder, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
 import type { Decoder, Documents, Extensions, Settings, Todo } from '../model'
+import { canonical } from './merge'
 import { manualEarn, redeem, revoke } from './rewards'
 import { rolloverFocus, stopFocus } from './focus'
 import { saveReflection } from './reflections'
@@ -138,7 +139,11 @@ function saveTask(service: TodoService, docs: Documents, p: Extensions, now: num
     }
   }
   if (previous && Object.keys(patch).length === 1) return previous
-  if (!previous && !Object.hasOwn(patch, 'sortOrder')) {
+  if (previous && Object.hasOwn(patch, 'reminder') && previous.sortOrder !== undefined
+    && canonical(patch.reminder) !== canonical(previous.reminder)) {
+    patch.sortOrder = undefined
+  }
+  if (!previous && !Object.hasOwn(patch, 'sortOrder') && !patch.reminder) {
     const targetParent = typeof patch.parentId === 'string' ? patch.parentId : null
     const leading = nextLeadingOrder(data.todos.filter(row => live(row) && !row.done && row.parentId === targetParent))
     if (leading !== undefined) patch.sortOrder = leading
@@ -209,6 +214,7 @@ export function handlers(service: TodoService) {
         const previous = task.reminder
         task.reminder = previous && previous.repeat.kind !== 'none' ? { ...previous, nextAt, lastFiredAt: null }
           : reminder({ ...previous, ...wall, timeZone: zone, nextAt, lastFiredAt: null })
+        delete task.sortOrder
         task.updatedAt = monotonicTs(now, todoEffectiveTs(task))
         return task
       })

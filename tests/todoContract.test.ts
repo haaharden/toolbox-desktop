@@ -12,6 +12,7 @@ interface Fixture extends MergeCase {
   thoughts: MergeCase
   journals: MergeCase
   todos: MergeCase
+  reflectionReminderCases?: (MergeCase & { name: string })[]
   ledgerSeries: { idPrefix: string; idDigits: number; entry: object; left: number[]; right: number[]; expected: number[] }
   expectedBalance: number
   deliveryOrder: { earlier: unknown; later: unknown; undo: unknown; expected: unknown; expectedBalance: number }
@@ -55,6 +56,7 @@ describe('shared mobile/Desktop Todo goldens', () => {
       }
     } else if (name === 'ergonomic-fields-merge.json' || name === 'custom-points-reflections.json') {
       for (const key of ['todos', 'journals'] as const) check(key, fixture[key], now)
+      for (const reminderCase of fixture.reflectionReminderCases ?? []) check('journals', reminderCase, now)
     } else if (name === 'thought-journal-merge.json') {
       for (const key of ['thoughts', 'journals'] as const) check(key, fixture[key], now)
     } else if (name === 'reward-ledger-cap.json') {

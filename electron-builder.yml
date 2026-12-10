@@ -8,6 +8,8 @@ directories:
 files:
   - dist/**
   - '!dist/**/*.map'
+asarUnpack:
+  - dist/icon.png
 
 npmRebuild: false
 win:

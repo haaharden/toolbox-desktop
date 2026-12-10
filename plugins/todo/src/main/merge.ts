@@ -24,7 +24,7 @@ function extensions<T>(result: T, source: unknown, known: unknown, preferSource 
       ? extensions(value, byId.get(value.id), known[i], preferSource) : value) as T
   }
   if (!isObject(result) || !isObject(source) || !isObject(known)) return result
-  const unknown = Object.entries(source).filter(([key]) => !Object.hasOwn(known, key))
+  const unknown = Object.entries(source).filter(([key]) => key !== 'sortOrder' && !Object.hasOwn(known, key))
   const fields = Object.entries(result).map(([key, value]) => [key, key === 'checkUpdatedAt' ? value
     : Object.hasOwn(known, key) ? extensions(value, source[key], known[key], preferSource) : value])
   return Object.fromEntries(preferSource ? [...fields, ...unknown] : [...unknown, ...fields]) as T
@@ -83,7 +83,7 @@ function pickTodo(a: Todo, b: Todo) {
     value => todo(value, undefined, true))
 }
 
-function checkins(a: Habit, b: Habit, now: number) {
+export function mergeHabitCheckins(a: Habit, b: Habit, now: number) {
   const left = new Set(a.completedDates), right = new Set(b.completedDates)
   const days = new Set([...left, ...right, ...Object.keys(a.checkUpdatedAt), ...Object.keys(b.checkUpdatedAt)])
   const completedDates: string[] = []
@@ -109,13 +109,13 @@ function mergeTodos(a: Documents['todos'], b: Documents['todos'], now: number): 
   const stage = choose(a.stageFocus, b.stageFocus, a.stageFocus.updatedAt - b.stageFocus.updatedAt, item => stageFocus(item, undefined, true))
   const left = a.version < 6 && b.version === 6 ? { todos: protectLinks(a.todos, b.todos), habits: protectLinks(a.habits, b.habits) } : a
   const right = b.version < 6 && a.version === 6 ? { todos: protectLinks(b.todos, a.todos), habits: protectLinks(b.habits, a.habits) } : b
-  const habits = union(left.habits, right.habits, (l, r) => ({ ...pickHabit(l, r), ...checkins(l, r, now) }))
+  const habits = union(left.habits, right.habits, (l, r) => ({ ...pickHabit(l, r), ...mergeHabitCheckins(l, r, now) }))
   const rightIds = new Set(right.habits.map(item => item.id))
   const common = new Set(left.habits.map(item => item.id).filter(id => rightIds.has(id)))
   return {
     version: 6, categories: recent(union(a.categories, b.categories, mergeCategory), now).sort(idOrder),
     todos: recent(union(left.todos, right.todos, pickTodo), now).sort(newest),
-    habits: recent(habits, now).map(value => common.has(value.id) ? value : { ...value, ...checkins(value, value, now) }).sort(newest),
+    habits: recent(habits, now).map(value => common.has(value.id) ? value : { ...value, ...mergeHabitCheckins(value, value, now) }).sort(newest),
     memos: recent(union(a.memos, b.memos, pickMemo), now).sort(newest),
     plans: recent(union(a.plans, b.plans, pickPlan), now).sort(newest), stageFocus: stage,
     inboxCollapsed: a.inboxCollapsed || b.inboxCollapsed, memoLastTidiedAt: maxTimestamp(a.memoLastTidiedAt, b.memoLastTidiedAt),
@@ -153,6 +153,20 @@ export function mergeLedger(left: LedgerEntry[], right: LedgerEntry[]) {
     ? { ...row, revokedAt: row.createdAt } : row)
 }
 
+function mergeReflectionReminder(a: Documents['journals'], b: Documents['journals']) {
+  const pick = (winner: Documents['journals']) => ({
+    reflectionReminderTime: winner.reflectionReminderTime,
+    reflectionReminderUpdatedAt: winner.reflectionReminderUpdatedAt,
+  })
+  if (a.reflectionReminderUpdatedAt !== b.reflectionReminderUpdatedAt) {
+    return a.reflectionReminderUpdatedAt > b.reflectionReminderUpdatedAt ? pick(a) : pick(b)
+  }
+  if (a.reflectionReminderTime === b.reflectionReminderTime) return pick(a)
+  if (a.reflectionReminderTime === null) return pick(b)
+  if (b.reflectionReminderTime === null) return pick(a)
+  return compare(a.reflectionReminderTime, b.reflectionReminderTime) >= 0 ? pick(a) : pick(b)
+}
+
 const mergers: { [K in DocumentKey]: (a: Documents[K], b: Documents[K], now: number) => Documents[K] } = {
   todos: mergeTodos,
   thoughts: (a, b, now) => ({ version: 1, thoughts: recent(union(a.thoughts, b.thoughts, lww(thought)), now)
@@ -160,7 +174,8 @@ const mergers: { [K in DocumentKey]: (a: Documents[K], b: Documents[K], now: num
   journals: (a, b, now) => ({ version: 1, entries: recent(union(a.entries, b.entries, lww(journal)), now)
     .sort((l, r) => compare(r.dateKey, l.dateKey) || r.createdAt - l.createdAt || r.updatedAt - l.updatedAt || idOrder(l, r)),
     reflectionTopics: recent(union(a.reflectionTopics, b.reflectionTopics, lww(reflectionTopic)), now)
-      .sort((l, r) => l.order - r.order || oldest(l, r)) }),
+      .sort((l, r) => l.order - r.order || oldest(l, r)),
+    ...mergeReflectionReminder(a, b) }),
   rewards: (a, b, now) => ({ version: 1, rules: recent(union(a.rules, b.rules, lww(rewardRule)), now).sort(oldest),
     rewards: recent(union(a.rewards, b.rewards, lww(rewardItem)), now).sort(oldest), ledger: mergeLedger(a.ledger, b.ledger),
     settledUsageDays: [...new Set([...a.settledUsageDays, ...b.settledUsageDays])].sort(compare).slice(-180) }),

@@ -128,6 +128,8 @@
   "journals": {
     "left": {
       "version": 1,
+      "reflectionReminderTime": "21:30",
+      "reflectionReminderUpdatedAt": 100,
       "reflectionTopics": [
         {
           "id": "tie",
@@ -165,6 +167,8 @@
     },
     "right": {
       "version": 1,
+      "reflectionReminderTime": "22:00",
+      "reflectionReminderUpdatedAt": 200,
       "reflectionTopics": [
         {
           "id": "tie",
@@ -202,6 +206,8 @@
     },
     "expected": {
       "version": 1,
+      "reflectionReminderTime": "22:00",
+      "reflectionReminderUpdatedAt": 200,
       "reflectionTopics": [
         {
           "id": "first",
@@ -248,5 +254,95 @@
         }
       ]
     }
-  }
+  },
+  "reflectionReminderCases": [
+    {
+      "name": "update_newer_wins",
+      "left": {
+        "version": 1,
+        "reflectionReminderTime": "21:00",
+        "reflectionReminderUpdatedAt": 100
+      },
+      "right": {
+        "version": 1,
+        "reflectionReminderTime": "22:15",
+        "reflectionReminderUpdatedAt": 200
+      },
+      "expected": {
+        "version": 1,
+        "reflectionReminderTime": "22:15",
+        "reflectionReminderUpdatedAt": 200
+      }
+    },
+    {
+      "name": "clear_newer_wins",
+      "left": {
+        "version": 1,
+        "reflectionReminderTime": "21:30",
+        "reflectionReminderUpdatedAt": 100
+      },
+      "right": {
+        "version": 1,
+        "reflectionReminderTime": null,
+        "reflectionReminderUpdatedAt": 200
+      },
+      "expected": {
+        "version": 1,
+        "reflectionReminderTime": null,
+        "reflectionReminderUpdatedAt": 200
+      }
+    },
+    {
+      "name": "tie_non_null_beats_null",
+      "left": {
+        "version": 1,
+        "reflectionReminderTime": null,
+        "reflectionReminderUpdatedAt": 200
+      },
+      "right": {
+        "version": 1,
+        "reflectionReminderTime": "20:30",
+        "reflectionReminderUpdatedAt": 200
+      },
+      "expected": {
+        "version": 1,
+        "reflectionReminderTime": "20:30",
+        "reflectionReminderUpdatedAt": 200
+      }
+    },
+    {
+      "name": "tie_lexicographical_wins",
+      "left": {
+        "version": 1,
+        "reflectionReminderTime": "21:00",
+        "reflectionReminderUpdatedAt": 200
+      },
+      "right": {
+        "version": 1,
+        "reflectionReminderTime": "22:30",
+        "reflectionReminderUpdatedAt": 200
+      },
+      "expected": {
+        "version": 1,
+        "reflectionReminderTime": "22:30",
+        "reflectionReminderUpdatedAt": 200
+      }
+    },
+    {
+      "name": "legacy_missing_defaults",
+      "left": {
+        "version": 1
+      },
+      "right": {
+        "version": 1,
+        "reflectionReminderTime": "21:30",
+        "reflectionReminderUpdatedAt": 50
+      },
+      "expected": {
+        "version": 1,
+        "reflectionReminderTime": "21:30",
+        "reflectionReminderUpdatedAt": 50
+      }
+    }
+  ]
 }

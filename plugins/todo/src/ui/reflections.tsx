@@ -157,7 +157,7 @@ export function TodayReflections({ state, call, open, manage }: ViewProps & { ma
 
   return <div data-today-reflections className="min-w-0">
     <Section title="今晚反思" actions={<div className="flex shrink-0 items-center gap-1">
-      <ReflectionReminderControl time={state.settings.reflectionReminderTime} call={call} variant="compact" />
+      <ReflectionReminderControl time={state.docs.journals.reflectionReminderTime} call={call} variant="compact" />
       {topics.length > 0 && <Button tone="quiet" className={quiet} onClick={manage}>管理 →</Button>}
     </div>}>
       {topics.length ? <div className="grid min-w-0 gap-2.5">
@@ -298,7 +298,7 @@ export function Reflections({ state, call, open }: ViewProps) {
           </span>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <ReflectionReminderControl time={state.settings.reflectionReminderTime} call={call} variant="header" />
+          <ReflectionReminderControl time={state.docs.journals.reflectionReminderTime} call={call} variant="header" />
           <span data-reflection-total
             className={'inline-flex h-7 items-center rounded-full border border-solid px-2.5 text-[12px] leading-none font-semibold tabular-nums ' +
               (earned > 0
