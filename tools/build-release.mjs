@@ -1,16 +1,21 @@
 import { execFileSync, execSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
+import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const projectDir = fileURLToPath(new URL('../', import.meta.url))
 const require = createRequire(import.meta.url)
-const options = { cwd: projectDir, stdio: 'inherit' }
+const options = { cwd: projectDir, stdio: 'inherit', env: { ...process.env } }
 
 console.log('Running typecheck and unit tests before packaging the Windows release')
 execSync('npm run typecheck', options)
 execSync('npm test', options)
+options.env.TOOLBOX_RELEASE_BUILD = '1'
 execSync('npm run build', options)
+if (!existsSync(join(projectDir, 'apps/host/dist/reader-google-client.json'))) {
+  throw new Error('Configure the publisher’s registered Reader desktop OAuth client before packaging')
+}
 execFileSync(process.execPath, [
   require.resolve('electron-builder/cli.js'), '--win', '--x64', '--config', 'electron-builder.yml', '--publish', 'never',
 ], options)

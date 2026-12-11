@@ -178,6 +178,11 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     root, plugins, changed,
     services: id => ({
       secrets: secrets.forPlugin(id),
+      openExternal: async value => {
+        const url = new URL(value)
+        if (url.protocol !== 'https:' || url.username || url.password) throw new Error('外部链接无效')
+        await shell.openExternal(url.href)
+      },
       openPath: async directory => {
         if (!isAbsolute(directory) || !(await stat(directory)).isDirectory()) throw new Error('目录无效')
         const error = await shell.openPath(directory)

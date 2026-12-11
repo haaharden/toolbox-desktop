@@ -143,6 +143,7 @@ export interface PluginHostContext {
   registerHotkey(key: string, accelerator: string, handler: () => void): boolean
   unregisterHotkeys(): void
   actions: PluginActions
+  openExternal?(httpsUrl: string): Promise<void>
   openPath?(directory: string): Promise<void>
   window: PluginWindow
   emit(event: string, payload: unknown): void

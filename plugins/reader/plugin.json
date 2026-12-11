@@ -1,0 +1,11 @@
+{
+  "id": "reader",
+  "name": "阅读",
+  "shortLabel": "阅读",
+  "description": "收藏文章，离线阅读 EPUB 和文本。",
+  "version": "1.0.0",
+  "minHostApi": 1,
+  "icon": "book-open",
+  "accentColor": "#446d8b",
+  "order": 20
+}

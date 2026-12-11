@@ -1,0 +1,21 @@
+{
+  "name": "@toolbox/plugin-reader",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./manifest": "./plugin.json",
+    "./main": "./src/main/index.ts",
+    "./ui": "./src/ui/index.tsx"
+  },
+  "dependencies": {
+    "@toolbox/sdk": "0.1.0",
+    "@toolbox/ui": "0.1.0",
+    "foliate-js": "1.0.1",
+    "@mozilla/readability": "0.6.0",
+    "fflate": "0.8.2"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  }
+}
