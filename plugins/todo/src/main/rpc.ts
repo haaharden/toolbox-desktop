@@ -5,7 +5,7 @@ import { addDays, dayKey, isCarryoverTodo, isClockTime, isDateKey, nextOccurrenc
 import { boolean, category, enumOf, habit, integer, journal, live, memo, plan, planDone, record, reflectionTopic, reminder, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
 import type { Decoder, Documents, Extensions, Settings, Todo } from '../model'
 import { canonical } from './merge'
-import { manualEarn, redeem, revoke } from './rewards'
+import { awardPoints, manualEarn, redeem, revoke } from './rewards'
 import { rolloverFocus, stopFocus } from './focus'
 import { saveReflection } from './reflections'
 import { active, checkHabit, migrateLegacy, postpone, sendPlanToTodayTodo, setPlanDone, toggleTodo } from './state'
@@ -486,6 +486,12 @@ export function handlers(service: TodoService) {
       return reward
     }),
     deleteReward: (value: unknown) => service.change((docs, _settings, now) => remove(active(docs.rewards.rewards, id(args(value))), now)),
+    adjustPoints: (value: unknown) => service.change((docs, _settings, now) => {
+      const p = args(value)
+      const points = integer(p.points, '分值')
+      if (points === 0) throw new Error('积分不能为 0')
+      return awardPoints(docs.rewards, points, required(p.title, '记分事由'), null, dayKey(now, service.zone), now)
+    }),
     earn: (value: unknown) => service.change((docs, _settings, now) => manualEarn(docs.rewards, id(args(value)), dayKey(now, service.zone), now)),
     redeem: (value: unknown) => service.change((docs, _settings, now) => redeem(docs.rewards, id(args(value)), dayKey(now, service.zone), now)),
     revoke: (value: unknown) => service.change((docs, _settings, now) => revoke(docs.rewards, row => row.id === id(args(value)), now)),

@@ -6,6 +6,7 @@ import { live } from '../model'
 import type { Habit, Snapshot, Todo } from '../model'
 import { DragGrip, DropLine, sortByOrder, useSortableList } from './dnd'
 import { Icon } from './icons'
+import { QuickPoints } from './quickPoints'
 import { TodayReflections } from './reflections'
 import { appendGroup, dividers, formatMonthDay, formatWeekday, listCard, localTime, muted, PointBadge, quiet, reveal, Section, weekdayLabels } from './shared'
 import type { Call, Open, OpenDrawer, ViewProps } from './shared'
@@ -421,10 +422,10 @@ function QuickComposer({ call, input, range, draft, onDraft, selection, onRemind
   </form>
 }
 
-export function Tasks({ state, call, open, toast, openDrawer, input, range, onRange, draft, onDraft, selection, onReminder, manageReflections, focusRequest }: ViewProps & {
+export function Tasks({ state, call, open, toast, openDrawer, input, range, onRange, draft, onDraft, selection, onReminder, manageReflections, manageRules, focusRequest }: ViewProps & {
   openDrawer: OpenDrawer; input: RefObject<HTMLInputElement | null>; range: TaskRange; onRange: (next: TaskRange) => void
   draft: string; onDraft: (next: string) => void; selection: QuickReminder; onReminder: (next: QuickReminder) => void
-  manageReflections: () => void; focusRequest: number
+  manageReflections: () => void; manageRules: () => void; focusRequest: number
 }) {
   const [moving, setMoving] = useState(false)
   const [composerOpen, setComposerOpen] = useState(() => Boolean(draft.trim()))
@@ -571,6 +572,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
             <TaskGroupList groupKey="todo:done" items={completed} allowReorder={false} {...{ byId, call, openDrawer, planName, toast }} />
           </div>
         </details>}
+        <QuickPoints {...{ state, call, open, toast, manageRules }} />
       </section>
 
       <aside className="grid min-w-0 gap-3.5">

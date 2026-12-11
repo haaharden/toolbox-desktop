@@ -6,7 +6,7 @@ import { setTimeout } from 'node:timers/promises'
 import { app } from 'electron'
 import { launch } from '../../apps/host/src/main/host'
 import { addDays, dayKey, localZone, wallParts } from '../../plugins/todo/src/dates'
-import type { Habit, Plan, ReflectionTopic, Snapshot, Todo } from '../../plugins/todo/src/model'
+import type { Habit, Plan, ReflectionTopic, RewardRule, Snapshot, Todo } from '../../plugins/todo/src/model'
 
 const domains = ['tasks', 'plans', 'reflections', 'thinking', 'points'] as const
 
@@ -80,8 +80,8 @@ export async function todoSmoke() {
   const bounds = async (width: number, height: number) => { window.setSize(width, height); await painted() }
   const workspace = '[data-todo-workspace]'
   async function assertNoOverflow() {
-    const widths = await evaluate<{ name: string; excess: number }[]>(`['html', 'main', '[data-desk-todo]', '[data-todo-sidebar]', '${workspace}', '[data-quick-add]']
-      .map(name => { const node = document.querySelector(name); return { name, excess: node ? node.scrollWidth - node.clientWidth : 0 } });`)
+    const widths = await evaluate<{ name: string; excess: number }[]>(`['html', 'main', '[data-desk-todo]', '[data-todo-sidebar]', '${workspace}', '[data-quick-add]', '[data-quick-points]', '[data-quick-points] button']
+      .flatMap(name => [...document.querySelectorAll(name)].map(node => ({ name, excess: node.scrollWidth - node.clientWidth })));`)
     assert(widths.every(({ excess }) => excess === 0), JSON.stringify(widths))
   }
   async function show(domain: typeof domains[number]) {
@@ -564,17 +564,71 @@ export async function todoSmoke() {
   assert.equal(await evaluate('!!document.querySelector("dialog[open], [role=alertdialog]")'), false)
   assert((await snapshot()).docs.rewards.ledger.find(row => row.id === applied.id)?.revokedAt)
 
+  const balance = Number(await evaluate(query('[data-point-balance]') + '.textContent'))
+  const review = await todoRpc<RewardRule>('saveRule', { name: '认真复盘', points: 10, triggerKind: 'manual_action' })
+  await todoRpc('saveRule', { name: '已停用', points: 3, triggerKind: 'manual_action', enabled: false })
+  await todoRpc('saveRule', { name: '手机使用', points: 3, triggerKind: 'phone_usage' })
+  const removed = await todoRpc<RewardRule>('saveRule', { name: '已删除', points: 3, triggerKind: 'manual_action' })
+  await todoRpc('deleteRule', { id: removed.id })
+  await show('tasks')
+  await click('[data-task-range="today"]')
+  const quickPoints = '[data-quick-points]'
+  const quickRule = (id: string) => '[data-quick-rule="' + id + '"]'
+  const quickBalance = (amount: number) => until(query('[data-quick-balance]') + '?.textContent === ' + JSON.stringify('当前余额 ' + amount + ' 分'))
+  await wait(quickRule(review.id))
+  assert.equal(await evaluate(query(quickPoints) + '.previousElementSibling?.tagName'), 'DETAILS')
+  assert.equal(await evaluate(query(quickPoints + ' button') + '.textContent'), '自定义加分')
+  const quickRules = await evaluate<string[]>('[...document.querySelectorAll("[data-quick-rule]")].map(button => button.dataset.quickRule)')
+  const posture = (await snapshot()).docs.rewards.rules.find(row => row.name === '二郎腿')!
+  assert.deepEqual(quickRules.toSorted(), [initialPoints.id, review.id, penalty.id, posture.id].toSorted())
+  assert(quickRules.indexOf(review.id) < quickRules.indexOf(penalty.id))
+  await quickBalance(balance)
+  await button('自定义加分', quickPoints)
+  const amountField = 'dialog[open] input[name="points"]'
+  await button('+10', 'dialog[open]')
+  assert.equal(await evaluate(query(amountField) + '.value'), '+10')
+  await fill(amountField, '+13')
+  await fill('dialog[open] input[name="title"]', '整理书桌')
+  await shotBoth('quick-points-editor')
+  await button('记分', 'dialog[open]')
+  await until('!' + query('dialog[open]'))
+  await quickBalance(balance + 13)
+  await has('[popover][role="status"]', '已记分 · 整理书桌 +13')
+  await button('自定义加分', quickPoints)
+  await button('-5', 'dialog[open]')
+  await button('记分', 'dialog[open]')
+  await quickBalance(balance + 8)
+  await has('[popover][role="status"]', '已扣分 · 自定义扣分 -5')
+  await evaluate(query(quickRule(review.id)) + '.click();' + query(quickRule(review.id)) + '.click()')
+  await quickBalance(balance + 18)
+  await has('[popover][role="status"]', '已记分 · 认真复盘 +10')
+  await click(quickRule(penalty.id))
+  await quickBalance(balance + 13)
+  await has('[popover][role="status"]', '已扣分 · 咬手指 -5')
+  assert.equal((await snapshot()).docs.rewards.ledger.filter(row => row.ruleId === review.id).length, 1)
+  await click(quickPoints + ' a')
+  await wait('[data-points-view]')
+  assert.equal(Number(await evaluate(query('[data-point-balance]') + '.textContent')), balance + 13)
+  await has('[data-points-ledger]', '整理书桌')
+
+  await todoRpc('saveRule', { name: '长标题' + 'unbroken'.repeat(20), points: -15, triggerKind: 'manual_action' })
+  window.setMinimumSize(400, window.getMinimumSize()[1]!)
   for (const width of [400, 615, 839, 840, 1090, 1320]) {
-    await bounds(width, 700)
+    window.setContentSize(width, 700)
+    await painted()
+    assert.equal(await evaluate('window.innerWidth'), width)
     for (const domain of domains) await show(domain)
     await show('tasks')
     for (const range of ['today', 'week', 'future']) {
       await click('[data-task-range="' + range + '"]')
       await wait('[data-tasks-view="' + range + '"]')
+      assert.equal(await evaluate('!!' + query(quickPoints)), range === 'today')
       await assertNoOverflow()
     }
   }
   await show('tasks')
+  await click('[data-task-range="today"]')
+  await wait(quickPoints)
   await openQuick()
   for (const width of [1440, 1280, 440]) {
     window.setContentSize(width, 700)
@@ -601,6 +655,6 @@ export async function todoSmoke() {
   assert.equal(await evaluate(`${query('[data-command-palette]')}.textContent.includes('雷达')`), false)
   await click('[aria-label="关闭命令搜索"]')
   assert.deepEqual(errors, [])
-  console.log('Electron ' + process.versions.electron + ' | 5 Todo views, 9 size checks with 0px horizontal overflow, quick-add reminders, standalone focus, daily rituals, instant revoke, and isolated Vault passed')
+  console.log('Electron ' + process.versions.electron + ' | 5 Todo views, Today quick scoring at 9 widths with 0px horizontal overflow, quick-add reminders, standalone focus, daily rituals, instant revoke, and isolated Vault passed')
   app.quit()
 }

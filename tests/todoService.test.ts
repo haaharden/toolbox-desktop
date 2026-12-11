@@ -933,6 +933,30 @@ it('writes and reverses signed custom points on all item types with no duplicate
   })
 })
 
+it('records independent signed adjustments on the local day, validates them and supports revocation', async () => {
+  await withService(async (svc, rpc) => {
+    const rewards = () => svc.snapshot().docs.rewards
+    const [credit, debit] = await Promise.all([
+      rpc.adjustPoints({ points: 12, title: '  认真复盘  ' }),
+      rpc.adjustPoints({ points: -5, title: '晚睡' }),
+    ])
+    expect(credit).not.toBe(debit)
+    expect(rewards().ledger).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: credit, kind: 'earn', title: '认真复盘', pointsDelta: 12, dayKey: '2026-12-06', ruleId: null, sourceKey: null }),
+      expect.objectContaining({ id: debit, kind: 'adjust', title: '晚睡', pointsDelta: -5, dayKey: '2026-12-06', ruleId: null, sourceKey: null }),
+    ]))
+    for (const points of [0, 0.5, '10', Number.MAX_SAFE_INTEGER + 1]) {
+      await expect(rpc.adjustPoints({ points, title: '无效分值' })).rejects.toThrow()
+    }
+    await expect(rpc.adjustPoints({ points: 1, title: '  ' })).rejects.toThrow('请填写记分事由')
+    expect(rewards().ledger).toHaveLength(2)
+    expect(rewardBalance(rewards())).toBe(7)
+    await rpc.revoke({ id: credit })
+    expect(rewardBalance(rewards())).toBe(0)
+    expect(rewards().ledger.find(row => row.id === credit)?.revokedAt).toBeGreaterThan(now)
+  }, undefined, () => now, 'Asia/Shanghai')
+})
+
 it('migrates legacy rules once without changing the 280-point ledger or existing manual and phone items', async () => {
   const host = context(await scratch()), disk = new Storage(host.ctx.dataDir)
   await disk.load()

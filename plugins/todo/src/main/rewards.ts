@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { ledgerEntry, live, rewardItem, rewardRule } from '../model'
 import type { Documents, Habit, LedgerEntry, Plan, RewardRule, Todo } from '../model'
+import { rewardBalance } from '../points'
 import { mergeLedger } from './merge'
 import { effectiveTs, monotonicTs } from './timestamps'
 
@@ -43,9 +44,7 @@ export function seedRewards(data: Rewards) {
   return true
 }
 
-export function rewardBalance(data: Rewards) {
-  return Math.max(0, data.ledger.reduce((sum, row) => sum + (row.revokedAt === null ? row.pointsDelta : 0), 0))
-}
+export { rewardBalance }
 
 const activeRule = (rule: RewardRule) => live(rule) && rule.enabled && rule.points !== 0
 const atLimit = (data: Rewards, rule: RewardRule, day: string) => rule.dailyLimit !== null && rule.dailyLimit > 0 &&

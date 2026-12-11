@@ -4,7 +4,7 @@ import { dayKey, defaultTodoReminder, reminderDisplay } from '../dates'
 import { live } from '../model'
 import type { Habit, Snapshot, Todo } from '../model'
 import { EditorDialog, Field, FieldGroup, formCheck, formNumber, formOptional, formText, errorText,
-  localDateTime, muted, Options, recurrenceLabels, TextField } from './shared'
+  localDateTime, muted, Options, pointFeedback, recurrenceLabels, signedNumber, TextField } from './shared'
 import type { Call, Editor } from './shared'
 
 export function TodoFields({ state, task, date, autoFocus = false }: { state: Snapshot; task?: Todo; date?: string; autoFocus?: boolean }) {
@@ -168,7 +168,28 @@ function SettingsFields({ state, call }: { state: Snapshot; call: Call }) {
   </>
 }
 
-export function Edit({ editor, state, call, close }: { editor: Editor; state: Snapshot; call: Call; close: () => void }) {
+function AdjustPointsDialog({ call, close, toast }: { call: Call; close: () => void; toast: (text: string) => void }) {
+  const [amount, setAmount] = useState('+5')
+  return <EditorDialog title="自定义加分" size="sm" submitLabel="记分" close={close} save={async form => {
+    const points = Number(amount)
+    if (!Number.isSafeInteger(points) || points === 0) throw new Error('请输入非零整数分值')
+    const title = formText(form, 'title').trim() || (points < 0 ? '自定义扣分' : '自定义加分')
+    await call('adjustPoints', { points, title })
+    toast(pointFeedback(title, points))
+  }}>
+    <div className="grid gap-2">
+      <Field label="分值"><Input autoFocus data-autofocus name="points" value={amount} onChange={e => setAmount(e.target.value)}
+        onFocus={e => e.target.select()} required pattern="(\+|-)?[0-9]+" title="输入正整数或负整数" className="tabular-nums" /></Field>
+      <div role="group" aria-label="快捷分值" className="flex flex-wrap gap-1.5">
+        {[5, 10, -5].map(value => <Button key={value} aria-pressed={Number(amount) === value} onClick={() => setAmount(signedNumber(value))}
+          className="!min-h-7 !rounded-full !px-2.5 !py-0 text-[12px] tabular-nums aria-pressed:!border-[var(--tb-warm-border)] aria-pressed:!bg-[var(--tb-warm-surface)] aria-pressed:!text-[var(--tb-warm)]">{signedNumber(value)}</Button>)}
+      </div>
+    </div>
+    <TextField label="事由（可选）" name="title" placeholder="这次为什么记分？" />
+  </EditorDialog>
+}
+
+export function Edit({ editor, state, call, close, toast }: { editor: Editor; state: Snapshot; call: Call; close: () => void; toast: (text: string) => void }) {
   const { type, id, parent, date } = editor
   const row = <T extends { id: string; deletedAt: number | null }>(items: T[]) => items.find(item => live(item) && item.id === id)
   const dialog = (title: string, fields: React.ReactNode, save: (form: FormData) => Promise<unknown>, remove?: () => Promise<unknown>) =>
@@ -213,6 +234,7 @@ export function Edit({ editor, state, call, close }: { editor: Editor; state: Sn
     </>, form => send('saveThought', { title: formText(form, 'title'), pinned: formCheck(form, 'pinned'),
       ...(item ? {} : { content: formText(form, 'content') }) }), item ? () => send('deleteThought', {}) : undefined)
   }
+  if (type === 'adjustPoints') return <AdjustPointsDialog {...{ call, close, toast }} />
   if (type === 'rule') {
     const item = row(state.docs.rewards.rules)
     return dialog(item ? '编辑手动记分项' : '新增扣分/加分项', <>

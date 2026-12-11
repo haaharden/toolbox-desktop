@@ -6,7 +6,7 @@ import type { Snapshot } from '../model'
 
 export type Call = (method: string, payload?: unknown) => Promise<unknown>
 export type Editor = {
-  type: 'todo' | 'habit' | 'plan' | 'thought' | 'topic' | 'rule' | 'reward' | 'settings' | 'focusRate'
+  type: 'todo' | 'habit' | 'plan' | 'thought' | 'topic' | 'rule' | 'reward' | 'settings' | 'focusRate' | 'adjustPoints'
   id?: string
   parent?: string
   date?: string
@@ -101,8 +101,8 @@ export function TextField({ label, name, value, area = false, rows = 5, autoGrow
 
 const formSignature = (form: FormData) => JSON.stringify([...form.entries()].map(([key, value]) => [key, String(value)]))
 
-export function EditorDialog({ title, leading, size, children, close, save, remove, actionsRef }: {
-  title: string; leading?: ReactNode; size?: DialogSize; children: ReactNode; close: () => void
+export function EditorDialog({ title, leading, size, children, close, save, remove, actionsRef, submitLabel = '保存' }: {
+  title: string; leading?: ReactNode; size?: DialogSize; submitLabel?: string; children: ReactNode; close: () => void
   save: (data: FormData, initial: FormData) => Promise<unknown>; remove?: () => Promise<unknown>
   actionsRef?: RefObject<EditorActions | null>
 }) {
@@ -163,7 +163,7 @@ export function EditorDialog({ title, leading, size, children, close, save, remo
         {error && <p role="alert" className="m-0 rounded-[8px] border border-solid border-[var(--tb-danger)]/25 bg-[var(--tb-danger-surface)] px-3 py-2 text-[13px] text-[var(--tb-danger)] [overflow-wrap:anywhere]">{error}</p>}
         <div className="flex flex-wrap items-center gap-2">
           {remove && <Button tone="danger" disabled={busy} onClick={() => setConfirm(true)}>删除</Button>}
-          <div className="ml-auto flex gap-2"><Button disabled={busy} onClick={dismiss}>取消</Button><Button tone="primary" disabled={busy} type="submit">保存</Button></div>
+          <div className="ml-auto flex gap-2"><Button disabled={busy} onClick={dismiss}>取消</Button><Button tone="primary" disabled={busy} type="submit">{submitLabel}</Button></div>
         </div>
       </div>}>
       <div className="grid gap-3.5">{children}</div>
@@ -180,7 +180,9 @@ export const formText = (form: FormData, name: string) => String(form.get(name) 
 export const formOptional = (form: FormData, name: string) => formText(form, name) || null
 export const formCheck = (form: FormData, name: string) => form.has(name)
 export const quiet = '!min-h-7 !gap-1 !px-2.5 !text-[12px]'
-export const signedPoints = (points: number) => (points > 0 ? '+' : '') + points + '分'
+export const signedNumber = (points: number) => (points > 0 ? '+' : '') + points
+export const signedPoints = (points: number) => signedNumber(points) + '分'
+export const pointFeedback = (title: string, points: number) => (points < 0 ? '已扣分' : '已记分') + ' · ' + title + ' ' + signedNumber(points)
 export function PointBadge({ points, size = 'sm' }: { points: number; size?: 'sm' | 'md' }) {
   if (points === 0) return null
   const positive = points > 0

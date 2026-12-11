@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { Button, Card, IconButton, Input, Textarea } from '@toolbox/ui'
 import { live } from '../model'
 import type { Thought } from '../model'
+import { manualPointRules, rewardBalance } from '../points'
 import { Icon } from './icons'
 import { dividers, localDateTime, muted, PointBadge, quiet, reveal, Section, signedPoints } from './shared'
 import type { Call, ViewProps } from './shared'
@@ -140,12 +141,12 @@ export function Thinking({ state, call, open, selected, onSelect }: ViewProps & 
 
 export function Points({ state, call, open, toast }: ViewProps) {
   const { rules, rewards, ledger } = state.docs.rewards
-  const actions = rules.filter(rule => live(rule) && rule.enabled && rule.triggerKind === 'manual_action')
+  const actions = manualPointRules(rules)
   const catalog = rewards.filter(row => live(row) && row.enabled)
   const [pending, setPending] = useState<string[]>([])
   const [hiddenRevocations, setHiddenRevocations] = useState<string[]>([])
   const activeLedger = ledger.filter(row => row.revokedAt === null && !hiddenRevocations.includes(row.id))
-  const balance = Math.max(0, activeLedger.reduce((sum, row) => sum + row.pointsDelta, 0))
+  const balance = rewardBalance({ ledger: activeLedger })
   const todayLedger = activeLedger.filter(row => row.dayKey === state.today)
   const todayEarned = todayLedger.filter(row => row.pointsDelta > 0).reduce((sum, row) => sum + row.pointsDelta, 0)
   const todaySpent = todayLedger.filter(row => row.pointsDelta < 0).reduce((sum, row) => sum + row.pointsDelta, 0)
