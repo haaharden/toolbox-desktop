@@ -179,6 +179,29 @@ it('accumulates standalone focus independently of Todo changes and settles whole
   }, undefined, () => tick)
 })
 
+it('presents committed focus sessions, hides without stopping, and recalls the same timer', async () => {
+  const { ctx } = context(await scratch())
+  const update = vi.fn(), show = vi.fn(), dispose = vi.fn()
+  const attach = vi.fn<NonNullable<PluginHostContext['window']['attachFocusHud']>>(() => ({ update, show, dispose }))
+  const service = new TodoService({ ...ctx, window: { ...ctx.window, attachFocusHud: attach } }, undefined, () => now, 'UTC')
+  await service.start()
+  try {
+    const [controls] = attach.mock.calls[0]!
+    await service.rpc.standaloneFocus({ action: 'start' })
+    expect(update).toHaveBeenLastCalledWith({ startedAt: now, todaySeconds: 0 })
+    controls.visibilityChanged(false)
+    expect(service.snapshot()).toMatchObject({ focusHudHidden: true, settings: { focusTracker: { runningStartedAt: now } } })
+    service.rpc.showFocusHud()
+    expect(show).toHaveBeenCalledOnce()
+    controls.visibilityChanged(true)
+    expect(service.snapshot().focusHudHidden).toBe(false)
+    await controls.stop()
+    expect(update).toHaveBeenLastCalledWith(null)
+    expect(service.snapshot().settings.focusTracker.runningStartedAt).toBeNull()
+  } finally { await service.stop() }
+  expect(dispose).toHaveBeenCalledOnce()
+})
+
 it('splits a persisted running focus session at midnight on startup and resets the month', async () => {
   const host = context(await scratch())
   let tick = Date.parse('2026-12-31T23:57:45Z')
@@ -190,6 +213,7 @@ it('splits a persisted running focus session at midnight on startup and resets t
   const second = new TodoService(host.ctx, undefined, () => tick, 'UTC')
   await second.start()
   try {
+    expect(second.snapshot().settings.focusTracker.sessionStartedAt).toBe(Date.parse('2026-12-31T23:57:45Z'))
     expect(second.snapshot().settings.focusTracker).toMatchObject({ dayKey: '2027-01-01', monthKey: '2027-01',
       todaySeconds: 0, monthSeconds: 0, runningStartedAt: Date.parse('2027-01-01T00:00:00Z') })
     expect(second.snapshot().docs.rewards.ledger).toMatchObject([{ pointsDelta: 2, sourceKey: 'focus-daily:2026-12-31' }])

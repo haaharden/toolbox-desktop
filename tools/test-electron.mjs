@@ -12,6 +12,7 @@ const work = await mkdtemp(join(parent, 'electron-smoke-'))
 const renderer = join(work, 'renderer')
 try {
   await Promise.all([
+    cp('apps/host/dist/focusHudPreload.cjs', join(work, 'focusHudPreload.cjs')),
     cp('apps/host/dist/preload.cjs', join(work, 'preload.cjs')),
     writeFile(join(work, 'package.json'), JSON.stringify({ name: 'toolbox-electron-smoke', version: '0.3.0', main: 'main.mjs' })),
     build({ bundle: true, entryPoints: ['tests/fixtures/electronSmoke.ts'], outfile: join(work, 'main.mjs'),
@@ -26,8 +27,12 @@ try {
       },
     }] }),
   ])
+  const profile = join(work, 'profile')
+  await mkdir(join(profile, 'Desktop', 'Self'), { recursive: true })
   async function smoke(...args) {
-    const { stdout, stderr } = await promisify(execFile)(electron, [work, '--toolbox-smoke', ...args], { timeout: 45_000, windowsHide: true, env: { ...process.env, NODE_ENV: 'test', TOOLBOX_VAULT_DIR: '', TOOLBOX_DISABLE_DEFAULT_VAULT: '1', TOOLBOX_DISABLE_OS_NOTIFICATIONS: '1' } })
+    const env = { ...process.env, USERPROFILE: profile, APPDATA: join(profile, 'Roaming'), LOCALAPPDATA: join(profile, 'Local'),
+      NODE_ENV: 'test', TOOLBOX_VAULT_DIR: '', TOOLBOX_DISABLE_DEFAULT_VAULT: '1', TOOLBOX_DISABLE_OS_NOTIFICATIONS: '1' }
+    const { stdout, stderr } = await promisify(execFile)(electron, [work, '--toolbox-smoke', ...args], { timeout: 45_000, windowsHide: true, env })
     if (stdout) process.stdout.write(stdout)
     if (stderr) process.stderr.write(stderr)
   }
@@ -35,6 +40,7 @@ try {
   await rm(renderer, { recursive: true, force: true })
   await cp('apps/host/dist/renderer', renderer, { recursive: true })
   await smoke('--todo-smoke')
+  await smoke('--focus-hud-smoke')
 } catch (error) {
   if (error.stdout) process.stdout.write(error.stdout)
   if (error.stderr) process.stderr.write(error.stderr)

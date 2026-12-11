@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import type { HostActivity, PluginHostContext } from '@toolbox/sdk'
+import type { FocusHudHandle, HostActivity, PluginHostContext } from '@toolbox/sdk'
 import { dayKey, isClockTime, localZone, wallToEpoch } from '../dates'
 import { documentKeys, live, settingsDecoder, validZone } from '../model'
 import type { DocumentKey, Documents, Settings, Snapshot, SyncStatus, Todo } from '../model'
@@ -46,6 +46,8 @@ export class TodoService {
   private remoteEmpty = false
   private revision = 0
   private quickAdd = 0
+  private focusHud?: FocusHudHandle
+  private focusHudHidden = false
   private today = ''
   private undo?: Undo
   private reminderBusy = false
@@ -101,6 +103,15 @@ export class TodoService {
     if (this.stopping) throw new Error('待办插件已停止')
     this.ready = true
     await this.change((draft, local, time) => rolloverFocus(draft.rewards, local.focusTracker, time, this.zone))
+    this.focusHud = this.ctx.window.attachFocusHud?.({
+      stop: async () => { await this.rpc.standaloneFocus({ action: 'stop' }) },
+      visibilityChanged: visible => {
+        if (this.focusHudHidden === !visible) return
+        this.focusHudHidden = !visible
+        this.publish()
+      },
+    })
+    this.updateFocusHud()
     this.bindVault()
     await this.refreshVault(false)
     if (this.stopping) return
@@ -116,6 +127,8 @@ export class TodoService {
 
   private stopScheduling() {
     this.stopping = true
+    this.focusHud?.dispose()
+    this.focusHud = undefined
     this.vault?.stopWatching()
     clearInterval(this.syncTimer)
     clearTimeout(this.reminderTimer)
@@ -141,9 +154,16 @@ export class TodoService {
     }
   }
 
+  showFocusHud() { this.focusHud?.show() }
+
+  private updateFocusHud() {
+    const { runningStartedAt, sessionStartedAt, todaySeconds } = this.settings.focusTracker
+    this.focusHud?.update(runningStartedAt === null ? null : { startedAt: sessionStartedAt ?? runningStartedAt, todaySeconds })
+  }
+
   private state(): Snapshot {
     return { docs: this.docs, settings: this.settings, hasPat: Boolean(this.pat), sync: this.sync,
-      today: this.today, quickAdd: this.quickAdd, revision: this.revision, canUndo: Boolean(this.undo), dueAlerts: this.dueAlerts,
+      today: this.today, quickAdd: this.quickAdd, focusHudHidden: this.focusHudHidden, revision: this.revision, canUndo: Boolean(this.undo), dueAlerts: this.dueAlerts,
       vault: { ...(this.vault?.status ?? { enabled: false, path: this.vaultDirectory(), lastSyncedAt: null, warning: null }) },
       canSeed: rewardCatalogEmpty(this.docs.rewards) && (!this.settings.githubSyncEnabled || this.remoteEmpty) }
   }
@@ -183,7 +203,10 @@ export class TodoService {
       !isDeepStrictEqual(this.settings.habitRemindedOn, savedSettings.habitRemindedOn) ||
       this.settings.reflectionRemindedOn !== savedSettings.reflectionRemindedOn
     )
-    if (savedSettings) this.settings = savedSettings
+    if (savedSettings) {
+      this.settings = savedSettings
+      this.updateFocusHud()
+    }
     if (documents.todos || documents.journals || savedSettings) {
       const today = dayKey(now, this.zone)
       const todoData = this.docs.todos

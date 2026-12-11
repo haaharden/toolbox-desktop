@@ -1,6 +1,7 @@
 @layer theme, utilities;
 @import 'tailwindcss/theme.css' layer(theme);
 @import '@toolbox/ui/theme.css';
+@import './focusHud.css';
 @import 'tailwindcss/utilities.css' layer(utilities) source(none);
 @source './';
 @source '../../../../packages/ui/src';

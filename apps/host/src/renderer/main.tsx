@@ -8,7 +8,6 @@ import { HostIcon } from './icons'
 import { GlobalSettings, Management, message } from './Management'
 import { PluginSurface } from './PluginSurface'
 import { TopBar } from './TopBar'
-import './styles.css'
 
 const host = window.toolboxHost
 const dark = matchMedia('(prefers-color-scheme: dark)')

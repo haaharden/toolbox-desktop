@@ -251,11 +251,15 @@ export function handlers(service: TodoService) {
       }
       settings.morningResetDate = today
     }),
+    showFocusHud: () => service.showFocusHud(),
     standaloneFocus: (value: unknown) => service.change((docs, settings, now) => {
       const p = args(value), tracker = settings.focusTracker
       rolloverFocus(docs.rewards, tracker, now, service.zone)
       switch (enumOf('start', 'stop', 'setRate')(p.action)) {
-        case 'start': tracker.runningStartedAt ??= now; break
+        case 'start':
+          tracker.runningStartedAt ??= now
+          tracker.sessionStartedAt ??= tracker.runningStartedAt
+          break
         case 'stop': stopFocus(tracker, now); break
         case 'setRate': {
           const rate = integer(p.pointsPerMinute, '每分钟积分')

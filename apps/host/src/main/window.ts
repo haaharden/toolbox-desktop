@@ -3,6 +3,7 @@ import type { Rectangle } from 'electron'
 import { join } from 'node:path'
 import type { WindowState } from '../bridge'
 import { readJson, writeAtomic } from './storage'
+import { fitToWorkArea } from './workArea'
 import { HOST_PAGE } from './protocols'
 
 const minWidth = 440
@@ -40,18 +41,7 @@ export function restoreBounds(saved: Partial<Rectangle>): Rectangle {
     && Math.min(bounds.x + bounds.width, area.x + area.width) - Math.max(bounds.x, area.x) >= minCaptionWidth)) {
     return bounds
   }
-  const intersects = bounds && matched && bounds.x < matched.x + matched.width && bounds.y < matched.y + matched.height
-    && bounds.x + bounds.width > matched.x && bounds.y + bounds.height > matched.y
-  const area = intersects ? matched : screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
-  const fitted = { width: Math.min(size.width, area.width), height: Math.min(size.height, area.height) }
-  const fitPosition = (position: number, start: number, space: number) => Math.min(Math.max(position, start), start + space)
-  const horizontalSpace = area.width - fitted.width
-  const verticalSpace = area.height - fitted.height
-  return {
-    ...fitted,
-    x: intersects ? fitPosition(bounds.x, area.x, horizontalSpace) : area.x + Math.round(horizontalSpace / 2),
-    y: intersects ? fitPosition(bounds.y, area.y, verticalSpace) : area.y + Math.round(verticalSpace / 2),
-  }
+  return fitToWorkArea(bounds, size, 'center')
 }
 
 type SavedWindow = Partial<Rectangle & WindowState> | null

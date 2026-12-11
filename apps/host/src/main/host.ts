@@ -4,6 +4,7 @@ import { stat } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
 import { app, globalShortcut, ipcMain, nativeTheme, Notification, powerMonitor, safeStorage, session, shell } from 'electron'
 import type { IpcMainInvokeEvent, NotificationConstructorOptions } from 'electron'
+import { FocusHud, readFocusHudBounds } from './focusHud'
 import { Hotkeys } from './hotkeys'
 import { PluginManager } from './pluginManager'
 import type { BuiltinPlugin } from './pluginManager'
@@ -147,8 +148,8 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
 
   const root = app.getPath('userData')
   const file = join(root, 'settings.json')
-  const [savedSettings, savedWindow] = await Promise.all([
-    readJson<Partial<Settings>>(file, {}).catch(() => ({})), readWindowBounds(root),
+  const [savedSettings, savedWindow, savedHud] = await Promise.all([
+    readJson<Partial<Settings>>(file, {}).catch(() => ({})), readWindowBounds(root), readFocusHudBounds(root),
   ])
   let settings = { ...defaults, ...savedSettings }
   if (!validUpdateRepo(settings.updateRepo)) settings.updateRepo = defaults.updateRepo
@@ -160,6 +161,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   let startupComplete = false
   const show = () => { if (launched) win.show() }
   const toggle = () => { if (launched) win.toggle() }
+  const hud = new FocusHud(dist, root, savedHud, win.window, show)
   const secrets = new SecretStore(join(root, 'secrets'), desktopCipher)
   const notifications = new Set<Notification>()
   const hotkeys = new Hotkeys(globalShortcut)
@@ -192,7 +194,8 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
         void Promise.resolve().then(callback).catch(console.warn)
       }),
       unregisterHotkeys: () => hotkeys.unregister(id),
-      window: { show, hide: win.minimize, toggle, focusPlugin: focus },
+      window: { show, hide: win.minimize, toggle, focusPlugin: focus,
+        attachFocusHud: id === 'todo' ? controls => hud.attach(controls) : undefined },
       emit: (event, payload) => {
         if (!win.window.isDestroyed()) win.window.webContents.send('tb:event', id, event, payload)
       },
@@ -308,6 +311,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     event.preventDefault()
     if (exiting) return
     exiting = true
+    hud.shutdown()
     win.window.off('focus', focusPlugins)
     powerMonitor.off('suspend', suspendPlugins)
     powerMonitor.off('resume', resumePlugins)
@@ -315,7 +319,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     globalShortcut.unregisterAll()
     const timeout = setTimeout(() => app.exit(0), 4_000)
     const stopPlugins = startup.catch(() => {}).then(() => manager.stop())
-    void Promise.allSettled([stopPlugins, updater.stop(), win.stop(), updating]).then(() => {
+    void Promise.allSettled([stopPlugins, updater.stop(), win.stop(), hud.flushed(), updating]).then(() => {
       clearTimeout(timeout)
       stopped = true
       app.quit()

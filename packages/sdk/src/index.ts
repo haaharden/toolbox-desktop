@@ -110,7 +110,24 @@ export interface SecretAccess {
   delete(key: string): Promise<void>
 }
 
+export interface FocusTimer {
+  startedAt: number
+  todaySeconds: number
+}
+
+export interface FocusHudHandle {
+  update(timer: FocusTimer | null): void
+  show(): void
+  dispose(): void
+}
+
+export interface FocusHudControls {
+  stop(): Promise<void>
+  visibilityChanged(visible: boolean): void
+}
+
 export interface PluginWindow {
+  attachFocusHud?(controls: FocusHudControls): FocusHudHandle
   show(): void
   hide(): void
   toggle(): void

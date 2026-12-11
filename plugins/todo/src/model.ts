@@ -164,7 +164,7 @@ const nonnegative: Decoder<number> = (v, p) => {
   return n >= 0 ? n : invalid(p)
 }
 const focusTracker = object({ dayKey: text, todaySeconds: zero, monthKey: text, monthSeconds: zero,
-  runningStartedAt: nullableInt, pointsPerMinute: defaultTo(nonnegative, 1), settledDays: dates })
+  sessionStartedAt: omitUndefined(integer), runningStartedAt: nullableInt, pointsPerMinute: defaultTo(nonnegative, 1), settledDays: dates })
 export const settingsDecoder: Decoder<Settings> = (v, p) => object({ githubSyncEnabled: flag, githubSyncRepo: text, showDone: yes,
   lastSyncAt: nullableInt, collapsedTasks: dates, habitRemindedOn: defaultTo((value, path) => Object.fromEntries(
     Object.entries(record(value, path)).map(([id, day]) => [id, string(day, path)])), () => ({})),
@@ -180,5 +180,5 @@ export interface DueAlerts {
 }
 export interface Snapshot {
   docs: Documents; settings: Settings; hasPat: boolean; sync: SyncStatus; canSeed: boolean; canUndo: boolean
-  today: string; quickAdd: number; revision: number; vault: VaultStatus; dueAlerts: DueAlerts
+  today: string; quickAdd: number; revision: number; focusHudHidden: boolean; vault: VaultStatus; dueAlerts: DueAlerts
 }

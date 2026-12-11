@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
-import { Button, Checkbox, DatePicker, IconButton, Input, TimePicker } from '@toolbox/ui'
+import { Button, Checkbox, DatePicker, formatElapsedTime, IconButton, Input, TimePicker } from '@toolbox/ui'
 import { addDays, dayKey, defaultTodoReminder, localZone, reminderDisplay, scheduledTodoDay, wallParts } from '../dates'
 import { live } from '../model'
 import type { Habit, Snapshot, Todo } from '../model'
@@ -70,11 +70,8 @@ function duration(seconds: number) {
   const minutes = Math.floor(seconds / 60)
   return minutes >= 60 ? Math.floor(minutes / 60) + 'h ' + minutes % 60 + 'm' : minutes + 'm'
 }
-function stopwatch(seconds: number) {
-  return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
-}
 
-function FocusWidget({ tracker, call, open }: { tracker: Snapshot['settings']['focusTracker']; call: Call; open: Open }) {
+function FocusWidget({ tracker, hudHidden, call, open }: { hudHidden: boolean; tracker: Snapshot['settings']['focusTracker']; call: Call; open: Open }) {
   const [now, setNow] = useState(Date.now)
   const [pending, setPending] = useState(false)
   const running = tracker.runningStartedAt !== null
@@ -86,6 +83,8 @@ function FocusWidget({ tracker, call, open }: { tracker: Snapshot['settings']['f
   }, [running])
 
   const elapsed = tracker.runningStartedAt === null ? 0 : Math.max(0, Math.floor((now - tracker.runningStartedAt) / 1000))
+  const sessionStart = tracker.sessionStartedAt ?? tracker.runningStartedAt
+  const sessionSeconds = sessionStart === null ? 0 : Math.max(0, Math.floor((now - sessionStart) / 1000))
   const todayTotal = tracker.todaySeconds + elapsed
   const monthTotal = tracker.monthSeconds + elapsed
   const projectedPoints = Math.floor(todayTotal / 60) * tracker.pointsPerMinute
@@ -111,9 +110,13 @@ function FocusWidget({ tracker, call, open }: { tracker: Snapshot['settings']['f
         <span>{running ? '停止专注' : '开始专注'}</span>
       </Button>
 
+      {running && hudHidden && <Button tone="quiet" onClick={() => { void call('showFocusHud').catch(() => {}) }}>
+        <Icon name="eye" className="size-3.5" />显示浮窗
+      </Button>}
+
       <div className="flex min-w-0 flex-1 flex-col items-end gap-0.5 text-right">
         {running ? <span className="font-[family-name:var(--tb-display)] text-[20px] leading-none font-semibold tracking-[-0.025em] text-[var(--tb-text)] tabular-nums">
-          {stopwatch(elapsed)}
+          {formatElapsedTime(sessionSeconds)}
         </span> : tracker.pointsPerMinute > 0 && <span className="text-[11px] leading-none font-medium tabular-nums text-[var(--tb-gold)]">
           {projectedPoints > 0 ? `预计 +${projectedPoints}分` : `${tracker.pointsPerMinute} 分/分钟`}
         </span>}
@@ -576,7 +579,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
       </section>
 
       <aside className="grid min-w-0 gap-3.5">
-        <FocusWidget tracker={state.settings.focusTracker} {...{ call, open }} />
+        <FocusWidget tracker={state.settings.focusTracker} hudHidden={state.focusHudHidden} {...{ call, open }} />
         <div className="grid min-w-0 gap-4 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-4 shadow-[var(--tb-shadow-sm)]">
           <HabitList {...{ state, call, open, toast }} />
           <div className="border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-3.5">

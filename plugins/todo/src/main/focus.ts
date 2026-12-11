@@ -15,9 +15,12 @@ function accumulate(tracker: Tracker, end: number) {
 export function stopFocus(tracker: Tracker, now: number) {
   accumulate(tracker, now)
   tracker.runningStartedAt = null
+  delete tracker.sessionStartedAt
 }
 
 export function rolloverFocus(data: Documents['rewards'], tracker: Tracker, now: number, zone: string) {
+  // Daily accounting advances at midnight. Keep the original session clock for the HUD.
+  if (tracker.runningStartedAt !== null) tracker.sessionStartedAt ??= tracker.runningStartedAt
   const today = dayKey(now, zone)
   const setDay = (date: string) => {
     tracker.dayKey = date

@@ -6,6 +6,12 @@ export type { DatePickerProps, SelectOption, SelectProps, TimePickerProps, TimeP
 export { Drawer } from './drawer'
 export type { DrawerProps, DrawerSize } from './drawer'
 
+const pad = (n: number) => String(n).padStart(2, '0')
+export function formatElapsedTime(seconds: number) {
+  const hours = Math.floor(seconds / 3600)
+  return (hours ? hours + ':' : '') + pad(Math.floor(seconds / 60) % 60) + ':' + pad(seconds % 60)
+}
+
 const classes = (...list: (string | undefined | false)[]) => list.filter(Boolean).join(' ')
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--tb-warm)]'
 const field = 'box-border min-w-0 w-full rounded-[var(--tb-radius-sm)] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface-subtle)] px-3 py-2 font-[inherit] text-[14px] leading-[1.55] text-[var(--tb-text)] placeholder:text-[var(--tb-subtle)] transition-[background-color,border-color,box-shadow] duration-150 motion-reduce:transition-none hover:border-[var(--tb-control-border)] focus:border-[var(--tb-warm)] focus:bg-[var(--tb-surface)] focus:outline-none focus:ring-3 focus:ring-[var(--tb-warm-surface)] disabled:opacity-55'

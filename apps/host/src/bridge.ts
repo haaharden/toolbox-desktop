@@ -1,4 +1,4 @@
-import type { PluginManifest, ThemeMode } from '@toolbox/sdk'
+import type { FocusTimer, PluginManifest, ResolvedTheme, ThemeMode } from '@toolbox/sdk'
 
 export interface InstalledPlugin extends PluginManifest {
   enabled: boolean
@@ -71,6 +71,23 @@ export interface ToolboxHost {
   close(): Promise<void>
 }
 
+export const hudPresets = {
+  S: { width: 156, height: 48 },
+  M: { width: 216, height: 64 },
+  L: { width: 296, height: 92 },
+} as const
+export type HudSize = keyof typeof hudPresets
+export interface HudSnapshot extends FocusTimer { theme: ResolvedTheme; hovered: boolean }
+export interface FocusHudBridge {
+  snapshot(): Promise<HudSnapshot | null>
+  subscribe(listener: (state: HudSnapshot) => void): () => void
+  ready(): Promise<void>
+  setPresetSize(preset: HudSize): Promise<void>
+  hideHud(): Promise<void>
+  stopFocus(): Promise<void>
+  focusMain(): Promise<void>
+}
+
 declare global {
-  interface Window { toolboxHost: ToolboxHost }
+  interface Window { toolboxHost: ToolboxHost; focusHud: FocusHudBridge }
 }

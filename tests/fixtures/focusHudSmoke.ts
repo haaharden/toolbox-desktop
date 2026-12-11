@@ -1,0 +1,180 @@
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { once } from 'node:events'
+import { promisify } from 'node:util'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { app, BrowserWindow, screen } from 'electron'
+import { hudPresets } from '../../apps/host/src/bridge'
+import type { HudSize } from '../../apps/host/src/bridge'
+import { launch } from '../../apps/host/src/main/host'
+import { dayKey } from '../../plugins/todo/src/dates'
+import type { Snapshot } from '../../plugins/todo/src/model'
+
+async function until(check: () => unknown | Promise<unknown>, label: string) {
+  const start = Date.now()
+  while (Date.now() - start < 5000) {
+    if (await check()) return
+    await delay(30)
+  }
+  assert.fail('Focus HUD timed out: ' + label)
+}
+
+async function checkNativeFrame(hud: BrowserWindow) {
+  if (process.platform !== 'win32') return
+  const bytes = hud.getNativeWindowHandle()
+  const hwnd = bytes.length === 8 ? bytes.readBigUInt64LE() : bytes.readUInt32LE()
+  const script = `Add-Type -Name HudFrame -Namespace Toolbox -MemberDefinition @'
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+public struct Rect { public int Left, Top, Right, Bottom; }
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr wp, IntPtr lp);
+public static long[] HitTest(IntPtr hwnd) {
+  SetThreadDpiAwarenessContext((IntPtr)(-4));
+  Rect r; GetWindowRect(hwnd, out r);
+  int y = (r.Top + r.Bottom) / 2;
+  int[] points = { r.Left + 1, (r.Left + r.Right) / 2, r.Right - 2 };
+  return Array.ConvertAll(points, x => SendMessage(hwnd, 0x84, IntPtr.Zero, (IntPtr)((y << 16) | (x & 65535))).ToInt64());
+}
+'@
+[Toolbox.HudFrame]::HitTest([IntPtr] ${hwnd})`
+  const { stdout } = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 8000 })
+  assert.deepEqual(stdout.trim().split(/\s+/).map(Number), [10, 2, 11], 'Windows should resize from the edges and drag from the timer')
+}
+
+export async function focusHudSmoke() {
+  const data = join(import.meta.dirname, 'hud-userdata')
+  const pluginData = join(data, 'plugins', 'todo', 'data')
+  mkdirSync(pluginData, { recursive: true })
+  app.setPath('userData', data)
+  const startedAt = Date.now() - 4345_000
+  writeFileSync(join(data, 'settings.json'), JSON.stringify({ theme: 'dark', accelerator: 'Ctrl+Alt+Shift+F9' }))
+  writeFileSync(join(pluginData, 'settings.json'), JSON.stringify({ vaultEnabled: false,
+    focusTracker: { runningStartedAt: startedAt, dayKey: dayKey(startedAt), monthKey: dayKey(startedAt).slice(0, 7) } }))
+  const host = await launch()
+  assert(host)
+  const main = host.win.window
+  const mainJS = (script: string) => main.webContents.executeJavaScript(script)
+  const snapshot = () => host.manager.invoke('todo', host.manager.list()[0]!.revision, 'state', {}) as Promise<Snapshot>
+  const clickMain = (selector: string) => mainJS('document.querySelector(' + JSON.stringify(selector) + ').click()')
+  const getHud = () => BrowserWindow.getAllWindows().find(w => w !== main && w.isVisible())
+  async function visibleHud() {
+    await until(() => !!getHud(), 'visible window')
+    return getHud()!
+  }
+  let hud = await visibleHud()
+  const js = (script: string) => hud.webContents.executeJavaScript(script)
+  const tap = async (selector: string) => {
+    // Use the button location to exercise DOM hit testing and the real preload.
+    hud.focus()
+    const rect = await js('document.querySelector(' + JSON.stringify(selector) + ').getBoundingClientRect().toJSON()')
+    const point = { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) }
+    hud.webContents.sendInputEvent({ type: 'mouseMove', ...point })
+    hud.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point })
+    hud.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...point })
+  }
+  const hover = async (inside: boolean) => {
+    const cursor = screen.getCursorScreenPoint()
+    const { workArea: area } = screen.getDisplayNearestPoint(cursor)
+    const { width, height } = hud.getBounds()
+    // Move the test window instead of moving the user's pointer.
+    hud.setPosition(inside ? cursor.x - Math.round(width / 2) : area.x + (cursor.x < area.x + area.width / 2 ? area.width - width - 20 : 20),
+      inside ? cursor.y - Math.round(height / 2) : area.y + 20)
+    await until(() => js(`document.querySelector('.focus-hud').dataset.hovered === '${inside}' && getComputedStyle(document.querySelector('.hud-tools')).opacity === '${inside ? 1 : 0}'`), 'hover ' + inside)
+    await js(`Promise.all(document.querySelector('.hud-clock').getAnimations().map(a => a.finished))`)
+  }
+  const sizeIs = (width: number, height: number) => js(`Math.abs(innerWidth - ${width}) <= 1 && Math.abs(innerHeight - ${height}) <= 1`)
+  async function checkLayout(controls: boolean) {
+    const report = await js(`(() => {
+      const clock = document.querySelector('.hud-clock span').getBoundingClientRect();
+      const regions = [...document.querySelectorAll('.hud-dot,.hud-clock span${controls ? ',.hud-tools button' : ''}')].map(el => el.getBoundingClientRect());
+      const fits = regions.every(r => r.width > 0 && r.height > 0 && r.x >= 0 && r.y >= 0 && r.right <= innerWidth && r.bottom <= innerHeight);
+      const buttons = [...document.querySelectorAll('.hud-tools button')];
+      return { fits, separate: ${controls} ? buttons.every(el => clock.bottom <= el.getBoundingClientRect().top + 1) : true,
+        hit: ${controls} ? buttons.every(el => { const r = el.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('button') === el && getComputedStyle(el).webkitAppRegion === 'no-drag' }) : true,
+        drag: getComputedStyle(document.querySelector('.hud-face')).webkitAppRegion, size: [innerWidth,innerHeight],
+        overflow: document.documentElement.scrollWidth > innerWidth || document.documentElement.scrollHeight > innerHeight };
+    })()`)
+    assert(report.fits && report.separate && report.hit && report.drag === 'drag' && !report.overflow, JSON.stringify(report))
+  }
+  const shotDir = process.env.TOOLBOX_HUD_SCREENSHOT_DIR
+  async function shot(name: string) {
+    if (!shotDir) return
+    await mkdir(resolve(shotDir), { recursive: true })
+    const image = await hud.webContents.capturePage()
+    assert(!image.isEmpty())
+    await writeFile(join(resolve(shotDir), name + '.png'), image.toPNG())
+  }
+  assert(hud.isAlwaysOnTop() && hud.isResizable())
+  assert(!hud.isFocused(), 'automatically showing the HUD must preserve focus')
+  assert.equal(await js('typeof window.toolboxHost + "/" + typeof window.require'), 'undefined/undefined')
+  assert.match(await js('document.querySelector("[role=timer]").textContent'), /^1:12:\d\d$/)
+  await assert.rejects(js('window.focusHud.setPresetSize("XL")'), /无效/)
+  await hover(false)
+  await checkNativeFrame(hud)
+  for (const theme of ['dark', 'light']) {
+    await mainJS(`window.toolboxHost.updateSettings({theme: '${theme}'})`)
+    await until(() => js(`getComputedStyle(document.documentElement).colorScheme === '${theme}'`), theme)
+    for (const key of ['S', 'M', 'L'] as HudSize[]) {
+      await hover(true)
+      await checkLayout(true)
+      await tap('[data-preset="' + key + '"]')
+      const { width, height } = hudPresets[key]
+      await until(() => sizeIs(width, height), 'preset ' + key)
+      await hover(false)
+      await checkLayout(false)
+      await shot(theme + '-' + key)
+      await hover(true)
+      await checkLayout(true)
+      await shot(theme + '-' + key + '-controls')
+    }
+  }
+  for (const [width, height] of [[148, 48], [148, 140], [380, 48], [380, 140], [239, 77]] as const) {
+    hud.setSize(width, height)
+    await until(() => sizeIs(width, height), 'free resize ' + [width, height])
+    await hover(false)
+    await checkLayout(false)
+    await hover(true)
+    await checkLayout(true)
+  }
+  main.minimize()
+  await tap('[aria-label="回到主窗口"]')
+  await until(() => main.isVisible() && !main.isMinimized(), 'restore main')
+  await hover(true)
+  const previous = hud.getBounds()
+  await tap('[aria-label="隐藏浮窗"]')
+  await until(() => hud.isDestroyed(), 'hide')
+  assert.equal((await snapshot()).settings.focusTracker.sessionStartedAt, startedAt)
+  await until(async () => {
+    const saved = JSON.parse(await readFile(join(data, 'focus-hud.json'), 'utf8').catch(() => '{}'))
+    return ['x', 'y', 'width', 'height'].every(key => saved[key] === previous[key as keyof typeof previous])
+  }, 'saved geometry')
+  await until(() => mainJS(`!![...document.querySelectorAll('[data-standalone-focus] button')].find(b => b.textContent.includes('显示浮窗'))`), 'recall button')
+  await mainJS(`[...document.querySelectorAll('[data-standalone-focus] button')].find(b => b.textContent.includes('显示浮窗')).click()`)
+  hud = await visibleHud()
+  const restored = hud.getBounds()
+  const { workArea } = screen.getDisplayMatching(previous)
+  assert.equal(restored.width, previous.width)
+  assert.equal(restored.height, previous.height)
+  assert(Math.abs(restored.x - Math.min(Math.max(previous.x, workArea.x), workArea.x + workArea.width - previous.width)) <= 1)
+  assert(Math.abs(restored.y - Math.min(Math.max(previous.y, workArea.y), workArea.y + workArea.height - previous.height)) <= 1)
+  await hover(true)
+  await tap('[aria-label="停止专注"]')
+  await until(() => hud.isDestroyed(), 'stop in HUD')
+  assert.equal((await snapshot()).settings.focusTracker.runningStartedAt, null)
+  await clickMain('[data-focus-toggle]')
+  hud = await visibleHud()
+  assert.match(await js('document.querySelector("[role=timer]").textContent'), /^00:\d\d$/)
+  await clickMain('[data-focus-toggle]')
+  await until(() => hud.isDestroyed(), 'stop in main')
+  await clickMain('[data-focus-toggle]')
+  hud = await visibleHud()
+  const closed = once(main, 'closed', { signal: AbortSignal.timeout(5000) })
+  main.close()
+  await closed
+  assert(hud.isDestroyed(), 'closing the main window must synchronously destroy the HUD')
+  console.log('Focus HUD | native window, live themes, six preset views, free sizing, hover controls, recall, session stop and main-window teardown passed')
+}
