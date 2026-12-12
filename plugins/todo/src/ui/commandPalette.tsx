@@ -42,7 +42,6 @@ type PaletteProps = {
 }
 
 function collectItems(state: Snapshot, actions: PaletteProps['actions']): PaletteItem[] {
-  const { githubSyncEnabled, githubSyncRepo } = state.settings
   const items: PaletteItem[] = [
     { id: 'act:new-todo', group: commands, title: '新建待办', subtitle: '打开添加待办输入框', icon: 'plus', run: actions.newTodo },
     { id: 'act:focus', group: commands, title: '开始专注', subtitle: '启动独立计时器', icon: 'play', run: actions.startFocus },
@@ -52,7 +51,7 @@ function collectItems(state: Snapshot, actions: PaletteProps['actions']): Palett
     { id: 'act:new-topic', group: commands, title: '新建反思主题', icon: 'reflections', run: actions.newTopic },
     { id: 'act:settings', group: commands, title: '打开待办设置', icon: 'settings', run: actions.openSettings },
     { id: 'act:vault', group: commands, title: '打开明文目录', subtitle: state.vault.path, icon: 'folder', run: actions.openVault },
-    { id: 'act:sync', group: commands, title: '同步云端', subtitle: githubSyncEnabled ? githubSyncRepo : '打开设置，启用 GitHub 同步', icon: 'sync', run: githubSyncEnabled ? actions.syncCloud : actions.openSettings },
+    { id: 'act:sync', group: commands, title: '同步云端', subtitle: '全局云同步 · Google Drive', icon: 'sync', run: actions.syncCloud },
   ]
   const rows = state.docs.todos.todos.filter(row => live(row) && !row.done)
   for (const row of rows) {

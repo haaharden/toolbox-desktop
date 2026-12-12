@@ -278,9 +278,10 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     setEnabled: async (id: string, enabled: boolean) => {
       if (typeof enabled !== 'boolean') throw new Error('插件状态无效')
       await startup
-      await manager.setEnabled(id, enabled)
-      await manager.prepareCloud()
-      await cloud.start()
+      await cloud.reconfigure(async () => {
+        await manager.setEnabled(id, enabled)
+        await manager.prepareCloud()
+      })
     },
     activate: async (id: string, revision: string) => {
       if (typeof revision !== 'string') throw new Error('缺少插件版本标识')

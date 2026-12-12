@@ -13,6 +13,7 @@ interface Settings {
   owned: string[]
   legacy?: boolean
   signedOut?: boolean
+  switching?: boolean
 }
 const loginMessage = '授权已失效或账号有变，请重新连接原账号'
 export class Cloud implements CloudControl {
@@ -38,7 +39,17 @@ export class Cloud implements CloudControl {
     return new Replica(join(this.root, account), adapter)
   }
   async load() {
+    try {
+      await this.loadCredentials()
+    } catch {
+      // A damaged credential or index must never prevent offline use or enable another source.
+      this.credentials = undefined
+      this.view.error = '无法读取云同步设置，请重新连接'
+    }
+  }
+  private async loadCredentials() {
     this.config = await readJson(this.file, this.config)
+    verify(Array.isArray(this.config.enabled) && Array.isArray(this.config.owned))
     if (!this.config.signedOut) {
       const value = await this.vault.get('google')
       if (value) this.credentials = JSON.parse(value)
@@ -56,10 +67,11 @@ export class Cloud implements CloudControl {
     this.ready = true
     this.view.rows = await Promise.all(this.adapters().map(async a => ({
       id: a.id, title: a.title, enabled: this.active(a.id), history: [],
-      ...(this.config.account ? await this.replica(a).status() : {}),
+      ...(this.config.account && this.active(a.id) ? await this.replica(a).status().catch(() => ({ error: '同步记录损坏，已保留本机内容' })) : {}),
     })))
     this.view.connected = !!this.credentials
     this.view.legacy = this.config.legacy
+    this.view.switching = this.config.switching
     this.changed()
     this.schedule(100)
   }
@@ -75,6 +87,19 @@ export class Cloud implements CloudControl {
     clearTimeout(this.timer)
     if (this.ready && this.credentials && this.config.enabled.length && !this.controller.signal.aborted)
       this.timer = setTimeout(() => { void this.sync() }, ms)
+  }
+  async reconfigure(update: () => Promise<void>) {
+    verify(!this.mutating)
+    this.mutating = true
+    this.stop()
+    try {
+      await this.activeRun
+      await update()
+    } finally {
+      this.controller = new AbortController()
+      this.mutating = false
+      await this.start()
+    }
   }
   stop() {
     clearTimeout(this.timer)
@@ -124,6 +149,7 @@ export class Cloud implements CloudControl {
         } catch (error) {
           signal.throwIfAborted()
           if (error instanceof NeedsLogin) throw error
+          Object.assign(row, await replica.status().catch(() => ({})))
           row.error = error instanceof InvalidData ? '文件不完整或版本不兼容，已保留原数据' :
             !row.success ? '首次合并未完成，请检查网络和原同步源后重试' : '同步未完成，请重试'
           this.view.pending = true
@@ -137,6 +163,7 @@ export class Cloud implements CloudControl {
     }).finally(() => {
       this.view.running = undefined
       this.activeRun = undefined
+      this.view.pending ||= this.view.rows.some(row => row.enabled && !!row.error)
       this.changed()
       this.schedule(this.view.pending ? 30_000 : 180_000)
     })
@@ -166,9 +193,16 @@ export class Cloud implements CloudControl {
         const account = await drive.identify()
         signal.throwIfAborted()
         // Credentials are pinned to this account before any group can run.
-        this.view.switching = !!this.config.account && account !== this.config.account
-        await this.save({ ...this.config, enabled: [], account, signedOut: false, legacy: false })
-        await this.vault.set('google', JSON.stringify(grant))
+        const switching = this.config.switching || (!!this.config.account && account !== this.config.account)
+        const previous = this.config
+        await this.save({ ...previous, enabled: [], account, signedOut: false, legacy: false, switching })
+        try {
+          signal.throwIfAborted()
+          await this.vault.set('google', JSON.stringify(grant))
+        } catch (error) {
+          await this.save(previous)
+          throw error
+        }
         this.credentials = grant
         this.view.consent = true
       } else if (action === 'disconnect') {
@@ -182,8 +216,8 @@ export class Cloud implements CloudControl {
         verify(this.credentials && ['enable', 'disable'].includes(action) && Array.isArray(scopes) && scopes.length &&
           scopes.every(id => this.adapters().some(a => a.id === id)))
         const on = action === 'enable'
-        const enabled = on ? [...new Set([...this.config.enabled, ...scopes])] : this.config.enabled.filter(id => !scopes.includes(id))
-        await this.save({ ...this.config, legacy: false, enabled, owned: [...new Set([...this.config.owned, ...scopes])] })
+        const enabled = on ? [...new Set(scopes)] : this.config.enabled.filter(id => !scopes.includes(id))
+        await this.save({ ...this.config, switching: false, legacy: false, enabled, owned: [...new Set([...this.config.owned, ...scopes])] })
         this.view.consent = false
         this.view.switching = false
       }
@@ -192,6 +226,7 @@ export class Cloud implements CloudControl {
     } finally {
       if (signal.aborted) this.controller = new AbortController()
       this.mutating = this.view.authorizing = false
+      this.view.pending = !!this.credentials && !!this.config.enabled.length
       await this.start()
     }
   }

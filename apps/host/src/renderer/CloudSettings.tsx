@@ -17,7 +17,7 @@ export function CloudSettings({ state }: { state: CloudState }) {
     setFailed(false)
     void window.toolboxHost.cloud(...args).catch(() => setFailed(true))
   }
-  const begin = () => { setChosen(state.rows.map(r => r.id)); setReview(true) }
+  const begin = () => { setChosen(state.switching ? [] : state.rows.map(r => r.id)); setReview(true) }
   useEffect(() => { if (state.consent) begin() }, [state.consent])
   const { connected, authorizing, running, pending, error } = state
   const busy = authorizing || !!running
@@ -27,7 +27,7 @@ export function CloudSettings({ state }: { state: CloudState }) {
       <div>
         <h2 className="m-0 text-[15px] font-semibold">云同步 <span className="ml-1 font-normal text-[var(--tb-muted)]">Google Drive</span></h2>
         <div role="status" className={quiet}>{authorizing ? '请在浏览器中完成登录' : connected ?
-          running ? `正在同步 · ${running}` : error ? '同步暂停' : state.legacy ? '已沿用阅读授权，仅同步阅读' : pending ? '有更改待同步' : ready.length ? '已连接，自动同步已开启' : '已连接，尚未开启同步' : '在电脑和手机间同步待办、习惯与书架。仅访问 Toolbox 的应用数据。'}</div>
+          running ? `正在同步 · ${running}` : error ? '同步暂停' : state.legacy ? '已沿用阅读授权，仅同步阅读' : pending ? '有更改待同步' : ready.length ? '已连接，自动同步已开启' : '已连接，尚未开启同步' : '在电脑和手机间同步待办、习惯与阅读。仅访问 Toolbox 的应用数据。'}</div>
       </div>
       {authorizing ? <Button className={compact} onClick={() => command('cancel')}>取消登录</Button> : !connected ?
         <Button className={compact} tone="primary" onClick={() => command('login')}>连接 Google Drive</Button> :
@@ -35,7 +35,7 @@ export function CloudSettings({ state }: { state: CloudState }) {
     </div>
     {(error || failed) && <p role="alert" className="text-[var(--tb-warning)]">{error || '操作未完成，请重试'}</p>}
     {connected && <>
-      {review && <p className={quiet}>{state.switching && '当前账号已改变。本机可能有上个账号的数据，请谨慎选择。'}同意后会备份本机内容，核对旧来源，再与此账号合并并自动上传所选数据。原云端文件会保留，旧版 GitHub 同步将暂停。</p>}
+      {review && <p className={quiet}>{state.switching && '当前账号已改变。本机可能有上个账号的数据，请谨慎选择。'}同意后会备份本机内容，核对旧来源，再与此账号合并并自动上传所选数据。原云端文件会保留，旧版同步将暂停。</p>}
       {state.rows.map(group => <div key={group.id} className={line}>
         <div className={row}>
           <div className="min-w-36 flex-1"><strong>{group.title}</strong>
@@ -46,7 +46,7 @@ export function CloudSettings({ state }: { state: CloudState }) {
             onChange={event => {
               const on = event.currentTarget.checked
               if (review) setChosen(on ? [...chosen, group.id] : chosen.filter(x => x !== group.id))
-              else if (on) { setChosen([group.id]); setReview(true) }
+              else if (on) { setChosen([...ready.map(r => r.id), group.id]); setReview(true) }
               else command('disable', [group.id])
             }} />
         </div>

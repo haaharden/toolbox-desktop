@@ -8,6 +8,7 @@ import { readJson, writeAtomic } from './storage'
 interface RecordData { v: 1; scope: string; epoch: string; parents: string[]; data: unknown }
 interface Checkpoint extends Index {
   nodes: Record<string, RecordData>
+  retired?: string[]
   epoch?: string
   fingerprint?: string
   success?: number
@@ -49,11 +50,13 @@ export class Replica {
     const first = !state.success
     const files = await drive.collection(prefixFor(a), state)
     const names = files.names().filter(n => n.startsWith('r-'))
-    const parents = new Set<string>()
+    const retired = new Set(state.retired)
+    const parents = new Set(retired)
     let epoch = ''
     // Reader v1 owns its own immutable record format and lazy body downloads.
     if (!a.prefix) {
       for (const key of names) {
+        if (retired.has(key)) continue
         const node: RecordData = state.nodes[key] ?? JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await files.read(key)))
         verify(node.v === 1 && node.scope === a.id && Array.isArray(node.parents) && node.data &&
           (node.epoch === '' || /^\d{12}-[a-f0-9]{32}$/.test(node.epoch)))
@@ -84,7 +87,11 @@ export class Replica {
       const key = 'r-' + hash(bytes)
       await files.put(key, bytes)
       state.nodes[key] = node
+      heads.forEach(parent => parents.add(parent))
     }
+    // Obsolete payloads stay in Drive. Only their hashes are needed to recognize current heads.
+    for (const parent of parents) delete state.nodes[parent]
+    state.retired = [...parents]
     files.check()
     const saved = await a.apply(local, result, files.check)
     files.check()

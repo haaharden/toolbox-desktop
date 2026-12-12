@@ -11,7 +11,7 @@ import { Edit } from './editors'
 import { Icon } from './icons'
 import { Plans } from './plans'
 import { Reflections } from './reflections'
-import { errorText, localDateTime } from './shared'
+import { errorText } from './shared'
 import type { Call, DrawerTarget, Editor, Open } from './shared'
 import { taskRange, Tasks } from './tasks'
 import type { QuickReminder, TaskRange } from './tasks'
@@ -68,13 +68,10 @@ function isEditableTarget(target: EventTarget | null) {
 
 const utilityButton = 'grid size-7 shrink-0 cursor-pointer place-items-center rounded-[8px] border-0 bg-transparent p-0 text-[var(--tb-muted)] transition-[background-color,color,transform] duration-150 hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] active:scale-95 disabled:cursor-default disabled:opacity-45'
 
-function SyncButton({ state, running, enabled, warnings, syncStatus, onManualSync, open }: {
-  state?: Snapshot; running: boolean; enabled: boolean; warnings: string[]; syncStatus: string
-  onManualSync: () => void; open: Open
-}) {
-  return <button type="button" aria-label="同步" title={warnings.join('\n') || syncStatus} disabled={!state || running}
-    onClick={() => { if (!enabled || warnings.length) open({ type: 'settings' }); else onManualSync() }} className={utilityButton}>
-    <Icon name={warnings.length && !running ? 'alert' : 'sync'} className={'size-3.5 ' + (running ? 'motion-safe:animate-spin' : '')} />
+function SyncButton({ state, onManualSync }: { state?: Snapshot; onManualSync: () => void }) {
+  return <button type="button" aria-label="同步" title="全局云同步 · Google Drive" disabled={!state}
+    onClick={onManualSync} className={utilityButton}>
+    <Icon name="sync" className="size-3.5" />
   </button>
 }
 
@@ -103,13 +100,6 @@ function WorkspaceNav({
     reflections: docs.journals.reflectionTopics.filter(item => live(item) && !item.archived).length,
     thinking: docs.thoughts.thoughts.filter(live).length,
   }), [docs])
-
-  const warnings = Object.values(state?.sync.warnings ?? {}).map(errorText)
-  const running = state?.sync.running ?? false
-  const enabled = state?.settings.githubSyncEnabled ?? false
-  const lastSync = state?.settings.lastSyncAt
-  const syncStatus = running ? '正在同步' : warnings.length ? '同步有警告' : !enabled ? '未启用同步'
-    : lastSync != null ? `上次同步 ${localDateTime.format(lastSync)}` : '等待首次同步'
 
   const sidebarStyle = { '--todo-sidebar-w': `${collapsed ? 52 : sidebarWidth}px` } as CSSProperties
   const railLabel = collapsed ? ' min-[840px]:sr-only' : ''
@@ -147,14 +137,13 @@ function WorkspaceNav({
       })}
     </nav>
 
-    <span role="status" className="sr-only">{syncStatus}</span>
 
     <div className={'ml-auto flex min-w-0 shrink-0 items-center gap-0.5 min-[840px]:mt-auto min-[840px]:ml-0 min-[840px]:border-0 min-[840px]:border-t min-[840px]:border-solid min-[840px]:border-[var(--tb-border)] min-[840px]:pt-3 ' +
       (collapsed ? 'min-[840px]:flex-col min-[840px]:justify-center' : 'min-[840px]:justify-end min-[840px]:gap-1')}>
       <button type="button" aria-label="搜索" title="搜索与命令 (Ctrl+K)" disabled={!state} onClick={onOpenPalette} className={utilityButton + ' min-[840px]:hidden'}>
         <Icon name="search" className="size-3.5" />
       </button>
-      <SyncButton {...{ state, running, enabled, warnings, syncStatus, onManualSync, open }} />
+      <SyncButton {...{ state, onManualSync }} />
       <button type="button" aria-label="待办设置" title="待办设置" disabled={!state} onClick={() => open({ type: 'settings' })} className={utilityButton}>
         <Icon name="settings" className="size-3.5" />
       </button>
@@ -329,13 +318,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
 
 
 
-  const onManualSync = useCallback(() => {
-    void call('sync').then(result => {
-      const snap = result as Snapshot | undefined
-      const warningCount = Object.keys(snap?.sync?.warnings ?? {}).length
-      toast(warningCount > 0 ? '同步完成，存在警告' : '同步完成')
-    }, () => {})
-  }, [call, toast])
+  const onManualSync = useCallback(() => { void call('openCloud') }, [call])
 
 
 
