@@ -135,13 +135,12 @@ function FocusWidget({ tracker, hudHidden, call, open }: { hudHidden: boolean; t
   </section>
 }
 
-function TaskRow({ task, childrenRows, call, openDrawer, planName, move, toast, sortable, onReorderSubtasks }: {
+function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, sortable, onReorderSubtasks }: {
   task: Todo
   childrenRows?: Todo[]
   call: Call
   openDrawer: OpenDrawer
   planName: (item: Todo) => string | undefined
-  move: boolean
   toast: ViewProps['toast']
   sortable?: ReturnType<typeof useSortableList>
   onReorderSubtasks?: (nextIds: string[]) => void
@@ -190,35 +189,30 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, move, toast, 
             (task.done ? 'text-[var(--tb-muted)] line-through decoration-[var(--tb-subtle)]' : 'font-normal text-[var(--tb-text)]')}
           onClick={e => { e.stopPropagation(); clearTimeout(timer.current); if (!e.detail) open(); else if (e.detail === 1) timer.current = setTimeout(open, 220) }}
           onDoubleClick={e => { e.stopPropagation(); clearTimeout(timer.current); setDraft(task.text); setEditing(true) }}>{task.text}</button>}
-        <div className="mt-[1px] ml-auto flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-1.5 text-[11.5px] text-[var(--tb-muted)]">
+        <div className="mt-[1px] ml-auto flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-1.5 text-[11.5px] text-[var(--tb-muted)] empty:hidden">
           {task.reminder && <span title={task.strongAlert ? '手机闹钟级强提醒' : '普通提醒'} data-reminder-kind={task.strongAlert ? 'alarm' : 'normal'}
             className={'inline-flex shrink-0 items-center gap-1 rounded-full border border-solid px-2 py-[2px] text-[11px] leading-tight tabular-nums ' +
               (task.strongAlert ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] font-medium text-[var(--tb-warm)]' :
                 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)]')}>
-            <Icon name={task.strongAlert ? 'bell' : 'clock'} className="size-3" />
+            {task.strongAlert ? <Icon name="bell" className="size-3" /> : <Icon name="clock" className="size-3 text-[var(--tb-subtle)]" />}
             {task.strongAlert && '强提醒'}
             {reminderTime != null ? localTime.format(reminderTime) : task.reminder.time}
           </span>}
           {plan && <span className="max-w-[12rem] truncate rounded-full bg-[var(--tb-surface-2)] px-2 py-[2px] text-[11px] leading-tight text-[var(--tb-muted)]" title={plan}>{plan}</span>}
           <PointBadge points={task.rewardPoints} />
-          {move && !task.done && <Button tone="quiet" className="!min-h-[24px] !-my-[1px] !gap-1 !rounded-[7px] !px-2 !py-0 !text-[11.5px] !font-medium !text-[var(--tb-subtle)] transition-[color,background-color] duration-150 group-hover/row:!text-[var(--tb-warm)] hover:!bg-[var(--tb-warm-surface)] hover:!text-[var(--tb-warm)]" onClick={e => {
-            e.stopPropagation()
-            void call('postpone', { ids: [task.id, ...subList.filter(row => !row.done).map(row => row.id)] }).then(() => toast?.('已移到今日'), () => {})
-          }}>→ 今日</Button>}
         </div>
       </div>
     </div>
     {subList.length > 0 && <div className={'min-w-0 border-0 border-t border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/55 pl-6 ' + dividers}>
       {subList.map(child => <TaskRow key={child.id} task={child} sortable={subList.length > 1 ? subSort : undefined}
-        {...{ call, openDrawer, planName, move, toast }} />)}
+        {...{ call, openDrawer, planName, toast }} />)}
     </div>}
   </div>
 }
 
-function TaskGroupList({ groupKey, items, move = false, byId, call, openDrawer, planName, toast, allowReorder = true }: {
+function TaskGroupList({ groupKey, items, byId, call, openDrawer, planName, toast, allowReorder = true }: {
   groupKey: string
   items: Todo[]
-  move?: boolean
   byId: ReadonlyMap<string, Todo>
   call: Call
   openDrawer: OpenDrawer
@@ -242,7 +236,7 @@ function TaskGroupList({ groupKey, items, move = false, byId, call, openDrawer, 
     {parents.map(task => <TaskRow key={task.id} task={task} childrenRows={children.get(task.id)}
       sortable={allowReorder && parents.length > 1 ? sortable : undefined}
       onReorderSubtasks={allowReorder ? reorder : undefined}
-      {...{ call, openDrawer, move, planName, toast }} />)}
+      {...{ call, openDrawer, planName, toast }} />)}
   </div>
 }
 
@@ -606,7 +600,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
             <h3 className="m-0 font-[family-name:var(--tb-display)] text-[13px] font-semibold tracking-[-0.005em] text-[var(--tb-text)]">{label}</h3>
             <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[2px] text-[11px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{tasks.length}</span>
           </div>
-          <TaskGroupList groupKey={'todo:sec:' + range + ':' + label} items={tasks} move {...{ byId, call, openDrawer, planName, toast }} />
+          <TaskGroupList groupKey={'todo:sec:' + range + ':' + label} items={tasks} {...{ byId, call, openDrawer, planName, toast }} />
         </div>)}
       </div>}
     </div>}
