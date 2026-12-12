@@ -500,7 +500,6 @@ export function handlers(service: TodoService) {
     earn: (value: unknown) => service.change((docs, _settings, now) => manualEarn(docs.rewards, id(args(value)), dayKey(now, service.zone), now)),
     redeem: (value: unknown) => service.change((docs, _settings, now) => redeem(docs.rewards, id(args(value)), dayKey(now, service.zone), now)),
     revoke: (value: unknown) => service.change((docs, _settings, now) => revoke(docs.rewards, row => row.id === id(args(value)), now)),
-    seed: () => service.seed(),
     configure: (value: unknown) => {
       const p = args(value)
       return service.configure(fields(p, ['showDone', 'vaultEnabled', 'vaultPath', 'reflectionReminderTime']) as Partial<Settings>)

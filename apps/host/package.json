@@ -1,12 +1,13 @@
 {
-  "name": "@toolbox/host",
-  "version": "0.8.1",
+  "name": "@toolbox/next",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "main": "dist/main.mjs",
   "devDependencies": {
-    "@toolbox/plugin-reader": "1.0.0",
-    "@toolbox/plugin-todo": "1.2.0",
+    "@toolbox/plugin-meals": "0.1.0",
+    "@toolbox/plugin-reader": "0.1.0",
+    "@toolbox/plugin-todo": "0.1.0",
     "@toolbox/sdk": "0.1.0",
     "@toolbox/ui": "0.1.0",
     "@types/js-yaml": "^4.0.9",

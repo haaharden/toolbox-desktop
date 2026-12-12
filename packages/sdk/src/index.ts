@@ -136,8 +136,7 @@ export interface PluginWindow {
 
 /** The host binds a file collection to one account and one plugin scope. */
 export interface CloudFiles {
-  importLegacy?: boolean
-  archive?(source:string,data:unknown):Promise<void>
+  archive?(source:'local'|'device'|'merged',data:unknown):Promise<void>
   preserve?(name:string,bytes:Uint8Array):Promise<void>
   recover?(name:string):Promise<Uint8Array|undefined>
   names(): string[]
@@ -151,8 +150,6 @@ export interface CloudAdapter {
   id: string
   title: string
   prefix?: string
-  selectionChanged?(): Promise<void>
-  committed?(): Promise<void>
   snapshot(): Promise<unknown>
   describe(data: unknown): string
   reconcile(local: unknown, heads: unknown[], first: boolean, files: CloudFiles, restore?: unknown): Promise<unknown>

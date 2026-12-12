@@ -76,13 +76,13 @@ export async function focusHudSmoke() {
     hud.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point })
     hud.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...point })
   }
+  // Feed stable coordinates to the real polling loop. Moving the window under
+  // a live pointer races user input and rounds its size again on scaled displays.
+  const getCursor = screen.getCursorScreenPoint
+  main.once('closed', () => { screen.getCursorScreenPoint = getCursor })
   const hover = async (inside: boolean) => {
-    const cursor = screen.getCursorScreenPoint()
-    const { workArea: area } = screen.getDisplayNearestPoint(cursor)
-    const { width, height } = hud.getBounds()
-    // Move the test window instead of moving the user's pointer.
-    hud.setPosition(inside ? cursor.x - Math.round(width / 2) : area.x + (cursor.x < area.x + area.width / 2 ? area.width - width - 20 : 20),
-      inside ? cursor.y - Math.round(height / 2) : area.y + 20)
+    const { x, y, width, height } = hud.getBounds()
+    screen.getCursorScreenPoint = () => ({ x: x + (inside ? Math.round(width / 2) : -5), y: y + Math.round(height / 2) })
     await until(() => js(`document.querySelector('.focus-hud').dataset.hovered === '${inside}' && getComputedStyle(document.querySelector('.hud-tools')).opacity === '${inside ? 1 : 0}'`), 'hover ' + inside)
     await js(`Promise.all(document.querySelector('.hud-clock').getAnimations().map(a => a.finished))`)
   }

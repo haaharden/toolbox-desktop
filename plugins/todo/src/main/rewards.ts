@@ -1,14 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { ledgerEntry, live, rewardItem, rewardRule } from '../model'
+import { documents, ledgerEntry, live } from '../model'
 import type { Documents, Habit, LedgerEntry, Plan, RewardRule, Todo } from '../model'
 import { rewardBalance } from '../points'
 import { mergeLedger } from './merge'
 import { effectiveTs, monotonicTs } from './timestamps'
 
-const penalties = [
-  { id: 'rule_penalty_fingers', name: '咬手指' },
-  { id: 'rule_penalty_posture', name: '二郎腿' },
-]
 const legacyTriggers = new Set(['todo_complete', 'habit_checkin', 'plan_complete'])
 const items = [
   { id: 'reward_video_20m', name: '心安理得刷 20 分钟视频', cost: 30, note: '光明正大放松，不带愧疚感', iconKey: 'video' },
@@ -18,7 +14,26 @@ const items = [
 ]
 
 type Rewards = Documents['rewards']
-export const rewardCatalogEmpty = (data: Rewards) => !data.rewards.length && data.rules.every(row => penalties.some(preset => preset.id === row.id))
+
+// Match Android RewardEngine's stable IDs and timestamps so edits on either device win.
+export function defaultRewardData(): Rewards {
+  return documents.rewards({
+    // Match merge order (createdAt, then id) so reading our first Drive revision is a no-op.
+    rules: [
+      { id: 'rule_manual_study', name: '今日学习 25 分钟', points: 20, triggerKind: 'manual_action', dailyLimit: 6, iconKey: 'study', createdAt: 1 },
+      { id: 'rule_penalty_fingers', name: '咬手指', points: -5, triggerKind: 'manual_action', iconKey: 'alert', createdAt: 1 },
+      { id: 'rule_penalty_posture', name: '二郎腿', points: -5, triggerKind: 'manual_action', iconKey: 'alert', createdAt: 1 },
+      { id: 'rule_manual_start', name: '克服拖延启动 5 分钟', points: 10, triggerKind: 'manual_action', dailyLimit: 5, iconKey: 'bolt', createdAt: 2 },
+      { id: 'rule_manual_exercise', name: '运动 / 活动身体', points: 20, triggerKind: 'manual_action', dailyLimit: 2, iconKey: 'fitness', createdAt: 3 },
+      { id: 'rule_manual_putdown', name: '按时放下手机', points: 15, triggerKind: 'manual_action', dailyLimit: 2, iconKey: 'phone', createdAt: 4 },
+      { id: 'rule_usage_unlocks_25', name: '全天解锁 ≤ 25 次', points: 30, triggerKind: 'phone_usage', iconKey: 'phone', usageMetric: 'unlocks_under', maxUnlocks: 25, createdAt: 31 },
+      { id: 'rule_usage_unlocks_40', name: '全天解锁 ≤ 40 次', points: 15, triggerKind: 'phone_usage', iconKey: 'phone', usageMetric: 'unlocks_under', maxUnlocks: 40, createdAt: 32 },
+      { id: 'rule_usage_screen_120', name: '屏幕时长 ≤ 120 分钟', points: 30, triggerKind: 'phone_usage', iconKey: 'timer', usageMetric: 'screen_minutes_under', maxScreenMinutes: 120, createdAt: 33 },
+      { id: 'rule_usage_screen_210', name: '屏幕时长 ≤ 210 分钟', points: 15, triggerKind: 'phone_usage', iconKey: 'timer', usageMetric: 'screen_minutes_under', maxScreenMinutes: 210, createdAt: 34 },
+    ],
+    rewards: items.map((fields, index) => ({ ...fields, createdAt: 1 + index })),
+  })
+}
 
 export function disableLegacyAutoRules(data: Rewards, now: number) {
   for (const rule of data.rules) {
@@ -27,21 +42,6 @@ export function disableLegacyAutoRules(data: Rewards, now: number) {
       rule.updatedAt = monotonicTs(now, effectiveTs(rule))
     }
   }
-}
-
-export function seedPenalties(data: Rewards) {
-  for (const preset of penalties) {
-    if (data.rules.some(row => live(row) && row.enabled && row.name === preset.name)) continue
-    const id = data.rules.some(row => row.id === preset.id) ? randomUUID() : preset.id
-    data.rules.push(rewardRule({ ...preset, id, points: -5, triggerKind: 'manual_action', iconKey: 'alert', createdAt: 1 }))
-  }
-}
-
-export function seedRewards(data: Rewards) {
-  if (!rewardCatalogEmpty(data)) return false
-  if (!data.rules.length) seedPenalties(data)
-  data.rewards = items.map((fields, index) => rewardItem({ ...fields, createdAt: 1 + index }))
-  return true
 }
 
 export { rewardBalance }

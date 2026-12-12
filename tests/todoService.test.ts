@@ -6,7 +6,6 @@ import { PluginActionBus } from '@toolbox/sdk'
 import type { DesktopPluginMain, PluginHostContext } from '@toolbox/sdk'
 import { PluginManager } from '../apps/host/src/main/pluginManager'
 import { dayKey, isRadarTodo, isToday } from '../plugins/todo/src/dates'
-import { GithubContents } from '../plugins/todo/src/main/githubSync'
 import { forCloud, merge } from '../plugins/todo/src/main/merge'
 import { reorderIds, sortByOrder } from '../plugins/todo/src/ui/dnd'
 import { rewardBalance } from '../plugins/todo/src/main/rewards'
@@ -43,9 +42,9 @@ function context(dataDir: string) {
   } satisfies PluginHostContext
   return { ctx, secrets }
 }
-async function withService(run: (service: TodoService, rpc: TodoService['rpc'], host: ReturnType<typeof context>) => Promise<void>, fetcher?: typeof fetch, clock = () => now, zone = 'UTC') {
+async function withService(run: (service: TodoService, rpc: TodoService['rpc'], host: ReturnType<typeof context>) => Promise<void>, clock = () => now, zone = 'UTC') {
   const host = context(await scratch())
-  const service = new TodoService(host.ctx, fetcher, clock, zone)
+  const service = new TodoService(host.ctx, clock, zone)
   await service.start()
   try { await run(service, service.rpc, host) }
   finally { await service.stop() }
@@ -92,7 +91,7 @@ it.each(['explicit', 'automatic'] as const)('promotes into the single task list 
     expect(added.task.id === existing.id).toBe(kind === 'explicit')
     expect(svc.snapshot().docs.todos.todos.find(item => item.id === existing.id)).toMatchObject({ bucket: existing.bucket, planTarget: existing.planTarget })
     expect(await rpc.sendPlan({ id: plan.id })).toMatchObject({ reused: true, task: { id: added.task.id } })
-  }, undefined, () => Date.parse('2026-12-05T09:00:00Z'))
+  }, () => Date.parse('2026-12-05T09:00:00Z'))
 })
 
 it('uses a planned day before the reminder date when sorting Active and Radar todos', async () => {
@@ -177,14 +176,14 @@ it('accumulates standalone focus independently of Todo changes and settles whole
     expect(await rpc.standaloneFocus({ action: 'stop' })).toMatchObject({ monthKey: '2027-01', monthSeconds: 0, todaySeconds: 0 })
     expect(svc.snapshot().docs.rewards.ledger).toHaveLength(1)
     await expect(rpc.standaloneFocus({ action: 'setRate', pointsPerMinute: -1 })).rejects.toThrow()
-  }, undefined, () => tick)
+  }, () => tick)
 })
 
 it('presents committed focus sessions, hides without stopping, and recalls the same timer', async () => {
   const { ctx } = context(await scratch())
   const update = vi.fn(), show = vi.fn(), dispose = vi.fn()
   const attach = vi.fn<NonNullable<PluginHostContext['window']['attachFocusHud']>>(() => ({ update, show, dispose }))
-  const service = new TodoService({ ...ctx, window: { ...ctx.window, attachFocusHud: attach } }, undefined, () => now, 'UTC')
+  const service = new TodoService({ ...ctx, window: { ...ctx.window, attachFocusHud: attach } }, () => now, 'UTC')
   await service.start()
   try {
     const [controls] = attach.mock.calls[0]!
@@ -206,12 +205,12 @@ it('presents committed focus sessions, hides without stopping, and recalls the s
 it('splits a persisted running focus session at midnight on startup and resets the month', async () => {
   const host = context(await scratch())
   let tick = Date.parse('2026-12-31T23:57:45Z')
-  const first = new TodoService(host.ctx, undefined, () => tick, 'UTC')
+  const first = new TodoService(host.ctx, () => tick, 'UTC')
   await first.start()
   await first.rpc.standaloneFocus({ action: 'start' })
   await first.stop()
   tick = Date.parse('2027-01-01T00:01:25Z')
-  const second = new TodoService(host.ctx, undefined, () => tick, 'UTC')
+  const second = new TodoService(host.ctx, () => tick, 'UTC')
   await second.start()
   try {
     expect(second.snapshot().settings.focusTracker.sessionStartedAt).toBe(Date.parse('2026-12-31T23:57:45Z'))
@@ -276,7 +275,32 @@ it('upserts a live journal by date only when rapid reflection writes opt in', as
   })
 })
 
-it('seeds a minimal reward catalog and migrates completed legacy tasks', async () => {
+it('starts new profiles with Android’s reward catalog and stable merge timestamps', async () => {
+  await withService(async (svc, rpc) => {
+    const { rules, rewards } = svc.snapshot().docs.rewards
+    expect(rules.map(row => [row.id, row.points, row.dailyLimit, row.createdAt])).toEqual([
+      ['rule_manual_study', 20, 6, 1],
+      ['rule_penalty_fingers', -5, null, 1], ['rule_penalty_posture', -5, null, 1],
+      ['rule_manual_start', 10, 5, 2], ['rule_manual_exercise', 20, 2, 3], ['rule_manual_putdown', 15, 2, 4],
+      ['rule_usage_unlocks_25', 30, null, 31], ['rule_usage_unlocks_40', 15, null, 32],
+      ['rule_usage_screen_120', 30, null, 33], ['rule_usage_screen_210', 15, null, 34],
+    ])
+    expect(rules.slice(0, 6).every(row => row.triggerKind === 'manual_action')).toBe(true)
+    expect(rules.slice(6).every(row => row.triggerKind === 'phone_usage' && row.tierGroup)).toBe(true)
+    expect(rules.slice(6)).toMatchObject([
+      { usageMetric: 'unlocks_under', maxUnlocks: 25 }, { usageMetric: 'unlocks_under', maxUnlocks: 40 },
+      { usageMetric: 'screen_minutes_under', maxScreenMinutes: 120 }, { usageMetric: 'screen_minutes_under', maxScreenMinutes: 210 },
+    ])
+    expect(rewards.map(item => [item.id, item.cost, item.createdAt])).toEqual([
+      ['reward_video_20m', 30, 1], ['reward_coffee', 80, 2], ['reward_treat', 120, 3], ['reward_game', 200, 4],
+    ])
+    expect([...rules, ...rewards].every(row => row.updatedAt === row.createdAt && row.enabled && row.deletedAt === null)).toBe(true)
+    await rpc.saveRule({ id: 'rule_manual_start', name: '自定义' })
+    expect(svc.snapshot().docs.rewards.rules.find(row => row.id === 'rule_manual_start')?.name).toBe('自定义')
+  })
+})
+
+it('migrates completed legacy tasks', async () => {
   await withService(async (svc, rpc) => {
     const long = '完整标题'.repeat(200)
     const week = await rpc.saveTodo({ text: long, planScope: 'week', planTarget: '2026-W49' })
@@ -287,13 +311,6 @@ it('seeds a minimal reward catalog and migrates completed legacy tasks', async (
     await rpc.toggleTodo({ id: month.id })
     await rpc.migrate({ destination: 'backlog' })
     expect(svc.snapshot().docs.todos.todos.find(item => item.id === month.id)).toMatchObject({ done: true, doneAt: now + 1, planTarget: null, planScope: 'backlog' })
-    expect(await rpc.seed()).toBe(true)
-    expect(svc.snapshot().docs.rewards.rules.map(row => row.name)).toEqual(['咬手指', '二郎腿'])
-    expect(svc.snapshot().docs.rewards.rewards.map(item => item.createdAt)).toEqual([1, 2, 3, 4])
-    const existing = svc.snapshot().docs.rewards.rules[0]!
-    await rpc.saveRule({ id: existing.id, name: '自定义' })
-    expect(await rpc.seed()).toBe(false)
-    expect(svc.snapshot().docs.rewards.rules[0]?.name).toBe('自定义')
   })
 })
 
@@ -321,7 +338,7 @@ it('defaults new and updated reminders and habit schedules to the device zone', 
     expect(updated.reminder).toMatchObject({ timeZone: svc.zone, nextAt: Date.parse('2026-12-06T15:00:00Z') })
     const invalidZone = await rpc.saveTodo({ text: 'Invalid timezone', reminder: { date, time: '20:00', timeZone: 'Mars/Olympus' } })
     expect(invalidZone.reminder?.timeZone).toBe('Asia/Shanghai')
-  }, undefined, () => tick, 'America/New_York')
+  }, () => tick, 'America/New_York')
 })
 
 it('keeps recurrence delivery metadata on non-reminder drawer changes', async () => {
@@ -409,7 +426,7 @@ it('brings a future-reminded subtask into today and toggles a today subtask back
     const demoted = svc.snapshot().docs.todos.todos.find(item => item.id === todaySub.id)!
     expect(demoted).toMatchObject({ planScope: 'backlog', planTarget: null })
     expect(isToday(demoted, '2026-12-05', 'UTC', morning)).toBe(false)
-  }, undefined, () => morning, 'UTC')
+  }, () => morning, 'UTC')
 })
 
 it('fires a missed same-day habit reminder once after a sleep clock jump and does not re-fire', async () => {
@@ -428,16 +445,13 @@ it('fires a missed same-day habit reminder once after a sleep clock jump and doe
     tick = Date.parse('2026-12-06T09:00:00Z')
     await svc.reminderTick()
     expect(ctx.notify).toHaveBeenCalledTimes(1)
-  }, undefined, () => tick, 'UTC')
+  }, () => tick, 'UTC')
 })
 
-it.each([false, true])('skips idle reminders and background sync without a token when sync enabled is %s', async githubSyncEnabled => {
+it('skips idle reminders and never requests plugin credentials for local-only tasks', async () => {
   const host = context(await scratch())
-  const disk = new Storage(host.ctx.dataDir)
-  const { settings } = await disk.load()
-  await disk.commit({ settings: { ...settings, githubSyncRepo: githubSyncEnabled ? 'test/private' : '' } })
-  const fetcher = vi.fn<typeof fetch>()
-  const svc = new TodoService(host.ctx, fetcher, () => now, 'UTC')
+  const readSecret = vi.spyOn(host.ctx.secrets, 'get')
+  const svc = new TodoService(host.ctx, () => now, 'UTC')
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   const clone = vi.spyOn(globalThis, 'structuredClone')
   const commit = vi.spyOn(Storage.prototype, 'commit')
@@ -450,7 +464,7 @@ it.each([false, true])('skips idle reminders and background sync without a token
     expect(clone).not.toHaveBeenCalled()
     expect(commit).not.toHaveBeenCalled()
     expect(host.ctx.emit).not.toHaveBeenCalled()
-    expect(fetcher).not.toHaveBeenCalled()
+    expect(readSecret).not.toHaveBeenCalled()
     expect(await svc.syncNow()).toMatchObject({ today: '2026-12-05' })
     expect(clone).toHaveBeenCalledTimes(1)
   } finally {
@@ -463,7 +477,7 @@ it.each([false, true])('skips idle reminders and background sync without a token
 
 it('reschedules for a new reminder, the next habit, and midnight without waiting for a polling interval', async () => {
   const host = context(await scratch())
-  const svc = new TodoService(host.ctx, undefined, () => Date.now(), 'UTC')
+  const svc = new TodoService(host.ctx, () => Date.now(), 'UTC')
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   vi.setSystemTime(new Date('2026-12-05T23:57:00Z'))
   try {
@@ -515,7 +529,7 @@ it('snoozes a recurring delivery without moving the original daily recurrence', 
     expect(current().reminder).toEqual({ ...original, lastFiredAt: tick, nextAt: Date.parse('2026-12-06T12:01:00Z') })
     expect(current().updatedAt).toBe(snoozed.updatedAt)
     expect(ctx.notify).toHaveBeenCalledTimes(2)
-  }, undefined, () => tick)
+  }, () => tick)
 })
 
 it('normalizes CRLF and standalone CR in next steps and guardrails without discarding lines', async () => {
@@ -533,7 +547,6 @@ it('normalizes CRLF and standalone CR in next steps and guardrails without disca
 it('commits due reminders once, fires quick-add and reverses repeating parent and child rewards together', async () => {
   let tick = now
   await withService(async (svc, rpc, { ctx }) => {
-    await rpc.seed()
     const parent = await rpc.saveTodo({ text: 'Habitual task', rewardPoints: 5, strongAlert: true, reminder: { date: '2026-12-06', time: '00:00', timeZone: 'UTC', repeat: { kind: 'daily' } } })
     const child = await rpc.saveTodo({ text: 'Child task', rewardPoints: 2, parentId: parent.id })
     tick = Date.parse('2026-12-06T00:01:00Z')
@@ -552,7 +565,7 @@ it('commits due reminders once, fires quick-add and reverses repeating parent an
     hotkey?.[2]()
     expect(ctx.window.focusPlugin).toHaveBeenCalledWith('todo')
     expect(svc.snapshot().quickAdd).toBe(1)
-  }, undefined, () => tick)
+  }, () => tick)
 })
 
 it('ignores a stale completion undo without consuming the latest action', async () => {
@@ -582,7 +595,7 @@ it('applies a Todo edit patch to the latest synced row and keeps an explicit rem
     expect(await rpc.saveTodo({ id: original.id })).toMatchObject({ updatedAt: tick - 1_000 })
     expect(await rpc.saveTodo({ id: original.id, text: 'Edited title' })).toMatchObject({ text: 'Edited title', reminder: synced, strongAlert: true, pinned: true })
     expect(await rpc.saveTodo({ id: original.id, reminder: null })).toMatchObject({ text: 'Edited title', reminder: null, pinned: true })
-  }, undefined, () => tick)
+  }, () => tick)
 })
 
 it('stamps edits above the effective time of future cloud records and preserves them on merge', async () => {
@@ -631,7 +644,6 @@ it('advances only matching due, live and unfinished reminders without changing t
 it('revokes cross-time-zone points when unchecking a one-time child also reopens its parent', async () => {
   let tick = now
   await withService(async (svc, rpc) => {
-    await rpc.seed()
     const parent = await rpc.saveTodo({ text: 'Parent', rewardPoints: 5 })
     const child = await rpc.saveTodo({ text: 'Child', parentId: parent.id, rewardPoints: 2 })
     await rpc.toggleTodo({ id: child.id, done: true })
@@ -649,13 +661,12 @@ it('revokes cross-time-zone points when unchecking a one-time child also reopens
     expect(rewards.ledger.every(row => row.revokedAt === tick)).toBe(true)
     await rpc.toggleTodo({ id: child.id, done: true })
     expect(rewardBalance(svc.snapshot().docs.rewards)).toBe(7)
-  }, undefined, () => tick)
+  }, () => tick)
 })
 
 it('keeps the first two daily Todo awards when a permanently ended third occurrence is unchecked', async () => {
   let tick = now
   await withService(async (svc, rpc) => {
-    await rpc.seed()
     const task = await rpc.saveTodo({ text: 'Daily task', rewardPoints: 5, reminder: { date: '2026-12-05', time: '23:55',
       timeZone: 'UTC', repeat: { kind: 'daily' } } })
     for (let day = 0; day < 3; day++) {
@@ -669,55 +680,7 @@ it('keeps the first two daily Todo awards when a permanently ended third occurre
     const { rewards } = svc.snapshot().docs
     expect(rewardBalance(rewards)).toBe(10)
     expect(rewards.ledger.filter(row => row.revokedAt === null).map(row => row.dayKey)).toEqual(['2026-12-06', '2026-12-05'])
-  }, undefined, () => tick)
-})
-
-const asMeta = (content: string, sha: string, blob = false) => ({ type: 'file', sha, size: Buffer.byteLength(content),
-  content: blob ? '' : Buffer.from(content).toString('base64'), encoding: blob ? 'none' : 'base64' })
-const json = (value: unknown, status = 200) => Response.json(value, { status })
-
-function gate<T>() {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>(done => { resolve = done })
-  return { promise, resolve }
-}
-
-it('never reopens the old writer when preferences change or the client exits', async () => {
-  const root = await scratch(), disk = new Storage(root)
-  const { settings } = await disk.load()
-  await disk.commit({settings:{...settings,githubSyncRepo:'test/old'}})
-  const network = vi.fn<typeof fetch>()
-  const svc = new TodoService({dataDir:root, secrets:{get:async ()=>'fixture'},window:{},emit:vi.fn(),registerHotkey:vi.fn(),notify:vi.fn()} as unknown as PluginHostContext,network,Date.now,'UTC','')
-  await svc.start()
-  await svc.rpc.saveTodo({text:'离线'})
-  await svc.syncNow()
-  await svc.stop()
-  expect(network).not.toHaveBeenCalled()
-})
-it('round-trips a 5 MiB UTF-8 Contents payload through the blob API and Buffer base64', async () => {
-  const chunk = '记录🙂'
-  const content = chunk.repeat(Math.ceil(5 * 1024 * 1024 / Buffer.byteLength(chunk)))
-  const expected = decodeDocument('journals', { entries: [{ id: 'large', dateKey: '2026-12-05', content }] })
-  const text = JSON.stringify(expected)
-  const fetcher = vi.fn<typeof fetch>(async (input, init) => {
-    const path = new URL(String(input)).pathname
-    if (init?.method === 'PUT') {
-      const data = JSON.parse(String(init.body))
-      expect(data.sha).toBe('large-blob')
-      expect(Buffer.from(data.content, 'base64').toString('utf8') === text + '\n').toBe(true)
-      return json({}, 200)
-    }
-    if (path.endsWith('/git/blobs/large-blob')) {
-      const encoded = Buffer.from(text, 'utf8').toString('base64').replace(/.{76}/g, '$&\n')
-      return json({ encoding: 'base64', content: encoded })
-    }
-    return json(asMeta(text, 'large-blob', true))
-  })
-  const client = new GithubContents('test/private', 'fixture', undefined, fetcher)
-  const result = await client.pull('journals')
-  expect(result?.sha).toBe('large-blob')
-  expect(result?.document.entries[0]?.content === content).toBe(true)
-  expect(fetcher).toHaveBeenCalledTimes(2)
+  }, () => tick)
 })
 
 it('awards zero by default for both tree levels and habits even if legacy automatic rules are enabled', async () => {
@@ -789,46 +752,51 @@ it('records independent signed adjustments on the local day, validates them and 
     await rpc.revoke({ id: credit })
     expect(rewardBalance(rewards())).toBe(0)
     expect(rewards().ledger.find(row => row.id === credit)?.revokedAt).toBeGreaterThan(now)
-  }, undefined, () => now, 'Asia/Shanghai')
+  }, () => now, 'Asia/Shanghai')
 })
 
-it('migrates legacy rules once without changing the 280-point ledger or existing manual and phone items', async () => {
+it('keeps a saved empty rewards document empty', async () => {
+  const dir = await scratch()
+  await writeFile(join(dir, 'rewards.json'), '{}')
+  expect((await new Storage(dir).load()).rewards).toEqual(decodeDocument('rewards', {}))
+})
+
+it('preserves imported, disabled and deleted rules and the 280-point ledger across restarts', async () => {
   const host = context(await scratch()), disk = new Storage(host.ctx.dataDir)
   await disk.load()
   const original = decodeDocument('rewards', {
-    rules: ['todo_complete', 'plan_complete', 'habit_checkin', 'phone_usage', 'manual_action'].map((triggerKind, index) => ({
-      id: 'legacy-' + index, name: triggerKind, triggerKind, points: 5, createdAt: now - 100,
-    })),
+    rules: [
+      { id: 'rule_manual_start', name: '自定义启动', triggerKind: 'manual_action', points: 5, createdAt: 2, updatedAt: now - 100 },
+      { id: 'rule_penalty_fingers', name: '咬手指', triggerKind: 'manual_action', points: -5, createdAt: 1, deletedAt: now - 10 },
+      { id: 'rule_penalty_posture', name: '二郎腿', triggerKind: 'manual_action', points: -5, createdAt: 1, enabled: false, updatedAt: now - 50 },
+      { id: 'custom-phone', name: '手机', triggerKind: 'phone_usage', points: 5, createdAt: now - 100 },
+    ],
     ledger: [{ id: 'bank', kind: 'earn', title: 'Existing balance', pointsDelta: 280, dayKey: '2026-12-05', createdAt: now - 400 },
       { id: 'revoked', kind: 'earn', title: 'Revoked', pointsDelta: 10, dayKey: '2026-12-05', createdAt: now - 300, revokedAt: now - 250 }],
     rewards: [{ id: 'reward', name: 'Tea', cost: 30 }],
   })
   await disk.commit({ rewards: original })
-  const first = new TodoService(host.ctx, undefined, () => now, 'UTC')
+  const first = new TodoService(host.ctx, () => now, 'UTC')
   await first.start()
   try {
-    const { docs, settings } = first.snapshot()
-    expect(settings.customPointsMigrated).toBe(true)
-    expect(docs.rewards.ledger).toEqual(original.ledger)
-    expect(docs.rewards.rewards).toEqual(original.rewards)
+    const { docs } = first.snapshot()
+    expect(docs.rewards).toEqual(original)
     expect(rewardBalance(docs.rewards)).toBe(280)
-    for (const rule of original.rules.slice(0, 3)) expect(docs.rewards.rules.find(row => row.id === rule.id)).toMatchObject({ enabled: false, updatedAt: now })
-    for (const rule of original.rules.slice(3)) expect(docs.rewards.rules).toContainEqual(rule)
-    const penalties = docs.rewards.rules.filter(row => row.iconKey === 'alert')
-    expect(penalties).toMatchObject(['咬手指', '二郎腿'].map(name => ({ name, points: -5, enabled: true, triggerKind: 'manual_action' })))
     const negative = await first.rpc.saveRule({ name: 'Penalty', points: -15, triggerKind: 'manual_action' })
     const positive = await first.rpc.saveRule({ name: 'Earn', points: 10, triggerKind: 'manual_action' })
     await expect(first.rpc.saveRule({ id: positive.id, points: 0 })).rejects.toThrow()
     await first.rpc.earn({ id: negative.id })
     await first.rpc.earn({ id: positive.id })
     expect(rewardBalance(first.snapshot().docs.rewards)).toBe(275)
-    await first.rpc.deleteRule({ id: penalties[0]!.id })
+    await first.rpc.deleteRule({ id: negative.id })
   } finally { await first.stop() }
-  const second = new TodoService(host.ctx, undefined, () => now + 1000, 'UTC')
+  const second = new TodoService(host.ctx, () => now + 1000, 'UTC')
   await second.start()
   try {
-    expect(second.snapshot().docs.rewards.rules.filter(row => row.deletedAt === null && row.iconKey === 'alert').map(row => row.name)).toEqual(['二郎腿'])
-    expect(second.snapshot().docs.rewards.rules.find(row => row.id === 'legacy-0')?.updatedAt).toBe(now)
+    const { rules } = second.snapshot().docs.rewards
+    expect(rules).toHaveLength(original.rules.length + 2)
+    for (const rule of original.rules) expect(rules).toContainEqual(rule)
+    expect(rules.find(row => row.name === 'Penalty')?.deletedAt).toBeGreaterThan(0)
     expect(rewardBalance(second.snapshot().docs.rewards)).toBe(275)
   } finally { await second.stop() }
 })
@@ -859,41 +827,6 @@ it('upserts reflections by date and topic, settles only once, clears points, and
     expect(reflectionTopics).toMatchObject([{ id: second.id, deletedAt: expect.any(Number) }, { id: first.id, archived: true }])
     expect(entries.find(row => row.id === entry.id)).toMatchObject({ title: '饮食', content: 'Filled again' })
   })
-})
-
-it('gives each GitHub request a fresh deadline and propagates the parent abort', async () => {
-  const parent = new AbortController()
-  const deadlines: AbortController[] = []
-  const requests: AbortSignal[] = []
-  const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
-    const deadline = new AbortController()
-    deadlines.push(deadline)
-    return deadline.signal
-  })
-  const fetcher: typeof fetch = async (_input, init) => {
-    const signal = init!.signal!
-    signal.throwIfAborted()
-    requests.push(signal)
-    return requests.length === 1 ? json({ private: true }) : json({}, 404)
-  }
-  try {
-    const client = new GithubContents('test/private', 'fixture', parent.signal, fetcher)
-    await client.assertPrivate()
-    deadlines[0]!.abort()
-    await expect(client.pull('todos')).resolves.toBeNull()
-    expect(timeout.mock.calls).toEqual([[60_000], [60_000]])
-    expect(requests[1]?.aborted).toBe(false)
-    parent.abort()
-    expect(requests[1]?.aborted).toBe(true)
-  } finally { timeout.mockRestore() }
-})
-
-it('requires literal private true before touching files and preserves known type errors', async () => {
-  const seePublic = vi.fn<typeof fetch>(async () => json({ private: 'true' }))
-  await expect(new GithubContents('a/b', 'test', undefined, seePublic).assertPrivate()).rejects.toThrow('私有仓库')
-  expect(seePublic).toHaveBeenCalledTimes(1)
-  const malformed = vi.fn<typeof fetch>(async () => json(asMeta('{"entries":[{"id":"x","dateKey":"2026-12-01","mood":42}]}', 'bad')))
-  await expect(new GithubContents('a/b', 'test', undefined, malformed).pull('journals')).rejects.toThrow('mood')
 })
 
 it('leaves canonical startup files and a recent identical backup alone and removes legacy settings', async () => {
@@ -986,7 +919,7 @@ it('reorders todos, plans, habits and reflection topics, persists across restart
   const vaultDir = join(root, 'vault')
   let clock = now
   const start = async (dir = dataDir) => {
-    const svc = new TodoService(context(dir).ctx, undefined, () => clock++, 'UTC', vaultDir)
+    const svc = new TodoService(context(dir).ctx, () => clock++, 'UTC', vaultDir)
     await svc.start()
     return svc
   }
@@ -1071,8 +1004,6 @@ it('reorders todos, plans, habits and reflection topics, persists across restart
 it('decodes legacy settings.json without reflection reminder fields while preserving existing preferences', async () => {
   const dir = await scratch()
   const legacy = {
-    githubSyncEnabled: false,
-    githubSyncRepo: 'owner/private',
     showDone: false,
     lastSyncAt: 12345,
     collapsedTasks: ['t1'],
@@ -1080,13 +1011,11 @@ it('decodes legacy settings.json without reflection reminder fields while preser
     vaultEnabled: true,
     vaultPath: 'C:/custom/vault',
     morningResetDate: '2026-12-05',
-    customPointsMigrated: true,
     focusTracker: { dayKey: '2026-12-05', todaySeconds: 600, monthKey: '2026-12', monthSeconds: 3600, runningStartedAt: null, pointsPerMinute: 2, settledDays: [] },
   }
   await writeFile(join(dir, 'settings.json'), JSON.stringify(legacy))
   const loaded = await new Storage(dir).load()
-  const {githubSyncEnabled: retired,lastSyncAt: retiredTime, ...preserved}=legacy
-  expect(loaded.settings).not.toHaveProperty('githubSyncEnabled')
+  const { lastSyncAt: retiredTime, ...preserved } = legacy
   expect(loaded.settings).toEqual({
     ...preserved,
     reflectionReminderTime: null,
@@ -1166,7 +1095,7 @@ it('manages evening reflection reminders: save, clear, fire once, DND when compl
     expect(svc.snapshot().docs.journals.reflectionReminderTime).toBeNull()
     expect(svc.snapshot().docs.journals.reflectionReminderUpdatedAt).toBe(tick)
     expect(svc.snapshot().docs.journals.reflectionReminderUpdatedAt).toBeGreaterThan(beforeClear)
-  }, undefined, () => tick, 'UTC')
+  }, () => tick, 'UTC')
 })
 
 it('applies reflection reminder DND when no active topics exist if today already has a journal record', async () => {
@@ -1186,7 +1115,7 @@ it('applies reflection reminder DND when no active topics exist if today already
     await svc.reminderTick()
     expect(ctx.notify).toHaveBeenCalledTimes(1)
     expect(svc.snapshot().dueAlerts.reflection).toBeNull()
-  }, undefined, () => tick, 'UTC')
+  }, () => tick, 'UTC')
 })
 
 it('handles habit reminders by frequency, DND on check-in or weekly target, alert check-in clearing, and same-day reschedule', async () => {
@@ -1252,7 +1181,7 @@ it('handles habit reminders by frequency, DND on check-in or weekly target, aler
     await rpc.saveHabit({ id: daily.id, reminderTime: null })
     expect(svc.snapshot().docs.todos.habits.find(h => h.id === daily.id)?.reminderTime).toBeNull()
     expect(svc.snapshot().dueAlerts.habits).toEqual([])
-  }, undefined, () => tick, 'UTC')
+  }, () => tick, 'UTC')
 })
 
 it('sends audible notifications, keeps reflection body private, and emits navigate events on click', async () => {
@@ -1288,7 +1217,7 @@ it('sends audible notifications, keeps reflection body private, and emits naviga
     ctx.emit.mockClear()
     todoCall?.onClick?.()
     expect(ctx.emit).toHaveBeenCalledWith('navigate', { domain: 'tasks' })
-  }, undefined, () => tick, 'UTC')
+  }, () => tick, 'UTC')
 })
 
 it('migrates legacy local reflectionReminderTime into journals.json, preserves local reflectionRemindedOn, and applies Drive edits and clears', async () => {
@@ -1299,20 +1228,8 @@ it('migrates legacy local reflectionReminderTime into journals.json, preserves l
   await disk.commit({
     settings: { ...loaded.settings, reflectionReminderTime: '21:30', reflectionRemindedOn: '2026-12-06' },
   })
-  const remote = new Map<string, { sha: string; text: string }>()
-  let seq = 0
-  const fetcher: typeof fetch = async (input, init) => {
-    const path = new URL(String(input)).pathname
-    if (path === '/repos/test/private') return json({ private: true })
-    const name = path.split('/').at(-1)!
-    const file = remote.get(name)
-    if (init?.method !== 'PUT') return file ? json(asMeta(file.text, file.sha)) : json({}, 404)
-    const body = JSON.parse(String(init.body))
-    remote.set(name, { sha: 'sha-' + ++seq, text: Buffer.from(body.content, 'base64').toString() })
-    return json({}, 201)
-  }
 
-  const svc = new TodoService(host.ctx, fetcher, () => tick, 'UTC')
+  const svc = new TodoService(host.ctx, () => tick, 'UTC')
   await svc.start()
   try {
     expect(svc.snapshot().docs.journals).toMatchObject({ reflectionReminderTime: '21:30', reflectionReminderUpdatedAt: tick })
@@ -1345,20 +1262,8 @@ it('preserves all daily habit fields across storage, merge, Drive sync, and Vaul
   const dataDir = join(root, 'data')
   const vaultDir = join(root, 'vault')
   let tick = Date.parse('2026-12-09T08:00:00Z')
-  const remote = new Map<string, { sha: string; text: string }>()
-  let seq = 0
-  const fetcher: typeof fetch = async (input, init) => {
-    const path = new URL(String(input)).pathname
-    if (path === '/repos/test/private') return json({ private: true })
-    const name = path.split('/').at(-1)!
-    const file = remote.get(name)
-    if (init?.method !== 'PUT') return file ? json(asMeta(file.text, file.sha)) : json({}, 404)
-    const body = JSON.parse(String(init.body))
-    remote.set(name, { sha: 'sha-' + ++seq, text: Buffer.from(body.content, 'base64').toString() })
-    return json({}, 201)
-  }
 
-  const first = new TodoService(context(dataDir).ctx, fetcher, () => tick++, 'UTC', vaultDir)
+  const first = new TodoService(context(dataDir).ctx, () => tick++, 'UTC', vaultDir)
   await first.start()
   let habitId!: string
   let planId!: string
@@ -1442,7 +1347,7 @@ it('preserves all daily habit fields across storage, merge, Drive sync, and Vaul
       }],
     }),
   })
-  const adopted = new TodoService(context(staleDir).ctx, undefined, () => tick + 600, 'UTC', vaultDir)
+  const adopted = new TodoService(context(staleDir).ctx, () => tick + 600, 'UTC', vaultDir)
   await adopted.start()
   try {
     const adoptedHabit = adopted.snapshot().docs.todos.habits.find(row => row.id === habitId)!
@@ -1489,5 +1394,5 @@ it('sorts same-day todos by reminder time ascending with reminded items before u
     const merged = merge('todos', svc.snapshot().docs.todos, beforeRemote, tick)
     expect(merged.todos.find(row => row.id === b.id)?.sortOrder).toBeUndefined()
     expect(forCloud('todos', merged, beforeRemote).todos.find(row => row.id === b.id)?.sortOrder).toBeUndefined()
-  }, undefined, () => tick, 'UTC')
+  }, () => tick, 'UTC')
 })

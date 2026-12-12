@@ -5,7 +5,7 @@ import { HostIcon } from './icons'
 import type { HostIconName } from './icons'
 
 const host = window.toolboxHost
-const pluginIcons = new Set<HostIconName>(['box', 'briefcase', 'calendar', 'check-square', 'code', 'file-text', 'puzzle', 'sparkles', 'timer', 'wrench'])
+const pluginIcons = new Set<HostIconName>(['box', 'briefcase', 'calendar', 'check-square', 'code', 'file-text', 'puzzle', 'sparkles', 'timer', 'utensils', 'wrench'])
 
 const utilButton = 'relative grid h-[24px] w-[26px] shrink-0 cursor-pointer place-items-center rounded-[7px] border-0 bg-transparent p-0 font-[inherit] text-[var(--tb-muted)] transition-[background-color,color,box-shadow,transform] duration-150 motion-reduce:transition-none hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] active:scale-[0.96] focus-visible:outline-offset-[-2px] aria-pressed:bg-[var(--tb-surface)] aria-pressed:text-[var(--tb-text)] aria-pressed:shadow-[var(--tb-segment-shadow)]'
 const scrollButton = 'grid size-[22px] shrink-0 cursor-pointer place-items-center rounded-[5px] border-0 bg-transparent p-0 text-[var(--tb-muted)] transition-colors duration-150 motion-reduce:transition-none enabled:hover:bg-[var(--tb-nav-hover)] enabled:hover:text-[var(--tb-text)] disabled:cursor-default disabled:opacity-30'

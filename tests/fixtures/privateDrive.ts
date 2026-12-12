@@ -4,9 +4,10 @@ type File = Blob & {parents:string[]; appProperties:{tb:string}; mimeType:string
 export function privateDrive(records:Blob[]) {
   const catalog: File[] = []
   const sheets = new Map<string,unknown[][]>()
-  const send = async (url: URL, method:string, body:Buffer) => {
+  const etag = (file:File) => `"${file.id}-${file.sha256Checksum}"`
+  const send = async (url: URL, method:string, body:Buffer, ifMatch?:string|null) => {
     const path=url.pathname, query=url.searchParams
-    const json = (data:unknown) => Response.json(data,{headers:{etag:'"test"'}})
+    const json = (data:unknown) => Response.json(data)
     const meta = (file:File) => ({...file,bytes:undefined,ownedByMe:true,shared:file.shared ?? false,trashed:false,capabilities:{canEdit:true}})
     const system = () => catalog.find(f=>f.name==='_系统')?.id ?? 'system'
     const blob = (r:Blob) => meta({...r,parents:[r.parent??system()],appProperties:{tb:r.name},mimeType:r.mimeType??'application/octet-stream',sha256Checksum:hash(r.bytes)})
@@ -18,13 +19,30 @@ export function privateDrive(records:Blob[]) {
       return json({values:sheets.get(id)})
     }
     if(path.endsWith('/startPageToken')) return json({startPageToken:String(records.length)})
-    if(method==='POST' || method==='PATCH') {
+    if(method==='GET' && path.startsWith('/drive/v2/files/')) {
+      const file=catalog.find(f=>f.id===path.split('/').at(-1))
+      if(!file) return new Response(null,{status:404})
+      const {id,mimeType,sha256Checksum,ownedByMe,shared,trashed,capabilities,parents,appProperties}=meta(file)
+      return json({id,mimeType,sha256Checksum,ownedByMe,shared,capabilities,labels:{trashed},etag:etag(file),
+        parents:parents.map(id=>({id})),
+        properties:Object.entries(appProperties).map(([key,value])=>({key,value,visibility:'PRIVATE'}))})
+    }
+    if(method==='POST' || method==='PUT') {
       const multipart=path.startsWith('/upload/')
-      const props=JSON.parse((multipart?body.subarray(body.indexOf('\r\n\r\n')+4,body.indexOf('\r\n--')):body).toString())
-      const bytes=multipart ? body.subarray(body.indexOf('application/octet-stream\r\n\r\n')+28,body.lastIndexOf('\r\n--')) : Buffer.alloc(0)
-      if(method==='PATCH') {
-        const f=catalog.find(f=>f.id===path.split('/').at(-1))!
-        Object.assign(f,props,{bytes,sha256Checksum:hash(bytes)})
+      const boundary=body.indexOf('\r\n--')
+      const props=JSON.parse((multipart?body.subarray(body.indexOf('\r\n\r\n')+4,boundary):body).toString())
+      const bytes=multipart ? body.subarray(body.indexOf('\r\n\r\n',boundary)+4,body.lastIndexOf('\r\n--')) : Buffer.alloc(0)
+      if(method==='PUT') {
+        const f=catalog.find(f=>f.id===path.split('/').at(-1))
+        if(!f || !path.startsWith('/upload/drive/v2/files/') || query.get('uploadType')!=='multipart') return new Response(null,{status:400})
+        if(ifMatch!==etag(f)) return new Response(null,{status:412})
+        const properties: {visibility:string;key:string;value:string}[]=props.properties ?? []
+        const appProperties=Object.fromEntries(properties.filter(p=>p.visibility==='PRIVATE').map(p=>[p.key,p.value]))
+        const mediaHeader=body.subarray(boundary,body.indexOf('\r\n\r\n',boundary)).toString()
+        if(!/content-type:\s*text\/plain\b/i.test(mediaHeader) || props.mimeType!=='text/plain' ||
+            appProperties.tb!==f.appProperties.tb || appProperties.digest!==hash(bytes))
+          return new Response(null,{status:400})
+        Object.assign(f,{appProperties,bytes,sha256Checksum:hash(bytes)})
         return json({id:f.id})
       }
       if(props.parents[0] === 'appDataFolder') throw Error('hidden write')

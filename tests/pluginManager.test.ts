@@ -50,12 +50,9 @@ it('discovers actions without activating, then activates only once for parallel 
   await expect(manager.activate(id)).rejects.toThrow('已停用')
 })
 
-it('migrates the v0.2 switch without touching legacy files and persists concurrent toggles across starts', async () => {
+it('persists concurrent toggles across starts', async () => {
   const root = await scratch()
-  const legacy = join(root, 'installed_plugins', 'sample', 'state.json')
-  await mkdir(dirname(legacy), { recursive: true })
-  const old = JSON.stringify({ enabled: false, failures: 2 })
-  await writeFile(legacy, old)
+  await writeFile(join(root, 'plugins-state.json'), '{"sample":false}')
   const onActivate = vi.fn()
   const sample = fixture({ onActivate }, { activateOnStartup: true })
   const beta = fixture({ onActivate() {} }, { id: 'beta', order: 200 })
@@ -74,11 +71,10 @@ it('migrates the v0.2 switch without touching legacy files and persists concurre
   await reopened.start()
   expect(reopened.list()).toMatchObject([{ status: 'active' }, { status: 'disabled' }])
   expect(onActivate).toHaveBeenCalledTimes(2)
-  expect(await readFile(legacy, 'utf8')).toBe(old)
   await reopened.stop()
 })
 
-it('migrates legacy disabled and uninstalled plugins when their new flags are missing', async () => {
+it('uses only Next plugin flags, even when old installation markers exist', async () => {
   const root = await scratch()
   const legacy = join(root, 'installed_plugins', 'disabled', 'state.json')
   const uninstalled = join(root, 'uninstalled_plugins')
@@ -93,9 +89,9 @@ it('migrates legacy disabled and uninstalled plugins when their new flags are mi
   const { manager } = setup(root, plugins)
   await manager.start()
   expect(manager.list().map(({ id, status }) => [id, status])).toEqual([
-    ['disabled', 'disabled'], ['removed', 'disabled'], ['restored', 'active'],
+    ['disabled', 'active'], ['removed', 'active'], ['restored', 'active'],
   ])
-  expect(JSON.parse(await readFile(flags, 'utf8'))).toEqual({ disabled: false, removed: false, restored: true })
+  expect(JSON.parse(await readFile(flags, 'utf8'))).toEqual({ restored: true })
   expect(await readFile(join(uninstalled, 'removed'), 'utf8')).toBe('uninstalled\n')
   await manager.stop()
 })

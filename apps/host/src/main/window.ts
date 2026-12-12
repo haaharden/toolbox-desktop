@@ -60,7 +60,7 @@ export function createWindow(dist: string, root: string, saved: SavedWindow, cha
   const window = new BrowserWindow({
     ...bounds, minWidth, minHeight, show: false, frame: false, thickFrame: true,
     alwaysOnTop: false, skipTaskbar: false, resizable: true, maximizable: true, fullscreenable: true,
-    backgroundColor: backgroundColor(), title: 'Toolbox', icon: join(dist, 'icon.png'),
+    backgroundColor: backgroundColor(), title: 'Toolbox Next', icon: join(dist, 'icon.png'),
     webPreferences: { preload: join(dist, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   })
   const initial = window.getNormalBounds()

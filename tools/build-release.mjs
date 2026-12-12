@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 const projectDir = fileURLToPath(new URL('../', import.meta.url))
 const require = createRequire(import.meta.url)
 const options = { cwd: projectDir, stdio: 'inherit', env: { ...process.env } }
+const portable = process.argv.includes('--portable')
 
 console.log('Running typecheck and unit tests before packaging the Windows release')
 execSync('npm run typecheck', options)
@@ -18,7 +19,9 @@ if (!existsSync(join(projectDir, 'apps/host/dist/reader-google-client.json'))) {
 }
 execFileSync(process.execPath, [
   require.resolve('electron-builder/cli.js'), '--win', '--x64', '--config', 'electron-builder.yml', '--publish', 'never',
+  ...(portable ? ['--dir'] : []),
 ], options)
-const release = join(projectDir, 'release')
-console.log('Windows installer: ' + join(release, 'ToolboxDesktop-Setup.exe'))
-console.log('Unpacked desktop app: ' + join(release, 'win-unpacked', 'ToolboxDesktop.exe'))
+const release = join(projectDir, 'release-next')
+if (portable) await import('./package-portable.mjs')
+else console.log('Windows installer: ' + join(release, 'ToolboxNext-Setup.exe'))
+console.log('Unpacked desktop app: ' + join(release, 'win-unpacked', 'ToolboxNext.exe'))

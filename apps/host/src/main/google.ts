@@ -17,7 +17,6 @@ async function clientParameter(): Promise<string> {
   throw Error('此构建缺少 Google 客户端配置，请使用正式安装包')
 }
 const scope = 'https://www.googleapis.com/auth/drive.file'
-const hidden = 'https://www.googleapis.com/auth/drive.appdata'
 const tokenEndpoint = 'https://oauth2.googleapis.com/token'
 export type Credentials = { refreshToken: string }
 async function exchange(fields: Record<string, string>) {
@@ -35,7 +34,7 @@ async function exchange(fields: Record<string, string>) {
     scope?: string
   }
 }
-export async function authorize(ctx: { openExternal(url: string): Promise<void> }, signal: AbortSignal, migrate = false): Promise<Credentials> {
+export async function authorize(ctx: { openExternal(url: string): Promise<void> }, signal: AbortSignal): Promise<Credentials> {
   const clientId = project.desktop
   const clientSecret = await clientParameter()
   if (!ctx.openExternal) throw Error('系统浏览器不可用')
@@ -81,7 +80,7 @@ export async function authorize(ctx: { openExternal(url: string): Promise<void> 
       client_id: clientId,
       redirect_uri: redirect,
       response_type: 'code',
-      scope: migrate ? scope + ' ' + hidden : scope,
+      scope,
       state,
       access_type: 'offline',
       prompt: 'select_account consent',
@@ -100,7 +99,7 @@ export async function authorize(ctx: { openExternal(url: string): Promise<void> 
       redirect_uri: redirect,
       code_verifier: verifier,
     })
-    if (!token.refresh_token || (token.scope && ![scope, ...(migrate ? [hidden] : [])].every(s => token.scope!.split(' ').includes(s))))
+    if (!token.refresh_token || (token.scope && !token.scope.split(' ').includes(scope)))
       throw Error('未取得离线权限，请重新授权')
     return { refreshToken: token.refresh_token }
   } finally {

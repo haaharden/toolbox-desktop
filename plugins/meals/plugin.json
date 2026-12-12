@@ -1,0 +1,11 @@
+{
+  "id": "meals",
+  "name": "饮食与照片",
+  "shortLabel": "饮食",
+  "description": "记录每餐的照片和备注，查看手机同步的分析。",
+  "version": "0.1.0",
+  "minHostApi": 1,
+  "icon": "utensils",
+  "accentColor": "#bc6834",
+  "order": 30
+}

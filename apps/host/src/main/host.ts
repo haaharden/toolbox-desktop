@@ -16,8 +16,8 @@ import { DEFAULT_UPDATE_REPO, Updater, validUpdateRepo } from './updater'
 import { createWindow, readWindowBounds } from './window'
 import type { Destination, HostSnapshot, Settings, ToolboxHost } from '../bridge'
 
-export const APP_USER_MODEL_ID = 'com.self.toolbox.desktop'
-export const APP_DISPLAY_NAME = 'Toolbox'
+export const APP_USER_MODEL_ID = 'com.self.toolbox.next'
+export const APP_DISPLAY_NAME = 'Toolbox Next'
 export const APP_ICON_BACKGROUND_COLOR = 'FF151513'
 export const WINDOWS_AUMID_REG_KEY = `HKCU\\Software\\Classes\\AppUserModelId\\${APP_USER_MODEL_ID}`
 
@@ -175,7 +175,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   const focus = (pluginId: string) => {
     if (manager.list().some(item => item.id === pluginId && item.enabled)) select({ pluginId })
   }
-  const cloud: Cloud = new Cloud(join(root, 'drive'), secrets.forPlugin('cloud'), secrets.forPlugin('reader'),
+  const cloud: Cloud = new Cloud(join(root, 'drive'), secrets.forPlugin('cloud'),
     () => manager.adapters(), changed, () => select({ panel: 'settings' }), url => shell.openExternal(url))
   const manager: PluginManager = new PluginManager({
     root, plugins, changed,

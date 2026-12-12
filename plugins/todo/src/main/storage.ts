@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { documentKeys, documents, record, settingsDecoder } from '../model'
 import type { Decoder, Documents, Settings } from '../model'
+import { defaultRewardData } from './rewards'
 
 const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
 const fileKeys = [...documentKeys, 'settings'] as const
@@ -143,7 +144,7 @@ export class Storage {
     const names = () => backupNames ??= this.backupNames()
     const changes: Partial<Files> = {}
     let existing = recovered
-    const load = async <K extends FileKey>(key: K) => {
+    const load = async <K extends FileKey>(key: K, initial?: () => Files[K]) => {
       const decode = (value: unknown) => decoders[key](value, key)
       const name = filename(key)
       const path = join(this.directory, name)
@@ -169,10 +170,10 @@ export class Storage {
         }
         catch { /* Continue to the next readable backup. */ }
       }
-      return changed(decode({}))
+      return changed(initial ? initial() : decode({}))
     }
     const [todos, thoughts, journals, rewards, settings] = await Promise.all([
-      load('todos'), load('thoughts'), load('journals'), load('rewards'), load('settings'),
+      load('todos'), load('thoughts'), load('journals'), load('rewards', defaultRewardData), load('settings'),
     ])
     const state = { todos, thoughts, journals, rewards, settings }
     const changed = Object.keys(changes).length > 0

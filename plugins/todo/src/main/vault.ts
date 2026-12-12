@@ -23,7 +23,7 @@ const singleEntry = /^(?:notes|journal|reflections)\//
 const recognized = (name: string) => fixed.includes(name) || /^(?:(?:notes|plans)\/[^/\\]+|(?:journal|reflections)\/\d{4}-\d{2}-\d{2}|tasks\/archive\/\d{4}-\d{2}|rewards\/ledger-\d{4}-\d{2})\.md$/.test(name)
 const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
-const prodVault = join(homedir(), 'Desktop', 'Self', 'toolbox-vault')
+const prodVault = join(homedir(), 'Desktop', 'Self', 'toolbox-next-vault')
 const listFile = (name: string) => fixed.includes(name) && name !== 'AGENT_GUIDE.md'
 const archiveFile = (name: string) => name.startsWith('tasks/archive/')
 const exportOnly = (name: string) => name.startsWith('rewards/ledger-') || archiveFile(name)
@@ -59,7 +59,7 @@ export function vaultPath(settings: Settings, dataDir: string, defaultVaultPath?
     } catch { /* Refuse dangling junctions and unreadable ancestors in tests. */ }
   }
   if (inside(production, temp)) throw new Error('无法创建安全的临时 Markdown Vault')
-  const fallback = isolatedFallbacks.get(dataDir) ?? mkdtempSync(join(temp, 'toolbox-vault-'))
+  const fallback = isolatedFallbacks.get(dataDir) ?? mkdtempSync(join(temp, 'toolbox-next-vault-'))
   isolatedFallbacks.set(dataDir, fallback)
   return fallback
 }

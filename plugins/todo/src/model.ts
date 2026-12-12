@@ -139,14 +139,10 @@ export const documentKeys = ['todos', 'thoughts', 'journals', 'rewards'] as cons
 export function decodeDocument<K extends DocumentKey>(key: K, value: unknown, knownOnly = false): Documents[K] {
   return documents[key](value, key, knownOnly) as Documents[K]
 }
-export function decodeBytes<K extends DocumentKey>(key: K, bytes: Uint8Array) {
-  return decodeDocument(key, JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)))
-}
 export const live = <T extends { deletedAt: number | null }>(value: T) => value.deletedAt === null
 export const planDone = (value: Plan) => value.done || value.status === 'completed'
 
 export interface Settings {
-  githubSyncRepo: string
   showDone: boolean
   collapsedTasks: string[]
   habitRemindedOn: Record<string, string>
@@ -155,7 +151,6 @@ export interface Settings {
   vaultEnabled: boolean
   vaultPath: string
   morningResetDate: string | null
-  customPointsMigrated: boolean
   focusTracker: Decoded<typeof focusTracker>
 }
 const nonnegative: Decoder<number> = (v, p) => {
@@ -164,12 +159,12 @@ const nonnegative: Decoder<number> = (v, p) => {
 }
 const focusTracker = object({ dayKey: text, todaySeconds: zero, monthKey: text, monthSeconds: zero,
   sessionStartedAt: omitUndefined(integer), runningStartedAt: nullableInt, pointsPerMinute: defaultTo(nonnegative, 1), settledDays: dates })
-export const settingsDecoder: Decoder<Settings> = (v, p) => object({ githubSyncRepo: text, showDone: yes,
+export const settingsDecoder: Decoder<Settings> = (v, p) => object({ showDone: yes,
   collapsedTasks: dates, habitRemindedOn: defaultTo((value, path) => Object.fromEntries(
     Object.entries(record(value, path)).map(([id, day]) => [id, string(day, path)])), () => ({})),
   reflectionReminderTime: nullableString, reflectionRemindedOn: nullableString,
   vaultEnabled: yes, vaultPath: text, morningResetDate: nullableString,
-  customPointsMigrated: flag, focusTracker: defaultTo(focusTracker, () => focusTracker({})) })(v, p, true)
+  focusTracker: defaultTo(focusTracker, () => focusTracker({})) })(v, p, true)
 export interface VaultStatus { enabled: boolean; path: string; lastSyncedAt: number | null; warning: string | null }
 export interface DueAlerts {
   todos: { id: string; text: string; priority: Todo['priority']; strongAlert: boolean; firedAt: number }[]
@@ -177,6 +172,6 @@ export interface DueAlerts {
   reflection: { date: string; time: string; pendingCount: number; totalCount: number; firedAt: number } | null
 }
 export interface Snapshot {
-  docs: Documents; settings: Settings; canSeed: boolean; canUndo: boolean
+  docs: Documents; settings: Settings; canUndo: boolean
   today: string; quickAdd: number; revision: number; focusHudHidden: boolean; vault: VaultStatus; dueAlerts: DueAlerts
 }

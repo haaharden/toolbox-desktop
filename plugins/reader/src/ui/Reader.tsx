@@ -557,7 +557,7 @@ function Shelf({ lib }: { lib: Library }) {
       )}
       {panel?.name === 'sync' && (
         <SyncSheet
-          key={config.connection || config.provider}
+          key={config.provider}
           target={syncTarget}
           config={config}
           info={status}

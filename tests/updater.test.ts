@@ -5,12 +5,17 @@ import { expect, it, vi } from 'vitest'
 import { DEFAULT_UPDATE_REPO as repo, Updater } from '../apps/host/src/main/updater'
 import { deferred, scratch } from './support'
 
-const api = (slug: string) => 'https://api.github.com/repos/' + slug + '/releases/latest'
-const releasePage = 'https://github.com/' + repo + '/releases/tag/v0.4.0'
-const asset = (name: string) => ({ name, browser_download_url: 'https://github.com/' + repo + '/releases/download/latest/' + name })
-const setup = asset('ToolboxDesktop-Setup.exe')
+const api = (slug: string) => 'https://api.github.com/repos/' + slug + '/releases?per_page=100'
+const tagName = 'desktop-v0.4.0'
+const releasePage = 'https://github.com/' + repo + '/releases/tag/' + tagName
+const asset = (name: string, tag = tagName, slug = repo) =>
+  ({ name, browser_download_url: 'https://github.com/' + slug + '/releases/download/' + tag + '/' + name })
+const setup = asset('ToolboxNext-Setup.exe')
+const manifest = asset('latest.yml')
+const digestOf = (text: string) => createHash('sha512').update(text).digest('base64')
+const yamlFor = (text: string) => new Response(`version: 0.4.0\npath: ${setup.name}\nsha512: ${digestOf(text)}`)
 const limit = 250 * 1024 * 1024
-const release = (assets = [setup], tag_name = 'V0.4.0') => Response.json({ tag_name, body: 'Notes', html_url: releasePage, assets })
+const release = (assets = [setup, manifest], tag_name = tagName) => Response.json([{ tag_name, body: 'Notes', assets }])
 
 function mockFetch(routes: Record<string, () => Response>) {
   return vi.fn<typeof fetch>(async input => {
@@ -30,7 +35,7 @@ async function updaterFor(fetch: typeof globalThis.fetch, options: Partial<Const
 }
 
 it('issues one host request for simultaneous checks and prefers the canonical executable', async () => {
-  const fetch = mockFetch({ [api(repo)]: () => release([asset('Uninstaller.exe'), asset('Other.exe'), setup]) })
+  const fetch = mockFetch({ [api(repo)]: () => release([asset('Uninstaller.exe'), asset('Other.exe'), setup, manifest]) })
   const changed = vi.fn()
   const { updater } = await updaterFor(fetch, { changed })
   changed.mockImplementationOnce(() => expect(updater.snapshot().checking).toBe(true))
@@ -41,20 +46,49 @@ it('issues one host request for simultaneous checks and prefers the canonical ex
     assetUrl: setup.browser_download_url, notes: 'Notes', releaseUrl: releasePage, status: 'idle',
   } })
   expect(fetch).toHaveBeenCalledExactlyOnceWith(api(repo), expect.objectContaining({
-    headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'ToolboxDesktop/0.3.0' },
+    headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'ToolboxNext/0.3.0' },
   }))
   expect(changed).toHaveBeenCalledTimes(2)
 })
 
 it.each([
-  ['0.3.0+local', 'v0.3.0+build', false], ['0.3.0', 'v0.3.0-rc.10', false],
-  ['0.3.0-rc.9', 'v0.3.0-rc.10', true], ['0.3.0-rc.10', 'v0.3.0', true],
+  ['0.3.0+local', 'desktop-v0.3.0', false], ['0.3.0', 'desktop-v0.3.1', true],
+  ['0.4.0', 'desktop-v0.3.0', false], ['0.3.0-rc.10', 'desktop-v0.3.0', true],
 ])('compares host semver precedence %s vs %s', async (version, tag, isNewer) => {
   const custom = 'owner/desktop'
-  const fetch = mockFetch({ [api(custom)]: () => release([asset('Uninstall.exe'), asset('Fallback.EXE')], tag) })
+  const fetch = mockFetch({ [api(custom)]: () => release([asset(setup.name, tag, custom), asset(manifest.name, tag, custom)], tag) })
   const { updater } = await updaterFor(fetch, { version, repo: () => custom })
-  expect(await updater.checkUpdates()).toMatchObject({ host: { isNewer, assetName: 'Fallback.EXE' } })
+  expect(await updater.checkUpdates()).toMatchObject({ host: { isNewer, assetName: setup.name } })
   expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+it('ignores original, Android, draft, and preview releases and picks the highest desktop stable version', async () => {
+  const fetch = mockFetch({ [api(repo)]: () => Response.json([
+    { tag_name: 'v9.0.0', assets: [asset('ToolboxDesktop-Setup.exe')] },
+    { tag_name: 'android-v2.0.0' }, { tag_name: 'desktop-v3.0.0', draft: true },
+    { tag_name: 'desktop-v4.0.0', prerelease: true }, { tag_name: 'desktop-v4.0.0-rc.1' },
+    { tag_name: 'desktop-v0.3.1', assets: [] }, { tag_name: tagName, assets: [setup, manifest] },
+    { tag_name: 'desktop-v0.3.2', assets: [] },
+  ]) })
+  const { updater } = await updaterFor(fetch)
+  expect((await updater.checkUpdates()).host).toMatchObject({ isNewer: true, latestVersion: '0.4.0', assetName: setup.name })
+})
+
+it('never offers or installs the old app even if its version is higher and it has similarly named assets', async () => {
+  const fetch = mockFetch({ [api(repo)]: () => release([setup, manifest], 'v0.8.1') })
+  const { updater, launchInstaller, openRelease } = await updaterFor(fetch, { version: '0.1.0' })
+  await expect(updater.installHostUpdate()).rejects.toThrow('没有可安装')
+  expect(updater.snapshot().host).toMatchObject({ isNewer: false, status: 'idle' })
+  expect(launchInstaller).not.toHaveBeenCalled()
+  expect(openRelease).not.toHaveBeenCalled()
+})
+
+it('rejects files linked to another tag even when an asset is named for Next', async () => {
+  const fetch = mockFetch({ [api(repo)]: () => release([asset(setup.name, 'v0.8.1'), manifest]) })
+  const { updater, launchInstaller } = await updaterFor(fetch)
+  await expect(updater.installHostUpdate()).rejects.toThrow('标签不匹配')
+  expect(launchInstaller).not.toHaveBeenCalled()
+  expect(fetch).toHaveBeenCalledOnce()
 })
 
 it.each([
@@ -70,9 +104,9 @@ it.each([
 it('downloads the installer after a GitHub redirect, then launches and quits exactly once', async () => {
   const cdn = 'https://release-assets.githubusercontent.com/fixture'
   const fetch = mockFetch({ [api(repo)]: () => release(), [setup.browser_download_url]: () => Response.redirect(cdn),
-    [cdn]: () => new Response('installer fixture') })
+    [cdn]: () => new Response('installer fixture'), [manifest.browser_download_url]: () => yamlFor('installer fixture') })
   const { updater, tempDir, launchInstaller, quit } = await updaterFor(fetch)
-  await Promise.all([mkdir(join(tempDir, 'toolbox-host-update-old')), mkdir(join(tempDir, 'unrelated'))])
+  await Promise.all([mkdir(join(tempDir, 'toolbox-next-update-old')), mkdir(join(tempDir, 'toolbox-host-update-old'))])
   launchInstaller.mockImplementation(async path => {
     expect(path.endsWith(setup.name)).toBe(true)
     expect(await readFile(path, 'utf8')).toBe('installer fixture')
@@ -82,21 +116,18 @@ it('downloads the installer after a GitHub redirect, then launches and quits exa
   expect(launchInstaller).toHaveBeenCalledOnce()
   expect(quit).toHaveBeenCalledOnce()
   expect(updater.snapshot().host.status).toBe('ready')
-  expect(await readdir(tempDir)).not.toContain('toolbox-host-update-old')
-  expect(await readdir(tempDir)).toContain('unrelated')
+  expect(await readdir(tempDir)).not.toContain('toolbox-next-update-old')
+  expect(await readdir(tempDir)).toContain('toolbox-host-update-old')
 })
 
-const manifest = asset('latest.yml')
-const digestOf = (text: string) => createHash('sha512').update(text).digest('base64')
-
 it.each(['top-level', 'files'])('verifies the downloaded installer with its %s SHA-512 before launch', async format => {
-  const installer = asset('Fallback.exe'), bytes = 'installer fixture', digest = digestOf(bytes)
+  const installer = setup, bytes = 'installer fixture', digest = digestOf(bytes)
   const yaml = format === 'top-level' ? `path: '${installer.name}'\nsha512: ${digest}`
     : `files:\n  - url: Other.exe\n    sha512: ${digestOf('other')}\n  - url: ${installer.name}\n    sha512: ${digest}`
   const cdn = 'https://release-assets.githubusercontent.com/manifest'
   const fetch = mockFetch({ [api(repo)]: () => release([installer, manifest]),
     [installer.browser_download_url]: () => new Response(bytes), [manifest.browser_download_url]: () => Response.redirect(cdn),
-    [cdn]: () => new Response(yaml) })
+    [cdn]: () => new Response('version: 0.4.0\n' + yaml) })
   const { updater, launchInstaller, quit } = await updaterFor(fetch)
   expect((await updater.checkUpdates()).host.manifestUrl).toBe(manifest.browser_download_url)
   await updater.installHostUpdate()
@@ -113,7 +144,7 @@ it.each([
   ['conflicting digests', `path: ${setup.name}\nsha512: ${digestOf('installer fixture')}\nfiles:\n  - url: ${setup.name}\n    sha512: ${digestOf('other')}`],
 ])('deletes the unlaunched installer when latest.yml has a %s', async (_reason, yaml) => {
   const fetch = mockFetch({ [api(repo)]: () => release([setup, manifest]), [setup.browser_download_url]: () => new Response('installer fixture'),
-    [manifest.browser_download_url]: () => new Response(yaml) })
+    [manifest.browser_download_url]: () => new Response('version: 0.4.0\n' + yaml) })
   const { updater, tempDir, launchInstaller, quit } = await updaterFor(fetch)
   await expect(updater.installHostUpdate()).rejects.toThrow('SHA-512')
   expect(updater.snapshot().host.status).toBe('error')
@@ -132,8 +163,19 @@ it('rejects an untrusted manifest redirect and removes the installer', async () 
   expect(await readdir(tempDir)).toEqual([])
 })
 
-it('opens the release page if no usable installer is attached', async () => {
-  const fetch = mockFetch({ [api(repo)]: () => release([asset('Uninstaller.exe')]) })
+it('refuses a manifest from a different version', async () => {
+  const fetch = mockFetch({ [api(repo)]: () => release(), [setup.browser_download_url]: () => new Response('installer fixture'),
+    [manifest.browser_download_url]: () => new Response(`version: 0.8.1\npath: ${setup.name}\nsha512: ${digestOf('installer fixture')}`) })
+  const { updater, launchInstaller } = await updaterFor(fetch)
+  await expect(updater.installHostUpdate()).rejects.toThrow('版本与发布标签不匹配')
+  expect(launchInstaller).not.toHaveBeenCalled()
+})
+
+it.each([
+  { assets: [asset('ToolboxDesktop-Setup.exe'), manifest] },
+  { assets: [asset('Other.exe'), manifest] }, { assets: [setup] }, { assets: [setup, setup, manifest] },
+])('opens only the matching release page if the installer or manifest is missing or ambiguous', async ({ assets }) => {
+  const fetch = mockFetch({ [api(repo)]: () => release(assets) })
   const { updater, launchInstaller, openRelease, quit } = await updaterFor(fetch)
   await updater.installHostUpdate()
   expect(openRelease).toHaveBeenCalledExactlyOnceWith(releasePage)
@@ -192,7 +234,7 @@ it.each(['repo change', 'shutdown'])('aborts the installer and cleans its direct
 })
 
 it('removes partial artifacts if the installer fails to launch', async () => {
-  const fetch = mockFetch({ [api(repo)]: () => release(), [setup.browser_download_url]: () => new Response('installer bytes') })
+  const fetch = mockFetch({ [api(repo)]: () => release(), [setup.browser_download_url]: () => new Response('installer bytes'), [manifest.browser_download_url]: () => yamlFor('installer bytes') })
   const { updater, tempDir, launchInstaller, quit } = await updaterFor(fetch)
   launchInstaller.mockRejectedValueOnce(new Error('launch failed'))
   await expect(updater.installHostUpdate()).rejects.toThrow('launch failed')

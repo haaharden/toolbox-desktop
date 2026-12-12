@@ -1,21 +1,15 @@
 import { join } from 'node:path'
 import type { CloudAdapter, CloudControl, SecretAccess } from '@toolbox/sdk'
 import type { CloudCommand, CloudState } from '../bridge'
-import { Drive, DriveIssue, InvalidData, NeedsLogin, verify } from './drive'
+import { Drive, DriveIssue, InvalidData, NeedsLogin, stopsExportBatch, verify } from './drive'
 import { authorize, refreshToken } from './google'
 import type { Credentials } from './google'
 import { Replica, prefixFor } from './replica'
 import { readJson, writeAtomic } from './storage'
 
 interface Settings {
-  format?: number
-  hidden?: string[]
-  imports?: string[]
   account?: string
   enabled: string[]
-  owned: string[]
-  verifiedOwnership?: boolean
-  legacy?: boolean
   signedOut?: boolean
   switching?: boolean
 }
@@ -30,9 +24,8 @@ function syncFailure(error: unknown, group?: string) {
     if (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY') return '本机同步文件被占用或无读写权限，请检查后重试'
     if (code === 'EIO' || code === 'ENOENT') return '无法读写本机同步文件，请核对原文件和备份'
     if (error.name === 'TimeoutError' || code === 'ETIMEDOUT') return '连接超时，稍后自动重试'
-    if (error.message === 'fetch failed' || ['ENOTFOUND', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN'].includes(code ?? ''))
+    if (stopsExportBatch(error))
       return '连接失败，请检查网络，稍后自动重试'
-    if (error.message === 'legacy-github') return '无法读取旧 GitHub 仓库，请核对旧授权或取消迁移后仅同步本机资料'
     if (['编辑期间有新改动', '书架已更新，请重试'].includes(error.message)) return '同步期间本机有新改动，稍后自动重试'
     // Only show known messages. Raw exceptions can contain local paths or request parameters.
     if (group === 'reader' && ['缺少正文，请找回原件', '书库文件不完整', '书库版本无效', '未找到已验证的正文', '未找到可读的原书库'].includes(error.message))
@@ -41,7 +34,7 @@ function syncFailure(error: unknown, group?: string) {
   return group ? '未能合并同步记录，已保留本机数据，请重试' : '连接失败，联网后将自动重试'
 }
 export class Cloud implements CloudControl {
-  private config: Settings = { enabled: [], owned: [] }
+  private config: Settings = { enabled: [] }
   private credentials?: Credentials
   private controller = new AbortController()
   private timer?: ReturnType<typeof setTimeout>
@@ -50,12 +43,13 @@ export class Cloud implements CloudControl {
   private revision = 0
   private edits = new Set<string>()
   private activeRun?: Promise<void>
+  private detailRun?: { controller: AbortController; promise: Promise<void> }
   private activeScope?: string
   private queued?: { only?: string }
   private mutating = false
   private ready = false
   readonly view: CloudState = { connected: false, authorizing: false, pending: false, rows: [] }
-  constructor(private root: string, private vault: SecretAccess, private old: SecretAccess,
+  constructor(private root: string, private vault: SecretAccess,
     private adapters: () => CloudAdapter[], private changed: () => void, readonly open: () => void,
     private external: (url: string) => Promise<void>) {}
   private get file() { return join(this.root, 'settings.json') }
@@ -77,51 +71,25 @@ export class Cloud implements CloudControl {
       this.view.error = '无法读取云同步设置，请重新连接'
     }
   }
-  // Older settings included attempted migrations. Only a durable checkpoint proves a handoff.
-  // Also close the crash window between a checkpoint and the account settings write.
-  private async recoverOwnership() {
-    const c = this.config
-    const owned = new Set(c.verifiedOwnership ? c.owned : c.legacy ? ['reader'] : [])
-    const candidates = [...new Set([...c.owned, ...c.enabled])].filter(id => !owned.has(id) && /^[a-z]+$/.test(id))
-    if (!candidates.length) return
-    if (c.account && c.format === 2) for (const id of candidates) {
-      const checkpoint = await readJson(join(this.root, c.account, 'v2', id + '.json'), { success: 0 })
-      if (checkpoint.success > 0) owned.add(id)
-    }
-    if (!c.verifiedOwnership || owned.size !== c.owned.length)
-      await this.save({ ...c, owned: [...owned], verifiedOwnership: true })
-  }
   private async loadCredentials() {
-    this.config = await readJson(this.file, this.config)
-    verify(Array.isArray(this.config.enabled) && Array.isArray(this.config.owned))
-    verify(!this.config.account || /^[a-f0-9]{64}$/.test(this.config.account))
-    if (this.config.format !== 2) {
-      const prior = JSON.parse(await this.old.get('connection') ?? '{}')
-      const hidden = [...new Set([...this.config.enabled,...this.config.owned,...(prior.provider === 'drive' ? ['reader'] : [])])]
-      await this.save({...this.config,format:2,signedOut:true,legacy:!!hidden.length,hidden,enabled:[],owned:[]})
-    }
-    await this.recoverOwnership()
-    if (!this.config.signedOut) {
+    const settings = await readJson<Settings>(this.file, { enabled: [] })
+    verify(Array.isArray(settings.enabled) && settings.enabled.every(id => typeof id === 'string' && /^[a-z]+$/.test(id)))
+    verify(!settings.account || /^[a-f0-9]{64}$/.test(settings.account))
+    this.config = settings
+    if (settings.account && !settings.signedOut) {
       const value = await this.vault.get('google')
       if (value) this.credentials = JSON.parse(value)
-
     }
   }
   async start() {
     this.ready = false
     const adapters = this.adapters()
-    for (const a of adapters) await a.selectionChanged?.().catch(() => {
-      this.view.error = '旧来源设置读取失败，请核对原配置后重试'
-    })
     this.view.rows = await Promise.all(adapters.map(async a => ({
-      id: a.id, title: a.title, enabled: this.active(a.id), migrating: this.migrating(a.id), history: [],
+      id: a.id, title: a.title, enabled: this.active(a.id), history: [],
       ...(this.config.account && this.active(a.id) ? await this.replica(a).status().catch(() => ({ error: '同步记录损坏，已保留本机内容' })) : {}),
     })))
     this.view.connected = !!this.credentials
     this.view.accountTag = this.credentials ? this.config.account?.slice(0, 10) : undefined
-    this.view.sharedPaused = this.owns('todo') || this.owns('habits')
-    this.view.sharedCommitted = this.sharedCommitted()
-    this.view.legacy = this.config.legacy
     this.view.switching = this.config.switching
     for (const id of this.edits) if (!this.view.rows.some(row => row.id === id && row.enabled)) this.edits.delete(id)
     this.view.pending = this.edits.size > 0
@@ -130,10 +98,8 @@ export class Cloud implements CloudControl {
     this.changed()
     this.schedule()
   }
-  private sharedCommitted() { return this.config.owned.some(id => id === 'todo' || id === 'habits') }
-  private migrating(id: string) { return this.active(id) && !this.config.owned.includes(id) }
-  owner = (id:string) => this.active(id) && this.config.owned.includes(id) ? this.config.account : undefined
-  owns = (id: string) => this.config.owned.includes(id) || this.config.enabled.includes(id)
+  owner = (id: string) => this.active(id) && this.view.rows.some(r => r.id === id && r.success) ? this.config.account : undefined
+  owns = (id: string) => this.config.enabled.includes(id)
   active = (id: string) => !!this.credentials && this.config.enabled.includes(id)
   edited = () => {
     if (!this.credentials || !this.config.enabled.length) return
@@ -158,6 +124,7 @@ export class Cloud implements CloudControl {
     this.stop()
     try {
       await this.activeRun
+      await this.detailRun?.promise
       await update()
     } finally {
       this.controller = new AbortController()
@@ -203,6 +170,29 @@ export class Cloud implements CloudControl {
     const row = this.view.rows.find(r => r.id === id && r.enabled)
     if (this.view.error || row?.error || !row?.success) throw Error(this.view.error || row?.error || '同步未完成，请重试')
   }
+  private async exportDetails(drive: Drive, replicas: Replica[]) {
+    for (const replica of replicas) {
+      if (drive.signal.aborted) return
+      const row = this.view.rows.find(r => r.id === replica.id)!
+      let failure: unknown
+      try {
+        failure = await replica.exportDetails(drive)
+        Object.assign(row, await replica.status())
+      } catch (error) {
+        failure = error
+      }
+      if (drive.signal.aborted) return
+      if (failure instanceof NeedsLogin) {
+        this.view.error = loginMessage
+        this.stop()
+        return
+      }
+      if (failure) row.detailError = failure instanceof DriveIssue || stopsExportBatch(failure)
+        ? syncFailure(failure) : '未能生成或校验云端明细，稍后自动重试'
+      this.changed()
+      if (stopsExportBatch(failure)) return
+    }
+  }
   sync = (only?: string, restore?: string, explicit = false): Promise<void> => {
     if (!this.ready || this.mutating || !this.credentials || !this.config.enabled.length || this.controller.signal.aborted) return Promise.resolve()
     if (this.activeRun) {
@@ -213,7 +203,8 @@ export class Cloud implements CloudControl {
     }
     clearTimeout(this.timer)
     this.activeScope = only
-    const signal = this.controller.signal
+    const batch = new AbortController()
+    const signal = AbortSignal.any([this.controller.signal, batch.signal])
     // A failed run must retain edits, but should back off until the next retry or edit.
     const revision = this.revision
     if (!only || (this.edits.size === 1 && this.edits.has(only))) this.editAt = Infinity
@@ -221,10 +212,17 @@ export class Cloud implements CloudControl {
     this.view.error = undefined
     this.changed()
     this.activeRun = (async () => {
+      // Exports use the same checkpoint. Interrupt their network work and drain
+      // the last local write before reading it for the next business pass.
+      if (this.detailRun) {
+        this.detailRun.controller.abort()
+        await this.detailRun.promise
+        signal.throwIfAborted()
+      }
       const adapters = this.adapters()
       const blocked = new Set<string>()
       if (this.config.account) for (const a of adapters) {
-        if (!this.migrating(a.id) || (only && only !== a.id)) continue
+        if (!this.active(a.id) || this.owner(a.id) || (only && only !== a.id)) continue
         try { await this.replica(a).protect() } catch (error) {
           this.view.rows.find(r => r.id === a.id)!.error = error instanceof SyntaxError || error instanceof InvalidData
             ? '本机数据或历史校验失败，请保留原文件并检查备份后重试' : '本机备份读写失败，请检查可用空间和文件权限后重试'
@@ -233,6 +231,7 @@ export class Cloud implements CloudControl {
       }
       if (!adapters.some(a => this.active(a.id) && (!only || only === a.id) && !blocked.has(a.id))) return
       const drive = await this.drive(signal)
+      const exports: Replica[] = []
       for (const a of adapters) {
         if (blocked.has(a.id)) continue
         if (!this.active(a.id) || (only && a.id !== only)) continue
@@ -242,10 +241,9 @@ export class Cloud implements CloudControl {
         const row = this.view.rows.find(row => row.id === a.id)!
         const replica = this.replica(a)
         try {
-          await replica.run(drive, restore, this.config.hidden?.includes(a.id), this.config.imports?.includes(a.id))
-          if (!this.config.owned.includes(a.id)) await this.save({ ...this.config, hidden:this.config.hidden?.filter(id=>id!==a.id), verifiedOwnership: true, owned: [...this.config.owned, a.id] })
-          this.view.sharedCommitted = this.sharedCommitted()
-          Object.assign(row, await replica.status(), { error: undefined, migrating: false })
+          await replica.run(drive, restore, true)
+          Object.assign(row, await replica.status(), { error: undefined, detailError: undefined })
+          if (row.detailPending) exports.push(replica)
           if (revision === this.revision) this.edits.delete(a.id)
         } catch (error) {
           signal.throwIfAborted()
@@ -253,6 +251,14 @@ export class Cloud implements CloudControl {
           Object.assign(row, await replica.status().catch(() => ({})))
           row.error = syncFailure(error, a.id)
         }
+      }
+      // Readers waiting on syncScope need only the committed business data.
+      if (exports.length && !this.queued && revision === this.revision && !signal.aborted) {
+        const promise = this.exportDetails(drive, exports).finally(() => {
+          this.detailRun = undefined
+          this.changed()
+        })
+        this.detailRun = { controller: batch, promise }
       }
     })().catch(error => {
       if (signal.aborted) return
@@ -280,32 +286,29 @@ export class Cloud implements CloudControl {
     if (action === 'cancel') { if (this.view.authorizing) this.stop(); return }
     if (this.mutating) return
     if (action === 'restore') {
-      verify(!this.activeRun && scopes.length === 1 && this.active(scopes[0]!) && !this.migrating(scopes[0]!) && digest)
+      verify(!this.activeRun && scopes.length === 1 && this.active(scopes[0]!) && this.owner(scopes[0]!) && digest)
       return this.sync(scopes[0], digest)
     }
     this.mutating = true
     this.stop()
     await this.activeRun
+    await this.detailRun?.promise
     this.controller = new AbortController()
     const signal = this.controller.signal
     try {
       this.view.error = undefined
-      await this.recoverOwnership()
       if (action === 'login') {
         this.view.authorizing = true
         this.changed()
-        const grant = await authorize({ openExternal: this.external }, signal, !!this.config.hidden?.length)
+        const grant = await authorize({ openExternal: this.external }, signal)
         const drive = new Drive(async () => (await refreshToken(grant)).access_token, signal)
         const account = await drive.identify()
         signal.throwIfAborted()
         // Credentials are pinned to this account before any group can run.
-        const switching = this.config.switching || (!!this.config.account && account !== this.config.account) ||
-          (!!this.config.legacy && !this.config.account)
         const previous = this.config
+        const switching = previous.switching || (!!previous.account && account !== previous.account)
         const same = !previous.signedOut && previous.account === account
-        await this.save({ ...previous, format:2, imports: same ? previous.imports : [], enabled: same ? previous.enabled : [], account, signedOut: false,
-          owned: previous.account === account ? previous.owned : [], hidden: previous.account && previous.account !== account ? [] : previous.hidden,
-          legacy: previous.legacy, switching })
+        await this.save({ enabled: same ? previous.enabled : [], account, switching })
         try {
           signal.throwIfAborted()
           await this.vault.set('google', JSON.stringify(grant))
@@ -316,21 +319,16 @@ export class Cloud implements CloudControl {
         this.credentials = grant
         this.view.consent = !same || !previous.enabled.length
       } else if (action === 'disconnect') {
-        await this.save({ ...this.config, enabled: [], signedOut: true, legacy: false })
+        await this.save({ ...this.config, enabled: [], signedOut: true })
         this.credentials = undefined
         this.view.consent = false
         await this.vault.delete('google')
-        const prior = JSON.parse(await this.old.get('connection') ?? '{}')
-        if (prior.provider === 'drive') await this.old.delete('connection')
       } else {
         verify(this.credentials && ['enable', 'disable'].includes(action) && Array.isArray(scopes) && scopes.length &&
           scopes.every(id => this.adapters().some(a => a.id === id)))
         const on = action === 'enable'
         const enabled = on ? [...new Set(scopes)] : this.config.enabled.filter(id => !scopes.includes(id))
-        const requested = on && digest ? digest.split(',') : []
-        verify(requested.every(id=>enabled.includes(id)))
-        const imports = enabled.filter(id=>this.active(id) ? this.config.imports?.includes(id) : requested.includes(id))
-        await this.save({ ...this.config, verifiedOwnership: true, switching: false, legacy: false, enabled, imports })
+        await this.save({ ...this.config, switching: false, enabled })
         this.view.consent = false
         this.view.switching = false
       }

@@ -66,17 +66,10 @@ export type Details = {
   toc: Chapter[]
   missing?: number
 }
-export type Request = {
-  connection?: string
-  url: string
-  method?: string
-  headers?: Record<string, string>
-  body?: string
-}
+export type Request = { url: string }
 export type ResponseData = { status: number; url: string; type: string; body: string }
 export type Config = {
   managed?: boolean
-  connection?: string
   provider: 'local' | 'drive'
 }
 export type Settings = Config
@@ -89,7 +82,7 @@ export interface Platform {
   write(key: string, data: string, change?: ShelfChange): Promise<void>
   config(): Promise<Config>
   configure(settings: Settings): Promise<void>
-  request(channel: 'article' | 'remote', request: Request): Promise<ResponseData>
+  request(channel: 'article', request: Request): Promise<ResponseData>
   cloudBook?(key: string): Promise<string>
   cloudSync?(): Promise<void>
   showSwitcher?(show: boolean): void
@@ -101,7 +94,7 @@ export function checked(response: ResponseData, allowed: number[] = []) {
   if ((response.status < 200 || response.status >= 300) && !allowed.includes(response.status)) {
     throw Error(
       response.status === 401 || response.status === 403
-        ? `访问被拒绝（${response.status}），请检查授权和应用密码后重试`
+        ? `访问被拒绝（${response.status}），请确认文章可公开访问`
         : `服务器返回 ${response.status}，请检查地址后重试`,
     )
   }

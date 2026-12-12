@@ -4,8 +4,7 @@ import { join } from 'node:path'
 import type { CloudAdapter, PluginHostContext } from '@toolbox/sdk'
 import { validBook, wins } from '../shared/library'
 import type { State } from '../shared/library'
-import type { Book, Request, ResponseData, ShelfChange } from '../shared/types'
-import { DOMParser } from '@xmldom/xmldom'
+import type { Book, ShelfChange } from '../shared/types'
 
 type Library = Pick<State, 'books' | 'revisions'>
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
@@ -88,47 +87,9 @@ export async function saveShelf(ctx: PluginHostContext, encoded: string, change?
     return s
   }, change?.remove)
 }
-async function legacyDav(data: Library, connection: string, request: (r: Request) => Promise<ResponseData>, check: () => void) {
-  const read = async (url: string) => {
-    check()
-    const response = await request({ connection, url, ...(url ? {} : { method: 'PROPFIND', headers: { Depth: '1' } }) })
-    check()
-    const bytes = Buffer.from(response.body, 'base64')
-    if (response.status !== (url ? 200 : 207) || (url && sha(bytes) !== url.slice(2))) throw Error('请核对原书库')
-    return bytes
-  }
-  const xml = (await read('')).toString()
-  if (/<!DOCTYPE/i.test(xml)) throw Error('书库列表无效')
-  const doc = new DOMParser({ errorHandler: () => { throw Error('书库列表无效') } }).parseFromString(xml, 'application/xml')
-  if (doc.documentElement.localName !== 'multistatus') throw Error('书库列表无效')
-  for (const status of Array.from(doc.getElementsByTagNameNS('*', 'status'))) {
-    if (!/^HTTP\/\S+ 2\d\d\b/.test(status.textContent?.trim() ?? '')) throw Error('书库列表不完整')
-  }
-  const titles = new Set<string>()
-  for (const el of Array.from(doc.getElementsByTagNameNS('*', 'href'))) {
-    const key = decodeURIComponent(el.textContent?.split('/').at(-1) || '')
-    if (/^r-[a-f0-9]{64}$/.test(key)) {
-      const book = JSON.parse((await read(key)).toString())
-      accept(data, book, key.slice(2))
-      titles.add(book.id)
-    }
-  }
-  return { read, titles }
-}
-export function readerScope(ctx: PluginHostContext, pauseDav: () => Promise<{connection: string; finish: () => Promise<void>} | undefined>,
-  request: (r: Request) => Promise<ResponseData>): CloudAdapter {
-  let source: Awaited<ReturnType<typeof pauseDav>>
+export function readerScope(ctx: PluginHostContext): CloudAdapter {
   return {
     id: 'reader', title: '阅读', prefix: 'ToolboxReader-v1-',
-    async selectionChanged() {
-      if (ctx.cloud?.owns('reader')) return
-      const c = JSON.parse(await ctx.secrets.get('connection') ?? '{}')
-      if (c.provider === 'dav' && c.paused === 'pending') {
-        delete c.paused
-        await ctx.secrets.set('connection', JSON.stringify(c))
-      }
-    },
-    committed: async () => { await source?.finish() },
     snapshot: async () => project(await load(ctx)),
     details: (saved,files) => Object.values((saved as Library).books).map(book=>{
       const category=book.category ?? (book.kind==='article'?'文章':'书籍')
@@ -142,19 +103,6 @@ export function readerScope(ctx: PluginHostContext, pauseDav: () => Promise<{con
     async reconcile(local, _, first, files, restore) {
       const data: Library = structuredClone(local as Library)
       const names = new Set(files.names())
-      source = first && files.importLegacy ? await pauseDav() : undefined
-      if(first && files.importLegacy && !source) throw Error('未找到可迁入的原书库')
-      const original:Library = {books:{},revisions:{}}
-      const dav = source ? await legacyDav(original, source.connection, request, files.check) : undefined
-      if (dav) {
-        if (!dav.titles.size) throw Error('未找到可读的原书库')
-        for (const book of Object.values(original.books)) {
-          const key='b-'+book.id
-          await files.preserve?.(key,await dav.read(key))
-          accept(data,book,original.revisions[book.id]!)
-        }
-        await files.archive?.('webdav',original)
-      }
       const disk = await load(ctx)
       if (first || restore) await files.archive?.('device',{removed:disk.removed??[],cached:disk.cached,seen:disk.seen})
       const removed = new Set(disk.removed)
@@ -178,12 +126,12 @@ export function readerScope(ctx: PluginHostContext, pauseDav: () => Promise<{con
         if (!names.has(body)) {
           const bytes = await readFile(join(ctx.dataDir, body)).catch(e => {
             if (e.code !== 'ENOENT') throw e
-            return files.recover?.(body).then(saved=>saved ?? dav?.read(body)) ?? dav?.read(body)
+            return files.recover?.(body)
           })
           if ((await load(ctx)).removed?.includes(book.id)) throw Error('书架已更新，请重试')
           if (!bytes || sha(bytes)!==book.id) throw Error('缺少正文，请找回原件')
           await files.put(body, bytes)
-        } else if ((first && ((local as Library).books[book.id] || dav?.titles.has(book.id))) || restore) {
+        } else if ((first && (local as Library).books[book.id]) || restore) {
           const bytes=await files.read(body)
           await files.preserve?.(body,bytes)
         }

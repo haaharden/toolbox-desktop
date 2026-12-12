@@ -5,10 +5,9 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { DesktopPluginMain, PluginHostContext } from '@toolbox/sdk'
-import type { Config, Request, ResponseData, Settings } from '../shared/types'
+import type { Request, ResponseData, Settings } from '../shared/types'
 import { readerScope, readShelf, saveShelf } from './cloud'
 
-type Connection = { provider:string; username?:string; password?:string; connection?:string; endpoint?:string; paused?:'pending'|'done' }
 import { enableDelivery, scan, receive } from './delivery'
 import { watch, type FSWatcher } from 'node:fs'
 import { inboxPath, safeWatchRoot } from './delivery'
@@ -32,29 +31,20 @@ async function watchDelivery(ctx:PluginHostContext) {
   retry()
 }
 const limit = 25 * 1024 * 1024
-const load = async (ctx: PluginHostContext): Promise<Connection> =>
-  JSON.parse((await ctx.secrets.get('connection')) || '{"provider":"local"}')
 function key(value: unknown) {
   if (typeof value !== 'string' || !/^(shelf|[bm]-[a-f0-9]{64})$/.test(value)) throw Error('无效的书库文件')
   return value
 }
-async function wire(
-  url: URL,
-  method: string,
-  headers: Record<string, string>,
-  body: string | undefined,
-  article: boolean,
-): Promise<ResponseData & { location?: string }> {
+async function fetchArticle(url: URL): Promise<ResponseData & { location?: string }> {
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw Error('地址无效')
-  const network = article ? articleNetwork(url) : {}
   return new Promise((resolve, reject) => {
     const req = (url.protocol === 'https:' ? https : http)(
       url,
       {
-        method,
-        headers,
+        method: 'GET',
+        headers: { 'User-Agent': 'Mozilla/5.0 (Toolbox Reader)', 'Accept-Encoding': 'identity' },
         agent: false,
-        ...network,
+        ...articleNetwork(url),
         signal: AbortSignal.timeout(30000),
       },
       (res) => {
@@ -81,42 +71,17 @@ async function wire(
       },
     )
     req.on('error', reject)
-    req.end(body === undefined ? undefined : Buffer.from(body, 'base64'))
+    req.end()
   })
 }
-async function request(ctx: PluginHostContext, channel: string, r: Request, migration = false) {
-  if (channel === 'article') {
-    let url = new URL(r.url)
-    for (let i = 0; i <= 5; i++) {
-      const res = await wire(
-        url,
-        'GET',
-        { 'User-Agent': 'Mozilla/5.0 (Toolbox Reader)', 'Accept-Encoding': 'identity' },
-        undefined,
-        true,
-      )
-      if (![301, 302, 303, 307, 308].includes(res.status) || !res.location) return res
-      url = new URL(res.location, url)
-    }
-    throw Error('文章重定向过多')
+async function requestArticle(request: Request) {
+  let url = new URL(request.url)
+  for (let i = 0; i <= 5; i++) {
+    const res = await fetchArticle(url)
+    if (![301, 302, 303, 307, 308].includes(res.status) || !res.location) return res
+    url = new URL(res.location, url)
   }
-  if (!migration || channel !== 'remote' || !['GET','PROPFIND'].includes(r.method || 'GET')) throw Error('旧来源只读')
-  const c = await load(ctx),
-    method = r.method || 'GET',
-    headers: Record<string, string> = {}
-  if (c.connection !== r.connection) throw Error('同步源已变更，请重试')
-  for (const name of ['Content-Type', 'Depth'])
-    if (r.headers?.[name]) headers[name] = r.headers[name]!
-  if (
-    c.provider === 'dav' &&
-    /^(?:[br]-[0-9a-f]{64})?$/.test(r.url)
-  ) {
-    const url = new URL(c.endpoint!.replace(/\/+$/, '') + '/ToolboxReader-v1/' + r.url)
-    headers.Authorization =
-      'Basic ' + Buffer.from((c.username || '') + ':' + (c.password || '')).toString('base64')
-    return wire(url, method, headers, r.body, false)
-  }
-  throw Error('请检查同步源配置')
+  throw Error('文章重定向过多')
 }
 const plugin: DesktopPluginMain = {
   async onActivate(ctx) {
@@ -124,16 +89,8 @@ const plugin: DesktopPluginMain = {
     await watchDelivery(ctx).catch(()=>{})
   },
   async onDeactivate() { clearTimeout(timer); watcher?.close(); watcher=undefined; await collecting?.catch(()=>{}) },
-  cloud: ctx => [{...readerScope(ctx, async () => {
-    const c = await load(ctx)
-    if (c.provider !== 'dav' || c.paused === 'done') return
-    if (!c.connection) throw Error('请核对原书库')
-    await ctx.secrets.set('connection', JSON.stringify({ ...c, paused: 'pending' }))
-    return { connection: c.connection, finish: async () => {
-      if ((await load(ctx)).connection !== c.connection) throw Error('同步源已变更')
-      await ctx.secrets.set('connection', JSON.stringify({ ...c, paused: 'done' }))
-    } }
-  }, r => request(ctx, 'remote', r, true)),
+  cloud: ctx => [{
+    ...readerScope(ctx),
     async receive(inbox) {
       const owner = ctx.cloud?.owner?.('reader')
       if(!owner || await ctx.secrets.get('reader-inbox')!==owner) return
@@ -195,9 +152,10 @@ const plugin: DesktopPluginMain = {
       if ((payload as Settings).provider !== 'drive') throw Error('请从全局云同步连接')
       ctx.cloud?.open()
     },
-    async request(payload, ctx) {
+    async request(payload) {
       const p = payload as { channel: string; request: Request }
-      return request(ctx, p.channel, p.request)
+      if (p.channel !== 'article') throw Error('仅支持导入公开文章')
+      return requestArticle(p.request)
     },
   },
 }

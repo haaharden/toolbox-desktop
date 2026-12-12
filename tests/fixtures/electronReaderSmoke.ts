@@ -17,7 +17,7 @@ async function run() {
   process.env.TOOLBOX_DISABLE_OS_NOTIFICATIONS = '1'
   process.env.TOOLBOX_DISABLE_DEFAULT_VAULT = '1'
   if (first) {
-    writeFileSync(join(profile, 'plugins-state.json'), JSON.stringify({ todo: false, reader: false }))
+    writeFileSync(join(profile, 'plugins-state.json'), JSON.stringify({ todo: false, reader: false, meals: false }))
     writeFileSync(
       join(profile, 'settings.json'),
       JSON.stringify({ accelerator: 'Ctrl+Alt+Shift+F9', theme: 'light' }),

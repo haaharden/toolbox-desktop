@@ -1,9 +1,9 @@
-appId: com.self.toolbox.desktop
-productName: ToolboxDesktop
+appId: com.self.toolbox.next
+productName: ToolboxNext
 
 directories:
   app: apps/host
-  output: release
+  output: release-next
 
 files:
   - dist/**
@@ -17,9 +17,9 @@ win:
   target: [nsis, dir]
 
 nsis:
-  artifactName: ToolboxDesktop-Setup.${ext}
+  artifactName: ToolboxNext-Setup.${ext}
   oneClick: true
   perMachine: false
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: Toolbox
+  shortcutName: Toolbox Next

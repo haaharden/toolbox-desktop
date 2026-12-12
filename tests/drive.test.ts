@@ -1,6 +1,7 @@
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { createInterface } from 'node:readline'
 import { join, resolve } from 'node:path'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { promisify } from 'node:util'
@@ -13,6 +14,7 @@ import { TodoService } from '../plugins/todo/src/main/service'
 import { todoScope } from '../plugins/todo/src/main/cloud'
 import { scratch } from './support'
 import reader from '../plugins/reader/src/main'
+import meals from '../plugins/meals/src/main'
 import { deliver } from '../plugins/reader/src/main/delivery'
 import { png } from './fixtures/readerSamples'
 import { Storage } from '../plugins/todo/src/main/storage'
@@ -23,21 +25,31 @@ vi.mock('../apps/host/src/main/google', () => ({
 }))
 
 import { privateDrive } from './fixtures/privateDrive'
+const classpath = process.env.TOOLBOX_INTEROP_CLASSPATH
 async function mockDrive() {
   const records: { id: string; name: string; bytes: Buffer }[] = []
   const requests: string[] = []
   const status: number[] = []
   const space = privateDrive(records)
+  const dispatch = async (url: URL, method: string, body: Buffer, ifMatch?: string | null) => {
+    requests.push(url.pathname)
+    if (status.length) return new Response(null, {status: status.shift()!})
+    if (url.pathname.endsWith('/about')) return Response.json({user:{permissionId:'test-device'}})
+    return space.send(url, method, body, ifMatch)
+  }
+  if (!process.env.TOOLBOX_INTEROP_MOBILE || classpath) {
+    const controller = new AbortController()
+    const drive = new Drive(async () => 'synthetic', controller.signal, async (input, init) => {
+      return dispatch(new URL(String(input)),init?.method ?? 'GET',Buffer.from((init?.body as Uint8Array) ?? []),new Headers(init?.headers).get('If-Match'))
+    })
+    const owner = await drive.identify()
+    return { ...space, drive, owner, controller, dispatch, target: classpath ? 'fixture-pipe' : '', records, requests, status, close() { controller.abort() } }
+  }
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://localhost')
-    const q = url.searchParams, path = url.pathname
-    requests.push(path)
-    const reply = (data: unknown) => res.end(JSON.stringify(data))
-    if (status.length) { res.writeHead(status.shift()!).end(); return }
-    if (path.endsWith('/about')) return reply({ user: { permissionId: 'test-device' } })
     const chunks: Buffer[] = []
     for await (const chunk of req) chunks.push(chunk)
-    const result = await space.send(url,req.method!,Buffer.concat(chunks))
+    const result = await dispatch(url,req.method!,Buffer.concat(chunks),req.headers['if-match'])
     res.writeHead(result.status,Object.fromEntries(result.headers)).end(Buffer.from(await result.arrayBuffer()))
   })
   server.listen(0, '127.0.0.1')
@@ -48,12 +60,12 @@ async function mockDrive() {
   const controller = new AbortController()
   const drive = new Drive(async () => 'synthetic', controller.signal, (url, init) => fetch(String(url).replace('https://www.googleapis.com', target).replace('https://sheets.googleapis.com',target), init))
   const owner = await drive.identify()
-  return { ...space, drive, owner, controller, target, records, requests, status,
+  return { ...space, drive, owner, controller, dispatch, target, records, requests, status,
     close() { controller.abort(); server.closeAllConnections(); server.close() } }
 }
 async function windows(root: string) {
   const service = new TodoService({ dataDir: root, secrets: { get: async () => undefined }, window: {},
-    notify: vi.fn(), emit: vi.fn(), registerHotkey: vi.fn() } as unknown as PluginHostContext, fetch, Date.now, 'UTC', '')
+    notify: vi.fn(), emit: vi.fn(), registerHotkey: vi.fn() } as unknown as PluginHostContext, Date.now, 'UTC', '')
   await service.start()
   return { service, todo: new Replica(join(root, 'cloud'), todoScope('todo', service)),
     habits: new Replica(join(root, 'cloud'), todoScope('habits', service)) }
@@ -72,9 +84,9 @@ it('merges all three groups without reading root metadata or recreating an exist
   const drive = new Drive(async () => 'synthetic', new AbortController().signal, async (input, init) => {
     const url = new URL(String(input))
     if (url.pathname.endsWith('/about')) return Response.json({user:{permissionId:'device'}})
-    if (url.searchParams.get('spaces') === 'appDataFolder') return Response.json({files:[]})
+    expect(url.searchParams.get('spaces')).not.toBe('appDataFolder')
     expect(url.pathname).not.toMatch(/files\/root$/)
-    const res = await server.send(url,init?.method ?? 'GET',Buffer.from((init?.body as Uint8Array) ?? []))
+    const res = await server.send(url,init?.method ?? 'GET',Buffer.from((init?.body as Uint8Array) ?? []),new Headers(init?.headers).get('If-Match'))
     if (init?.method !== 'GET' || !url.searchParams.has('q')) return res
     const data = await res.json()
     for (const f of data.files) if (f.name === 'Toolbox') {
@@ -86,10 +98,9 @@ it('merges all three groups without reading root metadata or recreating an exist
   try {
     await drive.identify()
     const root = await drive.directory({files:{}})
-    await writeFile(join(account,'reader.json'), JSON.stringify({success:10,files:{}}))
-    await library.run(drive,undefined,true)
-    await device.todo.run(drive,undefined,true)
-    await device.habits.run(drive,undefined,true)
+    await library.run(drive)
+    await device.todo.run(drive)
+    await device.habits.run(drive)
     for (const replica of [library,device.todo,device.habits]) {
       expect((await replica.status()).success).toBeGreaterThan(0)
       await replica.run(drive)
@@ -100,11 +111,6 @@ it('merges all three groups without reading root metadata or recreating an exist
     expect(records).toHaveLength(2)
     server.catalog.find(f=>f.id===root)!.parents = ['moved']
     await expect(drive.directory({files:{}})).rejects.toThrow('根目录')
-    await writeFile(join(account,'reader.json'), JSON.stringify({success:10,files:{old:'b-'+hash('missing')}}))
-    server.catalog.find(f=>f.id===root)!.parents = ['root']
-    const fresh = new Replica(join(account,'new'),scope)
-    await expect(fresh.run(drive,undefined,true)).rejects.toThrow('旧隐藏区缺少')
-    expect((await fresh.status()).success).toBeUndefined()
   } finally { await device.service.stop() }
 })
 
@@ -117,6 +123,60 @@ it('distinguishes quota, authorization and concurrent detail updates without exp
     expect(error.message).toContain(expected)
     expect(error.message).not.toContain('private')
   }
+})
+
+async function detailUpdate(overrides: Record<string, unknown> = {}, concurrentEdit = false) {
+  const server = privateDrive([])
+  const index = { files: {} }
+  const requests: string[] = []
+  const drive = new Drive(async () => 'synthetic', new AbortController().signal, async (input, init) => {
+    const url = new URL(String(input)), method = init?.method ?? 'GET'
+    if (url.pathname.endsWith('/about')) return Response.json({ user: { permissionId: 'device' } })
+    if (!url.searchParams.has('q')) requests.push(method + ' ' + url.pathname + (url.searchParams.has('alt') ? '?alt=media' : ''))
+    if (method === 'PUT' && concurrentEdit) {
+      const file = server.catalog.find(f => f.appProperties.tb === 'todo.current')!
+      file.bytes = Buffer.from('外部编辑')
+      file.sha256Checksum = hash(file.bytes)
+    }
+    const result = await server.send(url, method, Buffer.from((init?.body as Uint8Array) ?? []), new Headers(init?.headers).get('If-Match'))
+    if (!url.pathname.startsWith('/drive/v2/files/')) return result
+    expect(url.searchParams.get('fields')).toContain('etag')
+    expect(result.headers.has('etag')).toBe(false)
+    return Response.json({ ...await result.json(), ...overrides })
+  })
+  await drive.identify()
+  const write = (text: string) => drive.detail(index, ['待办'], 'todo.current', '当前任务', text)
+  await write('原内容')
+  const file = server.catalog.find(f => f.appProperties.tb === 'todo.current')!
+  requests.length = 0
+  return { file, requests, update: () => write('新内容') }
+}
+
+it('updates an existing detail using the v2 JSON ETag without an HTTP ETag and verifies it via v3', async () => {
+  const { file, requests, update } = await detailUpdate()
+  await update()
+  expect(requests).toEqual([`GET /drive/v2/files/${file.id}`, `PUT /upload/drive/v2/files/${file.id}`, `GET /drive/v3/files/${file.id}?alt=media`])
+  expect(file.bytes.toString()).toBe('新内容')
+  requests.length = 0
+  await update()
+  expect(requests).toEqual([])
+})
+
+it.each([
+  { etag: undefined }, { etag: 'W/"weak"' }, { etag: '*' }, { etag: '"one", "two"' },
+  { shared: true }, { sha256Checksum: hash('changed') }, { properties: [] },
+])('refuses to overwrite when the v2 detail metadata is unsafe (%j)', async overrides => {
+  const { file, requests, update } = await detailUpdate(overrides)
+  await expect(update()).rejects.toThrow()
+  expect(requests).toEqual([`GET /drive/v2/files/${file.id}`])
+  expect(file.bytes.toString()).toBe('原内容')
+})
+
+it('keeps a concurrent edit and never retries a rejected conditional PUT unconditionally', async () => {
+  const { file, requests, update } = await detailUpdate({}, true)
+  await expect(update()).rejects.toThrow('发生变化')
+  expect(requests).toEqual([`GET /drive/v2/files/${file.id}`, `PUT /upload/drive/v2/files/${file.id}`])
+  expect(file.bytes.toString()).toBe('外部编辑')
 })
 
 it('merges concurrent heads, retains disabled scopes and restores over later clocks', async () => {
@@ -159,96 +219,6 @@ it('retains cursor on bad hashes, retries transient requests, rejects identity d
     await expect(a.todo.run(cloud.drive)).rejects.toThrow()
   } finally { cloud.close(); await a.service.stop() }
 }, 15000)
-
-it('imports the old mixed GitHub document read-only, retries 403 and excludes the unselected partition', async () => {
-  const root = await scratch(), cloud = await mockDrive()
-  const disk = new Storage(root)
-  const { settings } = await disk.load()
-  await disk.commit({ settings: { ...settings, githubSyncRepo: 'fixture/old' } })
-  const ctx = { dataDir: root, cloud: { owns: () => true, edited() {}, async sync() {} }, secrets: { get: async () => 'synthetic' },
-    window: {}, notify: vi.fn(), emit: vi.fn(), registerHotkey: vi.fn() } as unknown as PluginHostContext
-  let denied = true
-  const fetcher: typeof fetch = async (url, init) => {
-    expect(init?.method || 'GET').toBe('GET')
-    const path = new URL(String(url)).pathname
-    if (path.endsWith('/old')) return Response.json({ private: true })
-    if (denied) return Response.json({}, { status: 403 })
-    if (!path.endsWith('/sync-data.json')) return Response.json({}, { status: 404 })
-    const content = JSON.stringify({version: 1, todos: [{id: 'task', text: '旧源独有', updatedAt: 8}], habits: [{id: 'hidden', name: '勿传'}]})
-    return Response.json({ type: 'file', encoding: 'base64', content: Buffer.from(content).toString('base64'), size: Buffer.byteLength(content), sha: 'abc' })
-  }
-  const service = new TodoService(ctx, fetcher, Date.now, 'UTC', '')
-  try {
-    await service.start()
-    const replica = new Replica(join(root, 'drive'), todoScope('todo', service))
-    await expect(replica.run(cloud.drive,undefined,false,true)).rejects.toThrow()
-    expect((await replica.status()).success).toBeUndefined()
-    expect(cloud.records.length).toBe(0)
-    denied = false
-    await replica.run(cloud.drive,undefined,false,true)
-    expect(service.snapshot().docs.todos.todos[0]?.text).toBe('旧源独有')
-    expect(cloud.records[0]!.bytes.toString()).not.toMatch(/勿传|synthetic/)
-    const vault = join(root,'drive','todo-backup')
-    const manifest = (await readdir(vault)).find(key=>key.startsWith('manifest-'))!
-    const raw = await readFile(join(vault,manifest),'utf8')
-    expect(manifest).toBe('manifest-'+hash(raw)+'.json')
-    expect(Object.keys(JSON.parse(raw)).map(key=>key.split('/')[0]).sort()).toEqual(['github','local','merged'])
-    for (const key of Object.keys(JSON.parse(raw))) {
-      const bytes = await readFile(join(vault,key))
-      expect(hash(bytes)).toBe(key.slice(-64))
-      expect(bytes.toString()).not.toMatch(/勿传|synthetic/)
-    }
-  } finally { cloud.close(); await service.stop() }
-})
-
-it('imports DAV-only books read-only and retries a corrupt body, then opens the original Drive library lazily', async () => {
-  const cloud = await mockDrive(), root = await scratch()
-  const body = Buffer.from('第一段\n第二段'), id = hash(body)
-  const metadata = Buffer.from(JSON.stringify({ v: 1, id, kind: 'txt', title: '原书库', source: '', device: 'a', stamp: 1,
-    position: { paragraph: 1, offset: 0, spine: 's', anchor: '第二段' } }))
-  const revision = 'r-' + hash(metadata)
-  let damaged = true
-  const methods: string[] = []
-  const dav = createServer((req, res) => {
-    methods.push(req.method!)
-    if (req.method === 'PROPFIND') return res.writeHead(207).end('<d:multistatus xmlns:d="DAV:"><d:response><d:href>/ToolboxReader-v1/' + revision + '</d:href></d:response></d:multistatus>')
-    if (req.url!.endsWith(revision)) return res.end(metadata)
-    if (req.url!.endsWith(id)) return res.end(damaged ? 'corrupt' : body)
-    res.writeHead(404).end()
-  })
-  dav.listen(0, '127.0.0.1')
-  await once(dav, 'listening')
-  const endpoint = 'http://127.0.0.1:' + (dav.address() as {port:number}).port
-  let config = JSON.stringify({ provider: 'dav', endpoint, connection: 'old' })
-  const scope = (dataDir: string) => reader.cloud!({ dataDir, secrets: { get: async () => config,
-    set: async (_: string, data: string) => { config = data } } } as unknown as PluginHostContext)[0]!
-  try {
-    const a = new Replica(root, scope(root))
-    await expect(a.run(cloud.drive,undefined,false,true)).rejects.toThrow()
-    expect(JSON.parse(config).paused).toBe('pending')
-    expect((await a.status()).success).toBeUndefined()
-    expect(cloud.records).toHaveLength(0)
-    expect((await a.status()).history).toHaveLength(1)
-    await scope(root).selectionChanged?.()
-    expect(JSON.parse(config)).toEqual({ provider: 'dav', endpoint, connection: 'old' })
-    damaged = false
-    await new Replica(root, scope(root)).run(cloud.drive,undefined,false,true)
-    expect(JSON.parse(config).paused).toBe('done')
-    expect(await readFile(join(root,'reader-backup','source','b-'+id))).toEqual(body)
-    expect((await a.status()).history.some(item=>item.detail.includes('WebDAV'))).toBe(true)
-    expect(methods.every(method => ['PROPFIND', 'GET'].includes(method))).toBe(true)
-    expect(cloud.records.map(r => r.name)).toEqual(['ToolboxReader-v1-b-' + id, 'ToolboxReader-v1-' + revision])
-    const other = await scratch()
-    config = JSON.stringify({ provider: 'drive' })
-    cloud.requests.length = 0
-    await new Replica(other, scope(other)).run(cloud.drive)
-    const saved = JSON.parse(await readFile(join(other, 'shelf'), 'utf8'))
-    expect(saved.books[id].position.paragraph).toBe(1)
-    expect(cloud.requests).not.toContain('/drive/v3/files/1')
-    expect(await (await cloud.drive.collection('ToolboxReader-v1-', { files: {} })).read('b-' + id)).toEqual(body)
-    expect(cloud.records).toHaveLength(2)
-  } finally { dav.closeAllConnections(); dav.close(); cloud.close() }
-})
 
 it('refuses a missing original and damaged backup, then recovers the offline edition from verified bytes',async()=>{
   const cloud = await mockDrive(), root = await scratch()
@@ -293,7 +263,7 @@ it('imports the shared Drive samples and preserves unknown fields through an edi
   } finally { cloud.close(); await a.service.stop() }
 })
 
-it('upgrades the reader grant alone, rolls back a failed credential replacement and isolates the next account', async () => {
+it('starts disconnected, rolls back a failed credential replacement and isolates the next account', async () => {
   const root = await scratch(), desktop = await windows(await scratch())
   let owner = 'A', refuse = false
   const vault = new Map<string, string>()
@@ -301,8 +271,7 @@ it('upgrades the reader grant alone, rolls back a failed credential replacement 
     get: async k => vault.get(k), set: async (k, v) => { if (refuse) throw Error('unavailable'); vault.set(k, v) },
     delete: async k => { vault.delete(k) },
   }
-  const old = { ...secure, get: async () => JSON.stringify({ provider: 'drive', refreshToken: 'synthetic-old' }) }
-  const ctx = { dataDir: await scratch(), secrets: old } as unknown as PluginHostContext
+  const ctx = { dataDir: await scratch(), secrets: secure } as unknown as PluginHostContext
   const requests: string[] = []
   vi.stubGlobal('fetch', async (url: string) => {
     const u = new URL(url)
@@ -312,16 +281,16 @@ it('upgrades the reader grant alone, rolls back a failed credential replacement 
     if (u.pathname === '/drive/v3/files' && u.searchParams.get('q')?.includes('ToolboxReader-v1-')) return Response.json({ files: [] })
     throw Error('unexpected Drive operation')
   })
-  const controller = new Cloud(root, secure, old, () => [todoScope('todo', desktop.service), ...reader.cloud!(ctx)],
+  const controller = new Cloud(root, secure, () => [todoScope('todo', desktop.service), ...reader.cloud!(ctx)],
     () => {}, () => {}, async () => { throw Error('no live authorization') })
   try {
     await controller.load()
     await controller.start()
-    expect(controller.view.legacy).toBe(true)
+    expect(controller.view.connected).toBe(false)
     expect(controller.active('reader')).toBe(false)
     await controller.sync()
     expect(requests).toEqual([])
-    const settings = join(root, 'settings.json'), before = await readFile(settings, 'utf8')
+    const settings = join(root, 'settings.json'), before = JSON.stringify({enabled:[]})
     expect(before).not.toContain('synthetic')
     refuse = true
     await controller.command('login')
@@ -343,59 +312,6 @@ it('upgrades the reader grant alone, rolls back a failed credential replacement 
     await controller.sync()
     expect(requests).toHaveLength(0)
   } finally { controller.stop(); vi.unstubAllGlobals(); await desktop.service.stop() }
-})
-
-it('repairs unverified flags, retries a lost readback and holds the shared GitHub source after cutover', async () => {
-  const root = await scratch(), server = await mockDrive(), desktop = await windows(await scratch())
-  const original = fetch
-  let failRead = true
-  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
-    if (failRead && url.includes('/files/1?alt=media')) return Response.json({}, { status: 403 })
-    return original(url.replace('https://www.googleapis.com', server.target), init)
-  })
-  const vault = { get: async () => JSON.stringify({ refreshToken: 'fixture' }), set: vi.fn(), delete: vi.fn() }
-  const adapters = () => [todoScope('todo', desktop.service), todoScope('habits', desktop.service)]
-  const open = async () => {
-    const host = new Cloud(root, vault, vault, adapters, vi.fn(), vi.fn(), vi.fn())
-    await host.load()
-    await host.start()
-    return host
-  }
-  const prefs = join(root, 'settings.json')
-  const disk = async () => JSON.parse(await readFile(prefs, 'utf8'))
-  await writeFile(prefs, JSON.stringify({ format:2, account: server.owner, enabled: ['todo'], owned: ['todo', 'habits'] }))
-  let host = await open()
-  try {
-    await host.sync()
-    expect(host.view.rows[0]).toMatchObject({ migrating: true, enabled: true })
-    expect(host.view.rows[0]!.history).toHaveLength(1)
-    expect(host.view.rows[0]!.success).toBeUndefined()
-    expect(server.records).toHaveLength(1)
-    expect((await disk()).owned).toEqual([])
-    host.stop()
-    host = await open()
-    expect(host.view.rows[0]!.migrating).toBe(true)
-    await host.command('disable', ['todo'])
-    expect(host.view.sharedPaused).toBe(false)
-    host.stop()
-    host = await open()
-    expect(host.view.rows.every(row => !row.enabled)).toBe(true)
-    failRead = false
-    await host.command('enable', ['todo'])
-    await host.sync()
-    expect(host.view.rows[0]!.success).toBeGreaterThan(0)
-    expect(server.records).toHaveLength(1)
-    expect((await disk()).owned).toEqual(['todo'])
-    host.stop()
-    // A crash before recording the settings change must not re-enable the old writer.
-    await writeFile(prefs, JSON.stringify({ ...await disk(), owned: [], enabled: ['todo', 'habits'] }))
-    host = await open()
-    await host.command('disable', ['todo', 'habits'])
-    expect(host.view.sharedPaused).toBe(true)
-    expect(host.view.sharedCommitted).toBe(true)
-    expect((await disk()).owned).toEqual(['todo'])
-    expect(server.records.every(item => !item.name.includes('habits'))).toBe(true)
-  } finally { host.stop(); vi.unstubAllGlobals(); server.close(); await desktop.service.stop() }
 })
 
 it('keeps both projections recoverable when materialization fails and refuses a damaged backup before restore', async () => {
@@ -423,7 +339,28 @@ it('keeps both projections recoverable when materialization fails and refuses a 
   } finally { cloud.close(); await other.service.stop(); await local.service.stop() }
 })
 
-it('stops on ambiguous roots, sharing or external edits without moving the committed cursor',async()=>{
+it('stops exporting offline and resumes only missing documents without replaying business writes', async () => {
+  const cloud = await mockDrive(), local = await windows(await scratch())
+  try {
+    await local.todo.run(cloud.drive, undefined, true)
+    const uploads = cloud.records.length
+    const detail = vi.spyOn(cloud.drive, 'detail').mockResolvedValueOnce().mockRejectedValueOnce(new TypeError('fetch failed'))
+    await local.todo.exportDetails(cloud.drive)
+    expect(detail).toHaveBeenCalledTimes(2)
+    expect((await local.todo.status()).detailPending).toBe(true)
+    const done = detail.mock.calls[0]![2], retry = detail.mock.calls[1]![2]
+    detail.mockClear()
+    await local.todo.run(cloud.drive)
+    const keys = detail.mock.calls.map(call => call[2])
+    expect(keys).not.toContain(done)
+    expect(keys).toContain(retry)
+    expect(keys.length).toBeGreaterThan(1)
+    expect((await local.todo.status()).detailPending).toBe(false)
+    expect(cloud.records).toHaveLength(uploads)
+  } finally { cloud.close(); await local.service.stop() }
+})
+
+it('blocks unsafe roots but commits core data independently of externally edited details',async()=>{
   const cloud=await mockDrive(),root=await scratch(),a=await windows(root)
   try {
     await a.todo.run(cloud.drive)
@@ -439,9 +376,17 @@ it('stops on ambiguous roots, sharing or external edits without moving the commi
     const edited=cloud.catalog.find(f=>f.appProperties.tb==='todo.current')!
     edited.sha256Checksum=hash('user edit')
     await a.service.rpc.saveTodo({text:'保留手改'})
-    await expect(a.todo.run(cloud.drive)).rejects.toThrow()
-    expect(await readFile(checkpoint,'utf8')).toBe(original)
+    const previous = edited.sha256Checksum
+    await a.todo.run(cloud.drive)
+    expect(await readFile(checkpoint,'utf8')).not.toBe(original)
+    expect((await a.todo.status()).detailPending).toBe(true)
     expect(edited.sha256Checksum).toBe(hash('user edit'))
+    const uploads = cloud.records.length
+    edited.sha256Checksum = hash(edited.bytes)
+    await a.todo.run(cloud.drive)
+    expect((await a.todo.status()).detailPending).toBe(false)
+    expect(cloud.records).toHaveLength(uploads)
+    expect(edited.sha256Checksum).not.toBe(previous)
   } finally {cloud.close();await a.service.stop()}
 })
 it('uses a private Sheet by ID and receives only after opt-in and a complete version',async()=>{
@@ -487,7 +432,79 @@ it('exports one effective event after duplicate sync and retains the revocation 
     expect(rows('habit.days')).toMatchObject([{day,done:false}])
   } finally {cloud.close();await a.service.stop()}
 },20000)
+it('exchanges photos, metadata and offline meal changes through the same Drive without duplicating the original', async () => {
+  const server = await mockDrive()
+  const device = async () => {
+    const ctx = { dataDir: await scratch(), emit: vi.fn(), cloud: { edited: vi.fn(), active: () => true } } as unknown as PluginHostContext
+    await meals.onActivate(ctx)
+    const replica = new Replica(join(ctx.dataDir, 'checkpoints'), meals.cloud!(ctx)[0]!)
+    return {
+      sync: () => replica.run(server.drive),
+      call: (method: string, payload?: unknown) => meals.rpc![method]!(payload, ctx),
+    }
+  }
+  try {
+    const a = await device(), b = await device()
+    const jpeg = Buffer.from([255,216,1,255,217]).toString('base64')
+    await a.call('save',{mealType:'lunch',capturedAt:Date.now(),note:'记录',jpeg})
+    await a.sync()
+    const photo = server.records.find(r => r.name.startsWith('Toolbox-v1-meals-b-'))!
+    const folder = server.catalog.find(f => f.name === '照片')!
+    expect(photo).toMatchObject({parent:folder.id,mimeType:'image/jpeg'})
+    await b.sync()
+    const [row] = await b.call('list') as { id: string; updatedAt: number; hash: string }[]
+    expect(await b.call('photo',row!.hash)).toBe(jpeg)
+    await b.call('save',{id:row!.id,updatedAt:row!.updatedAt,mealType:'lunch',note:'修改'})
+    await b.sync()
+    await a.sync()
+    expect(await a.call('list')).toMatchObject([{note:'修改'}])
+    expect(server.records.filter(r=>r.name.startsWith('Toolbox-v1-meals-b-'))).toHaveLength(1)
+  } finally {server.close()}
+})
+it('does not lose a committed shelf if the optional inbox fails', async () => {
+  const server = await mockDrive()
+  const ctx = { dataDir: await scratch(), secrets: {get:async()=>null} } as unknown as PluginHostContext
+  const adapter = reader.cloud!(ctx)[0]!
+  const replica = new Replica(await scratch(),adapter)
+  try {
+    await replica.run(server.drive)
+    adapter.receive = async () => {throw Error('inbox failed')}
+    await replica.run(server.drive)
+    expect(await replica.status()).toMatchObject({inboxPending:true,success:expect.any(Number)})
+    adapter.receive = async () => {}
+    await replica.run(server.drive)
+    expect((await replica.status()).inboxPending).toBe(false)
+  } finally {server.close()}
+})
 const mobile = process.env.TOOLBOX_INTEROP_MOBILE
+// Opt-in direct JUnit execution. Stream synthetic requests through the same
+// fixture as loopback HTTP, without opening a listener or forwarding credentials.
+async function androidPipe(argfile: string, cwd: string, env: NodeJS.ProcessEnv,
+  dispatch: Awaited<ReturnType<typeof mockDrive>>['dispatch']) {
+  const child = spawn('java', ['@' + argfile, 'org.junit.runner.JUnitCore', 'com.self.toolbox.DriveInteropTest'],
+    { cwd: join(cwd, 'app'), env, windowsHide: true, timeout: 100_000 })
+  let log = '', count = 0
+  const done = once(child, 'close').then(([code]) => code, e => { log += String(e); return -1 })
+  child.stderr.on('data', chunk => { log += chunk })
+  child.stdin.on('error', e => { log += e.message })
+  const prefix = 'DRIVE_REQUEST '
+  try {
+    for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
+      if (!line.startsWith(prefix)) { log += line + '\n'; continue }
+      const packet = JSON.parse(line.slice(prefix.length))
+      const result = await dispatch(new URL(packet.path, 'http://localhost'), packet.method,
+        Buffer.from(packet.body, 'base64'), packet.ifMatch)
+      const body = Buffer.from(await result.arrayBuffer()).toString('base64')
+      child.stdin.write(JSON.stringify({status: result.status, body}) + '\n')
+      count++
+    }
+    const code = await done
+    expect(code, log).toBe(0)
+    expect(count, log).toBeGreaterThan(0)
+  } finally {
+    if (child.exitCode == null) child.kill()
+  }
+}
 it.runIf(mobile)('round trips desktop and Android production replicas through the same paginated Drive', async () => {
   const cloud = await mockDrive(), root = await scratch()
   let a = await windows(join(root, 'desktop'))
@@ -495,9 +512,12 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     const args = ['--offline', '--max-workers=4', ':app:testDebugUnitTest', '--tests', '*DriveInteropTest', '--rerun']
     const options = { cwd: resolve(mobile!), env: { ...process.env, TOOLBOX_TEST_DRIVE: cloud.target,
       TOOLBOX_TEST_STEP: step, TOOLBOX_TEST_PROFILE: join(root, 'phone') }, maxBuffer: 2 ** 24 }
-    const result = process.platform === 'win32' ? await promisify(execFile)('cmd.exe', ['/d','/c','gradlew.bat', ...args], options)
-      : await promisify(execFile)('./gradlew', args, options)
-    expect(result.stdout).toContain('BUILD SUCCESSFUL')
+    if (classpath) await androidPipe(classpath, options.cwd, options.env, cloud.dispatch)
+    else {
+      const result = process.platform === 'win32' ? await promisify(execFile)('cmd.exe', ['/d','/c','gradlew.bat', ...args], options)
+        : await promisify(execFile)('./gradlew', args, options)
+      expect(result.stdout).toContain('BUILD SUCCESSFUL')
+    }
     console.log('Android ' + step + ' passed, immutable files = ' + cloud.records.length)
   }
   try {
@@ -544,6 +564,23 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     await a.service.rpc.saveThought({ ...fromPhone, title: '桌面回写' })
     await a.todo.run(cloud.drive)
     for (const item of privateFiles) expect(cloud.requests).not.toContain('/drive/v3/files/' + item.id)
+    const mealCtx = {dataDir:await scratch(),emit:vi.fn(),cloud:{edited:vi.fn(),active:()=>true}} as unknown as PluginHostContext
+    await meals.onActivate(mealCtx)
+    const mealReplica=new Replica(join(root,'meals'),meals.cloud!(mealCtx)[0]!)
+    await mealReplica.run(cloud.drive)
+    const phonePhoto = privateFiles.find(r => r.name.startsWith('Toolbox-v1-meals-b-'))!.bytes
+    expect(await meals.rpc!.list!(undefined,mealCtx)).toMatchObject([
+      {mealType:'dinner', note:'换机晚餐', hash:hash(phonePhoto)},
+    ])
+    expect(await meals.rpc!.photo!(hash(phonePhoto),mealCtx)).toBe(phonePhoto.toString('base64'))
+    const desktopPhoto = await readFile(join(root, 'phone', 'desktop-photo.jpg'))
+    expect(hash(desktopPhoto)).not.toBe(hash(phonePhoto))
+    await meals.rpc!.save!({mealType:'lunch', capturedAt:Date.now(), note:'桌面午餐',
+      jpeg:desktopPhoto.toString('base64')},mealCtx)
+    await mealReplica.run(cloud.drive)
+    const photos = cloud.records.filter(r => r.name.startsWith('Toolbox-v1-meals-b-'))
+    expect(photos).toHaveLength(2)
+    expect(photos.find(r => r.name === 'Toolbox-v1-meals-b-' + hash(desktopPhoto))?.bytes).toEqual(desktopPhoto)
     const writes = cloud.records.length
     await android('verify')
     await a.todo.run(cloud.drive)

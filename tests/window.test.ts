@@ -107,7 +107,7 @@ it('registers Windows AUMID only outside test/silent modes and swallows registry
   // Writes DisplayName, IconUri, and IconBackgroundColor in normal Windows runtime.
   expect(await registerWindowsAumid(dist, { platform: 'win32', env: {}, argv: ['ToolboxDesktop.exe'], run })).toBe(true)
   expect(calls).toEqual([
-    { file: 'reg.exe', args: ['add', WINDOWS_AUMID_REG_KEY, '/v', 'DisplayName', '/t', 'REG_SZ', '/d', 'Toolbox', '/f'] },
+    { file: 'reg.exe', args: ['add', WINDOWS_AUMID_REG_KEY, '/v', 'DisplayName', '/t', 'REG_SZ', '/d', 'Toolbox Next', '/f'] },
     { file: 'reg.exe', args: ['add', WINDOWS_AUMID_REG_KEY, '/v', 'IconUri', '/t', 'REG_SZ', '/d', resolve(icon), '/f'] },
     { file: 'reg.exe', args: ['add', WINDOWS_AUMID_REG_KEY, '/v', 'IconBackgroundColor', '/t', 'REG_SZ', '/d', 'FF151513', '/f'] },
   ])

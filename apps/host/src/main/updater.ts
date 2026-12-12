@@ -8,8 +8,8 @@ import { gt, valid } from 'semver'
 import type { UpdateSnapshot } from '../bridge'
 
 export const DEFAULT_UPDATE_REPO = 'haaharden/toolbox-desktop'
-const setupName = 'ToolboxDesktop-Setup.exe'
-const tempPrefix = 'toolbox-host-update-'
+const setupName = 'ToolboxNext-Setup.exe'
+const tempPrefix = 'toolbox-next-update-'
 const installerLimit = 250 * 1024 * 1024
 const downloadHosts = new Set(['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com',
   'github-production-release-asset-2e65be.s3.amazonaws.com'])
@@ -25,6 +25,18 @@ interface Options {
   quit: () => void
 }
 interface Asset { name: string; browser_download_url: string }
+interface Release { tag_name: string; draft?: boolean; prerelease?: boolean; body?: string; assets: Asset[] }
+
+// The original app and Toolbox Next can publish to the same repository.
+function desktopRelease(releases: Release[]) {
+  let best: { release: Release; version: string } | undefined
+  for (const release of releases) {
+    if (!release || release.draft || release.prerelease || typeof release.tag_name !== 'string') continue
+    const version = /^desktop-v(\d+\.\d+\.\d+)$/.exec(release.tag_name)?.[1]
+    if (version && valid(version) && (!best || gt(version, best.version))) best = { release, version }
+  }
+  return best
+}
 
 export function validUpdateRepo(repo: unknown): repo is string {
   return typeof repo === 'string' && /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(repo)
@@ -62,8 +74,9 @@ async function* boundedBytes(response: Response, limit: number) {
   } finally { await reader.cancel().catch(() => {}) }
 }
 
-function installerDigest(source: string, filename: string): string {
-  const manifest = load(source, { schema: FAILSAFE_SCHEMA }) as { path?: unknown; sha512?: unknown; files?: unknown } | null
+function installerDigest(source: string, filename: string, version: string): string {
+  const manifest = load(source, { schema: FAILSAFE_SCHEMA }) as { version?: unknown; path?: unknown; sha512?: unknown; files?: unknown } | null
+  if (manifest?.version !== version) throw new Error('latest.yml 版本与发布标签不匹配')
   const matches = (name: unknown) => name === filename || name === encodeURIComponent(filename)
   const digests: unknown[] = []
   if (manifest && matches(manifest.path)) digests.push(manifest.sha512)
@@ -91,7 +104,7 @@ export class Updater {
 
   constructor(private readonly options: Options) {
     this.fetch = options.fetch ?? globalThis.fetch
-    this.headers = { 'User-Agent': 'ToolboxDesktop/' + options.version }
+    this.headers = { 'User-Agent': 'ToolboxNext/' + options.version }
     this.state = this.initialState()
   }
 
@@ -138,7 +151,7 @@ export class Updater {
     const host = this.state.host
     try {
       if (!validUpdateRepo(repo)) throw new Error('更新仓库格式应为 owner/repo')
-      const response = await this.fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+      const response = await this.fetch(`https://api.github.com/repos/${repo}/releases?per_page=100`, {
         headers: { ...this.headers, Accept: 'application/vnd.github+json' },
         signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
       })
@@ -148,18 +161,28 @@ export class Updater {
         if ([403, 429].includes(response.status)) throw new Error('GitHub API 请求受限，请稍后再试')
         throw new Error('检查更新失败（HTTP ' + response.status + '）')
       }
-      const release = await response.json()
-      const tag = typeof release?.tag_name === 'string' ? release.tag_name.trim().replace(/^[vV]/, '') : ''
-      if (!valid(tag) || !Array.isArray(release.assets)) throw new Error('Release 数据无效')
-      const assets: Asset[] = release.assets.filter((asset: Asset) => typeof asset?.name === 'string' && typeof asset.browser_download_url === 'string' && asset.browser_download_url)
-      const installer = assets.find(asset => asset.name.toLowerCase() === setupName.toLowerCase())
-        ?? assets.find(asset => /\.exe$/i.test(asset.name) && !/uninstall/i.test(asset.name))
-      const manifest = release.assets.find((asset: Asset) => asset?.name === 'latest.yml')
-      Object.assign(host, { latestVersion: tag, isNewer: gt(tag, host.currentVersion),
-        manifestUrl: manifest ? trustedUrl(manifest.browser_download_url).href : undefined,
-        notes: typeof release.body === 'string' ? release.body : undefined,
-        releaseUrl: typeof release.html_url === 'string' && release.html_url || 'https://github.com/' + repo + '/releases',
-        assetUrl: installer?.browser_download_url, assetName: installer?.name })
+      const releases = await response.json()
+      if (!Array.isArray(releases)) throw new Error('Release 数据无效')
+      const latest = desktopRelease(releases)
+      if (latest) {
+        const { release, version } = latest
+        if (!Array.isArray(release.assets)) throw new Error('Release 数据无效')
+        const assetUrl = (name: string) => {
+          const assets = release.assets.filter(asset => asset?.name === name)
+          if (assets.length !== 1) return
+          const url = trustedUrl(assets[0]!.browser_download_url, new Set(['github.com']))
+          const suffix = '/releases/download/' + release.tag_name + '/' + name
+          if (!url.pathname.endsWith(suffix) || url.pathname.slice(0, -suffix.length).toLowerCase() !== '/' + repo.toLowerCase())
+            throw new Error('下载链接与发布仓库或标签不匹配')
+          return url.href
+        }
+        const manifestUrl = assetUrl('latest.yml')
+        const installer = manifestUrl && assetUrl(setupName)
+        Object.assign(host, { latestVersion: version, isNewer: gt(version, host.currentVersion), manifestUrl,
+          notes: typeof release.body === 'string' ? release.body : undefined,
+          releaseUrl: 'https://github.com/' + repo + '/releases/tag/' + release.tag_name,
+          assetUrl: installer, assetName: installer ? setupName : undefined })
+      }
     } catch (error) { host.status = 'error'; host.error = errorText(error) }
     if (!signal.aborted) { this.state = { checking: false, checkedAt: Date.now(), host }; this.changed() }
     return this.snapshot()
@@ -177,11 +200,11 @@ export class Updater {
     throw new Error('下载链接重定向次数过多')
   }
 
-  private async verifyInstaller(path: string, filename: string, manifestUrl: string, signal: AbortSignal) {
+  private async verifyInstaller(path: string, version: string, manifestUrl: string, signal: AbortSignal) {
     const response = await this.download(trustedUrl(manifestUrl), AbortSignal.any([signal, AbortSignal.timeout(10_000)]))
     const chunks: Uint8Array[] = []
     for await (const chunk of boundedBytes(response, 256 * 1024)) chunks.push(chunk)
-    const expected = installerDigest(Buffer.concat(chunks).toString('utf8'), filename)
+    const expected = installerDigest(Buffer.concat(chunks).toString('utf8'), setupName, version)
     const hash = createHash('sha512')
     for await (const chunk of createReadStream(path, { signal })) hash.update(chunk)
     if (hash.digest('base64') !== expected) throw new Error('安装程序 SHA-512 校验失败')
@@ -196,7 +219,7 @@ export class Updater {
       if (!host.isNewer) throw new Error(host.error ?? '没有可安装的宿主更新')
       let temp: string | undefined
       try {
-        if (!host.assetUrl) {
+        if (!host.assetUrl || !host.manifestUrl || !host.latestVersion) {
           await this.options.openRelease(trustedUrl(host.releaseUrl!, new Set(['github.com'])).href)
           host.status = 'idle'
           host.error = undefined
@@ -215,7 +238,7 @@ export class Updater {
         const timeout = AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)])
         const response = await this.download(url, timeout)
         await pipeline(boundedBytes(response, installerLimit), createWriteStream(path, { flags: 'wx', mode: 0o600 }), { signal: timeout })
-        if (host.manifestUrl) await this.verifyInstaller(path, host.assetName!, host.manifestUrl, signal)
+        await this.verifyInstaller(path, host.latestVersion, host.manifestUrl, signal)
         signal.throwIfAborted()
         await this.options.launchInstaller(path)
         host.status = 'ready'

@@ -580,7 +580,8 @@ export async function todoSmoke() {
   assert.equal(await evaluate(query(quickPoints + ' button') + '.textContent'), '自定义加分')
   const quickRules = await evaluate<string[]>('[...document.querySelectorAll("[data-quick-rule]")].map(button => button.dataset.quickRule)')
   const posture = (await snapshot()).docs.rewards.rules.find(row => row.name === '二郎腿')!
-  assert.deepEqual(quickRules.toSorted(), [initialPoints.id, review.id, penalty.id, posture.id].toSorted())
+  assert.deepEqual(quickRules.toSorted(), [initialPoints.id, review.id, penalty.id, posture.id,
+    'rule_manual_study', 'rule_manual_start', 'rule_manual_exercise', 'rule_manual_putdown'].toSorted())
   assert(quickRules.indexOf(review.id) < quickRules.indexOf(penalty.id))
   await quickBalance(balance)
   await button('自定义加分', quickPoints)

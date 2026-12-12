@@ -19,13 +19,13 @@ async function fixture() {
   vi.useFakeTimers()
   const root = await scratch(), account = hash('test')
   const enabled = ['reader', 'todo']
-  await writeFile(join(root, 'settings.json'), JSON.stringify({ format: 2, account, enabled, owned: enabled, verifiedOwnership: true }))
+  await writeFile(join(root, 'settings.json'), JSON.stringify({ account, enabled }))
   const adapters = enabled.map(id => ({ id, title: id === 'reader' ? '阅读' : '待办与积分' } as CloudAdapter))
   const vault = { get: async () => '{}', set: vi.fn(), delete: vi.fn() }
-  const cloud = new Cloud(root, vault, vault, () => adapters, vi.fn(), vi.fn(), vi.fn())
+  const cloud = new Cloud(root, vault, () => adapters, vi.fn(), vi.fn(), vi.fn())
   const connect = vi.spyOn(Drive.prototype, 'identify').mockResolvedValue(account)
   const run = vi.spyOn(Replica.prototype, 'run').mockResolvedValue()
-  vi.spyOn(Replica.prototype, 'status').mockResolvedValue({ success: 123, history: [] })
+  vi.spyOn(Replica.prototype, 'status').mockResolvedValue({ success: 123, history: [], detailPending: false, inboxPending: false })
   await cloud.load()
   await cloud.start()
   await cloud.sync()
@@ -33,6 +33,42 @@ async function fixture() {
   connect.mockClear()
   return { cloud, run, connect }
 }
+
+it('returns committed data before exports finish and drains cancelled exports before the next write', async () => {
+  const { cloud, run } = await fixture()
+  vi.mocked(Replica.prototype.status).mockResolvedValueOnce({ success: 123, history: [], detailPending: true, inboxPending: false })
+  const cancelled = deferred(), drained = deferred()
+  vi.spyOn(Replica.prototype, 'exportDetails').mockImplementationOnce(async drive => {
+    drive.signal.addEventListener('abort', () => cancelled.resolve(), { once: true })
+    await drained.promise
+    drive.signal.throwIfAborted()
+  })
+  await cloud.syncScope('reader')
+  expect(cloud.view.running).toBeUndefined()
+  expect(cloud.view.rows[0]?.detailPending).toBe(true)
+  const next = cloud.sync()
+  await cancelled.promise
+  expect(run).toHaveBeenCalledTimes(1)
+  drained.resolve()
+  await next
+  expect(run).toHaveBeenCalledTimes(3)
+  expect(cloud.view.error).toBeUndefined()
+  cloud.stop()
+})
+
+it('reports a provider outage separately from business success and pauses other exports', async () => {
+  const { cloud } = await fixture()
+  vi.mocked(Replica.prototype.status).mockResolvedValue({ success: 123, history: [], detailPending: true, inboxPending: false })
+  const details = vi.spyOn(Replica.prototype, 'exportDetails').mockResolvedValue(new DriveIssue('Google Drive 暂时不可用（503）', true))
+  await cloud.sync()
+  expect(details).toHaveBeenCalledTimes(1)
+  expect(cloud.view.error).toBeUndefined()
+  const html = renderToStaticMarkup(createElement(CloudSettings, { state: cloud.view }))
+  expect(html).toContain('数据已同步，云端明细待更新')
+  expect(html).toContain('Google Drive 暂时不可用（503）')
+  expect(html).not.toContain('同步失败')
+  cloud.stop()
+})
 
 it('preserves the edit deadline across a reader-only sync, then returns to the 180 second poll', async () => {
   const { cloud, run } = await fixture()

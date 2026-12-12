@@ -1,11 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
-import { access, mkdir } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { HOST_API_LEVEL, PluginActionBus } from '@toolbox/sdk'
 import type { DesktopPluginMain, HostActivity, PluginActions, PluginHostContext, PluginManifest } from '@toolbox/sdk'
 import type { InstalledPlugin } from '../bridge'
-import { missing, readJson, validPluginId, writeAtomic } from './storage'
+import { readJson, validPluginId, writeAtomic } from './storage'
 
 export interface BuiltinPlugin {
   manifest: PluginManifest
@@ -67,24 +67,11 @@ export class PluginManager {
   async start() {
     const saved = await readJson<Record<string, unknown> | null>(this.statePath, null).catch(error => { this.warn(error) })
     if (saved && typeof saved === 'object' && !Array.isArray(saved)) this.flags = saved
-    let migrated = false
     for (const [id, entry] of this.entries) {
-      if (typeof this.flags[id] !== 'boolean') {
-        // Import v0.2 switches and uninstall markers once, leaving legacy files in place.
-        const uninstalled = await access(join(this.options.root, 'uninstalled_plugins', id)).then(() => true, error => {
-          if (!missing(error)) this.warn(error)
-          return false
-        })
-        const old = uninstalled ? { enabled: false }
-          : await readJson<{ enabled?: unknown } | null>(join(this.options.root, 'installed_plugins', id, 'state.json'), null)
-            .catch(error => { this.warn(error) })
-        if (typeof old?.enabled === 'boolean') { this.flags[id] = old.enabled; migrated = true }
-      }
       entry.enabled = this.flags[id] !== false
       // Actions have to be discoverable before any plugin activates.
       if (entry.enabled) await this.load(entry).catch(error => this.warn(error))
     }
-    if (migrated) await writeAtomic(this.statePath, JSON.stringify(this.flags)).catch(error => this.warn(error))
     this.ready = true
     this.changed()
     await Promise.all([...this.entries.values()].map(entry => this.autostart(entry)))

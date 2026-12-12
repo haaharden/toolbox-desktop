@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CloudAdapter } from '@toolbox/sdk'
-import { Drive, DriveIssue, hash, InvalidData, verify } from './drive'
+import { Drive, hash, InvalidData, NeedsLogin, stopsExportBatch, verify } from './drive'
 import type { Index } from './drive'
 import { readJson, writeAtomic } from './storage'
 
@@ -13,6 +13,8 @@ interface Checkpoint extends Index {
   epoch?: string
   fingerprint?: string
   success?: number
+  pendingDetails?: true | string[]
+  inboxPending?: boolean
 }
 interface Backup { time: number; digest: string; json: string; detail: string }
 export const prefixFor = (a: CloudAdapter) => a.prefix ?? `Toolbox-v1-${a.id}-`
@@ -24,6 +26,7 @@ export function canonical(value: unknown): string {
 const fingerprint = (data: unknown) => hash(canonical(data))
 export class Replica {
   constructor(private root: string, private adapter: CloudAdapter) {}
+  get id() { return this.adapter.id }
   private get checkpoint() { return join(this.root, this.adapter.id + '.json') }
   private get versions() { return join(this.root, this.adapter.id + '-versions.json') }
   private async history() {
@@ -34,12 +37,12 @@ export class Replica {
   async status() {
     const state = await readJson<Partial<Checkpoint>>(this.checkpoint, {})
     const history = (await this.history()).map(({ time, digest, detail }) => ({ time, digest, detail }))
-    return { success: state.success, history }
+    return { success: state.success, history, detailPending: !!state.pendingDetails, inboxPending: !!state.inboxPending }
   }
-  private async backup(data: unknown, label = '') {
+  private async backup(data: unknown) {
     const rows = await this.history(), json = JSON.stringify(data), digest = hash(json)
     if (rows[0]?.digest === digest) return
-    const entry = { json, digest, time: Date.now(), detail: label + this.adapter.describe(data) }
+    const entry = { json, digest, time: Date.now(), detail: this.adapter.describe(data) }
     await writeAtomic(this.versions, JSON.stringify([entry, ...rows].slice(0, 20)))
     verify((await this.history())[0]?.digest === digest)
   }
@@ -61,17 +64,25 @@ export class Replica {
     }
     verify(hash(await readFile(path)) === name.slice(2))
   }
-  async run(drive: Drive, restore?: string, hidden = false, importLegacy = false) {
+  async run(drive: Drive, restore?: string, deferDetails = false) {
     const a = this.adapter
     const state = await readJson<Checkpoint>(this.checkpoint, { files: {}, nodes: {} })
     const old = restore && (await this.history()).find(b => b.digest === restore)
     if (restore && !old) throw new InvalidData()
     const first = !state.success
-    if (!first && !restore && a.id === 'reader') await a.receive?.(()=>drive.inbox(state))
+    if (!first && !restore && a.receive) {
+      try {
+        await a.receive(() => drive.inbox(state))
+        state.inboxPending = undefined
+      } catch (error) {
+        drive.signal.throwIfAborted()
+        if (error instanceof NeedsLogin) throw error
+        state.inboxPending = true
+      }
+    }
     const local = await a.snapshot()
     if (first || restore) await this.backup(local)
     const files = await drive.collection(prefixFor(a), state)
-    files.importLegacy = first && importLegacy
     const put = files.put, read = files.read, namesOnDrive = files.names
     const staged = new Map<string,string>()
     const inventory:Record<string,number> = {}
@@ -81,10 +92,9 @@ export class Replica {
       inventory[source+'/'+name]=bytes.byteLength
     }
     files.archive = async (source,data) => {
-      verify(['local','github','webdav','merged','device'].includes(source))
+      verify(['local','merged','device'].includes(source))
       const bytes = Buffer.from(JSON.stringify(data))
       await retain(source,'r-'+hash(bytes),bytes)
-      if (source==='github' || source==='webdav') await this.backup(data,source==='github'?'旧 GitHub · ':'旧 WebDAV · ')
     }
     if(first || restore) await files.archive('local',local)
     const cache = async (source:string, name:string, bytes:Uint8Array) => {
@@ -103,27 +113,13 @@ export class Replica {
     }
     files.recover = async name => {
       verify(/^b-[0-9a-f]{64}$/.test(name))
-      for (const source of ['local','hidden','source']) {
+      for (const source of ['local','source']) {
         const bytes=await readFile(join(this.root,a.id+'-backup',source,name)).catch(e=>{if(e.code!=='ENOENT') throw e})
         if(bytes){ verify(hash(bytes)===name.slice(2)); return bytes }
       }
       return undefined
     }
     files.preserve = (name,bytes) => retain('source',name,bytes)
-    if (first && hidden) {
-      const old = await drive.collection(prefixFor(a),{files:{}},true)
-      const keys = old.names().sort()
-      // Enabled in v1 did not imply a successful upload. An empty shelf did
-      // not create a record, but an indexed file must never silently disappear.
-      const prior = await readJson<Checkpoint | null>(join(this.root, '..', a.id + '.json'), null)
-      if (prior) {
-        verify(prior.files && typeof prior.files === 'object' && !Array.isArray(prior.files))
-        const found = new Set(keys)
-        if (Object.values(prior.files).some(name => !found.has(name)) || (!keys.length && prior.success && !a.prefix))
-          throw new DriveIssue('旧隐藏区缺少已同步的文件，请核对原账号和旧资料后重试')
-      }
-      for (const k of keys) await cache('hidden', k, await old.read(k))
-    }
     const names = files.names().filter(n => n.startsWith('r-'))
     const retired = new Set(state.retired)
     const parents = new Set(retired)
@@ -139,7 +135,7 @@ export class Replica {
         state.nodes[key] = node
         if (node.epoch > epoch) epoch = node.epoch
       }
-      // Drive app data has no trash. Never interpret a vanished head as an empty cloud.
+      // Never interpret a vanished head as an empty cloud.
       for (const key of Object.keys(state.nodes)) verify(names.includes(key) || parents.has(key))
     }
     const heads = a.prefix ? [] : names.filter(key => !parents.has(key))
@@ -185,10 +181,9 @@ export class Replica {
     const saved = await a.apply(local, result, files.check)
     verify(fingerprint(saved) === fingerprint(await a.snapshot()))
     files.check()
-    // Plugin adapters reject stale commits. Keep the exact observed projection for zero-write pulls.
-    if (first || dirty || changed || restore) for (const doc of a.details?.(saved,state.files) ?? []) {
-      await drive.detail(state,doc.path,doc.key,doc.title,doc.content)
-    }
+    // Commit the pending export with the data. A crash can repeat an export,
+    // but a missing ETag must never roll back a successful business sync.
+    if (a.details && (first || dirty || changed || restore)) state.pendingDetails = true
     state.fingerprint = fingerprint(saved)
     state.epoch = epoch
     state.success = Date.now()
@@ -196,6 +191,38 @@ export class Replica {
     if (first || changed || dirty) await this.backup(saved)
     files.check()
     await writeAtomic(this.checkpoint, JSON.stringify(state))
-    await a.committed?.()
+    if (!deferDetails && state.pendingDetails) await this.exportDetails(drive)
+  }
+
+  async exportDetails(drive: Drive) {
+    const state = await readJson<Checkpoint>(this.checkpoint, { files: {}, nodes: {} })
+    if (!state.pendingDetails || !this.adapter.details) return
+    const saved = await this.adapter.snapshot()
+    // Don't publish an edit that has not yet been committed to Drive.
+    if (fingerprint(saved) !== state.fingerprint) return
+    const pending = state.pendingDetails
+    const docs = this.adapter.details(saved, state.files).filter(doc => pending === true || pending.includes(doc.key))
+    const remaining = new Set(docs.map(doc => doc.key))
+    verify(docs.length === remaining.size)
+    let failure: unknown
+    for (const doc of docs) {
+      if (drive.signal.aborted) break
+      try {
+        await drive.detail(state, doc.path, doc.key, doc.title, doc.content)
+        remaining.delete(doc.key)
+      } catch (error) {
+        if (error instanceof NeedsLogin || stopsExportBatch(error)) {
+          failure = error
+          break
+        }
+        failure ??= error
+      }
+    }
+    // A new business pass waits for this checkpoint, including on cancellation.
+    state.pendingDetails = remaining.size ? [...remaining] : undefined
+    await writeAtomic(this.checkpoint, JSON.stringify(state))
+    drive.signal.throwIfAborted()
+    if (failure instanceof NeedsLogin) throw failure
+    return failure
   }
 }

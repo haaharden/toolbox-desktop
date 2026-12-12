@@ -38,7 +38,6 @@ export function reconcile(id: Scope, local: unknown, heads: unknown[], now: numb
 export function todoScope(id: Scope, service: TodoService): CloudAdapter {
   return {
     id, title: id === 'todo' ? '待办与积分' : '习惯与反思',
-    ...(id === 'todo' ? { selectionChanged: () => service.selectionChanged() } : {}),
     snapshot: async () => project(id, service.snapshot().docs),
     details: raw => {
       const {todos,thoughts,rewards,journals} = decode(id,raw)
@@ -61,11 +60,9 @@ export function todoScope(id: Scope, service: TodoService): CloudAdapter {
       return id === 'habits' ? `${todos.habits.length} 个习惯，${journals.entries.length} 篇日记` :
         `${todos.todos.length} 条待办，${todos.plans.length} 个规划，${rewards.ledger.length} 条流水`
     },
-    async reconcile(local, heads, first, files, restore) {
-      const legacy = first && files.importLegacy && await service.legacy(id).catch(() => { throw Error('legacy-github') })
+    async reconcile(local, heads, _first, files, restore) {
       files.check()
-      if (legacy) await files.archive?.('github',project(id,legacy))
-      return reconcile(id, restore ?? local, restore ? [] : legacy ? [project(id, legacy), ...heads] : heads, service.clock())
+      return reconcile(id, restore ?? local, restore ? [] : heads, service.clock())
     },
     async apply(before, result, check) {
       const next = decode(id, result)

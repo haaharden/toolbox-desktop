@@ -211,7 +211,7 @@ export class Library {
         if ((await hash(bytes)) === id) return bytes
       }
       const config = await this.platform.config()
-      if (config.provider === 'local') throw Error('本机缺少正文，请连接原同步源下载')
+      if (config.provider === 'local') throw Error('本机缺少正文，请在全局云同步中开启阅读分组后下载')
       const data = await this.platform.cloudBook!(name),
         bytes = bytes64(data)
       if ((await hash(bytes)) !== id) throw Error('下载内容校验失败，请检查服务器并重试')
@@ -229,7 +229,7 @@ export class Library {
   }
   private async exchange() {
     const config = await this.platform.config()
-    if (config.provider === 'local') throw Error('请先在同步设置中连接书库')
+    if (config.provider === 'local') throw Error('请先在全局云同步中开启阅读分组')
     await this.platform.cloudSync!()
     await this.reload()
   }

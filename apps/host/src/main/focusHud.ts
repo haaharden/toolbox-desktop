@@ -145,14 +145,19 @@ export class FocusHud {
       return
     }
     // An opaque frameless window keeps the native Windows resize frame and DWM corners.
+    const bounds = restoreHudBounds(this.bounds)
     const win = new BrowserWindow({
-      ...restoreHudBounds(this.bounds), ...limits, frame: false, thickFrame: true, roundedCorners: true,
+      ...bounds, ...limits, frame: false, thickFrame: true, roundedCorners: true,
       show: false, alwaysOnTop: true, skipTaskbar: true, resizable: true, focusable: true,
       minimizable: false, maximizable: false, fullscreenable: false,
       backgroundColor: this.background(), title: '专注计时',
       webPreferences: { preload: join(this.dist, 'focusHudPreload.cjs'), contextIsolation: true,
         nodeIntegration: false, sandbox: true, spellcheck: false },
     })
+    // On fractional Windows scaling the native resize frame can enlarge the
+    // initial window by a few DIPs. Correct it before showing or saving it again.
+    const actual = win.getBounds()
+    if (actual.width !== bounds.width || actual.height !== bounds.height) win.setBounds(bounds)
     this.window = win
     win.setAlwaysOnTop(true, 'floating')
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))

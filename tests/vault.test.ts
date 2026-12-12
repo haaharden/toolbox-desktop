@@ -8,6 +8,7 @@ import { parseQuickCapture } from '../plugins/todo/src/capture'
 import { decodeDocument, documentKeys, live, settingsDecoder } from '../plugins/todo/src/model'
 import type { Documents } from '../plugins/todo/src/model'
 import { merge } from '../plugins/todo/src/main/merge'
+import { defaultRewardData } from '../plugins/todo/src/main/rewards'
 import { TodoService } from '../plugins/todo/src/main/service'
 import { Storage } from '../plugins/todo/src/main/storage'
 import { vaultPath } from '../plugins/todo/src/main/vault'
@@ -36,9 +37,9 @@ function context(dataDir: string) {
   } satisfies PluginHostContext
 }
 
-async function setup(clock = () => now, fetcher?: typeof fetch) {
+async function setup(clock = () => now) {
   const root = await scratch(), data = join(root, 'data'), vault = join(root, 'vault')
-  const ctx = context(data), service = new TodoService(ctx, fetcher, clock, 'UTC', vault)
+  const ctx = context(data), service = new TodoService(ctx, clock, 'UTC', vault)
   const read = (file: string) => readFile(join(vault, file), 'utf8')
   const write = (file: string, text: string) => writeFile(join(vault, file), text)
   return { root, data, vault, ctx, service, rpc: service.rpc, read, write }
@@ -101,13 +102,15 @@ it('adopts an existing indexed vault from an empty profile without losing editab
   const originalIndex = JSON.parse(await read('.toolbox-vault-index.json'))
   const archivedLedger = await read('rewards/ledger-2026-12.md')
   const archivedTodos = await read('tasks/archive/2026-11.md')
-  const restored = new TodoService(context(join(root, 'restored')), undefined, () => now, 'UTC', vault)
+  const restored = new TodoService(context(join(root, 'restored')), () => now, 'UTC', vault)
   await restored.start()
   try {
     const normalized = JSON.parse(JSON.stringify(decoded).replaceAll('\\r\\n', '\\n')) as Documents
     expect(restored.snapshot().vault.warning).toBeNull()
     normalized.rewards.ledger = [] // Reward ledgers are never imported.
-    normalized.rewards.rules.push(...restored.snapshot().docs.rewards.rules.filter(rule => rule.id.startsWith('rule_penalty_')))
+    const defaults = defaultRewardData()
+    normalized.rewards.rules.push(...defaults.rules)
+    normalized.rewards.rewards.push(...defaults.rewards)
     normalized.todos.todos = normalized.todos.todos.filter(row => !row.done)
     normalized.todos.stageFocus = decodeDocument('todos', {}).stageFocus
     for (const key of documentKeys) expect(restored.snapshot().docs[key]).toEqual(merge(key, normalized[key], normalized[key], now))
@@ -123,7 +126,7 @@ it('re-adopts the vault after the same profile’s JSON store was reset', async 
   const memo = await rpc.saveMemo({ content: 'Recover this reset profile' })
   await service.stop()
   await new Storage(data).commit({ todos: decodeDocument('todos', {}) })
-  const restarted = new TodoService(ctx, undefined, () => now, 'UTC', vault)
+  const restarted = new TodoService(ctx, () => now, 'UTC', vault)
   await restarted.start()
   try { expect(restarted.snapshot().docs.todos.memos).toEqual([memo]) } finally { await restarted.stop() }
 })
@@ -139,7 +142,7 @@ it('recovers empty task, memo, plan and thought collections while a local journa
   await service.stop()
   const storage = new Storage(data)
   await storage.commit({ todos: decodeDocument('todos', {}), thoughts: decodeDocument('thoughts', {}) })
-  const restarted = new TodoService(ctx, undefined, () => now, 'UTC', vault)
+  const restarted = new TodoService(ctx, () => now, 'UTC', vault)
   await restarted.start()
   try {
     const { docs, vault: status } = restarted.snapshot()
@@ -171,7 +174,7 @@ it('adopts unchanged Markdown from a foreign index over stale local records with
     }),
     thoughts: decodeDocument('thoughts', { thoughts: [{ ...note, title: 'Stale local note', content: 'Stale body', createdAt: now - 2, updatedAt: now - 1 }] }),
   })
-  const adopted = new TodoService(context(data), undefined, () => now + 50, 'UTC', vault)
+  const adopted = new TodoService(context(data), () => now + 50, 'UTC', vault)
   await adopted.start()
   try {
     const { docs } = adopted.snapshot()
@@ -231,7 +234,7 @@ it('protects newer or tied local records and tombstones when adopting a foreign 
     { ...edited, text: 'Older local version', updatedAt: now + 30 },
   ]
   await storage.commit({ todos: decodeDocument('todos', { todos: local }) })
-  const adopted = new TodoService(context(data), undefined, () => now + 100, 'UTC', vault)
+  const adopted = new TodoService(context(data), () => now + 100, 'UTC', vault)
   await adopted.start()
   try {
     const byId = new Map(adopted.snapshot().docs.todos.todos.map(row => [row.id, row]))
@@ -252,7 +255,7 @@ it('leaves task archives export-only even on a fresh profile or a store reset', 
   await service.stop()
   const storage = new Storage(data)
   await storage.commit({ todos: decodeDocument('todos', {}) })
-  const restarted = new TodoService(ctx, undefined, () => now, 'UTC', vault)
+  const restarted = new TodoService(ctx, () => now, 'UTC', vault)
   await restarted.start()
   try {
     expect(restarted.snapshot().docs.todos.todos).toEqual([])
@@ -297,7 +300,7 @@ it('ignores legacy Focus and Radar files, including entries in an existing index
   index.files['FOCUS.md'] = index.files['tasks/active.md']
   index.files['tasks/radar.md'] = index.files['tasks/active.md']
   await write(name, JSON.stringify(index))
-  const next = new TodoService(ctx, undefined, () => now, 'UTC', vault)
+  const next = new TodoService(ctx, () => now, 'UTC', vault)
   await next.start()
   try {
     expect(next.snapshot().vault.warning).toBeNull()
@@ -310,9 +313,8 @@ it('ignores legacy Focus and Radar files, including entries in an existing index
   } finally { await next.stop() }
 })
 
-it('watches CRLF agent edits, normalizes anonymous IDs and commits Storage without contacting an old repository', async () => {
-  const fake = vi.fn<typeof fetch>()
-  const { data, service, rpc, read, write } = await setup(() => now, fake)
+it('watches CRLF agent edits, normalizes anonymous IDs and commits local storage', async () => {
+  const { data, service, rpc, read, write } = await setup()
   await service.start()
   try {
     const task = await rpc.saveTodo({ text: 'Finish me' })
@@ -339,9 +341,6 @@ it('watches CRLF agent edits, normalizes anonymous IDs and commits Storage witho
     const added = service.snapshot().docs.todos.todos.find(row => row.text.startsWith('Added by Agent'))!
     await vi.waitFor(async () => expect(await read('tasks/active.md')).toContain('<!-- id:' + added.id + ' -->'), { timeout: 4_000 })
     expect(JSON.parse(await readFile(join(data, 'todos.json'), 'utf8')).todos).toContainEqual(added)
-    await vi.waitFor(() => {
-      expect(fake).not.toHaveBeenCalled()
-    }, { timeout: 6_000 })
   } finally { await service.stop() }
 }, 12_000)
 
@@ -404,7 +403,7 @@ it('ingests offline edits by field, keeps newer JSON changes, preserves identity
   await write('tasks/active.md', tasks.replace('Original title', 'Edited while closed'))
   await rename(join(vault, 'notes', noteName), join(vault, 'notes/agent-rename.md'))
   await write('notes/agent-rename.md', note.replace('Original name', 'New name'))
-  const restored = new TodoService(ctx, undefined, () => now, 'UTC', vault)
+  const restored = new TodoService(ctx, () => now, 'UTC', vault)
   await restored.start()
   try {
     expect(restored.snapshot().docs.todos.todos[0]).toMatchObject({ id: task.id, text: 'Edited while closed', priority: 'p0', updatedAt: now + 51 })
@@ -654,7 +653,7 @@ it('keeps legacy task metadata through Markdown and flushes local writes on shut
   expect(active).toContain('"nextStep":')
   await expect(read('FOCUS.md')).rejects.toMatchObject({ code: 'ENOENT' })
   expect(await read('INBOX.md')).toContain('Commit this before shutdown')
-  const adopted = new TodoService(context(join(root, 'restored-crlf')), undefined, () => now, 'UTC', vault)
+  const adopted = new TodoService(context(join(root, 'restored-crlf')), () => now, 'UTC', vault)
   await adopted.start()
   try {
     expect(adopted.snapshot().docs.todos.todos[0]?.nextStep).toBe('Open\nDraft\nWrite')
@@ -748,7 +747,7 @@ it('round-trips two reflection topics and dated Markdown, edits signed item poin
     expect(docs.todos.todos.find(row => row.id === task.id)?.rewardPoints).toBe(10)
     expect(docs.todos.habits.find(row => row.id === habit.id)?.rewardPoints).toBe(-2)
   } finally { await service.stop() }
-  const adopted = new TodoService(context(join(root, 'reflection-import')), undefined, () => now, 'UTC', vault)
+  const adopted = new TodoService(context(join(root, 'reflection-import')), () => now, 'UTC', vault)
   await adopted.start()
   try {
     const { docs } = adopted.snapshot()
@@ -762,7 +761,7 @@ it('round-trips two reflection topics and dated Markdown, edits signed item poin
 
 it('resolves only an isolated default under test, honors an isolated override, and leaves the live vault alone', async () => {
   const { data, root } = await setup()
-  const livePath = join(homedir(), 'Desktop', 'Self', 'toolbox-vault')
+  const livePath = join(homedir(), 'Desktop', 'Self', 'toolbox-next-vault')
   const stamp = () => lstat(livePath).then(stat => stat.mtimeMs, (error: NodeJS.ErrnoException) => error.code)
   const before = process.platform === 'win32' ? await stamp() : undefined
   vi.stubEnv('TOOLBOX_VAULT_DIR', '')
@@ -779,7 +778,7 @@ it('resolves only an isolated default under test, honors an isolated override, a
       if (exists) {
         const alias = join(root, 'real-vault-junction')
         await symlink(liveParent, alias, 'junction')
-        vi.stubEnv('TOOLBOX_VAULT_DIR', join(alias, 'toolbox-vault'))
+        vi.stubEnv('TOOLBOX_VAULT_DIR', join(alias, 'toolbox-next-vault'))
         expect(vaultPath(settingsDecoder({}), data)).toBe(join(data, 'vault'))
       }
       expect(await stamp()).toBe(before)

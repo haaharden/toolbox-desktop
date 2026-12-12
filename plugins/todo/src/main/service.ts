@@ -2,11 +2,10 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { FocusHudHandle, HostActivity, PluginHostContext } from '@toolbox/sdk'
 import { dayKey, isClockTime, localZone, wallToEpoch } from '../dates'
-import { decodeDocument, documentKeys, live, settingsDecoder, validZone } from '../model'
+import { documentKeys, live, settingsDecoder, validZone } from '../model'
 import type { DocumentKey, Documents, Settings, Snapshot, Todo } from '../model'
-import { GithubContents, githubErrorMessage } from './githubSync'
 import { canonical, merge } from './merge'
-import { disableLegacyAutoRules, rewardCatalogEmpty, revoke, seedPenalties, seedRewards } from './rewards'
+import { revoke } from './rewards'
 import { rolloverFocus } from './focus'
 import { handlers } from './rpc'
 import { advanceReminders, dueReminders, enqueueDueAlerts, nextReminderWakeAt, reflectionStatus } from './scheduler'
@@ -15,7 +14,6 @@ import { Storage } from './storage'
 import { monotonicTs, todoEffectiveTs } from './timestamps'
 import { VaultManager, vaultPath } from './vault'
 
-const secretKey = 'github_pat'
 const flushTimeout = 2_500
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
 type ChangeOrigin = 'local' | 'cloud' | 'preferences'
@@ -27,15 +25,12 @@ export class TodoService {
   private storage!: Storage
   private docs!: Documents
   private settings!: Settings
-  private pat?: string
   private chain = Promise.resolve()
-  private connection = new AbortController()
   private reminderTimer?: ReturnType<typeof setTimeout>
   private backupTimer?: ReturnType<typeof setTimeout>
   private backupRun?: Promise<void>
   private ready = false
   private stopping = false
-  private remoteEmpty = false
   private revision = 0
   private quickAdd = 0
   private focusHud?: FocusHudHandle
@@ -50,7 +45,7 @@ export class TodoService {
   private vaultRun?: { vault: VaultManager; run: Promise<void> }
   private dueAlerts: Snapshot['dueAlerts'] = { todos: [], habits: [], reflection: null }
 
-  constructor(private readonly ctx: PluginHostContext, private readonly fetcher = fetch, readonly clock = Date.now,
+  constructor(private readonly ctx: PluginHostContext, readonly clock = Date.now,
     zone = localZone, private readonly defaultVaultPath?: string) {
     this.zone = validZone(zone)
   }
@@ -60,12 +55,9 @@ export class TodoService {
       this.stopScheduling()
       this.ready = false
       this.vault?.close()
-      this.connection.abort()
     })
     let backup: (() => Promise<void>) | undefined
-    const [state, pat] = await Promise.all([
-      this.storage.load(job => { backup = job }), this.ctx.secrets.get(secretKey),
-    ])
+    const state = await this.storage.load(job => { backup = job })
     const createBackup = backup
     if (this.stopping) throw new Error('待办插件已停止')
     if (createBackup) this.backupTimer = setTimeout(() => {
@@ -75,16 +67,8 @@ export class TodoService {
     const { settings, ...docs } = state
     this.docs = docs
     this.settings = settings
-    this.pat = pat
     const now = this.clock()
     this.today = dayKey(now, this.zone)
-    if (!settings.customPointsMigrated) {
-      const rewards = structuredClone(this.docs.rewards)
-      disableLegacyAutoRules(rewards, now)
-      seedPenalties(rewards)
-      // Commit the flag and catalog together, without normalizing any existing ledger rows.
-      await this.write({ ...this.docs, rewards }, { ...this.settings, customPointsMigrated: true }, 'preferences', now)
-    }
     if (this.docs.journals.reflectionReminderUpdatedAt === 0 && this.settings.reflectionReminderTime !== null) {
       const legacyTime = isClockTime(this.settings.reflectionReminderTime) ? this.settings.reflectionReminderTime : null
       const journals = legacyTime !== null
@@ -133,7 +117,7 @@ export class TodoService {
       await this.vaultRun?.run
       await this.refreshVault(false, true)
       await Promise.all([this.backupRun, this.chain])
-    })().catch(error => this.warnSync(error))
+    })().catch(error => console.warn('Todo flush:', errorMessage(error)))
     try {
       await Promise.race([flush, new Promise<void>(resolve => { deadline = setTimeout(resolve, flushTimeout) })])
     } finally {
@@ -153,7 +137,7 @@ export class TodoService {
     return { docs: this.docs, settings: this.settings,
       today: this.today, quickAdd: this.quickAdd, focusHudHidden: this.focusHudHidden, revision: this.revision, canUndo: Boolean(this.undo), dueAlerts: this.dueAlerts,
       vault: { ...(this.vault?.status ?? { enabled: false, path: this.vaultDirectory(), lastSyncedAt: null, warning: null }) },
-      canSeed: rewardCatalogEmpty(this.docs.rewards) }
+    }
   }
 
   snapshot(): Snapshot { return structuredClone(this.state()) }
@@ -390,43 +374,9 @@ export class TodoService {
     this.publish()
   }
 
-
-  seed() {
-    return this.change(docs => {
-      return seedRewards(docs.rewards)
-    })
-  }
-
   openCloud() { this.ctx.cloud?.open() }
 
   private get managed() { return this.ctx.cloud?.owns('todo') || this.ctx.cloud?.owns('habits') }
-
-  async selectionChanged() {
-    this.connection.abort()
-    this.connection = new AbortController()
-    this.publish()
-  }
-
-  async legacy(scope: 'todo' | 'habits'): Promise<Documents | undefined> {
-    this.connection.abort()
-    this.connection = new AbortController()
-    if (!this.settings.githubSyncRepo) throw Error('未找到旧仓库地址')
-    if (!this.pat) throw Error('请核对原同步源')
-    const api = new GithubContents(this.settings.githubSyncRepo, this.pat, this.connection.signal, this.fetcher)
-    await api.assertPrivate()
-    let found = false
-    const pull = async <K extends DocumentKey>(key: K, include = true) => {
-      const result = include ? await api.pull(key) : undefined
-      if (result) found = true
-      return result?.document ?? decodeDocument(key, {})
-    }
-    const documents = { todos: await pull('todos'), thoughts: await pull('thoughts', scope === 'todo'),
-      journals: await pull('journals', scope === 'habits'), rewards: await pull('rewards', scope === 'todo') }
-    if (!found) throw Error('未找到可读的旧数据文件')
-    return documents
-  }
-
-  private warnSync(error: unknown, pat = this.pat) { console.warn('Todo sync:', githubErrorMessage(error, pat)) }
 
   hostActivity(activity: HostActivity) {
     if (!this.ready || this.stopping) return
@@ -442,10 +392,9 @@ export class TodoService {
       this.scheduleReminder()
       return
     }
-    const pat = this.pat
     this.reminderSync = run
     clearTimeout(this.reminderTimer)
-    void run.catch(error => this.warnSync(error, pat)).finally(() => {
+    void run.catch(() => console.warn('Todo sync did not complete')).finally(() => {
       if (this.reminderSync !== run) return
       this.reminderSync = undefined
       this.scheduleReminder()

@@ -16,7 +16,7 @@ export async function writeAtomic(file: string, data: string | Buffer) {
   await mkdir(dirname(file), { recursive: true })
   const temporary = file + '.' + randomUUID() + '.tmp'
   try {
-    await writeFile(temporary, data, { flag: 'wx', mode: 0o600 })
+    await writeFile(temporary, data, { flag: 'wx', mode: 0o600, flush: true })
     await rename(temporary, file)
   } finally {
     await rm(temporary, { force: true })
