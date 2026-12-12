@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { app } from 'electron'
 import { hash } from '../../apps/host/src/main/drive'
 import { launch } from '../../apps/host/src/main/host'
-
+import { privateDrive } from './privateDrive'
 async function run() {
   const root = process.env.CLOUD_EVIDENCE!
   assert(root)
@@ -16,33 +16,14 @@ async function run() {
   writeFileSync(join(profile, 'settings.json'), JSON.stringify({ theme: 'light', accelerator: 'Ctrl+Alt+Shift+F8' }))
   app.setPath('userData', profile)
   let offline = false, identity = 'syntheticA', denied = true
-  const legacyMethods: string[] = []
   const files: { name: string; id: string; bytes: Buffer }[] = []
-  globalThis.fetch = async (input, options) => {
+  const server=privateDrive(files)
+  globalThis.fetch = async (input,options) => {
     const { pathname } = new URL(String(input))
     if (offline) throw Error('offline')
-    if (new URL(String(input)).hostname === 'api.github.com') {
-      legacyMethods.push(options?.method ?? 'GET')
-      if (denied) return Response.json({}, { status: 403 })
-      if (pathname.endsWith('/old')) return Response.json({ private: true })
-      if (!pathname.endsWith('/sync-data.json')) return Response.json({}, { status: 404 })
-      const data = Buffer.from(JSON.stringify({ version: 1, todos: [{ id: 'old', text: '桌面旧源', updatedAt: 5 }], habits: [] }))
-      return Response.json({ type: 'file', encoding: 'base64', content: data.toString('base64'), size: data.length, sha: 'abc' })
-    }
     if (pathname.endsWith('/about')) return Response.json({ user: { permissionId: identity } })
-    if (pathname.endsWith('/startPageToken')) return Response.json({ startPageToken: 'a' })
-    if (pathname.endsWith('/changes')) return Response.json({ changes: [], newStartPageToken: 'b' })
-    if (pathname === '/drive/v3/files') return Response.json({ files: [] })
-    if (pathname === '/upload/drive/v3/files') {
-      const body = Buffer.from(options!.body as Uint8Array)
-      const { name } = JSON.parse(body.subarray(body.indexOf('\r\n\r\n') + 4, body.indexOf('\r\n--')).toString())
-      const bytes = body.subarray(body.indexOf('application/octet-stream\r\n\r\n') + 28, body.lastIndexOf('\r\n--'))
-      const id = String(files.length + 1)
-      files.push({ name, bytes, id })
-      return Response.json({ id })
-    }
-    if (pathname.startsWith('/drive/v3/files/')) return new Response(new Uint8Array(files[Number(pathname.split('/').at(-1)) - 1]!.bytes))
-    throw Error('Unexpected request')
+    if (denied) return Response.json({}, {status:403})
+    return server.send(new URL(String(input)),options?.method??'GET',Buffer.from((options?.body as Uint8Array)??[]))
   }
   const host = await launch(undefined, resolve('apps/host/dist'))
   assert(host)
@@ -73,35 +54,34 @@ async function run() {
   const revision = (await snapshot()).plugins.find((p: { id: string }) => p.id === 'todo').revision
   const todo = (method: string, args: unknown = null) => js(`window.toolboxHost.invoke('todo','${revision}','${method}',${JSON.stringify(args)})`)
   const disk = async () => JSON.parse(await readFile(join(profile, 'drive/settings.json'), 'utf8'))
-  await todo('configure', { githubSyncEnabled: true, githubSyncRepo: 'fixture/old', pat: 'synthetic' })
+  await todo('saveTodo', { text:'隔离任务', rewardPoints:1 })
   await click('连接 Google Drive')
   await wait('document.body.innerText.includes("同意并同步")')
   assert((await js('document.body.innerText')).includes(hash(identity).slice(0, 10)))
   assert.equal(files.length, 0)
   await shot('review')
   const toggle = (title: string) => js(`document.querySelector('input[aria-label="${title}"]').click()`)
-  await toggle('习惯与反思')
+  await js(`[...document.querySelectorAll('button[aria-expanded]')].find(x=>x.innerText.includes('管理范围')).click()`)
+  await toggle('待办与积分')
   await click('同意并同步')
-  await wait('document.body.innerText.includes("无法读取旧 GitHub")')
+  await wait('document.body.innerText.includes("首次合并未完成")')
   assert.deepEqual((await disk()).owned, [])
-  assert((await todo('state')).githubPaused)
   assert.equal(files.length, 0)
   await shot('failed')
   await click('取消迁移')
   await click('确认取消迁移')
   await wait('document.body.innerText.includes("尚未开启同步")')
-  assert(!(await todo('state')).githubPaused)
-  assert((await todo('state')).settings.githubSyncEnabled)
   assert.deepEqual((await disk()).enabled, [])
   await shot('cancelled')
   await click('选择同步内容')
+  await toggle('待办与积分')
+  await toggle('习惯与反思')
   await click('同意并同步')
-  await wait('document.body.innerText.includes("无法读取旧 GitHub") && !document.body.innerText.includes("正在同步")')
+  await wait('document.body.innerText.includes("首次合并未完成") && !document.body.innerText.includes("正在同步")')
   denied = false
   await click('重试')
   await wait('document.body.innerText.includes("上次成功") && !document.body.innerText.includes("正在同步")')
-  assert((await todo('state')).docs.todos.todos.some((r: {text: string}) => r.text === '桌面旧源'))
-  assert(legacyMethods.every(m => m === 'GET'))
+  assert((await todo('state')).docs.todos.todos.some((r: {text:string})=>r.text==='隔离任务'))
   assert.deepEqual((await disk()).owned.sort(), ['habits', 'todo'])
   await click('重新登录或换号')
   await wait('document.body.innerText.includes("上次成功") && !document.body.innerText.includes("正在同步")')

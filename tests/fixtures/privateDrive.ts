@@ -1,0 +1,56 @@
+import { hash } from '../../apps/host/src/main/drive'
+type Blob = { name:string; id:string; bytes:Buffer; mimeType?:string; parent?:string }
+type File = Blob & {parents:string[]; appProperties:{tb:string}; mimeType:string; shared?:boolean; sha256Checksum?:string}
+export function privateDrive(records:Blob[]) {
+  const catalog: File[] = []
+  const sheets = new Map<string,unknown[][]>()
+  const send = async (url: URL, method:string, body:Buffer) => {
+    const path=url.pathname, query=url.searchParams
+    const json = (data:unknown) => Response.json(data,{headers:{etag:'"test"'}})
+    const meta = (file:File) => ({...file,bytes:undefined,ownedByMe:true,shared:file.shared ?? false,trashed:false,capabilities:{canEdit:true}})
+    const system = () => catalog.find(f=>f.name==='_系统')?.id ?? 'system'
+    const blob = (r:Blob) => meta({...r,parents:[r.parent??system()],appProperties:{tb:r.name},mimeType:r.mimeType??'application/octet-stream',sha256Checksum:hash(r.bytes)})
+    if(path.endsWith('/files/root')) return json({id:'root'})
+    if(path.includes('/spreadsheets/')) {
+      const id=path.split('/spreadsheets/')[1]!.split('/')[0]!
+      if(!sheets.has(id)) return new Response(null,{status:404})
+      if(method==='POST') sheets.get(id)!.push(...JSON.parse(body.toString()).values)
+      return json({values:sheets.get(id)})
+    }
+    if(path.endsWith('/startPageToken')) return json({startPageToken:String(records.length)})
+    if(method==='POST' || method==='PATCH') {
+      const multipart=path.startsWith('/upload/')
+      const props=JSON.parse((multipart?body.subarray(body.indexOf('\r\n\r\n')+4,body.indexOf('\r\n--')):body).toString())
+      const bytes=multipart ? body.subarray(body.indexOf('application/octet-stream\r\n\r\n')+28,body.lastIndexOf('\r\n--')) : Buffer.alloc(0)
+      if(method==='PATCH') {
+        const f=catalog.find(f=>f.id===path.split('/').at(-1))!
+        Object.assign(f,props,{bytes,sha256Checksum:hash(bytes)})
+        return json({id:f.id})
+      }
+      if(props.parents[0] === 'appDataFolder') throw Error('hidden write')
+      if(props.appProperties.tb.startsWith('Toolbox')) {
+        if(!props.appProperties.tb.endsWith(hash(bytes))) throw Error('bad digest')
+        const id=String(records.length+1)
+        records.push({id,name:props.appProperties.tb,bytes,mimeType:props.mimeType,parent:props.parents[0]});return json({id})
+      }
+      const id='item'+(catalog.length+1)
+      catalog.push({...props,id,bytes,sha256Checksum:multipart?hash(bytes):undefined})
+      if(props.mimeType?.endsWith('spreadsheet')) sheets.set(id,[])
+      return json({id})
+    }
+    if(path.startsWith('/drive/v3/files/')) {
+      const id=path.split('/').at(-1), f=catalog.find(f=>f.id===id)
+      if(!query.has('alt')) return f ? json(meta(f)) : json(blob(records.find(r=>r.id===id)!))
+      return new Response(new Uint8Array((f ?? records.find(r=>r.id===id))!.bytes))
+    }
+    const q=query.get('q') || ''
+    if(query.get('spaces')!=='drive') return new Response(null,{status:400})
+    const key=q.match(/value='([^']+)'/)?.[1]
+    if(key) return json({files:catalog.filter(f=>f.appProperties.tb===key || (q.includes("'"+f.parents[0]+"' in parents") && q.includes("name = '"+f.name+"'"))).map(meta)})
+    const start=Number(query.get('pageToken') || 0), more=records.length>start+1?{nextPageToken:String(start+1)}:{}
+    const files=records.slice(start,start+1).map(blob)
+    if(path.endsWith('/changes')) return json({changes:files.map(file=>({file,fileId:file.id})),...more,newStartPageToken:String(records.length)})
+    return json({files,...more})
+  }
+  return {send,catalog,sheets}
+}
