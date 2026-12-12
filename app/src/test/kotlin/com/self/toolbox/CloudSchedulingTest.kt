@@ -12,6 +12,17 @@ class CloudSchedulingTest {
     private val meals = CloudRow("meals", "饮食", false)
     private val state = CloudState(connected = true, rows = listOf(habits, todo, meals))
 
+    @Test fun identityLabelNeverPresentsVerificationCodeAsAnEmail() {
+        val account = CloudState(connected = true, accountTag = "123456789a", accountEmail = "me@example.test")
+        assertEquals("me@example.test", account.accountCaption())
+        assertEquals("邮箱暂不可用", account.copy(accountEmail = null).accountCaption())
+        assertEquals(null, account.copy(connected = false).accountCaption())
+        assertEquals(null, account.authorizationExpired().accountCaption())
+        assertEquals("未开启", account.shortStatus())
+        assertEquals("待确认", account.copy(review = true).shortStatus())
+        assertEquals("需登录", account.authorizationExpired().shortStatus())
+    }
+
     @Test fun onlyEnabledEditsArePendingAndSeparateSyncDoesNotClearThem() {
         assertEquals(state, state.edited(setOf("meals")))
         val dirty = state.edited(setOf("habits", "todo", "retired"))
@@ -47,6 +58,17 @@ class CloudSchedulingTest {
         val handoff = state.copy(rows = listOf(first.copy(success = 10)))
         assertFalse(handoff.needsRetry)
         assertEquals("数据已同步，交接未完成", handoff.syncSummary())
+    }
+
+    @Test fun connectedWithoutGroupsCanCheckIdentityAndExpirationClearsTheAddress() {
+        assertFalse(CloudState().needsIdentity)
+        val idle = CloudState(connected = true)
+        assertTrue(idle.needsIdentity)
+        val verified = idle.copy(accountEmail = "test@example.org")
+        assertFalse(verified.needsIdentity)
+        val expired = verified.authorizationExpired()
+        assertNull(expired.accountEmail)
+        assertFalse(expired.needsIdentity)
     }
 
     @Test fun anExpiredExportPausesRequestsWithoutLosingCommittedDataOrNewEdits() {

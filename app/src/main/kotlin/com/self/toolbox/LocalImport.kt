@@ -52,7 +52,7 @@ internal fun LocalImport() {
             }
         }
     }
-    Text("仅限空白安装。请在首次使用待办或云同步之前导入。不会迁入账号和授权。", style = MaterialTheme.typography.bodySmall)
+    Text("仅限首次使用待办或云同步前导入，不含账号授权。", style = MaterialTheme.typography.bodySmall)
     OutlinedButton(enabled = !busy && confirm == null, onClick = {
         select.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
     }) { Text("导入备份") }

@@ -329,6 +329,7 @@ private fun ToolboxAppHost(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     ToolboxSettingsScreen(
+                        cloud = app.drive,
                         settings = settings,
                         allPlugins = allPlugins,
                         hasAnyUpdate = hasAnyUpdate,

@@ -94,6 +94,40 @@ class DriveDirectoryTest {
         }
     }
 
+    @Test fun aboutUsesOnlyVerifiedOwnerAndNeverKeepsAnOlderAddress() {
+        var id: JsonElement = JsonPrimitive("synthetic")
+        var email: JsonElement? = JsonPrimitive("  Test+drive@example.org ")
+        val drive = FakeDrive().connect { request ->
+            assertEquals("/drive/v3/about", request.url.encodedPath)
+            assertEquals("user(permissionId,emailAddress)", request.url.queryParameter("fields"))
+            val result = buildJsonObject {
+                putJsonObject("user") {
+                    put("permissionId", id)
+                    email?.let { put("emailAddress", it) }
+                }
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("Test")
+                .body(result.toString().toResponseBody()).build()
+        }
+        val owner = cloudHash("synthetic".toByteArray())
+        assertEquals("Test+drive@example.org", drive.accountEmail)
+        for (bad in listOf(null, JsonNull, JsonPrimitive(123), buildJsonObject {}, JsonPrimitive("bad@a@b"),
+            JsonPrimitive("name\n@example.org"), JsonPrimitive("a\u202E@example.org"), JsonPrimitive("a".repeat(320) + "@b"))) {
+            email = bad
+            assertEquals(owner, drive.identify(owner))
+            assertNull(drive.accountEmail)
+        }
+        email = JsonPrimitive("updated@example.org")
+        assertEquals(owner, drive.identify(owner))
+        assertEquals("updated@example.org", drive.accountEmail)
+        for (invalid in listOf(JsonPrimitive("another-owner"), JsonPrimitive("  "), JsonNull, JsonPrimitive(123))) {
+            id = invalid
+            assertThrows(LoginRequired::class.java) { drive.identify(owner) }
+            assertNull(drive.accountEmail)
+        }
+        assertThrows(LoginRequired::class.java) { drive.identify() }
+    }
+
     private class DetailDrive {
         private val cloud = FakeDrive()
         private val checksum = cloudHash("旧内容".toByteArray())

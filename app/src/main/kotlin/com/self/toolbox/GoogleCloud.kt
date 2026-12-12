@@ -46,13 +46,14 @@ private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine {
 internal data class CloudRow(val id: String, val title: String, val enabled: Boolean,
     val success: Long = 0L, val history: List<Version> = emptyList(), val error: String? = null,
     val detailsPending: Boolean = false, val detailError: String? = null, val handoffWarning: String? = null)
-internal data class CloudState(val connected: Boolean = false, val accountTag: String? = null,
+internal data class CloudState(val connected: Boolean = false, val accountTag: String? = null, val accountEmail: String? = null,
     val changes: Set<String> = emptySet(), val busy: String? = null, val error: String? = null, val needsLogin: Boolean = false,
     val exporting: String? = null, val review: Boolean = false, val switching: Boolean = false, val rows: List<CloudRow> = emptyList()) {
     val failed get() = rows.filter { it.enabled && it.error != null }
     val pendingExports get() = rows.filter { it.enabled && it.detailsPending && it.error == null }
     val needsRetry get() = error != null || failed.isNotEmpty()
-    fun authorizationExpired() = copy(needsLogin = true, error = syncFailureHint(LoginRequired()))
+    val needsIdentity get() = connected && !needsLogin && accountEmail == null
+    fun authorizationExpired() = copy(needsLogin = true, accountEmail = null, error = syncFailureHint(LoginRequired()))
     fun edited(scopes: Set<String>) = copy(changes = changes + rows.filter { it.enabled && it.id in scopes }.map { it.id })
     // An interrupted connection must not consume edits for groups it never reached.
     fun starting(id: String, title: String) = copy(busy = "正在同步$title", changes = changes - id)
@@ -116,6 +117,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
     private val scheduler = CloudScheduler(worker) { sync() }
     private val detailScheduler = CloudScheduler(worker) { exportDetails(null, currentCoroutineContext().job) }
     private var loginJob: Job? = null
+    @Volatile private var identityJob: Job? = null
     @Volatile private var generation = 0L
     @Volatile private var expired = false
     val state = MutableStateFlow(CloudState())
@@ -130,7 +132,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
         verify(account.matches(Regex("[0-9a-f]{64}")) && scope.id.matches(Regex("[a-z]+")))
         return Replica(File(root, "$account/v2"), scope)
     }
-    private fun refresh() {
+    private fun refresh(email: String? = state.value.accountEmail) {
         val rows = adapters().map { a ->
             val result = runCatching { if (active(a.id)) replica(a).status() else ReplicaStatus() }
             val status = result.getOrDefault(ReplicaStatus())
@@ -139,6 +141,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
         }
         state.value = CloudState(selection.connected, switching = selection.switching, rows = rows,
             accountTag = selection.account?.takeIf { selection.connected }?.take(10),
+            accountEmail = email?.takeIf { selection.connected && !expired },
             needsLogin = expired && selection.connected,
             error = if (expired && selection.connected) syncFailureHint(LoginRequired()) else null)
     }
@@ -157,7 +160,10 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
             }.onFailure { state.update { it.copy(error = "读取同步设置失败，已暂停") } }
         }
         app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) { schedule(1500) }
+            override fun onAvailable(network: Network) {
+                if (selection.enabled.isNotEmpty()) schedule(1500)
+                else if (identityJob != null && state.value.needsIdentity) refreshIdentity()
+            }
         })
     }
     override fun owner(id: String) = selection.account?.takeIf {
@@ -172,6 +178,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
     fun schedule(ms: Long = 0) = scheduler.schedule(ms)
     private fun invalidate() {
         generation++
+        identityJob?.cancel()
         http.dispatcher.cancelAll()
         scheduler.clear()
         detailScheduler.clear()
@@ -203,10 +210,11 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
         val version = generation
         loginJob = worker.launch {
             mutex.withLock {
-                state.update { it.copy(busy = "正在登录", error = null) }
+                state.update { it.copy(busy = "正在登录", error = null, accountEmail = null) }
                 try {
                     val account = name?.let { Account(it, "com.google") }
-                    val owner = drive(token(prompt, account), version).identify()
+                    val drive = drive(token(prompt, account), version)
+                    val owner = drive.identify()
                     ensureActive()
                     if (generation != version) return@withLock
                     val hint = account?.let(AccountHint::seal)
@@ -214,7 +222,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
                     save(selection.login(owner, hint))
                     selected = account
                     expired = false
-                    refresh()
+                    refresh(drive.accountEmail)
                     state.update { it.copy(review = selection.enabled.isEmpty()) }
                     if (selection.enabled.isNotEmpty()) schedule()
                 } catch (_: Exception) { state.update { it.copy(busy = null, error = "未完成登录，可重新连接") } }
@@ -249,10 +257,37 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
         val d = drive(token(account = chosen), version)
         d.identify(requireNotNull(selection.account))
         if (generation != version) throw CancellationException()
+        state.update { it.copy(accountEmail = d.accountEmail) }
         return d
     }
+    // Settings may open without any enabled groups. Reuse a running sync's
+    // verification, or silently check only the saved grant, without touching replicas.
+    @Synchronized fun refreshIdentity() {
+        if (!selection.connected || expired || state.value.accountEmail != null || identityJob?.isActive == true) return
+        val version = generation
+        identityJob = worker.launch {
+            mutex.withLock {
+                if (version != generation || !selection.connected || expired || state.value.accountEmail != null) return@withLock
+                try {
+                    session(version)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: LoginRequired) {
+                    if (version == generation) {
+                        expired = true
+                        state.update { it.authorizationExpired() }
+                    }
+                } catch (_: Exception) {
+                    // Offline or unavailable: the optional label must not mark business data as failed.
+                }
+            }
+        }
+    }
     override suspend fun sync() = run(null, null, currentCoroutineContext().job)
-    fun retry(id: String? = null, restore: String? = null) { worker.launch { run(id, restore) } }
+    fun retry(id: String? = null, restore: String? = null) {
+        if (id == null && restore == null && selection.enabled.isEmpty()) refreshIdentity()
+        else worker.launch { run(id, restore) }
+    }
     private suspend fun run(only: String?, restore: String?, caller: Job? = null): Unit = withContext(Dispatchers.IO) {
         val version = generation
         if (expired || selection.enabled.isEmpty()) return@withContext

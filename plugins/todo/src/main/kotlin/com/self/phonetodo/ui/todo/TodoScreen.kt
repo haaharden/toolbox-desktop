@@ -361,7 +361,6 @@ internal fun TodoScreen(
                                 onEdit = edit,
                                 onToggle = toggle,
                                 onReschedule = reschedule,
-                                onMoveToToday = null,
                                 onDelete = null,
                             )
                         }
@@ -453,10 +452,6 @@ internal fun TodoScreen(
                                     onEdit = edit,
                                     onToggle = toggle,
                                     onReschedule = reschedule,
-                                    onMoveToToday = { task, childIds ->
-                                        TodoHaptics.confirm(view)
-                                        postponeIds(setOf(task.id) + childIds)
-                                    },
                                     onDelete = deleteTodo,
                                 )
                             }
@@ -614,7 +609,6 @@ private fun TodoGroupPaperCard(
     onEdit: (Todo) -> Unit,
     onToggle: (String) -> Unit,
     onReschedule: (Todo) -> Unit,
-    onMoveToToday: ((Todo, List<String>) -> Unit)?,
     onDelete: ((Todo) -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -671,9 +665,6 @@ private fun TodoGroupPaperCard(
                     onEdit = { onEdit(task) },
                     onToggle = { onToggle(task.id) },
                     onReschedule = { onReschedule(task) },
-                    onMoveToToday = onMoveToToday?.let { cb ->
-                        { cb(task, children.filter { !it.done }.map { it.id }) }
-                    },
                     onDelete = onDelete?.let { cb -> { cb(task) } },
                 )
                 children.forEach { child ->
@@ -694,7 +685,6 @@ private fun TodoGroupPaperCard(
                         onEdit = { onEdit(child) },
                         onToggle = { onToggle(child.id) },
                         onReschedule = { onReschedule(child) },
-                        onMoveToToday = onMoveToToday?.let { cb -> { cb(child, emptyList()) } },
                         onDelete = onDelete?.let { cb -> { cb(child) } },
                     )
                 }
@@ -717,7 +707,6 @@ private fun TodoPaperRow(
     onEdit: () -> Unit,
     onToggle: () -> Unit,
     onReschedule: () -> Unit,
-    onMoveToToday: (() -> Unit)?,
     onDelete: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -847,24 +836,7 @@ private fun TodoPaperRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                if (onMoveToToday != null) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = studio.terracotta.copy(alpha = if (studio.isDark) 0.18f else 0.11f),
-                        contentColor = studio.terracotta,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(onClick = onMoveToToday),
-                    ) {
-                        Text(
-                            text = "今日",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = studio.terracotta,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                    }
-                } else if (reminderInfo == null) {
+                if (reminderInfo == null) {
                     IconButton(
                         onClick = onReschedule,
                         modifier = Modifier.size(30.dp),
@@ -1032,7 +1004,6 @@ private fun CollapsibleCompletedCard(
                             onEdit = { onEdit(task) },
                             onToggle = { onToggle(task.id) },
                             onReschedule = { onReschedule(task) },
-                            onMoveToToday = null,
                             onDelete = null,
                         )
                     }

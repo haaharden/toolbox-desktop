@@ -1705,7 +1705,6 @@ private fun TodoPluginRoot(
                         todoEditorDefaultPlanId = sub.planId
                     }
                 },
-                onSetSubtaskPlan = { subId, sc, tgt -> plugin.todoRepository.setTodoPlan(subId, sc, tgt) },
                 onDeleteSubtask = { subId -> plugin.todoRepository.deleteTodo(subId) },
                 onDismiss = {
                     showTodoEditor = false

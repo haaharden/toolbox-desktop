@@ -43,16 +43,24 @@ internal class Drive(
     private val http: OkHttpClient,
     private val guard: () -> Unit,
 ) {
-    private var identified = false
-    private lateinit var identity: String
+    private var identity: String? = null
+    var accountEmail: String? = null
+        private set
     private val valid = Regex("[br]-[0-9a-f]{64}")
     private val validId = Regex("[A-Za-z0-9_-]+")
     fun identify(expected: String? = null): String {
-        val id = json(send("drive/v3/about", mapOf("fields" to "user(permissionId)"))).getValue("user").jsonObject.str("permissionId")
+        identity = null
+        accountEmail = null
+        val user = json(send("drive/v3/about", mapOf("fields" to "user(permissionId,emailAddress)")))["user"] as? JsonObject
+            ?: throw LoginRequired()
+        val id = (user["permissionId"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?.takeIf { it.isNotBlank() } ?: throw LoginRequired()
         val owner = cloudHash(id.toByteArray())
-        if (id.isBlank() || (expected != null && expected != owner)) throw LoginRequired()
+        if (expected != null && expected != owner) throw LoginRequired()
         identity = owner
-        identified = true
+        // The address is only a display label. Replica ownership always uses the permission ID.
+        accountEmail = (user["emailAddress"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?.takeIf { it.length <= 320 }?.trim()?.takeIf { it.matches(emailPattern) }
         return owner
     }
     private fun send(path: String, params: Map<String, String> = emptyMap(), body: okhttp3.RequestBody? = null, etag: String? = null): ByteArray {
@@ -124,7 +132,7 @@ internal class Drive(
             multipart(meta, bytes, "application/octet-stream"))).str("id").also { verify(it.matches(validId)) }
     }
     private fun resolve(index: DriveIndex, parent: String, key: String, name: String, mime: String, bytes: ByteArray? = null): JsonObject {
-        verify(identified && parent.matches(validId) && key.matches(Regex("[a-zA-Z0-9._-]+")) && !name.contains("'"))
+        verify(identity != null && parent.matches(validId) && key.matches(Regex("[a-zA-Z0-9._-]+")) && !name.contains("'"))
         val query = "trashed = false and (appProperties has { key='tb' and value='$key' } or ('$parent' in parents and name = '$name'))"
         var matches = listFiles(query)
         var expected = index.pins[key]
@@ -222,7 +230,7 @@ internal class Drive(
         return send("drive/v3/files/$id",mapOf("alt" to "media"))
     }
     fun collection(prefix: String, index: DriveIndex): CloudFiles {
-        verify(identified && prefix.matches(Regex("[A-Za-z0-9-]+-")))
+        verify(identity != null && prefix.matches(Regex("[A-Za-z0-9-]+-")))
         val parent = directory(index,"_系统")
         val photos = if (prefix == "Toolbox-v1-meals-") directory(index,"饮食","照片") else null
         fun parentFor(name: String) = if (name.startsWith("b-")) photos ?: throw CloudCorruption() else parent
@@ -261,7 +269,7 @@ internal class Drive(
         verify(!index.cursor.isNullOrBlank())
         return object : CloudFiles {
             override val handoff = object : com.self.toolbox.pluginapi.Handoff {
-                override val owner = identity
+                override val owner = requireNotNull(identity)
                 override fun sheet(key: String, name: String) = this@Drive.sheet(index,key,name)
                 override fun readRows(id: String) = rows(id)
                 override fun append(id: String, row: JsonArray) = this@Drive.append(id,row)
@@ -302,6 +310,7 @@ internal class Drive(
         }
     }
     companion object {
+        private val emailPattern = Regex("""[^\s@<>\p{C}\p{Z}]+@[^\s@<>\p{C}\p{Z}]+""")
         fun client() = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
             .callTimeout(65, TimeUnit.SECONDS).build()
     }

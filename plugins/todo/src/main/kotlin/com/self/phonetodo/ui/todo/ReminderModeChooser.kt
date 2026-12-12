@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -71,8 +72,14 @@ internal fun ReminderBadge(todo: Todo, time: String, onClick: (() -> Unit)? = nu
     val reminder = todo.reminder ?: return
     val mode = ReminderMode.of(true, todo.strongAlert)
     val overdue = !todo.done && ReminderCalculator.isFiredOrOverdue(reminder)
-    val tint = mode.accent()
     val colors = MaterialTheme.colorScheme
+    val studio = MaterialTheme.studioColors
+    val alarm = mode == ReminderMode.ALARM
+    val tint = when {
+        alarm -> studio.warning
+        overdue -> colors.onErrorContainer
+        else -> colors.onSurfaceVariant
+    }
     val shape = RoundedCornerShape(12.dp)
     val modifier = if (onClick == null) Modifier.semantics(mergeDescendants = true) {} else {
         Modifier.clip(shape).clickable(onClickLabel = "调整日期或提醒", onClick = onClick)
@@ -80,19 +87,31 @@ internal fun ReminderBadge(todo: Todo, time: String, onClick: (() -> Unit)? = nu
     Surface(
         modifier = modifier,
         shape = shape,
-        color = if (overdue) colors.errorContainer else tint.copy(alpha = if (MaterialTheme.studioColors.isDark) 0.14f else 0.07f),
+        color = when {
+            overdue -> colors.errorContainer
+            alarm -> tint.copy(alpha = if (studio.isDark) 0.14f else 0.07f)
+            else -> studio.surfaceSubtle
+        },
     ) {
         Row(
             Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Icon(mode.icon, contentDescription = if (overdue) "${mode.label}，已到期" else mode.label,
-                tint = tint, modifier = Modifier.size(15.dp))
+            Icon(
+                imageVector = if (alarm) mode.icon else Icons.Rounded.Schedule,
+                contentDescription = if (overdue) "${mode.label}，已到期" else mode.label,
+                tint = tint,
+                modifier = Modifier.size(if (alarm) 15.dp else 12.dp),
+            )
             if (overdue) Spacer(Modifier.size(5.dp).background(colors.error, CircleShape))
             Text(
                 text = time,
-                color = if (overdue) colors.onErrorContainer else lerp(tint, colors.onSurface, 0.12f),
+                color = when {
+                    overdue -> colors.onErrorContainer
+                    alarm -> lerp(tint, colors.onSurface, 0.12f)
+                    else -> tint
+                },
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = if (overdue) FontWeight.Bold else FontWeight.Medium,
             )

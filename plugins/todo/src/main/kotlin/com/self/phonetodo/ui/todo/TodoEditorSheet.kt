@@ -132,7 +132,6 @@ fun TodoEditorSheet(
     onToggleSubtask: ((String) -> Unit)? = null,
     onAddSubtask: ((String) -> Unit)? = null,
     onEditSubtask: ((Todo) -> Unit)? = null,
-    onSetSubtaskPlan: ((String, PlanScope, String?) -> Unit)? = null,
     onDeleteSubtask: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
     onSave: (
@@ -934,7 +933,6 @@ fun TodoEditorSheet(
                             }
 
                             subtasks.forEach { sub ->
-                                val isToday = sub.planScope == PlanScope.DAY && sub.planTarget == todayKey
                                 val (subBoxTop, subTextTop) = firstLineOpticalOffsets(MaterialTheme.typography.bodySmall.lineHeight, 36.dp, minTextTopPadding = 6.dp)
                                 Row(
                                     modifier = Modifier
@@ -971,28 +969,6 @@ fun TodoEditorSheet(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         sub.reminder?.compactTime(PlannerEngine.parseDayKey(todayKey))?.let { ReminderBadge(sub, it) }
-                                    }
-                                    if (!sub.done && onSetSubtaskPlan != null) {
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = if (isToday) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .clickable {
-                                                    if (isToday) {
-                                                        onSetSubtaskPlan(sub.id, PlanScope.BACKLOG, null)
-                                                    } else {
-                                                        onSetSubtaskPlan(sub.id, PlanScope.DAY, todayKey)
-                                                    }
-                                                },
-                                        ) {
-                                            Text(
-                                                text = if (isToday) "今日" else "→今日",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                            )
-                                        }
                                     }
                                     if (onDeleteSubtask != null) {
                                         IconButton(
