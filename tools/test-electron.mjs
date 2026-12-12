@@ -40,8 +40,7 @@ try {
   await rm(renderer, { recursive: true, force: true })
   await cp('apps/host/dist/renderer', renderer, { recursive: true })
   await smoke('--todo-smoke')
-  // HUD assertions use exact DIP sizes, including odd widths that round on fractional Windows scales.
-  await smoke('--focus-hud-smoke', '--force-device-scale-factor=1')
+  await smoke('--focus-hud-smoke')
 } catch (error) {
   if (error.stdout) process.stdout.write(error.stdout)
   if (error.stderr) process.stderr.write(error.stderr)
