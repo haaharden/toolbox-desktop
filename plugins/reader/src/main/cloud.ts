@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import type { CloudAdapter, PluginHostContext } from '@toolbox/sdk'
 import { validBook, wins } from '../shared/library'
 import type { State } from '../shared/library'
-import type { Book } from '../shared/types'
+import type { Book, Request, ResponseData } from '../shared/types'
+import { DOMParser } from '@xmldom/xmldom'
 
 type Library = Pick<State, 'books' | 'revisions'>
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
@@ -44,7 +45,28 @@ export async function saveShelf(ctx: PluginHostContext, encoded: string) {
     return s
   })
 }
-export function readerScope(ctx: PluginHostContext): CloudAdapter {
+async function legacyDav(data: Library, connection: string, request: (r: Request) => Promise<ResponseData>, check: () => void) {
+  const read = async (url: string) => {
+    check()
+    const response = await request({ connection, url, ...(url ? {} : { method: 'PROPFIND', headers: { Depth: '1' } }) })
+    check()
+    const bytes = Buffer.from(response.body, 'base64')
+    if (response.status !== (url ? 200 : 207) || (url && sha(bytes) !== url.slice(2))) throw Error('请核对原书库')
+    return bytes
+  }
+  const xml = (await read('')).toString()
+  if (/<!DOCTYPE/i.test(xml)) throw Error('书库列表无效')
+  const doc = new DOMParser({ errorHandler: () => { throw Error('书库列表无效') } }).parseFromString(xml, 'application/xml')
+  if (doc.documentElement.localName !== 'multistatus') throw Error('书库列表无效')
+  for (const el of Array.from(doc.getElementsByTagNameNS('*', 'href'))) {
+    const key = decodeURIComponent(el.textContent?.split('/').at(-1) || '')
+    if (/^r-[a-f0-9]{64}$/.test(key)) accept(data, JSON.parse((await read(key)).toString()), key.slice(2))
+  }
+  return read
+}
+export function readerScope(ctx: PluginHostContext, pauseDav: () => Promise<{connection: string; finish: () => Promise<void>} | undefined>,
+  request: (r: Request) => Promise<ResponseData>): CloudAdapter {
+  let source: Awaited<ReturnType<typeof pauseDav>>
   return {
     id: 'reader', title: '阅读', prefix: 'ToolboxReader-v1-',
     snapshot: async () => project(await load(ctx)),
@@ -52,6 +74,8 @@ export function readerScope(ctx: PluginHostContext): CloudAdapter {
     async reconcile(local, _, first, files, restore) {
       const data: Library = structuredClone(local as Library)
       const names = new Set(files.names())
+      source = await pauseDav()
+      const dav = source ? await legacyDav(data, source.connection, request, files.check) : undefined
       const seen = new Set(first ? [] : (await load(ctx)).seen)
       for (const key of names) {
         if (!key.startsWith('r-') || seen.has(key)) continue
@@ -66,7 +90,10 @@ export function readerScope(ctx: PluginHostContext): CloudAdapter {
         if (!validBook(book)) throw Error('书库文件不完整')
         const body = 'b-' + book.id
         if (!names.has(body)) {
-          const bytes = await readFile(join(ctx.dataDir, body))
+          const bytes = await readFile(join(ctx.dataDir, body)).catch(e => {
+            if (e.code !== 'ENOENT' || !dav) throw e
+            return dav(body)
+          })
           await files.put(body, bytes)
         }
         if (!names.has('r-' + data.revisions[book.id])) {
@@ -82,6 +109,10 @@ export function readerScope(ctx: PluginHostContext): CloudAdapter {
       const next = result as State
       if (JSON.stringify(project(s)) !== JSON.stringify(before)) throw Error('书架已更新，请重试')
       return { ...s, ...next, synced: Date.now() }
+    }).then(async saved => {
+      check()
+      await source?.finish()
+      return saved
     }),
   }
 }

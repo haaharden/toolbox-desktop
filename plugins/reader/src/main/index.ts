@@ -8,7 +8,7 @@ import type { DesktopPluginMain, PluginHostContext } from '@toolbox/sdk'
 import type { Config, Request, ResponseData, Settings } from '../shared/types'
 import { readerScope, saveShelf } from './cloud'
 
-type Connection = Settings
+type Connection = Settings & { paused?: 'pending' | 'done' }
 const limit = 25 * 1024 * 1024
 const load = async (ctx: PluginHostContext): Promise<Connection> =>
   JSON.parse((await ctx.secrets.get('connection')) || '{"provider":"local"}')
@@ -62,7 +62,7 @@ async function wire(
     req.end(body === undefined ? undefined : Buffer.from(body, 'base64'))
   })
 }
-async function request(ctx: PluginHostContext, channel: string, r: Request) {
+async function request(ctx: PluginHostContext, channel: string, r: Request, migration = false) {
   if (channel === 'article') {
     let url = new URL(r.url)
     for (let i = 0; i <= 5; i++) {
@@ -78,12 +78,13 @@ async function request(ctx: PluginHostContext, channel: string, r: Request) {
     }
     throw Error('文章重定向过多')
   }
-  if (ctx.cloud?.active('reader')) throw Error('同步源已切换')
+  if (migration && !['GET', 'PROPFIND'].includes(r.method || 'GET')) throw Error('旧来源只读')
+  if (!migration && ctx.cloud?.active('reader')) throw Error('同步源已切换')
   if (channel !== 'remote') throw Error('请求类型无效')
   const c = await load(ctx),
     method = r.method || 'GET',
     headers: Record<string, string> = {}
-  if (c.connection !== r.connection) throw Error('同步源已变更，请重试')
+  if ((!migration && c.paused) || c.connection !== r.connection) throw Error('同步源已变更，请重试')
   for (const name of ['Content-Type', 'Depth', 'Overwrite'])
     if (r.headers?.[name]) headers[name] = r.headers[name]!
   if (
@@ -108,7 +109,17 @@ const plugin: DesktopPluginMain = {
   async onActivate(ctx) {
     await mkdir(ctx.dataDir, { recursive: true })
   },
-  cloud: ctx => [readerScope(ctx)],
+  cloud: ctx => [readerScope(ctx, async () => {
+    const c = await load(ctx)
+    if (c.provider !== 'dav' || c.paused === 'done') return
+    if (!c.connection) throw Error('请核对原书库')
+    // Freeze the original connection before reading. Only an explicit reconfiguration resumes DAV writes.
+    await ctx.secrets.set('connection', JSON.stringify({ ...c, paused: 'pending' }))
+    return { connection: c.connection, finish: async () => {
+      if ((await load(ctx)).connection !== c.connection) throw Error('同步源已变更')
+      await ctx.secrets.set('connection', JSON.stringify({ ...c, paused: 'done' }))
+    } }
+  }, r => request(ctx, 'remote', r, true))],
   rpc: {
     async read(k, ctx) {
       try {
@@ -141,7 +152,8 @@ const plugin: DesktopPluginMain = {
     async cloudSync(_, ctx) { await ctx.cloud!.sync() },
     async config(_, ctx) {
       if (ctx.cloud?.active('reader')) return { provider: 'drive', managed: true }
-      if (ctx.cloud?.owns('reader') && (await load(ctx)).provider === 'drive') return { provider: 'local' }
+      const c = await load(ctx)
+      if (c.paused || (ctx.cloud?.owns('reader') && c.provider === 'drive')) return { provider: 'local' }
       const { provider, endpoint, username, connection } = await load(ctx)
       return { provider, endpoint, username, connection } satisfies Config
     },

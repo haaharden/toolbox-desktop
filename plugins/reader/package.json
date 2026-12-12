@@ -9,11 +9,12 @@
     "./ui": "./src/ui/index.tsx"
   },
   "dependencies": {
+    "@mozilla/readability": "0.6.0",
     "@toolbox/sdk": "0.1.0",
     "@toolbox/ui": "0.1.0",
-    "foliate-js": "1.0.1",
-    "@mozilla/readability": "0.6.0",
-    "fflate": "0.8.2"
+    "@xmldom/xmldom": "0.8.15",
+    "fflate": "0.8.2",
+    "foliate-js": "1.0.1"
   },
   "peerDependencies": {
     "react": "^19.0.0"
