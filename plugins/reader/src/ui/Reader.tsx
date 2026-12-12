@@ -231,7 +231,7 @@ function Shelf({ lib }: { lib: Library }) {
       const book = state.books[id]!
       const doc = await openDocument(book.kind, await lib.open(id), book.title)
       doc.title = state.books[id]!.title
-      if (!info[id]) remember(book, doc)
+      if (!info[id] || (book.kind !== 'article' && info[id]?.opening === undefined)) remember(book, doc)
       if (!download) {
         await lib.prefs({ last: id })
         setReading({ book: state.books[id]!, doc })
@@ -287,6 +287,7 @@ function Shelf({ lib }: { lib: Library }) {
     const percent = progress(book, detail),
       chapter = position && detail?.toc[chapterAt(detail.toc, position.paragraph)]?.label
     const label = web ? sourceName(book.source) : detail?.author
+    const subtitle = position ? chapter || '第 ' + (position.paragraph + 1) + ' 段' : detail?.opening
     const stateText = loading === id ? (onDisk ? '正在打开…' : '正在下载…') : onDisk ? '可离线' : '点击下载'
     return (
       <div key={id} className={lead ? s.resume : web ? s.post : s.volume}>
@@ -310,11 +311,7 @@ function Shelf({ lib }: { lib: Library }) {
             {lead && web && (!chapter || chapter === title) && detail?.excerpt ? (
               <span className={s.summary}>{detail.excerpt}</span>
             ) : (
-              lead && (
-                <span className={s.chapter}>
-                  {chapter || (position ? '第 ' + (position.paragraph + 1) + ' 段' : detail?.toc[0]?.label)}
-                </span>
-              )
+              lead && subtitle && <span className={s.chapter}>{subtitle}</span>
             )}
             <span className={s.meta}>
               {!web && (lead || !label) && <span>{kind.toUpperCase()}</span>}

@@ -30,6 +30,7 @@ export type Block = {
   tag: 'p' | 'h2' | 'h3' | 'pre' | 'figcaption' | 'img'
   text: string
   image?: string
+  frontMatter?: boolean
   spine: string
   anchor: string
 }
@@ -54,6 +55,7 @@ export type Details = {
   author?: string
   image?: string
   excerpt?: string
+  opening?: string | null
   length: number
   toc: Chapter[]
   missing?: number

@@ -1,6 +1,7 @@
 import type { Book, Chapter, Details, Document, Platform, Position } from './types'
 import { json64, parse64 } from './types'
 import { safeImage } from './document'
+import { bookPreview } from './preview'
 
 export function sourceName(source: string) {
   try {
@@ -79,6 +80,7 @@ export async function describe(platform: Platform, book: Book, doc: Document): P
     toc: doc.toc.map((t) => ({ paragraph: t.paragraph, label: t.label.slice(0, 120) })),
     author: typeof doc.author === 'string' ? doc.author : undefined,
     excerpt: article ? excerpt(doc) : undefined,
+    opening: article ? undefined : (bookPreview(doc) ?? null),
     image: safeImage(src) ? await thumbnail(src).catch(() => undefined) : undefined,
     missing: doc.blocks.filter((b) => b.tag === 'img' && !safeImage(b.image)).length,
   }

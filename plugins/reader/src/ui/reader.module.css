@@ -731,6 +731,7 @@
   margin: 6px 0;
 }
 .preview .summary {
+  text-wrap: balance;
   -webkit-line-clamp: 3;
 }
 .actions {

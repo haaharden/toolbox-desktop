@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { article, openDocument, publicUrl } from '../shared/document'
+import { bookPreview } from '../shared/preview'
 import { artwork, excerpt, sourceName } from '../shared/details'
 import { hash, jsonBytes, MAX_BYTES } from '../shared/types'
 import type { Book, Document } from '../shared/types'
@@ -129,7 +130,7 @@ export default function ImportSheet({
   const current =
     saved?.book || (draft && { title: draft.title, source: draft.source, kind: 'article' as const, id: '0' })
   const image = preview && artwork(preview, current?.kind === 'article')
-  const summary = preview && excerpt(preview)
+  const summary = preview && (current?.kind === 'article' ? excerpt(preview) : bookPreview(preview))
   const title = saved
     ? saved.duplicate
       ? '已在书架'

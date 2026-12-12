@@ -44,8 +44,19 @@ const forbidden =
 // Walk inert documents and emit an explicit vocabulary. Imported markup never enters the live document.
 function blocksOf(root: Element, spine: string, cfi = '') {
   const blocks: (Block & { ref?: string; fragment?: string })[] = []
-  const walk = (el: Element) => {
+  const walk = (el: Element, frontMatter = false) => {
     if (el.matches(forbidden)) return
+    if (cfi && !frontMatter) {
+      const semantics =
+        el.getAttributeNS('http://www.idpf.org/2007/ops', 'type') ||
+        el.getAttribute('epub:type') ||
+        el.getAttribute('role') ||
+        ''
+      frontMatter =
+        /(?:^|\s)(?:doc-)?(?:frontmatter|cover|titlepage|halftitlepage|copyright-page|toc|imprint|colophon|dedication|bibliography|index)(?:\s|$)/i.test(
+          semantics,
+        )
+    }
     const name = el.localName.toLowerCase()
     const tag: Block['tag'] =
       name === 'img'
@@ -83,6 +94,7 @@ function blocksOf(root: Element, spine: string, cfi = '') {
         spine,
         anchor,
         ref,
+        ...(frontMatter ? { frontMatter: true } : {}),
         fragment: el.closest('[id]')?.id,
       })
     }
@@ -118,7 +130,7 @@ function blocksOf(root: Element, spine: string, cfi = '') {
         ) {
           push(buf)
           buf = ''
-          walk(child)
+          walk(child, frontMatter)
         } else {
           if (!buf) firstNode = child
           buf += plain(child.textContent || '')

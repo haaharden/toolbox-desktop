@@ -1,3 +1,5 @@
+import { strToU8, unzipSync, zipSync } from 'fflate'
+import { bookPreview } from '../../plugins/reader/src/shared/preview'
 import { article, decode, openDocument } from '../../plugins/reader/src/shared/document'
 import { chapterAt, locate, progress } from '../../plugins/reader/src/shared/details'
 import { base64, encoder } from '../../plugins/reader/src/shared/types'
@@ -9,6 +11,18 @@ export async function checkReaderDocuments() {
   }
   const epub = await openDocument('epub', new Uint8Array(sampleEpub()), 'fixture')
   check(epub.title === '山间来信', 'EPUB title')
+  check(bookPreview(epub) === '山路', 'chapter title in import summary')
+  const files = unzipSync(new Uint8Array(sampleEpub()))
+  files['OPS/a.xhtml'] = strToU8(
+    '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body epub:type="frontmatter"><p>Please read the following notices before using this edition.</p></body></html>',
+  )
+  const withFront = await openDocument('epub', new Uint8Array(zipSync(files)), 'test')
+  check(
+    bookPreview(withFront) === '渡口' &&
+      withFront.blocks[0]?.text.startsWith('Please read') &&
+      withFront.toc[0]?.label === '山路',
+    'skip EPUB frontmatter for preview only',
+  )
   check(epub.toc[1]?.label === '渡口', 'EPUB nav')
   check(
     epub.blocks.some((b) => b.image),
