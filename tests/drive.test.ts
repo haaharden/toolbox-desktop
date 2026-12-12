@@ -173,6 +173,8 @@ it('imports DAV-only books read-only and retries a corrupt body, then opens the 
     expect((await a.status()).success).toBeUndefined()
     expect(cloud.records).toHaveLength(0)
     expect((await a.status()).history).toHaveLength(1)
+    await scope(root).selectionChanged?.()
+    expect(JSON.parse(config)).toEqual({ provider: 'dav', endpoint, connection: 'old' })
     damaged = false
     await new Replica(root, scope(root)).run(cloud.drive)
     expect(JSON.parse(config).paused).toBe('done')
@@ -242,6 +244,7 @@ it('upgrades the reader grant alone, rolls back a failed credential replacement 
     expect(requests).toEqual(['/drive/v3/about','/drive/v3/changes/startPageToken','/drive/v3/files'])
     const settings = join(root, 'settings.json'), before = await readFile(settings, 'utf8')
     expect(before).not.toContain('synthetic')
+    expect(controller.view.accountTag).toBe(hash(owner).slice(0, 10))
     owner = 'B'
     refuse = true
     await controller.command('login')
@@ -249,14 +252,101 @@ it('upgrades the reader grant alone, rolls back a failed credential replacement 
     expect(vault.get('google')).toContain('synthetic-old')
     expect(controller.active('reader')).toBe(true)
     refuse = false
+    owner = 'A'
+    await controller.command('login')
+    expect(controller.view.legacy).toBe(true)
+    expect(controller.view.consent).toBe(false)
+    expect(controller.active('reader')).toBe(true)
+    expect(controller.active('todo')).toBe(false)
+    expect(vault.get('google')).toContain('synthetic-new')
+    owner = 'B'
     await controller.command('login')
     expect(controller.view.switching).toBe(true)
+    expect(controller.view.accountTag).toBe(hash(owner).slice(0, 10))
     expect(controller.view.rows.every(r => !r.enabled && !r.history.length)).toBe(true)
     expect(JSON.stringify(controller.view)).not.toContain('synthetic')
     requests.length = 0
     await controller.sync()
     expect(requests).toHaveLength(0)
   } finally { controller.stop(); vi.unstubAllGlobals(); await desktop.service.stop() }
+})
+
+it('repairs unverified flags, retries a lost readback and holds the shared GitHub source after cutover', async () => {
+  const root = await scratch(), server = await mockDrive(), desktop = await windows(await scratch())
+  const original = fetch
+  let failRead = true
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (failRead && url.includes('/files/1?alt=media')) return Response.json({}, { status: 403 })
+    return original(url.replace('https://www.googleapis.com', server.target), init)
+  })
+  const vault = { get: async () => JSON.stringify({ refreshToken: 'fixture' }), set: vi.fn(), delete: vi.fn() }
+  const adapters = () => [todoScope('todo', desktop.service), todoScope('habits', desktop.service)]
+  const open = async () => {
+    const host = new Cloud(root, vault, vault, adapters, vi.fn(), vi.fn(), vi.fn())
+    await host.load()
+    await host.start()
+    return host
+  }
+  const prefs = join(root, 'settings.json')
+  const disk = async () => JSON.parse(await readFile(prefs, 'utf8'))
+  await writeFile(prefs, JSON.stringify({ account: server.owner, enabled: ['todo'], owned: ['todo', 'habits'] }))
+  let host = await open()
+  try {
+    await host.sync()
+    expect(host.view.rows[0]).toMatchObject({ migrating: true, enabled: true })
+    expect(host.view.rows[0]!.history).toHaveLength(1)
+    expect(host.view.rows[0]!.success).toBeUndefined()
+    expect(server.records).toHaveLength(1)
+    expect((await disk()).owned).toEqual([])
+    host.stop()
+    host = await open()
+    expect(host.view.rows[0]!.migrating).toBe(true)
+    await host.command('disable', ['todo'])
+    expect(host.view.sharedPaused).toBe(false)
+    host.stop()
+    host = await open()
+    expect(host.view.rows.every(row => !row.enabled)).toBe(true)
+    failRead = false
+    await host.command('enable', ['todo'])
+    await host.sync()
+    expect(host.view.rows[0]!.success).toBeGreaterThan(0)
+    expect(server.records).toHaveLength(1)
+    expect((await disk()).owned).toEqual(['todo'])
+    host.stop()
+    // A crash before recording the settings change must not re-enable the old writer.
+    await writeFile(prefs, JSON.stringify({ ...await disk(), owned: [], enabled: ['todo', 'habits'] }))
+    host = await open()
+    await host.command('disable', ['todo', 'habits'])
+    expect(host.view.sharedPaused).toBe(true)
+    expect(host.view.sharedCommitted).toBe(true)
+    expect((await disk()).owned).toEqual(['todo'])
+    expect(server.records.every(item => !item.name.includes('habits'))).toBe(true)
+  } finally { host.stop(); vi.unstubAllGlobals(); server.close(); await desktop.service.stop() }
+})
+
+it('keeps both projections recoverable when materialization fails and refuses a damaged backup before restore', async () => {
+  const cloud = await mockDrive(), root = await scratch(), local = await windows(await scratch())
+  const other = await windows(await scratch())
+  const scope = todoScope('todo', local.service)
+  const apply = scope.apply
+  scope.apply = async (...args) => { await apply(...args); throw Error('interrupted') }
+  const replica = new Replica(root, scope)
+  try {
+    await other.service.rpc.saveTodo({ text: '远端新增' })
+    await other.todo.run(cloud.drive)
+    await expect(replica.run(cloud.drive)).rejects.toThrow('interrupted')
+    const { history, success } = await replica.status()
+    expect(success).toBeUndefined()
+    expect(history.length).toBeGreaterThanOrEqual(2)
+    scope.apply = apply
+    await replica.run(cloud.drive)
+    expect(local.service.snapshot().docs.todos.todos[0]?.text).toBe('远端新增')
+    const count = cloud.records.length
+    await writeFile(join(root, 'todo-versions.json'), '[{"json":"{}","digest":"bad"}]')
+    await expect(replica.run(cloud.drive, history.at(-1)!.digest)).rejects.toThrow()
+    expect(cloud.records).toHaveLength(count)
+    expect(local.service.snapshot().docs.todos.todos[0]?.text).toBe('远端新增')
+  } finally { cloud.close(); await other.service.stop(); await local.service.stop() }
 })
 
 const mobile = process.env.TOOLBOX_INTEROP_MOBILE
