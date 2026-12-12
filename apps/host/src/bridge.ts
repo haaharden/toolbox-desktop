@@ -42,12 +42,12 @@ export interface WindowState {
 }
 
 export interface CloudRow {
-  id: string; title: string; enabled: boolean; error?: string; success?: number
+  id: string; title: string; enabled: boolean; migrating?: boolean; error?: string; success?: number
   history: { time: number; digest: string; detail: string }[]
 }
 export interface CloudState {
   connected: boolean; authorizing: boolean; running?: string; pending: boolean
-  legacy?: boolean; consent?: boolean; switching?: boolean; error?: string; rows: CloudRow[]
+  accountTag?: string; sharedPaused?: boolean; sharedCommitted?: boolean; legacy?: boolean; consent?: boolean; switching?: boolean; error?: string; rows: CloudRow[]
 }
 export type CloudCommand = 'login' | 'cancel' | 'disconnect' | 'enable' | 'disable' | 'sync' | 'restore' | 'open'
 export interface HostSnapshot {

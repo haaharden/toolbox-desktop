@@ -42,12 +42,17 @@ export class Replica {
     await writeAtomic(this.versions, JSON.stringify([entry, ...rows].slice(0, 20)))
     verify((await this.history())[0]?.digest === digest)
   }
+  async protect() {
+    await this.backup(await this.adapter.snapshot())
+  }
   async run(drive: Drive, restore?: string) {
     const a = this.adapter
     const state = await readJson<Checkpoint>(this.checkpoint, { files: {}, nodes: {} })
     const old = restore && (await this.history()).find(b => b.digest === restore)
     if (restore && !old) throw new InvalidData()
     const first = !state.success
+    const local = await a.snapshot()
+    if (first || restore) await this.backup(local)
     const files = await drive.collection(prefixFor(a), state)
     const names = files.names().filter(n => n.startsWith('r-'))
     const retired = new Set(state.retired)
@@ -70,9 +75,7 @@ export class Replica {
     const heads = a.prefix ? [] : names.filter(key => !parents.has(key))
     const current = heads.filter(k => state.nodes[k]!.epoch === epoch)
     verify(a.prefix || !names.length || current.length)
-    const local = await a.snapshot()
     files.check()
-    if (first || restore) await this.backup(local)
     const remote = current.map(k => state.nodes[k]!.data)
     const reset = !first && epoch > (state.epoch ?? '')
     const base = reset ? remote[0] : local
@@ -93,7 +96,11 @@ export class Replica {
     for (const parent of parents) delete state.nodes[parent]
     state.retired = [...parents]
     files.check()
+    // Preserve both sides even if the plugin or the process stops during materialization.
+    if (changed && !a.prefix) await this.backup(result)
+    files.check()
     const saved = await a.apply(local, result, files.check)
+    verify(fingerprint(saved) === fingerprint(await a.snapshot()))
     files.check()
     // Plugin adapters reject stale commits. Keep the exact observed projection for zero-write pulls.
     state.fingerprint = fingerprint(saved)
@@ -103,5 +110,6 @@ export class Replica {
     if (first || changed || dirty) await this.backup(saved)
     files.check()
     await writeAtomic(this.checkpoint, JSON.stringify(state))
+    await a.committed?.()
   }
 }

@@ -135,11 +135,11 @@ function SettingsFields({ state, call }: { state: Snapshot; call: Call }) {
     <section className="grid gap-2.5 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3">
       <Button onClick={() => void call('openCloud')}>云同步 · Google Drive</Button>
       <details open={s.githubSyncEnabled || undefined}><summary className="cursor-pointer text-[13px] font-semibold text-[var(--tb-text)]">旧版 GitHub 同步</summary>
-      <p className={muted}>迁入 Drive 后，原仓库只用于首次核对。关闭 Drive 不会自动恢复旧版同步。</p>
+      <p className={muted}>{state.githubPaused ? '待办与习惯共用旧文件，已暂停 GitHub 写入。可更新凭据后在全局设置重试。' : '迁入 Drive 后，关闭同步不会自动恢复旧版写入。'}</p>
       <div className="grid gap-2.5">
       <Checkbox name="githubSyncEnabled" checked={githubEnabled} aria-disabled={testing || syncingCloud || undefined} onChange={e => {
         if (!testing && !syncingCloud) { setGithubEnabled(e.target.checked); setVerified(false) }
-      }}>启用 GitHub 同步</Checkbox>
+      }}>{state.githubPaused ? '保留 GitHub 配置（已暂停）' : '启用 GitHub 同步'}</Checkbox>
       <Field label="私有仓库">
         <Input name="githubSyncRepo" value={repo} placeholder="owner/repo" readOnly={testing || syncingCloud} onChange={e => { setRepo(e.target.value); setVerified(false) }} />
       </Field>
@@ -158,7 +158,7 @@ function SettingsFields({ state, call }: { state: Snapshot; call: Call }) {
             .then(() => setVerified(true), () => {}).finally(() => setTesting(false))
         }}>{testing ? '测试中…' : '测试连接'}</Button>
         <Button disabled={!gitReady || running} onClick={() => { void cloudSync() }}>
-          {syncingCloud || state.sync.running ? '同步中…' : githubChanged ? '保存并同步' : '立即同步'}
+          {state.githubPaused ? '重试 Drive 同步' : syncingCloud || state.sync.running ? '同步中…' : githubChanged ? '保存并同步' : '立即同步'}
         </Button>
         {verified && <Badge tone="success">连接成功</Badge>}
       </div>

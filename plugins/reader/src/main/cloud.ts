@@ -58,17 +58,34 @@ async function legacyDav(data: Library, connection: string, request: (r: Request
   if (/<!DOCTYPE/i.test(xml)) throw Error('书库列表无效')
   const doc = new DOMParser({ errorHandler: () => { throw Error('书库列表无效') } }).parseFromString(xml, 'application/xml')
   if (doc.documentElement.localName !== 'multistatus') throw Error('书库列表无效')
+  for (const status of Array.from(doc.getElementsByTagNameNS('*', 'status'))) {
+    if (!/^HTTP\/\S+ 2\d\d\b/.test(status.textContent?.trim() ?? '')) throw Error('书库列表不完整')
+  }
+  const titles = new Set<string>()
   for (const el of Array.from(doc.getElementsByTagNameNS('*', 'href'))) {
     const key = decodeURIComponent(el.textContent?.split('/').at(-1) || '')
-    if (/^r-[a-f0-9]{64}$/.test(key)) accept(data, JSON.parse((await read(key)).toString()), key.slice(2))
+    if (/^r-[a-f0-9]{64}$/.test(key)) {
+      const book = JSON.parse((await read(key)).toString())
+      accept(data, book, key.slice(2))
+      titles.add(book.id)
+    }
   }
-  return read
+  return { read, titles }
 }
 export function readerScope(ctx: PluginHostContext, pauseDav: () => Promise<{connection: string; finish: () => Promise<void>} | undefined>,
   request: (r: Request) => Promise<ResponseData>): CloudAdapter {
   let source: Awaited<ReturnType<typeof pauseDav>>
   return {
     id: 'reader', title: '阅读', prefix: 'ToolboxReader-v1-',
+    async selectionChanged() {
+      if (ctx.cloud?.owns('reader')) return
+      const c = JSON.parse(await ctx.secrets.get('connection') ?? '{}')
+      if (c.provider === 'dav' && c.paused === 'pending') {
+        delete c.paused
+        await ctx.secrets.set('connection', JSON.stringify(c))
+      }
+    },
+    committed: async () => { await source?.finish() },
     snapshot: async () => project(await load(ctx)),
     describe: raw => Object.keys((raw as Library).books).length + ' 本书与阅读位置',
     async reconcile(local, _, first, files, restore) {
@@ -92,10 +109,10 @@ export function readerScope(ctx: PluginHostContext, pauseDav: () => Promise<{con
         if (!names.has(body)) {
           const bytes = await readFile(join(ctx.dataDir, body)).catch(e => {
             if (e.code !== 'ENOENT' || !dav) throw e
-            return dav(body)
+            return dav.read(body)
           })
           await files.put(body, bytes)
-        }
+        } else if (dav?.titles.has(book.id)) await files.read(body)
         if (!names.has('r-' + data.revisions[book.id])) {
           const bytes = Buffer.from(JSON.stringify(book)), rev = sha(bytes)
           await files.put('r-' + rev, bytes)
@@ -109,10 +126,6 @@ export function readerScope(ctx: PluginHostContext, pauseDav: () => Promise<{con
       const next = result as State
       if (JSON.stringify(project(s)) !== JSON.stringify(before)) throw Error('书架已更新，请重试')
       return { ...s, ...next, synced: Date.now() }
-    }).then(async saved => {
-      check()
-      await source?.finish()
-      return saved
     }),
   }
 }

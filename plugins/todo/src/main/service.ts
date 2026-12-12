@@ -162,7 +162,7 @@ export class TodoService {
   }
 
   private state(): Snapshot {
-    return { docs: this.docs, settings: this.settings, hasPat: Boolean(this.pat), sync: this.sync,
+    return { docs: this.docs, settings: this.settings, githubPaused: !!this.managed, hasPat: Boolean(this.pat), sync: this.sync,
       today: this.today, quickAdd: this.quickAdd, focusHudHidden: this.focusHudHidden, revision: this.revision, canUndo: Boolean(this.undo), dueAlerts: this.dueAlerts,
       vault: { ...(this.vault?.status ?? { enabled: false, path: this.vaultDirectory(), lastSyncedAt: null, warning: null }) },
       canSeed: rewardCatalogEmpty(this.docs.rewards) && (!this.settings.githubSyncEnabled || this.remoteEmpty) }
@@ -454,6 +454,18 @@ export class TodoService {
   openCloud() { this.ctx.cloud?.open() }
 
   private get managed() { return this.ctx.cloud?.owns('todo') || this.ctx.cloud?.owns('habits') }
+
+  async selectionChanged() {
+    if (this.managed) {
+      this.clearDebounce()
+      this.connection.abort()
+      await this.syncRun?.catch(() => {})
+      this.connection = new AbortController()
+      this.sync = { running: false, warnings: {} }
+    }
+    this.restartSyncTimer()
+    this.publish()
+  }
 
   async legacy(scope: 'todo' | 'habits'): Promise<Documents | undefined> {
     this.connection.abort()

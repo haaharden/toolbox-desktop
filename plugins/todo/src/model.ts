@@ -179,6 +179,6 @@ export interface DueAlerts {
   reflection: { date: string; time: string; pendingCount: number; totalCount: number; firedAt: number } | null
 }
 export interface Snapshot {
-  docs: Documents; settings: Settings; hasPat: boolean; sync: SyncStatus; canSeed: boolean; canUndo: boolean
+  docs: Documents; settings: Settings; githubPaused?: boolean; hasPat: boolean; sync: SyncStatus; canSeed: boolean; canUndo: boolean
   today: string; quickAdd: number; revision: number; focusHudHidden: boolean; vault: VaultStatus; dueAlerts: DueAlerts
 }

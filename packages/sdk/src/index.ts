@@ -145,6 +145,8 @@ export interface CloudAdapter {
   id: string
   title: string
   prefix?: string
+  selectionChanged?(): Promise<void>
+  committed?(): Promise<void>
   snapshot(): Promise<unknown>
   describe(data: unknown): string
   reconcile(local: unknown, heads: unknown[], first: boolean, files: CloudFiles, restore?: unknown): Promise<unknown>
