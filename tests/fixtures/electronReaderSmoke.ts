@@ -68,10 +68,26 @@ async function run() {
     await js(`document.querySelector('[aria-label="启用 阅读"]').click()`)
   }
   await click('阅读')
-  await has('我的书架')
+  await has('书架')
+  const sync = async () => {
+    await click('同步设置')
+    await click('立即同步')
+    await until(
+      '!!document.querySelector("dialog") && document.querySelector("dialog").textContent.includes("已同步")',
+    )
+    await click('关闭')
+  }
   if (process.argv.includes('--dav-forbidden')) {
-    await click('同步设置'); await field('书库同步源','dav'); await field('WebDAV 集合地址','http://127.0.0.1:18762/readonly/'); await field('用户名','reader')
-    await field('应用密码',process.env.READER_DAV_PASSWORD ?? ''); await click('保存设置'); await has('403'); console.log('WebDAV read-only collection returned actionable 403'); app.quit(); return
+    await click('同步设置')
+    await click('WebDAV')
+    await field('WebDAV 地址', 'http://127.0.0.1:18762/readonly/')
+    await field('用户名', 'reader')
+    await field('应用密码', process.env.READER_DAV_PASSWORD ?? '')
+    await click('连接并同步')
+    await has('403')
+    console.log('WebDAV read-only collection returned actionable 403')
+    app.quit()
+    return
   }
   if (first) {
     const epub = sampleEpub()
@@ -89,16 +105,17 @@ async function run() {
     })
     await wc.debugger.sendCommand('DOM.setFileInputFiles', { nodeId, files: [file] })
     wc.debugger.detach()
-    await has('山间来信')
-    await click('继续阅读《山间来信》')
+    await has('已加入书架')
+    await click('开始阅读')
     await has('墨点插图')
     await until('document.querySelector("article img")?.naturalWidth>0')
     assert.equal(await js('window.readerUntrusted'), undefined)
+    await click('阅读菜单')
     await click('目录')
     await click('渡口')
     await screen('windows-epub')
-    await click('书架')
-    await has('我的书架')
+    await click('返回书架')
+    await has('书架')
     const text =
       '\ufeff第一章 江面\n' +
       Array.from({ length: 55 }, (_, i) => `第 ${i + 1} 段　清晨的风吹过河岸，柳树的倒影落在水面。`).join(
@@ -108,20 +125,21 @@ async function run() {
     await js(
       `(()=>{const d=new DataTransfer();d.items.add(new File([${JSON.stringify(text)}],'江面.txt',{type:'text/plain'}));document.querySelector('section').dispatchEvent(new DragEvent('drop',{dataTransfer:d,bubbles:true,cancelable:true}))})()`,
     )
-    await has('江面')
+    await has('已加入书架')
+    await click('关闭')
     await screen('windows-shelf')
     await click('同步设置')
-    await field('书库同步源', 'dav')
-    await field('WebDAV 集合地址', 'http://127.0.0.1:18762/')
-    if (process.env.READER_DAV_PASSWORD) { await field('用户名','reader'); await field('应用密码',process.env.READER_DAV_PASSWORD) }
-    await click('保存设置')
-    await has('已同步')
-  } else if (final || process.argv.includes('--cache-article')) {
-    await has('我的书架')
-    if (!final) {
-      await click('同步书架')
-      await has('已同步')
+    await click('WebDAV')
+    await field('WebDAV 地址', 'http://127.0.0.1:18762/')
+    if (process.env.READER_DAV_PASSWORD) {
+      await field('用户名', 'reader')
+      await field('应用密码', process.env.READER_DAV_PASSWORD)
     }
+    await click('连接并同步')
+    await until('document.querySelector("dialog")?.textContent.includes("已同步")')
+    await until('document.querySelector("dialog")?.textContent.includes("立即同步")')
+  } else if (final || process.argv.includes('--cache-article')) {
+    if (!final) await sync()
     const title = process.env.READER_ARTICLE_TITLE || '生命周期钩子'
     const q = `[...document.querySelectorAll('button')].find(b=>b.querySelector('strong')?.textContent.startsWith(${JSON.stringify(title)}))`
     await until(`!!${q}`)
@@ -132,12 +150,11 @@ async function run() {
     await js(`document.querySelector('article img').scrollIntoView({block:'center'})`)
     await screen(final ? 'windows-offline-article' : 'windows-cached-article')
   } else {
-    await click('同步书架')
-    await has('已同步')
+    await sync()
     await js(
       `Array.from(document.querySelectorAll('button')).find(b=>b.querySelector('strong')?.textContent==='山间来信').click()`,
     )
-    await has('隐藏控件')
+    await until('!!document.querySelector("article")')
     await screen('windows-resumed')
     await writeFile(
       join(root, 'desktop-resume-visible.json'),
@@ -147,8 +164,8 @@ async function run() {
         ),
       ),
     )
-    await click('书架')
-    await has('已同步')
+    await click('返回书架')
+    await sync()
   }
   console.log('Reader UI passed', process.argv.slice(2).join(' '))
   app.quit()

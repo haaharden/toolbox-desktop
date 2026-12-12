@@ -25,6 +25,15 @@ function rpc<T>(method: string, payload: unknown = null): Promise<T> {
 }
 const platform: Platform = {
   mobile: true,
+  switchPlugin: () => {
+    void rpc('switchPlugin')
+  },
+  backEnabled: (enabled) => {
+    void rpc('backEnabled', enabled)
+  },
+  paper: (paper) => {
+    void rpc('paper', paper)
+  },
   read: (key) => rpc('read', key),
   write: (key, data) => rpc('write', { key, data }),
   config: () => rpc('config'),

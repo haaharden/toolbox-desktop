@@ -1,359 +1,614 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Library } from '../shared/library'
-import { article, openDocument } from '../shared/document'
-import { jsonBytes, MAX_BYTES } from '../shared/types'
-import type { Config, Document, Platform, Settings } from '../shared/types'
+import { openDocument } from '../shared/document'
+import { chapterAt, describe, localDetails, progress, sourceName } from '../shared/details'
+import { bytes64, hash } from '../shared/types'
+import type { Book, Config, Details, Document, Platform, Settings } from '../shared/types'
 import Reading from './Reading'
-import styles from './reader.module.css'
+import ImportSheet from './ImportSheet'
+import { ManageSheet, providers, SyncSheet } from './Settings'
+import { Cover, Icon, reason } from './Elements'
+import s from './reader.module.css'
 
+type Panel =
+  | { name: 'add'; file?: File; generation: number }
+  | { name: 'sync' }
+  | { name: 'manage'; id: string }
+type Filter = '全部' | '书籍' | '文章' | '归档'
 export function Reader({ platform }: { platform: Platform }) {
   const [lib, setLib] = useState<Library>(),
-    [, refresh] = useState(0)
-  const [screen, setScreen] = useState<'shelf' | 'read' | 'link' | 'settings'>('shelf')
-  const [doc, setDoc] = useState<Document>(),
-    [current, setCurrent] = useState('')
-  const [settings, setSettings] = useState<Settings>({ provider: 'local' }),
-    [link, setLink] = useState(''),
-    [draft, setDraft] = useState<Awaited<ReturnType<typeof article>>>()
-  const [message, setMessage] = useState(''),
-    [busy, setBusy] = useState(false)
-  const input = useRef<HTMLInputElement>(null)
-  const active = useRef(false),
-    revision = useCallback(() => refresh((n) => n + 1), [])
-  const act = async (work: () => Promise<void>) => {
-    if (active.current) return
-    active.current = true
-    setBusy(true)
-    setMessage('')
-    try {
-      await work()
-      revision()
-    } catch (e) {
-      setMessage(e instanceof Error ? e.message : String(e))
-    } finally {
-      active.current = false
-      setBusy(false)
-    }
-  }
+    [error, setError] = useState(''),
+    [retry, setRetry] = useState(0)
   useEffect(() => {
     let live = true
     Library.load(platform)
-      .then(async (l) => {
-        const config = await platform.config()
-        if (live) {
-          setLib(l)
-          setSettings(config)
-          if (config.provider !== 'local')
-            l.sync()
-              .then(() => {
-                if (live) revision()
-              })
-              .catch((e) => {
-                if (live) setMessage(String(e.message))
-              })
-        }
+      .then((l) => {
+        if (live) setLib(l)
       })
-      .catch((e) => setMessage(String(e.message)))
+      .catch((e) => {
+        if (live) setError(reason(e))
+      })
     return () => {
       live = false
     }
-  }, [platform, revision])
+  }, [platform, retry])
+  return (
+    <div className={s.reader} data-mobile={platform.mobile}>
+      {lib ? (
+        <Shelf lib={lib} />
+      ) : (
+        <div className={s.empty} role="status">
+          {error || '正在打开书架…'}
+          {error && (
+            <button
+              onClick={() => {
+                setError('')
+                setRetry((n) => n + 1)
+              }}
+            >
+              重试
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+function Shelf({ lib }: { lib: Library }) {
+  const { state, platform } = lib
+  const [, refresh] = useState(0),
+    revision = useCallback(() => refresh((n) => n + 1), [])
+  const [reading, setReading] = useState<{ book: Book; doc: Document }>(),
+    [panel, setPanel] = useState<Panel>()
+  const [info, setInfo] = useState<Record<string, Details>>({})
+  const [filter, setFilter] = useState<Filter>('全部'),
+    [search, setSearch] = useState(false),
+    [query, setQuery] = useState('')
+  const [link, setLink] = useState(''),
+    [drag, setDrag] = useState(false),
+    [locked, setLocked] = useState(false)
+  const [loading, setLoading] = useState(''),
+    [failed, setFailed] = useState<{ id: string; message: string }>(),
+    [error, setError] = useState('')
+  const [syncTarget, setSyncTarget] = useState<Config['provider']>()
+  const [config, setConfig] = useState<Config>({ provider: 'local' }),
+    [syncError, setSyncError] = useState(''),
+    [busy, setBusy] = useState(false)
+  const syncing = useRef(false),
+    pending = useRef<ReturnType<typeof setTimeout>>(undefined),
+    again = useRef(false)
+  const input = useRef<HTMLInputElement>(null),
+    box = useRef<HTMLInputElement>(null)
+  const sync = useCallback(
+    async (draft?: Settings) => {
+      if (syncing.current) {
+        again.current = true
+        return
+      }
+      clearTimeout(pending.current)
+      syncing.current = true
+      setBusy(true)
+      setSyncError('')
+      setSyncTarget(draft?.provider)
+      try {
+        if (draft) await platform.configure(draft)
+        const actual = await platform.config()
+        setConfig(actual)
+        setSyncTarget(actual.provider)
+        if (actual.provider !== 'local') {
+          do {
+            again.current = false
+            await lib.sync()
+            revision()
+          } while (again.current)
+        }
+      } catch (e) {
+        setSyncError(reason(e))
+      } finally {
+        syncing.current = false
+        setBusy(false)
+      }
+    },
+    [lib, platform, revision],
+  )
+  function schedule() {
+    if (config.provider === 'local') return
+    clearTimeout(pending.current)
+    pending.current = setTimeout(() => void sync(), 2500)
+  }
   useEffect(() => {
-    if (!lib || settings.provider === 'local') return
-    const reconnect = () => {
-      if (!active.current)
-        void lib
-          .sync()
-          .then(revision)
-          .catch((e) => setMessage(e.message))
-    }
+    const reconnect = () => void sync()
+    reconnect()
     window.addEventListener('online', reconnect)
-    return () => window.removeEventListener('online', reconnect)
-  }, [lib, settings.provider, revision])
-  const pendingSync = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const scheduleSync = () => {
-    if (!lib || settings.provider === 'local') return
-    clearTimeout(pendingSync.current)
-    pendingSync.current = setTimeout(() => {
-      void lib
-        .sync()
-        .then(revision)
-        .catch((e) => setMessage('已保存到本机。同步失败，请在书架重试。' + e.message))
-    }, 3000)
+    return () => {
+      clearTimeout(pending.current)
+      window.removeEventListener('online', reconnect)
+    }
+  }, [sync])
+  function remember(book: Book, doc: Document) {
+    void describe(platform, book, doc).then((d) => setInfo((old) => ({ ...old, [book.id]: d })))
   }
-  useEffect(() => () => clearTimeout(pendingSync.current), [])
-  const note = (error: unknown) => setMessage(error instanceof Error ? error.message : String(error))
-  const sync = async () => {
-    await lib!.sync()
-    setMessage('书架和阅读位置已同步')
+  useEffect(() => {
+    let live = true
+    // Upgrade only already-downloaded books, serially, without pulling remote content.
+    async function index() {
+      const ids = [...state.cached].reverse()
+      if (state.last) ids.unshift(state.last)
+      for (const id of new Set(ids)) {
+        if (!live) break
+        const book = state.books[id]
+        if (!book || !state.cached.includes(id)) continue
+        let detail = await localDetails(platform, id)
+        if (!detail && live) {
+          await new Promise((resolve) => setTimeout(resolve, 70))
+          if (!live) break
+          try {
+            const data = await platform.read('b-' + id)
+            if (!data || !live) continue
+            const bytes = bytes64(data)
+            if ((await hash(bytes)) !== id) continue
+            detail = await describe(platform, book, await openDocument(book.kind, bytes, book.title))
+          } catch {
+            continue
+          }
+        }
+        if (live && detail) setInfo((old) => ({ ...old, [id]: detail }))
+      }
+    }
+    void index()
+    return () => {
+      live = false
+    }
+  }, [platform, state])
+  const close = () => {
+    if (!locked) setPanel(undefined)
   }
-  const open = async (id: string) => {
-    const book = lib!.state.books[id]!
-    const content = await openDocument(book.kind, await lib!.open(id), book.title)
-    await lib!.prefs({ last: id })
-    setDoc(content)
-    setCurrent(id)
-    setScreen('read')
+  const pick = () => {
+    if (!loading) input.current?.click()
   }
-  const ingest = async (file?: File) => {
-    if (!file || !lib) return
-    if (file.size > MAX_BYTES) throw Error('请选择 24 MB 以内的文件')
-    const ext = file.name.split('.').at(-1)?.toLowerCase()
-    if (ext !== 'epub' && ext !== 'txt') throw Error('请选择 EPUB 或 TXT 文件')
-    const data = new Uint8Array(await file.arrayBuffer()),
-      content = await openDocument(ext, data, file.name.replace(/\.[^.]+$/, ''))
-    const id = await lib.add(ext, content.title, data)
-    await lib.prefs({ last: id })
-    setMessage('已保存到书架')
-    scheduleSync()
-    setScreen('shelf')
+  const manage = (id: string) => setPanel({ name: 'manage', id })
+  const generation = useRef(0)
+  const add = (file?: File) => setPanel({ name: 'add', file, generation: ++generation.current })
+  const reset = () => {
+    setQuery('')
+    setSearch(false)
+    setFilter('全部')
   }
-  const field = (key: keyof Settings, value: string) => setSettings((s) => ({ ...s, [key]: value }))
-  if (!lib)
+  const handlesBack = !!panel || search || filter !== '全部'
+  useEffect(() => {
+    if (!reading) platform.backEnabled?.(handlesBack)
+  }, [platform, reading, handlesBack])
+  useEffect(() => {
+    if (reading) return
+    function back() {
+      if (panel) close()
+      else reset()
+    }
+    function key(e: KeyboardEvent) {
+      if (panel || loading) return
+      if (e.key === 'Escape') back()
+      if (e.ctrlKey || e.metaKey) {
+        if (e.key === 'o') {
+          e.preventDefault()
+          pick()
+        }
+        if (e.key === 'f') {
+          e.preventDefault()
+          setSearch(true)
+          box.current?.focus()
+        }
+        if (e.key === 'l') {
+          e.preventDefault()
+          add()
+        }
+      }
+    }
+    function paste(e: ClipboardEvent) {
+      if (panel || loading || e.target instanceof HTMLInputElement) return
+      const value = e.clipboardData?.getData('text/plain').trim()
+      if (value && /^https?:\/\//i.test(value)) {
+        e.preventDefault()
+        setLink(value)
+        add()
+      }
+    }
+    window.addEventListener('readerback', back)
+    window.addEventListener('keydown', key)
+    window.addEventListener('paste', paste)
+    return () => {
+      window.removeEventListener('readerback', back)
+      window.removeEventListener('keydown', key)
+      window.removeEventListener('paste', paste)
+    }
+  })
+  async function open(id: string, download = false) {
+    if (loading) return
+    setPanel(undefined)
+    setLoading(id)
+    setFailed(undefined)
+    setError('')
+    try {
+      const book = state.books[id]!
+      const doc = await openDocument(book.kind, await lib.open(id), book.title)
+      doc.title = state.books[id]!.title
+      if (!info[id]) remember(book, doc)
+      if (!download) {
+        await lib.prefs({ last: id })
+        setReading({ book: state.books[id]!, doc })
+      }
+    } catch (e) {
+      setFailed({ id, message: reason(e) })
+    } finally {
+      setLoading('')
+    }
+  }
+  const archived = new Set(state.archived),
+    cached = new Set(state.cached)
+  const all = Object.values(state.books).sort((a, b) => b.stamp - a.stamp)
+  const recent = state.last && state.books[state.last]
+  const active = all.filter((b) => !archived.has(b.id))
+  const resume =
+    filter === '全部' &&
+    !query &&
+    ((recent && !archived.has(recent.id) && recent) ||
+      active.find((b) => b.position) ||
+      (active.length === 1 && active[0]))
+  const visible = all.filter(
+    (b) =>
+      (filter === '归档') === archived.has(b.id) &&
+      (filter === '全部' || filter === '归档' || (filter === '文章') === (b.kind === 'article')) &&
+      [b.title, info[b.id]?.author, sourceName(b.source), info[b.id]?.excerpt].some((t) =>
+        t?.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
+      ),
+  )
+  if (state.sort === 'title') visible.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN'))
+  if (state.sort === 'progress')
+    visible.sort((a, b) => (progress(b, info[b.id]) ?? -1) - (progress(a, info[a.id]) ?? -1))
+  const rest = visible.filter((b) => !resume || b.id !== resume.id)
+  const books = rest.filter((b) => b.kind !== 'article'),
+    articles = rest.filter((b) => b.kind === 'article')
+  const managed = panel?.name === 'manage' && state.books[panel.id]
+  const status = busy
+    ? '正在同步…'
+    : syncError
+      ? '同步未完成'
+      : config.provider === 'local'
+        ? '仅本机'
+        : state.synced
+          ? '已同步 ' +
+            new Date(state.synced).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+          : providers[config.provider]
+  const note = (e: unknown) => setError(reason(e))
+  function item(book: Book, lead = false) {
+    const { id, title, kind, position } = book,
+      detail = info[id],
+      onDisk = cached.has(id),
+      web = kind === 'article'
+    const percent = progress(book, detail),
+      chapter = position && detail?.toc[chapterAt(detail.toc, position.paragraph)]?.label
+    const label = web ? sourceName(book.source) : detail?.author
+    const stateText = loading === id ? (onDisk ? '正在打开…' : '正在下载…') : onDisk ? '可离线' : '点击下载'
     return (
-      <div className={styles.reader} role="status">
-        {message || '正在打开书架…'}
+      <div key={id} className={lead ? s.resume : web ? s.post : s.volume}>
+        <button
+          className={s.entry}
+          disabled={!!loading}
+          aria-label={(lead ? (position ? '继续阅读' : '打开') : '阅读') + '《' + title + '》'}
+          onClick={() => void open(id)}
+        >
+          <Cover book={book} details={detail} />
+          <span className={s.copy}>
+            {lead && (
+              <span className={s.kicker}>
+                <Icon name="book" size={17} />
+                {position ? '继续阅读' : recent && recent.id === id ? '最近打开' : '开始阅读'}
+              </span>
+            )}
+            <strong title={title}>{title}</strong>
+            {label && <span className={s.byline}>{label}</span>}
+            {web && detail?.excerpt && !lead && <span className={s.summary}>{detail.excerpt}</span>}
+            {lead && web && (!chapter || chapter === title) && detail?.excerpt ? (
+              <span className={s.summary}>{detail.excerpt}</span>
+            ) : (
+              lead && (
+                <span className={s.chapter}>
+                  {chapter || (position ? '第 ' + (position.paragraph + 1) + ' 段' : detail?.toc[0]?.label)}
+                </span>
+              )
+            )}
+            <span className={s.meta}>
+              {!web && (lead || !label) && <span>{kind.toUpperCase()}</span>}
+              {percent != null ? (
+                <span>{percent}%</span>
+              ) : position ? (
+                <span>第 {position.paragraph + 1} 段</span>
+              ) : null}
+              <span data-cloud={!onDisk}>
+                <Icon size={14} name={onDisk ? 'check' : 'download'} />
+                {stateText}
+              </span>
+            </span>
+            {lead && percent != null && <progress value={percent} max="100" aria-label="阅读进度" />}
+          </span>
+          {lead && (
+            <span className={s.go}>
+              <Icon name="next" />
+            </span>
+          )}
+        </button>
+        <button
+          className={s.more}
+          aria-label={'管理《' + title + '》'}
+          disabled={!!loading}
+          onClick={() => manage(id)}
+        >
+          <Icon name="more" />
+        </button>
+        {failed?.id === id && (
+          <div role="alert" className={s.notice}>
+            {failed.message}
+            <button onClick={() => void open(id)}>重试</button>
+            {!onDisk && <button onClick={() => setPanel({ name: 'sync' })}>同步设置</button>}
+          </div>
+        )}
       </div>
     )
-  const books = Object.values(lib.state.books).sort((a, b) => b.stamp - a.stamp),
-    last = lib.state.last && lib.state.books[lib.state.last]
+  }
+  const start = (
+    <div className={s.start}>
+      <button className={s.primary} onClick={pick}>
+        <Icon name="book" />
+        导入书籍
+      </button>
+      <button className={s.soft} disabled={!!loading} onClick={() => add()}>
+        <Icon name="link" />
+        粘贴链接
+      </button>
+    </div>
+  )
   return (
-    <div
-      className={styles.reader}
-      aria-busy={busy}
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => {
-        e.preventDefault()
-        void act(() => ingest(e.dataTransfer.files[0]))
-      }}
-    >
-      {screen === 'shelf' && (
-        <section className={styles.shelf}>
-          <h1 className={styles.title}>我的书架</h1>
-          <div className={styles.row}>
-            <button className={styles.primary} disabled={busy} onClick={() => input.current?.click()}>
-              导入书籍
-            </button>
-            <input
-              ref={input}
-              hidden
-              type="file"
-              accept=".epub,.txt,application/epub+zip,text/plain"
-              onChange={(e) => {
-                const file = e.currentTarget.files?.[0]
-                e.currentTarget.value = ''
-                void act(() => ingest(file))
-              }}
-            />
-            <button
-              disabled={busy}
-              onClick={() => {
-                setMessage('')
-                setScreen('link')
-              }}
-            >
-              粘贴链接
-            </button>
-            <button
-              disabled={busy}
-              onClick={() =>
-                void act(async () => {
-                  setSettings(await platform.config())
-                  setScreen('settings')
-                })
-              }
-            >
-              同步设置
-            </button>
-            {settings.provider !== 'local' && (
-              <button disabled={busy} onClick={() => void act(sync)}>
-                同步书架
+    <>
+      <section
+        className={s.shelf}
+        hidden={!!reading}
+        data-drag={drag}
+        onDragOver={(e) => {
+          e.preventDefault()
+          if (!panel && !loading) setDrag(true)
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrag(false)
+        }}
+        onDrop={(e) => {
+          e.preventDefault()
+          setDrag(false)
+          const file = e.dataTransfer.files[0]
+          if (file && !panel && !loading) add(file)
+        }}
+      >
+        <input
+          hidden
+          type="file"
+          ref={input}
+          accept=".epub,.txt,application/epub+zip,text/plain"
+          onChange={(e) => {
+            const file = e.currentTarget.files?.[0]
+            e.currentTarget.value = ''
+            if (file) add(file)
+          }}
+        />
+        <div className={s.inner}>
+          <header className={s.header}>
+            {platform.mobile && (
+              <button onClick={platform.switchPlugin} aria-label="切换插件">
+                <Icon name="apps" />
               </button>
             )}
-          </div>
-          {last && (
-            <h2>
-              <button onClick={() => void act(() => open(last.id))}>继续阅读《{last.title}》</button>
-            </h2>
-          )}
-          {!books.length && <p className={styles.meta}>从 EPUB、TXT 或一篇文章开始阅读。</p>}
-          {books.map((book) => (
+            <h1>书架</h1>
+            {!!all.length && (
+              <button
+                aria-label="搜索"
+                aria-pressed={search}
+                onClick={() => {
+                  setSearch(!search)
+                  setQuery('')
+                }}
+              >
+                <Icon name="search" />
+              </button>
+            )}
             <button
-              disabled={busy}
-              key={book.id}
-              className={styles.book}
-              onClick={() => void act(() => open(book.id))}
+              aria-label="同步设置"
+              disabled={!!loading}
+              title={status}
+              data-issue={!!syncError}
+              onClick={() => setPanel({ name: 'sync' })}
             >
-              <strong>{book.title}</strong>
-              <span className={styles.meta}>
-                {book.kind === 'article' ? '网页文章' : book.kind.toUpperCase()}　
-                {lib.state.cached.includes(book.id) ? '可离线阅读' : '点击下载'}
-                {book.position && `　段落 ${book.position.paragraph + 1}`}
-              </span>
+              <Icon name={busy ? 'sync' : 'cloud'} />
+              <span>{status}</span>
             </button>
-          ))}
-        </section>
+            {!!all.length && (
+              <button
+                className={s.primary}
+                aria-label="添加到书架"
+                disabled={!!loading}
+                onClick={() => add()}
+              >
+                <Icon name="add" />
+                <span>添加</span>
+              </button>
+            )}
+          </header>
+          {search && (
+            <div className={s.line}>
+              <input
+                ref={box}
+                autoFocus
+                type="search"
+                aria-label="搜索书架"
+                placeholder="书名、作者或文章来源"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <button onClick={reset}>取消</button>
+            </div>
+          )}
+          {error && (
+            <p role="alert" className={s.error}>
+              {error}
+            </p>
+          )}
+          {!all.length ? (
+            <div className={s.empty}>
+              <div className={s.spines} aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </div>
+              <h2>把想读的放在这里</h2>
+              <p className={s.sub}>
+                {platform.mobile
+                  ? '从手机选择 EPUB、TXT，或收藏网页文章。'
+                  : '拖入 EPUB、TXT 文件，或粘贴文章链接。'}
+              </p>
+              {start}
+              {config.provider === 'local' && (
+                <button onClick={() => setPanel({ name: 'sync' })}>
+                  从云端同步书架
+                  <Icon name="next" size={16} />
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              {resume && item(resume, true)}
+              {(all.length > 1 || archived.size > 0 || filter !== '全部') && (
+                <div className={s.tabs}>
+                  {(['全部', '书籍', '文章', '归档'] as const).map(
+                    (f) =>
+                      (f !== '归档' || archived.size > 0) && (
+                        <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>
+                          {f}
+                        </button>
+                      ),
+                  )}
+                  <label title="排序">
+                    <Icon name="sort" size={18} />
+                    <select
+                      aria-label="排序"
+                      value={state.sort || 'recent'}
+                      onChange={(e) =>
+                        void lib
+                          .prefs({ sort: e.target.value as typeof state.sort })
+                          .then(revision)
+                          .catch(note)
+                      }
+                    >
+                      <option value="recent">最近更新</option>
+                      <option value="title">按标题</option>
+                      <option value="progress">按进度</option>
+                    </select>
+                  </label>
+                </div>
+              )}
+              <div className={s.collection} data-mixed={!!books.length && !!articles.length}>
+                {!!books.length && <div className={s.volumes}>{books.map((b) => item(b))}</div>}
+                {!!articles.length && <div className={s.posts}>{articles.map((b) => item(b))}</div>}
+              </div>
+              {!rest.length && (
+                <div className={s.alone}>
+                  {!visible.length && (
+                    <>
+                      <p>
+                        {query
+                          ? '没有找到匹配的内容'
+                          : filter === '全部'
+                            ? '所有内容都已归档'
+                            : '这里还没有' + filter}
+                      </p>
+                      {filter === '全部' && !query ? (
+                        <button onClick={() => setFilter('归档')}>查看归档</button>
+                      ) : (
+                        <button onClick={reset}>查看全部</button>
+                      )}
+                    </>
+                  )}
+                  {!query && start}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </section>
+      {panel?.name === 'add' && (
+        <ImportSheet
+          key={panel.generation}
+          lib={lib}
+          file={panel.file}
+          link={link}
+          setLink={setLink}
+          pick={pick}
+          drop={add}
+          close={close}
+          setLocked={setLocked}
+          added={(book, doc) => {
+            if (doc) remember(book, doc)
+            reset()
+            revision()
+            schedule()
+          }}
+          open={(id) => void open(id)}
+          edit={manage}
+        />
       )}
-      {screen === 'read' && doc && (
-        <Reading
-          doc={doc}
-          source={lib.state.books[current]!.source}
-          initial={lib.state.books[current]!.position}
-          font={lib.state.font}
-          width={lib.state.width}
-          move={(p) =>
-            void lib
-              .move(current, p)
-              .then(() => {
-                revision()
-                scheduleSync()
-              })
-              .catch(note)
-          }
-          prefs={(font, width) => void lib.prefs({ font, width }).then(revision).catch(note)}
-          close={() => {
-            setScreen('shelf')
-            if (settings.provider !== 'local') void act(sync)
+      {panel?.name === 'sync' && (
+        <SyncSheet
+          key={config.connection || config.provider}
+          target={syncTarget}
+          config={config}
+          info={status}
+          save={(draft) => void sync(draft)}
+          sync={() => void sync()}
+          error={syncError}
+          busy={busy}
+          close={close}
+        />
+      )}
+      {managed && (
+        <ManageSheet
+          book={managed}
+          archived={archived.has(managed.id)}
+          cached={cached.has(managed.id)}
+          download={() => void open(managed.id, true)}
+          close={close}
+          rename={async (title) => {
+            await lib.rename(managed.id, title)
+            schedule()
+            close()
+          }}
+          archive={async () => {
+            if (archived.has(managed.id)) archived.delete(managed.id)
+            else archived.add(managed.id)
+            await lib.prefs({ archived: [...archived] })
+            if (!archived.size) reset()
+            close()
           }}
         />
       )}
-      {screen === 'settings' && (
-        <section className={styles.panel}>
-          <h1 className={styles.title}>同步设置</h1>
-          <label>
-            书库同步源
-            <select
-              value={settings.provider}
-              onChange={(e) => field('provider', e.target.value as Config['provider'])}
-            >
-              <option value="local">仅本机</option>
-              <option value="dav">WebDAV</option>
-              <option value="drive">Google Drive</option>
-            </select>
-          </label>
-          {settings.provider === 'dav' && (
-            <>
-              <label>
-                WebDAV 集合地址
-                <input
-                  type="url"
-                  value={settings.endpoint || ''}
-                  placeholder="https://…"
-                  onChange={(e) => field('endpoint', e.target.value)}
-                />
-              </label>
-              <label>
-                用户名
-                <input value={settings.username || ''} onChange={(e) => field('username', e.target.value)} />
-              </label>
-              <label>
-                应用密码
-                <input
-                  type="password"
-                  autoComplete="off"
-                  value={settings.password || ''}
-                  placeholder="使用已保存的密码"
-                  onChange={(e) => field('password', e.target.value)}
-                />
-              </label>
-            </>
-          )}
-          {settings.provider !== 'local' && (
-            <p>连接后会合并所选远端与本机书架。两端请选择同一同步源和账号。</p>
-          )}
-          <div className={styles.row}>
-            <button
-              className={styles.primary}
-              disabled={busy}
-              onClick={() =>
-                void act(async () => {
-                  await platform.configure(settings)
-                  setSettings(await platform.config())
-                  if (settings.provider !== 'local') await sync()
-                  setScreen('shelf')
-                })
-              }
-            >
-              {settings.provider === 'drive' ? '授权并连接' : '保存设置'}
-            </button>
-            <button
-              disabled={busy}
-              onClick={() =>
-                void act(async () => {
-                  setSettings(await platform.config())
-                  setScreen('shelf')
-                })
-              }
-            >
-              返回
-            </button>
-          </div>
-        </section>
+      {reading && (
+        <Reading
+          {...reading}
+          platform={platform}
+          appearance={state}
+          error={error}
+          move={(position) => void lib.move(reading.book.id, position).then(schedule).catch(note)}
+          prefs={(values) => void lib.prefs(values).then(revision).catch(note)}
+          close={() => {
+            setReading(undefined)
+            if (config.provider !== 'local') void sync()
+          }}
+        />
       )}
-      {screen === 'link' && (
-        <section className={styles.panel}>
-          <h1 className={styles.title}>收藏文章</h1>
-          <label>
-            文章链接
-            <input
-              type="url"
-              value={link}
-              onChange={(e) => {
-                setLink(e.target.value)
-                setDraft(undefined)
-              }}
-            />
-          </label>
-          <div className={styles.row}>
-            <button
-              disabled={busy || !link}
-              onClick={() =>
-                void act(async () => {
-                  setDraft(undefined)
-                  setDraft(await article(platform, link))
-                })
-              }
-            >
-              {draft ? '重新提取' : '提取正文'}
-            </button>
-            <button disabled={busy} onClick={() => setScreen('shelf')}>
-              返回
-            </button>
-          </div>
-          {draft && (
-            <>
-              <label>
-                确认标题
-                <input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
-              </label>
-              <p className={styles.meta}>{draft.source}</p>
-              {draft.missing > 0 && <p>有 {draft.missing} 张图片未能下载。可重新提取，或先保存现有正文。</p>}
-              <p>{draft.blocks.find((b) => b.tag === 'p')?.text.slice(0, 150)}</p>
-              <button
-                className={styles.primary}
-                disabled={busy || !draft.title.trim()}
-                onClick={() =>
-                  void act(async () => {
-                    await lib.add('article', draft.title.trim(), jsonBytes(draft), draft.source)
-                    setDraft(undefined)
-                    setLink('')
-                    setScreen('shelf')
-                    setMessage('文章已保存，可离线阅读')
-                      scheduleSync()
-                  })
-                }
-              >
-                保存文章
-              </button>
-            </>
-          )}
-        </section>
-      )}
-      {(message || busy) && (
-        <p role="status" className={styles.notice}>
-          {busy ? '正在处理…' : message}
-        </p>
-      )}
-    </div>
+    </>
   )
 }
