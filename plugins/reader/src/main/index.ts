@@ -15,7 +15,7 @@ const limit = 25 * 1024 * 1024
 const load = async (ctx: PluginHostContext): Promise<Connection> =>
   JSON.parse((await ctx.secrets.get('connection')) || '{"provider":"local"}')
 function key(value: unknown) {
-  if (typeof value !== 'string' || !/^(shelf|b-[a-f0-9]{64})$/.test(value)) throw Error('无效的书库文件')
+  if (typeof value !== 'string' || !/^(shelf|[bm]-[a-f0-9]{64})$/.test(value)) throw Error('无效的书库文件')
   return value
 }
 function publicAddress(ip: string) {

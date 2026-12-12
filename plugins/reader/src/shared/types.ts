@@ -33,7 +33,31 @@ export type Block = {
   spine: string
   anchor: string
 }
-export type Document = { title: string; blocks: Block[]; toc: { label: string; paragraph: number }[] }
+export type Chapter = { label: string; paragraph: number }
+export type Document = {
+  title: string
+  blocks: Block[]
+  toc: Chapter[]
+  cover?: string
+  author?: string
+  missing?: number
+}
+export type Appearance = {
+  font: number
+  width: number
+  spacing?: number
+  margin?: number
+  paper?: 'auto' | 'light' | 'sepia' | 'dark'
+  face?: 'serif' | 'sans'
+}
+export type Details = {
+  author?: string
+  image?: string
+  excerpt?: string
+  length: number
+  toc: Chapter[]
+  missing?: number
+}
 export type Request = {
   connection?: string
   url: string
@@ -55,6 +79,9 @@ export interface Platform {
   config(): Promise<Config>
   configure(settings: Settings): Promise<void>
   request(channel: 'article' | 'remote', request: Request): Promise<ResponseData>
+  switchPlugin?(): void
+  backEnabled?(enabled: boolean): void
+  paper?(paper: NonNullable<Appearance['paper']>): void
   mobile: boolean
 }
 export function checked(response: ResponseData, allowed: number[] = []) {

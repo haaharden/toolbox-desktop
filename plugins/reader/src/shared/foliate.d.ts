@@ -8,7 +8,8 @@ declare module 'foliate-js/epub.js' {
       sha1(value: string): Promise<ArrayBuffer>
     })
     init(): Promise<EPUB>
-    metadata: { title?: string | Record<string, string> }
+    metadata: { title?: string | Record<string, string>; author?: unknown }
+    getCover(): Promise<Blob | null>
     toc?: Toc[]
     sections: {
       id: string

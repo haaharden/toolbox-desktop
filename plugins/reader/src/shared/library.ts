@@ -1,8 +1,8 @@
 import { Remote } from './remote'
 import { base64, bytes64, hash, json64, jsonBytes, MAX_BYTES, parse64 } from './types'
-import type { Book, Kind, Platform, Position } from './types'
+import type { Appearance, Book, Kind, Platform, Position } from './types'
 
-type State = {
+type State = Appearance & {
   v: 1
   device: string
   books: Record<string, Book>
@@ -10,8 +10,9 @@ type State = {
   seen: string[]
   cached: string[]
   last?: string
-  font: number
-  width: number
+  archived?: string[]
+  sort?: 'recent' | 'title' | 'progress'
+  synced?: number
 }
 function validBook(value: Book) {
   return (
@@ -54,7 +55,7 @@ export class Library {
           revisions: {},
           seen: [],
           cached: [],
-          font: 20,
+          font: platform.mobile ? 19 : 20,
           width: 36,
         }
     if (state.v !== 1) throw Error('书库版本无法识别，请先升级应用')
@@ -82,6 +83,7 @@ export class Library {
       if (data.length > MAX_BYTES) throw Error('请选择 24 MB 以内的书籍')
       const id = await hash(data)
       await this.platform.write('b-' + id, base64(data))
+      if (this.state.archived) this.state.archived = this.state.archived.filter((x) => x !== id)
       if (!this.state.cached.includes(id)) this.state.cached.push(id)
       if (!this.state.books[id])
         await this.record({
@@ -101,15 +103,30 @@ export class Library {
   move(id: string, position: Position) {
     const when = Date.now(),
       observed = this.state.books[id]?.stamp ?? 0
+    const device = this.state.device
     return this.locked(async () => {
       const book = this.state.books[id]
       if (!book || JSON.stringify(position) === JSON.stringify(book.position)) return
-      const next = { ...book, position, device: this.state.device, stamp: Math.max(when, observed + 1) }
+      const stamp = Math.max(when, (book.device === device ? book.stamp : observed) + 1)
+      const next = { ...book, position, device, stamp }
       const key = await hash(jsonBytes(next))
       if (wins(next, key, book, this.state.revisions[id])) await this.record(next)
     })
   }
-  prefs(values: Partial<Pick<State, 'last' | 'font' | 'width'>>) {
+  rename(id: string, name: string) {
+    return this.locked(async () => {
+      const book = this.state.books[id],
+        title = name.trim()
+      if (!book || !title || title === book.title) return
+      await this.record({
+        ...book,
+        title,
+        device: this.state.device,
+        stamp: Math.max(Date.now(), book.stamp + 1),
+      })
+    })
+  }
+  prefs(values: Partial<Appearance & Pick<State, 'last' | 'archived' | 'sort'>>) {
     return this.locked(async () => {
       Object.assign(this.state, values)
       await this.save()
@@ -187,6 +204,7 @@ export class Library {
       seen.add(key)
     }
     await this.locked(async () => {
+      this.state.synced = Date.now()
       this.state.seen = [...seen]
       await this.save()
     })

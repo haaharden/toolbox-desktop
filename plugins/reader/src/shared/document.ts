@@ -71,7 +71,15 @@ function blocksOf(root: Element, spine: string, cfi = '') {
       }
       blocks.push({
         tag,
-        text: tag === 'pre' ? text.trimEnd() : text.replace(/\s+/g, ' ').trim(),
+        text:
+          tag === 'pre'
+            ? text.trimEnd()
+            : cfi
+              ? text.replace(/\s+/g, ' ').trim()
+              : text
+                  .replace(/[^\S\n]+/g, ' ')
+                  .replace(/ *\n */g, '\n')
+                  .trim(),
         spine,
         anchor,
         ref,
@@ -92,11 +100,12 @@ function blocksOf(root: Element, spine: string, cfi = '') {
       push(el.textContent || '')
       return
     }
+    const plain = (text: string) => text.replace(/\s+/g, ' ')
     let buf = ''
     for (const node of el.childNodes) {
       if (node.nodeType === 3 || node.nodeType === 4) {
         if (!buf) firstNode = node
-        buf += node.textContent
+        buf += plain(node.textContent || '')
       } else if (node.nodeType === 1) {
         const child = node as Element
         if (child.matches(forbidden)) continue
@@ -112,7 +121,7 @@ function blocksOf(root: Element, spine: string, cfi = '') {
           walk(child)
         } else {
           if (!buf) firstNode = child
-          buf += child.textContent
+          buf += plain(child.textContent || '')
         }
       }
     }
@@ -121,6 +130,17 @@ function blocksOf(root: Element, spine: string, cfi = '') {
   walk(root)
   return blocks
 }
+function chapterHeading(value: string) {
+  const title = value.trim()
+  if (title.length >= 100) return false
+  if (
+    /^第[零〇一二三四五六七八九十百千萬万两兩廿卅0-9０-９]+[章节回卷節篇部](?:\s|$|[、：:]|[^，。！？；]{1,40}$)/.test(
+      title,
+    )
+  )
+    return true
+  return /^(?:卷[一二三四五六七八九十百\d]+|chapter\s+\w+|序[言章]?|尾声|后记)(?:\s|$|[、：:])/i.test(title)
+}
 function txt(bytes: Uint8Array, title: string): ReaderDocument {
   const text = decode(bytes)
   if (/[\x00-\x08\x0e-\x1f]/.test(text)) throw Error('文件不是可读文本，请检查格式或转换为 UTF-8')
@@ -128,7 +148,7 @@ function txt(bytes: Uint8Array, title: string): ReaderDocument {
     .split(/\r\n|[\r\n]/)
     .filter((s) => s.trim())
     .map((s, i) => ({
-      tag: /^第.{1,12}[章节回卷]/.test(s) && s.length < 100 ? 'h2' : 'p',
+      tag: chapterHeading(s) ? 'h2' : 'p',
       text: s,
       spine: '',
       anchor: 'p-' + i,
@@ -138,6 +158,13 @@ function txt(bytes: Uint8Array, title: string): ReaderDocument {
     blocks,
     toc: blocks.flatMap((b, i) => (b.tag === 'h2' ? [{ label: b.text, paragraph: i }] : [])),
   }
+}
+function contributor(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (Array.isArray(value)) return value.map(contributor).filter(Boolean).join('、')
+  if (value && typeof value === 'object')
+    return contributor('name' in value ? value.name : Object.values(value)[0])
+  return ''
 }
 async function epub(bytes: Uint8Array, title: string): Promise<ReaderDocument> {
   let size = 0,
@@ -195,7 +222,28 @@ async function epub(bytes: Uint8Array, title: string): Promise<ReaderDocument> {
       }
     }
     visit(book.toc || [])
+    // Some public-domain EPUBs mark an entire novel as a single section. Keep
+    // each original CFI and paragraph intact when identifying chapter headings.
+    if (toc.length < 3) {
+      const headings = blocks.flatMap((b, i) => (b.tag === 'p' && chapterHeading(b.text) ? [i] : []))
+      if (headings.length > toc.length) {
+        for (const i of headings) {
+          const block = blocks[i]!
+          block.tag = 'h2'
+          if (!toc.some((t) => t.paragraph === i)) toc.push({ label: block.text, paragraph: i })
+        }
+      }
+    }
+    let cover: string | undefined
+    try {
+      const blob = await book.getCover()
+      if (blob && blob.size <= MAX_BYTES) cover = imageData(new Uint8Array(await blob.arrayBuffer()))
+    } catch {
+      // An invalid optional cover must never prevent reading the original book.
+    }
     return {
+      cover,
+      author: contributor(book.metadata.author),
       title:
         (typeof book.metadata.title === 'string'
           ? book.metadata.title
@@ -226,17 +274,46 @@ export async function openDocument(kind: Kind, bytes: Uint8Array, title: string)
     )
   )
     throw Error('没有可阅读的正文')
-  return result
+  const doc: ReaderDocument = result
+  const chapters = (Array.isArray(doc.toc) ? doc.toc : []).filter(
+    (t) =>
+      t &&
+      typeof t.label === 'string' &&
+      t.label.trim() &&
+      Number.isInteger(t.paragraph) &&
+      t.paragraph >= 0 &&
+      t.paragraph < doc.blocks.length,
+  )
+  doc.toc = chapters.length
+    ? chapters.sort((a, b) => a.paragraph - b.paragraph)
+    : doc.blocks.flatMap((b, i) =>
+        b.tag === 'h2' || b.tag === 'h3' ? [{ label: b.text, paragraph: i }] : [],
+      )
+  if (kind === 'article') doc.title = title
+  return doc
 }
 export function publicUrl(value: string, base?: string) {
-  const url = new URL(value, base)
+  let url: URL
+  try {
+    url = new URL(value.trim(), base)
+  } catch {
+    throw Error('请粘贴完整的文章链接，包含 https:// 或 http://')
+  }
   if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password)
     throw Error('请输入 HTTP(S) 公开文章链接')
   url.hash = ''
   return url.href
 }
-export async function article(platform: Platform, value: string) {
-  const response = checked(await platform.request('article', { url: publicUrl(value) }))
+export async function article(
+  platform: Platform,
+  value: string,
+  signal?: AbortSignal,
+  onProgress?: (message: string) => void,
+) {
+  const response = await platform.request('article', { url: publicUrl(value) })
+  signal?.throwIfAborted()
+  if ([401, 403].includes(response.status)) throw Error('网站限制了访问，请换一篇公开文章')
+  checked(response)
   if (!/html/i.test(response.type)) throw Error('此地址没有返回 HTML 文章')
   const html = decode(bytes64(response.body), response.type.match(/charset=["']?([\w-]+)/i)?.[1])
   // Template contents are inert, including images. Readability needs a detached HTMLDocument.
@@ -247,12 +324,32 @@ export async function article(platform: Platform, value: string) {
   base.href = response.url
   doc.head.append(base)
   doc.body.append(template.content.cloneNode(true))
-  const h1 = doc
-    .querySelector('article h1,main h1,.vp-doc h1')
-    ?.textContent?.replace(/[\u200b-\u200d\ufeff]/g, '')
+  const heading = doc.querySelector('article h1,main h1,.vp-doc h1') || doc.querySelector('h1')
+  const h1 = heading?.textContent
+    ?.replace(/[\u200b-\u200d\ufeff]/g, '')
     .replace(/\s*#\s*$/, '')
     .trim()
-  doc.querySelectorAll('script,style,iframe,form,button,nav,aside').forEach((e) => e.remove())
+  const title =
+    doc.querySelector('meta[property="og:title"]')?.getAttribute('content')?.trim() ||
+    doc.querySelector('body title')?.textContent?.trim()
+  if (title) doc.title = title
+  doc
+    .querySelectorAll(
+      'script,style,iframe,form,button,nav,aside,.header-anchor,[aria-hidden="true"],[hidden],.advertisement,.related-posts',
+    )
+    .forEach((e) => e.remove())
+  // Resolve common lazy-loading attributes before Readability rewrites <img> URLs.
+  doc.querySelectorAll('img').forEach((img) => {
+    const src =
+      img.getAttribute('data-src') || img.getAttribute('data-original') || img.getAttribute('data-lazy-src')
+    if (src) img.setAttribute('src', src)
+  })
+  // Vue's documentation ships both API variants in the same paragraph. Keep the default one only where paired.
+  doc
+    .querySelectorAll(
+      '.composition-api + .options-api, [class*="language-"] > .lang, .vp-doc .edit-link, .vp-doc .next-and-prev-link',
+    )
+    .forEach((el) => el.remove())
   const readable = new Readability(doc, { charThreshold: 80, maxElemsToParse: 60000 }).parse()
   if (
     !readable?.content ||
@@ -267,27 +364,51 @@ export async function article(platform: Platform, value: string) {
   const root = document.createElement('main')
   root.append(template.content)
   const refs = blocksOf(root, '')
-  const images = new Map<string, string>()
+  // The reader supplies an editable masthead. Keep real section headings,
+  // but avoid saving the source H1 twice when Readability turns it into H2.
+  const first = refs[0]
+  if (first?.tag === 'h2' && first.text.replace(/\s*#$/, '') === h1) {
+    refs.shift()
+    refs.forEach((block, index) => {
+      block.anchor = 'p-' + index
+    })
+  }
+  if (!refs.length) throw Error('未能提取正文，请确认文章公开可读后重试')
+  const images = new Map<string, string | null>()
+  const photos = refs.filter((b) => b.tag === 'img')
   let missing = 0,
-    total = 0
-  for (const b of refs)
-    if (b.tag === 'img' && b.ref) {
-      try {
-        const url = publicUrl(b.ref, response.url)
-        if (!images.has(url)) {
-          const data = bytes64(checked(await platform.request('article', { url })).body)
-          total += data.length
-          if (total > MAX_BYTES * 0.65) throw Error('图片过大')
-          images.set(url, imageData(data))
-        }
-        b.image = images.get(url)
-      } catch {
-        missing++
+    total = 0,
+    done = 0
+  for (const b of photos) {
+    signal?.throwIfAborted()
+    onProgress?.(`正在保存配图 ${++done} / ${photos.length}`)
+    try {
+      if (safeImage(b.ref)) {
+        const bytes = bytes64(b.ref.split(',')[1]!)
+        if (total + bytes.length > MAX_BYTES * 0.65) throw Error()
+        b.image = imageData(bytes)
+        total += bytes.length
+        continue
       }
+      const url = publicUrl(b.ref ?? '', response.url)
+      if (!b.ref || url === response.url || total >= MAX_BYTES * 0.65 || images.size >= 80) throw Error()
+      if (!images.has(url)) {
+        images.set(url, null)
+        const data = bytes64(checked(await platform.request('article', { url })).body)
+        if (total + data.length <= MAX_BYTES * 0.65) images.set(url, imageData(data))
+      }
+      const image = images.get(url)
+      if (!image || total + image.length * 0.75 > MAX_BYTES * 0.65) throw Error()
+      total += image.length * 0.75
+      b.image = image
+    } catch {
+      missing++
     }
+  }
+  signal?.throwIfAborted()
   return {
     v: 1,
-    title: h1 || readable.title || '文章',
+    title: h1 || readable.title?.trim() || title || new URL(response.url).hostname,
     source: response.url,
     missing,
     blocks: refs.map(({ ref: _ref, fragment: _fragment, ...b }) => b),

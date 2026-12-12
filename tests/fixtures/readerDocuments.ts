@@ -1,4 +1,5 @@
 import { article, decode, openDocument } from '../../plugins/reader/src/shared/document'
+import { chapterAt, locate, progress } from '../../plugins/reader/src/shared/details'
 import { base64, encoder } from '../../plugins/reader/src/shared/types'
 import type { Platform } from '../../plugins/reader/src/shared/types'
 import { mdnFixture, png, sampleEpub, vueFixture } from './readerSamples'
@@ -17,8 +18,31 @@ export async function checkReaderDocuments() {
     epub.blocks.every((b) => b.anchor.startsWith('epubcfi(')),
     'original CFI',
   )
+  check(
+    epub.blocks.some((b) => b.text.startsWith('1 风从江面')),
+    'original paragraph numbering retained',
+  )
+  check(chapterAt(epub.toc, epub.toc[1]!.paragraph) === 1, 'exact chapter boundary')
+  const b = epub.blocks[4]!
+  check(
+    locate(epub, { anchor: b.anchor, spine: b.spine, paragraph: 0, offset: 4 }) === 4,
+    'CFI before paragraph index',
+  )
+  check(
+    locate(epub, { anchor: 'missing', spine: b.spine, paragraph: 2, offset: 4 }) === 2,
+    'fallback to paragraph',
+  )
+  check(
+    progress({ position: null } as Parameters<typeof progress>[0]) === undefined,
+    'untouched books have no percentage',
+  )
   const txt = await openDocument('txt', encoder.encode('\ufeff春天\r\n江岸'), '江岸')
   check(txt.blocks[1]?.text === '江岸', 'BOM')
+  const chapters = await openDocument('txt', encoder.encode('第一章渡口\n风从江面来。\n第二回 夜航'), '渡口')
+  check(
+    chapters.toc.length === 2 && chapters.toc[1]?.paragraph === 2,
+    'Chinese chapter headings with and without spaces',
+  )
   check(decode(Uint8Array.of(0xd6, 0xd0, 0xce, 0xc4)) === '中文', 'GB18030')
   let html = vueFixture,
     missing = false
@@ -37,6 +61,7 @@ export async function checkReaderDocuments() {
   } as Platform
   const vue = await article(platform, 'https://fixture.example/start')
   check(vue.title === '生命周期钩子', 'article H1')
+  check(vue.blocks[0]?.text !== vue.title, 'article heading appears only in editable masthead')
   check(
     vue.blocks.some((b) => b.tag === 'img' && b.image?.endsWith(png)),
     'downloaded article image',
@@ -51,6 +76,16 @@ export async function checkReaderDocuments() {
   )
   missing = true
   check((await article(platform, 'https://fixture.example/start')).missing === 1, 'partial status')
+  missing = false
+  html =
+    '<main><article><h1>示例</h1><p>只保留当前示例并完整保存其正文。长文的第一段需要足够长，以便提取算法识别主要段落。<span class="composition-api">onMounted</span><span class="options-api">mounted</span></p><div class="language-vue"><span class="lang">vue</span><pre>onMounted()</pre></div><img data-lazy-src="../images/cycle.png" alt="图示"></article></main>'
+  const variants = await article(platform, 'https://fixture.example/variants')
+  check(!variants.blocks.some((b) => b.text.includes('onMountedmounted')), 'mutually exclusive examples')
+  check(
+    variants.blocks.some((b) => b.tag === 'img' && !!b.image),
+    'lazy-loaded image',
+  )
+  check(!variants.blocks.some((b) => b.text === 'vue'), 'exclude decorative code labels')
   html = mdnFixture
   const mdn = await article(platform, 'https://fixture.example/mdn')
   check(

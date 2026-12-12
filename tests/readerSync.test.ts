@@ -92,6 +92,61 @@ describe('reader v1 Drive protocol', () => {
     expect(await (await Library.load(pb)).open(id)).toEqual(bytes)
     await expect(a.sync()).rejects.toThrow('403')
   })
+  it('keeps local appearance, archives and display indexes out of v1 records and preserves duplicate positions', async () => {
+    const server = drive(),
+      phone = device(server),
+      library = await Library.load(phone)
+    const data = encoder.encode('第一章\n甲乙丙丁')
+    const id = await library.add('txt', '旧书名', data)
+    await library.move(id, pos(1))
+    await library.prefs({
+      last: id,
+      font: 24,
+      width: 26,
+      spacing: 2.15,
+      margin: 34,
+      face: 'sans',
+      paper: 'dark',
+      archived: [id],
+    })
+    await phone.write('m-' + id, json64({ author: '本地作者', image: '本地缩略图' }))
+    const saved = await Library.load(phone)
+    expect(saved.state).toMatchObject({ font: 24, width: 26, paper: 'dark', archived: [id], last: id })
+    const before = saved.state.revisions[id]
+    await saved.add('txt', '第二次导入', data)
+    expect(saved.state.revisions[id]).toBe(before)
+    expect(saved.state.archived).toEqual([])
+    await saved.rename(id, '修正书名')
+    await saved.sync()
+    expect(server.files.size).toBe(2)
+    const other = await Library.load(device(server))
+    await other.sync()
+    expect(other.state.books[id]).toMatchObject({ title: '修正书名', position: pos(1) })
+    expect(Object.keys(other.state.books[id]!).sort()).toEqual([
+      'device',
+      'id',
+      'kind',
+      'position',
+      'source',
+      'stamp',
+      'title',
+      'v',
+    ])
+    expect(other.state.paper).toBeUndefined()
+    expect(other.state.cached).toEqual([])
+  })
+  it('loads a released shelf without changing its revision or choosing a new position', async () => {
+    const platform = device(drive()),
+      initial = await Library.load(platform)
+    const id = await initial.add('txt', '旧书', encoder.encode('短文'))
+    await initial.prefs({ font: 26, width: 48, last: id })
+    await initial.move(id, pos(0))
+    const old = await platform.read('shelf')
+    const restored = await Library.load(platform)
+    await restored.open(id)
+    expect(restored.state).toEqual(initial.state)
+    expect(await platform.read('shelf')).toBe(old)
+  })
   it('converges concurrent changes and rejects a corrupted blob', async () => {
     const s = drive(),
       a = await Library.load(device(s)),
