@@ -503,12 +503,7 @@ export function handlers(service: TodoService) {
     seed: () => service.seed(),
     configure: (value: unknown) => {
       const p = args(value)
-      return service.configure(fields(p, ['githubSyncEnabled', 'githubSyncRepo', 'showDone', 'vaultEnabled', 'vaultPath', 'reflectionReminderTime']) as Partial<Settings>,
-        p.pat === undefined || p.pat === null ? p.pat : string(p.pat))
-    },
-    testConnection: (value: unknown) => {
-      const p = args(value)
-      return service.testConnection(string(p.repo), p.pat === undefined ? undefined : string(p.pat))
+      return service.configure(fields(p, ['showDone', 'vaultEnabled', 'vaultPath', 'reflectionReminderTime']) as Partial<Settings>)
     },
     sync: () => service.syncNow(),
   } satisfies DesktopPluginMain['rpc']

@@ -74,22 +74,13 @@ function HabitFields({ item }: { item?: Habit }) {
 }
 
 function SettingsFields({ state, call }: { state: Snapshot; call: Call }) {
-  const [testing, setTesting] = useState(false)
-  const [verified, setVerified] = useState(false)
   const [syncingVault, setSyncingVault] = useState(false)
-  const [syncingCloud, setSyncingCloud] = useState(false)
   const s = state.settings
   const v = state.vault
   const [vaultEnabled, setVaultEnabled] = useState(s.vaultEnabled)
   const [vaultPath, setVaultPath] = useState(s.vaultPath)
-  const [githubEnabled, setGithubEnabled] = useState(s.githubSyncEnabled)
-  const [repo, setRepo] = useState(s.githubSyncRepo)
-  const [pat, setPat] = useState('')
-  const [clearPat, setClearPat] = useState(false)
-  const gitReady = githubEnabled && Boolean(repo.trim()) && !clearPat && (Boolean(pat.trim()) || state.hasPat)
   const vaultChanged = vaultEnabled !== s.vaultEnabled || vaultPath.trim() !== s.vaultPath
-  const githubChanged = githubEnabled !== s.githubSyncEnabled || repo.trim() !== s.githubSyncRepo || Boolean(pat.trim())
-  const running = testing || syncingVault || syncingCloud || state.sync.running
+  const running = syncingVault
 
   async function vaultAction(method: 'syncVault' | 'openVault') {
     setSyncingVault(true)
@@ -100,15 +91,6 @@ function SettingsFields({ state, call }: { state: Snapshot; call: Call }) {
     finally { setSyncingVault(false) }
   }
 
-  async function cloudSync() {
-    setSyncingCloud(true)
-    try {
-      if (githubChanged) await call('configure', { githubSyncEnabled: githubEnabled, githubSyncRepo: repo, pat: pat.trim() || undefined })
-      setPat('')
-      await call('sync')
-    } catch { /* RPC wrapper shows the error */ }
-    finally { setSyncingCloud(false) }
-  }
 
   return <>
     <section className="grid gap-2.5 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3">
@@ -134,39 +116,6 @@ function SettingsFields({ state, call }: { state: Snapshot; call: Call }) {
 
     <section className="grid gap-2.5 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3">
       <Button onClick={() => void call('openCloud')}>云同步 · Google Drive</Button>
-      <details open={s.githubSyncEnabled || undefined}><summary className="cursor-pointer text-[13px] font-semibold text-[var(--tb-text)]">旧版 GitHub 同步</summary>
-      <p className={muted}>{state.githubPaused ? '待办与习惯共用旧文件，已暂停 GitHub 写入。可更新凭据后在全局设置重试。' : '迁入 Drive 后，关闭同步不会自动恢复旧版写入。'}</p>
-      <div className="grid gap-2.5">
-      <Checkbox name="githubSyncEnabled" checked={githubEnabled} aria-disabled={testing || syncingCloud || undefined} onChange={e => {
-        if (!testing && !syncingCloud) { setGithubEnabled(e.target.checked); setVerified(false) }
-      }}>{state.githubPaused ? '保留 GitHub 配置（已暂停）' : '启用 GitHub 同步'}</Checkbox>
-      <Field label="私有仓库">
-        <Input name="githubSyncRepo" value={repo} placeholder="owner/repo" readOnly={testing || syncingCloud} onChange={e => { setRepo(e.target.value); setVerified(false) }} />
-      </Field>
-      <Field label="GitHub 访问令牌">
-        <Input name="pat" type="password" value={pat} placeholder={state.hasPat ? '已配置' : '输入访问令牌'} readOnly={testing || syncingCloud}
-          onChange={e => { setPat(e.target.value); setVerified(false) }} />
-      </Field>
-      {state.hasPat && <Checkbox name="clearPat" checked={clearPat} aria-disabled={testing || syncingCloud || undefined} onChange={e => {
-        if (!testing && !syncingCloud) { setClearPat(e.target.checked); setVerified(false) }
-      }}>清除令牌并断开</Checkbox>}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button disabled={!gitReady || running} onClick={() => {
-          setVerified(false)
-          setTesting(true)
-          void call('testConnection', { repo: repo.trim(), pat: pat.trim() || undefined })
-            .then(() => setVerified(true), () => {}).finally(() => setTesting(false))
-        }}>{testing ? '测试中…' : '测试连接'}</Button>
-        <Button disabled={!gitReady || running} onClick={() => { void cloudSync() }}>
-          {state.githubPaused ? '重试 Drive 同步' : syncingCloud || state.sync.running ? '同步中…' : githubChanged ? '保存并同步' : '立即同步'}
-        </Button>
-        {verified && <Badge tone="success">连接成功</Badge>}
-      </div>
-      {s.lastSyncAt !== null && <p className={muted + ' !text-[12px] tabular-nums'}>上次成功同步 {localDateTime.format(s.lastSyncAt)}</p>}
-      {Object.values(state.sync.warnings).length > 0 && <div role="status" className="grid gap-1 text-[12px] text-[var(--tb-warning)]">
-        {Object.entries(state.sync.warnings).map(([key, value]) => <p key={key} className="m-0 [overflow-wrap:anywhere]">{errorText(value)}</p>)}
-      </div>}
-      </div></details>
     </section>
 
   </>
@@ -262,7 +211,5 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
   </>, form => call('standaloneFocus', { action: 'setRate', pointsPerMinute: formNumber(form, 'pointsPerMinute') }))
   return dialog('待办设置', <SettingsFields {...{ state, call }} />, form => call('configure', {
     vaultEnabled: formCheck(form, 'vaultEnabled'), vaultPath: formText(form, 'vaultPath'),
-    githubSyncEnabled: formCheck(form, 'githubSyncEnabled'), githubSyncRepo: formText(form, 'githubSyncRepo'),
-    pat: formCheck(form, 'clearPat') ? null : formOptional(form, 'pat') ?? undefined,
   }))
 }

@@ -310,22 +310,11 @@ it('ignores legacy Focus and Radar files, including entries in an existing index
   } finally { await next.stop() }
 })
 
-it('watches CRLF agent edits, normalizes anonymous IDs, commits Storage, and runs the debounced four-file GitHub bridge', async () => {
-  const writes = new Map<string, unknown>()
-  const fake = vi.fn<typeof fetch>(async (input, init) => {
-    const url = new URL(String(input)), name = url.pathname.split('/').at(-1)!
-    if (url.pathname.endsWith('/repos/test/private')) return Response.json({ private: true })
-    if (init?.method === 'PUT') {
-      writes.set(name, JSON.parse(Buffer.from(JSON.parse(String(init.body)).content, 'base64').toString('utf8')))
-      return Response.json({ content: { sha: 'written' } })
-    }
-    if (!writes.has(name)) return new Response(null, { status: 404 })
-    return Response.json({ type: 'file', sha: 'written', encoding: 'base64', content: Buffer.from(JSON.stringify(writes.get(name))).toString('base64') })
-  })
+it('watches CRLF agent edits, normalizes anonymous IDs and commits Storage without contacting an old repository', async () => {
+  const fake = vi.fn<typeof fetch>()
   const { data, service, rpc, read, write } = await setup(() => now, fake)
   await service.start()
   try {
-    await rpc.configure({ githubSyncEnabled: true, githubSyncRepo: 'test/private', pat: 'github_pat_test' })
     const task = await rpc.saveTodo({ text: 'Finish me' })
     const memo = await rpc.saveMemo({ content: 'Remove this' })
     await rpc.sync()
@@ -351,10 +340,7 @@ it('watches CRLF agent edits, normalizes anonymous IDs, commits Storage, and run
     await vi.waitFor(async () => expect(await read('tasks/active.md')).toContain('<!-- id:' + added.id + ' -->'), { timeout: 4_000 })
     expect(JSON.parse(await readFile(join(data, 'todos.json'), 'utf8')).todos).toContainEqual(added)
     await vi.waitFor(() => {
-      expect([...writes.keys()].sort()).toEqual(['journals.json', 'rewards.json', 'sync-data.json', 'thoughts.json'])
-      expect(writes.get('sync-data.json')).toMatchObject({ version: 6, todos: expect.arrayContaining([expect.objectContaining({ rewardPoints: 20 })]) })
-      expect(writes.get('thoughts.json')).toMatchObject({ version: 1, thoughts: [{ title: 'New Idea' }] })
-      expect(writes.get('journals.json')).toMatchObject({ version: 1, entries: [{ energyLevel: 5 }] })
+      expect(fake).not.toHaveBeenCalled()
     }, { timeout: 6_000 })
   } finally { await service.stop() }
 }, 12_000)

@@ -3,9 +3,8 @@ import { isDeepStrictEqual } from 'node:util'
 import type { FocusHudHandle, HostActivity, PluginHostContext } from '@toolbox/sdk'
 import { dayKey, isClockTime, localZone, wallToEpoch } from '../dates'
 import { decodeDocument, documentKeys, live, settingsDecoder, validZone } from '../model'
-import type { DocumentKey, Documents, Settings, Snapshot, SyncStatus, Todo } from '../model'
-import { GithubContents, githubErrorMessage, normalizePat, repositoryName, syncDocuments } from './githubSync'
-import type { SyncUpdate } from './githubSync'
+import type { DocumentKey, Documents, Settings, Snapshot, Todo } from '../model'
+import { GithubContents, githubErrorMessage } from './githubSync'
 import { canonical, merge } from './merge'
 import { disableLegacyAutoRules, rewardCatalogEmpty, revoke, seedPenalties, seedRewards } from './rewards'
 import { rolloverFocus } from './focus'
@@ -17,7 +16,6 @@ import { monotonicTs, todoEffectiveTs } from './timestamps'
 import { VaultManager, vaultPath } from './vault'
 
 const secretKey = 'github_pat'
-const focusCooldown = 15_000
 const flushTimeout = 2_500
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
 type ChangeOrigin = 'local' | 'cloud' | 'preferences'
@@ -30,14 +28,8 @@ export class TodoService {
   private docs!: Documents
   private settings!: Settings
   private pat?: string
-  private sync: SyncStatus = { running: false, warnings: {} }
   private chain = Promise.resolve()
-  private syncRun?: Promise<void>
-  private syncRequested = false
-  private lastSyncAttempt?: number
   private connection = new AbortController()
-  private debounce?: ReturnType<typeof setTimeout>
-  private syncTimer?: ReturnType<typeof setInterval>
   private reminderTimer?: ReturnType<typeof setTimeout>
   private backupTimer?: ReturnType<typeof setTimeout>
   private backupRun?: Promise<void>
@@ -115,7 +107,6 @@ export class TodoService {
     this.bindVault()
     await this.refreshVault(false)
     if (this.stopping) return
-    this.restartSyncTimer()
     this.hostActivity('focus')
     this.ctx.registerHotkey('quick-add', 'Ctrl+Alt+N', () => {
       this.quickAdd++
@@ -130,10 +121,8 @@ export class TodoService {
     this.focusHud?.dispose()
     this.focusHud = undefined
     this.vault?.stopWatching()
-    clearInterval(this.syncTimer)
     clearTimeout(this.reminderTimer)
     clearTimeout(this.backupTimer)
-    if (this.clearDebounce()) this.syncRequested = true
   }
 
   async stop() {
@@ -143,7 +132,6 @@ export class TodoService {
       await this.chain
       await this.vaultRun?.run
       await this.refreshVault(false, true)
-      await this.drainSync()
       await Promise.all([this.backupRun, this.chain])
     })().catch(error => this.warnSync(error))
     try {
@@ -162,10 +150,10 @@ export class TodoService {
   }
 
   private state(): Snapshot {
-    return { docs: this.docs, settings: this.settings, githubPaused: !!this.managed, hasPat: Boolean(this.pat), sync: this.sync,
+    return { docs: this.docs, settings: this.settings,
       today: this.today, quickAdd: this.quickAdd, focusHudHidden: this.focusHudHidden, revision: this.revision, canUndo: Boolean(this.undo), dueAlerts: this.dueAlerts,
       vault: { ...(this.vault?.status ?? { enabled: false, path: this.vaultDirectory(), lastSyncedAt: null, warning: null }) },
-      canSeed: rewardCatalogEmpty(this.docs.rewards) && (!this.settings.githubSyncEnabled || this.remoteEmpty) }
+      canSeed: rewardCatalogEmpty(this.docs.rewards) }
   }
 
   snapshot(): Snapshot { return structuredClone(this.state()) }
@@ -232,7 +220,7 @@ export class TodoService {
     if (documents.todos || documents.journals || scheduleSettingsChanged) this.scheduleReminder()
     const changedDocs = documentKeys.some(key => changes[key] !== undefined)
     if (changedDocs) this.vault?.request()
-    if (origin === 'local' && changedDocs) { this.scheduleSync(); this.ctx.cloud?.edited() }
+    if (origin === 'local' && changedDocs) this.ctx.cloud?.edited()
     return true
   }
 
@@ -273,6 +261,7 @@ export class TodoService {
         if (!current || canonical(current) !== canonical(action.after.get(previous.id))) throw new Error('待办已更新，无法撤销这次操作')
         draft.todos.todos[index] = { ...previous, updatedAt: monotonicTs(now, todoEffectiveTs(current)) }
       }
+      for (const e of draft.todos.completions) if (!e.revokedAt && action.after.get(e.todoId)?.updatedAt === e.revision) e.revokedAt = now
       revoke(draft.rewards, row => action.ledger.has(row.id), now)
       await this.write(draft, this.settings, 'local', now)
       this.undo = undefined
@@ -280,7 +269,7 @@ export class TodoService {
     })
   }
 
-  async configure(patch: Partial<Settings>, credential?: string | null) {
+  async configure(patch: Partial<Settings>) {
     const vaultChanged = await this.locked(async () => {
       const now = this.clock()
       const today = dayKey(now, this.zone)
@@ -314,39 +303,7 @@ export class TodoService {
         }
       }
       const settings = settingsDecoder({ ...this.settings, ...nextPatch })
-      if (settings.githubSyncRepo) settings.githubSyncRepo = repositoryName(settings.githubSyncRepo)
-      const pat = credential === undefined ? this.pat : credential === null ? undefined : normalizePat(credential) || undefined
-      if (credential === null) settings.githubSyncEnabled = false
-      if (settings.githubSyncEnabled && (!settings.githubSyncRepo || !pat)) throw new Error('启用同步需要私有仓库和访问令牌')
-      const previous = this.pat
-      if (credential !== undefined && pat !== previous) {
-        if (pat) await this.ctx.secrets.set(secretKey, pat)
-        else await this.ctx.secrets.delete(secretKey)
-      }
-      const changed = pat !== previous || settings.githubSyncRepo !== this.settings.githubSyncRepo || settings.githubSyncEnabled !== this.settings.githubSyncEnabled
-      if (changed) settings.lastSyncAt = null
-      try { await this.write(draftDocs, settings, reflectionReminderChanged ? 'local' : 'preferences', now) }
-      catch (error) {
-        if (pat !== previous) {
-          if (previous) await this.ctx.secrets.set(secretKey, previous)
-          else await this.ctx.secrets.delete(secretKey)
-        }
-        throw error
-      }
-      this.pat = pat
-      if (changed) {
-        const refreshing = this.reminderSync !== undefined
-        this.connection.abort()
-        this.connection = new AbortController()
-        this.syncRun = this.reminderSync = undefined
-        this.syncRequested = false
-        this.lastSyncAttempt = undefined
-        this.remoteEmpty = false
-        this.sync = { running: false, warnings: {} }
-        this.restartSyncTimer()
-        this.scheduleSync()
-        if (refreshing) this.hostActivity('focus')
-      }
+      await this.write(draftDocs, settings, reflectionReminderChanged ? 'local' : 'preferences', now)
       const vaultChanged = this.bindVault()
       this.publish()
       return vaultChanged
@@ -433,20 +390,9 @@ export class TodoService {
     this.publish()
   }
 
-  async testConnection(repo: string, pat?: string) {
-    const token = (pat === undefined ? undefined : normalizePat(pat)) || this.pat
-    if (!token) throw new Error('请填写 GitHub 访问令牌')
-    try {
-      await new GithubContents(repo, token, this.connection.signal, this.fetcher).assertPrivate()
-      return true
-    } catch (error) {
-      throw new Error(githubErrorMessage(error, token))
-    }
-  }
 
   seed() {
     return this.change(docs => {
-      if (this.settings.githubSyncEnabled && !this.remoteEmpty) throw new Error('请先同步并确认远端积分库为空')
       return seedRewards(docs.rewards)
     })
   }
@@ -456,65 +402,31 @@ export class TodoService {
   private get managed() { return this.ctx.cloud?.owns('todo') || this.ctx.cloud?.owns('habits') }
 
   async selectionChanged() {
-    if (this.managed) {
-      this.clearDebounce()
-      this.connection.abort()
-      await this.syncRun?.catch(() => {})
-      this.connection = new AbortController()
-      this.sync = { running: false, warnings: {} }
-    }
-    this.restartSyncTimer()
+    this.connection.abort()
+    this.connection = new AbortController()
     this.publish()
   }
 
   async legacy(scope: 'todo' | 'habits'): Promise<Documents | undefined> {
     this.connection.abort()
-    await this.syncRun?.catch(() => {})
     this.connection = new AbortController()
-    if (!this.settings.githubSyncEnabled) return
+    if (!this.settings.githubSyncRepo) throw Error('未找到旧仓库地址')
     if (!this.pat) throw Error('请核对原同步源')
     const api = new GithubContents(this.settings.githubSyncRepo, this.pat, this.connection.signal, this.fetcher)
     await api.assertPrivate()
-    const pull = async <K extends DocumentKey>(key: K, include = true) =>
-      (include ? (await api.pull(key))?.document : undefined) ?? decodeDocument(key, {})
-    return { todos: await pull('todos'), thoughts: await pull('thoughts', scope === 'todo'),
+    let found = false
+    const pull = async <K extends DocumentKey>(key: K, include = true) => {
+      const result = include ? await api.pull(key) : undefined
+      if (result) found = true
+      return result?.document ?? decodeDocument(key, {})
+    }
+    const documents = { todos: await pull('todos'), thoughts: await pull('thoughts', scope === 'todo'),
       journals: await pull('journals', scope === 'habits'), rewards: await pull('rewards', scope === 'todo') }
-  }
-
-  private syncConfigured() {
-    if (this.managed) return
-    return this.settings.githubSyncEnabled && this.settings.githubSyncRepo && this.pat
-  }
-
-  private restartSyncTimer() {
-    clearInterval(this.syncTimer)
-    this.syncTimer = this.syncConfigured() && !this.stopping
-      ? setInterval(() => this.backgroundSync(), 300_000) : undefined
-  }
-
-  private clearDebounce() {
-    const pending = this.debounce !== undefined
-    clearTimeout(this.debounce)
-    this.debounce = undefined
-    return pending
-  }
-
-  private scheduleSync() {
-    this.clearDebounce()
-    if (!this.syncConfigured()) return
-    if (this.stopping) this.syncRequested = true
-    else this.debounce = setTimeout(() => {
-      this.debounce = undefined
-      this.backgroundSync(true)
-    }, 3_000)
+    if (!found) throw Error('未找到可读的旧数据文件')
+    return documents
   }
 
   private warnSync(error: unknown, pat = this.pat) { console.warn('Todo sync:', githubErrorMessage(error, pat)) }
-
-  private backgroundSync(queue = false) {
-    const pat = this.pat
-    void this.requestSync(queue)?.catch(error => this.warnSync(error, pat))
-  }
 
   hostActivity(activity: HostActivity) {
     if (!this.ready || this.stopping) return
@@ -525,8 +437,7 @@ export class TodoService {
     }
     if (activity === 'resume') this.suspended = false
     if (this.suspended || this.reminderSync) return
-    const elapsed = this.clock() - (this.lastSyncAttempt ?? -Infinity)
-    const run = this.managed ? this.ctx.cloud?.sync() : this.syncRun ?? (elapsed < 0 || elapsed >= focusCooldown ? this.requestSync() : undefined)
+    const run = this.managed ? this.ctx.cloud?.sync() : undefined
     if (!run) {
       this.scheduleReminder()
       return
@@ -626,97 +537,7 @@ export class TodoService {
 
   async syncNow(): Promise<Snapshot> {
     if (this.managed) await this.ctx.cloud?.sync()
-    else if (!this.stopping) await this.drainSync(true)
     return this.snapshot()
   }
 
-  private async drainSync(force = false) {
-    const signal = this.connection.signal
-    while (this.ready && !signal.aborted) {
-      const pending = this.clearDebounce() || this.syncRequested
-      const run = force || pending ? this.requestSync(pending) : this.syncRun
-      if (!run) return
-      await run
-      force = false
-    }
-  }
-
-  private requestSync(queue = false) {
-    const pat = this.syncConfigured()
-    if (!this.ready || !pat || this.connection.signal.aborted) return
-    if (this.syncRun) {
-      if (queue) this.syncRequested = true
-      return this.syncRun
-    }
-    this.clearDebounce()
-    this.syncRequested = false
-    const signal = this.connection.signal, repo = this.settings.githubSyncRepo
-    const run = Promise.resolve().then(() => this.syncAll(repo, pat, signal)).finally(() => {
-      if (this.syncRun !== run) return
-      this.syncRun = undefined
-      if (this.syncRequested) this.backgroundSync()
-    })
-    this.syncRun = run
-    return run
-  }
-
-  private async syncAll(repo: string, pat: string, signal: AbortSignal) {
-    if (signal.aborted) return
-    this.remoteEmpty = false
-    this.sync = { running: true, warnings: {} }
-    this.publish()
-    const { warnings, remoteEmpty } = await syncDocuments(repo, pat, signal, this.fetcher, {
-      clock: this.clock,
-      docs: () => this.docs,
-      apply: (key, update) => this.applySync(key, update),
-    })
-    try {
-      if (!signal.aborted && !Object.keys(warnings).length) await this.locked(async () => {
-        if (signal.aborted) return
-        const now = this.clock()
-        if (await this.write(this.docs, { ...this.settings, lastSyncAt: now }, 'cloud', now)) this.publish()
-      }, true)
-    } catch (error) { warnings.connection = githubErrorMessage(error, pat) }
-    if (!signal.aborted) {
-      this.lastSyncAttempt = this.clock()
-      this.remoteEmpty = remoteEmpty
-      this.sync = { running: false, warnings }
-      this.publish()
-    }
-  }
-
-  private applySync<K extends DocumentKey>(key: K, update: SyncUpdate<K>) {
-    return this.locked(async () => {
-      const now = this.clock()
-      const today = dayKey(now, this.zone)
-      const previous = this.docs[key]
-      const { document, settled } = update(previous)
-      let nextSettings = this.settings
-      if (key === 'journals') {
-        const prevTime = (previous as Documents['journals']).reflectionReminderTime
-        const nextTime = (document as Documents['journals']).reflectionReminderTime
-        if (nextTime !== null && nextTime !== prevTime && nextSettings.reflectionRemindedOn === today) {
-          const scheduledAt = wallToEpoch(today, nextTime, this.zone)
-          if (scheduledAt !== null && scheduledAt > now) {
-            nextSettings = { ...nextSettings, reflectionRemindedOn: null }
-          }
-        }
-      } else if (key === 'todos') {
-        const prevHabits = new Map((previous as Documents['todos']).habits.map(item => [item.id, item.reminderTime]))
-        let habitRemindedOn: Record<string, string> | undefined
-        for (const item of (document as Documents['todos']).habits) {
-          if (item.reminderTime !== null && item.reminderTime !== prevHabits.get(item.id) && nextSettings.habitRemindedOn[item.id] === today) {
-            const scheduledAt = wallToEpoch(today, item.reminderTime, this.zone)
-            if (scheduledAt !== null && scheduledAt > now) {
-              habitRemindedOn ??= { ...nextSettings.habitRemindedOn }
-              delete habitRemindedOn[item.id]
-            }
-          }
-        }
-        if (habitRemindedOn) nextSettings = { ...nextSettings, habitRemindedOn }
-      }
-      if (await this.write({ ...this.docs, [key]: document }, nextSettings, 'cloud', now)) this.publish()
-      return settled
-    }, true)
-  }
 }

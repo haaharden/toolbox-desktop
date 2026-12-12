@@ -115,7 +115,8 @@ const version = (latest: number): Decoder<number> => (v, p) => {
   return n >= 1 && n <= latest ? n : invalid(p)
 }
 export const documents = {
-  todos: object({ version: version(6), categories: unique(category), todos: unique(todo), habits: unique(habit), memos: unique(memo),
+  todos: object({ version: version(6), categories: unique(category), todos: unique(todo),
+    completions: unique(object({id:string,todoId:string,text:string,time:integer,zone:string,revision:integer,revokedAt:nullableInt})), habits: unique(habit), memos: unique(memo),
     plans: unique(plan), stageFocus: defaultTo(stageFocus, () => stageFocus({})), inboxCollapsed: flag, memoLastTidiedAt: nullableInt }),
   thoughts: object({ version: version(1), thoughts: unique(thought) }),
   journals: object({ version: version(1), entries: unique(journal), reflectionTopics: unique(reflectionTopic),
@@ -145,10 +146,8 @@ export const live = <T extends { deletedAt: number | null }>(value: T) => value.
 export const planDone = (value: Plan) => value.done || value.status === 'completed'
 
 export interface Settings {
-  githubSyncEnabled: boolean
   githubSyncRepo: string
   showDone: boolean
-  lastSyncAt: number | null
   collapsedTasks: string[]
   habitRemindedOn: Record<string, string>
   reflectionReminderTime: string | null
@@ -165,13 +164,12 @@ const nonnegative: Decoder<number> = (v, p) => {
 }
 const focusTracker = object({ dayKey: text, todaySeconds: zero, monthKey: text, monthSeconds: zero,
   sessionStartedAt: omitUndefined(integer), runningStartedAt: nullableInt, pointsPerMinute: defaultTo(nonnegative, 1), settledDays: dates })
-export const settingsDecoder: Decoder<Settings> = (v, p) => object({ githubSyncEnabled: flag, githubSyncRepo: text, showDone: yes,
-  lastSyncAt: nullableInt, collapsedTasks: dates, habitRemindedOn: defaultTo((value, path) => Object.fromEntries(
+export const settingsDecoder: Decoder<Settings> = (v, p) => object({ githubSyncRepo: text, showDone: yes,
+  collapsedTasks: dates, habitRemindedOn: defaultTo((value, path) => Object.fromEntries(
     Object.entries(record(value, path)).map(([id, day]) => [id, string(day, path)])), () => ({})),
   reflectionReminderTime: nullableString, reflectionRemindedOn: nullableString,
   vaultEnabled: yes, vaultPath: text, morningResetDate: nullableString,
   customPointsMigrated: flag, focusTracker: defaultTo(focusTracker, () => focusTracker({})) })(v, p, true)
-export interface SyncStatus { running: boolean; warnings: Partial<Record<DocumentKey | 'connection', string>> }
 export interface VaultStatus { enabled: boolean; path: string; lastSyncedAt: number | null; warning: string | null }
 export interface DueAlerts {
   todos: { id: string; text: string; priority: Todo['priority']; strongAlert: boolean; firedAt: number }[]
@@ -179,6 +177,6 @@ export interface DueAlerts {
   reflection: { date: string; time: string; pendingCount: number; totalCount: number; firedAt: number } | null
 }
 export interface Snapshot {
-  docs: Documents; settings: Settings; githubPaused?: boolean; hasPat: boolean; sync: SyncStatus; canSeed: boolean; canUndo: boolean
+  docs: Documents; settings: Settings; canSeed: boolean; canUndo: boolean
   today: string; quickAdd: number; revision: number; focusHudHidden: boolean; vault: VaultStatus; dueAlerts: DueAlerts
 }

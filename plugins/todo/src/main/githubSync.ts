@@ -1,8 +1,5 @@
-import { setTimeout as delay } from 'node:timers/promises'
-import { decodeBytes, decodeDocument, documentKeys } from '../model'
-import type { DocumentKey, Documents, SyncStatus } from '../model'
-import { equivalentForUpload, forCloud, merge, preserveLocalFold } from './merge'
-import { disableLegacyAutoRules, rewardCatalogEmpty } from './rewards'
+import { decodeBytes } from '../model'
+import type { DocumentKey, Documents } from '../model'
 
 const cloudNames = { todos: 'sync-data.json', thoughts: 'thoughts.json', journals: 'journals.json', rewards: 'rewards.json' }
 const api = 'https://api.github.com/repos/'
@@ -26,7 +23,6 @@ export function githubErrorMessage(error: unknown, pat?: string) {
 }
 
 const freshRead: RequestInit = { cache: 'no-store', headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' } }
-const conflictDelays = [200, 500]
 
 export class GithubContents {
   private readonly url: string
@@ -76,92 +72,4 @@ export class GithubContents {
     return { sha: meta.sha, document: decodeBytes(key, bytes) }
   }
 
-  async push<K extends DocumentKey>(key: K, document: Documents[K], sha?: string) {
-    const path = cloudNames[key]
-    const response = await this.request('/contents/' + path, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: 'Sync Todo: ' + path, content: Buffer.from(JSON.stringify(document) + '\n', 'utf8').toString('base64'), sha }) })
-    if (response.ok) return true
-    if (response.status === 409) return false
-    if (response.status === 422) {
-      const reason = await response.text()
-      if (/\bsha\b/i.test(reason) && /missing|required|match|not supplied|wasn.t supplied|invalid|conflict|out of date/i.test(reason)) return false
-    }
-    throw new Error('写入失败（HTTP ' + response.status + '）')
-  }
-}
-
-export type SyncUpdate<K extends DocumentKey> = (local: Documents[K]) => { document: Documents[K]; settled: boolean }
-type SyncStore = {
-  clock: () => number
-  docs: () => Documents
-  apply: <K extends DocumentKey>(key: K, update: SyncUpdate<K>) => Promise<boolean>
-}
-
-export async function syncDocuments(repo: string, pat: string, signal: AbortSignal, fetcher: typeof fetch, store: SyncStore) {
-  const warnings: SyncStatus['warnings'] = {}
-  let remoteEmpty = false
-  try {
-    const client = new GithubContents(repo, pat, signal, fetcher)
-    await client.assertPrivate()
-    for (const key of documentKeys) {
-      if (signal.aborted) break
-      try {
-        if (await syncFile(client, key, signal, store)) remoteEmpty = true
-      } catch (error) {
-        warnings[key] = cloudNames[key] + ' · ' + githubErrorMessage(error, pat)
-      }
-    }
-  } catch (error) { warnings.connection = githubErrorMessage(error, pat) }
-  return { warnings, remoteEmpty }
-}
-
-async function syncFile<K extends DocumentKey>(client: GithubContents, key: K, signal: AbortSignal, store: SyncStore) {
-  const reconcile = (local: Documents[K], remote: Documents[K], now: number) => {
-    const result = merge(key, local, remote, now)
-    // The first pull can discover auto rules that were not present at local migration time.
-    if (key === 'rewards') disableLegacyAutoRules(result as Documents['rewards'], now)
-    return result
-  }
-  const candidate = (local: Documents[K], remote: Documents[K], now: number) => forCloud(key, reconcile(local, remote, now), remote)
-  let lastPulled: (() => Promise<boolean>) | undefined
-  const applyBeforeFailure = async (error: unknown) => {
-    if (!signal.aborted) await lastPulled?.()
-    throw error
-  }
-  for (let round = 0; round <= conflictDelays.length; round++) {
-    signal.throwIfAborted()
-    const pulled = await client.pull(key).catch(applyBeforeFailure)
-    signal.throwIfAborted()
-    const remote = pulled?.document ?? decodeDocument(key, {})
-    const now = store.clock()
-    const uploaded = candidate(store.docs()[key], remote, now)
-    const apply = () => store.apply(key, local => {
-      signal.throwIfAborted()
-      // Reapply the original remote snapshot to the latest local document before pruning either side's evidence.
-      const merged = reconcile(local, remote, now)
-      const latest = forCloud(key, merged, remote)
-      const document = (key === 'todos' ? preserveLocalFold(merged as Documents['todos'], local as Documents['todos']) : merged) as Documents[K]
-      return { document, settled: equivalentForUpload(key, latest, uploaded) }
-    })
-    // Keep the last decoded snapshot and its merge clock if a later request fails.
-    if (pulled) lastPulled = apply
-    if (!pulled || !equivalentForUpload(key, uploaded, remote)) {
-      const pushed = await client.push(key, uploaded, pulled?.sha).catch(applyBeforeFailure)
-      if (!pushed) {
-        const wait = conflictDelays[round]
-        if (wait === undefined) {
-          await lastPulled?.()
-          break
-        }
-        await delay(wait, undefined, { signal })
-        continue
-      }
-    }
-    if (await apply()) {
-      if (key !== 'rewards') return false
-      const rewards = uploaded as Documents['rewards']
-      return rewardCatalogEmpty(rewards) && !rewards.ledger.length && !rewards.settledUsageDays.length
-    }
-  }
-  throw new Error('三轮同步后文件仍在变更，请重试')
 }

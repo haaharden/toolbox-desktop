@@ -40,14 +40,31 @@ export function todoScope(id: Scope, service: TodoService): CloudAdapter {
     id, title: id === 'todo' ? '待办与积分' : '习惯与反思',
     ...(id === 'todo' ? { selectionChanged: () => service.selectionChanged() } : {}),
     snapshot: async () => project(id, service.snapshot().docs),
+    details: raw => {
+      const {todos,thoughts,rewards,journals} = decode(id,raw)
+      const file = (folder:string,key:string,title:string,rows:unknown[]) => ({ path:[folder],key,title:title+'.txt',
+        content:'仅含已同步的有效明细。旧记录可能缺少时区、撤销或历史，空缺不代表零。时间戳为 Unix 毫秒。\n' + rows.map(canonical).join('\n') + '\n' })
+      if (id==='todo') return [
+        file('待办','todo.current','当前任务',todos.todos.filter(r=>!r.deletedAt)),
+        file('待办','todo.events','逐次完成',todos.completions),
+        file('待办','todo.ideas','想法',thoughts.thoughts.filter(r=>!r.deletedAt)),
+        file('待办','todo.points','积分流水',rewards.ledger),
+      ]
+      const habits = todos.habits.filter(h=>!h.deletedAt)
+      return [file('习惯','habit.current','习惯清单',habits),
+        file('习惯','habit.days','逐日打卡',habits.flatMap(h=>[...new Set([...h.completedDates,...Object.keys(h.checkUpdatedAt)])].sort().map(day=>({id:h.id,name:h.name,day,done:h.completedDates.includes(day),updatedAt:h.checkUpdatedAt[day]??null})))),
+        file('反思','journal.entries','日记原文',journals.entries.filter(r=>!r.deletedAt)),
+        file('反思','journal.topics','反思主题',journals.reflectionTopics.filter(r=>!r.deletedAt))]
+    },
     describe: raw => {
       const { todos, journals, rewards } = decode(id, raw)
       return id === 'habits' ? `${todos.habits.length} 个习惯，${journals.entries.length} 篇日记` :
         `${todos.todos.length} 条待办，${todos.plans.length} 个规划，${rewards.ledger.length} 条流水`
     },
     async reconcile(local, heads, first, files, restore) {
-      const legacy = first && await service.legacy(id).catch(() => { throw Error('legacy-github') })
+      const legacy = first && files.importLegacy && await service.legacy(id).catch(() => { throw Error('legacy-github') })
       files.check()
+      if (legacy) await files.archive?.('github',project(id,legacy))
       return reconcile(id, restore ?? local, restore ? [] : legacy ? [project(id, legacy), ...heads] : heads, service.clock())
     },
     async apply(before, result, check) {

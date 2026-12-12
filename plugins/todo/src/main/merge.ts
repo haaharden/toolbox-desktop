@@ -114,6 +114,10 @@ function mergeTodos(a: Documents['todos'], b: Documents['todos'], now: number): 
   const common = new Set(left.habits.map(item => item.id).filter(id => rightIds.has(id)))
   return {
     version: 6, categories: recent(union(a.categories, b.categories, mergeCategory), now).sort(idOrder),
+    completions: union(a.completions,b.completions,(a,b) => {
+      for (const k of ['revokedAt','time','zone','text'] as const) if (a[k] !== b[k]) return (a[k] ?? 0) > (b[k] ?? 0) ? a : b
+      return a
+    }).sort((a,b)=>a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     todos: recent(union(left.todos, right.todos, pickTodo), now).sort(newest),
     habits: recent(habits, now).map(value => common.has(value.id) ? value : { ...value, ...mergeHabitCheckins(value, value, now) }).sort(newest),
     memos: recent(union(a.memos, b.memos, pickMemo), now).sort(newest),

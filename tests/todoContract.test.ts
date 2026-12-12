@@ -51,7 +51,8 @@ describe('shared mobile/Desktop Todo goldens', () => {
       for (const id of [fixture.manualToggleId, fixture.lastChildToggleId]) {
         const docs = Object.fromEntries(documentKeys.map(key => [key, decodeDocument(key, key === 'todos' ? fixture.initial : {})])) as Documents
         toggleTodo(docs, id, now, fixture.localTimeZone)
-        expect(docs.todos).toEqual(expected)
+        expect({...docs.todos,completions:[]}).toEqual(expected)
+        expect(docs.todos.completions.some(e=>e.todoId==='parent' && !e.revokedAt)).toBe(true)
         expect(docs.todos.todos.find(item => item.id === fixture.manualToggleId)?.reminder?.nextAt).toBe(fixture.expectedNextAt)
       }
     } else if (name === 'ergonomic-fields-merge.json' || name === 'custom-points-reflections.json') {

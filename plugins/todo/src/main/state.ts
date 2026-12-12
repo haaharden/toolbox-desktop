@@ -19,6 +19,9 @@ export function toggleTodo(docs: Documents, id: string, now: number, zone: strin
   const markTodo = (value: Todo, done: boolean) => {
     // Completing the last subtask can reset it in the same transaction if its parent repeats.
     const updatedAt = stamps.get(value) ?? monotonicTs(now, todoEffectiveTs(value))
+    if (!value.done && !stamps.has(value) && (done || value.id === id || value.reminder?.nextAt !== null && !!value.reminder)) {
+      docs.todos.completions.push({id:value.id+':'+updatedAt,todoId:value.id,text:value.text,time:now,zone,revision:updatedAt,revokedAt:null})
+    }
     stamps.set(value, updatedAt)
     Object.assign(value, { done, doneAt: done ? updatedAt : null, updatedAt })
   }
@@ -27,6 +30,8 @@ export function toggleTodo(docs: Documents, id: string, now: number, zone: strin
     markTodo(value, true)
   }
   const reopen = (value: Todo) => {
+    const event = docs.todos.completions.filter(e=>e.todoId===value.id && e.revokedAt===null).sort((a,b)=>b.revision-a.revision)[0]
+    if (event) event.revokedAt=now
     revokeTodo(docs.rewards, value.id, now)
     markTodo(value, false)
   }

@@ -4,7 +4,7 @@
 
 | 文件 | `version` | 同步字段 |
 | --- | --- | --- |
-| `sync-data.json` | 6 | `categories`、`todos`、`habits`、`memos`、`plans`、`stageFocus`、`inboxCollapsed`、`memoLastTidiedAt` |
+| `sync-data.json` | 6 | `categories`、`todos`、`habits`、`memos`、`plans`、`stageFocus`、`inboxCollapsed`、`memoLastTidiedAt`、`completions` |
 | `thoughts.json` | 1 | `thoughts` |
 | `journals.json` | 1 | `entries`、`reflectionTopics`、`reflectionReminderTime`、`reflectionReminderUpdatedAt` |
 | `rewards.json` | 1 | `rules`、`rewards`、`ledger`、`settledUsageDays` |
@@ -64,6 +64,10 @@ Todo 的 `planScope` 取 `day/backlog/week/month` 或 `null`。DAY 的 `planTarg
 | `settledUsageDays` | 取并集并按日期升序，保留最后 180 天键 |
 
 字符串排序均按 UTF-16 码元。以上是存储及传输顺序，手机待办、规划、思考及日记各有自己的视图排序，分类和习惯列表中直接消费数组的视图按同步后的顺序展示。数组顺序参与上传等价判断，JSON 对象属性顺序不参与。固定 `nowMs`，对于任意输入 `merge(A,B) == merge(B,A)`。`merge(A,A) == A` 对已规范化输入成立。乱序、旧版本和超出保留窗口的输入在第一次合并时规范化，结果再与自身合并完全相等。两端使用同一契约后，收敛的云文档保持零写入。
+
+## 实际完成记录
+
+v6 的可选扩展 completions 默认为空数组。每项含 id、todoId、text、time、zone、revision、revokedAt。id 由任务 ID、冒号、该次实际完成后的 updatedAt 组成。time 是事件毫秒，zone 为设备时区，revision 是此次写入版本。撤销时保留该行并设置 revokedAt。按 id 去重，优先保留较晚的撤销，再比较 time、zone、text。统计只取 revokedAt 为空的行。重复任务每次实际完成单记，旧版缺少的过程不回填。此数组只属于 todo 分组。旧 golden 文件保持原字节。
 
 ## 习惯打卡
 
