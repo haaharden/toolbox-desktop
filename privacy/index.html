@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>隐私权政策 - Toolbox Reader</title>
+    <meta
+      name="description"
+      content="Toolbox Reader 隐私权政策：适用于阅读、网页收藏和书库同步功能。"
+    />
+    <link rel="icon" href="../icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="../styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="wrap header-inner">
+        <a class="brand" href="../">
+          <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <rect x="6" y="4" width="20" height="24" rx="3" fill="#1E4637" />
+            <path d="M10.5 4v24" stroke="#2E604C" stroke-width="1.5" />
+            <rect x="13.5" y="9.5" width="9" height="1.8" rx="0.9" fill="#E7EFE9" />
+            <rect x="13.5" y="13.5" width="6.5" height="1.8" rx="0.9" fill="#B9CEC0" />
+            <path d="M18 24v6l2.5-2 2.5 2v-6H18Z" fill="#2E604C" />
+          </svg>
+          <span>Toolbox Reader</span>
+        </a>
+        <nav class="site-nav" aria-label="主导航">
+          <a href="../">首页</a>
+          <a href="./" aria-current="page">隐私权政策</a>
+          <a href="../terms/">服务条款</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="site-main">
+      <div class="wrap">
+        <article class="folio">
+          <div class="doc-body prose">
+            <h1 class="page-title">隐私权政策</h1>
+            <p class="doc-lead">本政策适用于 Toolbox Reader 的阅读、网页收藏和书库同步功能。</p>
+
+            <nav class="toc" aria-label="目录">
+              <ul class="toc-list">
+                <li><a href="#local-storage">本机存储与网页收藏</a></li>
+                <li><a href="#google-user-data">Google 用户数据的访问和用途</a></li>
+                <li><a href="#other-sync">其他同步方式</a></li>
+                <li><a href="#retention-deletion">数据保留、撤销和删除</a></li>
+                <li><a href="#contact">联系</a></li>
+              </ul>
+            </nav>
+
+            <section class="doc-section" id="local-storage">
+              <h2><a href="#local-storage">本机存储与网页收藏</a></h2>
+              <p>
+                导入的文件、文章、配图、书架、阅读位置和排版偏好保存在设备上。收藏网页时，应用会请求你指定的网页和文章引用的图片。相关网站可能收到你的网络地址和访问请求。包含私人访问参数的链接可能随书目保存，请谨慎选择。
+              </p>
+            </section>
+
+            <section class="doc-section" id="google-user-data">
+              <h2><a href="#google-user-data">Google 用户数据的访问和用途</a></h2>
+              <p>
+                选择 Google Drive 并授权后，应用使用 <code>drive.appdata</code> 权限，读取和写入你本人 Google Drive 中此应用的专用数据目录。该权限不允许应用浏览你的其他云盘文件。
+              </p>
+              <p>
+                为实现跨设备阅读，应用会同步导入的 EPUB 和 TXT 文件、收藏的文章及配图、书名、来源网址、阅读位置、修改时间、书目校验信息和用于合并进度的设备标识。首次连接会合并本地和云端书架。客户端直接与 Google Drive 传输书库内容，设备系统或客户端在本机管理授权信息。Google 用户数据仅用于提供这些功能，不用于广告、出售或训练通用人工智能模型。从 Google API 获取的信息在使用和传输时遵循 <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API 服务用户数据政策</a>，包括受限使用要求。
+              </p>
+            </section>
+
+            <section class="doc-section" id="other-sync">
+              <h2><a href="#other-sync">其他同步方式</a></h2>
+              <p>
+                选择 WebDAV 时，应用会将书库同步到你指定的服务器。已下载到本机的内容在切换同步服务后也可能上传至新服务，请只连接你信任的服务器。选择仅本机时，应用不再与所选云端同步。切换服务不会自动删除原云端副本。
+              </p>
+            </section>
+
+            <section class="doc-section" id="retention-deletion">
+              <h2><a href="#retention-deletion">数据保留、撤销和删除</a></h2>
+              <p>
+                云端数据可能包含历史进度记录，直至相应应用数据被删除。本地副本保留至清除相关应用数据。你可以在 <a href="https://myaccount.google.com/connections">Google 账号的第三方连接</a> 撤销访问权限。撤销授权不会自动删除现有文件。若要删除 Google Drive 中的应用数据，请先在各设备停用同步并备份，再到 Google Drive 的设置里查看「管理应用」下此应用的隐藏数据删除选项。WebDAV 文件由你在所选服务中管理。仅删除云端副本不会清除已下载到其他设备的内容，重新连接后可能再次上传。
+              </p>
+            </section>
+
+            <section class="doc-section" id="contact">
+              <h2><a href="#contact">联系</a></h2>
+              <p>
+                涉及个人数据的问题请使用 Google 授权页面所列的用户支持邮箱。一般问题可在 <a href="https://github.com/haaharden/toolbox-desktop/issues">项目反馈页</a> 提出。请勿在公开反馈中附上私人书籍、含授权信息的网址、登录凭据或个人资料。
+              </p>
+            </section>
+          </div>
+        </article>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap footer-inner">
+        <span class="footer-brand">Toolbox Reader</span>
+        <nav class="footer-nav" aria-label="页脚导航">
+          <a href="../">首页</a>
+          <a href="./">隐私权政策</a>
+          <a href="../terms/">服务条款</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>
