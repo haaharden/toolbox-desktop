@@ -29,6 +29,8 @@ npm start
 
 打开「全局设置 → 云同步 → 连接 Google Drive」。同一设备只登录一次，核对要合并的内容再确认。电脑支持待办与积分、习惯与反思、阅读。饮食与照片在 Android 设备间同步。各组可以独立关闭，不需要 GitHub 私库或个人令牌。软件更新仍使用原 GitHub Release 源。
 
+升级后需重新授权。首次确认前可按组选择只读迁入旧库。普通私人目录使用 `drive.file`，旧隐藏区仅在迁入时按需授权。餐照交给 Dot 和阅读收件都需单独开启。真实账号的识图和自动写回需先按[试运行说明](docs/dot.md)验证。
+
 参阅[迁移、恢复和插件接入](docs/drive.md)与[跨端协议和样本](contract/drive/sync-contract.md)。
 
 v0.3 沿用 v0.2 的 `settings.json`、`window.json`、`<userData>/plugins/todo/data` 与 `<userData>/secrets/todo`。插件启用开关迁移至 `plugins-state.json`，旧文件不会被删除。Todo 同步继续以 `contract/sync-contract.md` 和 `contract/golden/` 为跨端契约。
