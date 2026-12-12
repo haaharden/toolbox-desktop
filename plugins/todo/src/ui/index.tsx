@@ -95,18 +95,20 @@ function WorkspaceNav({
   return <aside data-todo-sidebar data-sidebar-collapsed={collapsed} style={sidebarStyle}
     className={'relative grid min-w-0 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 gap-y-1.5 border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-rail)] px-3 py-2 min-[840px]:flex min-[840px]:min-h-0 min-[840px]:w-[var(--todo-sidebar-w)] min-[840px]:flex-col min-[840px]:gap-4 min-[840px]:border-r min-[840px]:border-b-0 min-[840px]:py-4 ' +
       (collapsed ? 'min-[840px]:px-1.5' : 'min-[840px]:items-stretch')}>
-    <div className={'flex min-w-0 shrink-0 items-center gap-1 ' + (collapsed ? 'min-[840px]:flex-col' : '')}>
-      <button type="button" aria-label="打开命令搜索" title="搜索与命令 (Ctrl+K)" data-palette-trigger disabled={!state} onClick={onOpenPalette}
-        className={railControl + ' h-8 min-w-0 flex-1 gap-2 !justify-start bg-[var(--tb-surface-2)] px-2.5 ' +
-          (collapsed ? 'min-[840px]:w-9 min-[840px]:!justify-center min-[840px]:bg-transparent min-[840px]:px-0' : '')}>
-        <Icon name="search" className="size-[15px]" />
+    <div className={'group/search flex min-w-0 shrink-0 items-center rounded-[9px] bg-[var(--tb-nav-hover)] [-webkit-app-region:no-drag] ' +
+      (collapsed ? 'min-[840px]:flex-col min-[840px]:gap-1 min-[840px]:bg-transparent' : '')}>
+      <button type="button" aria-label="打开命令搜索" title="搜索与命令 (Ctrl+K)" aria-keyshortcuts="Control+K" data-palette-trigger disabled={!state} onClick={onOpenPalette}
+        className={railControl + ' h-8 min-w-0 flex-1 !justify-start gap-2 px-2.5 ' +
+          (collapsed ? 'min-[840px]:w-9 min-[840px]:!justify-center min-[840px]:px-0' : 'min-[840px]:gap-3 min-[840px]:px-3 min-[840px]:text-[13.5px]')}>
+        <Icon name="search" className="size-4" />
         <span className={'truncate' + railLabel}>搜索</span>
-        <kbd className={'ml-auto hidden shrink-0 whitespace-nowrap font-[inherit] text-[11px] text-[var(--tb-muted)] min-[430px]:block ' + (collapsed ? 'min-[840px]:hidden' : '')}>Ctrl K</kbd>
       </button>
       <button type="button" data-sidebar-toggle aria-label={collapsed ? '展开侧栏' : '折叠侧栏'} aria-expanded={!collapsed}
-        onClick={onToggleCollapsed} className={railControl + ' hidden w-7 min-[840px]:flex ' + (collapsed ? 'min-[840px]:order-first' : '')}
+        onClick={onToggleCollapsed} className={railControl + ' hidden min-[840px]:flex ' + (collapsed
+          ? 'min-[840px]:order-first min-[840px]:w-9'
+          : 'w-8 transition-opacity duration-150 [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover/search:opacity-100 group-has-focus-visible/search:opacity-100 motion-reduce:transition-none')}
         title={collapsed ? '展开侧栏' : '折叠侧栏'}>
-        <Icon name="collapse" className={'size-3.5 ' + (collapsed ? 'rotate-180' : '')} />
+        <Icon name="chevron" className={collapsed ? 'size-4' : 'size-3.5 rotate-180'} />
       </button>
     </div>
 

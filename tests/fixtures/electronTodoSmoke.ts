@@ -94,15 +94,20 @@ export async function todoSmoke() {
     await until('getComputedStyle(' + query('[data-desk-todo]') + ').colorScheme === ' + JSON.stringify(mode))
   }
   const shotDir = process.env.TOOLBOX_SMOKE_SCREENSHOT_DIR?.trim()
-  async function shot(name: string) {
+  async function shot(name: string, sidebarHeader = false) {
     if (!shotDir) return
     const target = resolve(shotDir)
     await mkdir(target, { recursive: true })
     await evaluate("document.querySelectorAll('[popover][role=status] button').forEach(node => node.click())")
-    contents.sendInputEvent({ type: 'mouseMove', x: 950, y: 765 })
+    if (!sidebarHeader) contents.sendInputEvent({ type: 'mouseMove', x: 950, y: 765 })
     await setTimeout(240)
     await painted()
-    const frame = await contents.capturePage()
+    const region = sidebarHeader ? await evaluate<Electron.Rectangle>(`(() => {
+      const { x, y, width } = document.querySelector('[data-todo-sidebar]').getBoundingClientRect()
+      const { bottom } = document.querySelector('[data-domain="tasks"]').getBoundingClientRect()
+      return { x, y, width, height: Math.ceil(bottom - y) + 4 }
+    })()`) : undefined
+    const frame = await contents.capturePage(region)
     assert(!frame.isEmpty())
     await writeFile(join(target, name + '.png'), frame.toPNG())
   }
@@ -191,9 +196,22 @@ export async function todoSmoke() {
   await click('[data-meal-all]')
   await until('document.querySelectorAll("[data-meal]").length === 4')
   await until('document.querySelectorAll("[data-meal-thumb] img").length === 4')
+  const search = '[data-palette-trigger]'
+  const toggle = '[data-sidebar-toggle]'
   for (const width of [440, 840, 1240]) {
     await bounds(width, 700)
     await assertNoOverflow()
+    assert.equal(await evaluate(`(() => {
+      const btn = ${query(search)}, toggle = ${query(toggle)}
+      const label = btn.querySelector('span')
+      if (btn.textContent.trim() !== '搜索' || !btn.title.includes('Ctrl+K') ||
+          label.scrollWidth > label.clientWidth || label.clientWidth < 20) return false
+      if (innerWidth < 840) return !toggle.offsetWidth
+      const item = document.querySelector('[data-domain="tasks"]')
+      const left = (el, selector) => el.querySelector(selector).getBoundingClientRect().left
+      return ['svg', 'span'].every(selector => left(btn, selector) === left(item, selector)) &&
+        toggle.offsetWidth >= 32 && toggle.getBoundingClientRect().right < left(document, '[data-sidebar-resizer]')
+    })()`), true, 'Search should align with navigation and leave the resize handle clear at width ' + width)
     assert.equal(await evaluate(`[...document.querySelectorAll('[data-meal-thumb]')].every(thumb => {
       const img = thumb.querySelector('img')
       return img && img.width > 0 && img.width <= 96 && img.height > 0 && img.height <= 80 &&
@@ -211,11 +229,37 @@ export async function todoSmoke() {
     }
     await shot('meal-' + width)
   }
-  await click('[data-sidebar-toggle]')
+  const toggleOpacity = 'getComputedStyle(' + query(toggle) + ').opacity'
+  contents.focus()
+  contents.sendInputEvent({ type: 'mouseMove', x: 600, y: 380 })
+  if (await evaluate('matchMedia("(hover:hover) and (pointer:fine)").matches')) {
+    await until(toggleOpacity + ' === "0"', 'idle collapse arrow hidden')
+    await shot('sidebar-idle', true)
+    const point = await evaluate<{ x: number; y: number }>(`(() => {
+      const { left, top } = ${query(search)}.getBoundingClientRect()
+      return { x: Math.round(left + 20), y: Math.round(top + 16) }
+    })()`)
+    contents.sendInputEvent({ type: 'mouseMove', ...point })
+    await until(toggleOpacity + ' === "1"', 'hovering search reveals the collapse arrow')
+    await shot('sidebar-hover', true)
+    contents.sendInputEvent({ type: 'mouseMove', x: 600, y: 380 })
+    await until(toggleOpacity + ' === "0"')
+  } else {
+    await until(toggleOpacity + ' === "1"', 'touch devices always show the collapse arrow')
+  }
+  await evaluate(query(search) + '.focus()')
+  contents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' })
+  contents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' })
+  await until(toggleOpacity + ' === "1"', 'keyboard focus reveals the collapse arrow')
+  await until('document.activeElement === ' + query(toggle))
+  contents.sendInputEvent({ type: 'keyDown', keyCode: 'Space' })
+  contents.sendInputEvent({ type: 'keyUp', keyCode: 'Space' })
   await wait('[data-sidebar-collapsed="true"]')
+  assert.equal(await evaluate(toggleOpacity), '1')
+  assert.equal(await evaluate(query(toggle) + '.ariaLabel'), '展开侧栏')
   await assertNoOverflow()
   await shot('meal-rail')
-  await click('[data-sidebar-toggle]')
+  await click(toggle)
   await wait('[data-sidebar-collapsed="false"]')
   await bounds(440, 540)
   await click('[data-domain="tasks"]')
@@ -573,20 +617,6 @@ export async function todoSmoke() {
   await show('thinking')
   await wait('textarea[aria-label="思考正文"]')
   assert.equal(await evaluate(`${query(workspace)}.textContent.includes('每日复盘')`), false)
-  const paletteMetrics = await evaluate<{ btnOverflow: number; labelText: string; labelOverflow: number; labelWidth: number; kbdHeight: number }>(`(() => {
-    const btn = document.querySelector('[data-palette-trigger]');
-    const label = btn.querySelector('span');
-    const kbd = btn.querySelector('kbd');
-    return {
-      btnOverflow: btn.scrollWidth - btn.clientWidth,
-      labelText: label.textContent.trim(),
-      labelOverflow: label.scrollWidth - label.clientWidth,
-      labelWidth: label.getBoundingClientRect().width,
-      kbdHeight: kbd.getBoundingClientRect().height,
-    };
-  })()`)
-  assert(paletteMetrics.btnOverflow === 0 && paletteMetrics.labelText === '搜索' && paletteMetrics.labelOverflow === 0 && paletteMetrics.labelWidth >= 20 && paletteMetrics.kbdHeight <= 22,
-    'sidebar search button should show full 搜索 label and single-line Ctrl K: ' + JSON.stringify(paletteMetrics))
   const editMetrics = await evaluate<{ articleWidth: number; textareaWidth: number; headerPadLeft: string; bodyPadLeft: string; bodyPadRight: string }>(`(() => {
     const article = document.querySelector('[data-thought-detail]');
     const header = article.querySelector('header');
@@ -729,9 +759,15 @@ export async function todoSmoke() {
   }
   await click('[aria-label="收起添加栏"]')
   await bounds(1320, 700)
-  await click('[data-palette-trigger]')
+  await click(search)
   await wait('[data-command-palette]')
   assert.equal(await evaluate(`${query('[data-command-palette]')}.textContent.includes('雷达')`), false)
+  await click('[aria-label="关闭命令搜索"]')
+  await until('!' + query('[data-command-palette]'))
+  await evaluate(query(search) + '.focus()')
+  contents.sendInputEvent({ type: 'keyDown', keyCode: 'K', modifiers: ['control'] })
+  contents.sendInputEvent({ type: 'keyUp', keyCode: 'K', modifiers: ['control'] })
+  await wait('[data-command-palette]')
   await click('[aria-label="关闭命令搜索"]')
   assert.deepEqual(errors, [])
   console.log('Electron ' + process.versions.electron + ' | ' + domains.length + ' Todo views, meal updates and edit conflicts, Today quick scoring at 9 widths with 0px horizontal overflow, quick-add reminders, standalone focus, daily rituals, instant revoke, and isolated Vault passed')
