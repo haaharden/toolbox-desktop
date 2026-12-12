@@ -59,7 +59,15 @@ export async function focusHudSmoke() {
   const main = host.win.window
   const mainJS = (script: string) => main.webContents.executeJavaScript(script)
   const snapshot = () => host.manager.invoke('todo', host.manager.list()[0]!.revision, 'state', {}) as Promise<Snapshot>
-  const clickMain = (selector: string) => mainJS('document.querySelector(' + JSON.stringify(selector) + ').click()')
+  // HUD teardown can finish before React has applied the new snapshot and cleared pending.
+  const clickFocus = async (label: '开始专注' | '停止专注') => {
+    await until(() => mainJS(`(() => {
+      const button = document.querySelector('[data-focus-toggle]:enabled')
+      if (button?.textContent.trim() !== ${JSON.stringify(label)}) return false
+      button.click()
+      return true
+    })()`), 'enabled ' + label)
+  }
   const getHud = () => BrowserWindow.getAllWindows().find(w => w !== main && w.isVisible())
   async function visibleHud() {
     await until(() => !!getHud(), 'visible window')
@@ -165,12 +173,12 @@ export async function focusHudSmoke() {
   await tap('[aria-label="停止专注"]')
   await until(() => hud.isDestroyed(), 'stop in HUD')
   assert.equal((await snapshot()).settings.focusTracker.runningStartedAt, null)
-  await clickMain('[data-focus-toggle]')
+  await clickFocus('开始专注')
   hud = await visibleHud()
   assert.match(await js('document.querySelector("[role=timer]").textContent'), /^00:\d\d$/)
-  await clickMain('[data-focus-toggle]')
+  await clickFocus('停止专注')
   await until(() => hud.isDestroyed(), 'stop in main')
-  await clickMain('[data-focus-toggle]')
+  await clickFocus('开始专注')
   hud = await visibleHud()
   const closed = once(main, 'closed', { signal: AbortSignal.timeout(5000) })
   main.close()

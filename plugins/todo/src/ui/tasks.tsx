@@ -191,8 +191,12 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, move, toast, 
           onClick={e => { e.stopPropagation(); clearTimeout(timer.current); if (!e.detail) open(); else if (e.detail === 1) timer.current = setTimeout(open, 220) }}
           onDoubleClick={e => { e.stopPropagation(); clearTimeout(timer.current); setDraft(task.text); setEditing(true) }}>{task.text}</button>}
         <div className="mt-[1px] ml-auto flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-1.5 text-[11.5px] text-[var(--tb-muted)]">
-          {task.reminder && <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2 py-[2px] text-[11px] leading-tight tabular-nums text-[var(--tb-muted)]">
-            <Icon name="clock" className="size-3 text-[var(--tb-subtle)]" />
+          {task.reminder && <span title={task.strongAlert ? '手机闹钟级强提醒' : '普通提醒'} data-reminder-kind={task.strongAlert ? 'alarm' : 'normal'}
+            className={'inline-flex shrink-0 items-center gap-1 rounded-full border border-solid px-2 py-[2px] text-[11px] leading-tight tabular-nums ' +
+              (task.strongAlert ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] font-medium text-[var(--tb-warm)]' :
+                'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)]')}>
+            <Icon name={task.strongAlert ? 'bell' : 'clock'} className="size-3" />
+            {task.strongAlert && '强提醒'}
             {reminderTime != null ? localTime.format(reminderTime) : task.reminder.time}
           </span>}
           {plan && <span className="max-w-[12rem] truncate rounded-full bg-[var(--tb-surface-2)] px-2 py-[2px] text-[11px] leading-tight text-[var(--tb-muted)]" title={plan}>{plan}</span>}

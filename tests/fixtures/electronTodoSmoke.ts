@@ -150,7 +150,7 @@ export async function todoSmoke() {
   await wait(quickTrigger)
   assert.equal(await evaluate('!!' + query(quickBar)), false, 'quick-add composer should be collapsed by default to save space')
   assert.deepEqual(await evaluate('[...document.querySelectorAll("[data-domain]")].map(node => [node.dataset.domain,node.textContent.trim()])'), [
-    ['tasks', '待办0'], ['plans', '规划0'], ['meals', '饮食'], ['reflections', '反思0'], ['thinking', '思考0'], ['points', '积分'],
+    ['tasks', '待办'], ['plans', '规划'], ['meals', '饮食'], ['reflections', '反思'], ['thinking', '思考'], ['points', '积分'],
   ])
   await assertNoOverflow()
   assert.equal(await evaluate(`!!document.querySelector('[data-north-star], [data-domain="radar"], [data-evening-reflection-bar]')`), false)
@@ -161,8 +161,12 @@ export async function todoSmoke() {
   const jpeg = await evaluate<string>('document.createElement("canvas").toDataURL("image/jpeg").split(",")[1]')
   await todoRpc('saveMeal', { mealType: 'lunch', note: '午饭', jpeg })
   const firstMeal = async () => (await todoRpc<{ id: string; updatedAt: number }[]>('listMeals'))[0]!
+  await wait('[data-meal-thumb] img')
   await click('[data-meal]')
   await has('dialog[open]', '午饭')
+  await click('[aria-label="查看大图"]')
+  await wait('dialog[open] img[alt="餐照原图"]')
+  await click('[aria-label="关闭大图"]')
   await todoRpc('saveMeal', { ...await firstMeal(), note: '手机更新' })
   await has('dialog[open]', '手机更新')
   await button('编辑', 'dialog[open]')
@@ -173,6 +177,47 @@ export async function todoSmoke() {
   await button('保存', 'dialog[open]')
   await has('dialog[open]', '已更改')
   await button('取消', 'dialog[open]')
+  const yesterday = new Date()
+  yesterday.setDate(yesterday.getDate() - 1)
+  yesterday.setHours(8, 30, 0, 0)
+  await todoRpc('saveMeal', { mealType: 'breakfast', note: '燕麦、牛奶和水果', capturedAt: yesterday.getTime(), jpeg })
+  yesterday.setHours(12, 30)
+  await todoRpc('saveMeal', { mealType: 'lunch', note: '青菜配米饭', capturedAt: yesterday.getTime(), jpeg })
+  yesterday.setHours(18, 30)
+  await todoRpc('saveMeal', { mealType: 'dinner', note: '番茄鸡蛋面', capturedAt: yesterday.getTime(), jpeg })
+  await until('document.querySelectorAll("[data-meal-day]").length === 2')
+  await click('[data-meal-today]')
+  await until('document.querySelectorAll("[data-meal]").length === 1')
+  await click('[data-meal-all]')
+  await until('document.querySelectorAll("[data-meal]").length === 4')
+  await until('document.querySelectorAll("[data-meal-thumb] img").length === 4')
+  for (const width of [440, 840, 1240]) {
+    await bounds(width, 700)
+    await assertNoOverflow()
+    assert.equal(await evaluate(`[...document.querySelectorAll('[data-meal-thumb]')].every(thumb => {
+      const img = thumb.querySelector('img')
+      return img && img.width > 0 && img.width <= 96 && img.height > 0 && img.height <= 80 &&
+        thumb.closest('[data-meal]').getBoundingClientRect().height < 135
+    })`), true, 'Meal thumbnails must remain bounded at width ' + width)
+    const yesterdayTiles = await evaluate<{ left: number; top: number }[]>(`Array.from(document.querySelectorAll('[data-meal-day]')[1].querySelectorAll('[data-meal]'), tile => {
+      const { left, top } = tile.getBoundingClientRect()
+      return { left, top }
+    })`)
+    assert.equal(yesterdayTiles[0]!.top, yesterdayTiles[1]!.top, 'same-day meals should line up horizontally at ' + width)
+    assert(yesterdayTiles[0]!.left < yesterdayTiles[1]!.left)
+    if (width >= 840) {
+      assert.equal(yesterdayTiles[0]!.top, yesterdayTiles[2]!.top, 'dinner must fit the same row at ' + width)
+      assert(yesterdayTiles[1]!.left < yesterdayTiles[2]!.left)
+    }
+    await shot('meal-' + width)
+  }
+  await click('[data-sidebar-toggle]')
+  await wait('[data-sidebar-collapsed="true"]')
+  await assertNoOverflow()
+  await shot('meal-rail')
+  await click('[data-sidebar-toggle]')
+  await wait('[data-sidebar-collapsed="false"]')
+  await bounds(440, 540)
   await click('[data-domain="tasks"]')
   await wait(quickTrigger)
 
@@ -253,8 +298,11 @@ export async function todoSmoke() {
   await wait('dialog[open] input[name="vaultPath"]')
   assert.equal(await evaluate('document.querySelector("dialog[open]").textContent.includes("双向同步中") && document.querySelector("dialog[open]").textContent.includes("打开明文目录")'), true,
     'settings dialog should retain Vault status and open directory entry')
-  await button('取消', 'dialog[open]')
+  await button('云同步设置', 'dialog[open]')
+  await wait('[data-cloud-settings]')
   await until('!' + query('dialog[open]'))
+  await click('[data-settings-back]')
+  await wait('[data-todo-workspace="tasks"]')
 
   // Verify setting evening reflection reminder via compact right-column TimePicker control.
   const todayReflectionReminder = '[data-today-reflections] [data-reflection-reminder]'
@@ -328,9 +376,13 @@ export async function todoSmoke() {
   await has(task(parent) + ' [data-task-title]', '完成作品集开场页')
   await click(task(parent) + ' [data-task-title]')
   await wait('[data-ui-drawer] input[name="rewardPoints"]')
+  await wait(task(parent) + ' [data-reminder-kind="normal"]')
+  await click('[data-ui-drawer] input[name="strongAlert"]')
   await fill('[data-ui-drawer] input[name="rewardPoints"]', '21')
   await button('保存', '[data-ui-drawer]')
   await has(task(parent), '+21分')
+  await has(task(parent) + ' [data-reminder-kind="alarm"]', '强提醒')
+  assert.equal((await snapshot()).docs.todos.todos.find(t => t.id === parent.id)?.strongAlert, true)
   assert.equal(await evaluate('!!document.querySelector("[data-ui-drawer]")'), false)
   await click('details summary')
   await has('details', done.text)

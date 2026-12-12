@@ -59,14 +59,7 @@ function isEditableTarget(target: EventTarget | null) {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
 }
 
-const utilityButton = 'grid size-7 shrink-0 cursor-pointer place-items-center rounded-[8px] border-0 bg-transparent p-0 text-[var(--tb-muted)] transition-[background-color,color,transform] duration-150 hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] active:scale-95 disabled:cursor-default disabled:opacity-45'
-
-function SyncButton({ state, onManualSync }: { state?: Snapshot; onManualSync: () => void }) {
-  return <button type="button" aria-label="同步" title="全局云同步 · Google Drive" disabled={!state}
-    onClick={onManualSync} className={utilityButton}>
-    <Icon name="sync" className="size-3.5" />
-  </button>
-}
+const railControl = 'flex min-h-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent p-0 font-[inherit] text-[13px] text-[var(--tb-muted)] transition-colors hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] disabled:cursor-default disabled:opacity-45'
 
 function WorkspaceNav({
   state, domain, choose, onManualSync, onOpenPalette, open,
@@ -96,53 +89,54 @@ function WorkspaceNav({
 
   const sidebarStyle = { '--todo-sidebar-w': `${collapsed ? 52 : sidebarWidth}px` } as CSSProperties
   const railLabel = collapsed ? ' min-[840px]:sr-only' : ''
+  const footerControl = railControl + ' gap-2 px-2 text-[12px] min-[840px]:min-h-9 min-[840px]:gap-3 min-[840px]:text-[13px] ' +
+    (collapsed ? 'min-[840px]:w-9 min-[840px]:px-0' : 'min-[840px]:w-full min-[840px]:justify-start min-[840px]:px-3')
 
   return <aside data-todo-sidebar data-sidebar-collapsed={collapsed} style={sidebarStyle}
-    className={'relative flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-2 border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-rail)] px-3 py-2.5 min-[840px]:w-[var(--todo-sidebar-w)] min-[840px]:flex-nowrap min-[840px]:flex-col min-[840px]:justify-start min-[840px]:gap-3 min-[840px]:border-r min-[840px]:border-b-0 min-[840px]:py-3.5 ' +
-      (collapsed ? 'min-[840px]:items-center min-[840px]:px-1.5' : 'min-[840px]:items-stretch min-[840px]:px-3')}>
-    <div className={'hidden min-w-0 items-center gap-1.5 min-[840px]:flex ' + (collapsed ? 'flex-col' : '')}>
+    className={'relative grid min-w-0 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 gap-y-1.5 border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-rail)] px-3 py-2 min-[840px]:flex min-[840px]:min-h-0 min-[840px]:w-[var(--todo-sidebar-w)] min-[840px]:flex-col min-[840px]:gap-4 min-[840px]:border-r min-[840px]:border-b-0 min-[840px]:py-4 ' +
+      (collapsed ? 'min-[840px]:px-1.5' : 'min-[840px]:items-stretch')}>
+    <div className={'flex min-w-0 shrink-0 items-center gap-1 ' + (collapsed ? 'min-[840px]:flex-col' : '')}>
       <button type="button" aria-label="打开命令搜索" title="搜索与命令 (Ctrl+K)" data-palette-trigger disabled={!state} onClick={onOpenPalette}
-        className={collapsed ? utilityButton : 'flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2 font-[inherit] text-[12px] text-[var(--tb-muted)] transition-[background-color,border-color,color] duration-150 hover:border-[var(--tb-border-strong)] hover:bg-[var(--tb-surface)] hover:text-[var(--tb-text)] disabled:opacity-45'}>
-        <Icon name="search" className="size-3.5 shrink-0 text-[var(--tb-subtle)]" /><span className={'shrink-0 whitespace-nowrap' + railLabel}>搜索</span>
-        {!collapsed && <kbd className="ml-auto shrink-0 whitespace-nowrap rounded-[5px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-1 py-0.5 font-[family-name:var(--tb-mono)] text-[10px] leading-none text-[var(--tb-subtle)]">Ctrl K</kbd>}
+        className={railControl + ' h-8 min-w-0 flex-1 gap-2 !justify-start bg-[var(--tb-surface-2)] px-2.5 ' +
+          (collapsed ? 'min-[840px]:w-9 min-[840px]:!justify-center min-[840px]:bg-transparent min-[840px]:px-0' : '')}>
+        <Icon name="search" className="size-[15px]" />
+        <span className={'truncate' + railLabel}>搜索</span>
+        <kbd className={'ml-auto hidden shrink-0 whitespace-nowrap font-[inherit] text-[11px] text-[var(--tb-muted)] min-[430px]:block ' + (collapsed ? 'min-[840px]:hidden' : '')}>Ctrl K</kbd>
       </button>
       <button type="button" data-sidebar-toggle aria-label={collapsed ? '展开侧栏' : '折叠侧栏'} aria-expanded={!collapsed}
-        onClick={onToggleCollapsed} className={utilityButton} title={collapsed ? '展开侧栏' : '折叠侧栏'}>
-        <Icon name="sidebar" className={'size-4 ' + (collapsed ? '-scale-x-100' : '')} />
+        onClick={onToggleCollapsed} className={railControl + ' hidden w-7 min-[840px]:flex ' + (collapsed ? 'min-[840px]:order-first' : '')}
+        title={collapsed ? '展开侧栏' : '折叠侧栏'}>
+        <Icon name="collapse" className={'size-3.5 ' + (collapsed ? 'rotate-180' : '')} />
       </button>
     </div>
 
-    <nav aria-label="待办主导航" className="order-last grid w-full min-w-0 grid-cols-6 gap-1 min-[840px]:order-none min-[840px]:grid-cols-1 min-[840px]:gap-1">
+    <nav aria-label="待办主导航" className="order-last col-span-full grid w-full min-w-0 grid-cols-6 gap-1 min-[840px]:order-none min-[840px]:min-h-0 min-[840px]:grid-cols-1 min-[840px]:overflow-y-auto min-[840px]:[scrollbar-width:none]">
       {domains.map(({ id, title }) => {
         const active = id === domain
         return <button key={id} data-domain={id} aria-label={title} title={title} aria-current={active ? 'page' : undefined} type="button"
-          className={'relative flex min-h-9 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-[9px] border border-solid px-1.5 font-[inherit] text-[12.5px] transition-[background-color,border-color,color,box-shadow] duration-150 motion-reduce:transition-none min-[840px]:text-[13.5px] ' +
-            (collapsed ? 'min-[840px]:mx-auto min-[840px]:w-9 ' : 'min-[840px]:justify-start min-[840px]:gap-2.5 min-[840px]:px-2.5 ') +
+          className={'flex min-h-8 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-[9px] border-0 px-1 font-[inherit] text-[12.5px] transition-colors motion-reduce:transition-none focus-visible:outline-offset-[-2px] min-[840px]:min-h-[37px] min-[840px]:text-[13.5px] ' +
+            (collapsed ? 'min-[840px]:mx-auto min-[840px]:w-9 ' : 'min-[840px]:justify-start min-[840px]:gap-3 min-[840px]:px-3 ') +
             (active
-              ? 'border-[var(--tb-border)] bg-[var(--tb-surface)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-segment-shadow)]'
-              : 'border-transparent bg-transparent font-medium text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]')}
+              ? 'bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-text)]'
+              : 'bg-transparent font-medium text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]')}
           onClick={() => choose(id)}>
-          {active && !collapsed && <span aria-hidden="true" className="hidden min-[840px]:block absolute left-0 top-1/2 h-4 w-[2.5px] -translate-y-1/2 rounded-r-full bg-[var(--tb-warm)]" />}
-          <Icon name={id} className={'size-[15px] max-[540px]:hidden ' + (active ? 'text-[var(--tb-warm)]' : 'text-[var(--tb-muted)]')} />
+          <Icon name={id} className={'size-4 max-[540px]:hidden ' + (active ? 'text-[var(--tb-warm)]' : '')} />
           <span className={'truncate' + railLabel}>{title}</span>
-          {counts[id] !== undefined && !collapsed && <span className={'ml-auto hidden rounded-full px-1.5 py-0.5 text-[11.5px] leading-none tabular-nums min-[840px]:inline ' + (active ? 'bg-[var(--tb-surface-2)] font-semibold text-[var(--tb-text)]' : 'text-[var(--tb-subtle)]')} aria-hidden="true">{counts[id]}</span>}
+          {!!counts[id] && !collapsed && <span className="ml-auto hidden text-[12px] leading-none font-normal text-[var(--tb-muted)] tabular-nums min-[840px]:inline" aria-hidden="true">{counts[id]}</span>}
         </button>
       })}
     </nav>
 
-
-    <div className={'ml-auto flex min-w-0 shrink-0 items-center gap-0.5 min-[840px]:mt-auto min-[840px]:ml-0 min-[840px]:border-0 min-[840px]:border-t min-[840px]:border-solid min-[840px]:border-[var(--tb-border)] min-[840px]:pt-3 ' +
-      (collapsed ? 'min-[840px]:flex-col min-[840px]:justify-center' : 'min-[840px]:justify-end min-[840px]:gap-1')}>
-      <button type="button" aria-label="搜索" title="搜索与命令 (Ctrl+K)" disabled={!state} onClick={onOpenPalette} className={utilityButton + ' min-[840px]:hidden'}>
-        <Icon name="search" className="size-3.5" />
+    <div className="flex shrink-0 items-center gap-0.5 min-[840px]:mt-auto min-[840px]:flex-col">
+      <button type="button" aria-label="云同步" title="Google Drive 同步设置" disabled={!state} onClick={onManualSync} className={footerControl}>
+        <Icon name="cloud" className="size-4" /><span className={'max-[410px]:sr-only' + railLabel}>云同步</span>
       </button>
-      <SyncButton {...{ state, onManualSync }} />
-      <button type="button" aria-label="待办设置" title="待办设置" disabled={!state} onClick={() => open({ type: 'settings' })} className={utilityButton}>
-        <Icon name="settings" className="size-3.5" />
+      <button type="button" aria-label="待办设置" title="待办设置" disabled={!state} onClick={() => open({ type: 'settings' })} className={footerControl}>
+        <Icon name="settings" className="size-4" /><span className={'max-[410px]:sr-only' + railLabel}>待办设置</span>
       </button>
     </div>
 
-    {!collapsed &&     <div role="separator" tabIndex={0} aria-orientation="vertical" aria-label="调整侧栏宽度"
+    {!collapsed && <div role="separator" tabIndex={0} aria-orientation="vertical" aria-label="调整侧栏宽度"
       aria-valuemin={SIDEBAR_MIN} aria-valuemax={SIDEBAR_MAX} aria-valuenow={sidebarWidth}
       title="拖动调整宽度，双击还原默认" data-sidebar-resizer
       onPointerDown={onResizeStart} onDoubleClick={onResizeReset}
@@ -312,7 +306,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
 
 
 
-  const onManualSync = useCallback(() => { void call('openCloud') }, [call])
+  const onManualSync = useCallback(() => { closeDrawer(); void call('openCloud') }, [call, closeDrawer])
 
 
 

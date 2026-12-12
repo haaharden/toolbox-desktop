@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { CloudAdapter, CloudFiles, PluginHostContext } from '@toolbox/sdk'
 import { mealLabels, type Meal, type MealData, type MealType } from '../shared'
 import { data, decode, details, isHash, merge } from './model'
@@ -23,8 +24,17 @@ async function replace(path: string, body: string | Uint8Array, check?: () => vo
   const temp = path + '.' + randomUUID()
   try {
     await writeFile(temp, body, { flush: true })
-    check?.()
-    await rename(temp, path)
+    // Windows can briefly deny replacement while a list refresh still holds the file.
+    // Retry the atomic rename only, and always recheck cancellation before committing.
+    for (let attempt = 0; ; attempt++) {
+      check?.()
+      try { await rename(temp, path); return }
+      catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (attempt >= 4 || !['EPERM', 'EACCES', 'EBUSY'].includes(code ?? '')) throw error
+        await delay(15 * 2 ** attempt)
+      }
+    }
   } finally { await rm(temp, { force: true }) }
 }
 

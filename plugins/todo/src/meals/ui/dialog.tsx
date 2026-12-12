@@ -1,0 +1,146 @@
+import { useState } from 'react'
+import type { PluginUIProps } from '@toolbox/sdk'
+import { Badge, Button, Dialog, Input, Textarea } from '@toolbox/ui'
+import { Icon } from '../../ui/icons'
+import { errorText, muted } from '../../ui/shared'
+import { mealLabels, type Analysis, type Meal, type MealType } from '../shared'
+import { localDay, localTime, mealTime } from './format'
+import { MealPhoto, PhotoPicker, resizePhoto, Thumbnail } from './photo'
+
+const noteLimit = 240
+const riskLabels: Record<string, string> = { low: '低', medium: '中', moderate: '中', high: '高' }
+const stamp = (meal: Meal) => meal.dateKey + ' · ' + mealTime(meal)
+
+function AnalysisDetails({ analysis }: { analysis: Analysis }) {
+  const foods = analysis.foods.join('、')
+  return <section className="grid min-w-0 gap-2.5">
+    <div className="flex flex-wrap items-center gap-2">
+      <Icon name="spark" className="text-[var(--tb-warm)]" />
+      <strong className="font-semibold">饮食分析</strong>
+      <Badge tone={analysis.confirmed ? 'success' : 'muted'}>{analysis.confirmed ? '已确认' : '未确认'}</Badge>
+    </div>
+    {analysis.summary && <div className="whitespace-pre-wrap">{analysis.summary}</div>}
+    {foods && foods !== analysis.summary && <div>食物 · {foods}</div>}
+    {analysis.riskLevel && analysis.riskLevel !== 'unknown' && <div>风险等级 · {
+      Object.hasOwn(riskLabels, analysis.riskLevel) ? riskLabels[analysis.riskLevel] : analysis.riskLevel
+    }</div>}
+    {analysis.siboNotes && <div className="whitespace-pre-wrap">{analysis.siboNotes}</div>}
+    {analysis.detailMarkdown && <div className="whitespace-pre-wrap leading-[1.85]">{analysis.detailMarkdown}</div>}
+    {analysis.analyzedAt > 0 && <div className="text-[12px] text-[var(--tb-muted)] tabular-nums">
+      {new Date(analysis.analyzedAt).toLocaleString('zh-CN')}
+    </div>}
+  </section>
+}
+
+export type Entry = { meal?: Meal; day: string; mode: 'view' | 'edit' | 'delete' }
+type Props = Entry & Pick<PluginUIProps, 'invoke'> & {
+  setMode: (mode: Entry['mode']) => void
+  close: () => void
+  saved: (day: string) => void
+}
+
+export function MealDialog({ meal, day, mode, setMode, invoke, close, saved }: Props) {
+  const [when, setWhen] = useState(() => {
+    const now = new Date()
+    const today = localDay(now)
+    return (day && day <= today ? day : today) + 'T' + localTime(now)
+  })
+  const [kind, setKind] = useState<MealType>(() => {
+    const hour = new Date().getHours()
+    return meal?.mealType ?? (hour < 5 || hour >= 21 ? 'snack' : hour < 11 ? 'breakfast' : hour < 16 ? 'lunch' : 'dinner')
+  })
+  const [note, setNote] = useState(meal?.note ?? '')
+  const [jpeg, setJpeg] = useState<string>()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const edit = mode === 'edit'
+  const remove = mode === 'delete'
+  const split = mode === 'view' && !!meal?.analysis
+  async function run(task: () => Promise<void>) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try { await task() } catch (err) { setError(errorText(err)) } finally { setBusy(false) }
+  }
+  function submit() {
+    void run(async () => {
+      const current = meal && { id: meal.id, updatedAt: meal.updatedAt }
+      if (remove) await invoke('deleteMeal', current)
+      else {
+        const capturedAt = meal ? undefined : new Date(when).getTime()
+        if (!meal && !Number.isFinite(capturedAt)) throw Error('请填写有效的用餐时间。')
+        if (capturedAt !== undefined && capturedAt >= new Date().setHours(24, 0, 0, 0)) throw Error('用餐日期不能晚于今天。')
+        await invoke('saveMeal', { ...current, capturedAt, mealType: kind, note, jpeg })
+      }
+      saved(meal?.dateKey ?? when.slice(0, 10))
+    })
+  }
+  return <Dialog open size={remove ? 'sm' : split ? 'lg' : 'md'} onClose={() => { if (!busy) close() }}
+    leading={<Icon name={remove ? 'trash' : 'meals'} className={'size-[18px] ' + (remove ? 'text-[var(--tb-danger)]' : 'text-[var(--tb-warm)]')} />}
+    title={remove ? '删除这条饮食记录？' : edit ? meal ? '编辑餐次' : '记录一餐' : mealLabels[meal?.mealType ?? kind]}
+    footer={<div className="flex flex-wrap items-center justify-end gap-2">
+      {edit || remove ? <>
+        <Button data-autofocus={remove || undefined} disabled={busy} onClick={close}>取消</Button>
+        <Button tone={remove ? 'danger' : 'primary'} disabled={busy || (!meal && !jpeg)} onClick={submit}>
+          {busy ? '处理中…' : remove ? '确认删除' : '保存'}
+        </Button>
+      </> : <>
+        <Button tone="quiet" className="mr-auto !text-[var(--tb-danger)]" onClick={() => setMode('delete')}><Icon name="trash" />删除</Button>
+        <Button tone="primary" onClick={() => setMode('edit')}><Icon name="edit" />编辑</Button>
+      </>}
+    </div>}>
+    <div className="grid min-w-0 gap-4 text-[14px] leading-relaxed [overflow-wrap:anywhere]">
+      {remove && meal ? <>
+        <div className="flex items-center gap-3">
+          <Thumbnail invoke={invoke} hash={meal.hash} />
+          <div className="grid min-w-0 gap-1">
+            <strong>{mealLabels[meal.mealType]}</strong>
+            <span className={muted}>{stamp(meal)}</span>
+            {meal.note && <span className="line-clamp-2">{meal.note}</span>}
+          </div>
+        </div>
+        <p className="m-0">开启同步后，其他设备也会删除这条记录。云盘中的原图会保留。</p>
+      </> : edit ? <>
+        <PhotoPicker hash={meal?.hash ?? null} invoke={invoke} jpeg={jpeg} busy={busy}
+          select={file => void run(async () => setJpeg(await resizePhoto(file)))}
+          reset={() => { setJpeg(undefined); setError('') }} />
+        {meal?.analysis && jpeg && <div className={muted}>换成新照片后，原照片的分析将不再显示。</div>}
+        {meal ? <div className={muted}>用餐时间　{stamp(meal)}</div>
+          : <label className="grid min-w-0 gap-1.5 text-[13px] font-medium">用餐时间
+            <Input type="datetime-local" max={localDay(new Date()) + 'T23:59'} value={when} disabled={busy}
+              onChange={event => setWhen(event.currentTarget.value)} />
+          </label>}
+        <div role="group" aria-label="餐次" className="grid grid-cols-4 gap-1 rounded-[11px] bg-[var(--tb-surface-2)] p-1">
+          {(Object.keys(mealLabels) as MealType[]).map(key => <button key={key} type="button" disabled={busy}
+            aria-pressed={key === kind} onClick={() => setKind(key)}
+            className={'cursor-pointer rounded-[8px] border-0 px-1 py-1.5 font-[inherit] text-[13px] transition-colors ' +
+              (key === kind ? 'bg-[var(--tb-surface)] font-semibold text-[var(--tb-warm)] shadow-[var(--tb-shadow-xs)]'
+                : 'bg-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
+            {mealLabels[key]}
+          </button>)}
+        </div>
+        <label className="grid min-w-0 gap-1.5">
+          <span className="flex flex-wrap items-center justify-between gap-1 text-[13px] font-medium">备注
+            <span className="text-[12px] font-normal text-[var(--tb-muted)] tabular-nums">
+              {note.length > noteLimit ? '原备注超过 240 字，可逐步删减。' : `${note.length} / ${noteLimit}`}
+            </span>
+          </span>
+          <Textarea rows={3} aria-label="备注" value={note} disabled={busy} onChange={event => {
+            const next = event.currentTarget.value
+            if (next.length <= noteLimit || next.length < note.length) setNote(next)
+          }} placeholder="吃了什么，分量如何？" />
+        </label>
+      </> : meal && <div className={'grid min-w-0 items-start gap-4 ' + (split ? 'min-[640px]:grid-cols-2 min-[640px]:gap-6' : '')}>
+        <div className="grid min-w-0 gap-3">
+          <MealPhoto invoke={invoke} hash={meal.hash} />
+          <div className="flex items-center gap-1.5 text-[13px] text-[var(--tb-muted)] tabular-nums">
+            <Icon name="clock" className="size-3.5" />{stamp(meal)}
+          </div>
+          {meal.note && <div className="whitespace-pre-wrap">{meal.note}</div>}
+        </div>
+        {meal.analysis && <AnalysisDetails analysis={meal.analysis} />}
+      </div>}
+      {error && <div role="alert" className="text-[13px] text-[var(--tb-danger)]">{error}</div>}
+    </div>
+  </Dialog>
+}

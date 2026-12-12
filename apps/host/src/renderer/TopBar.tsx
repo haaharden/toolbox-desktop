@@ -95,9 +95,9 @@ export function TopBar({ plugins, pluginId, panel, badges, hasAnyUpdate, state, 
             return <button type="button" key={plugin.id} title={plugin.name}
               aria-label={String(badge || '') ? plugin.name + ' ' + badge : plugin.name}
               aria-pressed={plugin.id === pluginId}
-              className="inline-flex h-[24px] max-w-[176px] shrink-0 cursor-pointer items-center gap-1.5 rounded-[7px] border border-solid border-transparent bg-transparent px-2.5 font-[inherit] text-[12.5px] leading-none text-[var(--tb-muted)] transition-[background-color,border-color,color,box-shadow,transform] duration-150 motion-reduce:transition-none hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] active:scale-[0.98] focus-visible:outline-offset-[-2px] aria-pressed:border-[var(--tb-border)] aria-pressed:bg-[var(--tb-surface)] aria-pressed:font-semibold aria-pressed:text-[var(--tb-text)] aria-pressed:shadow-[var(--tb-segment-shadow)]"
+              className="inline-flex h-[24px] max-w-[176px] shrink-0 cursor-pointer items-center gap-1.5 rounded-[7px] border border-solid border-transparent bg-transparent px-2.5 font-[inherit] text-[12.5px] leading-none text-[var(--tb-muted)] transition-[background-color,border-color,color,box-shadow,transform] duration-150 motion-reduce:transition-none hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] active:scale-[0.98] focus-visible:outline-offset-[-2px] aria-pressed:font-semibold aria-pressed:text-[var(--tb-text)]"
               onClick={() => open(plugin.id)}>
-              <PluginIcon plugin={plugin} size={14} />
+              {enabledPlugins.length > 1 && <PluginIcon plugin={plugin} size={14} />}
               <span className="truncate">{plugin.name}</span>
               {!!badge && <span aria-hidden="true" className="rounded-full bg-[var(--tb-warm-surface)] px-1.5 text-[12px] leading-[16px] font-semibold text-[var(--tb-warm)] tabular-nums">
                 {typeof badge === 'number' && badge > 99 ? '99+' : badge}
@@ -117,7 +117,7 @@ export function TopBar({ plugins, pluginId, panel, badges, hasAnyUpdate, state, 
           <HostIcon name="box" size={14} strokeWidth={1.7} />
           {hasAnyUpdate && <span aria-hidden="true" data-update-dot className="absolute top-0.5 right-0.5 size-[6px] rounded-full bg-[var(--tb-warm)]" />}
         </button>
-        <button type="button" className={utilButton} aria-label="全局设置" title="全局设置"
+        <button type="button" className={utilButton} aria-label="全局设置" title="全局设置与云同步"
           aria-pressed={panel === 'settings'} onClick={() => navigate('settings')}>
           <HostIcon name="settings" size={14} strokeWidth={1.7} />
         </button>

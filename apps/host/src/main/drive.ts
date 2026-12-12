@@ -61,15 +61,26 @@ function requirePrivate(f: Pick<Entry,'id'|'ownedByMe'|'shared'|'trashed'|'capab
 export class Drive {
   private token?: string
   private owner?: string
+  private email?: string
+  get accountEmail() { return this.email }
   constructor(private grant: () => Promise<string>, readonly signal: AbortSignal, private http = fetch) {}
 
   async identify(expected?: string) {
+    this.owner = undefined
+    this.email = undefined
     this.signal.throwIfAborted()
     this.token = await this.grant()
-    const info = await (await this.send('drive/v3/about?fields=user(permissionId)', undefined, false)).json()
-    const id = info.user?.permissionId
-    if (typeof id !== 'string' || !id || (expected && hash(id) !== expected)) throw new NeedsLogin()
-    return this.owner = hash(id)
+    const info = await (await this.send('drive/v3/about?fields=user(permissionId,emailAddress)', undefined, false)).json()
+    this.signal.throwIfAborted()
+    const id = info?.user?.permissionId
+    if (typeof id !== 'string' || !id.trim()) throw new NeedsLogin()
+    const account = hash(id)
+    if (expected && account !== expected) throw new NeedsLogin()
+    // This optional label is display-only. A changed or absent email never changes the account binding.
+    const email = info.user.emailAddress
+    if (typeof email === 'string' && email.length <= 320 && /^[^\s@<>\p{C}]+@[^\s@<>\p{C}]+$/u.test(email.trim()))
+      this.email = email.trim()
+    return this.owner = account
   }
 
   private async send(path: string, upload?: { type: string; bytes: Buffer; etag?: string }, renew = true): Promise<Response> {

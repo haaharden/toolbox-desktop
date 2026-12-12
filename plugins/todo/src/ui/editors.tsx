@@ -10,6 +10,7 @@ import type { Call, Editor } from './shared'
 export function TodoFields({ state, task, date, autoFocus = false }: { state: Snapshot; task?: Todo; date?: string; autoFocus?: boolean }) {
   const [newReminder] = useState(() => task ? null : defaultTodoReminder())
   const reminder = task?.reminder
+  const [time, setTime] = useState(reminder?.time ?? newReminder?.time ?? '')
   const reminderTime = reminder && reminderDisplay(reminder)
   const target = task ? (task.planScope === 'day' ? task.planTarget : reminderTime != null ? dayKey(reminderTime) : null)
     : date && date !== state.today ? date : newReminder?.date
@@ -20,8 +21,12 @@ export function TodoFields({ state, task, date, autoFocus = false }: { state: Sn
     <TextField label="标题" name="text" value={task?.text} area rows={2} autoGrow required autoFocus={autoFocus} />
     <div className="grid min-w-0 gap-3 min-[410px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <FieldGroup label="排期">{id => <DatePicker aria-labelledby={id} name="planTarget" defaultValue={target ?? ''} today={state.today} clearable placeholder="选择排期" />}</FieldGroup>
-      <FieldGroup label="提醒时间">{id => <TimePicker aria-labelledby={id} name="reminderTime" defaultValue={reminder?.time ?? newReminder?.time ?? ''} clearable placeholder="未设置" />}</FieldGroup>
+      <FieldGroup label="提醒时间">{id => <TimePicker aria-labelledby={id} name="reminderTime" value={time} onChange={setTime} clearable placeholder="未设置" />}</FieldGroup>
     </div>
+    {time && <div className="grid gap-1">
+      <Checkbox name="strongAlert" defaultChecked={task?.strongAlert ?? false}>手机闹钟级强提醒</Checkbox>
+      <p className={muted + ' !text-[12px]'}>同步到手机后按闹钟方式提醒，电脑仍显示桌面通知。</p>
+    </div>}
     <Options label="重复提醒" name="repeat" value={reminder?.repeat.kind ?? 'none'} choices={recurrenceLabels} />
     <FieldGroup label="关联规划">{id => <Select aria-labelledby={id} name="planId" options={options} defaultValue={task?.planId ?? ''} />}</FieldGroup>
     <TextField label="完成加分 (默认 0)" name="rewardPoints" type="number" value={task?.rewardPoints ?? 0} />
@@ -47,6 +52,8 @@ export function taskForm(form: FormData, today: string, initial?: Todo) {
     // A saved reminder keeps its zone and advanced recurrence settings.
     update.reminder = { date, time, timeZone: reminder?.timeZone, repeat: { ...reminder?.repeat, kind: repeat } }
   } else if (!time && reminder) update.reminder = null
+  const strongAlert = !!time && formCheck(form, 'strongAlert')
+  if (strongAlert !== (initial?.strongAlert ?? false)) update.strongAlert = strongAlert
   if (repeat !== 'none' && !time) throw new Error('重复提醒需要时间')
   return update
 }
@@ -73,14 +80,13 @@ function HabitFields({ item }: { item?: Habit }) {
   </>
 }
 
-function SettingsFields({ state, call }: { state: Snapshot; call: Call }) {
+function SettingsFields({ state, call, close }: { state: Snapshot; call: Call; close: () => void }) {
   const [syncingVault, setSyncingVault] = useState(false)
   const s = state.settings
   const v = state.vault
   const [vaultEnabled, setVaultEnabled] = useState(s.vaultEnabled)
   const [vaultPath, setVaultPath] = useState(s.vaultPath)
   const vaultChanged = vaultEnabled !== s.vaultEnabled || vaultPath.trim() !== s.vaultPath
-  const running = syncingVault
 
   async function vaultAction(method: 'syncVault' | 'openVault') {
     setSyncingVault(true)
@@ -93,29 +99,33 @@ function SettingsFields({ state, call }: { state: Snapshot; call: Call }) {
 
 
   return <>
-    <section className="grid gap-2.5 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3">
+    <section className="grid min-w-0 gap-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[13px] font-semibold text-[var(--tb-text)]">本地 Markdown Vault</span>
+        <span className="text-[14px] font-semibold text-[var(--tb-text)]">本地 Markdown 文件</span>
         <Badge tone={!vaultEnabled ? 'muted' : vaultChanged ? 'muted' : v.warning ? 'warning' : 'success'}>
           {vaultChanged ? '待应用' : !vaultEnabled ? '未启用' : v.warning ? '有解析警告' : '双向同步中'}
         </Badge>
       </div>
-      <Checkbox name="vaultEnabled" checked={vaultEnabled} aria-disabled={syncingVault || undefined} onChange={e => { if (!syncingVault) setVaultEnabled(e.target.checked) }}>启用本地 Markdown 明文双向镜像</Checkbox>
-      <Field label="Vault 目录路径（留空使用默认目录）">
+      <Checkbox name="vaultEnabled" checked={vaultEnabled} aria-disabled={syncingVault || undefined} onChange={e => { if (!syncingVault) setVaultEnabled(e.target.checked) }}>与本机明文目录双向同步</Checkbox>
+      <Field label="目录路径（留空使用默认目录）">
         <Input name="vaultPath" value={vaultPath} placeholder={v.path} readOnly={syncingVault} onChange={e => setVaultPath(e.target.value)} />
       </Field>
       <div className="flex flex-wrap items-center gap-2">
-        <Button disabled={!vaultEnabled || running} onClick={() => { void vaultAction('syncVault') }}>
-          {syncingVault ? '处理中…' : vaultChanged ? '保存并同步 Vault' : '立即同步 Vault'}
+        <Button disabled={!vaultEnabled || syncingVault} onClick={() => { void vaultAction('syncVault') }}>
+          {syncingVault ? '处理中…' : vaultChanged ? '保存并同步' : '立即同步'}
         </Button>
-        <Button disabled={!vaultEnabled || running} onClick={() => { void vaultAction('openVault') }}>{vaultChanged ? '保存并打开目录' : '打开明文目录'}</Button>
+        <Button disabled={!vaultEnabled || syncingVault} onClick={() => { void vaultAction('openVault') }}>{vaultChanged ? '保存并打开目录' : '打开明文目录'}</Button>
       </div>
-      {v.lastSyncedAt !== null && <p className={muted + ' !text-[12px] tabular-nums'}>上次 Vault 同步 {localDateTime.format(v.lastSyncedAt)}</p>}
+      {v.lastSyncedAt !== null && <p className={muted + ' !text-[12px] tabular-nums'}>上次同步 {localDateTime.format(v.lastSyncedAt)}</p>}
       {v.warning && <p role="status" className="m-0 text-[12px] text-[var(--tb-warning)] [overflow-wrap:anywhere]">{v.warning}</p>}
     </section>
 
-    <section className="grid gap-2.5 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3">
-      <Button onClick={() => void call('openCloud')}>云同步 · Google Drive</Button>
+    <section className="flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-[var(--tb-border)] pt-3">
+      <div>
+        <strong className="text-[13px]">Google Drive</strong>
+        <p className={muted + ' !text-[12px]'}>{vaultChanged ? '保存或取消当前更改后再前往。' : '管理跨设备同步与备份恢复'}</p>
+      </div>
+      <Button disabled={vaultChanged || syncingVault} onClick={() => { close(); void call('openCloud') }}>云同步设置</Button>
     </section>
 
   </>
@@ -209,7 +219,7 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
     <p className={muted}>每日专注从本地午夜起计算，次日按整分钟自动兑换积分。每月累计时长在新月份清零。</p>
     <TextField label="每分钟积分" name="pointsPerMinute" value={state.settings.focusTracker.pointsPerMinute} type="number" min={0} required autoFocus />
   </>, form => call('standaloneFocus', { action: 'setRate', pointsPerMinute: formNumber(form, 'pointsPerMinute') }))
-  return dialog('待办设置', <SettingsFields {...{ state, call }} />, form => call('configure', {
+  return dialog('待办设置', <SettingsFields {...{ state, call, close }} />, form => call('configure', {
     vaultEnabled: formCheck(form, 'vaultEnabled'), vaultPath: formText(form, 'vaultPath'),
   }))
 }

@@ -144,16 +144,19 @@ it('keeps unsent edits after connection failure and a successful retry of only o
   cloud.stop()
 })
 
-it('reports provider errors on meals and collapsed tasks separately from pending edits and clears on retry', async () => {
+it('reports individual group errors separately from pending edits and clears on retry', async () => {
   const { cloud, run } = await fixture()
   run.mockRejectedValueOnce(new DriveIssue('Google Drive 拒绝访问（403）'))
     .mockRejectedValueOnce(Object.assign(new Error('private path'), { code: 'ENOSPC' }))
   await cloud.sync()
   expect(cloud.view.pending).toBe(false)
-  const html = renderToStaticMarkup(createElement(CloudSettings, { state: cloud.view }))
+  const html = renderToStaticMarkup(createElement(CloudSettings, { state: {
+    ...cloud.view, rows: [...cloud.view.rows, { id: 'habits', title: '习惯与反思', enabled: true, success: 123, history: [] }],
+  } }))
   expect(html).toContain('饮食与照片、待办与积分同步失败')
   expect(html).toContain('Google Drive 拒绝访问（403）')
-  expect(html).toContain('待办与积分 · 本机空间不足')
+  for (const name of ['饮食与照片', '待办与积分', '习惯与反思']) expect(html).toContain(`aria-label="${name}"`)
+  expect(html).toContain('待办与积分 · 本机空间不足，请释放空间后重试')
   expect(html).not.toMatch(/private path|有更改待同步/)
   run.mockRejectedValueOnce(new InvalidData())
   await cloud.command('sync', ['meals'])

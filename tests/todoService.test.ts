@@ -341,6 +341,27 @@ it('defaults new and updated reminders and habit schedules to the device zone', 
   }, () => tick, 'America/New_York')
 })
 
+it('keeps the mobile alarm category independent of the reminder schedule', async () => {
+  await withService(async (svc, rpc) => {
+    const task = await rpc.saveTodo({ text: '早会', planScope: 'day', planTarget: '2026-12-05', reminder: {
+      date: '2026-12-05', time: '09:00', timeZone: 'UTC' } })
+    const form = new FormData()
+    for (const [key, value] of Object.entries({ text: task.text, planTarget: '2026-12-05', reminderTime: '09:00',
+      repeat: 'none', planId: '', rewardPoints: '0', strongAlert: 'on' })) form.set(key, value)
+    const patch = taskForm(form, '2026-12-05', task)
+    expect(patch).toEqual({ strongAlert: true })
+    await rpc.quickPatchTodo({ id: task.id, patch })
+    const saved = svc.snapshot().docs.todos.todos.find(row => row.id === task.id)!
+    expect(saved.strongAlert).toBe(true)
+    expect(saved.reminder).toEqual(task.reminder)
+    expect(taskForm(form, '2026-12-05', saved)).toEqual({})
+    form.delete('strongAlert')
+    expect(taskForm(form, '2026-12-05', saved)).toEqual({ strongAlert: false })
+    form.set('reminderTime', '')
+    expect(taskForm(form, '2026-12-05', saved)).toEqual({ strongAlert: false, reminder: null })
+  })
+})
+
 it('keeps recurrence delivery metadata on non-reminder drawer changes', async () => {
   await withService(async (svc, rpc) => {
     const task = await rpc.saveTodo({ text: 'Weekly reminder', planTarget: '2026-12-05', reminder: { date: '2026-12-20', time: '18:00', timeZone: 'UTC',

@@ -32,7 +32,8 @@ try {
   async function smoke(...args) {
     const env = { ...process.env, USERPROFILE: profile, APPDATA: join(profile, 'Roaming'), LOCALAPPDATA: join(profile, 'Local'),
       NODE_ENV: 'test', TOOLBOX_VAULT_DIR: '', TOOLBOX_DISABLE_DEFAULT_VAULT: '1', TOOLBOX_DISABLE_OS_NOTIFICATIONS: '1' }
-    const { stdout, stderr } = await promisify(execFile)(electron, [work, '--toolbox-smoke', ...args], { timeout: 45_000, windowsHide: true, env })
+    const timeout = env.TOOLBOX_SMOKE_SCREENSHOT_DIR ? 120_000 : 45_000
+    const { stdout, stderr } = await promisify(execFile)(electron, [work, '--toolbox-smoke', ...args], { timeout, windowsHide: true, env })
     if (stdout) process.stdout.write(stdout)
     if (stderr) process.stderr.write(stderr)
   }

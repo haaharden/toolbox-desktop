@@ -460,7 +460,8 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     console.log('Android ' + step + ' passed, immutable files = ' + cloud.records.length)
   }
   try {
-    await a.service.rpc.saveTodo({ text: '桌面发起', rewardPoints: 8 })
+    await a.service.rpc.saveTodo({ text: '桌面发起', rewardPoints: 8, strongAlert: true,
+      reminder: { date: '2031-01-02', time: '08:30', timeZone: 'UTC' } })
     await a.service.rpc.saveHabit({ name: '晨读' })
     await a.todo.run(cloud.drive)
     await a.habits.run(cloud.drive)
@@ -481,7 +482,7 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     await a.todo.run(cloud.drive)
     await a.habits.run(cloud.drive)
     const docs = a.service.snapshot().docs
-    expect(docs.todos.todos.find(t => t.text === '桌面发起')?.done).toBe(true)
+    expect(docs.todos.todos.find(t => t.text === '桌面发起')).toMatchObject({ done: true, strongAlert: true })
     expect(docs.todos.completions.filter(c=>!c.revokedAt)).toHaveLength(1)
     expect(docs.todos.habits[0]?.completedDates).toContain('2026-12-01')
     const fromPhone = docs.thoughts.thoughts.find(t => t.title === '手机发起')!

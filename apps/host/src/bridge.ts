@@ -47,7 +47,8 @@ export interface CloudRow {
 }
 export interface CloudState {
   connected: boolean; authorizing: boolean; running?: string; pending: boolean
-  accountTag?: string; consent?: boolean; switching?: boolean; error?: string; rows: CloudRow[]
+  accountTag?: string; accountEmail?: string; needsLogin?: boolean
+  consent?: boolean; switching?: boolean; error?: string; rows: CloudRow[]
 }
 export type CloudCommand = 'login' | 'cancel' | 'disconnect' | 'enable' | 'disable' | 'sync' | 'restore' | 'open'
 export interface HostSnapshot {

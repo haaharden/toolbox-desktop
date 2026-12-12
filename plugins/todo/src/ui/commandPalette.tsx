@@ -49,7 +49,7 @@ function collectItems(state: Snapshot, actions: PaletteProps['actions']): Palett
     { id: 'act:new-topic', group: commands, title: '新建反思主题', icon: 'reflections', run: actions.newTopic },
     { id: 'act:settings', group: commands, title: '打开待办设置', icon: 'settings', run: actions.openSettings },
     { id: 'act:vault', group: commands, title: '打开明文目录', subtitle: state.vault.path, icon: 'folder', run: actions.openVault },
-    { id: 'act:sync', group: commands, title: '同步云端', subtitle: '全局云同步 · Google Drive', icon: 'sync', run: actions.syncCloud },
+    { id: 'act:sync', group: commands, title: '打开云同步设置', subtitle: 'Google Drive', icon: 'sync', run: actions.syncCloud },
   ]
   const rows = state.docs.todos.todos.filter(row => live(row) && !row.done)
   for (const row of rows) {

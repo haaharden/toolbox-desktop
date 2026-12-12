@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import project from './google-project.json'
+import { NeedsLogin } from './drive'
 
 async function clientParameter(): Promise<string> {
   try {
@@ -18,13 +19,14 @@ async function clientParameter(): Promise<string> {
 const scope = 'https://www.googleapis.com/auth/drive.file'
 const tokenEndpoint = 'https://oauth2.googleapis.com/token'
 export type Credentials = { refreshToken: string }
-async function exchange(fields: Record<string, string>) {
+async function exchange(fields: Record<string, string>, signal: AbortSignal) {
   const res = await fetch(tokenEndpoint, {
     method: 'POST',
     body: new URLSearchParams(fields),
     redirect: 'error',
-    signal: AbortSignal.timeout(20000),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
   })
+  if (fields.grant_type === 'refresh_token' && (res.status === 400 || res.status === 401)) throw new NeedsLogin()
   if (!res.ok) throw Error(`Google 授权失败（${res.status}），请返回同步设置并重新授权`)
   return (await res.json()) as {
     access_token: string
@@ -97,7 +99,7 @@ export async function authorize(ctx: { openExternal(url: string): Promise<void> 
       code,
       redirect_uri: redirect,
       code_verifier: verifier,
-    })
+    }, signal)
     if (!token.refresh_token || (token.scope && !token.scope.split(' ').includes(scope)))
       throw Error('未取得离线权限，请重新授权')
     return { refreshToken: token.refresh_token }
@@ -107,10 +109,10 @@ export async function authorize(ctx: { openExternal(url: string): Promise<void> 
     server.close()
   }
 }
-export const refreshToken = async (c: Credentials) =>
+export const refreshToken = async (c: Credentials, signal: AbortSignal) =>
   exchange({
     grant_type: 'refresh_token',
     client_id: project.desktop,
     client_secret: await clientParameter(),
     refresh_token: c.refreshToken,
-  })
+  }, signal)

@@ -34,6 +34,7 @@ function syncFailure(error: unknown, group?: string) {
 export class Cloud implements CloudControl {
   private config: Settings = { enabled: [] }
   private credentials?: Credentials
+  private verified?: { account: string; email?: string }
   private controller = new AbortController()
   private timer?: ReturnType<typeof setTimeout>
   private pullAt = 0
@@ -61,6 +62,8 @@ export class Cloud implements CloudControl {
     return new Replica(join(this.root, account, 'v2'), adapter)
   }
   async load() {
+    this.verified = undefined
+    this.credentials = undefined
     try {
       await this.loadCredentials()
     } catch {
@@ -68,6 +71,19 @@ export class Cloud implements CloudControl {
       this.credentials = undefined
       this.view.error = '无法读取云同步设置，请重新连接'
     }
+  }
+  private showIdentity() {
+    const account = this.credentials && !this.view.needsLogin ? this.config.account : undefined
+    this.view.accountTag = account?.slice(0, 10)
+    this.view.accountEmail = account && this.verified?.account === account ? this.verified.email : undefined
+  }
+  private requireLogin() {
+    this.verified = undefined
+    this.view.needsLogin = true
+    this.view.consent = false
+    this.view.error = loginMessage
+    this.showIdentity()
+    this.stop()
   }
   private async loadCredentials() {
     const settings = await readJson<Settings>(this.file, { enabled: [] })
@@ -88,7 +104,7 @@ export class Cloud implements CloudControl {
       ...(this.config.account && this.active(a.id) ? await this.replica(a).status().catch(() => ({ error: '同步记录损坏，已保留本机内容' })) : {}),
     })))
     this.view.connected = !!this.credentials
-    this.view.accountTag = this.credentials ? this.config.account?.slice(0, 10) : undefined
+    this.showIdentity()
     this.view.switching = this.config.switching
     for (const id of this.edits) if (!this.view.rows.some(row => row.id === id && row.enabled)) this.edits.delete(id)
     this.view.pending = this.edits.size > 0
@@ -111,9 +127,14 @@ export class Cloud implements CloudControl {
     this.changed()
     this.schedule()
   }
+  private canSync(explicit = false) {
+    // A saved grant with no enabled groups still needs one identity check per session.
+    return this.ready && !!this.credentials && !this.view.needsLogin && !this.controller.signal.aborted &&
+      (!this.verified || (explicit && !this.verified.email) || this.view.rows.some(row => row.enabled))
+  }
   private schedule() {
     clearTimeout(this.timer)
-    if (this.activeRun || !this.ready || !this.credentials || !this.config.enabled.length || this.controller.signal.aborted) return
+    if (this.activeRun || !this.canSync()) return
     const due = this.edits.size ? Math.min(this.editAt, this.pullAt) : this.pullAt
     this.timer = setTimeout(() => { void this.sync() }, Math.max(0, due - Date.now()))
   }
@@ -127,8 +148,7 @@ export class Cloud implements CloudControl {
       await update()
     } finally {
       this.controller = new AbortController()
-      this.mutating = false
-      await this.start()
+      try { await this.start() } finally { this.mutating = false }
     }
   }
   stop() {
@@ -138,17 +158,12 @@ export class Cloud implements CloudControl {
   }
   private async drive(signal: AbortSignal) {
     const credentials = this.credentials
-    if (!credentials) throw new NeedsLogin()
-    const drive = new Drive(async () => {
-      try { return (await refreshToken(credentials)).access_token }
-      catch (e) { if (String(e).includes('400') || String(e).includes('401')) throw new NeedsLogin(); throw e }
-    }, signal)
+    if (!credentials || !this.config.account) throw new NeedsLogin()
+    const drive = new Drive(async () => (await refreshToken(credentials, signal)).access_token, signal)
     const account = await drive.identify(this.config.account)
     signal.throwIfAborted()
-    if (!this.config.account) {
-      await this.save({ ...this.config, account })
-      this.view.accountTag = account.slice(0, 10)
-    }
+    this.verified = { account, email: drive.accountEmail }
+    this.showIdentity()
     return drive
   }
   private async exportDetails(drive: Drive, replicas: Replica[]) {
@@ -164,8 +179,7 @@ export class Cloud implements CloudControl {
       }
       if (drive.signal.aborted) return
       if (failure instanceof NeedsLogin) {
-        this.view.error = loginMessage
-        this.stop()
+        this.requireLogin()
         return
       }
       if (failure) row.detailError = failure instanceof DriveIssue || stopsExportBatch(failure)
@@ -175,10 +189,11 @@ export class Cloud implements CloudControl {
     }
   }
   sync = (only?: string, restore?: string, explicit = false): Promise<void> => {
-    if (!this.ready || this.mutating || !this.credentials || !this.config.enabled.length || this.controller.signal.aborted) return Promise.resolve()
+    if (!this.canSync(explicit) || this.mutating) return Promise.resolve()
+    const identityOnly = !this.view.rows.some(row => row.enabled)
     if (this.activeRun) {
       // Coalesce explicit requests into one follow-up. A focus event is already covered by a full run.
-      if (only || explicit || this.activeScope)
+      if (!identityOnly && (only || explicit || this.activeScope))
         this.queued = this.queued && this.queued.only !== only ? {} : { only }
       return this.activeRun
     }
@@ -189,9 +204,11 @@ export class Cloud implements CloudControl {
     // A failed run must retain edits, but should back off until the next retry or edit.
     const revision = this.revision
     if (!only || (this.edits.size === 1 && this.edits.has(only))) this.editAt = Infinity
-    this.view.running = '正在连接'
-    this.view.error = undefined
-    this.changed()
+    if (!identityOnly) {
+      this.view.running = '正在连接'
+      this.view.error = undefined
+      this.changed()
+    }
     this.activeRun = (async () => {
       // Exports use the same checkpoint. Interrupt their network work and drain
       // the last local write before reading it for the next business pass.
@@ -199,6 +216,10 @@ export class Cloud implements CloudControl {
         this.detailRun.controller.abort()
         await this.detailRun.promise
         signal.throwIfAborted()
+      }
+      if (identityOnly) {
+        await this.drive(signal)
+        return
       }
       const adapters = this.adapters()
       const blocked = new Set<string>()
@@ -210,7 +231,10 @@ export class Cloud implements CloudControl {
           blocked.add(a.id)
         }
       }
-      if (!adapters.some(a => this.active(a.id) && (!only || only === a.id) && !blocked.has(a.id))) return
+      if (!adapters.some(a => this.active(a.id) && (!only || only === a.id) && !blocked.has(a.id))) {
+        if (!this.verified) await this.drive(signal)
+        return
+      }
       const drive = await this.drive(signal)
       const exports: Replica[] = []
       for (const a of adapters) {
@@ -243,8 +267,8 @@ export class Cloud implements CloudControl {
       }
     })().catch(error => {
       if (signal.aborted) return
-      this.view.error = syncFailure(error)
-      if (error instanceof NeedsLogin) this.stop()
+      if (error instanceof NeedsLogin) this.requireLogin()
+      else if (!identityOnly) this.view.error = syncFailure(error)
     }).finally(() => {
       this.view.running = undefined
       this.view.pending = this.edits.size > 0
@@ -263,9 +287,11 @@ export class Cloud implements CloudControl {
   }
   async command(action: CloudCommand, scopes: string[] = [], digest?: string) {
     if (action === 'open') return this.open()
+    // Online events also send 'sync'. Only an explicit login may open the browser.
     if (action === 'sync') return this.sync(scopes[0], undefined, true)
     if (action === 'cancel') { if (this.view.authorizing) this.stop(); return }
     if (this.mutating) return
+    if (this.view.needsLogin && (action === 'enable' || action === 'restore')) throw Error(loginMessage)
     if (action === 'restore') {
       verify(!this.activeRun && scopes.length === 1 && this.active(scopes[0]!) && this.hasCheckpoint(scopes[0]!) && digest)
       return this.sync(scopes[0], digest)
@@ -280,9 +306,10 @@ export class Cloud implements CloudControl {
       this.view.error = undefined
       if (action === 'login') {
         this.view.authorizing = true
+        this.view.accountEmail = undefined
         this.changed()
         const grant = await authorize({ openExternal: this.external }, signal)
-        const drive = new Drive(async () => (await refreshToken(grant)).access_token, signal)
+        const drive = new Drive(async () => (await refreshToken(grant, signal)).access_token, signal)
         const account = await drive.identify()
         signal.throwIfAborted()
         // Credentials are pinned to this account before any group can run.
@@ -298,10 +325,15 @@ export class Cloud implements CloudControl {
           throw error
         }
         this.credentials = grant
+        this.verified = { account, email: drive.accountEmail }
+        this.view.needsLogin = false
         this.view.consent = !same || !previous.enabled.length
       } else if (action === 'disconnect') {
         await this.save({ ...this.config, enabled: [], signedOut: true })
         this.credentials = undefined
+        this.verified = undefined
+        this.view.needsLogin = false
+        this.showIdentity()
         this.view.consent = false
         await this.vault.delete('google')
       } else {
@@ -317,8 +349,9 @@ export class Cloud implements CloudControl {
       this.view.error = action === 'login' ? '未完成登录，可重新连接' : '设置未保存，请重试'
     } finally {
       if (signal.aborted) this.controller = new AbortController()
-      this.mutating = this.view.authorizing = false
-      await this.start()
+      if (this.view.needsLogin) this.view.error = loginMessage
+      this.view.authorizing = false
+      try { await this.start() } finally { this.mutating = false }
     }
   }
 }
