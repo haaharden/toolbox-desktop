@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import type { CloudAdapter, CloudControl, SecretAccess } from '@toolbox/sdk'
 import type { CloudCommand, CloudState } from '../bridge'
-import { Drive, InvalidData, NeedsLogin, verify } from './drive'
+import { Drive, DriveIssue, InvalidData, NeedsLogin, verify } from './drive'
 import { authorize, refreshToken } from './google'
 import type { Credentials } from './google'
 import { Replica, prefixFor } from './replica'
@@ -20,12 +20,38 @@ interface Settings {
   switching?: boolean
 }
 const loginMessage = '授权已失效或账号有变，请重新连接原账号'
+function syncFailure(error: unknown, group?: string) {
+  if (error instanceof NeedsLogin) return loginMessage
+  if (error instanceof DriveIssue) return error.message
+  if (error instanceof InvalidData || error instanceof SyntaxError) return '同步记录不完整或格式不兼容，已保留原数据'
+  if (error instanceof Error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOSPC') return '本机空间不足，请释放空间后重试'
+    if (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY') return '本机同步文件被占用或无读写权限，请检查后重试'
+    if (code === 'EIO' || code === 'ENOENT') return '无法读写本机同步文件，请核对原文件和备份'
+    if (error.name === 'TimeoutError' || code === 'ETIMEDOUT') return '连接超时，稍后自动重试'
+    if (error.message === 'fetch failed' || ['ENOTFOUND', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN'].includes(code ?? ''))
+      return '连接失败，请检查网络，稍后自动重试'
+    if (error.message === 'legacy-github') return '无法读取旧 GitHub 仓库，请核对旧授权或取消迁移后仅同步本机资料'
+    if (['编辑期间有新改动', '书架已更新，请重试'].includes(error.message)) return '同步期间本机有新改动，稍后自动重试'
+    // Only show known messages. Raw exceptions can contain local paths or request parameters.
+    if (group === 'reader' && ['缺少正文，请找回原件', '书库文件不完整', '书库版本无效', '未找到已验证的正文', '未找到可读的原书库'].includes(error.message))
+      return error.message
+  }
+  return group ? '未能合并同步记录，已保留本机数据，请重试' : '连接失败，联网后将自动重试'
+}
 export class Cloud implements CloudControl {
   private config: Settings = { enabled: [], owned: [] }
   private credentials?: Credentials
   private controller = new AbortController()
   private timer?: ReturnType<typeof setTimeout>
+  private pullAt = 0
+  private editAt = Infinity
+  private revision = 0
+  private edits = new Set<string>()
   private activeRun?: Promise<void>
+  private activeScope?: string
+  private queued?: { only?: string }
   private mutating = false
   private ready = false
   readonly view: CloudState = { connected: false, authorizing: false, pending: false, rows: [] }
@@ -82,7 +108,7 @@ export class Cloud implements CloudControl {
     }
   }
   async start() {
-    this.ready = true
+    this.ready = false
     const adapters = this.adapters()
     for (const a of adapters) await a.selectionChanged?.().catch(() => {
       this.view.error = '旧来源设置读取失败，请核对原配置后重试'
@@ -97,8 +123,12 @@ export class Cloud implements CloudControl {
     this.view.sharedCommitted = this.sharedCommitted()
     this.view.legacy = this.config.legacy
     this.view.switching = this.config.switching
+    for (const id of this.edits) if (!this.view.rows.some(row => row.id === id && row.enabled)) this.edits.delete(id)
+    this.view.pending = this.edits.size > 0
+    this.ready = true
+    this.pullAt = Date.now() + 100
     this.changed()
-    this.schedule(100)
+    this.schedule()
   }
   private sharedCommitted() { return this.config.owned.some(id => id === 'todo' || id === 'habits') }
   private migrating(id: string) { return this.active(id) && !this.config.owned.includes(id) }
@@ -107,14 +137,20 @@ export class Cloud implements CloudControl {
   active = (id: string) => !!this.credentials && this.config.enabled.includes(id)
   edited = () => {
     if (!this.credentials || !this.config.enabled.length) return
+    // Plugins report edits without a scope. A reader-only pull cannot acknowledge todo edits.
+    for (const row of this.view.rows) if (row.enabled) this.edits.add(row.id)
+    if (!this.edits.size) return
+    this.revision++
+    this.editAt = Date.now() + 2500
     this.view.pending = true
     this.changed()
-    this.schedule(2500)
+    this.schedule()
   }
-  private schedule(ms: number) {
+  private schedule() {
     clearTimeout(this.timer)
-    if (this.ready && this.credentials && this.config.enabled.length && !this.controller.signal.aborted)
-      this.timer = setTimeout(() => { void this.sync() }, ms)
+    if (this.activeRun || !this.ready || !this.credentials || !this.config.enabled.length || this.controller.signal.aborted) return
+    const due = this.edits.size ? Math.min(this.editAt, this.pullAt) : this.pullAt
+    this.timer = setTimeout(() => { void this.sync() }, Math.max(0, due - Date.now()))
   }
   async reconfigure(update: () => Promise<void>) {
     verify(!this.mutating)
@@ -131,6 +167,7 @@ export class Cloud implements CloudControl {
   }
   stop() {
     clearTimeout(this.timer)
+    this.queued = undefined
     this.controller.abort()
   }
   private async drive(signal: AbortSignal) {
@@ -159,7 +196,6 @@ export class Cloud implements CloudControl {
   }
   async syncScope(id: string) {
     const signal = this.controller.signal
-    await this.activeRun
     signal.throwIfAborted()
     if (this.mutating || !this.active(id)) throw Error('同步设置已变化，请重试')
     await this.sync(id)
@@ -167,11 +203,20 @@ export class Cloud implements CloudControl {
     const row = this.view.rows.find(r => r.id === id && r.enabled)
     if (this.view.error || row?.error || !row?.success) throw Error(this.view.error || row?.error || '同步未完成，请重试')
   }
-  sync = (only?: string, restore?: string): Promise<void> => {
+  sync = (only?: string, restore?: string, explicit = false): Promise<void> => {
     if (!this.ready || this.mutating || !this.credentials || !this.config.enabled.length || this.controller.signal.aborted) return Promise.resolve()
-    if (this.activeRun) return this.activeRun
+    if (this.activeRun) {
+      // Coalesce explicit requests into one follow-up. A focus event is already covered by a full run.
+      if (only || explicit || this.activeScope)
+        this.queued = this.queued && this.queued.only !== only ? {} : { only }
+      return this.activeRun
+    }
+    clearTimeout(this.timer)
+    this.activeScope = only
     const signal = this.controller.signal
-    this.view.pending = false
+    // A failed run must retain edits, but should back off until the next retry or edit.
+    const revision = this.revision
+    if (!only || (this.edits.size === 1 && this.edits.has(only))) this.editAt = Infinity
     this.view.running = '正在连接'
     this.view.error = undefined
     this.changed()
@@ -201,34 +246,37 @@ export class Cloud implements CloudControl {
           if (!this.config.owned.includes(a.id)) await this.save({ ...this.config, hidden:this.config.hidden?.filter(id=>id!==a.id), verifiedOwnership: true, owned: [...this.config.owned, a.id] })
           this.view.sharedCommitted = this.sharedCommitted()
           Object.assign(row, await replica.status(), { error: undefined, migrating: false })
+          if (revision === this.revision) this.edits.delete(a.id)
         } catch (error) {
           signal.throwIfAborted()
           if (error instanceof NeedsLogin) throw error
           Object.assign(row, await replica.status().catch(() => ({})))
-          row.error = error instanceof Error && error.message === 'legacy-github' ? '无法读取旧 GitHub 仓库，请核对旧授权或取消迁移后仅同步本机资料' :
-            a.id === 'reader' ? '书库或正文未通过校验。请核对原书、收件内容及读取权限，补齐后重试' :
-            error instanceof InvalidData ? '文件不完整或版本不兼容，已保留原数据' :
-            !row.success ? '首次合并未完成，请检查网络和原同步源后重试' : '同步未完成，请重试'
-          this.view.pending = true
+          row.error = syncFailure(error, a.id)
         }
       }
     })().catch(error => {
       if (signal.aborted) return
-      this.view.pending = true
-      this.view.error = error instanceof NeedsLogin ? loginMessage : '连接失败，联网后将自动重试'
+      this.view.error = syncFailure(error)
       if (error instanceof NeedsLogin) this.stop()
     }).finally(() => {
       this.view.running = undefined
+      this.view.pending = this.edits.size > 0
       this.activeRun = undefined
-      this.view.pending ||= this.view.rows.some(row => row.enabled && !!row.error)
+      this.activeScope = undefined
+      const failed = this.view.error || this.view.rows.some(row => row.enabled && row.error)
+      if (!only) this.pullAt = Date.now() + (failed ? 30_000 : 180_000)
+      else if (failed) this.pullAt = Math.min(this.pullAt, Date.now() + 30_000)
+      const queued = this.queued
+      this.queued = undefined
+      if (queued && !signal.aborted) return this.sync(queued.only)
       this.changed()
-      this.schedule(this.view.pending ? 30_000 : 180_000)
+      this.schedule()
     })
     return this.activeRun
   }
   async command(action: CloudCommand, scopes: string[] = [], digest?: string) {
     if (action === 'open') return this.open()
-    if (action === 'sync') return this.sync(scopes[0])
+    if (action === 'sync') return this.sync(scopes[0], undefined, true)
     if (action === 'cancel') { if (this.view.authorizing) this.stop(); return }
     if (this.mutating) return
     if (action === 'restore') {
@@ -291,7 +339,6 @@ export class Cloud implements CloudControl {
     } finally {
       if (signal.aborted) this.controller = new AbortController()
       this.mutating = this.view.authorizing = false
-      this.view.pending = !!this.credentials && !!this.config.enabled.length
       await this.start()
     }
   }

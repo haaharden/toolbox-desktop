@@ -10,7 +10,7 @@ export function privateDrive(records:Blob[]) {
     const meta = (file:File) => ({...file,bytes:undefined,ownedByMe:true,shared:file.shared ?? false,trashed:false,capabilities:{canEdit:true}})
     const system = () => catalog.find(f=>f.name==='_系统')?.id ?? 'system'
     const blob = (r:Blob) => meta({...r,parents:[r.parent??system()],appProperties:{tb:r.name},mimeType:r.mimeType??'application/octet-stream',sha256Checksum:hash(r.bytes)})
-    if(path.endsWith('/files/root')) return json({id:'root'})
+    if(path.endsWith('/files/root')) return new Response(null,{status:404})
     if(path.includes('/spreadsheets/')) {
       const id=path.split('/spreadsheets/')[1]!.split('/')[0]!
       if(!sheets.has(id)) return new Response(null,{status:404})
@@ -46,7 +46,11 @@ export function privateDrive(records:Blob[]) {
     const q=query.get('q') || ''
     if(query.get('spaces')!=='drive') return new Response(null,{status:400})
     const key=q.match(/value='([^']+)'/)?.[1]
-    if(key) return json({files:catalog.filter(f=>f.appProperties.tb===key || (q.includes("'"+f.parents[0]+"' in parents") && q.includes("name = '"+f.name+"'"))).map(meta)})
+    if(key) return json({files:catalog.filter(f=>{
+      const parent = q.includes("'"+f.parents[0]+"' in parents")
+      return q.includes(' or ') ? f.appProperties.tb===key || (parent && q.includes("name = '"+f.name+"'"))
+        : f.appProperties.tb===key && parent
+    }).map(f=>({...meta(f),parents:f.parents[0]==='root'?['opaque-root-id']:f.parents}))})
     const start=Number(query.get('pageToken') || 0), more=records.length>start+1?{nextPageToken:String(start+1)}:{}
     const files=records.slice(start,start+1).map(blob)
     if(path.endsWith('/changes')) return json({changes:files.map(file=>({file,fileId:file.id})),...more,newStartPageToken:String(records.length)})

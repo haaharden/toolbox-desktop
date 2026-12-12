@@ -5,6 +5,25 @@ import type { CloudFiles } from '@toolbox/sdk'
 export const hash = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex')
 export class NeedsLogin extends Error {}
 export class InvalidData extends Error {}
+// Only locally written, user-facing messages. Never expose provider payloads or file IDs.
+export class DriveIssue extends InvalidData {}
+async function httpIssue(response: Response, path: string) {
+  const service = path.startsWith('sheets/') ? 'Google 表格' : 'Google Drive'
+  const code = response.status
+  const body = await response.json().catch(() => null)
+  const reason = body?.error?.errors?.[0]?.reason
+  if (code === 429 || reason === 'rateLimitExceeded' || reason === 'userRateLimitExceeded')
+    return new DriveIssue(`${service} 请求过于频繁（${code}），稍后自动重试`)
+  if (code >= 500) return new DriveIssue(`${service} 暂时不可用（${code}），稍后自动重试`)
+  if (reason === 'storageQuotaExceeded') return new DriveIssue('Google Drive 空间不足，请释放云端空间后重试')
+  if (reason === 'accessNotConfigured') return new DriveIssue(`${service} 接口未启用（${code}）`)
+  if (code === 403 && path.includes('spaces=appDataFolder'))
+    return new DriveIssue('无法读取旧隐藏区（403），请重新连接原 Google 账号并授权')
+  if (code === 403) return new DriveIssue(`${service} 拒绝访问（403），请核对账号和应用授权`)
+  if (code === 404) return new DriveIssue(`${service} 找不到文件或无权读取（404），请核对账号和授权`)
+  if (code === 412) return new DriveIssue('云端明细在同步期间发生变化，请重试')
+  return new DriveIssue(`${service} 请求失败（${code}），请重试`)
+}
 export function verify(condition: unknown): asserts condition {
   if (!condition) throw new InvalidData()
 }
@@ -20,7 +39,12 @@ const folder = 'application/vnd.google-apps.folder'
 const sheet = 'application/vnd.google-apps.spreadsheet'
 type Entry = { id:string; name:string; mimeType:string; parents:string[]; ownedByMe:boolean; shared:boolean; trashed:boolean; capabilities:{canEdit:boolean}; appProperties?:{tb?:string; digest?:string}; sha256Checksum?:string }
 function requirePrivate(f: Entry, parent: string) {
-  verify(validId.test(f.id) && f.parents?.length === 1 && f.parents[0] === parent && f.shared === false && f.ownedByMe && !f.trashed && f.capabilities?.canEdit)
+  verify(typeof f.id === 'string' && validId.test(f.id))
+  if (f.shared !== false || f.ownedByMe !== true || f.trashed !== false || f.capabilities?.canEdit !== true)
+    throw new DriveIssue('同步目录或文件不再是本人可编辑的私人资料，请核对共享和权限')
+  // For the root alias, resolve() verifies membership with a second, parent-scoped query.
+  if (parent !== 'root' && (f.parents?.length !== 1 || f.parents[0] !== parent))
+    throw new DriveIssue('云端同步目录或文件的位置已变，请核对原目录')
 }
 export class Drive {
   private token?: string
@@ -46,13 +70,14 @@ export class Drive {
       })
       this.signal.throwIfAborted()
       if (response.ok) return response
-      await response.body?.cancel()
       if (response.status === 401) {
+        await response.body?.cancel()
         if (!renew || !this.owner) throw new NeedsLogin()
         await this.identify(this.owner)
         return this.send(path, upload, false)
       }
-      if (upload || n >= 2 || (response.status !== 429 && response.status < 500)) throw Error('Drive ' + response.status)
+      if (upload || n >= 2 || (response.status !== 429 && response.status < 500)) throw await httpIssue(response, path)
+      await response.body?.cancel()
       await delay(Math.min(30_000, Math.max(500 * 2 ** n, Number(response.headers.get('retry-after')) * 1000 || 0)), null, { signal: this.signal })
     }
   }
@@ -90,10 +115,24 @@ export class Drive {
         expected = created.id
         matches = await this.list(query)
       }
-      verify(matches.length === 1)
+      // Listing can lag a successful create. Never repeat a create with a known ID.
+      for (const ms of [250, 750, 1500]) {
+        if (matches.length) break
+        await delay(ms, undefined, { signal: this.signal })
+        matches = await this.list(query)
+      }
+      if (!matches.length) throw new DriveIssue(`暂时找不到云端的「${name}」，请核对位置和授权后重试`)
+      if (matches.length !== 1) throw new DriveIssue(`云端有多个「${name}」或重复的同步标识，请核对后重试`)
       const file = matches[0]!
+      if ((expected && file.id !== expected) || file.appProperties?.tb !== key || file.mimeType !== mimeType)
+        throw new DriveIssue(`云端的「${name}」与原同步文件不匹配，请核对账号和同名文件`)
       requirePrivate(file,parent)
-      verify((!expected || file.id === expected) && file.appProperties?.tb === key && file.mimeType === mimeType)
+      if (parent === 'root') {
+        const atRoot = await this.list(`trashed = false and 'root' in parents and appProperties has { key='tb' and value='${key}' }`)
+        if (atRoot.length !== 1 || atRoot[0]!.id !== file.id)
+          throw new DriveIssue('无法确认 Toolbox 位于我的云端硬盘根目录，请核对位置后重试')
+        requirePrivate(atRoot[0]!, parent)
+      }
       pins[key] = file.id
       return file
     })
@@ -101,7 +140,8 @@ export class Drive {
     return run
   }
   async directory(index:Index, ...parts:string[]) {
-    let parent = (await (await this.send('drive/v3/files/root?fields=id')).json()).id as string
+    // drive.file can query root membership without permission to read root metadata.
+    let parent = 'root'
     let key = 'v2'
     for (const name of ['Toolbox',...parts]) {
       key += '.' + hash(name).slice(0,12)
@@ -113,12 +153,14 @@ export class Drive {
     const parent = await this.directory(index,...path)
     const bytes = Buffer.from(content), digest = hash(bytes)
     const f = await this.resolve(index,parent,key,title,'text/plain',bytes)
-    verify(f.sha256Checksum && f.sha256Checksum === f.appProperties?.digest)
+    if (!f.sha256Checksum || f.sha256Checksum !== f.appProperties?.digest)
+      throw new DriveIssue(`云端明细「${title}」与上次写入不一致，已暂停覆盖`)
     if (f.sha256Checksum !== digest) {
       const meta = await this.send('drive/v3/files/' + f.id + '?fields=' + fields)
       const tag = meta.headers.get('etag'), current = await meta.json()
       requirePrivate(current,parent)
-      verify(tag && current.sha256Checksum === f.sha256Checksum)
+      if (!tag) throw new DriveIssue('未取得云端明细的版本标识，已暂停覆盖，请稍后重试')
+      verify(current.sha256Checksum === f.sha256Checksum && current.appProperties?.tb === key && current.appProperties.digest === f.sha256Checksum)
       await this.upload({appProperties:{tb:key,digest}},bytes,'/' + f.id,tag)
       verify(hash(await this.download(f.id)) === digest)
     }

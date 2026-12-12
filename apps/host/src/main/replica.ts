@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CloudAdapter } from '@toolbox/sdk'
-import { Drive, hash, InvalidData, verify } from './drive'
+import { Drive, DriveIssue, hash, InvalidData, verify } from './drive'
 import type { Index } from './drive'
 import { readJson, writeAtomic } from './storage'
 
@@ -113,7 +113,15 @@ export class Replica {
     if (first && hidden) {
       const old = await drive.collection(prefixFor(a),{files:{}},true)
       const keys = old.names().sort()
-      verify(keys.length > 0)
+      // Enabled in v1 did not imply a successful upload. An empty shelf did
+      // not create a record, but an indexed file must never silently disappear.
+      const prior = await readJson<Checkpoint | null>(join(this.root, '..', a.id + '.json'), null)
+      if (prior) {
+        verify(prior.files && typeof prior.files === 'object' && !Array.isArray(prior.files))
+        const found = new Set(keys)
+        if (Object.values(prior.files).some(name => !found.has(name)) || (!keys.length && prior.success && !a.prefix))
+          throw new DriveIssue('旧隐藏区缺少已同步的文件，请核对原账号和旧资料后重试')
+      }
       for (const k of keys) await cache('hidden', k, await old.read(k))
     }
     const names = files.names().filter(n => n.startsWith('r-'))
@@ -142,9 +150,10 @@ export class Replica {
     const reset = !first && epoch > (state.epoch ?? '')
     const base = reset ? remote[0] : local
     const result = await a.reconcile(base, remote, first, files, old ? JSON.parse(old.json) : undefined)
+    // The reader returns device-only seen/removed fields for apply(), not for sync.
+    const { books, revisions } = result as {books?:unknown;revisions?:unknown}
+    const merged = a.prefix ? {books,revisions} : result
     if (first || restore) {
-      const { books, revisions } = result as {books?:unknown;revisions?:unknown}
-      const merged=a.prefix ? {books,revisions} : result
       await files.archive('merged',merged)
       await this.backup(merged)
       const names=[...staged.keys()].sort()
@@ -154,7 +163,7 @@ export class Replica {
       verify(await readFile(manifest,'utf8')===json)
       for(const key of names) { files.check(); await put(key,await files.read(key)) }
     }
-    const changed = fingerprint(result) !== fingerprint(local)
+    const changed = fingerprint(merged) !== fingerprint(local)
     if (changed && !first && !restore) await this.backup(local)
     if (restore) epoch = String(Number(epoch.slice(0, 12)) + 1).padStart(12, '0') + '-' + randomUUID().replaceAll('-', '')
     const dirty = first || fingerprint(local) !== state.fingerprint

@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 import { expect, it, vi } from 'vitest'
 import type { PluginHostContext, SecretAccess } from '@toolbox/sdk'
 import { Cloud } from '../apps/host/src/main/cloud'
-import { Drive, hash, InvalidData, NeedsLogin } from '../apps/host/src/main/drive'
+import { Drive, DriveIssue, hash, InvalidData, NeedsLogin } from '../apps/host/src/main/drive'
 import { Replica } from '../apps/host/src/main/replica'
 import { TodoService } from '../plugins/todo/src/main/service'
 import { todoScope } from '../plugins/todo/src/main/cloud'
@@ -58,6 +58,66 @@ async function windows(root: string) {
   return { service, todo: new Replica(join(root, 'cloud'), todoScope('todo', service)),
     habits: new Replica(join(root, 'cloud'), todoScope('habits', service)) }
 }
+
+it('merges all three groups without reading root metadata or recreating an existing Android folder', async () => {
+  const records: Parameters<typeof privateDrive>[0] = []
+  const server = privateDrive(records)
+  const device = await windows(await scratch())
+  const ctx = { dataDir: await scratch(), secrets: { get: async () => null } } as unknown as PluginHostContext
+  const scope = reader.cloud!(ctx)[0]!
+  const details = vi.spyOn(scope, 'details')
+  const account = await scratch()
+  const library = new Replica(join(account,'v2'),scope)
+  let delayed = true
+  const drive = new Drive(async () => 'synthetic', new AbortController().signal, async (input, init) => {
+    const url = new URL(String(input))
+    if (url.pathname.endsWith('/about')) return Response.json({user:{permissionId:'device'}})
+    if (url.searchParams.get('spaces') === 'appDataFolder') return Response.json({files:[]})
+    expect(url.pathname).not.toMatch(/files\/root$/)
+    const res = await server.send(url,init?.method ?? 'GET',Buffer.from((init?.body as Uint8Array) ?? []))
+    if (init?.method !== 'GET' || !url.searchParams.has('q')) return res
+    const data = await res.json()
+    for (const f of data.files) if (f.name === 'Toolbox') {
+      if (delayed) { delayed = false; return Response.json({files:[]}) }
+      delete f.parents
+    }
+    return Response.json(data)
+  })
+  try {
+    await drive.identify()
+    const root = await drive.directory({files:{}})
+    await writeFile(join(account,'reader.json'), JSON.stringify({success:10,files:{}}))
+    await library.run(drive,undefined,true)
+    await device.todo.run(drive,undefined,true)
+    await device.habits.run(drive,undefined,true)
+    for (const replica of [library,device.todo,device.habits]) {
+      expect((await replica.status()).success).toBeGreaterThan(0)
+      await replica.run(drive)
+    }
+    expect(details).toHaveBeenCalledTimes(1)
+    expect(server.catalog.filter(f=>f.name==='Toolbox').map(f=>f.id)).toEqual([root])
+    expect(server.catalog.filter(f=>f.name==='_系统')).toHaveLength(1)
+    expect(records).toHaveLength(2)
+    server.catalog.find(f=>f.id===root)!.parents = ['moved']
+    await expect(drive.directory({files:{}})).rejects.toThrow('根目录')
+    await writeFile(join(account,'reader.json'), JSON.stringify({success:10,files:{old:'b-'+hash('missing')}}))
+    server.catalog.find(f=>f.id===root)!.parents = ['root']
+    const fresh = new Replica(join(account,'new'),scope)
+    await expect(fresh.run(drive,undefined,true)).rejects.toThrow('旧隐藏区缺少')
+    expect((await fresh.status()).success).toBeUndefined()
+  } finally { await device.service.stop() }
+})
+
+it('distinguishes quota, authorization and concurrent detail updates without exposing provider messages', async () => {
+  for (const [status,reason,expected] of [[403,'storageQuotaExceeded','空间不足'],[403,'forbidden','授权'],[412,'conditionNotMet','发生变化']] as const) {
+    const drive = new Drive(async () => 'synthetic', new AbortController().signal,
+      async () => Response.json({error:{message:'private',errors:[{reason}]}},{status}))
+    const error = await drive.identify().catch(e=>e)
+    expect(error).toBeInstanceOf(DriveIssue)
+    expect(error.message).toContain(expected)
+    expect(error.message).not.toContain('private')
+  }
+})
 
 it('merges concurrent heads, retains disabled scopes and restores over later clocks', async () => {
   const cloud = await mockDrive()
