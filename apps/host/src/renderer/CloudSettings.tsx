@@ -67,7 +67,7 @@ export function CloudSettings({ state }: { state: CloudState }) {
         {!review && group.enabled && group.error && <div role="alert" className="pb-2 text-[12px] text-[var(--tb-warning)]">{group.error}</div>}
       </div>)}
       <div className={line + ' ' + row}>
-        <span className={quiet}>饮食与照片、跳广告仅在手机间同步</span>
+        <span className={quiet}>饮食与照片仅在手机间同步</span>
         {review ? <div className="flex gap-2">
           <Button className={compact} onClick={() => setReview(false)}>暂不开启</Button>
           <Button className={compact} tone="primary" disabled={!chosen.length || busy} onClick={() => { setReview(false); command('enable', chosen) }}>同意并同步</Button>

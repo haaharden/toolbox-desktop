@@ -27,7 +27,7 @@ npm start
 
 ## 用户数据和跨端同步
 
-打开「全局设置 → 云同步 → 连接 Google Drive」。同一设备只登录一次，核对要合并的内容再确认。电脑支持待办与积分、习惯与反思、阅读。饮食与照片和跳广告在 Android 设备间同步。各组可以独立关闭，不需要 GitHub 私库或个人令牌。软件更新仍使用原 GitHub Release 源。
+打开「全局设置 → 云同步 → 连接 Google Drive」。同一设备只登录一次，核对要合并的内容再确认。电脑支持待办与积分、习惯与反思、阅读。饮食与照片在 Android 设备间同步。各组可以独立关闭，不需要 GitHub 私库或个人令牌。软件更新仍使用原 GitHub Release 源。
 
 参阅[迁移、恢复和插件接入](docs/drive.md)与[跨端协议和样本](contract/drive/sync-contract.md)。
 

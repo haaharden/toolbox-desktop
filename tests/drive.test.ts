@@ -368,8 +368,8 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     await a.todo.run(cloud.drive)
     await a.habits.run(cloud.drive)
     await android('edit')
-    const privateFiles = cloud.records.filter(r => /^Toolbox-v1-(meals|gkd)-/.test(r.name))
-    expect(privateFiles).toHaveLength(3)
+    const privateFiles = cloud.records.filter(r => /^Toolbox-v1-meals-/.test(r.name))
+    expect(privateFiles).toHaveLength(2)
     await android('reconnect')
     cloud.requests.length = 0
     await a.service.stop()
