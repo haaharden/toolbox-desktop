@@ -16,7 +16,7 @@
 
 ## 同步与存储
 
-在书架右上角点击云朵，选择 Google Drive，点击「授权并连接」，在两端使用同一 Google 账号。Windows 使用系统浏览器、PKCE S256 和随机端口回环回调，refresh token 由系统凭据存储保护。Android 通过 Google Play services AuthorizationClient 按 `com.self.zai` 和安装 APK 的签名识别客户端。两端只请求 `drive.appdata`，书库保存在同一项目的 appDataFolder。WebDAV 用户可填写 HTTPS 集合地址和应用密码，本机测试也支持 HTTP 回环地址。
+从书架同步页前往全局云同步，或在全局设置里连接 Google Drive 并勾选「阅读」。在两端使用同一 Google 账号。原有阅读授权仅延续阅读，其他数据需另行确认。切换到 Drive 时会只读核对 WebDAV 的书目和缺失正文，随后暂停旧来源写入。Windows 使用系统浏览器、PKCE S256 和随机端口回环回调，refresh token 由系统凭据存储保护。Android 通过 Google Play services AuthorizationClient 按 `com.self.zai` 和安装 APK 的签名识别客户端。两端只请求 `drive.appdata`，书库保存在同一项目的 appDataFolder。WebDAV 用户可填写 HTTPS 集合地址和应用密码，本机测试也支持 HTTP 回环地址。
 
 本机 `m-<sha256>` 保存可重新提取的缩略图、作者、目录、书籍预览和文章摘录，与 `shelf` 的本机偏好一起留在设备上。远端仍使用 `contract/sync-contract.md` 中的 v1 记录与不可变原文件。旧库只为已下载书籍补齐索引，不会自动下载其他书籍。
 
