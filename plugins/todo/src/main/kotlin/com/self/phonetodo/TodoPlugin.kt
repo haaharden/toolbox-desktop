@@ -32,7 +32,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -148,10 +147,8 @@ import com.self.phonetodo.ui.todo.QuickPlanDialog
 import com.self.phonetodo.ui.todo.TodoEditorSheet
 import com.self.phonetodo.ui.todo.TodoScreen
 import com.self.phonetodo.widget.TodoWidgetDataProvider
-import com.self.toolbox.coreui.ToolboxHeaderIconButton
-import com.self.toolbox.coreui.ToolboxSettingsButton
-import com.self.toolbox.coreui.ToolboxSwitcherButton
-import com.self.toolbox.coreui.ToolboxTheme
+import com.self.toolbox.coreui.ToolboxPluginAction
+import com.self.toolbox.coreui.ToolboxPluginTopBar
 import com.self.toolbox.pluginapi.HostComponentBridge
 import com.self.toolbox.pluginapi.PluginAction
 import com.self.toolbox.pluginapi.PluginActivityDelegate
@@ -1187,68 +1184,37 @@ private fun TodoPluginRoot(
                 }
                 .statusBarsPadding(),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ToolboxSwitcherButton(
-                    onClick = {
-                        TodoHaptics.tap(view)
-                        host.openPluginSwitcher()
-                    },
-                )
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = 4.dp),
-                ) {
-                    val todayMealsCount = remember(mealData, todayKey) {
+            val (topTitle, topSub) = when (currentTab) {
+                MainTab.TODOS -> "待办" to todayFormatted
+                MainTab.PLANS -> "规划" to "$activePlanCount 项进行中"
+                MainTab.MEALS -> {
+                    val count = remember(mealData, todayKey) {
                         MealType.MAIN_MEALS.count { MealEngine.hasRecordedMeal(mealData, todayKey, it) }
                     }
-                    val (topTitle, topSub, warnSub) = when (currentTab) {
-                        MainTab.TODOS -> Triple("待办", todayFormatted, false)
-                        MainTab.PLANS -> Triple("规划", "$activePlanCount 项进行中", false)
-                        MainTab.MEALS -> Triple("饮食", "今日三餐已记 $todayMealsCount/3", false)
-                        MainTab.REFLECTIONS -> Triple("反思", todayFormatted, false)
-                        MainTab.THOUGHTS -> Triple("思考", "${activeThoughts.size} 篇记录", false)
-                        MainTab.REWARDS -> Triple("积分", "自律激励 · 积分兑换", false)
-                    }
-                    Text(
-                        text = topTitle,
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = topSub,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = if (warnSub) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (warnSub) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    "饮食" to "今日三餐已记 $count/3"
                 }
-
-                ToolboxHeaderIconButton(
+                MainTab.REFLECTIONS -> "反思" to todayFormatted
+                MainTab.THOUGHTS -> "思考" to "${activeThoughts.size} 篇记录"
+                MainTab.REWARDS -> "积分" to "自律激励 · 积分兑换"
+            }
+            ToolboxPluginTopBar(
+                title = topTitle,
+                subtitle = topSub,
+                onOpenSwitcher = {
+                    TodoHaptics.tap(view)
+                    host.openPluginSwitcher()
+                },
+                onOpenSettings = {
+                    TodoHaptics.tap(view)
+                    overlayPage = OverlayPage.SETTINGS
+                },
+            ) {
+                ToolboxPluginAction(
                     icon = Icons.Rounded.BarChart,
                     contentDescription = "用机节律统计",
                     onClick = {
                         TodoHaptics.tap(view)
                         openStatsOverlay()
-                    },
-                )
-
-
-                ToolboxSettingsButton(
-                    onClick = {
-                        TodoHaptics.tap(view)
-                        overlayPage = OverlayPage.SETTINGS
                     },
                 )
             }

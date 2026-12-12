@@ -5,12 +5,15 @@ import com.self.phonetodo.domain.AlarmDelivery
 import com.self.phonetodo.domain.ReminderMode
 import com.self.phonetodo.domain.SyncMerger
 import com.self.phonetodo.domain.actionReminder
+import com.self.phonetodo.domain.compactTime
 import com.self.phonetodo.domain.scheduleWithFallback
 import com.self.phonetodo.model.PlanScope
 import com.self.phonetodo.model.Todo
 import com.self.phonetodo.model.TodoData
 import com.self.phonetodo.reminder.NotificationHelper
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -20,6 +23,19 @@ class ReminderModeTests {
     @get:Rule val folder = TemporaryFolder()
     private val now = Instant.parse("2035-06-20T11:00:00Z").toEpochMilli()
     private val reminder = requireNotNull(actionReminder("2035-06-20", "12:00", true, now, "UTC"))
+
+    @Test fun compactTimeKeepsTheDayAndUsesTheDisplayedOccurrenceAcrossSurfaces() {
+        val today = LocalDate.parse("2035-06-20")
+        val utc = ZoneOffset.UTC
+        assertEquals("12:00", reminder.compactTime(today, zone = utc))
+        assertEquals("今天 12:00", reminder.compactTime(today, includeToday = true, zone = utc))
+        assertEquals("昨天 12:00", reminder.compactTime(today.plusDays(1), zone = utc))
+        assertEquals("6/20 12:00", reminder.compactTime(today.plusDays(2), zone = utc))
+        val delayed = reminder.copy(nextAt = Instant.parse("2035-06-20T16:10:00Z").toEpochMilli())
+        assertEquals("明天 00:10", delayed.compactTime(today, zone = ZoneOffset.ofHours(8)))
+        assertEquals("11:00", delayed.copy(lastFiredAt = now).compactTime(today, zone = utc))
+        assertNull(reminder.copy(nextAt = null, date = "unknown").compactTime(today, zone = utc))
+    }
 
     @Test fun onlyStrongUsesTheSystemAlarmClockAndFailuresFallBackOnce() {
         val calls = mutableListOf<String>()

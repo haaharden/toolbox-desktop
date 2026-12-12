@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,15 +29,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -56,41 +59,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
-/**
- * Standard top-left plugin rail trigger shared across all Toolbox plugins.
- */
-@Composable
-fun ToolboxSwitcherButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    showDot: Boolean = false,
-) {
-    ToolboxHeaderIconButton(
-        icon = Icons.Rounded.GridView,
-        contentDescription = "切换插件",
-        onClick = onClick,
-        modifier = modifier,
-        showDot = showDot,
-    )
-}
-
-/**
- * Standard top-right plugin settings button shared across all Toolbox plugins.
- */
-@Composable
-fun ToolboxSettingsButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    showDot: Boolean = false,
-) {
-    ToolboxHeaderIconButton(
-        icon = Icons.Rounded.Settings,
-        contentDescription = "插件设置",
-        onClick = onClick,
-        modifier = modifier,
-        showDot = showDot,
-    )
-}
+/** The host supplies the menu. Each plugin positions it below its own title. */
+val LocalToolboxPluginMenu = compositionLocalOf<@Composable () -> Unit> { {} }
 
 /**
  * Unified 38dp square-rounded header action trigger used across Toolbox shell & plugins.
@@ -137,51 +107,73 @@ fun ToolboxHeaderIconButton(
     }
 }
 
-/**
- * Calm editorial top bar with built-in left rail switcher button for Toolbox plugins.
- */
+@Composable
+fun ToolboxPluginAction(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp)) {
+        Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(21.dp))
+    }
+}
+
 @Composable
 fun ToolboxPluginTopBar(
     title: String,
+    onOpenSwitcher: (() -> Unit)?,
+    onOpenSettings: () -> Unit,
     subtitle: String? = null,
-    onOpenSwitcher: () -> Unit,
-    highlightSubtitle: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    val ext = ToolboxTheme.colors
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 14.dp, end = 12.dp, top = 14.dp, bottom = 10.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ToolboxSwitcherButton(onClick = onOpenSwitcher)
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = if (highlightSubtitle) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (highlightSubtitle) {
-                        ext.warning
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+        Box(modifier = Modifier.weight(1f)) {
+            val trigger = if (onOpenSwitcher != null) {
+                Modifier.clip(RoundedCornerShape(12.dp)).clickable(
+                    role = Role.Button, onClickLabel = "切换插件", onClick = onOpenSwitcher,
                 )
+            } else Modifier
+            Column(
+                modifier = trigger.heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = title,
+                        modifier = Modifier.weight(1f, fill = false),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (onOpenSwitcher != null) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            Icons.Rounded.KeyboardArrowDown, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+                if (!subtitle.isNullOrBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
+            if (onOpenSwitcher != null) LocalToolboxPluginMenu.current.invoke()
         }
         actions()
+        ToolboxPluginAction(Icons.Rounded.Tune, "插件设置", onOpenSettings)
     }
 }
 

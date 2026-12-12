@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.self.toolbox.coreui.LocalToolboxExtendedColors
+import com.self.toolbox.coreui.LocalToolboxPluginMenu
 import com.self.toolbox.coreui.ToolboxTheme
 import com.self.toolbox.coreui.isToolboxDarkTheme
 import com.self.toolbox.coreui.resolveToolboxExtendedColors
@@ -46,7 +47,7 @@ import kotlinx.coroutines.flow.StateFlow
 class ToolboxActivity : ComponentActivity() {
 
     private var currentRoute by mutableStateOf<ResolvedRoute>(ResolvedRoute.Hub)
-    private var showVerticalRail by mutableStateOf(false)
+    private var showPluginMenu by mutableStateOf(false)
     private var showToolboxSettings by mutableStateOf(false)
     private var showUpdateCenter by mutableStateOf(false)
 
@@ -87,11 +88,11 @@ class ToolboxActivity : ComponentActivity() {
             override fun storageFor(pluginId: String): PluginStorageSandbox = app.storageFor(pluginId)
 
             override fun openPluginSwitcher() {
-                showVerticalRail = true
+                showPluginMenu = true
             }
 
             override fun openHub() {
-                showVerticalRail = false
+                showPluginMenu = false
                 showToolboxSettings = false
                 showUpdateCenter = false
                 currentRoute = ResolvedRoute.Hub
@@ -99,7 +100,7 @@ class ToolboxActivity : ComponentActivity() {
 
             override fun openPlugin(pluginId: String) {
                 if (app.enabledPlugins().none { it.id == pluginId }) return
-                showVerticalRail = false
+                showPluginMenu = false
                 showToolboxSettings = false
                 showUpdateCenter = false
                 currentRoute = ResolvedRoute.Plugin(pluginId)
@@ -107,13 +108,13 @@ class ToolboxActivity : ComponentActivity() {
             }
 
             override fun openToolboxSettings() {
-                showVerticalRail = false
+                showPluginMenu = false
                 showUpdateCenter = false
                 showToolboxSettings = true
             }
 
             override fun openUpdateCenter() {
-                showVerticalRail = false
+                showPluginMenu = false
                 showToolboxSettings = false
                 showUpdateCenter = true
             }
@@ -129,10 +130,10 @@ class ToolboxActivity : ComponentActivity() {
                 activity = this,
                 host = hostContext,
                 route = currentRoute,
-                showRail = showVerticalRail,
+                showPluginMenu = showPluginMenu,
                 showSettings = showToolboxSettings,
                 showUpdateCenter = showUpdateCenter,
-                onDismissRail = { showVerticalRail = false },
+                onDismissPluginMenu = { showPluginMenu = false },
                 onDismissSettings = { showToolboxSettings = false },
                 onDismissUpdateCenter = { showUpdateCenter = false },
                 onSelectPlugin = { pluginId -> hostContext.openPlugin(pluginId) },
@@ -140,7 +141,7 @@ class ToolboxActivity : ComponentActivity() {
                 onOpenSettings = { hostContext.openToolboxSettings() },
                 onOpenUpdateCenter = { hostContext.openUpdateCenter() },
                 onOpenUpdateCenterFromSettings = {
-                    showVerticalRail = false
+                    showPluginMenu = false
                     showUpdateCenter = true
                 },
             )
@@ -180,7 +181,7 @@ class ToolboxActivity : ComponentActivity() {
         setIntent(intent)
         val claimedId = dispatchIntentToPlugins(intent)
         if (claimedId != null && toolboxApp.settingsStore.settings.value.isPluginEnabled(claimedId)) {
-            showVerticalRail = false
+            showPluginMenu = false
             showToolboxSettings = false
             showUpdateCenter = false
             currentRoute = ResolvedRoute.Plugin(claimedId)
@@ -206,10 +207,10 @@ private fun ToolboxAppHost(
     activity: ComponentActivity,
     host: ToolboxHostContext,
     route: ResolvedRoute,
-    showRail: Boolean,
+    showPluginMenu: Boolean,
     showSettings: Boolean,
     showUpdateCenter: Boolean,
-    onDismissRail: () -> Unit,
+    onDismissPluginMenu: () -> Unit,
     onDismissSettings: () -> Unit,
     onDismissUpdateCenter: () -> Unit,
     onSelectPlugin: (String) -> Unit,
@@ -289,7 +290,24 @@ private fun ToolboxAppHost(
                     ?.let { r -> enabledPlugins.firstOrNull { it.id == r.pluginId } }
 
                 if (activePlugin != null) {
-                    activePlugin.Content(host = host, activity = activity)
+                    // Anchor the popup inside the title. Only the incoming route owns it during a crossfade.
+                    val menu: @Composable () -> Unit = {
+                        ToolboxTheme(themeMode = settings.themeMode) {
+                            PluginMenu(
+                                expanded = showPluginMenu && target == route,
+                                enabledPlugins = enabledPlugins,
+                                activePluginId = activePlugin.id,
+                                hasAnyUpdate = hasAnyUpdate,
+                                onDismiss = onDismissPluginMenu,
+                                onSelectPlugin = onSelectPlugin,
+                                onOpenUpdateCenter = onOpenUpdateCenter,
+                                onOpenSettings = onOpenSettings,
+                            )
+                        }
+                    }
+                    CompositionLocalProvider(LocalToolboxPluginMenu provides menu) {
+                        activePlugin.Content(host = host, activity = activity)
+                    }
                 } else {
                     ToolboxTheme(themeMode = settings.themeMode) {
                         ToolboxHubScreen(
@@ -304,17 +322,6 @@ private fun ToolboxAppHost(
             }
 
             ToolboxTheme(themeMode = settings.themeMode) {
-                PluginVerticalRail(
-                    visible = showRail,
-                    enabledPlugins = enabledPlugins,
-                    activePluginId = (route as? ResolvedRoute.Plugin)?.pluginId,
-                    hasAnyUpdate = hasAnyUpdate,
-                    onDismiss = onDismissRail,
-                    onSelectPlugin = onSelectPlugin,
-                    onOpenUpdateCenter = onOpenUpdateCenter,
-                    onOpenSettings = onOpenSettings,
-                )
-
                 AnimatedVisibility(
                     visible = showSettings,
                     enter = slideInHorizontally(tween(210)) { it } + fadeIn(tween(150)),

@@ -77,8 +77,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.self.toolbox.coreui.ToolboxSettingsButton
-import com.self.toolbox.coreui.ToolboxSwitcherButton
+import com.self.toolbox.coreui.ToolboxPluginAction
+import com.self.toolbox.coreui.ToolboxPluginTopBar
 import com.self.zai.model.MessageRole
 import com.self.zai.permission.DevicePermissionHelper
 import com.self.zai.ui.components.ZaiModelPopoverCard
@@ -247,75 +247,38 @@ fun ChatScreen(
     Column(
         modifier = Modifier.fillMaxSize(),
     ) {
-        // Minimal editorial top bar — unified left rail switcher + right actions & settings
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        fun clearComposerFocus() {
+            activePopover = ComposerPopover.NONE
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
+        ToolboxPluginTopBar(
+            title = "Zai",
+            onOpenSwitcher = actions.onOpenToolboxSwitcher?.let { open ->
+                {
+                    clearComposerFocus()
+                    open()
+                }
+            },
+            onOpenSettings = {
+                clearComposerFocus()
+                actions.onOpenSettings()
+            },
         ) {
-            if (actions.onOpenToolboxSwitcher != null) {
-                ToolboxSwitcherButton(
-                    onClick = {
-                        activePopover = ComposerPopover.NONE
-                        focusManager.clearFocus(force = true)
-                        keyboardController?.hide()
-                        actions.onOpenToolboxSwitcher.invoke()
-                    },
-                )
-            }
-
-            Spacer(Modifier.weight(1f))
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                HeaderSquareTrigger(
-                    onClick = {
-                        activePopover = ComposerPopover.NONE
-                        focusManager.clearFocus(force = true)
-                        keyboardController?.hide()
-                        showSessionsSheet = true
-                    },
-                    contentDescription = "会话记录",
-                ) {
-                    Icon(
-                        Icons.Rounded.History,
-                        contentDescription = "会话记录",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-
-                val canStartNewChat = session.messages.isNotEmpty()
-                HeaderSquareTrigger(
-                    enabled = canStartNewChat,
-                    onClick = actions.onNewSession,
-                    contentDescription = "新对话",
-                ) {
-                    Icon(
-                        Icons.Rounded.Add,
-                        contentDescription = "新对话",
-                        tint = if (canStartNewChat) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.32f)
-                        },
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-
-                ToolboxSettingsButton(
-                    onClick = {
-                        activePopover = ComposerPopover.NONE
-                        focusManager.clearFocus(force = true)
-                        keyboardController?.hide()
-                        actions.onOpenSettings()
-                    },
-                )
-            }
+            ToolboxPluginAction(
+                icon = Icons.Rounded.History,
+                contentDescription = "会话记录",
+                onClick = {
+                    clearComposerFocus()
+                    showSessionsSheet = true
+                },
+            )
+            ToolboxPluginAction(
+                icon = Icons.Rounded.Add,
+                contentDescription = "新对话",
+                enabled = session.messages.isNotEmpty(),
+                onClick = actions.onNewSession,
+            )
         }
 
         // Background-task status strip

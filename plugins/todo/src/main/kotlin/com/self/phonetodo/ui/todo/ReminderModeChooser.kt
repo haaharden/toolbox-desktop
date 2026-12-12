@@ -1,16 +1,19 @@
 package com.self.phonetodo.ui.todo
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Alarm
@@ -30,19 +33,72 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.self.phonetodo.domain.ReminderCalculator
-import com.self.phonetodo.model.Reminder
-import com.self.phonetodo.permission.XiaomiPermissionHelper
 import com.self.phonetodo.domain.ReminderMode
+import com.self.phonetodo.model.Reminder
+import com.self.phonetodo.model.Todo
+import com.self.phonetodo.permission.XiaomiPermissionHelper
+import com.self.phonetodo.ui.theme.habitAccentColor
 import com.self.phonetodo.ui.theme.studioColors
+
+private val ReminderMode.icon get() = when (this) {
+    ReminderMode.OFF -> Icons.Rounded.NotificationsOff
+    ReminderMode.NORMAL -> Icons.Rounded.Notifications
+    ReminderMode.ALARM -> Icons.Rounded.Alarm
+}
+
+@Composable
+private fun ReminderMode.accent() = when (this) {
+    ReminderMode.OFF -> MaterialTheme.colorScheme.onSurfaceVariant
+    ReminderMode.NORMAL -> {
+        val muted = MaterialTheme.colorScheme.onSurfaceVariant
+        lerp(habitAccentColor("sky", MaterialTheme.studioColors.isDark, muted), muted, 0.35f)
+    }
+    ReminderMode.ALARM -> MaterialTheme.studioColors.warning
+}
+
+@Composable
+internal fun ReminderBadge(todo: Todo, time: String, onClick: (() -> Unit)? = null) {
+    val reminder = todo.reminder ?: return
+    val mode = ReminderMode.of(true, todo.strongAlert)
+    val overdue = !todo.done && ReminderCalculator.isFiredOrOverdue(reminder)
+    val tint = mode.accent()
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
+    val modifier = if (onClick == null) Modifier.semantics(mergeDescendants = true) {} else {
+        Modifier.clip(shape).clickable(onClickLabel = "调整日期或提醒", onClick = onClick)
+    }
+    Surface(
+        modifier = modifier,
+        shape = shape,
+        color = if (overdue) colors.errorContainer else tint.copy(alpha = if (MaterialTheme.studioColors.isDark) 0.14f else 0.07f),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(mode.icon, contentDescription = if (overdue) "${mode.label}，已到期" else mode.label,
+                tint = tint, modifier = Modifier.size(15.dp))
+            if (overdue) Spacer(Modifier.size(5.dp).background(colors.error, CircleShape))
+            Text(
+                text = time,
+                color = if (overdue) colors.onErrorContainer else lerp(tint, colors.onSurface, 0.12f),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (overdue) FontWeight.Bold else FontWeight.Medium,
+            )
+        }
+    }
+}
 
 @Composable
 internal fun ReminderModeChooser(
@@ -56,65 +112,42 @@ internal fun ReminderModeChooser(
     val alarm = mode == ReminderMode.ALARM
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
-            Modifier.fillMaxWidth().selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            for (option in ReminderMode.entries) {
-                val selected = option == mode
-                val icon = when (option) {
-                    ReminderMode.OFF -> Icons.Rounded.NotificationsOff
-                    ReminderMode.NORMAL -> Icons.Rounded.Notifications
-                    ReminderMode.ALARM -> Icons.Rounded.Alarm
-                }
-                val accent = if (alarm) palette.secondary else palette.primary
-                Surface(
-                    shape = shape,
-                    color = when {
-                        !selected -> MaterialTheme.studioColors.surfaceSubtle
-                        alarm -> palette.secondaryContainer
-                        else -> palette.primaryContainer
-                    },
-                    contentColor = when {
-                        !selected -> palette.onSurfaceVariant
-                        alarm -> palette.onSecondaryContainer
-                        else -> palette.onPrimaryContainer
-                    },
-                    border = if (selected) BorderStroke(1.5.dp, accent) else null,
-                    modifier = Modifier.weight(1f).clip(shape).selectable(
-                        selected = selected, role = Role.RadioButton, onClick = { onSelect(option) },
-                    ),
-                ) {
-                    Column(
-                        Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(vertical = 7.dp, horizontal = 2.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+            Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (option in ReminderMode.entries) {
+                    val selected = option == mode
+                    val tint = option.accent()
+                    Surface(
+                        shape = shape,
+                        color = if (selected) tint.copy(alpha = 0.12f) else MaterialTheme.studioColors.surfaceSubtle,
+                        border = if (selected) BorderStroke(1.5.dp, tint) else null,
+                        modifier = Modifier.size(48.dp).clip(shape).selectable(
+                            selected = selected, role = Role.RadioButton, onClick = { onSelect(option) },
+                        ),
                     ) {
-                        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Text(option.label, style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, textAlign = TextAlign.Center)
+                        Icon(option.icon, contentDescription = option.label, tint = tint, modifier = Modifier.padding(13.dp))
                     }
                 }
             }
+            if (mode != ReminderMode.OFF && preview != null) {
+                val inactive = !done && preview.nextAt == null
+                val summary = ReminderCalculator.summary(preview)
+                Text(
+                    when {
+                        done -> "$summary · 待办已完成"
+                        inactive -> "$summary · 时间已过，需重新设定"
+                        else -> summary
+                    },
+                    modifier = Modifier.weight(1f),
+                    color = if (inactive) palette.error else palette.onSurface,
+                    style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium,
+                )
+            }
         }
         if (mode == ReminderMode.OFF) return@Column
-        if (preview != null) {
-            val inactive = !done && preview.nextAt == null
-            val summary = ReminderCalculator.summary(preview)
-            Text(
-                when {
-                    done -> "$summary · 待办已完成"
-                    inactive -> "$summary · 时间已过，需重新设定"
-                    else -> summary
-                },
-                color = if (inactive) palette.error else palette.onSurface,
-                style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
-            )
-        }
-        Text(
-            if (alarm) "按闹钟音量持续响铃并振动，最长 60 秒。允许时在锁屏上弹出。"
-            else "到点发送一次系统通知，按通知设置提示。",
-            color = palette.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
-        )
         val context = LocalContext.current
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         var problem by remember(context, alarm) { mutableStateOf(XiaomiPermissionHelper.reminderIssue(context, alarm)) }

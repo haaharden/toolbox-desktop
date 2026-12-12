@@ -2,9 +2,11 @@
 
 单 APK 的 Android 效率工具箱，包含 Zai 助手和待办。饮食记录和餐照在「待办」中管理。
 
+点左上角带下箭头的标题切换待办和 Zai，也可打开「更新中心」或「全局设置」。右上角最右侧的调节图标打开当前插件设置。
+
 ## 安装与同步
 
-Toolbox Next 0.1.2（`versionCode=3`）沿用包名 `com.self.toolbox` 和正式签名。已安装 Toolbox Next 的设备可直接升级，保留应用数据、账号和已选分组。新设备或全新安装按需授予系统权限。从其他应用迁入时请先核对本机备份。
+Toolbox Next 0.1.3（`versionCode=4`）沿用包名 `com.self.toolbox` 和正式签名。已安装 Toolbox Next 的设备可直接升级，保留应用数据、账号和已选分组。新设备或全新安装按需授予系统权限。从其他应用迁入时请先核对本机备份。
 
 首次连接时打开「全局设置 → 云同步 → 连接 Google Drive」。核对手机账号标识与电脑端邮箱菜单中的跨端核对码，选择需要同步的分组，再确认合并。两端均由「待办」插件提供待办与积分、习惯与反思、饮食与照片三组。未开启的组不传输业务数据。
 
@@ -14,11 +16,11 @@ Toolbox Next 0.1.2（`versionCode=3`）沿用包名 `com.self.toolbox` 和正式
 
 ## 待办提醒
 
-编辑待办时可以选择「不提醒」「普通提醒」或「闹钟强提醒」。普通提醒按系统通知设置提示。强提醒使用闹钟音量，允许时在锁屏显示。若未授予精准闹钟或全屏通知权限，系统可能延后提醒或只显示通知。
+编辑时依次用划线铃铛、铃铛和闹钟选择关闭提醒、普通提醒和闹钟强提醒。列表和小组件用灰蓝色铃铛、琥珀色闹钟与时间标记提醒。点列表中的时间可调整安排。普通提醒按系统通知设置提示。强提醒使用闹钟音量，允许时在锁屏显示。若未授予精准闹钟或全屏通知权限，系统可能延后提醒或只显示通知。
 
-## 在本机无线安装 0.1.2
+## 在本机无线安装 0.1.3
 
-Windows 构建机上双击 `tools/install-wireless.cmd`。工具读取 `build/ToolboxNext-0.1.2.apk` 和同名的 `.apk.sha256`，检查签名、包名和版本。需要本机已安装 Android SDK 和 Java。仅做检查可执行 `powershell -NoProfile -File tools/install-wireless.ps1 -VerifyOnly`。
+Windows 构建机上双击 `tools/install-wireless.cmd`。工具读取 `build/ToolboxNext-0.1.3.apk` 和同名的 `.apk.sha256`，检查签名、包名和版本。需要本机已安装 Android SDK 和 Java。仅做检查可执行 `powershell -NoProfile -File tools/install-wireless.ps1 -VerifyOnly`。
 
 1. 电脑和手机连接同一局域网。在手机「无线调试 → 使用配对码配对设备」查看配对地址，按提示在电脑输入地址和配对码。已经配对可在第一个提示直接回车。
 2. 回到无线调试主页面，输入主页面的 IP 和端口。配对端口与连接端口通常不同。核对手机型号后输入 `YES`。如手机显示系统安装提示，请在手机上确认。
@@ -27,8 +29,8 @@ Windows 构建机上双击 `tools/install-wireless.cmd`。工具读取 `build/To
 重新构建时，先核对正式签名，再用 PowerShell 生成本地安装脚本需要的两个文件。
 
 ```powershell
-Copy-Item -LiteralPath app/build/outputs/apk/release/app-release.apk -Destination build/ToolboxNext-0.1.2.apk
-$apk = (Resolve-Path build/ToolboxNext-0.1.2.apk).Path
+Copy-Item -LiteralPath app/build/outputs/apk/release/app-release.apk -Destination build/ToolboxNext-0.1.3.apk
+$apk = (Resolve-Path build/ToolboxNext-0.1.3.apk).Path
 [IO.File]::WriteAllText("$apk.sha256", (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash)
 ```
 
@@ -65,4 +67,4 @@ Release 启用 R8 和资源压缩，签名使用本地忽略的 `keystore/keysto
 
 发布者需要在同一个 Google Cloud 项目为 `com.self.toolbox` 和实际签名证书 SHA-1 配置 Android OAuth 客户端，调试签名和发布签名分别核对。用户直接在应用中连接账号。
 
-所有模块一起发布到 `haaharden/toolbox-mobile` 的 GitHub Release。正式版使用 `mobile-vX.Y.Z` 标签，本版为 `mobile-v0.1.2`，每版附一个对应版本的签名 APK。应用检查同系列正式版本，安装前校验包名、签名和版本。用户确认安装后，已授权的 Shizuku 可尝试 `pm install -r`，否则交给 Android 系统安装器。
+所有模块一起发布到 `haaharden/toolbox-mobile` 的 GitHub Release。正式版使用 `mobile-vX.Y.Z` 标签，本版为 `mobile-v0.1.3`，每版附一个对应版本的签名 APK。应用检查同系列正式版本，安装前校验包名、签名和版本。用户确认安装后，已授权的 Shizuku 可尝试 `pm install -r`，否则交给 Android 系统安装器。

@@ -6,8 +6,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
+import androidx.glance.Image
+import androidx.glance.ImageProvider
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -23,6 +26,7 @@ import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
+import androidx.glance.layout.size
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
@@ -31,6 +35,7 @@ import com.self.toolbox.pluginapi.TodoWidgetRowItem
 import com.self.toolbox.pluginapi.TodoWidgetSnapshot
 import com.self.toolbox.pluginapi.TodoWidgetSnapshotProvider
 import com.self.toolbox.pluginapi.findToolboxService
+import com.self.toolbox.shellcomponents.R
 
 /**
  * Host-owned Glance AppWidget stub preserving existing home-screen widget bindings.
@@ -108,15 +113,33 @@ class PhoneTodoWidget : GlanceAppWidget() {
                 )
             } else {
                 rows.forEach { row ->
-                    Text(
-                        text = if (row.isUrgentRed) "● ${row.title}" else row.title,
-                        maxLines = 1,
-                        style = TextStyle(
-                            color = ColorProvider(if (row.isUrgentRed) Color(0xFFF06C6C) else Color(0xFFEEF2F1)),
-                            fontSize = 13.sp,
-                        ),
-                        modifier = GlanceModifier.padding(vertical = 2.dp),
-                    )
+                    Row(
+                        modifier = GlanceModifier.fillMaxWidth().padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val titleColor = ColorProvider(if (row.isUrgentRed) Color(0xFFF06C6C) else Color(0xFFEEF2F1))
+                        row.reminder?.let { reminder ->
+                            val accent = ColorProvider(if (reminder.strong) Color(0xFFE6A454) else Color(0xFF82A7BE))
+                            Image(
+                                provider = ImageProvider(if (reminder.strong) R.drawable.ic_widget_todo_alarm else R.drawable.ic_widget_todo_bell),
+                                contentDescription = reminder.description,
+                                colorFilter = ColorFilter.tint(accent),
+                                modifier = GlanceModifier.size(15.dp),
+                            )
+                            Text(
+                                text = reminder.time,
+                                maxLines = 1,
+                                style = TextStyle(color = if (row.isUrgentRed) titleColor else accent, fontSize = 12.sp),
+                                modifier = GlanceModifier.padding(start = 3.dp, end = 6.dp),
+                            )
+                        }
+                        Text(
+                            text = if (row.isUrgentRed) "● ${row.title}" else row.title,
+                            maxLines = 1,
+                            style = TextStyle(color = titleColor, fontSize = 13.sp),
+                            modifier = GlanceModifier.defaultWeight(),
+                        )
+                    }
                 }
                 if (todayCount > rows.size) {
                     Text(

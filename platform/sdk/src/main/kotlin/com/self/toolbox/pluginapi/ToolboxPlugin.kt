@@ -22,7 +22,7 @@ enum class ToolboxStartDestination {
 }
 
 /**
- * Live 1-line status shown on the Toolbox Hub card and in the Quick-Switcher sheet.
+ * Live 1-line status shown on the Toolbox Hub card and in the plugin menu.
  */
 data class PluginSummary(
     val statusText: String,
@@ -45,7 +45,7 @@ interface ToolboxHostContext {
     /** Returns an isolated storage sandbox scoped to [pluginId]. */
     fun storageFor(pluginId: String): PluginStorageSandbox
 
-    /** Opens the minimalist plugin quick-switcher sheet. */
+    /** Opens the plugin menu anchored to the current title. */
     fun openPluginSwitcher()
 
     /** Returns to the Toolbox Hub screen. */
@@ -80,7 +80,7 @@ interface ToolboxPlugin {
     val icon: ImageVector
     val accentColor: Color
 
-    /** Short 2-4 char label shown inside the compact left vertical rail. */
+    /** Short label for compact controls such as the startup selector. */
     val shortLabel: String get() = displayName.take(4)
 
     /** Version of this built-in module. The APK is updated as a unit. */

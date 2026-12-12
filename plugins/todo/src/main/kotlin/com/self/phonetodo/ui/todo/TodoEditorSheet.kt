@@ -81,6 +81,7 @@ import com.self.phonetodo.domain.editedField
 import com.self.phonetodo.domain.ReminderCalculator
 import com.self.phonetodo.model.Category
 import com.self.phonetodo.domain.ReminderMode
+import com.self.phonetodo.domain.compactTime
 import com.self.phonetodo.model.Plan
 import com.self.phonetodo.model.PlanScope
 import com.self.phonetodo.model.Reminder
@@ -955,19 +956,22 @@ fun TodoEditorSheet(
                                         onToggle = { onToggleSubtask?.invoke(sub.id) },
                                         modifier = Modifier.padding(top = subBoxTop),
                                     )
-                                    Text(
-                                        text = sub.reminder?.let { rem ->
-                                            "${ReminderMode.of(true, sub.strongAlert).label} · ${rem.time}  ${sub.text}"
-                                        } ?: sub.text,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        textDecoration = if (sub.done) TextDecoration.LineThrough else TextDecoration.None,
-                                        color = if (sub.done) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
+                                    Column(
                                         modifier = Modifier
                                             .weight(1f)
                                             .padding(top = subTextTop, bottom = subTextTop),
-                                    )
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Text(
+                                            text = sub.text,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            textDecoration = if (sub.done) TextDecoration.LineThrough else TextDecoration.None,
+                                            color = if (sub.done) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        sub.reminder?.compactTime(PlannerEngine.parseDayKey(todayKey))?.let { ReminderBadge(sub, it) }
+                                    }
                                     if (!sub.done && onSetSubtaskPlan != null) {
                                         Surface(
                                             shape = RoundedCornerShape(999.dp),

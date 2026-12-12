@@ -28,7 +28,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.self.phonetodo.domain.PlannerEngine
 import com.self.phonetodo.domain.ReminderCalculator
-import com.self.phonetodo.domain.ReminderMode
 import com.self.phonetodo.model.RepeatKind
 import com.self.phonetodo.model.PlanScope
 import com.self.phonetodo.model.Todo
@@ -92,12 +91,8 @@ fun QuickPlanDialog(
                     overflow = TextOverflow.Ellipsis,
                 )
                 todo.reminder?.let { reminder ->
-                    val mode = ReminderMode.of(true, todo.strongAlert)
-                    Text(
-                        "${mode.label} · ${ReminderCalculator.summary(reminder)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (todo.strongAlert) studio.warning else colors.onSurfaceVariant,
-                    )
+                    Spacer(Modifier.height(4.dp))
+                    ReminderBadge(todo, ReminderCalculator.summary(reminder))
                     if (!todo.done && reminder.repeat.kind == RepeatKind.NONE && ReminderCalculator.isFiredOrOverdue(reminder)) {
                         Text("本次提醒已过，改期会清除提醒。如需再次提醒，请编辑时间。", style = MaterialTheme.typography.bodySmall)
                     }

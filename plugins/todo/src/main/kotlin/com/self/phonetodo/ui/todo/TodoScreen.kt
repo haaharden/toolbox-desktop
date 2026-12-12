@@ -43,8 +43,6 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Alarm
-import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.HorizontalDivider
@@ -78,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import com.self.phonetodo.domain.FocusClock
 import com.self.phonetodo.domain.PlannerEngine
 import com.self.phonetodo.domain.ReminderCalculator
+import com.self.phonetodo.domain.compactTime
 import com.self.phonetodo.model.AppSettings
 import com.self.phonetodo.model.FocusTracker
 import com.self.phonetodo.model.Habit
@@ -105,10 +104,7 @@ import com.self.phonetodo.ui.theme.studioColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
@@ -745,27 +741,8 @@ private fun TodoPaperRow(
         }
     }
 
-    val reminderInfo = remember(task.reminder, effectiveDay, todayKey, range, task.done) {
-        val rem = task.reminder ?: return@remember null
-        val epoch = ReminderCalculator.displayEpochMsOrNull(rem) ?: return@remember null
-        val zdt = Instant.ofEpochMilli(epoch).atZone(ZoneId.systemDefault())
-        val remDate = zdt.toLocalDate()
-        val remDayKey = remDate.toString()
-        val showDate = range != 0 || remDayKey != todayKey || (effectiveDay != null && remDayKey != effectiveDay)
-        val timeText = zdt.format(DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT))
-        val text = if (!showDate) {
-            timeText
-        } else {
-            val dayPrefix = when (remDate) {
-                todayDate -> "今天"
-                todayDate.plusDays(1) -> "明天"
-                todayDate.minusDays(1) -> "昨天"
-                else -> "${remDate.monthValue}/${remDate.dayOfMonth}"
-            }
-            "$dayPrefix $timeText"
-        }
-        val overdue = !task.done && ReminderCalculator.isFiredOrOverdue(rem)
-        text to overdue
+    val reminderInfo = remember(task.reminder, effectiveDay, todayKey, range) {
+        task.reminder?.compactTime(todayDate, includeToday = range != 0 || (effectiveDay != null && effectiveDay != todayKey))
     }
 
     Row(
@@ -841,25 +818,7 @@ private fun TodoPaperRow(
                         )
                     }
                     if (reminderInfo != null) {
-                        val (remLabel, remOverdue) = reminderInfo
-                        val alarm = task.strongAlert
-                        val background = when {
-                            remOverdue -> colors.errorContainer
-                            alarm -> colors.secondaryContainer
-                            else -> studio.surfaceSubtle
-                        }
-                        MetaPill(
-                            text = (if (alarm) "闹钟强提醒" else "普通提醒") + " · " + remLabel +
-                                if (remOverdue) " · 已到期" else "",
-                            fgColor = when {
-                                remOverdue -> colors.onErrorContainer
-                                alarm -> colors.onSecondaryContainer
-                                else -> colors.onSurfaceVariant
-                            },
-                            bgColor = background,
-                            leadingIcon = if (alarm) Icons.Rounded.Alarm else Icons.Rounded.Notifications,
-                            onClick = onReschedule,
-                        )
+                        ReminderBadge(task, reminderInfo, onClick = onReschedule)
                     }
                     if (task.rewardPoints != 0) {
                         val pos = task.rewardPoints > 0

@@ -1,16 +1,9 @@
 package com.self.toolbox
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,12 +11,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -40,6 +31,8 @@ import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -48,17 +41,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.self.toolbox.coreui.ToolboxHeaderIconButton
 import com.self.toolbox.coreui.ToolboxSegmentedBar
 import com.self.toolbox.coreui.ToolboxSettingsGroup
@@ -226,277 +219,93 @@ fun ToolboxHubScreen(
     }
 }
 
-/**
- * Sleek left-edge vertical plugin rail triggered by the top-left button in any plugin.
- * Top: enabled plugins for 1-tap switching.
- * Bottom: pinned Update Center & Global Settings entries.
- */
 @Composable
-fun PluginVerticalRail(
-    visible: Boolean,
+internal fun PluginMenu(
+    expanded: Boolean,
     enabledPlugins: List<ToolboxPlugin>,
-    activePluginId: String?,
+    activePluginId: String,
     hasAnyUpdate: Boolean,
     onDismiss: () -> Unit,
     onSelectPlugin: (String) -> Unit,
     onOpenUpdateCenter: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     val ext = ToolboxTheme.colors
-    BackHandler(enabled = visible, onBack = onDismiss)
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Dim scrim to dismiss on outside tap
-        AnimatedVisibility(
-            visible = visible,
-            enter = fadeIn(tween(170)),
-            exit = fadeOut(tween(150)),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(ext.overlay)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss,
-                    ),
-            )
-        }
-
-        // Left vertical rail strip
-        AnimatedVisibility(
-            visible = visible,
-            enter = slideInHorizontally(tween(200)) { -it } + fadeIn(tween(150)),
-            exit = slideOutHorizontally(tween(160)) { -it } + fadeOut(tween(120)),
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .fillMaxHeight(),
-        ) {
-            Surface(
-                shape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp),
-                color = ext.rail,
-                border = BorderStroke(0.5.dp, ext.border),
-                shadowElevation = 4.dp,
-                tonalElevation = 0.dp,
-                modifier = Modifier
-                    .width(78.dp)
-                    .fillMaxHeight(),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                        .padding(vertical = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    // Scrollable plugin stack
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState()),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        enabledPlugins.forEach { plugin ->
-                            val isActive = plugin.id == activePluginId
-                            val summary = plugin.rememberSummary()
-                            RailPluginItem(
-                                plugin = plugin,
-                                isActive = isActive,
-                                badgeCount = summary.badgeCount,
-                                hasAlertDot = summary.hasAlertDot,
-                                onClick = {
-                                    onDismiss()
-                                    if (!isActive) {
-                                        onSelectPlugin(plugin.id)
-                                    }
-                                },
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.width(224.dp),
+        shape = RoundedCornerShape(16.dp),
+        containerColor = colors.surface,
+        border = BorderStroke(0.5.dp, ext.border),
+        tonalElevation = 0.dp,
+    ) {
+        enabledPlugins.forEach { plugin ->
+            key(plugin.id) {
+                val active = plugin.id == activePluginId
+                val summary = plugin.rememberSummary()
+                DropdownMenuItem(
+                    modifier = Modifier.semantics { selected = active },
+                    leadingIcon = { Icon(plugin.icon, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                    text = {
+                        Text(
+                            plugin.displayName,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    trailingIcon = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (summary.badgeCount > 0) {
+                                Text(
+                                    if (summary.badgeCount > 99) "99+" else summary.badgeCount.toString(),
+                                    color = colors.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            } else if (summary.hasAlertDot) {
+                                PluginMenuDot(summary.statusText)
+                            }
+                            if (active) Icon(
+                                Icons.Rounded.Check, contentDescription = null, tint = ext.warm, modifier = Modifier.size(18.dp),
                             )
                         }
-                    }
-
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = ext.border,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    )
-
-                    // Bottom global utilities: Update Center + Global Settings
-                    RailUtilityItem(
-                        icon = Icons.Rounded.SystemUpdateAlt,
-                        label = "更新",
-                        showDot = hasAnyUpdate,
-                        onClick = {
-                            onDismiss()
-                            onOpenUpdateCenter()
-                        },
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    RailUtilityItem(
-                        icon = Icons.Rounded.Tune,
-                        label = "设置",
-                        showDot = false,
-                        onClick = {
-                            onDismiss()
-                            onOpenSettings()
-                        },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RailPluginItem(
-    plugin: ToolboxPlugin,
-    isActive: Boolean,
-    badgeCount: Int,
-    hasAlertDot: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val ext = ToolboxTheme.colors
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (isActive) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .width(3.dp)
-                    .height(16.dp)
-                    .clip(RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp))
-                    .background(ext.warm),
-            )
-        }
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.padding(horizontal = 6.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isActive) ext.segmentActive else Color.Transparent,
-                    border = if (isActive) BorderStroke(0.5.dp, ext.controlBorder) else null,
-                    shadowElevation = 0.dp,
-                    tonalElevation = 0.dp,
-                    modifier = Modifier.size(44.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = plugin.icon,
-                            contentDescription = plugin.displayName,
-                            tint = if (isActive) colors.onSurface else colors.onSurfaceVariant,
-                            modifier = Modifier.size(21.dp),
-                        )
-                    }
-                }
-
-                if (badgeCount > 0) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = 4.dp, y = (-4).dp)
-                            .clip(CircleShape)
-                            .background(colors.primary)
-                            .padding(horizontal = 5.dp, vertical = 1.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = if (badgeCount > 99) "99+" else badgeCount.toString(),
-                            color = colors.onPrimary,
-                            fontSize = 9.sp,
-                            lineHeight = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                } else if (hasAlertDot) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = 1.dp, y = (-1).dp)
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(ext.warm),
-                    )
-                }
-            }
-
-            Text(
-                text = plugin.shortLabel,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (isActive) colors.onSurface else colors.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
-        }
-    }
-}
-
-@Composable
-private fun RailUtilityItem(
-    icon: ImageVector,
-    label: String,
-    showDot: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val ext = ToolboxTheme.colors
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
-    ) {
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = ext.surfaceSubtle,
-            border = BorderStroke(0.5.dp, ext.border),
-            shadowElevation = 0.dp,
-            tonalElevation = 0.dp,
-            modifier = Modifier.size(40.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = colors.onSurfaceVariant,
-                    modifier = Modifier.size(19.dp),
+                    },
+                    onClick = {
+                        onDismiss()
+                        if (!active) onSelectPlugin(plugin.id)
+                    },
                 )
-                if (showDot) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = (-6).dp, y = 6.dp)
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(ext.warm),
-                    )
-                }
             }
         }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.onSurfaceVariant,
-            maxLines = 1,
+        HorizontalDivider(Modifier.padding(horizontal = 14.dp, vertical = 5.dp), thickness = 0.5.dp, color = ext.border)
+        DropdownMenuItem(
+            leadingIcon = { Icon(Icons.Rounded.SystemUpdateAlt, contentDescription = null, modifier = Modifier.size(20.dp)) },
+            text = { Text("更新中心") },
+            trailingIcon = { if (hasAnyUpdate) PluginMenuDot("有可用更新") },
+            onClick = {
+                onDismiss()
+                onOpenUpdateCenter()
+            },
+        )
+        DropdownMenuItem(
+            leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(20.dp)) },
+            text = { Text("全局设置") },
+            onClick = {
+                onDismiss()
+                onOpenSettings()
+            },
         )
     }
+}
+
+@Composable
+private fun PluginMenuDot(label: String) {
+    Box(
+        modifier = Modifier.size(7.dp).background(ToolboxTheme.colors.warm, CircleShape)
+            .semantics { contentDescription = label },
+    )
 }
 
 /**

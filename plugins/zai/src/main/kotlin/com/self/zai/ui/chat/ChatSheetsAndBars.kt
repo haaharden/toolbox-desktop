@@ -70,24 +70,6 @@ import com.self.zai.ui.components.ZaiPrimaryButton
 import com.self.zai.ui.components.applePress
 
 @Composable
-internal fun HeaderSquareTrigger(
-    onClick: () -> Unit,
-    contentDescription: String,
-    enabled: Boolean = true,
-    icon: @Composable () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .size(38.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .applePress(enabled = enabled, scaleDown = 0.92f, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        icon()
-    }
-}
-
-@Composable
 internal fun ComposerControlPill(
     label: String,
     monospace: Boolean,

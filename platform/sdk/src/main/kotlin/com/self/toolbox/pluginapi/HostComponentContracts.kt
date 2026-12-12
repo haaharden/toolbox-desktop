@@ -103,7 +103,10 @@ interface ZaiBootBroadcastHandler {
 data class TodoWidgetRowItem(
     val title: String,
     val isUrgentRed: Boolean,
-)
+    val reminder: Reminder? = null,
+) {
+    data class Reminder(val time: String, val description: String, val strong: Boolean)
+}
 
 data class TodoWidgetSnapshot(
     val unlocks: Int = 0,
