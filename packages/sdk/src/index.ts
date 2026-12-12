@@ -136,12 +136,18 @@ export interface PluginWindow {
 
 /** The host binds a file collection to one account and one plugin scope. */
 export interface CloudFiles {
+  importLegacy?: boolean
+  archive?(source:string,data:unknown):Promise<void>
+  preserve?(name:string,bytes:Uint8Array):Promise<void>
+  recover?(name:string):Promise<Uint8Array|undefined>
   names(): string[]
   read(name: string): Promise<Uint8Array>
   put(name: string, value: Uint8Array): Promise<void>
   check(): void
 }
 export interface CloudAdapter {
+  receive?(inbox:()=>Promise<{id:string;rows:unknown[][]}>): Promise<void>
+  details?(data:unknown,files:Record<string,string>): {path:string[]; key:string; title:string; content:string}[]
   id: string
   title: string
   prefix?: string
@@ -153,6 +159,7 @@ export interface CloudAdapter {
   apply(before: unknown, result: unknown, check: () => void): Promise<unknown>
 }
 export interface CloudControl {
+  owner?(id:string):string|undefined
   owns(scope: string): boolean
   active(scope: string): boolean
   edited(): void

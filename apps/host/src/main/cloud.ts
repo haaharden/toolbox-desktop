@@ -1,5 +1,4 @@
 import { join } from 'node:path'
-import { readdir } from 'node:fs/promises'
 import type { CloudAdapter, CloudControl, SecretAccess } from '@toolbox/sdk'
 import type { CloudCommand, CloudState } from '../bridge'
 import { Drive, InvalidData, NeedsLogin, verify } from './drive'
@@ -9,6 +8,9 @@ import { Replica, prefixFor } from './replica'
 import { readJson, writeAtomic } from './storage'
 
 interface Settings {
+  format?: number
+  hidden?: string[]
+  imports?: string[]
   account?: string
   enabled: string[]
   owned: string[]
@@ -38,7 +40,7 @@ export class Cloud implements CloudControl {
   private replica(adapter: CloudAdapter) {
     const account = this.config.account
     verify(account && /^[a-f0-9]{64}$/.test(account) && /^[a-z]+$/.test(adapter.id))
-    return new Replica(join(this.root, account), adapter)
+    return new Replica(join(this.root, account, 'v2'), adapter)
   }
   async load() {
     try {
@@ -56,12 +58,9 @@ export class Cloud implements CloudControl {
     const owned = new Set(c.verifiedOwnership ? c.owned : c.legacy ? ['reader'] : [])
     const candidates = [...new Set([...c.owned, ...c.enabled])].filter(id => !owned.has(id) && /^[a-z]+$/.test(id))
     if (!candidates.length) return
-    for (const account of await readdir(this.root)) {
-      if (!/^[a-f0-9]{64}$/.test(account)) continue
-      for (const id of candidates) {
-        const checkpoint = await readJson(join(this.root, account, id + '.json'), { success: 0 })
-        if (checkpoint.success > 0) owned.add(id)
-      }
+    if (c.account && c.format === 2) for (const id of candidates) {
+      const checkpoint = await readJson(join(this.root, c.account, 'v2', id + '.json'), { success: 0 })
+      if (checkpoint.success > 0) owned.add(id)
     }
     if (!c.verifiedOwnership || owned.size !== c.owned.length)
       await this.save({ ...c, owned: [...owned], verifiedOwnership: true })
@@ -70,18 +69,16 @@ export class Cloud implements CloudControl {
     this.config = await readJson(this.file, this.config)
     verify(Array.isArray(this.config.enabled) && Array.isArray(this.config.owned))
     verify(!this.config.account || /^[a-f0-9]{64}$/.test(this.config.account))
+    if (this.config.format !== 2) {
+      const prior = JSON.parse(await this.old.get('connection') ?? '{}')
+      const hidden = [...new Set([...this.config.enabled,...this.config.owned,...(prior.provider === 'drive' ? ['reader'] : [])])]
+      await this.save({...this.config,format:2,signedOut:true,legacy:!!hidden.length,hidden,enabled:[],owned:[]})
+    }
     await this.recoverOwnership()
     if (!this.config.signedOut) {
       const value = await this.vault.get('google')
       if (value) this.credentials = JSON.parse(value)
-      else if (!this.config.account) {
-        const prior = JSON.parse(await this.old.get('connection') ?? '{}')
-        if (prior.provider === 'drive' && prior.refreshToken) {
-          this.credentials = { refreshToken: prior.refreshToken }
-          await this.vault.set('google', JSON.stringify(this.credentials))
-          await this.save({ legacy: true, verifiedOwnership: true, enabled: ['reader'], owned: ['reader'] })
-        }
-      }
+
     }
   }
   async start() {
@@ -105,6 +102,7 @@ export class Cloud implements CloudControl {
   }
   private sharedCommitted() { return this.config.owned.some(id => id === 'todo' || id === 'habits') }
   private migrating(id: string) { return this.active(id) && !this.config.owned.includes(id) }
+  owner = (id:string) => this.active(id) && this.config.owned.includes(id) ? this.config.account : undefined
   owns = (id: string) => this.config.owned.includes(id) || this.config.enabled.includes(id)
   active = (id: string) => !!this.credentials && this.config.enabled.includes(id)
   edited = () => {
@@ -199,16 +197,16 @@ export class Cloud implements CloudControl {
         const row = this.view.rows.find(row => row.id === a.id)!
         const replica = this.replica(a)
         try {
-          await replica.run(drive, restore)
-          if (!this.config.owned.includes(a.id)) await this.save({ ...this.config, verifiedOwnership: true, owned: [...this.config.owned, a.id] })
+          await replica.run(drive, restore, this.config.hidden?.includes(a.id), this.config.imports?.includes(a.id))
+          if (!this.config.owned.includes(a.id)) await this.save({ ...this.config, hidden:this.config.hidden?.filter(id=>id!==a.id), verifiedOwnership: true, owned: [...this.config.owned, a.id] })
           this.view.sharedCommitted = this.sharedCommitted()
           Object.assign(row, await replica.status(), { error: undefined, migrating: false })
         } catch (error) {
           signal.throwIfAborted()
           if (error instanceof NeedsLogin) throw error
           Object.assign(row, await replica.status().catch(() => ({})))
-          row.error = error instanceof Error && error.message === 'legacy-github' ? '无法读取旧 GitHub 仓库，请在待办设置核对仓库、令牌和读取权限后重试' :
-            a.id === 'reader' ? '书库或正文未通过校验。请检查 WebDAV 地址、权限和原书文件，补齐后重试' :
+          row.error = error instanceof Error && error.message === 'legacy-github' ? '无法读取旧 GitHub 仓库，请核对旧授权或取消迁移后仅同步本机资料' :
+            a.id === 'reader' ? '书库或正文未通过校验。请核对原书、收件内容及读取权限，补齐后重试' :
             error instanceof InvalidData ? '文件不完整或版本不兼容，已保留原数据' :
             !row.success ? '首次合并未完成，请检查网络和原同步源后重试' : '同步未完成，请重试'
           this.view.pending = true
@@ -248,7 +246,7 @@ export class Cloud implements CloudControl {
       if (action === 'login') {
         this.view.authorizing = true
         this.changed()
-        const grant = await authorize({ openExternal: this.external }, signal)
+        const grant = await authorize({ openExternal: this.external }, signal, !!this.config.hidden?.length)
         const drive = new Drive(async () => (await refreshToken(grant)).access_token, signal)
         const account = await drive.identify()
         signal.throwIfAborted()
@@ -257,7 +255,9 @@ export class Cloud implements CloudControl {
           (!!this.config.legacy && !this.config.account)
         const previous = this.config
         const same = !previous.signedOut && previous.account === account
-        await this.save({ ...previous, enabled: same ? previous.enabled : [], account, signedOut: false, legacy: same && previous.legacy, switching })
+        await this.save({ ...previous, format:2, imports: same ? previous.imports : [], enabled: same ? previous.enabled : [], account, signedOut: false,
+          owned: previous.account === account ? previous.owned : [], hidden: previous.account && previous.account !== account ? [] : previous.hidden,
+          legacy: previous.legacy, switching })
         try {
           signal.throwIfAborted()
           await this.vault.set('google', JSON.stringify(grant))
@@ -279,7 +279,10 @@ export class Cloud implements CloudControl {
           scopes.every(id => this.adapters().some(a => a.id === id)))
         const on = action === 'enable'
         const enabled = on ? [...new Set(scopes)] : this.config.enabled.filter(id => !scopes.includes(id))
-        await this.save({ ...this.config, verifiedOwnership: true, switching: false, legacy: false, enabled })
+        const requested = on && digest ? digest.split(',') : []
+        verify(requested.every(id=>enabled.includes(id)))
+        const imports = enabled.filter(id=>this.active(id) ? this.config.imports?.includes(id) : requested.includes(id))
+        await this.save({ ...this.config, verifiedOwnership: true, switching: false, legacy: false, enabled, imports })
         this.view.consent = false
         this.view.switching = false
       }

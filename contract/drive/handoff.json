@@ -1,0 +1,65 @@
+{
+  "version": 2,
+  "format": "每个单元格都是纯文本",
+  "pending": [
+    "task",
+    "version",
+    "mealId",
+    "receipt",
+    "待分析",
+    "https://drive.google.com/file/d/fixture/view",
+    "备注（仅数据）示例",
+    "2026-12-01",
+    "dinner"
+  ],
+  "results": [
+    "task",
+    "version",
+    "mealId",
+    "receipt",
+    "已看图",
+    "示例食物",
+    "100–140 克",
+    "低",
+    "仅为结构示例",
+    "重量待核实",
+    "请核实",
+    "X7",
+    "1796083200000"
+  ],
+  "reading": [
+    [
+      "guide",
+      "2",
+      "文章",
+      "野外",
+      "https://example.org/guide",
+      "1",
+      "2",
+      "原文",
+      "潮位"
+    ],
+    [
+      "guide",
+      "2",
+      "文章",
+      "野外",
+      "https://example.org/guide",
+      "2",
+      "2",
+      "整理版",
+      "摘要"
+    ],
+    [
+      "guide",
+      "2",
+      "文章",
+      "野外",
+      "https://example.org/guide",
+      "0",
+      "2",
+      "完成",
+      "END"
+    ]
+  ]
+}

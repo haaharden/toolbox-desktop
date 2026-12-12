@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CloudAdapter } from '@toolbox/sdk'
 import { Drive, hash, InvalidData, verify } from './drive'
@@ -35,25 +36,86 @@ export class Replica {
     const history = (await this.history()).map(({ time, digest, detail }) => ({ time, digest, detail }))
     return { success: state.success, history }
   }
-  private async backup(data: unknown) {
+  private async backup(data: unknown, label = '') {
     const rows = await this.history(), json = JSON.stringify(data), digest = hash(json)
     if (rows[0]?.digest === digest) return
-    const entry = { json, digest, time: Date.now(), detail: this.adapter.describe(data) }
+    const entry = { json, digest, time: Date.now(), detail: label + this.adapter.describe(data) }
     await writeAtomic(this.versions, JSON.stringify([entry, ...rows].slice(0, 20)))
     verify((await this.history())[0]?.digest === digest)
   }
   async protect() {
     await this.backup(await this.adapter.snapshot())
   }
-  async run(drive: Drive, restore?: string) {
+  private async preserve(source: string, name:string, bytes:Uint8Array) {
+    verify(/^[br]-[0-9a-f]{64}$/.test(name) && hash(bytes) === name.slice(2))
+    const folder = join(this.root, this.adapter.id + '-backup',source)
+    await mkdir(folder,{ recursive:true,mode:0o700 })
+    const path = join(folder,name)
+    const existing = await readFile(path).catch(e => { if (e.code !== 'ENOENT') throw e })
+    if (!existing) {
+      const temp = path + '.' + randomUUID()
+      try {
+        await writeFile(temp,bytes,{flag:'wx',mode:0o600})
+        await rename(temp,path)
+      } finally { await rm(temp,{force:true}) }
+    }
+    verify(hash(await readFile(path)) === name.slice(2))
+  }
+  async run(drive: Drive, restore?: string, hidden = false, importLegacy = false) {
     const a = this.adapter
     const state = await readJson<Checkpoint>(this.checkpoint, { files: {}, nodes: {} })
     const old = restore && (await this.history()).find(b => b.digest === restore)
     if (restore && !old) throw new InvalidData()
     const first = !state.success
+    if (!first && !restore && a.id === 'reader') await a.receive?.(()=>drive.inbox(state))
     const local = await a.snapshot()
     if (first || restore) await this.backup(local)
     const files = await drive.collection(prefixFor(a), state)
+    files.importLegacy = first && importLegacy
+    const put = files.put, read = files.read, namesOnDrive = files.names
+    const staged = new Map<string,string>()
+    const inventory:Record<string,number> = {}
+    const retain = async (source:string,name:string,bytes:Uint8Array) => {
+      files.check()
+      await this.preserve(source,name,bytes)
+      inventory[source+'/'+name]=bytes.byteLength
+    }
+    files.archive = async (source,data) => {
+      verify(['local','github','webdav','merged','device'].includes(source))
+      const bytes = Buffer.from(JSON.stringify(data))
+      await retain(source,'r-'+hash(bytes),bytes)
+      if (source==='github' || source==='webdav') await this.backup(data,source==='github'?'旧 GitHub · ':'旧 WebDAV · ')
+    }
+    if(first || restore) await files.archive('local',local)
+    const cache = async (source:string, name:string, bytes:Uint8Array) => {
+      await retain(source,name,bytes)
+      staged.set(name,join(this.root,a.id+'-backup',source,name))
+    }
+    files.names = () => [...new Set([...namesOnDrive(),...staged.keys()])]
+    files.read = async name => {
+      const bytes = staged.has(name) ? await readFile(staged.get(name)!) : await read(name)
+      verify(hash(bytes)===name.slice(2))
+      return bytes
+    }
+    files.put = async (name,bytes) => {
+      if (first || restore) await cache('local',name,bytes)
+      else await put(name,bytes)
+    }
+    files.recover = async name => {
+      verify(/^b-[0-9a-f]{64}$/.test(name))
+      for (const source of ['local','hidden','source']) {
+        const bytes=await readFile(join(this.root,a.id+'-backup',source,name)).catch(e=>{if(e.code!=='ENOENT') throw e})
+        if(bytes){ verify(hash(bytes)===name.slice(2)); return bytes }
+      }
+      return undefined
+    }
+    files.preserve = (name,bytes) => retain('source',name,bytes)
+    if (first && hidden) {
+      const old = await drive.collection(prefixFor(a),{files:{}},true)
+      const keys = old.names().sort()
+      verify(keys.length > 0)
+      for (const k of keys) await cache('hidden', k, await old.read(k))
+    }
     const names = files.names().filter(n => n.startsWith('r-'))
     const retired = new Set(state.retired)
     const parents = new Set(retired)
@@ -80,6 +142,18 @@ export class Replica {
     const reset = !first && epoch > (state.epoch ?? '')
     const base = reset ? remote[0] : local
     const result = await a.reconcile(base, remote, first, files, old ? JSON.parse(old.json) : undefined)
+    if (first || restore) {
+      const { books, revisions } = result as {books?:unknown;revisions?:unknown}
+      const merged=a.prefix ? {books,revisions} : result
+      await files.archive('merged',merged)
+      await this.backup(merged)
+      const names=[...staged.keys()].sort()
+      const json=canonical(inventory)
+      const manifest=join(this.root,a.id+'-backup','manifest-'+hash(json)+'.json')
+      await writeAtomic(manifest,json)
+      verify(await readFile(manifest,'utf8')===json)
+      for(const key of names) { files.check(); await put(key,await files.read(key)) }
+    }
     const changed = fingerprint(result) !== fingerprint(local)
     if (changed && !first && !restore) await this.backup(local)
     if (restore) epoch = String(Number(epoch.slice(0, 12)) + 1).padStart(12, '0') + '-' + randomUUID().replaceAll('-', '')
@@ -88,7 +162,7 @@ export class Replica {
       const node: RecordData = { v: 1, scope: a.id, epoch, parents: heads, data: result }
       const bytes = Buffer.from(JSON.stringify(node))
       const key = 'r-' + hash(bytes)
-      await files.put(key, bytes)
+      await put(key, bytes)
       state.nodes[key] = node
       heads.forEach(parent => parents.add(parent))
     }
@@ -103,6 +177,9 @@ export class Replica {
     verify(fingerprint(saved) === fingerprint(await a.snapshot()))
     files.check()
     // Plugin adapters reject stale commits. Keep the exact observed projection for zero-write pulls.
+    if (first || dirty || changed || restore) for (const doc of a.details?.(saved,state.files) ?? []) {
+      await drive.detail(state,doc.path,doc.key,doc.title,doc.content)
+    }
     state.fingerprint = fingerprint(saved)
     state.epoch = epoch
     state.success = Date.now()
