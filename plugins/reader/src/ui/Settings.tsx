@@ -51,7 +51,8 @@ export function SyncSheet({
         onSubmit={(e) => {
           e.preventDefault()
           if (busy) return
-          if (connected) sync()
+          if (provider === 'drive') save({ provider })
+          else if (connected) sync()
           else save(draft)
         }}
       >
@@ -114,12 +115,9 @@ export function SyncSheet({
           </p>
         )}
         <div className={s.actions}>
-          {connected && provider === 'drive' && (
-            <button type="button" disabled={busy} onClick={() => save(draft)}>
-              重新授权
-            </button>
-          )}
-          {same && provider === 'local' ? (
+          {provider === 'drive' ? (
+            <button className={s.primary} disabled={busy}>前往全局云同步</button>
+          ) :           same && provider === 'local' ? (
             <button type="button" onClick={close}>
               完成
             </button>
@@ -131,9 +129,7 @@ export function SyncSheet({
                   ? error
                     ? '重试'
                     : '立即同步'
-                  : provider === 'drive'
-                    ? '授权并连接'
-                    : provider === 'dav'
+                  : provider === 'dav'
                       ? '连接并同步'
                       : '断开同步'}
             </button>

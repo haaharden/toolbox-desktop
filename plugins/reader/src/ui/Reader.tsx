@@ -92,6 +92,7 @@ function Shelf({ lib }: { lib: Library }) {
       setSyncTarget(draft?.provider)
       try {
         if (draft) await platform.configure(draft)
+        if (draft?.provider === 'drive') return
         const actual = await platform.config()
         setConfig(actual)
         setSyncTarget(actual.provider)

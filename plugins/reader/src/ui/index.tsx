@@ -9,7 +9,9 @@ export default function ReaderPlugin({ invoke }: PluginUIProps) {
       mobile: false,
       read: (key) => rpc('read', key),
       write: (key, data) => rpc('write', { key, data }),
-      config: () => rpc('config'),
+      cloudBook: (key) => rpc('cloudBook', key),
+  cloudSync: () => rpc('cloudSync'),
+  config: () => rpc('config'),
       configure: (s) => rpc('configure', s),
       request: (channel, request) => rpc('request', { channel, request }),
     }

@@ -1,8 +1,8 @@
 import { createServer } from 'node:http'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import project from '../../google-project.json'
-import type { PluginHostContext } from '@toolbox/sdk'
+import project from '../../../../plugins/reader/google-project.json'
+
 
 async function clientParameter(): Promise<string> {
   try {
@@ -14,7 +14,7 @@ async function clientParameter(): Promise<string> {
   } catch {
     // A development build can run the local library and WebDAV without a publisher client.
   }
-  throw Error('此构建缺少阅读插件的 Google 客户端配置，请使用正式安装包')
+  throw Error('此构建缺少 Google 客户端配置，请使用正式安装包')
 }
 const scope = 'https://www.googleapis.com/auth/drive.appdata'
 const tokenEndpoint = 'https://oauth2.googleapis.com/token'
@@ -34,7 +34,7 @@ async function exchange(fields: Record<string, string>) {
     scope?: string
   }
 }
-export async function authorize(ctx: PluginHostContext): Promise<Credentials> {
+export async function authorize(ctx: { openExternal(url: string): Promise<void> }, signal: AbortSignal): Promise<Credentials> {
   const clientId = project.desktop
   const clientSecret = await clientParameter()
   if (!ctx.openExternal) throw Error('系统浏览器不可用')
@@ -52,6 +52,8 @@ export async function authorize(ctx: PluginHostContext): Promise<Credentials> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const callback = new Promise<string>((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(Error('已取消登录')), { once: true })
+      signal.throwIfAborted()
       timer = setTimeout(() => reject(Error('Google 登录超时，请重试')), 10 * 60_000)
       server.on('request', (req, res) => {
         const url = new URL(req.url || '/', redirect),
@@ -98,7 +100,7 @@ export async function authorize(ctx: PluginHostContext): Promise<Credentials> {
       code_verifier: verifier,
     })
     if (!token.refresh_token || (token.scope && !token.scope.split(' ').includes(scope)))
-      throw Error('未取得书库离线权限，请重新授权')
+      throw Error('未取得离线权限，请重新授权')
     return { refreshToken: token.refresh_token }
   } finally {
     clearTimeout(timer)

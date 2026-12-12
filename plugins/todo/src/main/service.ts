@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { FocusHudHandle, HostActivity, PluginHostContext } from '@toolbox/sdk'
 import { dayKey, isClockTime, localZone, wallToEpoch } from '../dates'
-import { documentKeys, live, settingsDecoder, validZone } from '../model'
+import { decodeDocument, documentKeys, live, settingsDecoder, validZone } from '../model'
 import type { DocumentKey, Documents, Settings, Snapshot, SyncStatus, Todo } from '../model'
 import { GithubContents, githubErrorMessage, normalizePat, repositoryName, syncDocuments } from './githubSync'
 import type { SyncUpdate } from './githubSync'
@@ -232,7 +232,7 @@ export class TodoService {
     if (documents.todos || documents.journals || scheduleSettingsChanged) this.scheduleReminder()
     const changedDocs = documentKeys.some(key => changes[key] !== undefined)
     if (changedDocs) this.vault?.request()
-    if (origin === 'local' && changedDocs) this.scheduleSync()
+    if (origin === 'local' && changedDocs) { this.scheduleSync(); this.ctx.cloud?.edited() }
     return true
   }
 
@@ -451,7 +451,26 @@ export class TodoService {
     })
   }
 
+  openCloud() { this.ctx.cloud?.open() }
+
+  private get managed() { return this.ctx.cloud?.owns('todo') || this.ctx.cloud?.owns('habits') }
+
+  async legacy(scope: 'todo' | 'habits'): Promise<Documents | undefined> {
+    this.connection.abort()
+    await this.syncRun?.catch(() => {})
+    this.connection = new AbortController()
+    if (!this.settings.githubSyncEnabled) return
+    if (!this.pat) throw Error('请核对原同步源')
+    const api = new GithubContents(this.settings.githubSyncRepo, this.pat, this.connection.signal, this.fetcher)
+    await api.assertPrivate()
+    const pull = async <K extends DocumentKey>(key: K, include = true) =>
+      (include ? (await api.pull(key))?.document : undefined) ?? decodeDocument(key, {})
+    return { todos: await pull('todos'), thoughts: await pull('thoughts', scope === 'todo'),
+      journals: await pull('journals', scope === 'habits'), rewards: await pull('rewards', scope === 'todo') }
+  }
+
   private syncConfigured() {
+    if (this.managed) return
     return this.settings.githubSyncEnabled && this.settings.githubSyncRepo && this.pat
   }
 
@@ -495,7 +514,7 @@ export class TodoService {
     if (activity === 'resume') this.suspended = false
     if (this.suspended || this.reminderSync) return
     const elapsed = this.clock() - (this.lastSyncAttempt ?? -Infinity)
-    const run = this.syncRun ?? (elapsed < 0 || elapsed >= focusCooldown ? this.requestSync() : undefined)
+    const run = this.managed ? this.ctx.cloud?.sync() : this.syncRun ?? (elapsed < 0 || elapsed >= focusCooldown ? this.requestSync() : undefined)
     if (!run) {
       this.scheduleReminder()
       return
@@ -594,7 +613,8 @@ export class TodoService {
   }
 
   async syncNow(): Promise<Snapshot> {
-    if (!this.stopping) await this.drainSync(true)
+    if (this.managed) await this.ctx.cloud?.sync()
+    else if (!this.stopping) await this.drainSync(true)
     return this.snapshot()
   }
 

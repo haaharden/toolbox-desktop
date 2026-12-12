@@ -16,6 +16,11 @@ const initialWindowState: WindowState = { maximized: false, fullscreen: false }
 type Badge = { revision: string; value: string | number | undefined; live: boolean }
 
 function App() {
+  useEffect(() => {
+    const resume = () => { void host.cloud('sync') }
+    window.addEventListener('online', resume)
+    return () => window.removeEventListener('online', resume)
+  }, [])
   const [snapshot, setSnapshot] = useState<HostSnapshot>()
   const [selection, setSelection] = useState<Destination>()
   const [systemDark, setSystemDark] = useState(dark.matches)
@@ -141,7 +146,7 @@ function App() {
           <PluginSurface plugin={item} {...{ theme, toast, initialBadge, surfaceReady }} />
         </div>)}
       {snapshot && (panel === 'plugins' ? <Management plugins={plugins} updates={snapshot.updates} updateRepo={snapshot.settings.updateRepo} toast={toast} />
-        : panel === 'settings' ? <GlobalSettings settings={snapshot.settings} dataDir={snapshot.dataDir} toast={toast} />
+        : panel === 'settings' ? <GlobalSettings cloud={snapshot.cloud} settings={snapshot.settings} dataDir={snapshot.dataDir} toast={toast} />
         : !plugin && <div className="mx-auto max-w-2xl px-6 py-8">
           <EmptyState title="打开你的工具箱" description="在插件管理中启用内置插件，即可从顶栏打开。"
             icon={<HostIcon name="packagePlus" size={19} strokeWidth={1.6} />} action={<Button tone="primary" onClick={() => setSelection({ panel: 'plugins' })}>插件管理</Button>} />

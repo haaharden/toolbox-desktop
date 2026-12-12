@@ -133,7 +133,10 @@ function SettingsFields({ state, call }: { state: Snapshot; call: Call }) {
     </section>
 
     <section className="grid gap-2.5 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3">
-      <span className="text-[13px] font-semibold text-[var(--tb-text)]">GitHub 云端同步</span>
+      <Button onClick={() => void call('openCloud')}>云同步 · Google Drive</Button>
+      <details open={s.githubSyncEnabled || undefined}><summary className="cursor-pointer text-[13px] font-semibold text-[var(--tb-text)]">旧版 GitHub 同步</summary>
+      <p className={muted}>迁入 Drive 后，原仓库只用于首次核对。关闭 Drive 不会自动恢复旧版同步。</p>
+      <div className="grid gap-2.5">
       <Checkbox name="githubSyncEnabled" checked={githubEnabled} aria-disabled={testing || syncingCloud || undefined} onChange={e => {
         if (!testing && !syncingCloud) { setGithubEnabled(e.target.checked); setVerified(false) }
       }}>启用 GitHub 同步</Checkbox>
@@ -163,6 +166,7 @@ function SettingsFields({ state, call }: { state: Snapshot; call: Call }) {
       {Object.values(state.sync.warnings).length > 0 && <div role="status" className="grid gap-1 text-[12px] text-[var(--tb-warning)]">
         {Object.entries(state.sync.warnings).map(([key, value]) => <p key={key} className="m-0 [overflow-wrap:anywhere]">{errorText(value)}</p>)}
       </div>}
+      </div></details>
     </section>
 
   </>

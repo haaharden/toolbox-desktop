@@ -156,6 +156,7 @@ function saveTask(service: TodoService, docs: Documents, p: Extensions, now: num
 export function handlers(service: TodoService) {
   return {
     state: () => service.snapshot(),
+    openCloud: () => service.openCloud(),
     saveTodo: (value: unknown) => service.change((docs, _settings, now) => saveTask(service, docs, args(value), now)),
     saveMemo: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)

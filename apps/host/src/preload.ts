@@ -7,6 +7,7 @@ ipcRenderer.on('tb:event', (_event, id: string, name: string, payload: unknown) 
 })
 
 const host: ToolboxHost = {
+  cloud: (...args) => ipcRenderer.invoke('tb:cloud', ...args),
   snapshot: () => ipcRenderer.invoke('tb:snapshot'),
   rendererReady: () => ipcRenderer.invoke('tb:rendererReady'),
   subscribe: listener => {

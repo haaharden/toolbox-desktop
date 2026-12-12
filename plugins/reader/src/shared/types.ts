@@ -69,6 +69,7 @@ export type Request = {
 }
 export type ResponseData = { status: number; url: string; type: string; body: string }
 export type Config = {
+  managed?: boolean
   connection?: string
   provider: 'local' | 'dav' | 'drive'
   endpoint?: string
@@ -81,6 +82,8 @@ export interface Platform {
   config(): Promise<Config>
   configure(settings: Settings): Promise<void>
   request(channel: 'article' | 'remote', request: Request): Promise<ResponseData>
+  cloudBook?(key: string): Promise<string>
+  cloudSync?(): Promise<void>
   switchPlugin?(): void
   backEnabled?(enabled: boolean): void
   paper?(paper: NonNullable<Appearance['paper']>): void

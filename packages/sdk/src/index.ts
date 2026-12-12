@@ -134,7 +134,32 @@ export interface PluginWindow {
   focusPlugin(pluginId: string): void
 }
 
+/** The host binds a file collection to one account and one plugin scope. */
+export interface CloudFiles {
+  names(): string[]
+  read(name: string): Promise<Uint8Array>
+  put(name: string, value: Uint8Array): Promise<void>
+  check(): void
+}
+export interface CloudAdapter {
+  id: string
+  title: string
+  prefix?: string
+  snapshot(): Promise<unknown>
+  describe(data: unknown): string
+  reconcile(local: unknown, heads: unknown[], first: boolean, files: CloudFiles, restore?: unknown): Promise<unknown>
+  apply(before: unknown, result: unknown, check: () => void): Promise<unknown>
+}
+export interface CloudControl {
+  owns(scope: string): boolean
+  active(scope: string): boolean
+  edited(): void
+  sync(): Promise<void>
+  open(): void
+  attachment(scope: string, key: string): Promise<Uint8Array>
+}
 export interface PluginHostContext {
+  cloud?: CloudControl
   pluginId: string
   hostApiLevel: number
   dataDir: string
@@ -152,6 +177,7 @@ export interface PluginHostContext {
 export type HostActivity = 'focus' | 'suspend' | 'resume'
 
 export interface DesktopPluginMain {
+  cloud?: (ctx: PluginHostContext) => CloudAdapter[]
   onActivate(ctx: PluginHostContext): void | Promise<void>
   onDeactivate?(): void | Promise<void>
   onHostActivity?(activity: HostActivity): void

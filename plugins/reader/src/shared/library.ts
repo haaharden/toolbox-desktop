@@ -2,7 +2,7 @@ import { Remote } from './remote'
 import { base64, bytes64, hash, json64, jsonBytes, MAX_BYTES, parse64 } from './types'
 import type { Appearance, Book, Kind, Platform, Position } from './types'
 
-type State = Appearance & {
+export type State = Appearance & {
   v: 1
   device: string
   books: Record<string, Book>
@@ -14,7 +14,7 @@ type State = Appearance & {
   sort?: 'recent' | 'title' | 'progress'
   synced?: number
 }
-function validBook(value: Book) {
+export function validBook(value: Book) {
   return (
     value?.v === 1 &&
     /^[a-f0-9]{64}$/.test(value.id) &&
@@ -143,8 +143,8 @@ export class Library {
       const config = await this.platform.config()
       if (config.provider === 'local') throw Error('本机缺少正文，请连接原同步源下载')
       const remote = new Remote(this.platform, config)
-      await remote.list()
-      const data = await remote.get(name),
+      if (!config.managed) await remote.list()
+      const data = config.managed ? await this.platform.cloudBook!(name) : await remote.get(name),
         bytes = bytes64(data)
       if ((await hash(bytes)) !== id) throw Error('下载内容校验失败，请检查服务器并重试')
       await this.platform.write(name, data)
@@ -162,6 +162,14 @@ export class Library {
   private async exchange() {
     const config = await this.platform.config()
     if (config.provider === 'local') throw Error('请先在同步设置中连接书库')
+    if (config.managed) {
+      await this.platform.cloudSync!()
+      await this.locked(async () => {
+        const { state } = await Library.load(this.platform)
+        Object.assign(this.state, state)
+      })
+      return
+    }
     const remote = new Remote(this.platform, config, this.state.device),
       names = await remote.list()
     const seen = new Set(this.state.seen),

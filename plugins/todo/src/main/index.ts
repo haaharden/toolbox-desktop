@@ -1,5 +1,6 @@
 import type { DesktopPluginMain } from '@toolbox/sdk'
 import { pluginActions } from './actions'
+import { todoScope } from './cloud'
 import { TodoService } from './service'
 
 let service: TodoService | undefined
@@ -19,6 +20,7 @@ const entry: DesktopPluginMain = {
     await active?.stop()
   },
   onHostActivity(activity) { service?.hostActivity(activity) },
+  cloud: () => [todoScope('todo', current()), todoScope('habits', current())],
   actions: pluginActions(current),
   get rpc() { return current().rpc },
 }

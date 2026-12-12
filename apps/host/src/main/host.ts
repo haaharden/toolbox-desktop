@@ -5,6 +5,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { app, globalShortcut, ipcMain, nativeTheme, Notification, powerMonitor, safeStorage, session, shell } from 'electron'
 import type { IpcMainInvokeEvent, NotificationConstructorOptions } from 'electron'
 import { FocusHud, readFocusHudBounds } from './focusHud'
+import { Cloud } from './cloud'
 import { Hotkeys } from './hotkeys'
 import { PluginManager } from './pluginManager'
 import type { BuiltinPlugin } from './pluginManager'
@@ -174,10 +175,13 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   const focus = (pluginId: string) => {
     if (manager.list().some(item => item.id === pluginId && item.enabled)) select({ pluginId })
   }
-  const manager = new PluginManager({
+  const cloud: Cloud = new Cloud(join(root, 'drive'), secrets.forPlugin('cloud'), secrets.forPlugin('reader'),
+    () => manager.adapters(), changed, () => select({ panel: 'settings' }), url => shell.openExternal(url))
+  const manager: PluginManager = new PluginManager({
     root, plugins, changed,
     services: id => ({
       secrets: secrets.forPlugin(id),
+      cloud: { ...cloudControl(id) },
       openExternal: async value => {
         const url = new URL(value)
         if (url.protocol !== 'https:' || url.username || url.password) throw new Error('外部链接无效')
@@ -207,6 +211,13 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     }),
   })
 
+  function cloudControl(id: string) {
+    return { owns: cloud.owns, active: cloud.active, edited: cloud.edited, sync: () => cloud.sync(), open: cloud.open,
+      attachment: (scope: string, name: string) => {
+        if (scope !== id) throw Error('无权访问')
+        return cloud.attachment(scope, name)
+      } }
+  }
   const updater = new Updater({
     version: app.getVersion(), repo: () => settings.updateRepo, tempDir: app.getPath('temp'), changed,
     launchInstaller: async path => {
@@ -218,7 +229,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   })
 
   function snapshot(): HostSnapshot {
-    return { plugins: manager.list(), settings, updates: updater.snapshot(), dataDir: root, windowState: win.state(), destination, destinationId }
+    return { plugins: manager.list(), settings, cloud: cloud.view, updates: updater.snapshot(), dataDir: root, windowState: win.state(), destination, destinationId }
   }
   function changed() {
     if (startupComplete && !win.window.isDestroyed()) win.window.webContents.send('tb:snapshot', snapshot())
@@ -267,7 +278,9 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     setEnabled: async (id: string, enabled: boolean) => {
       if (typeof enabled !== 'boolean') throw new Error('插件状态无效')
       await startup
-      return manager.setEnabled(id, enabled)
+      await manager.setEnabled(id, enabled)
+      await manager.prepareCloud()
+      await cloud.start()
     },
     activate: async (id: string, revision: string) => {
       if (typeof revision !== 'string') throw new Error('缺少插件版本标识')
@@ -279,6 +292,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
       await startup
       return manager.invoke(id, revision, method, payload)
     },
+    cloud: async (...args) => { await startup; await cloud.command(...args) },
     updateSettings,
     checkUpdates: async () => { await startup; return updater.checkUpdates() },
     installHostUpdate: async () => { await startup; return updater.installHostUpdate() },
@@ -300,9 +314,9 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     })
   }
 
-  const focusPlugins = () => manager.hostActivity('focus')
+  const focusPlugins = () => { manager.hostActivity('focus'); void cloud.sync() }
   const suspendPlugins = () => manager.hostActivity('suspend')
-  const resumePlugins = () => manager.hostActivity('resume')
+  const resumePlugins = () => { manager.hostActivity('resume'); void cloud.sync() }
   win.window.on('focus', focusPlugins)
   powerMonitor.on('suspend', suspendPlugins)
   powerMonitor.on('resume', resumePlugins)
@@ -316,6 +330,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     event.preventDefault()
     if (exiting) return
     exiting = true
+    cloud.stop()
     hud.shutdown()
     win.window.off('focus', focusPlugins)
     powerMonitor.off('suspend', suspendPlugins)
@@ -334,7 +349,11 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   installProtocols(join(dist, 'renderer'))
   open = show
   const readyToShow = new Promise<void>(resolve => { win.window.once('ready-to-show', resolve) })
-  const startup = manager.start().then(() => { startupComplete = true })
+  const startup = cloud.load().then(() => manager.start()).then(async () => {
+    await manager.prepareCloud()
+    await cloud.start()
+    startupComplete = true
+  })
   let fallbackTimer: ReturnType<typeof setTimeout> | undefined
   const fallback = new Promise<void>(resolve => { fallbackTimer = setTimeout(resolve, 800) })
   const hydrated = Promise.race([Promise.allSettled([startup, rendererReady]), fallback])

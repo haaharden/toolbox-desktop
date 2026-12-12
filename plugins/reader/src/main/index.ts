@@ -6,10 +6,9 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { DesktopPluginMain, PluginHostContext } from '@toolbox/sdk'
 import type { Config, Request, ResponseData, Settings } from '../shared/types'
-import { authorize, refreshToken } from './google'
-import type { Credentials } from './google'
+import { readerScope, saveShelf } from './cloud'
 
-type Connection = Settings & Partial<Credentials>
+type Connection = Settings
 const limit = 25 * 1024 * 1024
 const load = async (ctx: PluginHostContext): Promise<Connection> =>
   JSON.parse((await ctx.secrets.get('connection')) || '{"provider":"local"}')
@@ -63,7 +62,6 @@ async function wire(
     req.end(body === undefined ? undefined : Buffer.from(body, 'base64'))
   })
 }
-let access: { connection?: string; token: string; expires: number } | undefined
 async function request(ctx: PluginHostContext, channel: string, r: Request) {
   if (channel === 'article') {
     let url = new URL(r.url)
@@ -80,6 +78,7 @@ async function request(ctx: PluginHostContext, channel: string, r: Request) {
     }
     throw Error('文章重定向过多')
   }
+  if (ctx.cloud?.active('reader')) throw Error('同步源已切换')
   if (channel !== 'remote') throw Error('请求类型无效')
   const c = await load(ctx),
     method = r.method || 'GET',
@@ -103,37 +102,13 @@ async function request(ctx: PluginHostContext, channel: string, r: Request) {
       'Basic ' + Buffer.from((c.username || '') + ':' + (c.password || '')).toString('base64')
     return wire(url, method, headers, r.body, false)
   }
-  if (
-    c.provider === 'drive' &&
-    /^(?:drive\/v3\/files(?:\/[\w-]+)?|upload\/drive\/v3\/files)\?[^#]*$/.test(r.url) &&
-    ['GET', 'POST'].includes(method)
-  ) {
-    const send = async () => {
-      let grant = access
-      if (!grant || grant.connection !== c.connection || grant.expires < Date.now()) {
-        const t = await refreshToken(c as Credentials)
-        grant = { connection: c.connection, token: t.access_token, expires: Date.now() + (t.expires_in - 60) * 1000 }
-        access = grant
-      }
-      headers.Authorization = 'Bearer ' + grant.token
-      return wire(new URL('https://www.googleapis.com/' + r.url), method, headers, r.body, false)
-    }
-    let res = await send()
-    if (res.status === 401) {
-      access = undefined
-      res = await send()
-    }
-    return res
-  }
   throw Error('请检查同步源配置')
 }
 const plugin: DesktopPluginMain = {
   async onActivate(ctx) {
     await mkdir(ctx.dataDir, { recursive: true })
   },
-  onDeactivate() {
-    access = undefined
-  },
+  cloud: ctx => [readerScope(ctx)],
   rpc: {
     async read(k, ctx) {
       try {
@@ -146,6 +121,11 @@ const plugin: DesktopPluginMain = {
     async write(payload, ctx) {
       const { key: k, data } = payload as { key: string; data: string }
       if (typeof data !== 'string' || data.length > limit * 1.4) throw Error('文件过大')
+      if (k === 'shelf') {
+        await saveShelf(ctx, data)
+        ctx.cloud?.edited()
+        return
+      }
       const file = join(ctx.dataDir, key(k)),
         temp = file + '.' + randomUUID()
       try {
@@ -155,13 +135,21 @@ const plugin: DesktopPluginMain = {
         await rm(temp, { force: true })
       }
     },
+    async cloudBook(name, ctx) {
+      return Buffer.from(await ctx.cloud!.attachment('reader', key(name))).toString('base64')
+    },
+    async cloudSync(_, ctx) { await ctx.cloud!.sync() },
     async config(_, ctx) {
+      if (ctx.cloud?.active('reader')) return { provider: 'drive', managed: true }
+      if (ctx.cloud?.owns('reader') && (await load(ctx)).provider === 'drive') return { provider: 'local' }
       const { provider, endpoint, username, connection } = await load(ctx)
       return { provider, endpoint, username, connection } satisfies Config
     },
     async configure(payload, ctx) {
       const s = payload as Settings,
         old = await load(ctx)
+      if (s.provider === 'drive') return ctx.cloud?.open()
+      if (ctx.cloud?.active('reader')) throw Error('请先在全局云同步中关闭阅读')
       let next: Connection
       if (s.provider === 'local') next = { provider: 'local' }
       else if (s.provider === 'dav') {
@@ -186,13 +174,9 @@ const plugin: DesktopPluginMain = {
             (old.endpoint === url.href && old.username === s.username ? old.password : '') ||
             '',
         }
-      } else if (s.provider === 'drive') {
-        const auth = await authorize(ctx)
-        next = { provider: 'drive', ...auth }
       } else throw Error('未知同步源')
       next.connection = randomUUID()
       await ctx.secrets.set('connection', JSON.stringify(next))
-      access = undefined
     },
     async request(payload, ctx) {
       const p = payload as { channel: string; request: Request }

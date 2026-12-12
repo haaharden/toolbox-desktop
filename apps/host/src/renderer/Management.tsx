@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react'
 import { Badge, Button, Card, Checkbox, EmptyState, Input } from '@toolbox/ui'
 import type { ThemeMode } from '@toolbox/sdk'
 import type { InstalledPlugin, Settings, UpdateSnapshot } from '../bridge'
+import { CloudSettings } from './CloudSettings'
 import { HostIcon } from './icons'
 import { PluginIcon, ToolboxMark } from './TopBar'
 
@@ -102,7 +103,7 @@ export function Management({ plugins, updates, updateRepo, toast }: { plugins: I
   </section>
 }
 
-export function GlobalSettings({ settings, dataDir, toast }: { settings: Settings; dataDir: string; toast: Feedback }) {
+export function GlobalSettings({ settings, cloud, dataDir, toast }: { cloud?: import('../bridge').CloudState; settings: Settings; dataDir: string; toast: Feedback }) {
   const themeId = useId()
   const autoStartId = useId()
   const shortcutId = useId()
@@ -133,6 +134,7 @@ export function GlobalSettings({ settings, dataDir, toast }: { settings: Setting
       <h1 id="settings-heading" className={heading}>全局设置</h1>
       <span className="text-[12px] text-[var(--tb-muted)]">外观、启动项、快捷键与更新源</span>
     </div>
+    {cloud && <CloudSettings state={cloud} />}
     <Card className="!p-0">
       <div className={settingRow}>
         <div>

@@ -103,6 +103,17 @@ export class PluginManager {
     return entry
   }
 
+  adapters() {
+    return [...this.entries.values()].flatMap(entry => entry.enabled && entry.context && entry.main?.cloud
+      ? entry.main.cloud(entry.context) : [])
+  }
+
+  async prepareCloud() {
+    for (const entry of this.entries.values()) {
+      if (entry.enabled && entry.main?.cloud) await this.activate(entry.manifest.id).catch(() => {})
+    }
+  }
+
   private async load(entry: Entry) {
     const { id } = entry.manifest
     try {
