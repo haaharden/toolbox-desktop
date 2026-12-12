@@ -7,7 +7,7 @@ const quiet = 'text-[12px] leading-relaxed text-[var(--tb-muted)]'
 const row = 'flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2'
 const compact = '!min-h-7 !px-2.5 !py-1 !text-[12px]'
 const line = 'border-0 border-t border-solid border-[var(--tb-border)]'
-const hint: Record<string, string> = { todo: '分类、规划、备忘、想法与积分流水', habits: '打卡、日记、主题与提醒时间', meals: '餐次、照片与分析，可在电脑和手机间同步', reader: '书架和阅读位置，打开时下载正文' }
+const hint: Record<string, string> = { todo: '分类、规划、备忘、想法与积分流水', habits: '打卡、日记、主题与提醒时间', meals: '餐次、照片与分析，可在电脑和手机间同步' }
 export function CloudSettings({ state }: { state: CloudState }) {
   const [chosen, setChosen] = useState<string[]>([])
   const [review, setReview] = useState(false)
@@ -40,7 +40,7 @@ export function CloudSettings({ state }: { state: CloudState }) {
         <h2 className="m-0 text-[15px] font-semibold">云同步 <span className="ml-1 font-normal text-[var(--tb-muted)]">Google Drive</span></h2>
         {connected && <div className={quiet}>账号标识 <strong className="font-mono text-[var(--tb-text)]">{state.accountTag ?? '联网后核对'}</strong></div>}
         <div role="status" className={quiet}>{authorizing ? '请在浏览器中完成登录' : connected ?
-          running ? `正在同步 · ${running}` : status : '在电脑和手机间同步待办、习惯、饮食照片与阅读。在私人云盘中创建 Toolbox 目录。'}</div>
+          running ? `正在同步 · ${running}` : status : '在电脑和手机间同步待办与积分、习惯与反思、饮食与照片。在私人云盘中创建 Toolbox 目录。'}</div>
       </div>
       {authorizing ? <Button className={compact} onClick={() => command('cancel')}>取消登录</Button> : !connected ?
         <Button className={compact} tone="primary" onClick={() => command('login')}>连接 Google Drive</Button> :
@@ -58,7 +58,7 @@ export function CloudSettings({ state }: { state: CloudState }) {
       {state.rows.filter(group => tasksOpen || !tasks.includes(group)).map(group => <div key={group.id} className={line}>
         <div className={row}>
           <div className="min-w-36 flex-1 break-words"><strong>{group.title}</strong>
-            <div className={quiet}>{review || !group.enabled ? hint[group.id] : !group.success && group.error ? '首次合并未完成，已保留原数据' : group.inboxPending ? '阅读收件暂不可用，书架已同步' : group.detailPending ? '数据已同步，明细待更新' : group.success ? '上次成功 ' + date(group.success) : '待首次同步'}</div>
+            <div className={quiet}>{review || !group.enabled ? hint[group.id] : !group.success && group.error ? '首次合并未完成，已保留原数据' : group.detailPending ? '数据已同步，明细待更新' : group.success ? '上次成功 ' + date(group.success) : '待首次同步'}</div>
           </div>
           {!review && group.enabled && group.error && <Button className={compact} disabled={busy} onClick={() => command('sync', [group.id])}>重试</Button>}
           <Checkbox disabled={busy} aria-label={group.title} checked={review ? chosen.includes(group.id) : group.enabled}

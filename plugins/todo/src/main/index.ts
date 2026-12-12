@@ -1,9 +1,24 @@
-import type { DesktopPluginMain } from '@toolbox/sdk'
+import { join } from 'node:path'
+import type { DesktopPluginMain, PluginHostContext } from '@toolbox/sdk'
+import { MealStore } from '../meals/main'
 import { pluginActions } from './actions'
 import { todoScope } from './cloud'
 import { TodoService } from './service'
 
-let service: TodoService | undefined
+function createServices(ctx: PluginHostContext) {
+  const todo = new TodoService(ctx)
+  const meals = new MealStore(ctx, join(ctx.dataDir, 'meals'))
+  const rpc = {
+    ...todo.rpc,
+    listMeals: () => meals.list(),
+    mealPhoto: (hash: unknown) => meals.photo(hash),
+    saveMeal: (input: unknown) => meals.save(input),
+    deleteMeal: (input: unknown) => meals.delete(input),
+  }
+  return { todo, meals, rpc }
+}
+
+let service: ReturnType<typeof createServices> | undefined
 const current = () => {
   if (!service) throw new Error('待办插件尚未启动')
   return service
@@ -11,17 +26,22 @@ const current = () => {
 
 const entry: DesktopPluginMain = {
   async onActivate(ctx) {
-    service = new TodoService(ctx)
-    await service.start()
+    const services = createServices(ctx)
+    await services.meals.start()
+    service = services
+    await services.todo.start()
   },
   async onDeactivate() {
     const active = service
     service = undefined
-    await active?.stop()
+    if (active) await Promise.all([active.todo.stop(), active.meals.stop()])
   },
-  onHostActivity(activity) { service?.hostActivity(activity) },
-  cloud: () => [todoScope('todo', current()), todoScope('habits', current())],
-  actions: pluginActions(current),
+  onHostActivity(activity) { service?.todo.hostActivity(activity) },
+  cloud: () => {
+    const { todo, meals } = current()
+    return [todoScope('todo', todo), todoScope('habits', todo), meals.adapter()]
+  },
+  actions: pluginActions(() => current().todo),
   get rpc() { return current().rpc },
 }
 

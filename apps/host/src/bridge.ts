@@ -42,7 +42,7 @@ export interface WindowState {
 }
 
 export interface CloudRow {
-  id: string; title: string; enabled: boolean; detailPending?: boolean; detailError?: string; inboxPending?: boolean; error?: string; success?: number
+  id: string; title: string; enabled: boolean; detailPending?: boolean; detailError?: string; error?: string; success?: number
   history: { time: number; digest: string; detail: string }[]
 }
 export interface CloudState {

@@ -1,26 +1,28 @@
 # Toolbox Next · Windows
 
-Windows 上的 Electron 效率工具箱。`Ctrl+Alt+T` 呼出主窗，`Ctrl+Alt+N` 聚焦快速添加待办。通过顶栏可打开待办、饮食、阅读等已启用的插件。
+Windows 上的 Electron 效率工具箱。`Ctrl+Alt+T` 呼出主窗，`Ctrl+Alt+N` 聚焦快速添加待办。打开「待办」可管理任务、积分、习惯、反思、饮食和餐照。
 
 ## 安装与同步
 
-Toolbox Next 独立安装，首版为 0.1.0。Windows 安装包名为 `ToolboxNext-Setup.exe`。新应用的数据目录是 `%APPDATA%\ToolboxNext`。如需复制原应用中的本机数据，建议先按下节导入，再运行安装包，以免安装后自动启动并创建目标目录。
+Toolbox Next 0.1.1 使用 `ToolboxNext-Setup.exe` 安装。已安装 Toolbox Next 的用户可直接升级，继续使用 `%APPDATA%\ToolboxNext` 及原账号设置。饮食已并入「待办」，数据保存在 `plugins\todo\data\meals` 下。升级后请核对餐次和照片，保留原始文件。首次从其他应用迁入本机数据时，请先按下节导入，再运行安装包。
 
-打开「全局设置 → 云同步 → 连接 Google Drive」。在电脑和手机上核对账号标识，分别选择需要同步的分组，再确认合并。两端均支持待办与积分、习惯与反思、饮食与照片、阅读。Windows 的「饮食」是独立插件，需启用后再选「饮食与照片」。未开启的组不传输业务数据。
+首次连接时打开「全局设置 → 云同步 → 连接 Google Drive」。在电脑和手机上核对账号标识，分别勾选分组并确认合并。两端均由「待办」插件提供待办与积分、习惯与反思、饮食与照片三组。未开启的组不传输业务数据。
 
-同一账号下，应用仍可读取已授权的普通私人 `Toolbox` 目录。首次使用需重新连接并选择范围。若看到「数据已同步，云端明细待更新」，该组业务记录已经提交，明细稍后重试。餐照分析需在手机另行开启。
+同一账号下，应用仍可读取已授权的普通私人 `Toolbox` 目录。若看到「数据已同步，云端明细待更新」，该组业务记录已经提交，明细稍后重试。Dot 餐照分析需在手机另行开启，并将 Dot 云端任务设为每小时运行一次。
 
 [使用与恢复](docs/drive.md) · [架构与发布准备](docs/architecture.md) · [跨端协议和样本](contract/drive/sync-contract.md) · [Dot 交接](docs/dot.md)
 
-## 可选的本机导入
+## 从旧应用首次导入本机数据
 
-使用 Windows 免安装包时，请先完整解压。首次启动前可双击 `Import-and-start.cmd`，按 Y 导入并启动。需要 Node.js 24 或以上版本。只想从云端恢复时直接运行 `ToolboxNext.exe`。使用新版期间请退出旧版，避免两端同时修改同一组数据。
+此步骤仅适用于尚未创建 Toolbox Next 数据目录的设备。已有 Toolbox Next 数据时直接升级，跳过导入。
 
-关闭新旧应用，保留源目录。用 Node.js 24 或以上版本在本仓库根目录执行 `node tools/import-local-data.mjs`，默认仅预览。核对来源、目标、书目数和未下载数，确认后运行 `node tools/import-local-data.mjs --apply`。
+使用 Windows 免安装包时，请先完整解压。首次启动前可双击 `Import-and-start.cmd`，按 Y 导入并启动。需要 Node.js 24 或以上版本。只想从云端恢复时直接运行 `ToolboxNext.exe`。使用新版期间请退出旧版，避免新旧应用同时修改同一组数据。
+
+关闭新旧应用，保留源目录。用 Node.js 24 或以上版本在本仓库根目录执行 `node tools/import-local-data.mjs`，默认仅预览。核对来源、目标、文件数和总字节数，确认后运行 `node tools/import-local-data.mjs --apply`。
 
 - 默认从 `%APPDATA%\@toolbox\host` 读取，导入到 `%APPDATA%\ToolboxNext`。如需指定路径，两次命令都附上 `--source "<来源绝对路径>" --target "<目标绝对路径>"`。目标父目录须已存在，目标自身必须尚未创建。指定其他目标不会改变应用实际使用的数据目录。
-- 导入待办、习惯、规划、反思、想法、积分等业务文件和书架、进度、本机已有的正文与预览。未下载的书只迁入书目，后续需连接拥有正文的同一账号。账号、凭据和设备设置需重新配置。
-- 如有未完成事务、已缓存的正文缺失或校验失败，先在来源应用中处理并正常退出。工具不会覆盖已有目标。导入后先核对数据，再按需连接 Drive。
+- 导入待办、习惯、规划、反思、想法和积分等业务文件。账号、凭据和设备设置需重新配置。
+- 如有未完成事务或文件校验失败，先在来源应用中处理并正常退出。工具不会覆盖已有目标。导入后先核对数据，再按需连接 Drive。
 
 ## 构建和启动
 
@@ -43,12 +45,14 @@ npm start
 
 新增插件时，在 `plugins/*` 下添加 workspace。参考 `plugins/todo`，将元数据以及主进程和界面入口作为独立的包导出，再分别加入宿主的 `src/main/registry.ts` 和 `src/renderer/registry.ts`。主进程入口默认导出 `DesktopPluginMain`，界面默认导出接收 `PluginUIProps` 的组件。插件可以通过 `getBadge()` 和 `emit('badge', value)` 提供顶栏徽标。
 
-启用的插件在首次打开页面、调用 RPC 或执行其跨插件动作时激活。清单声明 `activateOnStartup` 的启用插件会随应用启动。关闭插件开关会停止插件，保留数据和凭证。
+清单声明 `activateOnStartup` 或提供云同步适配器的启用插件会随应用启动。其他启用插件在首次打开页面、调用 RPC 或执行其跨插件动作时激活。关闭插件开关会停止插件，保留数据和凭证。
 
 ## 发布和更新
 
 在 Windows 上执行 `npm run dist:zip` 可构建免安装压缩包。此命令只打包程序、首次使用说明和可选的本机迁移工具，跳过 NSIS 安装器。用户数据仍保存在独立的应用目录里。
 
-发布者在同一 Google Cloud 项目配置桌面应用 OAuth 客户端，构建时可用 `TOOLBOX_READER_INSTALLED_CLIENT_FILE` 指定本机客户端配置文件。不要提交凭据。`npm run dist:win` 在检查、测试与构建后，生成 `release-next/ToolboxNext-Setup.exe` 及 `release-next/win-unpacked/ToolboxNext.exe`。
+发布者在 Google Cloud 项目 `toolbox-reader-517412` 中配置桌面应用 OAuth 客户端。`apps/host/src/main/google-project.json` 保存公开项目标识。构建时由 `tools/provision-google.mjs` 读取 `TOOLBOX_INSTALLED_CLIENT_FILE` 指向的配置，Windows 正式构建也可使用本机 `%LOCALAPPDATA%\ToolboxNext-Dev\GoogleDrive\windows-oauth.dpapi`。不要提交凭据。
 
-宿主工作区为 `@toolbox/next`，`appId=com.self.toolbox.next`，`productName=ToolboxNext`。插件随宿主一起发布。默认更新源是 `haaharden/toolbox-desktop` 的 GitHub Release。正式版使用 `desktop-vX.Y.Z` 格式的标签，首版为 `desktop-v0.1.0`。附上安装包和同版本的 `latest.yml`，更新器按清单校验安装包 SHA-512。可在「插件管理」中检查更新。
+`npm run dist:win` 在检查、测试与构建后，生成 `release-next/ToolboxNext-Setup.exe` 及 `release-next/win-unpacked/ToolboxNext.exe`。
+
+宿主工作区为 `@toolbox/next`，`appId=com.self.toolbox.next`，`productName=ToolboxNext`。插件随宿主一起发布。默认更新源是 `haaharden/toolbox-desktop` 的 GitHub Release。正式版使用 `desktop-vX.Y.Z` 格式的标签，本版为 `desktop-v0.1.1`。附上安装包和同版本的 `latest.yml`，更新器按清单校验安装包 SHA-512。可在「插件管理」中检查更新。

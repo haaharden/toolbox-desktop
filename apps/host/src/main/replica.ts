@@ -14,10 +14,8 @@ interface Checkpoint extends Index {
   fingerprint?: string
   success?: number
   pendingDetails?: true | string[]
-  inboxPending?: boolean
 }
 interface Backup { time: number; digest: string; json: string; detail: string }
-export const prefixFor = (a: CloudAdapter) => a.prefix ?? `Toolbox-v1-${a.id}-`
 export function canonical(value: unknown): string {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'
   if (!value || typeof value !== 'object') return JSON.stringify(value)
@@ -37,7 +35,7 @@ export class Replica {
   async status() {
     const state = await readJson<Partial<Checkpoint>>(this.checkpoint, {})
     const history = (await this.history()).map(({ time, digest, detail }) => ({ time, digest, detail }))
-    return { success: state.success, history, detailPending: !!state.pendingDetails, inboxPending: !!state.inboxPending }
+    return { success: state.success, history, detailPending: !!state.pendingDetails }
   }
   private async backup(data: unknown) {
     const rows = await this.history(), json = JSON.stringify(data), digest = hash(json)
@@ -70,19 +68,9 @@ export class Replica {
     const old = restore && (await this.history()).find(b => b.digest === restore)
     if (restore && !old) throw new InvalidData()
     const first = !state.success
-    if (!first && !restore && a.receive) {
-      try {
-        await a.receive(() => drive.inbox(state))
-        state.inboxPending = undefined
-      } catch (error) {
-        drive.signal.throwIfAborted()
-        if (error instanceof NeedsLogin) throw error
-        state.inboxPending = true
-      }
-    }
     const local = await a.snapshot()
     if (first || restore) await this.backup(local)
-    const files = await drive.collection(prefixFor(a), state)
+    const files = await drive.collection(`Toolbox-v1-${a.id}-`, state)
     const put = files.put, read = files.read, namesOnDrive = files.names
     const staged = new Map<string,string>()
     const inventory:Record<string,number> = {}
@@ -91,12 +79,11 @@ export class Replica {
       await this.preserve(source,name,bytes)
       inventory[source+'/'+name]=bytes.byteLength
     }
-    files.archive = async (source,data) => {
-      verify(['local','merged','device'].includes(source))
+    const archive = async (source: 'local' | 'merged', data: unknown) => {
       const bytes = Buffer.from(JSON.stringify(data))
       await retain(source,'r-'+hash(bytes),bytes)
     }
-    if(first || restore) await files.archive('local',local)
+    if (first || restore) await archive('local', local)
     const cache = async (source:string, name:string, bytes:Uint8Array) => {
       await retain(source,name,bytes)
       staged.set(name,join(this.root,a.id+'-backup',source,name))
@@ -124,34 +111,28 @@ export class Replica {
     const retired = new Set(state.retired)
     const parents = new Set(retired)
     let epoch = ''
-    // Reader v1 owns its own immutable record format and lazy body downloads.
-    if (!a.prefix) {
-      for (const key of names) {
-        if (retired.has(key)) continue
-        const node: RecordData = state.nodes[key] ?? JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await files.read(key)))
-        verify(node.v === 1 && node.scope === a.id && Array.isArray(node.parents) && node.data &&
-          (node.epoch === '' || /^\d{12}-[a-f0-9]{32}$/.test(node.epoch)))
-        node.parents.forEach(p => { verify(/^r-[a-f0-9]{64}$/.test(p)); parents.add(p) })
-        state.nodes[key] = node
-        if (node.epoch > epoch) epoch = node.epoch
-      }
-      // Never interpret a vanished head as an empty cloud.
-      for (const key of Object.keys(state.nodes)) verify(names.includes(key) || parents.has(key))
+    for (const key of names) {
+      if (retired.has(key)) continue
+      const node: RecordData = state.nodes[key] ?? JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await files.read(key)))
+      verify(node.v === 1 && node.scope === a.id && Array.isArray(node.parents) && node.data &&
+        (node.epoch === '' || /^\d{12}-[a-f0-9]{32}$/.test(node.epoch)))
+      node.parents.forEach(p => { verify(/^r-[a-f0-9]{64}$/.test(p)); parents.add(p) })
+      state.nodes[key] = node
+      if (node.epoch > epoch) epoch = node.epoch
     }
-    const heads = a.prefix ? [] : names.filter(key => !parents.has(key))
+    // Never interpret a vanished head as an empty cloud.
+    for (const key of Object.keys(state.nodes)) verify(names.includes(key) || parents.has(key))
+    const heads = names.filter(key => !parents.has(key))
     const current = heads.filter(k => state.nodes[k]!.epoch === epoch)
-    verify(a.prefix || !names.length || current.length)
+    verify(!names.length || current.length)
     files.check()
     const remote = current.map(k => state.nodes[k]!.data)
     const reset = !first && epoch > (state.epoch ?? '')
     const base = reset ? remote[0] : local
     const result = await a.reconcile(base, remote, first, files, old ? JSON.parse(old.json) : undefined)
-    // The reader returns device-only seen/removed fields for apply(), not for sync.
-    const { books, revisions } = result as {books?:unknown;revisions?:unknown}
-    const merged = a.prefix ? {books,revisions} : result
     if (first || restore) {
-      await files.archive('merged',merged)
-      await this.backup(merged)
+      await archive('merged', result)
+      await this.backup(result)
       const names=[...staged.keys()].sort()
       const json=canonical(inventory)
       const manifest=join(this.root,a.id+'-backup','manifest-'+hash(json)+'.json')
@@ -159,11 +140,11 @@ export class Replica {
       verify(await readFile(manifest,'utf8')===json)
       for(const key of names) { files.check(); await put(key,await files.read(key)) }
     }
-    const changed = fingerprint(merged) !== fingerprint(local)
+    const changed = fingerprint(result) !== fingerprint(local)
     if (changed && !first && !restore) await this.backup(local)
     if (restore) epoch = String(Number(epoch.slice(0, 12)) + 1).padStart(12, '0') + '-' + randomUUID().replaceAll('-', '')
     const dirty = first || fingerprint(local) !== state.fingerprint
-    if (!a.prefix && (restore || (!reset && dirty && !remote.some(doc => fingerprint(doc) === fingerprint(result))))) {
+    if (restore || (!reset && dirty && !remote.some(doc => fingerprint(doc) === fingerprint(result)))) {
       const node: RecordData = { v: 1, scope: a.id, epoch, parents: heads, data: result }
       const bytes = Buffer.from(JSON.stringify(node))
       const key = 'r-' + hash(bytes)
@@ -176,7 +157,7 @@ export class Replica {
     state.retired = [...parents]
     files.check()
     // Preserve both sides even if the plugin or the process stops during materialization.
-    if (changed && !a.prefix) await this.backup(result)
+    if (changed && !first && !restore) await this.backup(result)
     files.check()
     const saved = await a.apply(local, result, files.check)
     verify(fingerprint(saved) === fingerprint(await a.snapshot()))
@@ -201,7 +182,7 @@ export class Replica {
     // Don't publish an edit that has not yet been committed to Drive.
     if (fingerprint(saved) !== state.fingerprint) return
     const pending = state.pendingDetails
-    const docs = this.adapter.details(saved, state.files).filter(doc => pending === true || pending.includes(doc.key))
+    const docs = this.adapter.details(saved).filter(doc => pending === true || pending.includes(doc.key))
     const remaining = new Set(docs.map(doc => doc.key))
     verify(docs.length === remaining.size)
     let failure: unknown

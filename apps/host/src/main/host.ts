@@ -181,12 +181,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     root, plugins, changed,
     services: id => ({
       secrets: secrets.forPlugin(id),
-      cloud: { ...cloudControl(id) },
-      openExternal: async value => {
-        const url = new URL(value)
-        if (url.protocol !== 'https:' || url.username || url.password) throw new Error('外部链接无效')
-        await shell.openExternal(url.href)
-      },
+      cloud: { owns: cloud.owns, active: cloud.active, edited: cloud.edited, sync: () => cloud.sync(), open: cloud.open },
       openPath: async directory => {
         if (!isAbsolute(directory) || !(await stat(directory)).isDirectory()) throw new Error('目录无效')
         const error = await shell.openPath(directory)
@@ -211,13 +206,6 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     }),
   })
 
-  function cloudControl(id: string) {
-    return { owner: cloud.owner, owns: cloud.owns, active: cloud.active, edited: cloud.edited, sync: () => id === 'reader' ? cloud.syncScope(id) : cloud.sync(), open: cloud.open,
-      attachment: (scope: string, name: string) => {
-        if (scope !== id) throw Error('无权访问')
-        return cloud.attachment(scope, name)
-      } }
-  }
   const updater = new Updater({
     version: app.getVersion(), repo: () => settings.updateRepo, tempDir: app.getPath('temp'), changed,
     launchInstaller: async path => {
@@ -343,32 +331,18 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     void Promise.allSettled([stopPlugins, updater.stop(), win.stop(), hud.flushed(), updating]).then(() => {
       clearTimeout(timeout)
       stopped = true
-      if (importing) app.exit(Number(process.exitCode ?? 0))
-      else app.quit()
+      app.quit()
     })
   })
 
   installProtocols(join(dist, 'renderer'))
   open = show
   const readyToShow = new Promise<void>(resolve => { win.window.once('ready-to-show', resolve) })
-  const importing = process.argv.includes('--import-library')
   const startup = cloud.load().then(() => manager.start()).then(async () => {
     await manager.prepareCloud()
     await cloud.start()
     startupComplete = true
   })
-  if (importing) {
-    try {
-      await startup
-      const reader = manager.list().find(plugin=>plugin.id==='reader' && plugin.enabled)
-      if (!reader) throw Error('请先启用阅读')
-      await manager.invoke('reader',reader.revision,'collect',null)
-      if (cloud.active('reader')) await cloud.syncScope('reader')
-      else console.info('已检查本机投递，未开启阅读同步')
-    } catch { process.exitCode=1; console.error('导入或同步未完成，请在阅读设置中核对投递与授权') }
-    app.quit()
-    return
-  }
   let fallbackTimer: ReturnType<typeof setTimeout> | undefined
   const fallback = new Promise<void>(resolve => { fallbackTimer = setTimeout(resolve, 800) })
   const hydrated = Promise.race([Promise.allSettled([startup, rendererReady]), fallback])

@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PluginUIProps } from '@toolbox/sdk'
 import { Badge, Button, DatePicker, Dialog, EmptyState, Input, Textarea } from '@toolbox/ui'
+import { Icon } from '../../ui/icons'
+import { errorText, listCard, muted } from '../../ui/shared'
 import { mealLabels, type Meal, type MealType } from '../shared'
 
-const muted = 'text-[13px] text-[var(--tb-muted)]'
 const pageSize = 8
 const noteLimit = 240
 const riskLabels: Record<string, string> = { low: '低', medium: '中', moderate: '中', high: '高' }
-const message = (error: unknown) => error instanceof Error ? error.message : '操作失败，请重试'
 const jpegUrl = (jpeg: string) => 'data:image/jpeg;base64,' + jpeg
 const pad = (value: number) => String(value).padStart(2, '0')
 function localDay(date: Date) { return [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join('-') }
@@ -48,7 +48,7 @@ function Photo({ invoke, hash, large = false }: Rpc & { hash: Meal['hash']; larg
   useEffect(() => {
     let live = true
     setSrc(undefined)
-    if (hash) void invoke('photo', hash).then(data => {
+    if (hash) void invoke('mealPhoto', hash).then(data => {
       if (live) setSrc(jpegUrl(data as string))
     }, () => { if (live) setSrc('') })
     return () => { live = false }
@@ -60,9 +60,8 @@ function Photo({ invoke, hash, large = false }: Rpc & { hash: Meal['hash']; larg
     </div>
 }
 
-type Entry = { meal?: Meal; day: string }
-function MealDialog({ meal, day, invoke, close, saved }: Entry & Rpc & { close: () => void; saved: (day: string) => void }) {
-  const [mode, setMode] = useState<'view' | 'edit' | 'delete'>(meal ? 'view' : 'edit')
+type Entry = { meal?: Meal; day: string; mode: 'view' | 'edit' | 'delete' }
+function MealDialog({ meal, day, mode, setMode, invoke, close, saved }: Entry & Rpc & { setMode: (mode: Entry['mode']) => void; close: () => void; saved: (day: string) => void }) {
   const [when, setWhen] = useState(() => {
     const d = new Date()
     const today = localDay(d)
@@ -84,23 +83,23 @@ function MealDialog({ meal, day, invoke, close, saved }: Entry & Rpc & { close: 
     if (busy) return
     setBusy(true)
     setError('')
-    try { await task() } catch (err) { setError(message(err)) } finally { setBusy(false) }
+    try { await task() } catch (err) { setError(errorText(err)) } finally { setBusy(false) }
   }
   function submit() {
     void run(async () => {
       const current = meal && { id: meal.id, updatedAt: meal.updatedAt }
-      if (remove) await invoke('delete', current)
+      if (remove) await invoke('deleteMeal', current)
       else {
         const capturedAt = meal ? undefined : new Date(when).getTime()
         if (!meal && !Number.isFinite(capturedAt)) throw Error('请填写有效的用餐时间。')
         if (capturedAt !== undefined && capturedAt >= new Date().setHours(24, 0, 0, 0)) throw Error('用餐日期不能晚于今天。')
-        await invoke('save', { ...current, capturedAt, mealType: kind, note, jpeg })
+        await invoke('saveMeal', { ...current, capturedAt, mealType: kind, note, jpeg })
       }
       saved(meal?.dateKey ?? when.slice(0, 10))
     })
   }
   return <Dialog open size={remove ? 'sm' : edit ? 'md' : 'lg'} onClose={() => { if (!busy) close() }}
-    title={remove ? '删除这条饮食记录？' : edit ? meal ? '编辑餐次' : '记录一餐' : mealLabels[kind]}
+    title={remove ? '删除这条饮食记录？' : edit ? meal ? '编辑餐次' : '记录一餐' : mealLabels[meal?.mealType ?? kind]}
     footer={<div className="flex flex-wrap items-center justify-end gap-2">
       {edit || remove ? <>
         <Button disabled={busy} onClick={close}>取消</Button>
@@ -160,32 +159,43 @@ function MealDialog({ meal, day, invoke, close, saved }: Entry & Rpc & { close: 
   </Dialog>
 }
 
-export default function Meals({ invoke, onEvent }: PluginUIProps) {
+export function Meals({ invoke, onEvent }: Pick<PluginUIProps, 'invoke' | 'onEvent'>) {
   const [items, setItems] = useState<Meal[]>()
   const [error, setError] = useState('')
   const [day, setDay] = useState('')
   const [page, setPage] = useState(0)
   const [entry, setEntry] = useState<Entry>()
   const [revision, refresh] = useState(0)
-  useEffect(() => onEvent('changed', () => refresh(n => n + 1)), [onEvent])
+  useEffect(() => onEvent('mealsChanged', () => refresh(n => n + 1)), [onEvent])
   useEffect(() => {
     let live = true
-    void invoke('list').then(data => {
-      if (live) { setItems(data as Meal[]); setError('') }
-    }, err => { if (live) setError(message(err)) })
+    void invoke('listMeals').then(data => {
+      if (!live) return
+      const next = data as Meal[]
+      setItems(next)
+      setError('')
+      // Only a read-only view follows sync. Mutations retain the exact revision the user saw.
+      setEntry(current => {
+        if (current?.mode !== 'view') return current
+        const meal = next.find(row => row.id === current.meal?.id)
+        return meal && { ...current, meal }
+      })
+    }, err => { if (live) setError(errorText(err)) })
     return () => { live = false }
   }, [invoke, revision])
   const rows = day ? items?.filter(m => m.dateKey === day) : items
   const pages = Math.ceil((rows?.length ?? 0) / pageSize)
   const current = Math.min(page, Math.max(0, pages - 1))
   function filter(date: string) { setDay(date); setPage(0) }
-  return <div className="mx-auto grid max-w-6xl gap-4 p-4 text-[var(--tb-text)] sm:p-6">
+  return <div data-meals-view className="grid min-w-0 gap-4 text-[var(--tb-text)]">
     <div className="flex flex-wrap items-center gap-2">
-      <h1 className="m-0 mr-auto flex items-center gap-2 text-[19px] font-semibold">饮食记录
+      <h1 className="m-0 mr-auto flex items-center gap-2 font-[family-name:var(--tb-display)] text-[18px] font-semibold">饮食记录
         {rows && <Badge>{rows.length} 餐</Badge>}
       </h1>
-      <div className="w-36"><DatePicker compact clearable aria-label="按日期筛选" value={day} onChange={filter} placeholder="全部日期" /></div>
-      <Button tone="primary" onClick={() => setEntry({ day })}>＋ 记录一餐</Button>
+      <div className="order-last w-full @min-[420px]/workspace:order-none @min-[420px]/workspace:w-36">
+        <DatePicker compact clearable aria-label="按日期筛选" value={day} onChange={filter} placeholder="全部日期" />
+      </div>
+      <Button tone="primary" data-add-meal onClick={() => setEntry({ day, mode: 'edit' })}><Icon name="plus" />记录一餐</Button>
     </div>
     {error ? <div role="alert" className="flex items-center gap-2 text-sm text-[var(--tb-danger)]">
       {error}<Button onClick={() => refresh(n => n + 1)}>重试</Button></div>
@@ -193,10 +203,10 @@ export default function Meals({ invoke, onEvent }: PluginUIProps) {
       : !rows.length ? <EmptyState title={day ? '当天还没有记录' : '还没有饮食记录'}
         description={day ? undefined : '选择照片记录一餐，或在全局设置的云同步中开启「饮食与照片」来查看手机上的记录。'}
         action={day && <Button onClick={() => filter('')}>查看全部日期</Button>} />
-      : <div className="grid grid-cols-1 gap-3 min-[460px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+      : <div className="grid min-w-0 grid-cols-1 gap-3 @min-[420px]/workspace:grid-cols-2 @min-[660px]/workspace:grid-cols-3 @min-[900px]/workspace:grid-cols-4">
         {rows.slice(current * pageSize, (current + 1) * pageSize).map(meal =>
-          <button key={meal.id} type="button" onClick={() => setEntry({ meal, day })}
-            className="flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-0 text-left font-[inherit] text-[var(--tb-text)] shadow-[var(--tb-shadow-sm)] transition-colors hover:border-[var(--tb-control-border)]">
+          <button key={meal.id} data-meal={meal.id} type="button" onClick={() => setEntry({ meal, day, mode: 'view' })}
+            className={listCard + ' flex cursor-pointer flex-col p-0 text-left font-[inherit] text-[var(--tb-text)] transition-colors hover:border-[var(--tb-control-border)]'}>
             <Photo invoke={invoke} hash={meal.hash} />
             <div className="grid w-full gap-1.5 p-3">
               <div className="flex flex-wrap items-center justify-between gap-1 text-[15px]">
@@ -213,7 +223,7 @@ export default function Meals({ invoke, onEvent }: PluginUIProps) {
       <span className={muted}>{current + 1} / {pages}</span>
       <Button disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}>下一页</Button>
     </div>}
-    {entry && <MealDialog {...entry} invoke={invoke} close={() => setEntry(undefined)}
+    {entry && <MealDialog key={entry.mode} {...entry} setMode={mode => setEntry({ ...entry, mode })} invoke={invoke} close={() => setEntry(undefined)}
       saved={date => { setEntry(undefined); filter(day ? date : ''); refresh(n => n + 1) }} />}
   </div>
 }

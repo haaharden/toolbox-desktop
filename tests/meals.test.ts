@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { CloudFiles, PluginHostContext } from '@toolbox/sdk'
-import meals from '../plugins/meals/src/main'
-import { decode, details, merge } from '../plugins/meals/src/main/model'
-import type { Meal, MealData } from '../plugins/meals/src/shared'
+import { MealStore } from '../plugins/todo/src/meals/main'
+import { decode, details, merge } from '../plugins/todo/src/meals/main/model'
+import type { Meal, MealData } from '../plugins/todo/src/meals/shared'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -31,11 +31,11 @@ async function device() {
   roots.push(dataDir)
   const edited = vi.fn(), emit = vi.fn()
   const ctx = { dataDir, emit, cloud: { active: () => true, edited } } as unknown as PluginHostContext
-  await meals.onActivate(ctx)
-  const adapter = meals.cloud!(ctx)[0]!
-  const rpc = async (name: string, payload?: unknown) => meals.rpc![name]!(payload, ctx)
-  return { dataDir, ctx, edited, emit, rpc, adapter,
-    list: async () => await rpc('list') as Meal[],
+  const store = new MealStore(ctx, dataDir)
+  await store.start()
+  const adapter = store.adapter()
+  return { dataDir, ctx, edited, emit, store, adapter,
+    list: () => store.list(),
     sync: async (heads: unknown[], files: CloudFiles, first = false, restore?: unknown) => {
       const before = await adapter.snapshot()
       const result = await adapter.reconcile(before, heads, first, files, restore)
@@ -59,22 +59,22 @@ it('accepts Android records, keeps the analysis and exports an identical daily d
   expect(await a.sync([phone], cloud, true)).toEqual(phone)
   expect(a.edited).not.toHaveBeenCalled()
   expect(cloud.preserve).toHaveBeenCalledOnce()
-  expect(await a.rpc('photo', hash)).toBe(capture.jpeg)
+  expect(await a.store.photo(hash)).toBe(capture.jpeg)
   expect(details(phone)).toEqual([{ path: ['饮食', '2026-12'], key: 'meal.2026-12-11', title: '2026-12-11.txt',
     content: '按餐次 ID 读取，未记录不等于未进餐。旧资料可能缺少时区。\n' + JSON.stringify(phone.records[0]) }])
   expect(await a.sync([phone], cloud)).toEqual(phone)
   expect(cloud.read).toHaveBeenCalledOnce()
   expect(cloud.put).not.toHaveBeenCalled()
-  await a.rpc('save', { ...phone.records[0], note: '配青菜' })
+  await a.store.save({ ...phone.records[0], note: '配青菜' })
   expect((await a.list())[0]?.analysis).toEqual(phone.records[0]!.analysis)
-  await a.rpc('save', { ...(await a.list())[0], jpeg: Buffer.from([255,216,2,255,217]).toString('base64') })
+  await a.store.save({ ...(await a.list())[0], jpeg: Buffer.from([255,216,2,255,217]).toString('base64') })
   expect((await a.list())[0]?.analysis).toBeNull()
   expect(a.edited).toHaveBeenCalledTimes(2)
 })
 
 it('persists offline edits, deduplicates JPEGs, propagates deletes and restores a backup', async () => {
   const a = await device(), b = await device(), cloud = drive()
-  await Promise.all([a.rpc('save', capture), a.rpc('save', { ...capture, note: '第二份' })])
+  await Promise.all([a.store.save(capture), a.store.save({ ...capture, note: '第二份' })])
   const saved = await a.sync([], cloud, true)
   expect(saved.records).toHaveLength(2)
   expect(cloud.put).toHaveBeenCalledOnce()
@@ -82,20 +82,20 @@ it('persists offline edits, deduplicates JPEGs, propagates deletes and restores 
   expect(original.id).toMatch(/^[a-f0-9]{32}$/)
   expect(original.fileStem).toMatch(/^dinner-\d{4}-[a-f0-9]{32}$/)
   expect(await b.sync([saved], cloud, true)).toEqual(saved)
-  expect(await b.rpc('photo', hash)).toBe(capture.jpeg)
-  await b.rpc('save', { ...original, note: '新备注', mealType: 'lunch' })
-  await expect(b.rpc('delete', original)).rejects.toThrow('已更改')
+  expect(await b.store.photo(hash)).toBe(capture.jpeg)
+  await b.store.save({ ...original, note: '新备注', mealType: 'lunch' })
+  await expect(b.store.delete(original)).rejects.toThrow('已更改')
   const edited = await b.sync([saved], cloud)
   const current = edited.records[0]!
   expect(current.note).toBe('新备注')
   expect(current.mealType).toBe('lunch')
-  await b.rpc('delete', current)
+  await b.store.delete(current)
   const deleted = await b.sync([edited], cloud)
   expect(deleted.records[0]?.deletedAt).toEqual(deleted.records[0]?.updatedAt)
   expect(deleted.records[0]?.hash).toBeNull()
   await a.sync([edited, deleted], cloud)
   expect(await a.list()).toHaveLength(1)
-  expect((await meals.cloud!({ ...a.ctx })[0]!.snapshot())).toEqual(deleted)
+  expect((await new MealStore(a.ctx, a.dataDir).adapter().snapshot())).toEqual(deleted)
   expect(await a.sync([deleted], cloud, false, saved)).toEqual(saved)
   expect(cloud.put).toHaveBeenCalledOnce()
 })
@@ -115,8 +115,8 @@ it('agrees with Android for tied clocks, including confirmed analysis, note chan
 
 it('rejects invalid images and paths, repairs corrupt files and refuses stale or cancelled commits', async () => {
   const a = await device(), cloud = drive()
-  await expect(a.rpc('photo', '../other')).rejects.toThrow()
-  await expect(a.rpc('save', { ...capture, jpeg: 'eA==' })).rejects.toThrow()
+  await expect(a.store.photo('../other')).rejects.toThrow()
+  await expect(a.store.save({ ...capture, jpeg: 'eA==' })).rejects.toThrow()
   await expect(a.sync([phone], cloud)).rejects.toThrow('missing')
   cloud.entries.set('b-' + hash, Buffer.from([255, 216, 255, 217]))
   await expect(a.sync([phone], cloud)).rejects.toThrow('校验失败')
@@ -125,9 +125,9 @@ it('rejects invalid images and paths, repairs corrupt files and refuses stale or
   await a.sync([phone], cloud)
   await writeFile(join(a.dataDir, hash + '.jpg'), 'broken')
   await a.sync([phone], cloud)
-  expect(await a.rpc('photo', hash)).toBe(capture.jpeg)
+  expect(await a.store.photo(hash)).toBe(capture.jpeg)
   await expect(a.adapter.apply(phone, { version: 1, records: [] }, () => { throw Error('cancel') })).rejects.toThrow('cancel')
-  await a.rpc('save', { ...phone.records[0], note: '本机更改' })
+  await a.store.save({ ...phone.records[0], note: '本机更改' })
   await expect(a.adapter.apply(phone, phone, cloud.check)).rejects.toThrow('已更改')
   expect((await a.list())[0]?.note).toBe('本机更改')
   expect(() => decode({ version: 1, records: [{ ...phone.records[0], hash: '../file' }] })).toThrow()
@@ -143,7 +143,7 @@ it('checks the remote photo when restoring from a valid archive with an empty ca
   expect(cloud.put).not.toHaveBeenCalled()
   cloud.entries.set(key, image)
   expect(await a.sync([], files, false, phone)).toEqual(phone)
-  expect(await a.rpc('photo', hash)).toBe(capture.jpeg)
+  expect(await a.store.photo(hash)).toBe(capture.jpeg)
 })
 
 it('refuses to publish invalid UTF-8 in a local note', async () => {

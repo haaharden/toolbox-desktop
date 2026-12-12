@@ -4,26 +4,19 @@ import type { PluginUIProps } from '@toolbox/sdk'
 import { Button, Card } from '@toolbox/ui'
 import { live, planDone } from '../model'
 import type { Snapshot } from '../model'
+import { Meals } from '../meals/ui'
 import { CommandPalette } from './commandPalette'
 import { Points, Thinking } from './domains'
 import { PlanDrawer, TodoDrawer } from './drawer'
 import { Edit } from './editors'
 import { Icon } from './icons'
+import { domains, type Domain } from './navigation'
 import { Plans } from './plans'
 import { Reflections } from './reflections'
 import { errorText } from './shared'
 import type { Call, DrawerTarget, Editor, Open } from './shared'
 import { taskRange, Tasks } from './tasks'
 import type { QuickReminder, TaskRange } from './tasks'
-
-const domains = [
-  { id: 'tasks', title: '待办' },
-  { id: 'plans', title: '规划' },
-  { id: 'reflections', title: '反思' },
-  { id: 'thinking', title: '思考' },
-  { id: 'points', title: '积分' },
-] as const
-type Domain = typeof domains[number]['id']
 
 const SIDEBAR_STORAGE_KEY = 'toolbox.todo.sidebarWidth'
 const SIDEBAR_DEFAULT = 192
@@ -94,7 +87,7 @@ function WorkspaceNav({
   onResizeStep: (delta: number) => void
 }) {
   const docs = state?.docs
-  const counts = useMemo(() => !docs ? undefined : ({
+  const counts = useMemo<Partial<Record<Domain, number>>>(() => !docs ? {} : ({
     tasks: docs.todos.todos.filter(item => live(item) && !item.done).length,
     plans: docs.todos.plans.filter(item => live(item) && !planDone(item) && item.parentId !== null && item.status !== 'archived').length,
     reflections: docs.journals.reflectionTopics.filter(item => live(item) && !item.archived).length,
@@ -119,7 +112,7 @@ function WorkspaceNav({
       </button>
     </div>
 
-    <nav aria-label="待办主导航" className="order-last grid w-full min-w-0 grid-cols-5 gap-1 min-[840px]:order-none min-[840px]:grid-cols-1 min-[840px]:gap-1">
+    <nav aria-label="待办主导航" className="order-last grid w-full min-w-0 grid-cols-6 gap-1 min-[840px]:order-none min-[840px]:grid-cols-1 min-[840px]:gap-1">
       {domains.map(({ id, title }) => {
         const active = id === domain
         return <button key={id} data-domain={id} aria-label={title} title={title} aria-current={active ? 'page' : undefined} type="button"
@@ -130,9 +123,9 @@ function WorkspaceNav({
               : 'border-transparent bg-transparent font-medium text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]')}
           onClick={() => choose(id)}>
           {active && !collapsed && <span aria-hidden="true" className="hidden min-[840px]:block absolute left-0 top-1/2 h-4 w-[2.5px] -translate-y-1/2 rounded-r-full bg-[var(--tb-warm)]" />}
-          <Icon name={id} className={'size-[15px] max-[460px]:hidden ' + (active ? 'text-[var(--tb-warm)]' : 'text-[var(--tb-muted)]')} />
+          <Icon name={id} className={'size-[15px] max-[540px]:hidden ' + (active ? 'text-[var(--tb-warm)]' : 'text-[var(--tb-muted)]')} />
           <span className={'truncate' + railLabel}>{title}</span>
-          {counts && id !== 'points' && !collapsed && <span className={'ml-auto hidden rounded-full px-1.5 py-0.5 text-[11.5px] leading-none tabular-nums min-[840px]:inline ' + (active ? 'bg-[var(--tb-surface-2)] font-semibold text-[var(--tb-text)]' : 'text-[var(--tb-subtle)]')} aria-hidden="true">{counts[id]}</span>}
+          {counts[id] !== undefined && !collapsed && <span className={'ml-auto hidden rounded-full px-1.5 py-0.5 text-[11.5px] leading-none tabular-nums min-[840px]:inline ' + (active ? 'bg-[var(--tb-surface-2)] font-semibold text-[var(--tb-text)]' : 'text-[var(--tb-subtle)]')} aria-hidden="true">{counts[id]}</span>}
         </button>
       })}
     </nav>
@@ -192,7 +185,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
   const input = useRef<HTMLInputElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const workspace = useRef<HTMLElement>(null)
-  const scrollByDomain = useRef<Record<Domain, number>>({ tasks: 0, plans: 0, reflections: 0, thinking: 0, points: 0 })
+  const scrollByDomain = useRef<Partial<Record<Domain, number>>>({})
   const closeEditor = useCallback(() => setEditor(undefined), [])
   const closeDrawer = useCallback(() => setDrawer(null), [])
 
@@ -294,6 +287,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
   }, [domain])
 
   const focusQuickCapture = useCallback(() => {
+    if (rootRef.current?.querySelector('[data-meals-view] dialog[open]')) return
     closeEditor()
     closeDrawer()
     setPaletteOpen(false)
@@ -418,6 +412,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
       {state && domain === 'tasks' && <Tasks {...{ state, call, input, toast, draft, range, focusRequest }} open={setEditor} openDrawer={setDrawer}
         onRange={setRange} onDraft={setDraft} selection={quickReminder} onReminder={setQuickReminder} manageReflections={() => choose('reflections')} manageRules={() => choose('points')} />}
       {state && domain === 'plans' && <Plans {...{ state, call, toast }} selected={planSelected} onSelect={setPlanSelected} open={setEditor} openDrawer={setDrawer} />}
+      {state && domain === 'meals' && <Meals invoke={invoke} onEvent={onEvent} />}
       {state && domain === 'reflections' && <Reflections {...{ state, call, toast }} open={setEditor} />}
       {state && domain === 'thinking' && <Thinking {...{ state, call, toast }} open={setEditor} selected={thoughtSelected} onSelect={setThoughtSelected} />}
       {state && domain === 'points' && <Points {...{ state, call, toast }} open={setEditor} />}

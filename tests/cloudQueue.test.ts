@@ -18,14 +18,14 @@ afterEach(() => {
 async function fixture() {
   vi.useFakeTimers()
   const root = await scratch(), account = hash('test')
-  const enabled = ['reader', 'todo']
+  const enabled = ['meals', 'todo']
   await writeFile(join(root, 'settings.json'), JSON.stringify({ account, enabled }))
-  const adapters = enabled.map(id => ({ id, title: id === 'reader' ? '阅读' : '待办与积分' } as CloudAdapter))
+  const adapters = enabled.map(id => ({ id, title: id === 'meals' ? '饮食与照片' : '待办与积分' } as CloudAdapter))
   const vault = { get: async () => '{}', set: vi.fn(), delete: vi.fn() }
   const cloud = new Cloud(root, vault, () => adapters, vi.fn(), vi.fn(), vi.fn())
   const connect = vi.spyOn(Drive.prototype, 'identify').mockResolvedValue(account)
   const run = vi.spyOn(Replica.prototype, 'run').mockResolvedValue()
-  vi.spyOn(Replica.prototype, 'status').mockResolvedValue({ success: 123, history: [], detailPending: false, inboxPending: false })
+  vi.spyOn(Replica.prototype, 'status').mockResolvedValue({ success: 123, history: [], detailPending: false })
   await cloud.load()
   await cloud.start()
   await cloud.sync()
@@ -36,14 +36,14 @@ async function fixture() {
 
 it('returns committed data before exports finish and drains cancelled exports before the next write', async () => {
   const { cloud, run } = await fixture()
-  vi.mocked(Replica.prototype.status).mockResolvedValueOnce({ success: 123, history: [], detailPending: true, inboxPending: false })
+  vi.mocked(Replica.prototype.status).mockResolvedValueOnce({ success: 123, history: [], detailPending: true })
   const cancelled = deferred(), drained = deferred()
   vi.spyOn(Replica.prototype, 'exportDetails').mockImplementationOnce(async drive => {
     drive.signal.addEventListener('abort', () => cancelled.resolve(), { once: true })
     await drained.promise
     drive.signal.throwIfAborted()
   })
-  await cloud.syncScope('reader')
+  await cloud.sync('meals')
   expect(cloud.view.running).toBeUndefined()
   expect(cloud.view.rows[0]?.detailPending).toBe(true)
   const next = cloud.sync()
@@ -58,7 +58,7 @@ it('returns committed data before exports finish and drains cancelled exports be
 
 it('reports a provider outage separately from business success and pauses other exports', async () => {
   const { cloud } = await fixture()
-  vi.mocked(Replica.prototype.status).mockResolvedValue({ success: 123, history: [], detailPending: true, inboxPending: false })
+  vi.mocked(Replica.prototype.status).mockResolvedValue({ success: 123, history: [], detailPending: true })
   const details = vi.spyOn(Replica.prototype, 'exportDetails').mockResolvedValue(new DriveIssue('Google Drive 暂时不可用（503）', true))
   await cloud.sync()
   expect(details).toHaveBeenCalledTimes(1)
@@ -70,11 +70,11 @@ it('reports a provider outage separately from business success and pauses other 
   cloud.stop()
 })
 
-it('preserves the edit deadline across a reader-only sync, then returns to the 180 second poll', async () => {
+it('preserves the edit deadline across a meals-only sync, then returns to the 180 second poll', async () => {
   const { cloud, run } = await fixture()
   cloud.edited()
   await vi.advanceTimersByTimeAsync(1000)
-  await cloud.syncScope('reader')
+  await cloud.sync('meals')
   expect(cloud.view.pending).toBe(true)
   await vi.advanceTimersByTimeAsync(1499)
   expect(run).toHaveBeenCalledTimes(1)
@@ -134,7 +134,7 @@ it('keeps unsent edits after connection failure and a successful retry of only o
   connect.mockRejectedValueOnce(new TypeError('fetch failed'))
   await vi.advanceTimersByTimeAsync(2500)
   expect(cloud.view.error).toContain('连接失败')
-  await cloud.syncScope('reader')
+  await cloud.sync('meals')
   expect(cloud.view.pending).toBe(true)
   await vi.advanceTimersByTimeAsync(29999)
   expect(run).toHaveBeenCalledTimes(1)
@@ -144,19 +144,19 @@ it('keeps unsent edits after connection failure and a successful retry of only o
   cloud.stop()
 })
 
-it('reports provider errors on reader and collapsed tasks separately from pending edits and clears on retry', async () => {
+it('reports provider errors on meals and collapsed tasks separately from pending edits and clears on retry', async () => {
   const { cloud, run } = await fixture()
   run.mockRejectedValueOnce(new DriveIssue('Google Drive 拒绝访问（403）'))
     .mockRejectedValueOnce(Object.assign(new Error('private path'), { code: 'ENOSPC' }))
   await cloud.sync()
   expect(cloud.view.pending).toBe(false)
   const html = renderToStaticMarkup(createElement(CloudSettings, { state: cloud.view }))
-  expect(html).toContain('阅读、待办与积分同步失败')
+  expect(html).toContain('饮食与照片、待办与积分同步失败')
   expect(html).toContain('Google Drive 拒绝访问（403）')
   expect(html).toContain('待办与积分 · 本机空间不足')
-  expect(html).not.toMatch(/private path|书库或正文|有更改待同步/)
+  expect(html).not.toMatch(/private path|有更改待同步/)
   run.mockRejectedValueOnce(new InvalidData())
-  await cloud.command('sync', ['reader'])
+  await cloud.command('sync', ['meals'])
   expect(cloud.view.rows[0]?.error).toContain('同步记录')
   expect(cloud.view.rows[1]?.error).toContain('本机空间不足')
   await vi.advanceTimersByTimeAsync(30000)

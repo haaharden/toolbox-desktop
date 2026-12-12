@@ -4,7 +4,7 @@ import type { CloudCommand, CloudState } from '../bridge'
 import { Drive, DriveIssue, InvalidData, NeedsLogin, stopsExportBatch, verify } from './drive'
 import { authorize, refreshToken } from './google'
 import type { Credentials } from './google'
-import { Replica, prefixFor } from './replica'
+import { Replica } from './replica'
 import { readJson, writeAtomic } from './storage'
 
 interface Settings {
@@ -14,6 +14,7 @@ interface Settings {
   switching?: boolean
 }
 const loginMessage = '授权已失效或账号有变，请重新连接原账号'
+const supportedScopes = new Set(['todo', 'habits', 'meals'])
 function syncFailure(error: unknown, group?: string) {
   if (error instanceof NeedsLogin) return loginMessage
   if (error instanceof DriveIssue) return error.message
@@ -26,10 +27,7 @@ function syncFailure(error: unknown, group?: string) {
     if (error.name === 'TimeoutError' || code === 'ETIMEDOUT') return '连接超时，稍后自动重试'
     if (stopsExportBatch(error))
       return '连接失败，请检查网络，稍后自动重试'
-    if (['编辑期间有新改动', '书架已更新，请重试'].includes(error.message)) return '同步期间本机有新改动，稍后自动重试'
-    // Only show known messages. Raw exceptions can contain local paths or request parameters.
-    if (group === 'reader' && ['缺少正文，请找回原件', '书库文件不完整', '书库版本无效', '未找到已验证的正文', '未找到可读的原书库'].includes(error.message))
-      return error.message
+    if (error.message === '编辑期间有新改动') return '同步期间本机有新改动，稍后自动重试'
   }
   return group ? '未能合并同步记录，已保留本机数据，请重试' : '连接失败，联网后将自动重试'
 }
@@ -75,7 +73,8 @@ export class Cloud implements CloudControl {
     const settings = await readJson<Settings>(this.file, { enabled: [] })
     verify(Array.isArray(settings.enabled) && settings.enabled.every(id => typeof id === 'string' && /^[a-z]+$/.test(id)))
     verify(!settings.account || /^[a-f0-9]{64}$/.test(settings.account))
-    this.config = settings
+    // Ignore retired scopes without touching their data or resetting disabled plugins' consent.
+    this.config = { ...settings, enabled: settings.enabled.filter(id => supportedScopes.has(id)) }
     if (settings.account && !settings.signedOut) {
       const value = await this.vault.get('google')
       if (value) this.credentials = JSON.parse(value)
@@ -98,12 +97,12 @@ export class Cloud implements CloudControl {
     this.changed()
     this.schedule()
   }
-  owner = (id: string) => this.active(id) && this.view.rows.some(r => r.id === id && r.success) ? this.config.account : undefined
+  private hasCheckpoint(id: string) { return this.view.rows.some(r => r.id === id && r.enabled && r.success) }
   owns = (id: string) => this.config.enabled.includes(id)
   active = (id: string) => !!this.credentials && this.config.enabled.includes(id)
   edited = () => {
     if (!this.credentials || !this.config.enabled.length) return
-    // Plugins report edits without a scope. A reader-only pull cannot acknowledge todo edits.
+    // A single-group retry cannot acknowledge edits to other groups.
     for (const row of this.view.rows) if (row.enabled) this.edits.add(row.id)
     if (!this.edits.size) return
     this.revision++
@@ -151,24 +150,6 @@ export class Cloud implements CloudControl {
       this.view.accountTag = account.slice(0, 10)
     }
     return drive
-  }
-  async attachment(id: string, name: string) {
-    const a = this.adapters().find(row => row.id === id)
-    verify(a && this.active(id) && /^b-[a-f0-9]{64}$/.test(name))
-    const signal = this.controller.signal
-    const files = await (await this.drive(signal)).collection(prefixFor(a), { files: {} })
-    const bytes = await files.read(name)
-    files.check()
-    return bytes
-  }
-  async syncScope(id: string) {
-    const signal = this.controller.signal
-    signal.throwIfAborted()
-    if (this.mutating || !this.active(id)) throw Error('同步设置已变化，请重试')
-    await this.sync(id)
-    signal.throwIfAborted()
-    const row = this.view.rows.find(r => r.id === id && r.enabled)
-    if (this.view.error || row?.error || !row?.success) throw Error(this.view.error || row?.error || '同步未完成，请重试')
   }
   private async exportDetails(drive: Drive, replicas: Replica[]) {
     for (const replica of replicas) {
@@ -222,7 +203,7 @@ export class Cloud implements CloudControl {
       const adapters = this.adapters()
       const blocked = new Set<string>()
       if (this.config.account) for (const a of adapters) {
-        if (!this.active(a.id) || this.owner(a.id) || (only && only !== a.id)) continue
+        if (!this.active(a.id) || this.hasCheckpoint(a.id) || (only && only !== a.id)) continue
         try { await this.replica(a).protect() } catch (error) {
           this.view.rows.find(r => r.id === a.id)!.error = error instanceof SyntaxError || error instanceof InvalidData
             ? '本机数据或历史校验失败，请保留原文件并检查备份后重试' : '本机备份读写失败，请检查可用空间和文件权限后重试'
@@ -252,7 +233,7 @@ export class Cloud implements CloudControl {
           row.error = syncFailure(error, a.id)
         }
       }
-      // Readers waiting on syncScope need only the committed business data.
+      // Optional exports continue after the business data has been committed.
       if (exports.length && !this.queued && revision === this.revision && !signal.aborted) {
         const promise = this.exportDetails(drive, exports).finally(() => {
           this.detailRun = undefined
@@ -286,7 +267,7 @@ export class Cloud implements CloudControl {
     if (action === 'cancel') { if (this.view.authorizing) this.stop(); return }
     if (this.mutating) return
     if (action === 'restore') {
-      verify(!this.activeRun && scopes.length === 1 && this.active(scopes[0]!) && this.owner(scopes[0]!) && digest)
+      verify(!this.activeRun && scopes.length === 1 && this.active(scopes[0]!) && this.hasCheckpoint(scopes[0]!) && digest)
       return this.sync(scopes[0], digest)
     }
     this.mutating = true

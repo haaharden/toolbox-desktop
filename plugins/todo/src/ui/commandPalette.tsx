@@ -3,6 +3,7 @@ import { live } from '../model'
 import type { Snapshot } from '../model'
 import { Icon } from './icons'
 import type { IconName } from './icons'
+import { domains, type Domain } from './navigation'
 import { quietControl, signedPoints } from './shared'
 import { taskDay } from './tasks'
 
@@ -16,9 +17,6 @@ export type PaletteItem = {
   run: () => void
 }
 
-const pages = [
-  ['tasks', '待办'], ['plans', '规划'], ['reflections', '反思'], ['thinking', '思考'], ['points', '积分'],
-] as const
 const commands = '快捷操作'
 
 type PaletteProps = {
@@ -31,7 +29,7 @@ type PaletteProps = {
     newThought: () => void
     newTopic: () => void
     openSettings: () => void
-    navigate: (page: typeof pages[number][0]) => void
+    navigate: (page: Domain) => void
     startFocus: () => void
     openVault: () => void
     syncCloud: () => void
@@ -45,7 +43,7 @@ function collectItems(state: Snapshot, actions: PaletteProps['actions']): Palett
   const items: PaletteItem[] = [
     { id: 'act:new-todo', group: commands, title: '新建待办', subtitle: '打开添加待办输入框', icon: 'plus', run: actions.newTodo },
     { id: 'act:focus', group: commands, title: '开始专注', subtitle: '启动独立计时器', icon: 'play', run: actions.startFocus },
-    ...pages.map(([page, title]): PaletteItem => ({ id: `nav:${page}`, group: commands, title: `切换到：${title}`, icon: page, run: () => actions.navigate(page) })),
+    ...domains.map(({ id, title }): PaletteItem => ({ id: `nav:${id}`, group: commands, title: `切换到：${title}`, icon: id, run: () => actions.navigate(id) })),
     { id: 'act:new-plan', group: commands, title: '新建规划', icon: 'plans', run: actions.newPlan },
     { id: 'act:new-thought', group: commands, title: '新建思考', icon: 'thinking', run: actions.newThought },
     { id: 'act:new-topic', group: commands, title: '新建反思主题', icon: 'reflections', run: actions.newTopic },

@@ -8,7 +8,7 @@ import { launch } from '../../apps/host/src/main/host'
 import { addDays, dayKey, localZone, wallParts } from '../../plugins/todo/src/dates'
 import type { Habit, Plan, ReflectionTopic, RewardRule, Snapshot, Todo } from '../../plugins/todo/src/model'
 
-const domains = ['tasks', 'plans', 'reflections', 'thinking', 'points'] as const
+const domains = ['tasks', 'plans', 'meals', 'reflections', 'thinking', 'points'] as const
 
 export async function todoSmoke() {
   process.env.TOOLBOX_DISABLE_OS_NOTIFICATIONS = '1'
@@ -150,10 +150,31 @@ export async function todoSmoke() {
   await wait(quickTrigger)
   assert.equal(await evaluate('!!' + query(quickBar)), false, 'quick-add composer should be collapsed by default to save space')
   assert.deepEqual(await evaluate('[...document.querySelectorAll("[data-domain]")].map(node => [node.dataset.domain,node.textContent.trim()])'), [
-    ['tasks', '待办0'], ['plans', '规划0'], ['reflections', '反思0'], ['thinking', '思考0'], ['points', '积分'],
+    ['tasks', '待办0'], ['plans', '规划0'], ['meals', '饮食'], ['reflections', '反思0'], ['thinking', '思考0'], ['points', '积分'],
   ])
   await assertNoOverflow()
   assert.equal(await evaluate(`!!document.querySelector('[data-north-star], [data-domain="radar"], [data-evening-reflection-bar]')`), false)
+
+  await click('[data-domain="meals"]')
+  await wait('[data-meals-view] [data-add-meal]')
+  await assertNoOverflow()
+  const jpeg = await evaluate<string>('document.createElement("canvas").toDataURL("image/jpeg").split(",")[1]')
+  await todoRpc('saveMeal', { mealType: 'lunch', note: '午饭', jpeg })
+  const firstMeal = async () => (await todoRpc<{ id: string; updatedAt: number }[]>('listMeals'))[0]!
+  await click('[data-meal]')
+  await has('dialog[open]', '午饭')
+  await todoRpc('saveMeal', { ...await firstMeal(), note: '手机更新' })
+  await has('dialog[open]', '手机更新')
+  await button('编辑', 'dialog[open]')
+  await fill('dialog[open] textarea', '电脑草稿')
+  await todoRpc('saveMeal', { ...await firstMeal(), note: '手机再次更新' })
+  await has('[data-meal]', '手机再次更新')
+  assert.equal(await evaluate(query('dialog[open] textarea') + '.value'), '电脑草稿')
+  await button('保存', 'dialog[open]')
+  await has('dialog[open]', '已更改')
+  await button('取消', 'dialog[open]')
+  await click('[data-domain="tasks"]')
+  await wait(quickTrigger)
 
   // Verify +30m across a local midnight, including a year change.
   await openQuick()
@@ -450,6 +471,11 @@ export async function todoSmoke() {
   dueRow.reminder.nextAt = Date.now() - 60_000
   dueRow.reminder.lastFiredAt = null
   await writeFile(todosFile, JSON.stringify(rawTodos))
+  // The earlier 21:30 picker exercise can already have fired in an evening run.
+  // Start the independent due-alert scenario with no reflection delivered today.
+  const settingsFile = join(pluginData, 'settings.json')
+  const settings = JSON.parse(await readFile(settingsFile, 'utf8'))
+  await writeFile(settingsFile, JSON.stringify({ ...settings, reflectionRemindedOn: null }))
   await manager.setEnabled('todo', true)
   await wait('[data-todo-workspace="tasks"]')
   await click('[data-task-range="today"]')
@@ -471,7 +497,7 @@ export async function todoSmoke() {
   }
   await painted()
   // Main process reminder scheduling & dueAlerts tracking stay active, while no in-app top alert banner ever renders.
-  for (const domain of ['tasks', 'reflections', 'plans', 'thinking', 'points'] as const) {
+  for (const domain of domains) {
     await show(domain)
     await painted()
     assert.equal(await evaluate('!!document.querySelector("[data-due-alerts], [data-due-alert]")'), false,
@@ -656,6 +682,6 @@ export async function todoSmoke() {
   assert.equal(await evaluate(`${query('[data-command-palette]')}.textContent.includes('雷达')`), false)
   await click('[aria-label="关闭命令搜索"]')
   assert.deepEqual(errors, [])
-  console.log('Electron ' + process.versions.electron + ' | 5 Todo views, Today quick scoring at 9 widths with 0px horizontal overflow, quick-add reminders, standalone focus, daily rituals, instant revoke, and isolated Vault passed')
+  console.log('Electron ' + process.versions.electron + ' | ' + domains.length + ' Todo views, meal updates and edit conflicts, Today quick scoring at 9 widths with 0px horizontal overflow, quick-add reminders, standalone focus, daily rituals, instant revoke, and isolated Vault passed')
   app.quit()
 }

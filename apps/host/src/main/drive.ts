@@ -15,20 +15,19 @@ export function stopsExportBatch(error: unknown) {
   return error.name === 'TimeoutError' || error.message === 'fetch failed' ||
     ['ETIMEDOUT', 'ENOTFOUND', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN'].includes((error as NodeJS.ErrnoException).code ?? '')
 }
-async function httpIssue(response: Response, path: string) {
-  const service = path.startsWith('sheets/') ? 'Google 表格' : 'Google Drive'
+async function httpIssue(response: Response) {
   const code = response.status
   const body = await response.json().catch(() => null)
   const reason = body?.error?.errors?.[0]?.reason
   if (code === 429 || reason === 'rateLimitExceeded' || reason === 'userRateLimitExceeded')
-    return new DriveIssue(`${service} 请求过于频繁（${code}），稍后自动重试`, true)
-  if (code >= 500) return new DriveIssue(`${service} 暂时不可用（${code}），稍后自动重试`, true)
+    return new DriveIssue(`Google Drive 请求过于频繁（${code}），稍后自动重试`, true)
+  if (code >= 500) return new DriveIssue(`Google Drive 暂时不可用（${code}），稍后自动重试`, true)
   if (reason === 'storageQuotaExceeded') return new DriveIssue('Google Drive 空间不足，请释放云端空间后重试', true)
-  if (reason === 'accessNotConfigured') return new DriveIssue(`${service} 接口未启用（${code}）`, true)
-  if (code === 403) return new DriveIssue(`${service} 拒绝访问（403），请核对账号和应用授权`)
-  if (code === 404) return new DriveIssue(`${service} 找不到文件或无权读取（404），请核对账号和授权`)
+  if (reason === 'accessNotConfigured') return new DriveIssue(`Google Drive 接口未启用（${code}）`, true)
+  if (code === 403) return new DriveIssue('Google Drive 拒绝访问（403），请核对账号和应用授权')
+  if (code === 404) return new DriveIssue('Google Drive 找不到文件或无权读取（404），请核对账号和授权')
   if (code === 412) return new DriveIssue('云端明细在同步期间发生变化，请重试')
-  return new DriveIssue(`${service} 请求失败（${code}），请重试`)
+  return new DriveIssue(`Google Drive 请求失败（${code}），请重试`)
 }
 export function verify(condition: unknown): asserts condition {
   if (!condition) throw new InvalidData()
@@ -42,7 +41,6 @@ const validId = /^[a-zA-Z0-9_-]+$/
 const validName = /^[br]-[a-f0-9]{64}$/
 const fields = 'id,name,mimeType,parents,ownedByMe,shared,trashed,capabilities(canEdit),appProperties,sha256Checksum'
 const folder = 'application/vnd.google-apps.folder'
-const sheet = 'application/vnd.google-apps.spreadsheet'
 type Entry = { id:string; name:string; mimeType:string; parents:string[]; ownedByMe:boolean; shared:boolean; trashed:boolean; capabilities:{canEdit:boolean}; appProperties?:{tb?:string; digest?:string}; sha256Checksum?:string }
 type DetailMetadata = Omit<Entry,'name'|'parents'|'trashed'|'appProperties'> & {
   etag?: string
@@ -77,7 +75,7 @@ export class Drive {
   private async send(path: string, upload?: { type: string; bytes: Buffer; etag?: string }, renew = true): Promise<Response> {
     for (let n = 0; ; n++) {
       this.signal.throwIfAborted()
-      const response = await this.http(path.startsWith('sheets/') ? 'https://sheets.googleapis.com/' + path.slice(7) : 'https://www.googleapis.com/' + path, {
+      const response = await this.http('https://www.googleapis.com/' + path, {
         redirect: 'error', signal: AbortSignal.any([this.signal, AbortSignal.timeout(60_000)]),
         headers: { Authorization: 'Bearer ' + this.token, ...(upload?.etag && { 'If-Match': upload.etag }), ...(upload && { 'Content-Type': upload.type }) },
         method: upload?.etag ? 'PUT' : upload ? 'POST' : 'GET', body: upload && new Uint8Array(upload.bytes),
@@ -90,7 +88,7 @@ export class Drive {
         await this.identify(this.owner)
         return this.send(path, upload, false)
       }
-      if (upload || n >= 2 || (response.status !== 429 && response.status < 500)) throw await httpIssue(response, path)
+      if (upload || n >= 2 || (response.status !== 429 && response.status < 500)) throw await httpIssue(response)
       await response.body?.cancel()
       await delay(Math.min(30_000, Math.max(500 * 2 ** n, Number(response.headers.get('retry-after')) * 1000 || 0)), null, { signal: this.signal })
     }
@@ -197,12 +195,6 @@ export class Drive {
       verify(hash(await this.download(f.id)) === digest)
     }
   }
-  async inbox(index:Index) {
-    const parent = await this.directory(index,'交接')
-    const file = await this.resolve(index,parent,'reader.inbox','阅读收件',sheet)
-    const r = await this.send('sheets/v4/spreadsheets/' + file.id + '/values/A1:J10001?valueRenderOption=FORMULA')
-    return {id:file.id, rows:(await r.json()).values ?? []}
-  }
   private async download(id:string) {
     verify(validId.test(id))
     return Buffer.from(await (await this.send('drive/v3/files/' + id + '?alt=media')).arrayBuffer())
@@ -210,14 +202,12 @@ export class Drive {
   async collection(prefix: string, index: Index): Promise<CloudFiles> {
     verify(this.owner && /^[-a-zA-Z0-9]+-$/.test(prefix))
     const parent = await this.directory(index, '_系统')
-    const photos = prefix === 'Toolbox-v1-meals-'
-    const bodies = photos ? await this.directory(index, '饮食', '照片') :
-      prefix === 'ToolboxReader-v1-' ? await this.directory(index, '阅读', '正文') : parent
+    const photos = prefix === 'Toolbox-v1-meals-' ? await this.directory(index, '饮食', '照片') : undefined
     const files = new Map(Object.entries(index.files))
     const add = (f:Entry) => {
       const key = f.appProperties?.tb
-      if (!key?.startsWith(prefix)) return
-      requirePrivate(f,key.startsWith(prefix+'b-') ? bodies : parent)
+      if (typeof key !== 'string' || !key.startsWith(prefix)) return
+      requirePrivate(f, photos && key.startsWith(prefix + 'b-') ? photos : parent)
       const name = key.slice(prefix.length)
       verify(validId.test(f.id) && validName.test(name) && (!f.sha256Checksum || f.sha256Checksum === name.slice(2)))
       files.set(f.id,name)
@@ -225,7 +215,7 @@ export class Drive {
     if (!index.cursor) {
       files.clear()
       index.cursor = (await (await this.send('drive/v3/changes/startPageToken')).json()).startPageToken
-      for (const folder of new Set([parent,bodies])) {
+      for (const folder of photos ? [parent, photos] : [parent]) {
         for (const f of await this.list("trashed = false and '" + folder + "' in parents")) add(f)
       }
     } else {
@@ -258,10 +248,9 @@ export class Drive {
       put:async (name,bytes) => {
         verify(validName.test(name) && hash(bytes) === name.slice(2))
         if ([...files.values()].includes(name)) return
-        const body = bodies!==parent && name.startsWith('b-')
-        const epub=body && bytes[0]===80 && bytes[1]===75
-        const display = body && photos ? {mimeType:'image/jpeg', name:'餐照 '+name.slice(2,14)+'.jpg'} : body ? {mimeType:epub?'application/epub+zip':'text/plain',name:'正文 '+name.slice(2,14)+(epub?'.epub':'.txt')} : {name:prefix+name}
-        const {id} = await this.upload({...display,parents:[body?bodies:parent],appProperties:{tb:prefix+name}},Buffer.from(bytes))
+        const photo = photos && name.startsWith('b-')
+        const display = photo ? { mimeType: 'image/jpeg', name: '餐照 ' + name.slice(2, 14) + '.jpg' } : { name: prefix + name }
+        const {id} = await this.upload({ ...display, parents: [photo ? photos : parent], appProperties: { tb: prefix + name } }, Buffer.from(bytes))
         verify(validId.test(id))
         files.set(id,name); index.files = Object.fromEntries(files)
         await read(name)

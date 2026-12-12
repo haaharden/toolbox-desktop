@@ -6,7 +6,7 @@ if exist "%APPDATA%\ToolboxNext" (
   pause
   exit /b 1
 )
-echo Import local tasks, rewards and books before starting Toolbox Next.
+echo Import local tasks, rewards, habits and reflections before starting Toolbox Next.
 echo Close both versions now. This will leave the original profile unchanged.
 choice /c YN /m "Import and launch"
 if errorlevel 2 exit /b 0

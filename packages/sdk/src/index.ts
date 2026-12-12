@@ -136,7 +136,6 @@ export interface PluginWindow {
 
 /** The host binds a file collection to one account and one plugin scope. */
 export interface CloudFiles {
-  archive?(source:'local'|'device'|'merged',data:unknown):Promise<void>
   preserve?(name:string,bytes:Uint8Array):Promise<void>
   recover?(name:string):Promise<Uint8Array|undefined>
   names(): string[]
@@ -145,24 +144,20 @@ export interface CloudFiles {
   check(): void
 }
 export interface CloudAdapter {
-  receive?(inbox:()=>Promise<{id:string;rows:unknown[][]}>): Promise<void>
-  details?(data:unknown,files:Record<string,string>): {path:string[]; key:string; title:string; content:string}[]
+  details?(data: unknown): {path:string[]; key:string; title:string; content:string}[]
   id: string
   title: string
-  prefix?: string
   snapshot(): Promise<unknown>
   describe(data: unknown): string
   reconcile(local: unknown, heads: unknown[], first: boolean, files: CloudFiles, restore?: unknown): Promise<unknown>
   apply(before: unknown, result: unknown, check: () => void): Promise<unknown>
 }
 export interface CloudControl {
-  owner?(id:string):string|undefined
   owns(scope: string): boolean
   active(scope: string): boolean
   edited(): void
   sync(): Promise<void>
   open(): void
-  attachment(scope: string, key: string): Promise<Uint8Array>
 }
 export interface PluginHostContext {
   cloud?: CloudControl
@@ -174,7 +169,6 @@ export interface PluginHostContext {
   registerHotkey(key: string, accelerator: string, handler: () => void): boolean
   unregisterHotkeys(): void
   actions: PluginActions
-  openExternal?(httpsUrl: string): Promise<void>
   openPath?(directory: string): Promise<void>
   window: PluginWindow
   emit(event: string, payload: unknown): void

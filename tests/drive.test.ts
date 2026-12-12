@@ -13,10 +13,7 @@ import { Replica } from '../apps/host/src/main/replica'
 import { TodoService } from '../plugins/todo/src/main/service'
 import { todoScope } from '../plugins/todo/src/main/cloud'
 import { scratch } from './support'
-import reader from '../plugins/reader/src/main'
-import meals from '../plugins/meals/src/main'
-import { deliver } from '../plugins/reader/src/main/delivery'
-import { png } from './fixtures/readerSamples'
+import { MealStore } from '../plugins/todo/src/meals/main'
 import { Storage } from '../plugins/todo/src/main/storage'
 
 vi.mock('../apps/host/src/main/google', () => ({
@@ -75,11 +72,13 @@ it('merges all three groups without reading root metadata or recreating an exist
   const records: Parameters<typeof privateDrive>[0] = []
   const server = privateDrive(records)
   const device = await windows(await scratch())
-  const ctx = { dataDir: await scratch(), secrets: { get: async () => null } } as unknown as PluginHostContext
-  const scope = reader.cloud!(ctx)[0]!
+  const ctx = { dataDir: await scratch(), emit: vi.fn(), cloud: { edited: vi.fn(), active: () => true } } as unknown as PluginHostContext
+  const store = new MealStore(ctx, ctx.dataDir)
+  await store.start()
+  const scope = store.adapter()
   const details = vi.spyOn(scope, 'details')
   const account = await scratch()
-  const library = new Replica(join(account,'v2'),scope)
+  const mealReplica = new Replica(join(account,'v2'),scope)
   let delayed = true
   const drive = new Drive(async () => 'synthetic', new AbortController().signal, async (input, init) => {
     const url = new URL(String(input))
@@ -98,17 +97,17 @@ it('merges all three groups without reading root metadata or recreating an exist
   try {
     await drive.identify()
     const root = await drive.directory({files:{}})
-    await library.run(drive)
+    await mealReplica.run(drive)
     await device.todo.run(drive)
     await device.habits.run(drive)
-    for (const replica of [library,device.todo,device.habits]) {
+    for (const replica of [mealReplica,device.todo,device.habits]) {
       expect((await replica.status()).success).toBeGreaterThan(0)
       await replica.run(drive)
     }
     expect(details).toHaveBeenCalledTimes(1)
     expect(server.catalog.filter(f=>f.name==='Toolbox').map(f=>f.id)).toEqual([root])
     expect(server.catalog.filter(f=>f.name==='_系统')).toHaveLength(1)
-    expect(records).toHaveLength(2)
+    expect(records.map(r => JSON.parse(r.bytes.toString()).scope).sort()).toEqual(['habits', 'meals', 'todo'])
     server.catalog.find(f=>f.id===root)!.parents = ['moved']
     await expect(drive.directory({files:{}})).rejects.toThrow('根目录')
   } finally { await device.service.stop() }
@@ -220,29 +219,6 @@ it('retains cursor on bad hashes, retries transient requests, rejects identity d
   } finally { cloud.close(); await a.service.stop() }
 }, 15000)
 
-it('refuses a missing original and damaged backup, then recovers the offline edition from verified bytes',async()=>{
-  const cloud = await mockDrive(), root = await scratch()
-  const ctx = {dataDir:root,secrets:{get:async()=>null}} as unknown as PluginHostContext
-  const bytes = Buffer.from('离线原件'), key='b-'+hash(bytes)
-  const scope=reader.cloud!(ctx)[0]!, replica=new Replica(join(root,'profile'),scope)
-  try {
-    await deliver(ctx,{documentId:'missing',edition:1,title:'校验',source:'',category:'文章'},'md',bytes)
-    const {rm,mkdir} = await import('node:fs/promises')
-    await rm(join(root,key))
-    await expect(replica.run(cloud.drive)).rejects.toThrow()
-    const folder=join(root,'profile','reader-backup','source')
-    await mkdir(folder,{recursive:true})
-    await writeFile(join(folder,key),'broken')
-    await expect(replica.run(cloud.drive)).rejects.toThrow()
-    expect(cloud.records).toHaveLength(0)
-    expect((await replica.status()).success).toBeUndefined()
-    await writeFile(join(folder,key),bytes)
-    await replica.run(cloud.drive)
-    expect(cloud.records[0]?.bytes).toEqual(bytes)
-    expect((await replica.status()).success).toBeGreaterThan(0)
-  } finally { cloud.close() }
-})
-
 it('imports the shared Drive samples and preserves unknown fields through an edit', async () => {
   const cloud = await mockDrive(), a = await windows(await scratch())
   try {
@@ -271,23 +247,21 @@ it('starts disconnected, rolls back a failed credential replacement and isolates
     get: async k => vault.get(k), set: async (k, v) => { if (refuse) throw Error('unavailable'); vault.set(k, v) },
     delete: async k => { vault.delete(k) },
   }
-  const ctx = { dataDir: await scratch(), secrets: secure } as unknown as PluginHostContext
   const requests: string[] = []
   vi.stubGlobal('fetch', async (url: string) => {
     const u = new URL(url)
     requests.push(u.pathname)
     if (u.pathname.endsWith('/about')) return Response.json({ user: { permissionId: owner } })
     if (u.pathname.endsWith('/startPageToken')) return Response.json({ startPageToken: '1' })
-    if (u.pathname === '/drive/v3/files' && u.searchParams.get('q')?.includes('ToolboxReader-v1-')) return Response.json({ files: [] })
     throw Error('unexpected Drive operation')
   })
-  const controller = new Cloud(root, secure, () => [todoScope('todo', desktop.service), ...reader.cloud!(ctx)],
+  const controller = new Cloud(root, secure, () => [todoScope('todo', desktop.service), todoScope('habits', desktop.service)],
     () => {}, () => {}, async () => { throw Error('no live authorization') })
   try {
     await controller.load()
     await controller.start()
     expect(controller.view.connected).toBe(false)
-    expect(controller.active('reader')).toBe(false)
+    expect(controller.active('habits')).toBe(false)
     await controller.sync()
     expect(requests).toEqual([])
     const settings = join(root, 'settings.json'), before = JSON.stringify({enabled:[]})
@@ -295,11 +269,11 @@ it('starts disconnected, rolls back a failed credential replacement and isolates
     refuse = true
     await controller.command('login')
     expect(await readFile(settings, 'utf8')).toEqual(before)
-    expect(controller.active('reader')).toBe(false)
+    expect(controller.active('habits')).toBe(false)
     refuse = false
     await controller.command('login')
     expect(controller.view.consent).toBe(true)
-    expect(controller.active('reader')).toBe(false)
+    expect(controller.active('habits')).toBe(false)
     expect(controller.active('todo')).toBe(false)
     expect(vault.get('google')).toContain('synthetic-new')
     owner = 'B'
@@ -389,27 +363,6 @@ it('blocks unsafe roots but commits core data independently of externally edited
     expect(edited.sha256Checksum).not.toBe(previous)
   } finally {cloud.close();await a.service.stop()}
 })
-it('uses a private Sheet by ID and receives only after opt-in and a complete version',async()=>{
-  const cloud=await mockDrive(),root=await scratch()
-  const vault=new Map<string,string>()
-  const ctx={dataDir:root,cloud:{owner:()=>cloud.owner,edited:vi.fn()},secrets:{get:async(k:string)=>vault.get(k),set:async(k:string,v:string)=>vault.set(k,v)}} as unknown as PluginHostContext
-  try {
-    const replica=new Replica(join(root,'drive'),reader.cloud!(ctx)[0]!)
-    await replica.run(cloud.drive);await replica.run(cloud.drive)
-    expect(cloud.sheets.size).toBe(0)
-    vault.set('reader-inbox',cloud.owner)
-    await replica.run(cloud.drive)
-    const rows=cloud.sheets.get(vault.get('inbox-'+cloud.owner)!)!
-    rows.push(['lake','1','文章','湖面','-','1','1','原文','潮位'])
-    await replica.run(cloud.drive)
-    expect(cloud.records).toHaveLength(0)
-    rows.push(['lake','1','文章','湖面','-','0','1','完成','END'])
-    await replica.run(cloud.drive);await replica.run(cloud.drive)
-    expect(cloud.records).toHaveLength(2)
-    expect(cloud.records[0]!.bytes.toString()).toBe('## 原文\n\n潮位')
-    expect(cloud.sheets.size).toBe(1)
-  } finally {cloud.close()}
-})
 it('exports one effective event after duplicate sync and retains the revocation and cleared habit day',async()=>{
   const cloud=await mockDrive(),a=await windows(await scratch())
   try {
@@ -436,44 +389,30 @@ it('exchanges photos, metadata and offline meal changes through the same Drive w
   const server = await mockDrive()
   const device = async () => {
     const ctx = { dataDir: await scratch(), emit: vi.fn(), cloud: { edited: vi.fn(), active: () => true } } as unknown as PluginHostContext
-    await meals.onActivate(ctx)
-    const replica = new Replica(join(ctx.dataDir, 'checkpoints'), meals.cloud!(ctx)[0]!)
+    const store = new MealStore(ctx, ctx.dataDir)
+    await store.start()
+    const replica = new Replica(join(ctx.dataDir, 'checkpoints'), store.adapter())
     return {
       sync: () => replica.run(server.drive),
-      call: (method: string, payload?: unknown) => meals.rpc![method]!(payload, ctx),
+      store,
     }
   }
   try {
     const a = await device(), b = await device()
     const jpeg = Buffer.from([255,216,1,255,217]).toString('base64')
-    await a.call('save',{mealType:'lunch',capturedAt:Date.now(),note:'记录',jpeg})
+    await a.store.save({mealType:'lunch',capturedAt:Date.now(),note:'记录',jpeg})
     await a.sync()
     const photo = server.records.find(r => r.name.startsWith('Toolbox-v1-meals-b-'))!
     const folder = server.catalog.find(f => f.name === '照片')!
     expect(photo).toMatchObject({parent:folder.id,mimeType:'image/jpeg'})
     await b.sync()
-    const [row] = await b.call('list') as { id: string; updatedAt: number; hash: string }[]
-    expect(await b.call('photo',row!.hash)).toBe(jpeg)
-    await b.call('save',{id:row!.id,updatedAt:row!.updatedAt,mealType:'lunch',note:'修改'})
+    const [row] = await b.store.list() as { id: string; updatedAt: number; hash: string }[]
+    expect(await b.store.photo(row!.hash)).toBe(jpeg)
+    await b.store.save({id:row!.id,updatedAt:row!.updatedAt,mealType:'lunch',note:'修改'})
     await b.sync()
     await a.sync()
-    expect(await a.call('list')).toMatchObject([{note:'修改'}])
+    expect(await a.store.list()).toMatchObject([{note:'修改'}])
     expect(server.records.filter(r=>r.name.startsWith('Toolbox-v1-meals-b-'))).toHaveLength(1)
-  } finally {server.close()}
-})
-it('does not lose a committed shelf if the optional inbox fails', async () => {
-  const server = await mockDrive()
-  const ctx = { dataDir: await scratch(), secrets: {get:async()=>null} } as unknown as PluginHostContext
-  const adapter = reader.cloud!(ctx)[0]!
-  const replica = new Replica(await scratch(),adapter)
-  try {
-    await replica.run(server.drive)
-    adapter.receive = async () => {throw Error('inbox failed')}
-    await replica.run(server.drive)
-    expect(await replica.status()).toMatchObject({inboxPending:true,success:expect.any(Number)})
-    adapter.receive = async () => {}
-    await replica.run(server.drive)
-    expect((await replica.status()).inboxPending).toBe(false)
   } finally {server.close()}
 })
 const mobile = process.env.TOOLBOX_INTEROP_MOBILE
@@ -525,21 +464,7 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     await a.service.rpc.saveHabit({ name: '晨读' })
     await a.todo.run(cloud.drive)
     await a.habits.run(cloud.drive)
-    const libraryRoot=await scratch()
-    const ctx={dataDir:libraryRoot,secrets:{get:async()=>null}} as unknown as PluginHostContext
-    const library=new Replica(join(libraryRoot,'drive'),reader.cloud!(ctx)[0]!)
-    const body=Buffer.from('# 潮位\n![实测插图](data:image/png;base64,'+png+')\n~~~js\nconst tide=3\n~~~')
-    await deliver(ctx,{documentId:'tide',edition:1,category:'文章',title:'潮位',source:'https://example.org/tide'},'md',body)
-    await library.run(cloud.drive)
-    const inbox=await cloud.drive.inbox({files:{}})
-    cloud.sheets.get(inbox.id)!.push(['guide','1','文章','海岸观察','-','1','1','原文','观察潮位'],['guide','1','文章','海岸观察','-','0','1','完成','END'])
     await android('edit')
-    await library.run(cloud.drive)
-    const shelf=JSON.parse(await readFile(join(libraryRoot,'shelf'),'utf8'))
-    expect(shelf.books[hash(body)].position.paragraph).toBe(2)
-    expect(shelf.books[hash(body)].device).toBe('android-test')
-    expect(cloud.catalog.filter(f=>f.name==='Toolbox')).toHaveLength(1)
-    expect(cloud.catalog.filter(f=>f.name==='阅读收件')).toHaveLength(1)
     const privateFiles = cloud.records.filter(r => /^Toolbox-v1-meals-/.test(r.name))
     expect(privateFiles).toHaveLength(2)
     const pending=cloud.sheets.get(cloud.catalog.find(f=>f.name==='待分析')!.id)!
@@ -565,18 +490,19 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     await a.todo.run(cloud.drive)
     for (const item of privateFiles) expect(cloud.requests).not.toContain('/drive/v3/files/' + item.id)
     const mealCtx = {dataDir:await scratch(),emit:vi.fn(),cloud:{edited:vi.fn(),active:()=>true}} as unknown as PluginHostContext
-    await meals.onActivate(mealCtx)
-    const mealReplica=new Replica(join(root,'meals'),meals.cloud!(mealCtx)[0]!)
+    const meals = new MealStore(mealCtx, mealCtx.dataDir)
+    await meals.start()
+    const mealReplica=new Replica(join(root,'meals'),meals.adapter())
     await mealReplica.run(cloud.drive)
     const phonePhoto = privateFiles.find(r => r.name.startsWith('Toolbox-v1-meals-b-'))!.bytes
-    expect(await meals.rpc!.list!(undefined,mealCtx)).toMatchObject([
+    expect(await meals.list()).toMatchObject([
       {mealType:'dinner', note:'换机晚餐', hash:hash(phonePhoto)},
     ])
-    expect(await meals.rpc!.photo!(hash(phonePhoto),mealCtx)).toBe(phonePhoto.toString('base64'))
+    expect(await meals.photo(hash(phonePhoto))).toBe(phonePhoto.toString('base64'))
     const desktopPhoto = await readFile(join(root, 'phone', 'desktop-photo.jpg'))
     expect(hash(desktopPhoto)).not.toBe(hash(phonePhoto))
-    await meals.rpc!.save!({mealType:'lunch', capturedAt:Date.now(), note:'桌面午餐',
-      jpeg:desktopPhoto.toString('base64')},mealCtx)
+    await meals.save({mealType:'lunch', capturedAt:Date.now(), note:'桌面午餐',
+      jpeg:desktopPhoto.toString('base64')})
     await mealReplica.run(cloud.drive)
     const photos = cloud.records.filter(r => r.name.startsWith('Toolbox-v1-meals-b-'))
     expect(photos).toHaveLength(2)

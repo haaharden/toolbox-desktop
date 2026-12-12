@@ -1,18 +1,17 @@
 import { createServer } from 'node:http'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import project from '../../../../plugins/reader/google-project.json'
-
+import project from './google-project.json'
 
 async function clientParameter(): Promise<string> {
   try {
-    const file = new URL('./reader-google-client.json', import.meta.url)
+    const file = new URL('./google-client.json', import.meta.url)
     const client = JSON.parse(await readFile(file, 'utf8'))
     if (client.id === project.desktop && typeof client.parameter === 'string' && client.parameter) {
       return client.parameter
     }
   } catch {
-    // Local reading is available without a publisher client.
+    // Offline use remains available without a publisher client.
   }
   throw Error('此构建缺少 Google 客户端配置，请使用正式安装包')
 }

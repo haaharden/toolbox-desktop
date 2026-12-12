@@ -14,8 +14,8 @@ execSync('npm run typecheck', options)
 execSync('npm test', options)
 options.env.TOOLBOX_RELEASE_BUILD = '1'
 execSync('npm run build', options)
-if (!existsSync(join(projectDir, 'apps/host/dist/reader-google-client.json'))) {
-  throw new Error('Configure the publisher’s registered Reader desktop OAuth client before packaging')
+if (!existsSync(join(projectDir, 'apps/host/dist/google-client.json'))) {
+  throw new Error('Configure the publisher’s registered Google desktop OAuth client before packaging')
 }
 execFileSync(process.execPath, [
   require.resolve('electron-builder/cli.js'), '--win', '--x64', '--config', 'electron-builder.yml', '--publish', 'never',

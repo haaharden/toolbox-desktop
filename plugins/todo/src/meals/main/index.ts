@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { CloudAdapter, CloudFiles, DesktopPluginMain, PluginHostContext } from '@toolbox/sdk'
+import type { CloudAdapter, CloudFiles, PluginHostContext } from '@toolbox/sdk'
 import { mealLabels, type Meal, type MealData, type MealType } from '../shared'
 import { data, decode, details, isHash, merge } from './model'
 
@@ -30,18 +30,28 @@ async function replace(path: string, body: string | Uint8Array, check?: () => vo
 
 type Edit = { id?: string; updatedAt?: number; capturedAt?: number; mealType: MealType; note: string; jpeg?: string }
 
-class Meals {
+export class MealStore {
   private tail = Promise.resolve()
+  private stopped = false
   private readonly file: string
-  constructor(private readonly ctx: PluginHostContext) { this.file = join(ctx.dataDir, 'meals.json') }
+  constructor(private readonly ctx: PluginHostContext, private readonly dataDir: string) {
+    this.file = join(dataDir, 'meals.json')
+  }
 
-  async load(): Promise<MealData> {
+  async start() { await mkdir(this.dataDir, { recursive: true }) }
+  stop() {
+    this.stopped = true
+    return this.tail
+  }
+
+  private async load(): Promise<MealData> {
     const raw = await read(this.file)
     return raw ? decode(JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(raw))) : data([])
   }
   // A sync may wait on the network while edits continue. Serialize only local
   // commits and reject a stale snapshot before the atomic file replacement.
-  commit(change: (current: MealData) => Promise<MealData>, check?: () => void) {
+  private commit(change: (current: MealData) => Promise<MealData>, check?: () => void) {
+    if (this.stopped) return Promise.reject(Error('饮食记录已关闭'))
     const run = this.tail.then(async () => {
       const current = await this.load()
       const next = await change(current)
@@ -49,7 +59,7 @@ class Meals {
       if (body !== JSON.stringify(current)) {
         await replace(this.file, body, check)
         if (!check && this.ctx.cloud?.active('meals')) this.ctx.cloud.edited()
-        this.ctx.emit('changed', null)
+        this.ctx.emit('mealsChanged', null)
       }
       return next
     })
@@ -59,7 +69,7 @@ class Meals {
 
   private path(hash: string) {
     if (!isHash(hash)) throw Error('无效的照片标识')
-    return join(this.ctx.dataDir, hash + '.jpg')
+    return join(this.dataDir, hash + '.jpg')
   }
   private async cached(hash: string) {
     const bytes = await read(this.path(hash))
@@ -80,7 +90,14 @@ class Meals {
     return hash
   }
 
-  async edit(value: unknown, remove: boolean) {
+  async list() {
+    return (await this.load()).records.filter(active)
+      .sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.capturedAt - a.capturedAt)
+  }
+  save(value: unknown) { return this.edit(value, false) }
+  delete(value: unknown) { return this.edit(value, true) }
+
+  private async edit(value: unknown, remove: boolean) {
     const input = value as Edit
     if (!input || typeof input !== 'object') throw Error('请检查餐次信息')
     await this.commit(async current => {
@@ -155,23 +172,3 @@ class Meals {
     }
   }
 }
-
-const stores = new WeakMap<PluginHostContext, Meals>()
-function store(ctx: PluginHostContext) {
-  if (!stores.has(ctx)) stores.set(ctx, new Meals(ctx))
-  return stores.get(ctx)!
-}
-const plugin: DesktopPluginMain = {
-  async onActivate(ctx) { await mkdir(ctx.dataDir, { recursive: true }) },
-  cloud: ctx => [store(ctx).adapter()],
-  rpc: {
-    async list(_, ctx) {
-      return (await store(ctx).load()).records.filter(active)
-        .sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.capturedAt - a.capturedAt)
-    },
-    photo: (hash, ctx) => store(ctx).photo(hash),
-    save: (input, ctx) => store(ctx).edit(input, false),
-    delete: (input, ctx) => store(ctx).edit(input, true),
-  },
-}
-export default plugin

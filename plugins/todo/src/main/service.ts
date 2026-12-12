@@ -204,7 +204,8 @@ export class TodoService {
     if (documents.todos || documents.journals || scheduleSettingsChanged) this.scheduleReminder()
     const changedDocs = documentKeys.some(key => changes[key] !== undefined)
     if (changedDocs) this.vault?.request()
-    if (origin === 'local' && changedDocs) this.ctx.cloud?.edited()
+    const cloud = this.ctx.cloud
+    if (origin === 'local' && changedDocs && cloud && (cloud.active('todo') || cloud.active('habits'))) cloud.edited()
     return true
   }
 
