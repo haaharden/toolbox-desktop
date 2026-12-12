@@ -267,11 +267,52 @@ async function epub(bytes: Uint8Array, title: string): Promise<ReaderDocument> {
     book.destroy()
   }
 }
+export function markdown(source:string, title:string): ReaderDocument {
+  const blocks:Block[] = [], toc:ReaderDocument['toc'] = []
+  let code:string[] | undefined, fence='', missing=0, section=''
+  const occurrences = new Map<string,number>()
+  function add(tag:Block['tag'], text:string, image?:string) {
+    let key = 2166136261
+    for (let i=0;i<text.length;i++) key=Math.imul(key^text.charCodeAt(i),16777619)
+    const base = tag + '-' + (key>>>0).toString(16)
+    const n=occurrences.get(base) ?? 0
+    occurrences.set(base,n+1)
+    blocks.push({tag,text,spine:section,anchor:base+'-'+n,image})
+  }
+  for (const line of source.replace(/\r\n?/g,'\n').split('\n')) {
+    if (code) {
+      if (line.trim()===fence) { add('pre',code.join('\n')); code=undefined }
+      else code.push(line)
+      continue
+    }
+    const start=line.match(/^ *(`{3,}|~{3,})/)
+    if (start) { code=[]; fence=start[1]!; continue }
+    if (!line.trim()) continue
+    const header=line.match(/^(#{1,6})\s+(.+)/)
+    if (header) {
+      const label=header[2]!.trim(), level=header[1]!.length
+      toc.push({label:'　'.repeat(level-1)+label,paragraph:blocks.length})
+      if (level<=2) section=label
+      add(level<3?'h2':'h3',label)
+      continue
+    }
+    const picture=line.trim().match(/^!\[([^\]]*)\]\((.+)\)$/)
+    if (picture) {
+      const image=picture[2]
+      if (!safeImage(image)) missing++
+      add('img',picture[1] || '插图',safeImage(image)?image:undefined)
+      if (picture[1]) add('figcaption',picture[1])
+    } else add('p',line.replace(/^[-*] /,'• '))
+  }
+  if (code) add('pre',code.join('\n'))
+  return {title,blocks,toc,missing}
+}
+
 export async function openDocument(kind: Kind, bytes: Uint8Array, title: string): Promise<ReaderDocument> {
   const result =
     kind === 'epub'
       ? await epub(bytes, title)
-      : kind === 'txt'
+      : kind === 'md' ? markdown(decode(bytes),title) : kind === 'txt'
         ? txt(bytes, title)
         : JSON.parse(decode(bytes))
   if (
@@ -336,7 +377,7 @@ export async function article(
   base.href = response.url
   doc.head.append(base)
   doc.body.append(template.content.cloneNode(true))
-  const heading = doc.querySelector('article h1,main h1,.vp-doc h1') || doc.querySelector('h1')
+  const heading = doc.querySelector('article h1,main h1') || doc.querySelector('h1')
   const h1 = heading?.textContent
     ?.replace(/[\u200b-\u200d\ufeff]/g, '')
     .replace(/\s*#\s*$/, '')
@@ -356,12 +397,6 @@ export async function article(
       img.getAttribute('data-src') || img.getAttribute('data-original') || img.getAttribute('data-lazy-src')
     if (src) img.setAttribute('src', src)
   })
-  // Vue's documentation ships both API variants in the same paragraph. Keep the default one only where paired.
-  doc
-    .querySelectorAll(
-      '.composition-api + .options-api, [class*="language-"] > .lang, .vp-doc .edit-link, .vp-doc .next-and-prev-link',
-    )
-    .forEach((el) => el.remove())
   const readable = new Readability(doc, { charThreshold: 80, maxElemsToParse: 60000 }).parse()
   if (
     !readable?.content ||

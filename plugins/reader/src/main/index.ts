@@ -8,7 +8,29 @@ import type { DesktopPluginMain, PluginHostContext } from '@toolbox/sdk'
 import type { Config, Request, ResponseData, Settings } from '../shared/types'
 import { readerScope, readShelf, saveShelf } from './cloud'
 
-type Connection = Settings & { paused?: 'pending' | 'done' }
+type Connection = { provider:string; username?:string; password?:string; connection?:string; endpoint?:string; paused?:'pending'|'done' }
+import { enableDelivery, scan, receive } from './delivery'
+import { watch, type FSWatcher } from 'node:fs'
+import { inboxPath, safeWatchRoot } from './delivery'
+let watcher: FSWatcher|undefined, timer:ReturnType<typeof setTimeout>|undefined, collecting:Promise<number>|undefined
+async function collect(ctx:PluginHostContext) {
+  const {nativeImage}=await import('electron')
+  return collecting ??= scan(ctx,bytes=>{
+    const image=nativeImage.createFromBuffer(bytes), size=image.getSize()
+    return !image.isEmpty() && size.width*size.height<=16000000
+  }).finally(()=>{ collecting=undefined })
+}
+async function watchDelivery(ctx:PluginHostContext) {
+  if(watcher || !await readFile(join(ctx.dataDir,'delivery-enabled'),'utf8').catch(()=>'')) return
+  const retry=()=>{
+    clearTimeout(timer)
+    timer=setTimeout(()=>void collect(ctx).then(n=>{if(n) ctx.emit('delivered',n)}).catch(()=>ctx.notify({title:'阅读投递未完成',body:'请检查文件格式、配图与版本。'})),800)
+  }
+  await safeWatchRoot(ctx)
+  watcher=watch(inboxPath(ctx),{recursive:true},retry)
+  watcher.on('error',()=>{watcher?.close();watcher=undefined})
+  retry()
+}
 const limit = 25 * 1024 * 1024
 const load = async (ctx: PluginHostContext): Promise<Connection> =>
   JSON.parse((await ctx.secrets.get('connection')) || '{"provider":"local"}')
@@ -78,27 +100,18 @@ async function request(ctx: PluginHostContext, channel: string, r: Request, migr
     }
     throw Error('文章重定向过多')
   }
-  if (migration && !['GET', 'PROPFIND'].includes(r.method || 'GET')) throw Error('旧来源只读')
-  if (!migration && ctx.cloud?.active('reader')) throw Error('同步源已切换')
-  if (channel !== 'remote') throw Error('请求类型无效')
+  if (!migration || channel !== 'remote' || !['GET','PROPFIND'].includes(r.method || 'GET')) throw Error('旧来源只读')
   const c = await load(ctx),
     method = r.method || 'GET',
     headers: Record<string, string> = {}
-  if ((!migration && c.paused) || c.connection !== r.connection) throw Error('同步源已变更，请重试')
-  for (const name of ['Content-Type', 'Depth', 'Overwrite'])
+  if (c.connection !== r.connection) throw Error('同步源已变更，请重试')
+  for (const name of ['Content-Type', 'Depth'])
     if (r.headers?.[name]) headers[name] = r.headers[name]!
   if (
     c.provider === 'dav' &&
-    /^(?:[br]-[0-9a-f]{64}|t-[0-9a-f]{64}-[0-9a-f-]{36})?$/.test(r.url) &&
-    ['MKCOL', 'PROPFIND', 'PUT', 'GET', 'MOVE', 'DELETE'].includes(method)
+    /^(?:[br]-[0-9a-f]{64})?$/.test(r.url)
   ) {
     const url = new URL(c.endpoint!.replace(/\/+$/, '') + '/ToolboxReader-v1/' + r.url)
-    if (method === 'MOVE') {
-      const dest = r.headers?.Destination
-      if (!r.url.startsWith('t-') || !dest || !/^[br]-[a-f0-9]{64}$/.test(dest)) throw Error('目标无效')
-      headers.Destination = new URL(dest, url).href
-    }
-    if ((method === 'DELETE' || method === 'PUT') && !r.url.startsWith('t-')) throw Error('暂存文件无效')
     headers.Authorization =
       'Basic ' + Buffer.from((c.username || '') + ':' + (c.password || '')).toString('base64')
     return wire(url, method, headers, r.body, false)
@@ -108,19 +121,42 @@ async function request(ctx: PluginHostContext, channel: string, r: Request, migr
 const plugin: DesktopPluginMain = {
   async onActivate(ctx) {
     await mkdir(ctx.dataDir, { recursive: true })
+    await watchDelivery(ctx).catch(()=>{})
   },
-  cloud: ctx => [readerScope(ctx, async () => {
+  async onDeactivate() { clearTimeout(timer); watcher?.close(); watcher=undefined; await collecting?.catch(()=>{}) },
+  cloud: ctx => [{...readerScope(ctx, async () => {
     const c = await load(ctx)
     if (c.provider !== 'dav' || c.paused === 'done') return
     if (!c.connection) throw Error('请核对原书库')
-    // Freeze the original connection before reading. Only an explicit reconfiguration resumes DAV writes.
     await ctx.secrets.set('connection', JSON.stringify({ ...c, paused: 'pending' }))
     return { connection: c.connection, finish: async () => {
       if ((await load(ctx)).connection !== c.connection) throw Error('同步源已变更')
       await ctx.secrets.set('connection', JSON.stringify({ ...c, paused: 'done' }))
     } }
-  }, r => request(ctx, 'remote', r, true))],
+  }, r => request(ctx, 'remote', r, true)),
+    async receive(inbox) {
+      const owner = ctx.cloud?.owner?.('reader')
+      if(!owner || await ctx.secrets.get('reader-inbox')!==owner) return
+      const {id,rows}=await inbox()
+      await ctx.secrets.set('inbox-'+owner,id)
+      await receive(ctx,rows)
+    },
+  }],
   rpc: {
+    async collect(_,ctx){return collect(ctx)},
+    async delivery(_,ctx){
+      const path=await enableDelivery(ctx)
+      await watchDelivery(ctx)
+      await ctx.openPath?.(path)
+    },
+    async inbox(enabled,ctx){
+      const owner=ctx.cloud?.owner?.('reader')
+      if(!owner) throw Error('请先完成阅读同步')
+      if(enabled!==true) { await ctx.secrets.delete('reader-inbox'); return '' }
+      await ctx.secrets.set('reader-inbox',owner)
+      await ctx.cloud!.sync()
+      return await ctx.secrets.get('inbox-'+owner) ?? ''
+    },
     async read(k, ctx) {
       if (k === 'shelf') return readShelf(ctx)
       try {
@@ -153,43 +189,11 @@ const plugin: DesktopPluginMain = {
     async cloudSync(_, ctx) { await ctx.cloud!.sync() },
     async config(_, ctx) {
       if (ctx.cloud?.active('reader')) return { provider: 'drive', managed: true }
-      const c = await load(ctx)
-      if (c.paused || (ctx.cloud?.owns('reader') && c.provider === 'drive')) return { provider: 'local' }
-      const { provider, endpoint, username, connection } = await load(ctx)
-      return { provider, endpoint, username, connection } satisfies Config
+      return { provider:'local' }
     },
-    async configure(payload, ctx) {
-      const s = payload as Settings,
-        old = await load(ctx)
-      if (s.provider === 'drive') return ctx.cloud?.open()
-      if (ctx.cloud?.active('reader')) throw Error('请先在全局云同步中关闭阅读')
-      let next: Connection
-      if (s.provider === 'local') next = { provider: 'local' }
-      else if (s.provider === 'dav') {
-        const url = new URL(s.endpoint || '')
-        if (
-          url.username ||
-          url.password ||
-          url.search ||
-          url.hash ||
-          !(
-            url.protocol === 'https:' ||
-            (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))
-          )
-        )
-          throw Error('请使用 HTTPS 集合地址，本机测试可用 HTTP')
-        next = {
-          provider: 'dav',
-          endpoint: url.href,
-          username: s.username || '',
-          password:
-            s.password ||
-            (old.endpoint === url.href && old.username === s.username ? old.password : '') ||
-            '',
-        }
-      } else throw Error('未知同步源')
-      next.connection = randomUUID()
-      await ctx.secrets.set('connection', JSON.stringify(next))
+    async configure(payload,ctx) {
+      if ((payload as Settings).provider !== 'drive') throw Error('请从全局云同步连接')
+      ctx.cloud?.open()
     },
     async request(payload, ctx) {
       const p = payload as { channel: string; request: Request }

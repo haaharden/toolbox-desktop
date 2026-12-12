@@ -1,66 +1,49 @@
 import { describe, expect, it } from 'vitest'
 import { Library } from '../plugins/reader/src/shared/library'
-import { Remote } from '../plugins/reader/src/shared/remote'
-import { base64, bytes64, encoder, json64, parse64 } from '../plugins/reader/src/shared/types'
-import type { Platform, Request, ResponseData } from '../plugins/reader/src/shared/types'
-
+import { base64, encoder, json64 } from '../plugins/reader/src/shared/types'
+import type { Platform } from '../plugins/reader/src/shared/types'
+import type { PluginHostContext } from '@toolbox/sdk'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach } from 'vitest'
+import plugin from '../plugins/reader/src/main'
+const roots:string[]=[]
+afterEach(()=>{for(const root of roots.splice(0)) rmSync(root,{recursive:true,force:true})})
 function drive() {
-  const files = new Map<string, { id: string; body: string }>(),
-    calls: Request[] = []
-  let interrupt = false,
-    denied = false
-  async function request(_: string, r: Request): Promise<ResponseData> {
-    calls.push(r)
-    const reply = (status: number, body: string) => ({ url: r.url, status, type: 'application/json', body })
-    if (denied) return reply(403, '')
-    if (r.url.includes('uploadType=multipart')) {
-      const data = Buffer.from(r.body!, 'base64'),
-        delim = r.headers!['Content-Type']!.split('boundary=')[1]!
-      const begin = data.indexOf('\r\n\r\n') + 4,
-        middle = data.indexOf('\r\n--' + delim, begin)
-      const meta = JSON.parse(data.subarray(begin, middle).toString())
-      expect(meta.parents).toEqual(['appDataFolder'])
-      const start = data.indexOf('\r\n\r\n', middle) + 4,
-        end = data.indexOf('\r\n--' + delim + '--', start)
-      if (interrupt && meta.name.includes('-r-')) throw Error('disconnected')
-      const id = 'file' + files.size
-      files.set(meta.name, { id, body: data.subarray(start, end).toString('base64') })
-      return reply(200, json64({ id }))
-    }
-    if (r.url.includes('alt=media'))
-      return reply(200, [...files.values()].find((f) => r.url.includes('/' + f.id + '?'))!.body)
-    expect(new URL('https://www.googleapis.com/' + r.url).searchParams.get('spaces')).toBe('appDataFolder')
-    return reply(200, json64({ files: [...files].map(([name, { id }]) => ({ name, id })) }))
-  }
-  return {
-    request,
-    calls,
-    files,
-    disconnect: (v: boolean) => {
-      interrupt = v
+  const files=new Map<string,{body:string}>()
+  let interrupt=false, denied=false
+  return { files, disconnect(x:boolean){interrupt=x}, deny(x:boolean){denied=x},
+    check(){if(denied) throw Error('403')},
+    names:()=>[...files.keys()],
+    async put(key:string,data:Uint8Array){
+      if(interrupt && key.startsWith('r-')) throw Error('disconnected')
+      files.set(key,{body:base64(data)})
     },
-    deny: (v: boolean) => {
-      denied = v
-    },
+    async read(key:string){return Buffer.from(files.get(key)!.body,'base64')}
   }
 }
 function device(remote: ReturnType<typeof drive>) {
-  const disk = new Map<string, string>()
-  const p: Platform = {
-    mobile: false,
-    read: async (k) => disk.get(k) ?? null,
-    write: async (k, d, change) => {
-      if (change?.remove) for (const prefix of ['b-', 'm-']) disk.delete(prefix + change.remove)
-      disk.set(k, d)
-    },
-    config: async () => ({ provider: 'drive' }),
-    configure: async () => {},
-    request: remote.request,
+  const dataDir=mkdtempSync(join(tmpdir(),'shelf-')); roots.push(dataDir)
+  const ctx={dataDir,secrets:{get:async()=>null}} as unknown as PluginHostContext
+  const rpc=plugin.rpc!, adapter=plugin.cloud!(ctx)[0]!
+  const p:Platform = {
+    mobile:false,
+    read:async key=>await rpc.read!(key,ctx) as string|null,
+    write:async (key,data,change)=>{await rpc.write!({key,data,change},ctx)},
+    config:async()=>({provider:'drive',managed:true}),configure:async()=>{},request:async()=>{throw Error('old transport')},
+    cloudBook:async key=>remote.files.get(key)!.body,
+    cloudSync:async()=>{
+      remote.check()
+      const local=await adapter.snapshot()
+      const next=await adapter.reconcile(local,[],false,remote)
+      await adapter.apply(local,next,remote.check)
+    }
   }
   return p
 }
 const pos = (p: number) => ({ spine: '', anchor: 'p-' + p, paragraph: p, offset: 3 })
-describe('reader v1 Drive protocol', () => {
+describe('managed reader sync', () => {
   it.each(['article', 'txt', 'epub'] as const)('removes only the local %s, suppresses later revisions and allows explicit recovery', async kind => {
     const server = drive(), source = await Library.load(device(server)), local = device(server)
     const bytes = encoder.encode('offline ' + kind), id = await source.add(kind, '测试', bytes)
@@ -205,33 +188,9 @@ describe('reader v1 Drive protocol', () => {
     await Promise.all([a.sync(), b.sync()])
     await Promise.all([a.sync(), b.sync()])
     expect(a.state.revisions[id]).toBe(b.state.revisions[id])
-    s.files.get('ToolboxReader-v1-b-' + id)!.body = base64(encoder.encode('bad'))
+    s.files.get('b-' + id)!.body = base64(encoder.encode('bad'))
     const c = await Library.load(device(s))
     await c.sync()
     await expect(c.open(id)).rejects.toThrow('校验')
-  })
-  it('follows Drive pages and scopes media reads to discovered file IDs', async () => {
-    const name = 'r-' + 'f'.repeat(64)
-    const s = drive(),
-      p = device(s),
-      urls: string[] = []
-    p.request = async (_, r) => {
-      urls.push(r.url)
-      return {
-        url: r.url,
-        status: 200,
-        type: 'application/json',
-        body: json64(
-          urls.length === 1
-            ? { files: [], nextPageToken: 'p2' }
-            : { files: [{ id: 'x', name: 'ToolboxReader-v1-' + name }] },
-        ),
-      }
-    }
-    const remote = new Remote(p, { provider: 'drive' })
-    expect(await remote.list()).toEqual([name])
-    expect(urls[1]).toContain('pageToken=p2')
-    expect(parse64(await remote.get(name))).toHaveProperty('files')
-    expect(urls.at(-1)).toBe('drive/v3/files/x?alt=media')
   })
 })

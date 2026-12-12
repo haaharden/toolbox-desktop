@@ -10,8 +10,7 @@ import { sampleEpub } from './readerSamples'
 async function run() {
   const root = process.env.READER_EVIDENCE!
   assert(root)
-  const first = process.argv.includes('--import-books'),
-    final = process.argv.includes('--offline-article')
+  const first = process.argv.includes('--import-books')
   const profile = join(root, 'electron-profile')
   mkdirSync(profile, { recursive: true })
   app.setPath('userData', profile)
@@ -25,6 +24,7 @@ async function run() {
     )
   }
   const host = await launch(undefined, resolve('apps/host/dist'))
+  if (process.argv.includes('--import-library')) return
   assert(host)
   const wc = host.win.window.webContents
   const js = <T>(s: string) =>
@@ -69,26 +69,6 @@ async function run() {
   }
   await click('阅读')
   await has('书架')
-  const sync = async () => {
-    await click('同步设置')
-    await click('立即同步')
-    await until(
-      '!!document.querySelector("dialog") && document.querySelector("dialog").textContent.includes("已同步")',
-    )
-    await click('关闭')
-  }
-  if (process.argv.includes('--dav-forbidden')) {
-    await click('同步设置')
-    await click('WebDAV')
-    await field('WebDAV 地址', 'http://127.0.0.1:18762/readonly/')
-    await field('用户名', 'reader')
-    await field('应用密码', process.env.READER_DAV_PASSWORD ?? '')
-    await click('连接并同步')
-    await has('403')
-    console.log('WebDAV read-only collection returned actionable 403')
-    app.quit()
-    return
-  }
   if (first) {
     const epub = sampleEpub()
     const file = join(root, '山间来信.epub')
@@ -128,60 +108,52 @@ async function run() {
     await has('已加入书架')
     await click('关闭')
     await screen('windows-shelf')
-    await click('同步设置')
-    await click('WebDAV')
-    await field('WebDAV 地址', 'http://127.0.0.1:18762/')
-    if (process.env.READER_DAV_PASSWORD) {
-      await field('用户名', 'reader')
-      await field('应用密码', process.env.READER_DAV_PASSWORD)
-    }
-    await click('连接并同步')
-    await until('document.querySelector("dialog")?.textContent.includes("已同步")')
-    await until('document.querySelector("dialog")?.textContent.includes("立即同步")')
-  } else if (final || process.argv.includes('--cache-article')) {
-    if (!final) await sync()
-    const title = process.env.READER_ARTICLE_TITLE || '生命周期钩子'
-    const q = `[...document.querySelectorAll('button')].find(b=>b.querySelector('strong')?.textContent.startsWith(${JSON.stringify(title)}))`
-    await until(`!!${q}`)
-    await js(`${q}.click()`)
-    await until(
-      '!!document.querySelector("article img") && document.querySelector("article img").naturalWidth>0',
-    )
-    await js(`document.querySelector('article img').scrollIntoView({block:'center'})`)
-    await screen(final ? 'windows-offline-article' : 'windows-cached-article')
+    await click('管理《江面》')
+    await field('分类','小说')
+    await wait(350)
+    await click('关闭')
+    await click('小说')
+    await has('江面')
+    await screen('windows-novel')
+    const markdown = '# 候鸟与潮汐\n## 原文\n天亮时分，鸟群在岸边聚集。\n## 整理版\n观察笔记\n```js\nconst tide = 3\n```'
+    await js(`(()=>{const d=new DataTransfer();d.items.add(new File([${JSON.stringify(markdown)}],'候鸟与潮汐.md',{type:'text/markdown'}));document.querySelector('section').dispatchEvent(new DragEvent('drop',{dataTransfer:d,bubbles:true,cancelable:true}))})()`)
+    await has('已加入书架')
+    await click('关闭')
+    await click('书籍')
+    await click('管理《候鸟与潮汐》')
+    await field('分类','文章')
+    await wait(350)
+    await click('关闭')
+    await click('文章')
+    await has('候鸟与潮汐')
+    await js('window.toolboxHost.updateSettings({theme:"dark"})')
+    host.win.window.setContentSize(520,720)
+    wc.setZoomFactor(1.25)
+    wc.sendInputEvent({type:'keyDown',keyCode:'Tab'})
+    await screen('windows-dark-articles')
+    await click('阅读《候鸟与潮汐》')
+    await has('const tide')
+    await screen('windows-markdown')
   } else {
-    await sync()
-    await js(
-      `Array.from(document.querySelectorAll('button')).find(b=>b.querySelector('strong')?.textContent==='山间来信').click()`,
-    )
-    await until('!!document.querySelector("article")')
-    await screen('windows-resumed')
-    await writeFile(
-      join(root, 'desktop-resume-visible.json'),
-      JSON.stringify(
-        await js(
-          `Array.from(document.querySelector('article').children).filter(el=>el.getBoundingClientRect().bottom>el.closest('[tabindex]').getBoundingClientRect().top).slice(0,2).map(el=>el.textContent)`,
-        ),
-      ),
-    )
+    await click('文章')
+    await has('候鸟与潮汐')
+    await click('阅读《候鸟与潮汐》')
+    await has('const tide')
+    await screen('windows-restart')
     await click('返回书架')
-    await sync()
+    await click('书籍')
     await click('管理《山间来信》')
     await click('从本机删除')
     await screen('windows-delete')
     await click('取消')
     await click('从本机删除')
     await click('确认删除')
-    await until('!document.querySelector("dialog")')
-    await sync()
-    assert.equal(await js('document.body.innerText.includes("山间来信")'), false)
-    assert((await readFile(join(root, '山间来信.epub'))).length > 0)
-    await click('同步设置')
-    await js('document.querySelector("dialog details").open = true')
-    await click('从云端找回全部')
-    await has('山间来信')
+    await until('!document.body.innerText.includes("山间来信")')
+    await js(`(()=>{const d=new DataTransfer();d.items.add(new File(['invalid'],'损坏.epub'));document.querySelector('section').dispatchEvent(new DragEvent('drop',{dataTransfer:d,bubbles:true,cancelable:true}))})()`)
+    await until('!!document.querySelector("[role=alert]")')
+    await screen('windows-failure')
   }
-  console.log('Reader UI passed', process.argv.slice(2).join(' '))
+  console.log('reader isolation, keyboard, offline and import checks complete')
   app.quit()
 }
 run().catch((e) => {

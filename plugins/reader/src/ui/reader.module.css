@@ -504,6 +504,13 @@
   flex-wrap: wrap;
   row-gap: 0;
 }
+.reader nav.tabs { flex-wrap:wrap; gap: 6px 18px; margin-bottom: 18px; align-items:center; }
+.reader nav.tabs button { min-height:42px; font-size:15px; }
+.reader nav.tabs button:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
+.reader .volumes[data-section='小说'] { display:flex; flex-direction:column; gap:0; }
+.reader .volume[data-section='小说'] { border-bottom:1px solid var(--line); padding:18px 0; }
+.reader [data-section='小说'] .copy strong { font-family: 'Noto Serif CJK SC','Songti SC',serif; font-size:1.18em; letter-spacing:.06em; }
+.reader [data-section='文章'] .copy { gap:8px; }
 .reader .tabs button {
   position: relative;
   font-size: 16px;

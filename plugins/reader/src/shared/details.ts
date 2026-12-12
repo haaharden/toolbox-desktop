@@ -79,7 +79,7 @@ export async function describe(platform: Platform, book: Book, doc: Document, li
     length: doc.blocks.length,
     toc: doc.toc.map((t) => ({ paragraph: t.paragraph, label: t.label.slice(0, 120) })),
     author: typeof doc.author === 'string' ? doc.author : undefined,
-    excerpt: article ? excerpt(doc) : undefined,
+    excerpt: excerpt(doc),
     opening: article ? undefined : (bookPreview(doc) ?? null),
     image: safeImage(src) ? await thumbnail(src).catch(() => undefined) : undefined,
     missing: doc.blocks.filter((b) => b.tag === 'img' && !safeImage(b.image)).length,

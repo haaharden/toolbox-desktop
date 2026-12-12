@@ -35,6 +35,7 @@ export default function ImportSheet({
   edit,
   setLocked,
 }: Props) {
+  const [inbox,setInbox]=useState('')
   const [draft, setDraft] = useState<Awaited<ReturnType<typeof article>>>()
   const [saved, setSaved] = useState<Saved>()
   const [error, setError] = useState(''),
@@ -88,7 +89,7 @@ export default function ImportSheet({
     void run('正在读取书籍…', async (signal) => {
       if (input.size > MAX_BYTES) throw Error('请选择 24 MB 以内的书籍')
       const kind = input.name.split('.').at(-1)?.toLowerCase()
-      if (kind !== 'txt' && kind !== 'epub') throw Error('请选择 EPUB 或 TXT 文件')
+      if (kind !== 'txt' && kind !== 'epub' && kind !== 'md') throw Error('请选择 EPUB、TXT 或 Markdown 文件')
       const data = new Uint8Array(await input.arrayBuffer())
       signal.throwIfAborted()
       const title = input.name.replace(/\.[^.]+$/, '').trim() || input.name
@@ -191,10 +192,17 @@ export default function ImportSheet({
           >
             <Icon name="book" size={28} />
             <span>
-              导入书籍<small>EPUB、TXT{lib.platform.mobile ? '' : '，也可以直接拖到书架'}</small>
+              导入书籍<small>EPUB、TXT、Markdown{lib.platform.mobile ? '' : '，也可以直接拖到书架'}</small>
             </span>
             <Icon name="next" />
           </button>
+          {lib.platform.delivery && <button onClick={()=>void lib.platform.delivery!().catch(e=>setError(reason(e)))}>启用并打开本机投递目录</button>}
+          {lib.platform.inbox && <details><summary>Drive 文字收件</summary>
+            <p>开启后将读取私人表格中的完整文章，合并到当前账号书架。只向可信工具提供链接。</p>
+            <button onClick={()=>void lib.platform.inbox!(true).then(setInbox).catch(e=>setError(reason(e)))}>开启并获取链接</button>
+            <button onClick={()=>void lib.platform.inbox!(false).then(setInbox).catch(e=>setError(reason(e)))}>关闭收件</button>
+            {inbox && <input readOnly value={'https://docs.google.com/spreadsheets/d/'+inbox+'/edit'} onFocus={e=>e.target.select()}/>}
+          </details>}
           {form}
         </>
       )}

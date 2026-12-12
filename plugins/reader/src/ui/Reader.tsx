@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Library } from '../shared/library'
+import { Library, categoryOf, currentEditions } from '../shared/library'
 import { openDocument } from '../shared/document'
 import { chapterAt, describe, localDetails, progress, sourceName } from '../shared/details'
 import { bytes64, hash } from '../shared/types'
@@ -14,7 +14,7 @@ type Panel =
   | { name: 'add'; file?: File; generation: number }
   | { name: 'sync' }
   | { name: 'manage'; id: string }
-type Filter = '全部' | '书籍' | '文章' | '归档'
+type Filter = '书籍' | '小说' | '文章'
 export function Reader({ platform }: { platform: Platform }) {
   const [lib, setLib] = useState<Library>(),
     [error, setError] = useState(''),
@@ -61,7 +61,8 @@ function Shelf({ lib }: { lib: Library }) {
   const [reading, setReading] = useState<{ book: Book; doc: Document }>(),
     [panel, setPanel] = useState<Panel>()
   const [info, setInfo] = useState<Record<string, Details>>({})
-  const [filter, setFilter] = useState<Filter>('全部'),
+  const [filter, setFilter] = useState<Filter>('书籍'),
+    [picking,setPicking] = useState(false), [chosen,choose] = useState<string[]>([]),
     [search, setSearch] = useState(false),
     [query, setQuery] = useState('')
   const [link, setLink] = useState(''),
@@ -126,6 +127,7 @@ function Shelf({ lib }: { lib: Library }) {
       window.removeEventListener('online', reconnect)
     }
   }, [sync])
+  useEffect(()=>platform.delivered?.(()=>void lib.reload().then(revision).catch(note)),[lib,platform])
   function remember(book: Book, doc: Document) {
     void describe(platform, book, doc, lib).then((d) => {
       if (state.books[book.id]) setInfo((old) => ({ ...old, [book.id]: d }))
@@ -175,9 +177,9 @@ function Shelf({ lib }: { lib: Library }) {
   const reset = () => {
     setQuery('')
     setSearch(false)
-    setFilter('全部')
+    setFilter('书籍'); setPicking(false); choose([])
   }
-  const handlesBack = !!panel || search || filter !== '全部'
+  const handlesBack = !!panel || search || picking || filter !== '书籍'
   useEffect(() => {
     platform.showSwitcher?.(!reading && !panel)
   }, [platform, reading, panel])
@@ -250,19 +252,16 @@ function Shelf({ lib }: { lib: Library }) {
   }
   const archived = new Set(state.archived),
     cached = new Set(state.cached)
-  const all = Object.values(state.books).sort((a, b) => b.stamp - a.stamp)
+  const all = currentEditions(Object.values(state.books)).sort((a, b) => b.stamp - a.stamp)
+  const editions = new Map<string, number>()
+  for (const b of all) editions.set(b.documentId ?? b.id, (editions.get(b.documentId ?? b.id) ?? 0) + 1)
   const recent = state.last && state.books[state.last]
-  const active = all.filter((b) => !archived.has(b.id))
-  const resume =
-    filter === '全部' &&
-    !query &&
-    ((recent && !archived.has(recent.id) && recent) ||
-      active.find((b) => b.position) ||
-      (active.length === 1 && active[0]))
+  const active = all.filter(b => categoryOf(b) === filter && !archived.has(b.id))
+  const resume = filter !== '文章' && !query && !picking &&
+    ((recent && active.includes(recent) && recent) || active.find(b => b.position) || (active.length === 1 && active[0]))
   const visible = all.filter(
     (b) =>
-      (filter === '归档') === archived.has(b.id) &&
-      (filter === '全部' || filter === '归档' || (filter === '文章') === (b.kind === 'article')) &&
+      (!archived.has(b.id) && categoryOf(b) === filter) &&
       [b.title, info[b.id]?.author, sourceName(b.source), info[b.id]?.excerpt].some((t) =>
         t?.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
       ),
@@ -271,8 +270,8 @@ function Shelf({ lib }: { lib: Library }) {
   if (state.sort === 'progress')
     visible.sort((a, b) => (progress(b, info[b.id]) ?? -1) - (progress(a, info[a.id]) ?? -1))
   const rest = visible.filter((b) => !resume || b.id !== resume.id)
-  const books = rest.filter((b) => b.kind !== 'article'),
-    articles = rest.filter((b) => b.kind === 'article')
+  const books = rest.filter((b) => categoryOf(b) !== '文章'),
+    articles = rest.filter((b) => categoryOf(b) === '文章')
   const managed = panel?.name === 'manage' && state.books[panel.id]
   const status = busy
     ? '正在同步…'
@@ -289,21 +288,22 @@ function Shelf({ lib }: { lib: Library }) {
     const { id, title, kind, position } = book,
       detail = info[id],
       onDisk = cached.has(id),
-      web = kind === 'article'
+      web = categoryOf(book) === '文章'
     const percent = progress(book, detail),
       chapter = position && detail?.toc[chapterAt(detail.toc, position.paragraph)]?.label
     const label = web ? sourceName(book.source) : detail?.author
     const subtitle = position ? chapter || '第 ' + (position.paragraph + 1) + ' 段' : detail?.opening
     const stateText = loading === id ? (onDisk ? '正在打开…' : '正在下载…') : onDisk ? '可离线' : '点击下载'
     return (
-      <div key={id} className={lead ? s.resume : web ? s.post : s.volume}>
+      <div key={id} data-section={categoryOf(book)} className={lead ? s.resume : web ? s.post : s.volume}>
+        {picking && <input type="checkbox" aria-label={'选择'+title} checked={chosen.includes(id)} onChange={e=>choose(e.target.checked?[...chosen,id]:chosen.filter(x=>x!==id))} />}
         <button
           className={s.entry}
           disabled={!!loading}
           aria-label={(lead ? (position ? '继续阅读' : '打开') : '阅读') + '《' + title + '》'}
           onClick={() => void open(id)}
         >
-          <Cover book={book} details={detail} />
+          {(!web || detail?.image) && <Cover book={book} details={detail} />}
           <span className={s.copy}>
             {lead && (
               <span className={s.kicker}>
@@ -313,7 +313,12 @@ function Shelf({ lib }: { lib: Library }) {
             )}
             <strong title={title}>{title}</strong>
             {label && <span className={s.byline}>{label}</span>}
-            {web && detail?.excerpt && !lead && <span className={s.summary}>{detail.excerpt}</span>}
+            {categoryOf(book)==='书籍' && detail?.toc.length ? <span className={s.byline}>目录 · {detail.toc.length} 节</span> : null}
+            {web && <span className={s.summary}>{detail?.excerpt || detail?.opening || '下载后可离线阅读'}</span>}
+            {web && <span className={s.byline}>{new Date(book.stamp).toLocaleDateString()}　{detail ? '约 '+Math.max(1,Math.ceil(detail.length/12))+' 分钟' : '待下载'}　{book.tags?.join(' · ')}</span>}
+            {!lead && categoryOf(book)==='小说' && <span className={s.chapter}>{subtitle || '从序章开始'}</span>}
+            {(editions.get(book.documentId ?? id) ?? 0) > 1 && <span className={s.byline}>同版内容冲突 · {id.slice(0,6)}，请比较后投递新版</span>}
+            {book.relocated && <span className={s.byline}>内容有更新，请核对续读位置</span>}
             {lead && web && (!chapter || chapter === title) && detail?.excerpt ? (
               <span className={s.summary}>{detail.excerpt}</span>
             ) : (
@@ -393,7 +398,7 @@ function Shelf({ lib }: { lib: Library }) {
           hidden
           type="file"
           ref={input}
-          accept=".epub,.txt,application/epub+zip,text/plain"
+          accept=".epub,.txt,.md,text/markdown,application/epub+zip,text/plain"
           onChange={(e) => {
             const file = e.currentTarget.files?.[0]
             e.currentTarget.value = ''
@@ -438,6 +443,12 @@ function Shelf({ lib }: { lib: Library }) {
               </button>
             )}
           </header>
+          <nav aria-label="阅读分类" className={s.tabs}>
+            {(['书籍','小说','文章'] as const).map(f=>
+              <button key={f} aria-pressed={filter===f} onClick={()=>{setFilter(f);choose([]);setPicking(false)}}>{f}</button>)}
+            {!!visible.length && filter==='书籍' && <button onClick={()=>{setPicking(!picking);choose([])}}>{picking?'取消':'多选'}</button>}
+            {picking && <button disabled={!chosen.length} onClick={()=>void lib.classify(chosen,'小说').then(()=>{setPicking(false);choose([]);setFilter('小说');revision();schedule()}).catch(note)}>移到小说</button>}
+          </nav>
           {search && (
             <div className={s.line}>
               <input
@@ -467,8 +478,8 @@ function Shelf({ lib }: { lib: Library }) {
               <h2>把想读的放在这里</h2>
               <p className={s.sub}>
                 {platform.mobile
-                  ? '从手机选择 EPUB、TXT，或收藏网页文章。'
-                  : '拖入 EPUB、TXT 文件，或粘贴文章链接。'}
+                  ? '从手机选择 EPUB、TXT、Markdown，或收藏网页文章。'
+                  : '拖入 EPUB、TXT、Markdown 文件，或粘贴文章链接。'}
               </p>
               {start}
               {config.provider === 'local' && (
@@ -481,16 +492,8 @@ function Shelf({ lib }: { lib: Library }) {
           ) : (
             <>
               {resume && item(resume, true)}
-              {(all.length > 1 || archived.size > 0 || filter !== '全部') && (
+              {visible.length>1 && (
                 <div className={s.tabs}>
-                  {(['全部', '书籍', '文章', '归档'] as const).map(
-                    (f) =>
-                      (f !== '归档' || archived.size > 0) && (
-                        <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>
-                          {f}
-                        </button>
-                      ),
-                  )}
                   <label title="排序">
                     <Icon name="sort" size={18} />
                     <select
@@ -511,7 +514,7 @@ function Shelf({ lib }: { lib: Library }) {
                 </div>
               )}
               <div className={s.collection} data-mixed={!!books.length && !!articles.length}>
-                {!!books.length && <div className={s.volumes}>{books.map((b) => item(b))}</div>}
+                {!!books.length && <div data-section={filter} className={s.volumes}>{books.map((b) => item(b))}</div>}
                 {!!articles.length && <div className={s.posts}>{articles.map((b) => item(b))}</div>}
               </div>
               {!rest.length && (
@@ -519,17 +522,9 @@ function Shelf({ lib }: { lib: Library }) {
                   {!visible.length && (
                     <>
                       <p>
-                        {query
-                          ? '没有找到匹配的内容'
-                          : filter === '全部'
-                            ? '所有内容都已归档'
-                            : '这里还没有' + filter}
+                        {query ? '没有找到匹配的内容' : '这里还没有' + filter}
                       </p>
-                      {filter === '全部' && !query ? (
-                        <button onClick={() => setFilter('归档')}>查看归档</button>
-                      ) : (
-                        <button onClick={reset}>查看全部</button>
-                      )}
+                      {query && <button onClick={reset}>清除搜索</button>}
                     </>
                   )}
                   {!query && start}
@@ -552,7 +547,7 @@ function Shelf({ lib }: { lib: Library }) {
           setLocked={setLocked}
           added={(book, doc) => {
             if (doc) remember(book, doc)
-            reset()
+            reset(); setFilter(categoryOf(book))
             revision()
             schedule()
           }}
@@ -566,6 +561,7 @@ function Shelf({ lib }: { lib: Library }) {
           target={syncTarget}
           config={config}
           info={status}
+          recoverArchive={archived.size ? ()=>void lib.prefs({archived:[]}).then(()=>{revision();close()}).catch(note) : undefined}
           recover={state.removed?.length ? () => {
             void lib.allowCloudCopies().then(() => sync()).catch(e => setSyncError(reason(e)))
           } : undefined}
@@ -579,7 +575,7 @@ function Shelf({ lib }: { lib: Library }) {
       {managed && (
         <ManageSheet
           book={managed}
-          archived={archived.has(managed.id)}
+          classify={async category=>{await lib.classify([managed.id],category);schedule();revision();setFilter(category)}}
           cached={cached.has(managed.id)}
           download={() => void open(managed.id, true)}
           close={close}
@@ -600,12 +596,7 @@ function Shelf({ lib }: { lib: Library }) {
               setLocked(false)
             }
           }}
-          archive={async () => {
-            archived.delete(managed.id)
-            await lib.prefs({ archived: [...archived] })
-            if (!archived.size) reset()
-            close()
-          }}
+
         />
       )}
       {reading && (

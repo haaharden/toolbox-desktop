@@ -1,6 +1,6 @@
 import { zipSync, strToU8 } from 'fflate'
 export const png =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/w8AAgMBApF3btUAAAAASUVORK5CYII='
+  'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAfklEQVR4nNXOQREAIAzAsK6m0YJbRPDYNQoy3EOZxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmcxEmc24FfD4VaAZDzZ8xjAAAAAElFTkSuQmCC'
 export function sampleEpub() {
   const x = 'http://www.w3.org/1999/xhtml'
   const xml: Record<string, string> = {

@@ -38,6 +38,7 @@ const platform: Platform = {
   write: (key, data, change) => rpc('write', { key, data, change }),
   cloudBook: (key) => rpc('cloudBook', key),
   cloudSync: () => rpc('cloudSync'),
+  inbox: enable => rpc('inbox',enable),
   config: () => rpc('config'),
   configure: (s) => rpc('configure', s),
   request: (channel, request) => rpc('request', { channel, request }),

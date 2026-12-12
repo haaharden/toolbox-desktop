@@ -14,12 +14,18 @@ export async function hash(bytes: Uint8Array<ArrayBuffer>) {
     b.toString(16).padStart(2, '0'),
   ).join('')
 }
-export type Kind = 'epub' | 'txt' | 'article'
+export type Category = '书籍' | '小说' | '文章'
+export type Kind = 'epub' | 'txt' | 'article' | 'md'
 export type Position = { spine: string; anchor: string; paragraph: number; offset: number }
 export type Book = {
   v: 1
   kind: Kind
   id: string
+  category?: Category
+  documentId?: string
+  edition?: number
+  tags?: string[]
+  relocated?: boolean
   title: string
   source: string
   stamp: number
@@ -71,13 +77,14 @@ export type ResponseData = { status: number; url: string; type: string; body: st
 export type Config = {
   managed?: boolean
   connection?: string
-  provider: 'local' | 'dav' | 'drive'
-  endpoint?: string
-  username?: string
+  provider: 'local' | 'drive'
 }
-export type Settings = Config & { password?: string }
+export type Settings = Config
 export type ShelfChange = { before: string[]; remove?: string; revision?: string }
 export interface Platform {
+  delivered?(handler:()=>void):()=>void
+  delivery?():Promise<void>
+  inbox?(enable:boolean):Promise<string>
   read(key: string): Promise<string | null>
   write(key: string, data: string, change?: ShelfChange): Promise<void>
   config(): Promise<Config>

@@ -183,7 +183,7 @@ export default function Reading({ doc, book, platform, appearance, move, prefs, 
     timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const start = useRef<{ x: number; y: number; t: number; selected: boolean } | undefined>(undefined),
     zoom = useCallback((src: string, alt: string) => setImage({ src, alt }), [])
-  const article = book.kind === 'article'
+  const article = book.category ? book.category === '文章' : book.kind === 'article'
   const chapters =
     doc.toc.length && doc.toc[0]!.paragraph === 0 ? doc.toc : [{ label: doc.title, paragraph: 0 }, ...doc.toc]
   const current = chapterAt(chapters, seek ?? index),
@@ -395,7 +395,7 @@ export default function Reading({ doc, book, platform, appearance, move, prefs, 
         >
           {article && (
             <header className={r.mast}>
-              <span>{sourceName(book.source)}</span>
+              {book.source && <details><summary>{sourceName(book.source)} · 查看来源</summary><p style={{overflowWrap:'anywhere',userSelect:'text'}}>{book.source}</p></details>}
               <h1>{doc.title}</h1>
             </header>
           )}

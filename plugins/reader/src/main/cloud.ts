@@ -46,7 +46,7 @@ export async function readShelf(ctx: PluginHostContext) {
   tail = run.then(() => {}, () => {})
   return run
 }
-async function update(ctx: PluginHostContext, change: (s: State) => State, remove?: string) {
+export async function update(ctx: PluginHostContext, change: (s: State) => State, remove?: string) {
   const run = tail.then(async () => {
     const file = join(ctx.dataDir, 'shelf'), tmp = file + '.' + randomUUID()
     const old = await load(ctx)
@@ -83,6 +83,7 @@ export async function saveShelf(ctx: PluginHostContext, encoded: string, change?
         (id !== undefined && (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id) || !disk.books[id] ||
           disk.revisions[id] !== change?.revision || s.books[id] || !s.removed?.includes(id))))
       throw Error('书架已更新，请同步后重试')
+    s.cached = [...new Set([...s.cached,...disk.cached.filter(key=>key!==id && !s.removed?.includes(key))])]
     for (const book of Object.values(disk.books)) if (book.id !== id) accept(s, book, disk.revisions[book.id]!)
     return s
   }, change?.remove)
@@ -129,13 +130,33 @@ export function readerScope(ctx: PluginHostContext, pauseDav: () => Promise<{con
     },
     committed: async () => { await source?.finish() },
     snapshot: async () => project(await load(ctx)),
+    details: (saved,files) => Object.values((saved as Library).books).map(book=>{
+      const category=book.category ?? (book.kind==='article'?'文章':'书籍')
+      const code=['书籍','小说','文章'].indexOf(category)
+      const file=Object.keys(files).filter(id=>files[id]==='b-'+book.id).sort()[0]
+      if (code<0 || !file) throw Error('未找到已验证的正文')
+      const content=[book.title,'版本 '+(book.edition??1),book.source,'https://drive.google.com/file/d/'+file+'/view'].join('\n')
+      return {path:['阅读',category],key:'reader.'+code+'.'+book.id,title:'来源 '+book.id.slice(0,12)+'.txt',content}
+    }),
     describe: raw => Object.keys((raw as Library).books).length + ' 本书与阅读位置',
     async reconcile(local, _, first, files, restore) {
       const data: Library = structuredClone(local as Library)
       const names = new Set(files.names())
-      source = await pauseDav()
-      const dav = source ? await legacyDav(data, source.connection, request, files.check) : undefined
+      source = first && files.importLegacy ? await pauseDav() : undefined
+      if(first && files.importLegacy && !source) throw Error('未找到可迁入的原书库')
+      const original:Library = {books:{},revisions:{}}
+      const dav = source ? await legacyDav(original, source.connection, request, files.check) : undefined
+      if (dav) {
+        if (!dav.titles.size) throw Error('未找到可读的原书库')
+        for (const book of Object.values(original.books)) {
+          const key='b-'+book.id
+          await files.preserve?.(key,await dav.read(key))
+          accept(data,book,original.revisions[book.id]!)
+        }
+        await files.archive?.('webdav',original)
+      }
       const disk = await load(ctx)
+      if (first || restore) await files.archive?.('device',{removed:disk.removed??[],cached:disk.cached,seen:disk.seen})
       const removed = new Set(disk.removed)
       const seen = new Set(first ? [] : disk.seen)
       for (const key of names) {
@@ -156,12 +177,16 @@ export function readerScope(ctx: PluginHostContext, pauseDav: () => Promise<{con
         const body = 'b-' + book.id
         if (!names.has(body)) {
           const bytes = await readFile(join(ctx.dataDir, body)).catch(e => {
-            if (e.code !== 'ENOENT' || !dav) throw e
-            return dav.read(body)
+            if (e.code !== 'ENOENT') throw e
+            return files.recover?.(body).then(saved=>saved ?? dav?.read(body)) ?? dav?.read(body)
           })
           if ((await load(ctx)).removed?.includes(book.id)) throw Error('书架已更新，请重试')
+          if (!bytes || sha(bytes)!==book.id) throw Error('缺少正文，请找回原件')
           await files.put(body, bytes)
-        } else if (dav?.titles.has(book.id)) await files.read(body)
+        } else if ((first && ((local as Library).books[book.id] || dav?.titles.has(book.id))) || restore) {
+          const bytes=await files.read(body)
+          await files.preserve?.(body,bytes)
+        }
         if (!names.has('r-' + data.revisions[book.id])) {
           const bytes = Buffer.from(JSON.stringify(book)), rev = sha(bytes)
           if ((await load(ctx)).removed?.includes(book.id)) throw Error('书架已更新，请重试')
@@ -169,7 +194,9 @@ export function readerScope(ctx: PluginHostContext, pauseDav: () => Promise<{con
           data.revisions[book.id] = rev
         }
       }
-      return { ...data, removed: disk.removed, seen: files.names().filter(n => n.startsWith('r-')) }
+      // A concurrent revision discovered after the initial scan has not been merged yet.
+      for (const rev of Object.values(data.revisions)) names.add('r-'+rev)
+      return { ...data, removed: disk.removed, seen: [...names].filter(n => n.startsWith('r-')) }
     },
     apply: (before, result, check) => update(ctx, s => {
       check()

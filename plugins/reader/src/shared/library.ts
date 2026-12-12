@@ -1,4 +1,3 @@
-import { Remote } from './remote'
 import { base64, bytes64, hash, json64, jsonBytes, MAX_BYTES, parse64 } from './types'
 import type { Appearance, Book, Kind, Platform, Position } from './types'
 
@@ -19,7 +18,11 @@ export function validBook(value: Book) {
   return (
     value?.v === 1 &&
     /^[a-f0-9]{64}$/.test(value.id) &&
-    ['txt', 'epub', 'article'].includes(value.kind) &&
+    ['txt', 'epub', 'article', 'md'].includes(value.kind) &&
+    (!value.category || ['书籍','小说','文章'].includes(value.category)) &&
+    (!value.documentId || /^[a-zA-Z0-9_-]{1,96}$/.test(value.documentId)) &&
+    (value.edition === undefined || Number.isSafeInteger(value.edition) && value.edition > 0) &&
+    (value.tags===undefined || Array.isArray(value.tags) && value.tags.length<=12 && value.tags.every(x=>typeof x==='string' && x.length<=32)) &&
     typeof value.title === 'string' &&
     typeof value.source === 'string' &&
     Number.isSafeInteger(value.stamp) &&
@@ -38,6 +41,16 @@ export function wins(next: Book, nextHash: string, old?: Book, oldHash = '') {
     (next.stamp === old.stamp &&
       (next.device > old.device || (next.device === old.device && nextHash > oldHash)))
   )
+}
+export const categoryOf = (book:Book) => book.category ?? (book.kind === 'article' ? '文章' : '书籍')
+export function currentEditions(books:Book[]) {
+  const latest = new Map<string,number>()
+  for (const book of books) {
+    const key = book.documentId ?? book.id
+    latest.set(key,Math.max(latest.get(key) ?? 0, book.edition ?? 1))
+  }
+  // Divergent editions delivered offline remain individually readable for comparison.
+  return books.filter(book => (book.edition ?? 1) === latest.get(book.documentId ?? book.id))
 }
 export class Library {
   private queue = Promise.resolve()
@@ -86,7 +99,14 @@ export class Library {
   saveIndex(id: string, save: () => Promise<void>) {
     return this.locked(async () => { if (this.state.books[id]) await save() })
   }
-  remove(id: string) {
+  async remove(id:string) {
+    const book = this.state.books[id]
+    if (book) for (const previous of Object.values(this.state.books)) {
+      if ((previous.documentId ?? previous.id) === (book.documentId ?? id) && (previous.edition ?? 1) < (book.edition ?? 1)) await this.removeEdition(previous.id)
+    }
+    await this.removeEdition(id)
+  }
+  private removeEdition(id: string) {
     return this.locked(async () => {
       if (!this.state.books[id] || !/^[a-f0-9]{64}$/.test(id)) throw Error('书架已变化，请重新打开')
       const before = this.state.removed ?? [], revision = this.state.revisions[id]
@@ -148,9 +168,18 @@ export class Library {
       const book = this.state.books[id]
       if (!book || JSON.stringify(position) === JSON.stringify(book.position)) return
       const stamp = Math.max(when, (book.device === device ? book.stamp : observed) + 1)
-      const next = { ...book, position, device, stamp }
+      const next = { ...book, position, device, stamp, ...(book.relocated ? {relocated:false} : {}) }
       const key = await hash(jsonBytes(next))
       if (wins(next, key, book, this.state.revisions[id])) await this.record(next)
+    })
+  }
+  classify(ids:string[], category: NonNullable<Book['category']>) {
+    return this.locked(async () => {
+      for (const id of ids) {
+        const old = this.state.books[id]
+        if (!old || categoryOf(old)===category) continue
+        await this.record({...old,category,device:this.state.device,stamp:Math.max(old.stamp+1,Date.now())})
+      }
     })
   }
   rename(id: string, name: string) {
@@ -183,9 +212,7 @@ export class Library {
       }
       const config = await this.platform.config()
       if (config.provider === 'local') throw Error('本机缺少正文，请连接原同步源下载')
-      const remote = new Remote(this.platform, config)
-      if (!config.managed) await remote.list()
-      const data = config.managed ? await this.platform.cloudBook!(name) : await remote.get(name),
+      const data = await this.platform.cloudBook!(name),
         bytes = bytes64(data)
       if ((await hash(bytes)) !== id) throw Error('下载内容校验失败，请检查服务器并重试')
       await this.platform.write(name, data)
@@ -203,65 +230,14 @@ export class Library {
   private async exchange() {
     const config = await this.platform.config()
     if (config.provider === 'local') throw Error('请先在同步设置中连接书库')
-    if (config.managed) {
-      await this.platform.cloudSync!()
-      await this.locked(async () => {
+    await this.platform.cloudSync!()
+    await this.reload()
+  }
+  reload() {
+      return this.locked(async () => {
         const { state } = await Library.load(this.platform)
         for (const key of Object.keys(this.state)) Reflect.deleteProperty(this.state, key)
         Object.assign(this.state, state)
       })
-      return
-    }
-    const remote = new Remote(this.platform, config, this.state.device),
-      names = await remote.list()
-    const seen = new Set(this.state.seen),
-      incoming: { book: Book; key: string }[] = []
-    for (const name of names) {
-      if (!name.startsWith('r-') || seen.has(name)) continue
-      const data = await remote.get(name),
-        key = await hash(bytes64(data))
-      if ('r-' + key !== name) throw Error('书目记录校验失败，请检查远端文件')
-      const book = parse64(data) as Book
-      if (book.v !== 1) continue
-      if (!validBook(book)) throw Error('远端书目格式无效')
-      incoming.push({ book, key })
-      seen.add(name)
-    }
-    const books = await this.locked(async () => {
-      for (const { book, key } of incoming) {
-        if (this.state.removed?.includes(book.id)) continue
-        if (wins(book, key, this.state.books[book.id], this.state.revisions[book.id])) {
-          this.state.books[book.id] = book
-          this.state.revisions[book.id] = key
-        }
-      }
-      this.state.seen = [...seen]
-      await this.save()
-      return Object.values(this.state.books).map((book) => ({
-        book,
-        key: 'r-' + this.state.revisions[book.id],
-      }))
-    })
-    for (const { book, key } of books) {
-      const current = () => this.state.books[book.id] === book
-      if (!current()) continue
-      const blob = 'b-' + book.id
-      if (remote.has(key) && remote.has(blob)) continue
-      if (!remote.has(blob)) {
-        const data = await this.platform.read(blob)
-        if (!data) throw Error('本机缺少正文，请重新导入后同步')
-        if ((await hash(bytes64(data))) !== book.id) throw Error('本地书籍校验失败，请重新导入')
-        if (!current()) continue
-        await remote.put(blob, data)
-      }
-      if (!current()) continue
-      await remote.put(key, json64(book))
-      seen.add(key)
-    }
-    await this.locked(async () => {
-      this.state.synced = Date.now()
-      this.state.seen = [...seen]
-      await this.save()
-    })
   }
 }
