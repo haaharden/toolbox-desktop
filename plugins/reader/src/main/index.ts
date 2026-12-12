@@ -1,5 +1,4 @@
-import { lookup } from 'node:dns/promises'
-import { isIP } from 'node:net'
+import { articleNetwork } from './articleNetwork'
 import { request as http } from 'node:http'
 import { request as https } from 'node:https'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -18,20 +17,6 @@ function key(value: unknown) {
   if (typeof value !== 'string' || !/^(shelf|[bm]-[a-f0-9]{64})$/.test(value)) throw Error('无效的书库文件')
   return value
 }
-function publicAddress(ip: string) {
-  if (ip.includes(':')) return /^[23][0-9a-f]{3}:/i.test(ip) && !/^2001:db8:/i.test(ip)
-  const [a = 0, b = 0] = ip.split('.').map(Number)
-  return (
-    a > 0 &&
-    a < 224 &&
-    ![10, 127].includes(a) &&
-    !(a === 169 && b === 254) &&
-    !(a === 172 && b >= 16 && b <= 31) &&
-    !(a === 192 && [0, 168].includes(b)) &&
-    !(a === 100 && b >= 64 && b <= 127) &&
-    !(a === 198 && [18, 19].includes(b))
-  )
-}
 async function wire(
   url: URL,
   method: string,
@@ -40,15 +25,7 @@ async function wire(
   article: boolean,
 ): Promise<ResponseData & { location?: string }> {
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw Error('地址无效')
-  const host = url.hostname.replace(/^\[|\]$/g, '')
-  const addresses = article ? await lookup(host, { all: true }) : []
-  if (
-    article &&
-    (!addresses.length ||
-      addresses.some((a) => !publicAddress(a.address)) ||
-      (isIP(host) && !publicAddress(host)))
-  )
-    throw Error('请使用公开文章地址')
+  const network = article ? articleNetwork(url) : {}
   return new Promise((resolve, reject) => {
     const req = (url.protocol === 'https:' ? https : http)(
       url,
@@ -56,12 +33,7 @@ async function wire(
         method,
         headers,
         agent: false,
-        ...(article
-          ? {
-              family: addresses[0]!.family,
-              lookup: (_h, _o, cb) => cb(null, addresses[0]!.address, addresses[0]!.family),
-            }
-          : {}),
+        ...network,
         signal: AbortSignal.timeout(30000),
       },
       (res) => {
