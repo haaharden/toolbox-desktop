@@ -5,16 +5,18 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
+import com.self.phonetodo.permission.XiaomiPermissionHelper
 import com.self.phonetodo.data.TodoRepository
+import com.self.phonetodo.domain.AlarmDelivery
+import com.self.phonetodo.domain.scheduleWithFallback
 import com.self.phonetodo.model.PhoneTodoComponentNames
 import com.self.phonetodo.model.Todo
 import com.self.phonetodo.model.TodoData
 import com.self.toolbox.pluginapi.HostComponentBridge
 
 /**
- * Uses AlarmManager.setAlarmClock() so Android Doze and Xiaomi HyperOS
- * wake the device reliably at the exact reminder timestamp.
+ * Reserve the system alarm clock for explicit strong reminders. Ordinary notifications
+ * use exact wakeups when available without appearing as the phone's next alarm.
  *
  * Lock discipline: [scheduleLock] only guards AlarmManager updates and NEVER wraps
  * callbacks into [TodoRepository], eliminating AB-BA deadlock risk.
@@ -54,13 +56,14 @@ class ReminderScheduler(
             for (todo in activePending) {
                 val nextAt = todo.reminder?.nextAt ?: continue
                 if (nextAt <= now) {
-                    cancelAlarm(todo.id)
+                    // Repository edits must not cancel a delayed alarm before Android delivers it.
                     if (fireMissed) {
+                        cancelAlarm(todo.id)
                         collected += todo to nextAt
                     }
                     continue
                 }
-                scheduleExactAlarm(todo.id, nextAt)
+                scheduleTodo(todo.id, nextAt, todo.strongAlert)
             }
             collected
         }
@@ -77,7 +80,6 @@ class ReminderScheduler(
             NotificationHelper.showTodoReminder(
                 context = context,
                 todo = fired,
-                late = delayMs > 90_000L,
                 delayMs = delayMs,
             )
         }
@@ -145,8 +147,7 @@ class ReminderScheduler(
         }
         val midnight = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         val next = minOf(midnight, due.filter { it.at > now }.minOfOrNull { it.at } ?: midnight)
-        val show = PendingIntent.getActivity(context, DAILY_REQ_CODE, Intent().setClassName(context.packageName, PhoneTodoComponentNames.MAIN_ACTIVITY), PendingIntent.FLAG_IMMUTABLE)
-        scheduleTrigger(next, show, alarm)
+        scheduleTrigger(next, null, alarm)
     }
 
     fun cancelAll() = synchronized(scheduleLock) {
@@ -162,9 +163,9 @@ class ReminderScheduler(
     }
 
     /** Schedules a real AlarmManager wake-up in [delaySeconds] so the user can lock the screen and test HyperOS delivery. */
-    fun scheduleDelayedTestStrongAlert(delaySeconds: Long = 15L) {
-        val bridge = HostComponentBridge.getOrNull() ?: return
-        if (!isActive()) return
+    internal fun scheduleDelayedTestStrongAlert(delaySeconds: Long = 15L): AlarmDelivery {
+        val bridge = HostComponentBridge.getOrNull() ?: return AlarmDelivery.FAILED
+        if (!isActive()) return AlarmDelivery.FAILED
         val triggerAtMs = System.currentTimeMillis() + delaySeconds.coerceAtLeast(3L) * 1_000L
         val fireIntent = PendingIntent.getBroadcast(
             context,
@@ -181,13 +182,15 @@ class ReminderScheduler(
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        synchronized(scheduleLock) { if (isActive()) scheduleTrigger(triggerAtMs, showIntent, fireIntent) }
+        return synchronized(scheduleLock) {
+            if (isActive()) scheduleTrigger(triggerAtMs, showIntent, fireIntent) else AlarmDelivery.FAILED
+        }
     }
 
     private fun alarmIntentUri(todoId: String): Uri =
         Uri.parse("toolbox-todo://alarm/${Uri.encode(todoId)}")
 
-    private fun scheduleExactAlarm(todoId: String, triggerAtMs: Long) {
+    private fun scheduleTodo(todoId: String, triggerAtMs: Long, strong: Boolean) {
         val bridge = HostComponentBridge.getOrNull() ?: return
         val fireIntent = PendingIntent.getBroadcast(
             context,
@@ -200,7 +203,7 @@ class ReminderScheduler(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val showIntent = PendingIntent.getActivity(
+        val showIntent = if (!strong) null else PendingIntent.getActivity(
             context,
             requestCodeFor(todoId) + 1,
             Intent().apply {
@@ -215,25 +218,14 @@ class ReminderScheduler(
         scheduleTrigger(triggerAtMs, showIntent, fireIntent)
     }
 
-    private fun scheduleTrigger(triggerAtMs: Long, showIntent: PendingIntent, fireIntent: PendingIntent) {
-        val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            alarmManager.canScheduleExactAlarms()
-        } else {
-            true
-        }
-
-        runCatching {
-            if (canExact) {
-                // setAlarmClock has the highest wake priority across MIUI/HyperOS/Doze
-                alarmManager.setAlarmClock(
-                    AlarmManager.AlarmClockInfo(triggerAtMs, showIntent),
-                    fireIntent,
-                )
-            } else {
-                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, fireIntent)
-            }
-        }
-    }
+    private fun scheduleTrigger(triggerAtMs: Long, showIntent: PendingIntent?, fireIntent: PendingIntent) =
+        scheduleWithFallback(
+            strong = showIntent != null,
+            canExact = XiaomiPermissionHelper.hasExactAlarmPermission(context),
+            alarmClock = { alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAtMs, requireNotNull(showIntent)), fireIntent) },
+            exact = { alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, fireIntent) },
+            approximate = { alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, fireIntent) },
+        )
 
     fun cancelAlarm(todoId: String) {
         val bridge = HostComponentBridge.getOrNull() ?: return

@@ -52,7 +52,7 @@ class ReminderBroadcastDelegate : TodoReminderBroadcastHandler {
                 if (todo.strongAlert) {
                     StrongAlertAudioController.acquireCpuWakeLockBriefly(context)
                 }
-                NotificationHelper.showTodoReminder(context, todo, late = false, delayMs = 0L)
+                NotificationHelper.showTodoReminder(context, todo, delayMs = (System.currentTimeMillis() - firedAt).coerceAtLeast(0L))
             }
 
             ReminderIntentConstants.ACTION_MARK_DONE -> {

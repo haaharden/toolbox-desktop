@@ -25,6 +25,8 @@ data class PermissionCheckItem(
 )
 
 object XiaomiPermissionHelper {
+    const val CHANNEL_REMINDER = "phone_todo_reminder_v2"
+    const val CHANNEL_STRONG_ALERT = "phone_todo_strong_alert_v3"
 
     fun isXiaomiDevice(): Boolean {
         val brand = Build.BRAND.lowercase()
@@ -50,7 +52,7 @@ object XiaomiPermissionHelper {
     fun hasExactAlarmPermission(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        return am.canScheduleExactAlarms()
+        return runCatching { am.canScheduleExactAlarms() }.getOrDefault(false)
     }
 
     fun hasOverlayPermission(context: Context): Boolean = Settings.canDrawOverlays(context)
@@ -74,7 +76,42 @@ object XiaomiPermissionHelper {
     fun hasFullScreenIntentPermission(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        return nm.canUseFullScreenIntent()
+        return runCatching { nm.canUseFullScreenIntent() }.getOrDefault(false)
+    }
+
+    private fun channelCheck(context: Context, strong: Boolean): PermissionCheckItem {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = if (strong) CHANNEL_STRONG_ALERT else CHANNEL_REMINDER
+        val importance = manager.getNotificationChannel(channel)?.importance
+        val label = if (strong) "闹钟强提醒" else "普通提醒"
+        val blocked = importance == null || importance == NotificationManager.IMPORTANCE_NONE
+        val reduced = strong && importance != null && importance < NotificationManager.IMPORTANCE_HIGH
+        return PermissionCheckItem(
+            id = channel,
+            title = "$label 通知类别",
+            subtitle = when {
+                blocked -> "请开启「$label」通知类别，否则无法送达"
+                reduced -> "请允许强提醒横幅通知，否则可能无法在锁屏时弹出"
+                strong -> "按闹钟音量响铃并振动，最长 60 秒"
+                else -> "到点发一次通知，声音和振动由系统通知设置决定"
+            },
+            granted = !blocked && !reduced,
+            requiredFor = label,
+        )
+    }
+
+    fun reminderIssue(context: Context, strong: Boolean): PermissionCheckItem? {
+        if (!hasNotificationPermission(context)) return PermissionCheckItem(
+            "notification", "通知", "通知已关闭，提醒无法送达", false, "提醒",
+        )
+        channelCheck(context, strong).takeIf { it.granted == false }?.let { return it }
+        if (!hasExactAlarmPermission(context)) return PermissionCheckItem(
+            "exact_alarm", "精确闹钟", "未允许精确闹钟，到点提醒可能延迟", false, "提醒",
+        )
+        if (strong && !hasFullScreenIntentPermission(context)) return PermissionCheckItem(
+            "fullscreen", "锁屏提醒", "未允许全屏通知，锁屏时可能仅响铃并显示通知", false, "强提醒",
+        )
+        return null
     }
 
     fun getCheckList(context: Context): List<PermissionCheckItem> {
@@ -82,16 +119,18 @@ object XiaomiPermissionHelper {
             PermissionCheckItem(
                 id = "notification",
                 title = "通知权限",
-                subtitle = "显示待办准点提醒与强提醒通知",
+                subtitle = "普通提醒和闹钟强提醒都需要通知权限",
                 granted = hasNotificationPermission(context),
                 requiredFor = "核心提醒",
             ),
+            channelCheck(context, false),
+            channelCheck(context, true),
             PermissionCheckItem(
                 id = "exact_alarm",
-                title = "精准闹钟权限",
-                subtitle = "允许息屏休眠时准点触发待办提醒",
+                title = "精确闹钟权限",
+                subtitle = "未开启时改用非精确定时，两种提醒都可能延迟",
                 granted = hasExactAlarmPermission(context),
-                requiredFor = "绝不漏发通知",
+                requiredFor = "准点提醒",
             ),
             PermissionCheckItem(
                 id = "overlay",
@@ -117,7 +156,7 @@ object XiaomiPermissionHelper {
             PermissionCheckItem(
                 id = "fullscreen",
                 title = "锁屏强提醒（全屏通知）",
-                subtitle = "重要待办到点时在锁屏界面直接亮屏提醒",
+                subtitle = "允许闹钟强提醒在锁屏时弹出。普通提醒不打开全屏。",
                 granted = hasFullScreenIntentPermission(context),
                 requiredFor = "重要待办强提醒",
             ),
@@ -145,6 +184,13 @@ object XiaomiPermissionHelper {
 
     fun openPermissionPage(context: Context, id: String) {
         val launched = when (id) {
+            CHANNEL_REMINDER, CHANNEL_STRONG_ALERT -> startSafe(
+                context,
+                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    putExtra(Settings.EXTRA_CHANNEL_ID, id)
+                },
+            )
             "notification" -> startSafe(
                 context,
                 Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {

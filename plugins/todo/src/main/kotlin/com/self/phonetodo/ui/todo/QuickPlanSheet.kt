@@ -27,6 +27,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.self.phonetodo.domain.PlannerEngine
+import com.self.phonetodo.domain.ReminderCalculator
+import com.self.phonetodo.domain.ReminderMode
+import com.self.phonetodo.model.RepeatKind
 import com.self.phonetodo.model.PlanScope
 import com.self.phonetodo.model.Todo
 import com.self.phonetodo.ui.components.TodoHaptics
@@ -49,6 +52,7 @@ private data class QuickDateOption(
 fun QuickPlanDialog(
     todo: Todo,
     todayKey: String,
+    onEditReminder: () -> Unit,
     onSelectPlan: (PlanScope, String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -87,6 +91,17 @@ fun QuickPlanDialog(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                todo.reminder?.let { reminder ->
+                    val mode = ReminderMode.of(true, todo.strongAlert)
+                    Text(
+                        "${mode.label} · ${ReminderCalculator.summary(reminder)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (todo.strongAlert) studio.warning else colors.onSurfaceVariant,
+                    )
+                    if (!todo.done && reminder.repeat.kind == RepeatKind.NONE && ReminderCalculator.isFiredOrOverdue(reminder)) {
+                        Text("本次提醒已过，改期会清除提醒。如需再次提醒，请编辑时间。", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
         },
         text = {
@@ -167,6 +182,9 @@ fun QuickPlanDialog(
             TextButton(onClick = onDismiss) {
                 Text("关闭", color = colors.onSurfaceVariant)
             }
+        },
+        dismissButton = {
+            TextButton(onClick = { onDismiss(); onEditReminder() }) { Text("编辑提醒") }
         },
     )
 

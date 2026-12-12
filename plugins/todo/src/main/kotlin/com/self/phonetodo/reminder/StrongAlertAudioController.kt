@@ -11,13 +11,13 @@ import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Process-wide alarm audio, vibration, and wake-lock controller for Strong Alerts.
  *
- * Guarantees audible + tactile alarm delivery on Xiaomi HyperOS even when the OS suppresses
- * background Activity launch or fullScreenIntent, while preventing duplicate overlapping audio
- * when [StrongAlertActivity] is visible.
+ * Ring independently of full-screen delivery. The system controls alarm volume and vibration.
  */
 object StrongAlertAudioController {
 
@@ -27,7 +27,8 @@ object StrongAlertAudioController {
     private val lock = Any()
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
-    private var activeTodoId: String? = null
+    private val activeTodoId = MutableStateFlow<String?>(null)
+    internal val ringing = activeTodoId.asStateFlow()
     private var ringtone: Ringtone? = null
     private var vibrator: Vibrator? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -77,11 +78,12 @@ object StrongAlertAudioController {
         val appCtx = context.applicationContext
         synchronized(lock) {
             // Avoid restarting audio if this exact todo is already ringing
-            if (activeTodoId == todoId && ringtone?.isPlaying == true) {
+            if (activeTodoId.value == todoId) {
                 return
             }
+            activeTodoId.value?.let { StrongAlertOverlayController.dismiss(it) }
             stopAudioLocked()
-            activeTodoId = todoId
+            activeTodoId.value = todoId
 
             runCatching {
                 val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
@@ -116,20 +118,21 @@ object StrongAlertAudioController {
     }
 
     fun isActiveFor(todoId: String): Boolean = synchronized(lock) {
-        activeTodoId == todoId
+        activeTodoId.value == todoId
     }
 
-    fun activeTodoIdOrNull(): String? = synchronized(lock) { activeTodoId }
+    fun activeTodoIdOrNull(): String? = activeTodoId.value
 
     fun stop(todoId: String? = null) {
         synchronized(lock) {
-            if (todoId != null && activeTodoId != null && activeTodoId != todoId) {
+            if (todoId != null && activeTodoId.value != todoId) {
                 return
             }
             stopAudioLocked()
             releaseWakeLockLocked()
             releaseCpuWakeLockLocked()
-            activeTodoId = null
+            activeTodoId.value?.let { StrongAlertOverlayController.dismiss(it) }
+            activeTodoId.value = null
         }
     }
 

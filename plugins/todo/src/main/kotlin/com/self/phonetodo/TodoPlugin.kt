@@ -115,6 +115,7 @@ import com.self.phonetodo.model.UsageOverview
 import com.self.phonetodo.overlay.UnlockBannerController
 import com.self.phonetodo.permission.XiaomiPermissionHelper
 import com.self.phonetodo.reminder.NotificationHelper
+import com.self.phonetodo.domain.AlarmDelivery
 import com.self.phonetodo.reminder.ReminderBroadcastDelegate
 import com.self.phonetodo.reminder.ReminderIntentConstants
 import com.self.phonetodo.reminder.ReminderScheduler
@@ -565,6 +566,9 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
             ?: intent.getStringExtra(LEGACY_EXTRA_TODO_ID)
             ?: intent.getStringExtra(ReminderIntentConstants.EXTRA_TODO_ID)
         if (!todoId.isNullOrBlank()) {
+            if (com.self.phonetodo.reminder.StrongAlertAudioController.isActiveFor(todoId)) {
+                NotificationHelper.cancelTodoNotification(app, todoId)
+            }
             requestedTodoIdState = todoId
             matched = true
         }
@@ -677,6 +681,8 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
                 todoRepository.data.value.todos, now, lastReminderPullAt, minIntervalMs, onlyIfMissed)) {
             if (reminderSyncJob?.isActive == true) return
             lastReminderPullAt = now
+            // Register upcoming local alarms immediately, even if Drive is offline or slow.
+            reminderScheduler.syncAll(fireMissed = false)
             reminderSyncJob = pluginScope.launch {
                 try { cloud?.sync() } finally { if (runtime.active) reminderScheduler.syncAll(fireMissed = true) }
             }
@@ -859,7 +865,7 @@ private fun TodoPluginRoot(
         )
         val msg = when {
             res.alreadyExists -> "今日待办中已有此项"
-            res.todo != null -> "已发到今日待办（${res.reminderSummary ?: "19:00"} 提醒）"
+            res.todo != null -> "已发到今日待办（普通提醒 · ${res.reminderSummary ?: "19:00"}）"
             else -> "操作失败"
         }
         Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
@@ -1610,11 +1616,18 @@ private fun TodoPluginRoot(
                                     }
                                 },
                                 onSendTestNotification = { strong ->
-                                    NotificationHelper.sendTestNotification(activity, strong = strong)
+                                    if (!NotificationHelper.sendTestNotification(activity, strong)) {
+                                        Toast.makeText(activity, "测试通知未送达，请检查通知权限和对应的通知类别", Toast.LENGTH_LONG).show()
+                                    }
                                 },
                                 onScheduleDelayedStrongTest = {
-                                    plugin.reminderScheduler.scheduleDelayedTestStrongAlert(15L)
-                                    Toast.makeText(activity, "已安排 15 秒后强提醒，请立即锁屏测试", Toast.LENGTH_LONG).show()
+                                    val message = when (plugin.reminderScheduler.scheduleDelayedTestStrongAlert(15L)) {
+                                        AlarmDelivery.ALARM_CLOCK -> "闹钟强提醒已安排在 15 秒后，请锁屏测试"
+                                        AlarmDelivery.EXACT -> "已改用精确定时，15 秒后测试强提醒"
+                                        AlarmDelivery.APPROXIMATE -> "暂不能精确定时，测试可能晚于 15 秒"
+                                        AlarmDelivery.FAILED -> "未能安排测试，请检查系统闹钟权限"
+                                    }
+                                    Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
                                 },
                                 onOpenImport = { overlayPage = OverlayPage.IMPORT },
                                 onBack = { overlayPage = OverlayPage.NONE },
@@ -1956,6 +1969,11 @@ private fun TodoPluginRoot(
             QuickPlanDialog(
                 todo = quickRescheduleTarget,
                 todayKey = todayKey,
+                onEditReminder = {
+                    editingTodo = quickRescheduleTarget
+                    returnToParentTodoId = null
+                    showTodoEditor = true
+                },
                 onSelectPlan = { sc, tgt ->
                     plugin.todoRepository.setTodoPlan(quickRescheduleTarget.id, sc, tgt)
                 },

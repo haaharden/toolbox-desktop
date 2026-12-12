@@ -22,7 +22,8 @@ class TodoWidgetDataProvider(
         val rows = todayTodos.take(4).map { t ->
             val urgent = ReminderCalculator.isPastCarryover(t, nowMs) ||
                 (t.reminder != null && ReminderCalculator.isFiredOrOverdue(t.reminder, nowMs))
-            TodoWidgetRowItem(title = t.text, isUrgentRed = urgent)
+            val title = if (t.strongAlert && t.reminder != null) "【闹钟】${t.text}" else t.text
+            TodoWidgetRowItem(title = title, isUrgentRed = urgent)
         }
         return TodoWidgetSnapshot(
             unlocks = overview.todayUnlocks,

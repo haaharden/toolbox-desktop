@@ -42,7 +42,7 @@ object StrongAlertOverlayController {
 
         mainHandler.post {
             // If StrongAlertActivity already made it to the foreground, skip duplicate overlay
-            if (HostStrongAlertState.isVisibleFor(todoId)) return@post
+            if (HostStrongAlertState.isVisibleFor(todoId) || !StrongAlertAudioController.isActiveFor(todoId)) return@post
             dismissImmediateLocked()
 
             val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -77,7 +77,7 @@ object StrongAlertOverlayController {
             )
             headerRow.addView(
                 TextView(appCtx).apply {
-                    text = "重要待办强提醒"
+                    text = "闹钟强提醒"
                     setTextColor(Color.parseColor("#F0A93B"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                     typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -87,6 +87,8 @@ object StrongAlertOverlayController {
             headerRow.addView(
                 TextView(appCtx).apply {
                     text = "关闭响铃"
+                    minHeight = 48.dp()
+                    gravity = Gravity.CENTER_VERTICAL
                     setTextColor(Color.parseColor("#9BA6AC"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     setPadding(8.dp(), 4.dp(), 2.dp(), 4.dp())
@@ -126,6 +128,7 @@ object StrongAlertOverlayController {
             fun makeActionButton(label: String, bgColor: Int, textColor: Int, strokeColor: Int?): TextView {
                 return TextView(appCtx).apply {
                     text = label
+                    minHeight = 48.dp()
                     gravity = Gravity.CENTER
                     setTextColor(textColor)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
@@ -183,7 +186,7 @@ object StrongAlertOverlayController {
 
             actionRow.addView(snoozeBtn)
             actionRow.addView(doneBtn)
-            card.addView(actionRow)
+            if (!todoId.startsWith("test_reminder_")) card.addView(actionRow)
 
             @Suppress("DEPRECATION")
             val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or

@@ -194,7 +194,7 @@ fun SettingsScreen(
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (state.isMonitorRunning) "静默后台解锁监听中" else "后台解锁监听已关闭（闹钟提醒仍正常）",
+                            text = if (state.isMonitorRunning) "静默后台解锁监听中" else "后台解锁监听已关闭，待办提醒单独调度",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
                         )
@@ -268,14 +268,14 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
                     ) {
-                        Text("测试通知")
+                        Text("测试普通提醒")
                     }
                     OutlinedButton(
                         onClick = { actions.onSendTestNotification(true) },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
                     ) {
-                        Text("立即强提醒")
+                        Text("测试闹钟强提醒")
                     }
                 }
 
@@ -284,7 +284,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                 ) {
-                    Text("15 秒后触发锁屏强提醒（点完锁屏实测）")
+                    Text("15 秒后测试闹钟强提醒 · 点击后锁屏")
                 }
             }
 

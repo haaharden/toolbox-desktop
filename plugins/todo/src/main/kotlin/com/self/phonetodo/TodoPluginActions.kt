@@ -1,5 +1,8 @@
 package com.self.phonetodo
 
+import com.self.phonetodo.domain.actionReminder
+import com.self.phonetodo.domain.ReminderMode
+
 import com.self.phonetodo.domain.JournalEngine
 import com.self.phonetodo.domain.PlannerEngine
 import com.self.phonetodo.domain.RewardEngine
@@ -55,6 +58,11 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
                     .put("text", t.text)
                     .put("done", t.done)
                     .put("pinned", t.pinned)
+                    .put("strong_alert", t.reminder != null && t.strongAlert)
+                t.reminder?.let { r ->
+                    obj.put("reminder_time", r.time).put("reminder_date", r.date).put("reminder_zone", r.timeZone)
+                    r.nextAt?.let { obj.put("reminder_next_at", it) }
+                }
                 if (t.planId != null) {
                     obj.put("plan_id", t.planId)
                     planTitleById[t.planId]?.let { obj.put("plan_title", it) }
@@ -103,9 +111,9 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
     object : PluginAction {
         override val id: String = "todo_add_task"
         override val title: String = "添加待办"
-        override val description: String = "新建一条待办事项，可安排到今天/明天/指定日期或放入所有待办（不限日期），并可选关联到某个个人规划。"
+        override val description: String = "新建一条待办事项，可安排到今天/明天/指定日期或放入所有待办（不限日期），可选普通提醒或闹钟强提醒，并可关联到个人规划。"
         override val paramsSchemaJson: String =
-            """{"type":"object","properties":{"text":{"type":"string","description":"待办内容"},"reward_points":{"type":"integer","description":"可选：完成积分，默认 0"},"scope":{"type":"string","enum":["day","backlog"],"description":"是否安排执行日期：day=安排日期（默认），backlog=不限日期仅放所有待办"},"day_offset":{"type":"integer","description":"当 scope 为 day 时的日期偏移：0=今天，1=明天，2=后天，默认 0"},"pinned":{"type":"boolean","description":"是否置顶，默认 false"},"plan_id":{"type":"string","description":"可选：关联的规划 ID"},"plan_title":{"type":"string","description":"可选：按名称模糊匹配关联的规划"}},"required":["text"]}"""
+            """{"type":"object","properties":{"text":{"type":"string","description":"待办内容"},"reward_points":{"type":"integer","description":"可选：完成积分，默认 0"},"scope":{"type":"string","enum":["day","backlog"],"description":"是否安排执行日期：day=安排日期（默认），backlog=不限日期仅放所有待办"},"reminder_time":{"type":"string","description":"可选，设备本地时间 HH:mm，未指定时不提醒"},"strong_alert":{"type":"boolean","description":"仅在用户要求闹钟或强提醒时为 true，必须同时指定提醒时间。默认 false"},"day_offset":{"type":"integer","description":"当 scope 为 day 时的日期偏移：0=今天，1=明天，2=后天，默认 0"},"pinned":{"type":"boolean","description":"是否置顶，默认 false"},"plan_id":{"type":"string","description":"可选：关联的规划 ID"},"plan_title":{"type":"string","description":"可选：按名称模糊匹配关联的规划"}},"required":["text"]}"""
 
         override suspend fun execute(argsJson: String): PluginActionResult {
             val repo = plugin.requireTodoRepository()
@@ -143,11 +151,17 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
                 }
             }
 
+            val strong = args.optBoolean("strong_alert", false)
+            val reminder = try {
+                actionReminder(planTarget, args.optString("reminder_time", "").trim(), strong, nowMs)
+            } catch (e: IllegalArgumentException) {
+                return PluginActionResult(ok = false, summary = e.message.orEmpty())
+            }
             val created = repo.addTodo(
                 text = text,
                 categoryId = null,
-                reminder = null,
-                strongAlert = false,
+                reminder = reminder,
+                strongAlert = strong,
                 pinned = pinned,
                 planScope = planScope,
                 planTarget = planTarget,
@@ -159,13 +173,16 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
                 .put("text", created.text)
                 .put("scope", planScope.name)
                 .put("target", planTarget)
+                .put("strong_alert", strong)
+            if (reminder != null) payload.put("reminder_time", reminder.time).put("reminder_next_at", reminder.nextAt)
             if (matchedPlan != null) {
                 payload.put("plan_id", matchedPlan.id).put("plan_title", matchedPlan.title)
             }
+            val reminderSuffix = reminder?.let { "（${ReminderMode.of(true, strong).label} · ${it.time}）" }.orEmpty()
             val planSuffix = matchedPlan?.let { "（已关联规划「${it.title}」）" }.orEmpty()
             return PluginActionResult(
                 ok = true,
-                summary = "已添加待办「${created.text}」到$label$planSuffix",
+                summary = "已添加待办「${created.text}」到$label$reminderSuffix$planSuffix",
                 payloadJson = payload.toString(),
             )
         }

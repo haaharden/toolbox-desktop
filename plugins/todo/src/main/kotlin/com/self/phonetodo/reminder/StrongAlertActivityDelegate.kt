@@ -18,6 +18,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -35,6 +38,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -75,6 +80,10 @@ class StrongAlertActivityDelegate : PluginActivityDelegate {
         applyAlertIntent(activity, activity.intent)
 
         activity.setContent {
+            val ringing by StrongAlertAudioController.ringing.collectAsState()
+            LaunchedEffect(ringing, todoIdState) {
+                if (ringing == null) activity.finish()
+            }
             PhoneToDoTheme(themeMode = ThemeMode.DARK) {
                 Box(
                     modifier = Modifier
@@ -90,7 +99,7 @@ class StrongAlertActivityDelegate : PluginActivityDelegate {
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
-                            modifier = Modifier.padding(28.dp),
+                            modifier = Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
@@ -110,7 +119,7 @@ class StrongAlertActivityDelegate : PluginActivityDelegate {
                             }
 
                             Text(
-                                text = "重要待办强提醒",
+                                text = "闹钟强提醒",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = StudioWarningDark,
                             )
@@ -121,11 +130,13 @@ class StrongAlertActivityDelegate : PluginActivityDelegate {
                                 fontWeight = FontWeight.SemiBold,
                                 color = WarmInkDark,
                                 textAlign = TextAlign.Center,
+                                maxLines = 5,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             )
 
                             Spacer(modifier = Modifier.height(6.dp))
 
-                            Row(
+                            if (!todoIdState.startsWith("test_reminder_")) Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
@@ -144,11 +155,11 @@ class StrongAlertActivityDelegate : PluginActivityDelegate {
                                         }
                                         activity.finish()
                                     },
-                                    modifier = Modifier.weight(1f).height(50.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 50.dp),
                                     shape = RoundedCornerShape(14.dp),
                                 ) {
                                     Icon(Icons.Rounded.Snooze, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Text(" 推迟10分")
+                                    Text(" 推迟 10 分钟")
                                 }
 
                                 Button(
@@ -169,7 +180,7 @@ class StrongAlertActivityDelegate : PluginActivityDelegate {
                                         }
                                         activity.finish()
                                     },
-                                    modifier = Modifier.weight(1f).height(50.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 50.dp),
                                     shape = RoundedCornerShape(14.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = PrimaryIvoryDark,
@@ -193,7 +204,7 @@ class StrongAlertActivityDelegate : PluginActivityDelegate {
                                     activity.finish()
                                 },
                             ) {
-                                Text("先关闭响铃", color = WarmMutedDark)
+                                Text("关闭响铃", color = WarmMutedDark)
                             }
                         }
                     }
@@ -211,10 +222,8 @@ class StrongAlertActivityDelegate : PluginActivityDelegate {
         todoTextState = intent.getStringExtra(ReminderIntentConstants.EXTRA_TODO_TEXT).orEmpty()
         notifIdState = intent.getIntExtra(ReminderIntentConstants.EXTRA_NOTIF_ID, -1)
         isRecurringState = intent.getBooleanExtra(ReminderIntentConstants.EXTRA_IS_RECURRING, false)
-        if (todoIdState.isNotBlank()) {
-            StrongAlertOverlayController.dismiss(todoIdState)
-            StrongAlertAudioController.start(activity, todoIdState)
-        }
+        // Only the delivery path starts audio. Rotation or a late intent must not restart a dismissed alarm.
+        if (todoIdState.isBlank()) activity.finish() else StrongAlertOverlayController.dismiss(todoIdState)
     }
 
     override fun onResume(activity: ComponentActivity) {

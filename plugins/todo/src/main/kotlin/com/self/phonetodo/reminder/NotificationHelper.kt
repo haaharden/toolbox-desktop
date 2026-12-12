@@ -20,14 +20,15 @@ import com.self.phonetodo.model.PhoneTodoComponentNames
 import com.self.phonetodo.model.RepeatKind
 import com.self.phonetodo.model.Todo
 import com.self.phonetodo.model.TodoData
+import com.self.phonetodo.permission.XiaomiPermissionHelper
+import com.self.phonetodo.permission.XiaomiPermissionHelper.CHANNEL_REMINDER
+import com.self.phonetodo.permission.XiaomiPermissionHelper.CHANNEL_STRONG_ALERT
 import com.self.toolbox.pluginapi.HostComponentBridge
 import com.self.toolbox.pluginapi.HostResourceIds
 import com.self.toolbox.pluginapi.HostStrongAlertState
 
 object NotificationHelper {
 
-    const val CHANNEL_REMINDER = "phone_todo_reminder_v2"
-    const val CHANNEL_STRONG_ALERT = "phone_todo_strong_alert_v3"
     const val CHANNEL_UNLOCK_FALLBACK = "phone_todo_unlock_fallback_v2"
 
     private const val LEGACY_NOTIFICATION_ID_FOREGROUND = 1001
@@ -62,25 +63,24 @@ object NotificationHelper {
 
         val reminder = NotificationChannel(
             CHANNEL_REMINDER,
-            "待办准点提醒",
+            "普通提醒",
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "待办到期时的横幅与铃声通知"
+            description = "待办、习惯、反思与饮食的一次性通知"
             enableVibration(true)
             vibrationPattern = longArrayOf(0, 250, 150, 250)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
 
-        // Keep channel non-silent + IMPORTANCE_HIGH + BYPASS_DND so HyperOS never demotes heads-up/lockscreen alerts;
-        // continuous looping USAGE_ALARM audio & vibration are driven directly by StrongAlertAudioController.
+        // Retain the channel ID so Android preserves the user's sound and notification preferences.
         val chimeSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
         val strong = NotificationChannel(
             CHANNEL_STRONG_ALERT,
-            "重要待办强提醒（闹钟级）",
+            "闹钟强提醒",
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "锁屏亮屏与弹窗响铃强提醒，绝不错过重要事项"
+            description = "待办到点按闹钟音量响铃并振动，允许时在锁屏上弹出"
             enableVibration(true)
             vibrationPattern = longArrayOf(0, 400, 200, 400)
             setSound(
@@ -163,14 +163,20 @@ object NotificationHelper {
     fun showTodoReminder(
         context: Context,
         todo: Todo,
-        late: Boolean = false,
-        delayMs: Long = if (late) 91_000L else 0L,
-    ) {
+        delayMs: Long = 0L,
+        test: Boolean = false,
+    ): Boolean {
         val appCtx = context.applicationContext
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as PowerManager
         val notifId = notificationIdFor(todo.id)
         val triggerStrong = shouldTriggerStrongAlert(todo.strongAlert, delayMs)
+        val late = delayMs > 90_000L
+        val channel = if (triggerStrong) CHANNEL_STRONG_ALERT else CHANNEL_REMINDER
+        if (!XiaomiPermissionHelper.hasNotificationPermission(appCtx) ||
+            nm.getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE
+        ) return false
+        val allowFullScreen = triggerStrong && XiaomiPermissionHelper.hasFullScreenIntentPermission(appCtx)
         val wasScreenOn = pm.isInteractive
 
         val openAppIntent = PendingIntent.getActivity(
@@ -179,7 +185,7 @@ object NotificationHelper {
             Intent().apply {
                 setClassName(appCtx.packageName, PhoneTodoComponentNames.MAIN_ACTIVITY)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                putExtra("todoId", todo.id)
+                putExtra(PhoneTodoComponentNames.EXTRA_TODO_ID, todo.id)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -205,32 +211,34 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val channel = if (triggerStrong) CHANNEL_STRONG_ALERT else CHANNEL_REMINDER
         val title = when {
-            triggerStrong && late -> "重要待办强提醒（稍晚送达）"
-            triggerStrong -> "重要待办强提醒"
-            late -> "错过的待办提醒"
-            else -> "待办提醒"
+            triggerStrong && late -> "闹钟强提醒 · 延迟送达"
+            triggerStrong -> "闹钟强提醒"
+            todo.strongAlert -> "错过的闹钟 · 仅补发通知"
+            late -> "普通提醒 · 延迟送达"
+            else -> "普通提醒"
         }
 
         val isRecurring = todo.reminder != null && todo.reminder.repeat.kind != RepeatKind.NONE
         val doneActionLabel = if (isRecurring) "完成本次" else "标记完成"
 
         val builder = NotificationCompat.Builder(appCtx, channel)
-            .setSmallIcon(smallIconRes())
-            .setColor(BRAND_COLOR)
+            .setSmallIcon(if (triggerStrong) com.self.phonetodo.R.drawable.ic_stat_todo_alarm else smallIconRes())
+            .setColor(if (triggerStrong) 0xFFB45309.toInt() else BRAND_COLOR)
             .setContentTitle(title)
             .setContentText(todo.text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(todo.text))
-            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setPriority(if (triggerStrong) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(notificationCategoryForReminder())
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setLocalOnly(false)
             .setOngoing(isStrongAlertNotificationOngoing())
             .setAutoCancel(true)
             .setContentIntent(openAppIntent)
-            .addAction(0, doneActionLabel, doneIntent)
-            .addAction(0, "推迟 10 分钟", snoozeIntent)
+        if (!test) {
+            builder.addAction(0, doneActionLabel, doneIntent)
+                .addAction(0, "推迟 10 分钟", snoozeIntent)
+        }
 
         var strongActivityIntent: Intent? = null
         if (triggerStrong) {
@@ -262,14 +270,16 @@ object NotificationHelper {
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            builder.setFullScreenIntent(fullScreenIntent, true)
+            if (allowFullScreen) builder.setFullScreenIntent(fullScreenIntent, true)
+            builder.setDeleteIntent(dismissAlarmIntent)
             builder.addAction(0, "关闭响铃", dismissAlarmIntent)
         }
 
-        runCatching { nm.notify(notifId, builder.build()) }
+        if (runCatching { nm.notify(notifId, builder.build()) }.isFailure) return false
 
         if (triggerStrong && strongActivityIntent != null) {
             StrongAlertAudioController.start(appCtx, todo.id)
+            if (!allowFullScreen) return true
             val launchDelayMs = if (wasScreenOn) 0L else 250L
             val launchAction = {
                 if (StrongAlertAudioController.isActiveFor(todo.id)) {
@@ -299,6 +309,7 @@ object NotificationHelper {
                 mainHandler.postDelayed(launchAction, launchDelayMs)
             }
         }
+        return true
     }
 
     fun showMemoTidyNotification(context: Context, title: String, body: String, id: Int = NOTIFICATION_ID_MEMO_TIDY, tab: String = "memos"): Boolean {
@@ -379,13 +390,13 @@ object NotificationHelper {
 
     fun notificationIdForMeal(mealType: MealType): Int = NOTIFICATION_ID_MEAL_BASE + mealType.ordinal + 1
 
-    fun sendTestNotification(context: Context, strong: Boolean) {
+    fun sendTestNotification(context: Context, strong: Boolean): Boolean {
         val sample = Todo(
             id = "test_reminder_${System.currentTimeMillis()}",
-            text = if (strong) "重要待办强提醒测试：验证亮屏、响铃与强提醒弹窗" else "Phone ToDo 准点提醒通道正常",
+            text = if (strong) "测试闹钟音量、持续振动和锁屏弹窗" else "测试普通提醒 · 只发送一次通知",
             strongAlert = strong,
         )
-        showTodoReminder(context, sample, late = false, delayMs = 0L)
+        return showTodoReminder(context, sample, test = true)
     }
 
     fun cancelOwnedNotifications(context: Context) {
@@ -420,7 +431,10 @@ object NotificationHelper {
         val activeAlarmTodoId = StrongAlertAudioController.activeTodoIdOrNull()
         if (activeAlarmTodoId != null) {
             val matched = data.todos.firstOrNull { it.id == activeAlarmTodoId }
-            if (matched != null && shouldClearTodoNotification(matched)) {
+            if (!activeAlarmTodoId.startsWith("test_reminder_") &&
+                (matched == null || !matched.strongAlert || shouldClearTodoNotification(matched))
+            ) {
+                cancelReminderNotification(context, notificationIdFor(activeAlarmTodoId))
                 StrongAlertAudioController.stop(activeAlarmTodoId)
                 StrongAlertOverlayController.dismiss(activeAlarmTodoId)
             }

@@ -80,6 +80,7 @@ import com.self.phonetodo.domain.PlannerEngine
 import com.self.phonetodo.domain.editedField
 import com.self.phonetodo.domain.ReminderCalculator
 import com.self.phonetodo.model.Category
+import com.self.phonetodo.domain.ReminderMode
 import com.self.phonetodo.model.Plan
 import com.self.phonetodo.model.PlanScope
 import com.self.phonetodo.model.Reminder
@@ -223,7 +224,7 @@ fun TodoEditorSheet(
         } ?: defaultZdt.toLocalTime()
     }
     val initialRepeat = remember(editingKey) { initialTodo?.reminder?.repeat ?: Repeat() }
-    val initialStrongAlert = remember(editingKey) { initialTodo?.strongAlert ?: false }
+    val initialStrongAlert = remember(editingKey) { initialReminderEnabled && initialTodo?.strongAlert == true }
     val initialPinned = remember(editingKey) { initialTodo?.pinned ?: false }
     val initialPoints = initialTodo?.rewardPoints ?: 0
 
@@ -297,6 +298,7 @@ fun TodoEditorSheet(
         pinned != initialPinned || (parsedPoints ?: initialPoints) != initialPoints
 
     fun buildFinalReminder(current: Reminder?, nowMs: Long = System.currentTimeMillis()): Reminder? {
+        if (initialTodo != null && planScope == initialPlanScope && !reminderDraft().differsFrom(initialReminderDraft)) return current
         if (planScope == PlanScope.BACKLOG) return null
         if (initialTodo == null && reminderEnabled && !reminderTouched) {
             val fresh = ReminderCalculator.defaultNewReminderDateTime(effectiveTimeZone, nowMs)
@@ -338,7 +340,7 @@ fun TodoEditorSheet(
                 else -> planTarget
             }
             onSave(
-                text, categoryId, finalReminder, strongAlert, pinned,
+                text, categoryId, finalReminder, finalReminder != null && strongAlert, pinned,
                 finalScope, finalTarget, linkedPlanId, safePoints, autoSaved,
             )
             return
@@ -346,11 +348,13 @@ fun TodoEditorSheet(
         if (!computeHasChanges(text)) return
         val scheduleChanged = planScope != initialPlanScope || planTarget != initialPlanTarget
         onEdit(initial.id, autoSaved) { current ->
+            val finalReminder = buildFinalReminder(current.reminder, nowMs = submitNow)
             current.copy(
                 text = editedField(initialText.trim(), text, current.text),
                 categoryId = editedField(initialCatId, categoryId, current.categoryId),
-                reminder = buildFinalReminder(current.reminder, nowMs = submitNow),
-                strongAlert = editedField(initialStrongAlert, strongAlert, current.strongAlert),
+                reminder = finalReminder,
+                strongAlert = finalReminder != null && if (initialReminderEnabled != reminderEnabled) strongAlert
+                    else editedField(initialStrongAlert, strongAlert, current.strongAlert),
                 pinned = editedField(initialPinned, pinned, current.pinned),
                 planScope = if (scheduleChanged) planScope else current.planScope,
                 planTarget = if (scheduleChanged) planTarget else current.planTarget,
@@ -603,6 +607,153 @@ fun TodoEditorSheet(
                     ),
                 )
 
+                ReminderModeChooser(
+                    mode = ReminderMode.of(reminderEnabled, strongAlert),
+                    preview = buildFinalReminder(editingTodo?.reminder),
+                    done = editingTodo?.done == true,
+                    onSelect = { mode ->
+                        hideKeyboard()
+                        TodoHaptics.tick(rootView)
+                        if (!reminderEnabled && mode != ReminderMode.OFF) {
+                            reminderTouched = true
+                            if (planScope == PlanScope.BACKLOG) {
+                                planScope = PlanScope.DAY
+                                planTarget = PlannerEngine.formatDayKey(pickedDate)
+                            }
+                        }
+                        reminderEnabled = mode != ReminderMode.OFF
+                        strongAlert = mode == ReminderMode.ALARM
+                    },
+                )
+
+                // Inline dual-mode wheel + quick presets + repeat
+                AnimatedVisibility(visible = reminderEnabled) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            FilterChip(
+                                selected = false,
+                                onClick = { applyQuickPreset(ReminderCalculator.quickReminderAfterMinutes(10, effectiveTimeZone)) },
+                                label = { Text("+10分") },
+                                colors = chipColors,
+                                border = warmStudioFilterChipBorder(false),
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = { applyQuickPreset(ReminderCalculator.quickReminderAfterMinutes(60, effectiveTimeZone)) },
+                                label = { Text("+1小时") },
+                                colors = chipColors,
+                                border = warmStudioFilterChipBorder(false),
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = { applyQuickPreset(ReminderCalculator.quickReminderTodayOrTomorrowAt(20, 0, effectiveTimeZone)) },
+                                label = { Text("20:00") },
+                                colors = chipColors,
+                                border = warmStudioFilterChipBorder(false),
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    applyQuickPreset(
+                                        ReminderCalculator.quickReminderTodayOrTomorrowAt(9, 0, effectiveTimeZone, forceTomorrow = true),
+                                    )
+                                },
+                                label = { Text("明早09:00") },
+                                colors = chipColors,
+                                border = warmStudioFilterChipBorder(false),
+                            )
+                        }
+
+                        WheelDateTimePicker(
+                            selectedDate = pickedDate,
+                            selectedHour = pickedHour,
+                            selectedMinute = pickedMinute,
+                            onDateChanged = { newDate ->
+                                reminderTouched = true
+                                planDayTouched = true
+                                pickedDate = newDate
+                                if (planScope == PlanScope.BACKLOG || planScope == PlanScope.DAY) {
+                                    planScope = PlanScope.DAY
+                                    planTarget = PlannerEngine.formatDayKey(newDate)
+                                }
+                            },
+                            onHourChanged = {
+                                reminderTouched = true
+                                pickedHour = it
+                            },
+                            onMinuteChanged = {
+                                reminderTouched = true
+                                pickedMinute = it
+                            },
+                            onInteract = ::hideKeyboard,
+                        )
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            listOf(
+                                RepeatKind.NONE to "不重复",
+                                RepeatKind.DAILY to "每天",
+                                RepeatKind.WEEKLY to "每周",
+                                RepeatKind.MONTHLY to "每月",
+                                RepeatKind.YEARLY to "每年",
+                            ).forEach { (kind, label) ->
+                                val selected = !customRepeatOpen && repeat.kind == kind
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        hideKeyboard()
+                                        customRepeatOpen = false
+                                        repeat = Repeat(kind = kind, interval = 1, weekdays = emptyList())
+                                    },
+                                    label = { Text(label) },
+                                    colors = chipColors,
+                                    border = warmStudioFilterChipBorder(selected),
+                                )
+                            }
+                            FilterChip(
+                                selected = customRepeatOpen,
+                                onClick = {
+                                    hideKeyboard()
+                                    customRepeatOpen = true
+                                    val anchorDay = ReminderCalculator.toDeskWeekday(pickedDate.dayOfWeek)
+                                    repeat = when {
+                                        repeat.kind == RepeatKind.NONE -> Repeat(
+                                            kind = RepeatKind.WEEKLY,
+                                            interval = 1,
+                                            weekdays = listOf(anchorDay),
+                                        )
+                                        repeat.kind == RepeatKind.WEEKLY && repeat.weekdays.isEmpty() -> repeat.copy(
+                                            weekdays = listOf(anchorDay),
+                                        )
+                                        else -> repeat
+                                    }
+                                },
+                                label = { Text("自定义") },
+                                colors = chipColors,
+                                border = warmStudioFilterChipBorder(customRepeatOpen),
+                            )
+                        }
+
+                        AnimatedVisibility(visible = customRepeatOpen) {
+                            CustomRepeatPanel(
+                                repeat = repeat,
+                                anchorDate = pickedDate.toString(),
+                                anchorWeekday = ReminderCalculator.toDeskWeekday(pickedDate.dayOfWeek),
+                                onRepeatChanged = { next ->
+                                    hideKeyboard()
+                                    reminderTouched = true
+                                    repeat = next
+                                },
+                            )
+                        }
+                    }
+                }
+
                 com.self.phonetodo.ui.components.PointsField(points, { points = it }, modifier = Modifier.onGloballyPositioned { pointsFieldCoords = it })
 
                 // Execution Date Card (Decoupled from personal Plans: either unscheduled or a specific day)
@@ -637,6 +788,7 @@ fun TodoEditorSheet(
                                     planScope = PlanScope.BACKLOG
                                     planTarget = null
                                     reminderEnabled = false
+                                    strongAlert = false
                                 },
                                 label = { Text("不限日期") },
                                 colors = chipColors,
@@ -804,7 +956,9 @@ fun TodoEditorSheet(
                                         modifier = Modifier.padding(top = subBoxTop),
                                     )
                                     Text(
-                                        text = sub.text,
+                                        text = sub.reminder?.let { rem ->
+                                            "${ReminderMode.of(true, sub.strongAlert).label} · ${rem.time}  ${sub.text}"
+                                        } ?: sub.text,
                                         style = MaterialTheme.typography.bodySmall,
                                         textDecoration = if (sub.done) TextDecoration.LineThrough else TextDecoration.None,
                                         color = if (sub.done) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface,
@@ -933,206 +1087,7 @@ fun TodoEditorSheet(
 
                 HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
-                // Timing reminder header (default ON, zero switch; quiet text button to clear or re-enable)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (reminderEnabled) "定时提醒" else "未设定时提醒",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = if (reminderEnabled) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                        if (reminderEnabled) {
-                            val previewNow = System.currentTimeMillis()
-                            val preview = buildFinalReminder(editingTodo?.reminder, nowMs = previewNow)
-                            if (preview != null) {
-                                val previewOverdue = editingTodo?.done != true &&
-                                    ReminderCalculator.isFiredOrOverdue(preview, previewNow)
-                                Text(
-                                    text = ReminderCalculator.summary(preview),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (previewOverdue) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (previewOverdue) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    TextButton(
-                        onClick = {
-                            hideKeyboard()
-                            val next = !reminderEnabled
-                            reminderTouched = true
-                            reminderEnabled = next
-                            if (next && planScope == PlanScope.BACKLOG) {
-                                planScope = PlanScope.DAY
-                                planTarget = PlannerEngine.formatDayKey(pickedDate)
-                            }
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = if (reminderEnabled) "不提醒" else "+ 设定时",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (reminderEnabled) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            },
-                        )
-                    }
-                }
-
-                // Inline dual-mode wheel + quick presets + repeat
-                AnimatedVisibility(visible = reminderEnabled) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            FilterChip(
-                                selected = false,
-                                onClick = { applyQuickPreset(ReminderCalculator.quickReminderAfterMinutes(10, effectiveTimeZone)) },
-                                label = { Text("+10分") },
-                                colors = chipColors,
-                                border = warmStudioFilterChipBorder(false),
-                            )
-                            FilterChip(
-                                selected = false,
-                                onClick = { applyQuickPreset(ReminderCalculator.quickReminderAfterMinutes(60, effectiveTimeZone)) },
-                                label = { Text("+1小时") },
-                                colors = chipColors,
-                                border = warmStudioFilterChipBorder(false),
-                            )
-                            FilterChip(
-                                selected = false,
-                                onClick = { applyQuickPreset(ReminderCalculator.quickReminderTodayOrTomorrowAt(20, 0, effectiveTimeZone)) },
-                                label = { Text("今晚20:00") },
-                                colors = chipColors,
-                                border = warmStudioFilterChipBorder(false),
-                            )
-                            FilterChip(
-                                selected = false,
-                                onClick = {
-                                    applyQuickPreset(
-                                        ReminderCalculator.quickReminderTodayOrTomorrowAt(9, 0, effectiveTimeZone, forceTomorrow = true),
-                                    )
-                                },
-                                label = { Text("明早09:00") },
-                                colors = chipColors,
-                                border = warmStudioFilterChipBorder(false),
-                            )
-                        }
-
-                        WheelDateTimePicker(
-                            selectedDate = pickedDate,
-                            selectedHour = pickedHour,
-                            selectedMinute = pickedMinute,
-                            onDateChanged = { newDate ->
-                                reminderTouched = true
-                                planDayTouched = true
-                                pickedDate = newDate
-                                if (planScope == PlanScope.BACKLOG || planScope == PlanScope.DAY) {
-                                    planScope = PlanScope.DAY
-                                    planTarget = PlannerEngine.formatDayKey(newDate)
-                                }
-                            },
-                            onHourChanged = {
-                                reminderTouched = true
-                                pickedHour = it
-                            },
-                            onMinuteChanged = {
-                                reminderTouched = true
-                                pickedMinute = it
-                            },
-                            onInteract = ::hideKeyboard,
-                        )
-
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            listOf(
-                                RepeatKind.NONE to "不重复",
-                                RepeatKind.DAILY to "每天",
-                                RepeatKind.WEEKLY to "每周",
-                                RepeatKind.MONTHLY to "每月",
-                                RepeatKind.YEARLY to "每年",
-                            ).forEach { (kind, label) ->
-                                val selected = !customRepeatOpen && repeat.kind == kind
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = {
-                                        hideKeyboard()
-                                        customRepeatOpen = false
-                                        repeat = Repeat(kind = kind, interval = 1, weekdays = emptyList())
-                                    },
-                                    label = { Text(label) },
-                                    colors = chipColors,
-                                    border = warmStudioFilterChipBorder(selected),
-                                )
-                            }
-                            FilterChip(
-                                selected = customRepeatOpen,
-                                onClick = {
-                                    hideKeyboard()
-                                    customRepeatOpen = true
-                                    val anchorDay = ReminderCalculator.toDeskWeekday(pickedDate.dayOfWeek)
-                                    repeat = when {
-                                        repeat.kind == RepeatKind.NONE -> Repeat(
-                                            kind = RepeatKind.WEEKLY,
-                                            interval = 1,
-                                            weekdays = listOf(anchorDay),
-                                        )
-                                        repeat.kind == RepeatKind.WEEKLY && repeat.weekdays.isEmpty() -> repeat.copy(
-                                            weekdays = listOf(anchorDay),
-                                        )
-                                        else -> repeat
-                                    }
-                                },
-                                label = { Text("自定义") },
-                                colors = chipColors,
-                                border = warmStudioFilterChipBorder(customRepeatOpen),
-                            )
-                        }
-
-                        AnimatedVisibility(visible = customRepeatOpen) {
-                            CustomRepeatPanel(
-                                repeat = repeat,
-                                anchorDate = pickedDate.toString(),
-                                anchorWeekday = ReminderCalculator.toDeskWeekday(pickedDate.dayOfWeek),
-                                onRepeatChanged = { next ->
-                                    hideKeyboard()
-                                    reminderTouched = true
-                                    repeat = next
-                                },
-                            )
-                        }
-                    }
-                }
-
-                // Compact inline options row (Strong alert & Pin)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FilterChip(
-                        selected = strongAlert,
-                        onClick = {
-                            hideKeyboard()
-                            strongAlert = !strongAlert
-                        },
-                        label = { Text("闹钟级强提醒") },
-                        colors = chipColors,
-                        border = warmStudioFilterChipBorder(strongAlert),
-                    )
                     FilterChip(
                         selected = pinned,
                         onClick = {

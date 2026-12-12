@@ -266,7 +266,7 @@ class TodoRepository internal constructor(private val dataDir: File, private val
                 reminder = resolvedReminder,
                 updatedAt = now,
                 deletedAt = null,
-                strongAlert = strongAlert,
+                strongAlert = resolvedReminder != null && strongAlert,
                 pinned = pinned,
                 parentId = resolvedParentId,
                 planScope = planScope,
@@ -348,7 +348,8 @@ class TodoRepository internal constructor(private val dataDir: File, private val
                 todos = current.todos.map { t ->
                     if (t.id == todoId && t.deletedAt == null) {
                         val updatedRem = alignReminderForReschedule(t, scope, finalTarget, now)
-                        t.copy(planScope = scope, planTarget = finalTarget, reminder = updatedRem, updatedAt = monotonicTs(now, t.effectiveTs()))
+                        t.copy(planScope = scope, planTarget = finalTarget, reminder = updatedRem,
+                            strongAlert = updatedRem != null && t.strongAlert, updatedAt = monotonicTs(now, t.effectiveTs()))
                     } else {
                         t
                     }
@@ -368,7 +369,8 @@ class TodoRepository internal constructor(private val dataDir: File, private val
                     if (t.deletedAt == null && t.id in todoIds) {
                         count++
                         val updatedRem = alignReminderForReschedule(t, scope, finalTarget, now)
-                        t.copy(planScope = scope, planTarget = finalTarget, reminder = updatedRem, updatedAt = monotonicTs(now, t.effectiveTs()))
+                        t.copy(planScope = scope, planTarget = finalTarget, reminder = updatedRem,
+                            strongAlert = updatedRem != null && t.strongAlert, updatedAt = monotonicTs(now, t.effectiveTs()))
                     } else {
                         t
                     }
@@ -396,6 +398,7 @@ class TodoRepository internal constructor(private val dataDir: File, private val
                 draft.reminder?.time != existing.reminder?.time ||
                 (draft.reminder == null) != (existing.reminder == null)
             val normalized = draft.copy(
+                strongAlert = draft.reminder != null && draft.strongAlert,
                 createdAt = existing.createdAt,
                 updatedAt = existing.updatedAt,
                 sortOrder = if (reminderChanged) null else draft.sortOrder,

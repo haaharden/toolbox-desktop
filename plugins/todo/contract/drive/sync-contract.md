@@ -4,11 +4,11 @@
 
 ## 账号与选择
 
-每台设备只连接一个 Google 账号。Windows 通过系统浏览器、随机回环端口、state 和 PKCE S256 授权，用 DPAPI 保护刷新凭据。Android 通过 Google Play services AuthorizationClient 授权，仅在用户主动登录时显示交互界面。显式选择的账号提示经 Android Keystore 保护。共用已注册项目 `toolbox-reader-517412` 和 `drive.file` 权限。Android OAuth 客户端须与 `com.self.toolbox` 和实际签名证书匹配。每次开始会话先请求 `about.get(fields=user(permissionId))`，将非空标识的 UTF-8 SHA-256 与本机绑定值核对。没有标识或账号不符就停止传输。无需姓名、邮箱或用户资料权限。
+每台设备只连接一个 Google 账号。Windows 通过系统浏览器、随机回环端口、state 和 PKCE S256 授权，用 DPAPI 保护刷新凭据。Android 通过 Google Play services AuthorizationClient 授权，仅在用户主动登录时显示交互界面。显式选择的账号提示经 Android Keystore 保护。共用已注册项目 `toolbox-reader-517412` 和 `drive.file` 权限。Android OAuth 客户端须与 `com.self.toolbox` 和实际签名证书匹配。每次开始会话先用 `about.get` 读取 `user.permissionId`，将非空标识的 UTF-8 SHA-256 与本机绑定值核对。没有标识或账号不符就停止传输。Windows 在同一次请求中读取 `user.emailAddress`，用于展示当前账号。邮箱只保存在内存，不写入同步文件。无需新增用户资料授权。
 
-账号核对只展示摘要的前 10 个小写十六进制字符。短标识不参与身份验证或索引。相同账号重新授权保留原范围，取消授权交互不改变原配置。
+跨端核对码取摘要的前 10 个小写十六进制字符。Windows 在邮箱菜单中显示核对码，Google 未返回邮箱时也可展开查看。短标识不参与身份验证或索引。相同账号重新授权保留原范围，取消授权交互不改变原配置。
 
-连接账号和允许合并资料分开。全新安装时选择为空。用户登录并按组确认后才开始合并和上传。「待办」入口只负责展开，`todo` 和 `habits` 各有开关、历史与错误。餐照投递需在手机上按账号单独授权。换号后清空分组选择，升级 Toolbox Next 时沿用现有账号及受支持的分组选项。
+连接账号和允许合并资料分开。全新安装时选择为空。用户登录并按组确认后才开始合并和上传。三组各有开关、历史与错误。Windows 直接列出三组，Android 在「待办」下展开待办和习惯。餐照投递需在手机上按账号单独授权。换号后清空分组选择，升级 Toolbox Next 时沿用现有账号及受支持的分组选项。
 
 ## 远端文件与分组
 

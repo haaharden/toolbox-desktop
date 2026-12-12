@@ -155,6 +155,8 @@ class DriveInteropTest {
         if (step == "edit") {
             assertTrue(tasks.data.value.habits.isEmpty())
             val item = tasks.data.value.todos.single { it.text == "桌面发起" }
+            assertTrue(item.strongAlert)
+            assertEquals("08:30", item.reminder?.time)
             tasks.toggleTodoDone(item.id)
             thoughts.addThought("手机发起")
             habits.syncAndExport()

@@ -43,7 +43,8 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.HorizontalDivider
@@ -841,15 +842,22 @@ private fun TodoPaperRow(
                     }
                     if (reminderInfo != null) {
                         val (remLabel, remOverdue) = reminderInfo
+                        val alarm = task.strongAlert
+                        val background = when {
+                            remOverdue -> colors.errorContainer
+                            alarm -> colors.secondaryContainer
+                            else -> studio.surfaceSubtle
+                        }
                         MetaPill(
-                            text = remLabel,
-                            fgColor = if (remOverdue) studio.danger else colors.onSurfaceVariant,
-                            bgColor = if (remOverdue) {
-                                studio.danger.copy(alpha = if (studio.isDark) 0.18f else 0.10f)
-                            } else {
-                                studio.surfaceSubtle
+                            text = (if (alarm) "闹钟强提醒" else "普通提醒") + " · " + remLabel +
+                                if (remOverdue) " · 已到期" else "",
+                            fgColor = when {
+                                remOverdue -> colors.onErrorContainer
+                                alarm -> colors.onSecondaryContainer
+                                else -> colors.onSurfaceVariant
                             },
-                            leadingIcon = Icons.Rounded.Schedule,
+                            bgColor = background,
+                            leadingIcon = if (alarm) Icons.Rounded.Alarm else Icons.Rounded.Notifications,
                             onClick = onReschedule,
                         )
                     }
@@ -958,7 +966,7 @@ private fun MetaPill(
                     imageVector = leadingIcon,
                     contentDescription = null,
                     tint = fgColor,
-                    modifier = Modifier.size(11.dp),
+                    modifier = Modifier.size(14.dp),
                 )
             }
             Text(
