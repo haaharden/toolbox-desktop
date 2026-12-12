@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Toolbox Reader</title>
+    <title>Toolbox 云同步与阅读</title>
     <meta
       name="description"
-      content="Toolbox Reader 是 Toolbox 内置的阅读插件，支持 EPUB、TXT 和网页图文，可在 Android 与 Windows 之间同步阅读。"
+      content="在手机记录，回到电脑继续。打开 Toolbox 的「全局设置 → 云同步」，在每台设备上各连接一次同一个 Google 账号。"
     />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./styles.css" />
@@ -22,7 +22,7 @@
             <rect x="13.5" y="13.5" width="6.5" height="1.8" rx="0.9" fill="#B9CEC0" />
             <path d="M18 24v6l2.5-2 2.5 2v-6H18Z" fill="#2E604C" />
           </svg>
-          <span>Toolbox Reader</span>
+          <span>Toolbox</span>
         </a>
         <nav class="site-nav" aria-label="主导航">
           <a href="./" aria-current="page">首页</a>
@@ -36,55 +36,11 @@
       <div class="wrap">
         <article class="folio">
           <div class="home-grid">
-            <div class="home-content">
-              <h1 class="page-title">Toolbox Reader</h1>
-              <div class="prose">
-                <p>
-                  Toolbox Reader 是 Toolbox 内置的阅读插件。你可以在 Android 手机上收藏一篇文章，回到 Windows 电脑上接着读。它支持 EPUB、TXT 和网页图文，下载好的内容可以离线阅读。
-                </p>
-                <p>
-                  如果只在一台设备上读，可以直接使用本地书架。若要在手机和电脑之间同步，请在两端打开「阅读」的同步设置，选择相同的服务和账号。使用 Google Drive 时，你只需授权应用管理自己的数据文件夹。书架和阅读位置先同步，新设备在你打开一本书时下载正文。也可以选择自己的 WebDAV 服务。
-                </p>
-              </div>
-
-              <div class="home-actions">
-                <div class="download-group">
-                  <a
-                    class="btn"
-                    href="https://github.com/haaharden/toolbox-mobile/releases/latest"
-                  >
-                    <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                      <path
-                        d="M10 3.5v9m0 0-3.25-3.25M10 12.5l3.25-3.25M4.5 15.5h11"
-                        stroke="currentColor"
-                        stroke-width="1.6"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                      />
-                    </svg>
-                    <span>下载 Android 版</span>
-                  </a>
-                  <a
-                    class="btn btn-secondary"
-                    href="https://github.com/haaharden/toolbox-desktop/releases/latest"
-                  >
-                    <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                      <path
-                        d="M10 3.5v9m0 0-3.25-3.25M10 12.5l3.25-3.25M4.5 15.5h11"
-                        stroke="currentColor"
-                        stroke-width="1.6"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                      />
-                    </svg>
-                    <span>下载 Windows 版</span>
-                  </a>
-                </div>
-                <div class="policy-links">
-                  <a href="./privacy/">隐私权政策</a>
-                  <a href="./terms/">服务条款</a>
-                </div>
-              </div>
+            <div class="home-content prose">
+              <h1 class="page-title">Toolbox 云同步与阅读</h1>
+              <p>
+                在手机记录，回到电脑继续。打开 Toolbox 的<span class="settings-path">「全局设置 → 云同步」</span>，在每台设备上各连接一次同一个 Google 账号。确认要同步的内容后，应用会自动合并变更。你可以随时关闭其中一项，也可以只在本机使用。
+              </p>
             </div>
 
             <div class="home-art" aria-hidden="true">
@@ -134,13 +90,64 @@
               </svg>
             </div>
           </div>
+
+          <div class="prose">
+            <ul class="sync-list">
+              <li>Windows 和 Android 之间可同步待办与积分、习惯与反思、阅读书架与进度。</li>
+              <li>Android 手机之间还可同步饮食记录与照片、跳广告规则与偏好。</li>
+              <li>Toolbox Reader 支持 EPUB、TXT 和网页图文。已下载的内容可离线阅读。书架和阅读位置先同步，在另一台设备打开书时按需下载正文。阅读也可以选择 WebDAV。</li>
+            </ul>
+            <p>
+              Google Drive 同步只访问 Toolbox 的专用应用数据目录。新设备无需配置 GitHub 仓库。若你使用过旧版同步，建议先在资料齐全的设备上启用，等新设备核对无误后再处理旧副本。
+            </p>
+          </div>
+
+          <div class="home-actions">
+            <a
+              class="btn"
+              href="https://github.com/haaharden/toolbox-mobile/releases/latest"
+            >
+              <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path
+                  d="M10 3.5v9m0 0-3.25-3.25M10 12.5l3.25-3.25M4.5 15.5h11"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <span>下载 Android 版</span>
+            </a>
+            <span class="action-separator" aria-hidden="true">·</span>
+            <a
+              class="btn btn-secondary"
+              href="https://github.com/haaharden/toolbox-desktop/releases/latest"
+            >
+              <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path
+                  d="M10 3.5v9m0 0-3.25-3.25M10 12.5l3.25-3.25M4.5 15.5h11"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <span>下载 Windows 版</span>
+            </a>
+            <span class="action-separator" aria-hidden="true">·</span>
+            <div class="policy-links">
+              <a href="./privacy/">隐私权政策</a>
+              <span aria-hidden="true">·</span>
+              <a href="./terms/">服务条款</a>
+            </div>
+          </div>
         </article>
       </div>
     </main>
 
     <footer class="site-footer">
       <div class="wrap footer-inner">
-        <span class="footer-brand">Toolbox Reader</span>
+        <span class="footer-brand">Toolbox</span>
         <nav class="footer-nav" aria-label="页脚导航">
           <a href="./">首页</a>
           <a href="./privacy/">隐私权政策</a>

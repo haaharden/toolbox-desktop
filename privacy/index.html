@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>隐私权政策 - Toolbox Reader</title>
+    <title>隐私权政策 - Toolbox</title>
     <meta
       name="description"
-      content="Toolbox Reader 隐私权政策：适用于阅读、网页收藏和书库同步功能。"
+      content="本政策适用于 Toolbox 的云同步、旧来源迁移及 Toolbox Reader 的阅读、网页收藏和书库同步功能。"
     />
     <link rel="icon" href="../icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="../styles.css" />
@@ -22,7 +22,7 @@
             <rect x="13.5" y="13.5" width="6.5" height="1.8" rx="0.9" fill="#B9CEC0" />
             <path d="M18 24v6l2.5-2 2.5 2v-6H18Z" fill="#2E604C" />
           </svg>
-          <span>Toolbox Reader</span>
+          <span>Toolbox</span>
         </a>
         <nav class="site-nav" aria-label="主导航">
           <a href="../">首页</a>
@@ -37,53 +37,98 @@
         <article class="folio">
           <div class="doc-body prose">
             <h1 class="page-title">隐私权政策</h1>
-            <p class="doc-lead">本政策适用于 Toolbox Reader 的阅读、网页收藏和书库同步功能。</p>
+            <p class="doc-lead">本政策适用于 Toolbox 的云同步、旧来源迁移及 Toolbox Reader 的阅读、网页收藏和书库同步功能。</p>
 
             <nav class="toc" aria-label="目录">
               <ul class="toc-list">
-                <li><a href="#local-storage">本机存储与网页收藏</a></li>
-                <li><a href="#google-user-data">Google 用户数据的访问和用途</a></li>
-                <li><a href="#other-sync">其他同步方式</a></li>
-                <li><a href="#retention-deletion">数据保留、撤销和删除</a></li>
+                <li><a href="#sync-items">由你选择同步内容</a></li>
+                <li><a href="#google-user-data">Google 用户数据的访问与用途</a></li>
+                <li><a href="#local-storage">本机存储、网页收藏与其他服务</a></li>
+                <li><a href="#retention-deletion">保留、关闭与删除</a></li>
                 <li><a href="#contact">联系</a></li>
               </ul>
             </nav>
 
-            <section class="doc-section" id="local-storage">
-              <h2><a href="#local-storage">本机存储与网页收藏</a></h2>
+            <section class="doc-section" id="sync-items">
+              <h2><a href="#sync-items">由你选择同步内容</a></h2>
               <p>
-                导入的文件、文章、配图、书架、阅读位置和排版偏好保存在设备上。收藏网页时，应用会请求你指定的网页和文章引用的图片。相关网站可能收到你的网络地址和访问请求。包含私人访问参数的链接可能随书目保存，请谨慎选择。
+                连接 Google Drive 后，Toolbox 会按你确认的范围读取和写入资料，用于跨设备同步、合并更改、恢复记录和换机。你可以在全局设置分别控制各项。不启用云同步也能继续在本机记录和阅读。已有的阅读授权只延续阅读，不会自动开启其他项目。
+              </p>
+              <table class="sync-table">
+                <thead>
+                  <tr>
+                    <th scope="col">同步项</th>
+                    <th scope="col">可能包含的资料</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">待办与积分</th>
+                    <td>分类、待办、规划、备忘、想法、提醒、积分规则和流水。流水中可能含有相关习惯或反思的名称与计分记录。</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">习惯与反思</th>
+                    <td>习惯、打卡与取消记录、日记、反思主题及提醒时间。</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">阅读</th>
+                    <td>导入的电子书、收藏的网页及配图、书名、来源网址、阅读位置与变更记录。</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">饮食与照片</th>
+                    <td>Android 上的用餐日期、照片、备注、已有饮食分析等，可能包括健康信息。同步本身不会调用 AI 分析服务。</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">跳广告</th>
+                    <td>Android 上自定义的规则、订阅内容和可同步的来源地址、开关、排除的应用标识和相关偏好。恢复规则不会授予系统无障碍权限。</td>
+                  </tr>
+                </tbody>
+              </table>
+              <p>
+                同步还会使用记录标识、时间、内容校验值、变更之间的关联、删除标记和阅读进度的设备标识等。写在正文、图片、来源网址或自定义规则中的个人信息可能随所选项目上传。请勿在这些内容中写入密码、私密访问链接或密钥。
               </p>
             </section>
 
             <section class="doc-section" id="google-user-data">
-              <h2><a href="#google-user-data">Google 用户数据的访问和用途</a></h2>
+              <h2><a href="#google-user-data">Google 用户数据的访问与用途</a></h2>
               <p>
-                选择 Google Drive 并授权后，应用使用 <code>drive.appdata</code> 权限，读取和写入你本人 Google Drive 中此应用的专用数据目录。该权限不允许应用浏览你的其他云盘文件。
+                Toolbox 仅请求 Google Drive 的 <code>drive.appdata</code> 权限，访问该应用的隐藏数据文件夹，无法借此浏览云盘中的其他普通文件。Google 授权界面可能沿用 Toolbox Reader 名称。应用在本机通过 Google Drive 返回的账号标识的摘要核对账号。Windows 通过系统浏览器授权，使用系统数据保护机制保存刷新凭据。Android 通过 Google Play 服务授权，使用系统密钥存储保护显式选择的账号提示。
               </p>
               <p>
-                为实现跨设备阅读，应用会同步导入的 EPUB 和 TXT 文件、收藏的文章及配图、书名、来源网址、阅读位置、修改时间、书目校验信息和用于合并进度的设备标识。首次连接会合并本地和云端书架。客户端直接与 Google Drive 传输书库内容，设备系统或客户端在本机管理授权信息。Google 用户数据仅用于提供这些功能，不用于广告、出售或训练通用人工智能模型。从 Google API 获取的信息在使用和传输时遵循 <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API 服务用户数据政策</a>，包括受限使用要求。
+                设备通过 HTTPS 直接与 Google Drive 交换同步数据，不经另设的 Toolbox 中转服务器。同步功能不会把登录令牌、服务密钥、设备私有路径、诊断日志、无障碍读取的界面内容或系统授权当作同步资料上传。Google 按其<a href="https://policies.google.com/privacy">隐私政策</a>处理相关数据。应用未提供端到端加密，请妥善保护设备和账号。
+              </p>
+              <p>
+                从 Google API 获取的信息仅用于提供你选择的相关功能，不用于广告、出售或训练通用人工智能模型。我们在使用和传输这些信息时遵循 <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API 服务用户数据政策</a>，包括受限使用要求。
               </p>
             </section>
 
-            <section class="doc-section" id="other-sync">
-              <h2><a href="#other-sync">其他同步方式</a></h2>
+            <section class="doc-section" id="local-storage">
+              <h2><a href="#local-storage">本机存储、网页收藏与其他服务</a></h2>
               <p>
-                选择 WebDAV 时，应用会将书库同步到你指定的服务器。已下载到本机的内容在切换同步服务后也可能上传至新服务，请只连接你信任的服务器。选择仅本机时，应用不再与所选云端同步。切换服务不会自动删除原云端副本。
+                导入的文件、文章、配图、书架、阅读位置和排版偏好会保存在设备上。收藏网页时，应用会请求你指定的网页和文章引用的图片。相关网站可能收到你的网络地址和访问请求。
+              </p>
+              <p id="other-sync">
+                选择 WebDAV 时，阅读书库会同步到你指定的服务器。已配置旧版 GitHub 同步的设备可能从原私有仓库读取相关记录和照片。迁移时，应用会核对旧来源，并把选择的内容与 Drive 数据合并。旧来源的文件会保留。GitHub 提供的应用更新下载独立于个人数据同步。
               </p>
             </section>
 
             <section class="doc-section" id="retention-deletion">
-              <h2><a href="#retention-deletion">数据保留、撤销和删除</a></h2>
+              <h2><a href="#retention-deletion">保留、关闭与删除</a></h2>
               <p>
-                云端数据可能包含历史进度记录，直至相应应用数据被删除。本地副本保留至清除相关应用数据。你可以在 <a href="https://myaccount.google.com/connections">Google 账号的第三方连接</a> 撤销访问权限。撤销授权不会自动删除现有文件。若要删除 Google Drive 中的应用数据，请先在各设备停用同步并备份，再到 Google Drive 的设置里查看「管理应用」下此应用的隐藏数据删除选项。WebDAV 文件由你在所选服务中管理。仅删除云端副本不会清除已下载到其他设备的内容，重新连接后可能再次上传。
+                在全局设置关闭同步项或断开连接会保留本机已有内容和云端副本。切换账号后，本机已有资料仍然存在，请确认是否将其合并到新账号。你可以在 <a href="https://myaccount.google.com/connections">Google 账号的第三方连接</a>中撤销授权。撤销授权不会自动删除文件。
+              </p>
+              <p>
+                每台设备为每个账号的每个同步项最多保留最近 20 份本机恢复快照。快照不包含全部附件，新设备不会自动取得旧设备的本机历史。从当前列表删除的内容仍可能保存在快照、云端历史或附件中。云端历史及附件不会随本机快照轮换自动清除。
+              </p>
+              <p>
+                如需删除全部云端副本，请先在所有设备关闭同步并进行独立备份，再到 Google Drive 设置的「管理应用」中查看删除该应用隐藏数据的选项。删除可能同时影响阅读书库和其他同步项，且应用数据没有回收站。删除云端副本不会清除设备上已保存的内容，重新连接后可能再次上传。清除本机应用数据会移除本机历史。原 GitHub 和 WebDAV 副本需在各自服务中另行管理。
               </p>
             </section>
 
             <section class="doc-section" id="contact">
               <h2><a href="#contact">联系</a></h2>
               <p>
-                涉及个人数据的问题请使用 Google 授权页面所列的用户支持邮箱。一般问题可在 <a href="https://github.com/haaharden/toolbox-desktop/issues">项目反馈页</a> 提出。请勿在公开反馈中附上私人书籍、含授权信息的网址、登录凭据或个人资料。
+                涉及个人数据的问题请使用 Google 授权页面所列的用户支持邮箱。一般问题可在<a href="https://github.com/haaharden/toolbox-desktop/issues">项目反馈页</a>提出。请勿在公开反馈中附上私人书籍、照片、日记、含授权信息的网址、登录凭据或其他个人资料。
               </p>
             </section>
           </div>
@@ -93,7 +138,7 @@
 
     <footer class="site-footer">
       <div class="wrap footer-inner">
-        <span class="footer-brand">Toolbox Reader</span>
+        <span class="footer-brand">Toolbox</span>
         <nav class="footer-nav" aria-label="页脚导航">
           <a href="../">首页</a>
           <a href="./">隐私权政策</a>
