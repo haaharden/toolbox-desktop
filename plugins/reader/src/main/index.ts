@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { DesktopPluginMain, PluginHostContext } from '@toolbox/sdk'
 import type { Config, Request, ResponseData, Settings } from '../shared/types'
-import { readerScope, saveShelf } from './cloud'
+import { readerScope, readShelf, saveShelf } from './cloud'
 
 type Connection = Settings & { paused?: 'pending' | 'done' }
 const limit = 25 * 1024 * 1024
@@ -122,6 +122,7 @@ const plugin: DesktopPluginMain = {
   }, r => request(ctx, 'remote', r, true))],
   rpc: {
     async read(k, ctx) {
+      if (k === 'shelf') return readShelf(ctx)
       try {
         return (await readFile(join(ctx.dataDir, key(k)))).toString('base64')
       } catch (e) {
@@ -130,10 +131,10 @@ const plugin: DesktopPluginMain = {
       }
     },
     async write(payload, ctx) {
-      const { key: k, data } = payload as { key: string; data: string }
+      const { key: k, data, change } = payload as { key: string; data: string; change?: import('../shared/types').ShelfChange }
       if (typeof data !== 'string' || data.length > limit * 1.4) throw Error('文件过大')
       if (k === 'shelf') {
-        await saveShelf(ctx, data)
+        await saveShelf(ctx, data, change)
         ctx.cloud?.edited()
         return
       }

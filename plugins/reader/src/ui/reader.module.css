@@ -153,6 +153,17 @@
   margin-bottom: 24px;
   gap: 6px;
 }
+.reader[data-mobile='true'] .header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  min-height: 62px;
+  margin-top: -14px;
+  padding: 10px 0;
+  background: var(--paper);
+}
+.switchSpace { flex: 0 0 44px; }
+.reader button.danger { color: var(--red); }
 .header h1 {
   font-size: 29px;
   font-weight: 660;
@@ -805,10 +816,7 @@
     margin-left: 5px;
     padding: 0;
   }
-  .reader[data-mobile='true'] .header button:first-child {
-    margin-left: -10px;
-    margin-right: 1px;
-  }
+  .actions { flex-wrap: wrap; }
   .resume {
     --cover: 98px;
     --type: 18px;

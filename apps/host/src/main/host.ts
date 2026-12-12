@@ -212,7 +212,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   })
 
   function cloudControl(id: string) {
-    return { owns: cloud.owns, active: cloud.active, edited: cloud.edited, sync: () => cloud.sync(), open: cloud.open,
+    return { owns: cloud.owns, active: cloud.active, edited: cloud.edited, sync: () => id === 'reader' ? cloud.syncScope(id) : cloud.sync(), open: cloud.open,
       attachment: (scope: string, name: string) => {
         if (scope !== id) throw Error('无权访问')
         return cloud.attachment(scope, name)

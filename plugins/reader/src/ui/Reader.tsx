@@ -127,7 +127,9 @@ function Shelf({ lib }: { lib: Library }) {
     }
   }, [sync])
   function remember(book: Book, doc: Document) {
-    void describe(platform, book, doc).then((d) => setInfo((old) => ({ ...old, [book.id]: d })))
+    void describe(platform, book, doc, lib).then((d) => {
+      if (state.books[book.id]) setInfo((old) => ({ ...old, [book.id]: d }))
+    })
   }
   useEffect(() => {
     let live = true
@@ -148,12 +150,12 @@ function Shelf({ lib }: { lib: Library }) {
             if (!data || !live) continue
             const bytes = bytes64(data)
             if ((await hash(bytes)) !== id) continue
-            detail = await describe(platform, book, await openDocument(book.kind, bytes, book.title))
+            detail = await describe(platform, book, await openDocument(book.kind, bytes, book.title), lib)
           } catch {
             continue
           }
         }
-        if (live && detail) setInfo((old) => ({ ...old, [id]: detail }))
+        if (live && detail && state.books[id]) setInfo((old) => ({ ...old, [id]: detail }))
       }
     }
     void index()
@@ -176,6 +178,9 @@ function Shelf({ lib }: { lib: Library }) {
     setFilter('全部')
   }
   const handlesBack = !!panel || search || filter !== '全部'
+  useEffect(() => {
+    platform.showSwitcher?.(!reading && !panel)
+  }, [platform, reading, panel])
   useEffect(() => {
     if (!reading) platform.backEnabled?.(handlesBack)
   }, [platform, reading, handlesBack])
@@ -397,11 +402,7 @@ function Shelf({ lib }: { lib: Library }) {
         />
         <div className={s.inner}>
           <header className={s.header}>
-            {platform.mobile && (
-              <button onClick={platform.switchPlugin} aria-label="切换插件">
-                <Icon name="apps" />
-              </button>
-            )}
+            {platform.mobile && <span className={s.switchSpace} aria-hidden="true" />}
             <h1>书架</h1>
             {!!all.length && (
               <button
@@ -565,6 +566,9 @@ function Shelf({ lib }: { lib: Library }) {
           target={syncTarget}
           config={config}
           info={status}
+          recover={state.removed?.length ? () => {
+            void lib.allowCloudCopies().then(() => sync()).catch(e => setSyncError(reason(e)))
+          } : undefined}
           save={(draft) => void sync(draft)}
           sync={() => void sync()}
           error={syncError}
@@ -584,9 +588,20 @@ function Shelf({ lib }: { lib: Library }) {
             schedule()
             close()
           }}
+          remove={async () => {
+            setLocked(true)
+            try {
+              await lib.remove(managed.id)
+              setInfo(old => { const next = { ...old }; delete next[managed.id]; return next })
+              setFailed(undefined)
+              reset()
+              setPanel(undefined)
+            } finally {
+              setLocked(false)
+            }
+          }}
           archive={async () => {
-            if (archived.has(managed.id)) archived.delete(managed.id)
-            else archived.add(managed.id)
+            archived.delete(managed.id)
             await lib.prefs({ archived: [...archived] })
             if (!archived.size) reset()
             close()

@@ -11,6 +11,7 @@ export type State = Appearance & {
   cached: string[]
   last?: string
   archived?: string[]
+  removed?: string[]
   sort?: 'recent' | 'title' | 'progress'
   synced?: number
 }
@@ -62,27 +63,66 @@ export class Library {
     return new Library(platform, state)
   }
   private locked<T>(work: () => Promise<T>) {
-    const run = this.queue.then(work)
+    const run = this.queue.then(async () => {
+      const before = structuredClone(this.state)
+      try {
+        return await work()
+      } catch (error) {
+        // A failed save must not leak a rename, position or deletion into a later sync.
+        for (const key of Object.keys(this.state)) Reflect.deleteProperty(this.state, key)
+        Object.assign(this.state, before)
+        throw error
+      }
+    })
     this.queue = run.then(
       () => {},
       () => {},
     )
     return run
   }
-  private save() {
-    return this.platform.write('shelf', json64(this.state))
+  private save(change?: import('./types').ShelfChange) {
+    return this.platform.write('shelf', json64(this.state), change)
   }
-  private async record(book: Book) {
+  saveIndex(id: string, save: () => Promise<void>) {
+    return this.locked(async () => { if (this.state.books[id]) await save() })
+  }
+  remove(id: string) {
+    return this.locked(async () => {
+      if (!this.state.books[id] || !/^[a-f0-9]{64}$/.test(id)) throw Error('书架已变化，请重新打开')
+      const before = this.state.removed ?? [], revision = this.state.revisions[id]
+      delete this.state.books[id]
+      delete this.state.revisions[id]
+      if (this.state.last === id) delete this.state.last
+      this.state.cached = this.state.cached.filter(x => x !== id)
+      this.state.archived = this.state.archived?.filter(x => x !== id)
+      this.state.removed = [...before, id]
+      await this.save({ before, remove: id, revision })
+    })
+  }
+  allowCloudCopies() {
+    return this.locked(async () => {
+      const before = this.state.removed ?? []
+      this.state.removed = []
+      this.state.seen = []
+      await this.save({ before })
+    })
+  }
+  private async record(book: Book, before?: string[]) {
     const key = await hash(jsonBytes(book))
     this.state.books[book.id] = book
     this.state.revisions[book.id] = key
-    await this.save()
+    await this.save(before ? { before } : undefined)
   }
   add(kind: Kind, title: string, data: Uint8Array<ArrayBuffer>, source = '') {
     return this.locked(async () => {
       if (data.length > MAX_BYTES) throw Error('请选择 24 MB 以内的书籍')
       const id = await hash(data)
       await this.platform.write('b-' + id, base64(data))
+      const before = this.state.removed?.includes(id) ? this.state.removed : undefined
+      if (before) {
+        this.state.removed = before.filter(x => x !== id)
+        this.state.seen = []
+      }
       if (this.state.archived) this.state.archived = this.state.archived.filter((x) => x !== id)
       if (!this.state.cached.includes(id)) this.state.cached.push(id)
       if (!this.state.books[id])
@@ -92,10 +132,10 @@ export class Library {
           kind,
           title,
           source,
-          stamp: Date.now(),
+          stamp: before ? 0 : Date.now(),
           device: this.state.device,
           position: null,
-        })
+        }, before)
       else await this.save()
       return id
     })
@@ -134,6 +174,7 @@ export class Library {
   }
   open(id: string) {
     return this.locked(async () => {
+      if (!this.state.books[id]) throw Error('本机书目已删除')
       const name = 'b-' + id
       const cached = await this.platform.read(name)
       if (cached) {
@@ -166,6 +207,7 @@ export class Library {
       await this.platform.cloudSync!()
       await this.locked(async () => {
         const { state } = await Library.load(this.platform)
+        for (const key of Object.keys(this.state)) Reflect.deleteProperty(this.state, key)
         Object.assign(this.state, state)
       })
       return
@@ -187,6 +229,7 @@ export class Library {
     }
     const books = await this.locked(async () => {
       for (const { book, key } of incoming) {
+        if (this.state.removed?.includes(book.id)) continue
         if (wins(book, key, this.state.books[book.id], this.state.revisions[book.id])) {
           this.state.books[book.id] = book
           this.state.revisions[book.id] = key
@@ -200,14 +243,18 @@ export class Library {
       }))
     })
     for (const { book, key } of books) {
+      const current = () => this.state.books[book.id] === book
+      if (!current()) continue
       const blob = 'b-' + book.id
       if (remote.has(key) && remote.has(blob)) continue
       if (!remote.has(blob)) {
         const data = await this.platform.read(blob)
-        if (!data) continue
+        if (!data) throw Error('本机缺少正文，请重新导入后同步')
         if ((await hash(bytes64(data))) !== book.id) throw Error('本地书籍校验失败，请重新导入')
+        if (!current()) continue
         await remote.put(blob, data)
       }
+      if (!current()) continue
       await remote.put(key, json64(book))
       seen.add(key)
     }

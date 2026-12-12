@@ -25,8 +25,8 @@ function rpc<T>(method: string, payload: unknown = null): Promise<T> {
 }
 const platform: Platform = {
   mobile: true,
-  switchPlugin: () => {
-    void rpc('switchPlugin')
+  showSwitcher: (show) => {
+    void rpc('showSwitcher', show)
   },
   backEnabled: (enabled) => {
     void rpc('backEnabled', enabled)
@@ -35,7 +35,7 @@ const platform: Platform = {
     void rpc('paper', paper)
   },
   read: (key) => rpc('read', key),
-  write: (key, data) => rpc('write', { key, data }),
+  write: (key, data, change) => rpc('write', { key, data, change }),
   cloudBook: (key) => rpc('cloudBook', key),
   cloudSync: () => rpc('cloudSync'),
   config: () => rpc('config'),

@@ -159,6 +159,16 @@ export class Cloud implements CloudControl {
     files.check()
     return bytes
   }
+  async syncScope(id: string) {
+    const signal = this.controller.signal
+    await this.activeRun
+    signal.throwIfAborted()
+    if (this.mutating || !this.active(id)) throw Error('同步设置已变化，请重试')
+    await this.sync(id)
+    signal.throwIfAborted()
+    const row = this.view.rows.find(r => r.id === id && r.enabled)
+    if (this.view.error || row?.error || !row?.success) throw Error(this.view.error || row?.error || '同步未完成，请重试')
+  }
   sync = (only?: string, restore?: string): Promise<void> => {
     if (!this.ready || this.mutating || !this.credentials || !this.config.enabled.length || this.controller.signal.aborted) return Promise.resolve()
     if (this.activeRun) return this.activeRun
@@ -172,11 +182,13 @@ export class Cloud implements CloudControl {
       const blocked = new Set<string>()
       if (this.config.account) for (const a of adapters) {
         if (!this.migrating(a.id) || (only && only !== a.id)) continue
-        try { await this.replica(a).protect() } catch {
-          this.view.rows.find(r => r.id === a.id)!.error = '本机备份未写入，请检查可用空间和文件权限后重试'
+        try { await this.replica(a).protect() } catch (error) {
+          this.view.rows.find(r => r.id === a.id)!.error = error instanceof SyntaxError || error instanceof InvalidData
+            ? '本机数据或历史校验失败，请保留原文件并检查备份后重试' : '本机备份读写失败，请检查可用空间和文件权限后重试'
           blocked.add(a.id)
         }
       }
+      if (!adapters.some(a => this.active(a.id) && (!only || only === a.id) && !blocked.has(a.id))) return
       const drive = await this.drive(signal)
       for (const a of adapters) {
         if (blocked.has(a.id)) continue

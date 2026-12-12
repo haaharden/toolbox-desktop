@@ -8,7 +8,7 @@ export default function ReaderPlugin({ invoke }: PluginUIProps) {
     return {
       mobile: false,
       read: (key) => rpc('read', key),
-      write: (key, data) => rpc('write', { key, data }),
+      write: (key, data, change) => rpc('write', { key, data, change }),
       cloudBook: (key) => rpc('cloudBook', key),
   cloudSync: () => rpc('cloudSync'),
   config: () => rpc('config'),

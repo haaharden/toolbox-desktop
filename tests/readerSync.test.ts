@@ -49,7 +49,8 @@ function device(remote: ReturnType<typeof drive>) {
   const p: Platform = {
     mobile: false,
     read: async (k) => disk.get(k) ?? null,
-    write: async (k, d) => {
+    write: async (k, d, change) => {
+      if (change?.remove) for (const prefix of ['b-', 'm-']) disk.delete(prefix + change.remove)
       disk.set(k, d)
     },
     config: async () => ({ provider: 'drive' }),
@@ -60,6 +61,51 @@ function device(remote: ReturnType<typeof drive>) {
 }
 const pos = (p: number) => ({ spine: '', anchor: 'p-' + p, paragraph: p, offset: 3 })
 describe('reader v1 Drive protocol', () => {
+  it.each(['article', 'txt', 'epub'] as const)('removes only the local %s, suppresses later revisions and allows explicit recovery', async kind => {
+    const server = drive(), source = await Library.load(device(server)), local = device(server)
+    const bytes = encoder.encode('offline ' + kind), id = await source.add(kind, '测试', bytes)
+    await source.move(id, pos(2))
+    await source.sync()
+    const lib = await Library.load(local)
+    await lib.sync()
+    await lib.remove(id) // no body downloaded
+    await lib.sync()
+    expect(lib.state.books[id]).toBeUndefined()
+    await lib.allowCloudCopies()
+    await lib.sync()
+    await lib.open(id)
+    await local.write('m-' + id, 'index')
+    const second = await lib.add('txt', '另一本', encoder.encode('other'))
+    await lib.prefs({ last: id, archived: [id] })
+    await lib.remove(id)
+    const next = await Library.load(local)
+    await source.move(id, pos(3))
+    await source.sync()
+    await next.sync()
+    expect(next.state.books[id]).toBeUndefined()
+    expect(next.state.last).toBeUndefined()
+    expect(next.state.archived).toEqual([])
+    expect(next.state.cached).toEqual([second])
+    for (const key of ['b-', 'm-']) expect(await local.read(key + id)).toBeNull()
+    await expect(next.open(id)).rejects.toThrow()
+    expect(await source.open(id)).toEqual(bytes)
+    await next.add(kind, '重导', bytes)
+    await next.sync()
+    expect(next.state.books[id]?.position).toEqual(pos(3))
+  })
+  it('keeps unsent books local and rolls back a failed removal or rename', async () => {
+    const server = drive(), p = device(server), lib = await Library.load(p)
+    const id = await lib.add('txt', '测试', encoder.encode('private'))
+    const write = p.write
+    p.write = async () => { throw Error('no space') }
+    await expect(lib.remove(id)).rejects.toThrow()
+    await expect(lib.rename(id, 'failed')).rejects.toThrow()
+    expect(lib.state.books[id]?.title).toBe('测试')
+    p.write = write
+    await lib.remove(id)
+    await lib.sync()
+    expect(server.files.size).toBe(0)
+  })
   it('retries a partial upload, merges metadata, downloads on demand and resumes offline', async () => {
     const server = drive(),
       a = await Library.load(device(server)),

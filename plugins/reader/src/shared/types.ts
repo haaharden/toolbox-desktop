@@ -76,15 +76,16 @@ export type Config = {
   username?: string
 }
 export type Settings = Config & { password?: string }
+export type ShelfChange = { before: string[]; remove?: string; revision?: string }
 export interface Platform {
   read(key: string): Promise<string | null>
-  write(key: string, data: string): Promise<void>
+  write(key: string, data: string, change?: ShelfChange): Promise<void>
   config(): Promise<Config>
   configure(settings: Settings): Promise<void>
   request(channel: 'article' | 'remote', request: Request): Promise<ResponseData>
   cloudBook?(key: string): Promise<string>
   cloudSync?(): Promise<void>
-  switchPlugin?(): void
+  showSwitcher?(show: boolean): void
   backEnabled?(enabled: boolean): void
   paper?(paper: NonNullable<Appearance['paper']>): void
   mobile: boolean

@@ -10,6 +10,7 @@ export function SyncSheet({
   close,
   save,
   info,
+  recover,
   sync,
   busy,
   error,
@@ -20,6 +21,7 @@ export function SyncSheet({
   close(): void
   save(s: Settings): void
   info: string
+  recover?: () => void
   sync(): void
   busy: boolean
   error: string
@@ -109,6 +111,13 @@ export function SyncSheet({
               ? info
               : '连接后会合并两边的书架和阅读位置。书籍在打开时下载。'}
         </p>
+        {connected && recover && (
+          <details>
+            <summary>找回已从本机删除的内容</summary>
+            <p className={s.sub}>重新显示当前云端书库中保留的所有书目和进度。打开时再下载正文。</p>
+            <button type="button" disabled={busy} onClick={recover}>从云端找回全部</button>
+          </details>
+        )}
         {error && provider === (target ?? config.provider) && (
           <p className={s.error} role="alert">
             {error}
@@ -143,6 +152,7 @@ export function ManageSheet({
   book,
   close,
   archive,
+  remove,
   rename,
   archived,
   cached,
@@ -151,13 +161,30 @@ export function ManageSheet({
   book: Book
   close(): void
   archive(): Promise<void>
+  remove(): Promise<void>
   rename(title: string): Promise<void>
   archived: boolean
   cached: boolean
   download(): void
 }) {
+  const [confirming, setConfirming] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [title, setTitle] = useState(book.title),
     [error, setError] = useState('')
+  if (confirming) return (
+    <Sheet title="从本机删除？" close={() => setConfirming(false)} busy={deleting}>
+      <p>将删除《{book.title}》的本机书目、阅读位置{cached ? '和离线副本' : ''}。尚未上传的内容会丢失。</p>
+      <p className={s.sub}>原文件、其他设备、备份和云端内容不变。重新导入，或在书架同步中找回云端已有的内容。</p>
+      {error && <p className={s.error} role="alert">{error}</p>}
+      <div className={s.actions}>
+        <button autoFocus disabled={deleting} onClick={() => setConfirming(false)}>取消</button>
+        <button className={s.danger} disabled={deleting} onClick={() => {
+          setDeleting(true)
+          void remove().catch(e => { setError(reason(e)); setDeleting(false) })
+        }}>{deleting ? '正在删除…' : '确认删除'}</button>
+      </div>
+    </Sheet>
+  )
   return (
     <Sheet title={book.kind === 'article' ? '文章详情' : '书籍详情'} close={close}>
       <form
@@ -180,9 +207,8 @@ export function ManageSheet({
           </details>
         )}
         <div className={s.actions}>
-          <button type="button" onClick={() => void archive().catch((e) => setError(reason(e)))}>
-            {archived ? '移回书架' : '在本机归档'}
-          </button>
+          <button className={s.danger} type="button" onClick={() => { setError(''); setConfirming(true) }}>从本机删除</button>
+          {archived && <button type="button" onClick={() => void archive().catch((e) => setError(reason(e)))}>移回书架</button>}
           {!cached && (
             <button type="button" onClick={download}>
               <Icon name="download" />

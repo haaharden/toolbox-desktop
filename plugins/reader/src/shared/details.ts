@@ -72,7 +72,7 @@ async function thumbnail(src: string) {
   return canvas.toDataURL('image/jpeg', 0.86)
 }
 // Small, disposable local indexes. Never write cover bytes into shelf or remote records.
-export async function describe(platform: Platform, book: Book, doc: Document): Promise<Details> {
+export async function describe(platform: Platform, book: Book, doc: Document, library?: import('./library').Library): Promise<Details> {
   const article = book.kind === 'article',
     src = artwork(doc, article)
   const details: Details = {
@@ -84,7 +84,8 @@ export async function describe(platform: Platform, book: Book, doc: Document): P
     image: safeImage(src) ? await thumbnail(src).catch(() => undefined) : undefined,
     missing: doc.blocks.filter((b) => b.tag === 'img' && !safeImage(b.image)).length,
   }
-  await platform.write('m-' + book.id, json64(details)).catch(() => {})
+  const save = () => platform.write('m-' + book.id, json64(details))
+  await (library ? library.saveIndex(book.id, save) : save()).catch(() => {})
   return details
 }
 export async function localDetails(platform: Platform, id: string): Promise<Details | undefined> {
