@@ -64,6 +64,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -122,9 +123,12 @@ private fun todoOccursOnDay(task: Todo, dayKey: String, byId: Map<String, Todo>)
     if (direct == dayKey) return true
     val rem = task.reminder ?: return false
     if (rem.repeat.kind == RepeatKind.NONE) return false
-    val anchorDate = PlannerEngine.parseDayKeyOrNull(rem.date) ?: return false
+    val activeOccurrenceDate = rem.nextAt?.let {
+        java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+    } ?: PlannerEngine.parseDayKeyOrNull(rem.date) ?: return false
+    val anchorDate = PlannerEngine.parseDayKeyOrNull(rem.date) ?: activeOccurrenceDate
     val targetDate = PlannerEngine.parseDayKeyOrNull(dayKey) ?: return false
-    if (targetDate.isBefore(anchorDate)) return false
+    if (targetDate.isBefore(activeOccurrenceDate)) return false
     val interval = rem.repeat.interval.coerceAtLeast(1)
     return when (rem.repeat.kind) {
         RepeatKind.DAILY -> {
@@ -207,13 +211,15 @@ internal fun TodoScreen(
     val weekListState = rememberLazyListState()
     val futureListState = rememberLazyListState()
 
+    val latestRange by rememberUpdatedState(clampedRange)
+    val latestOnRangeChange by rememberUpdatedState(onRangeChange)
     // Sync user swipe -> external range state
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
             .collect { page ->
-                if (page != clampedRange) {
-                    onRangeChange(page)
+                if (page != latestRange) {
+                    latestOnRangeChange(page)
                 }
             }
     }
@@ -667,7 +673,14 @@ internal fun TodoScreen(
                                             range = 1,
                                             privacyPeek = privacyPeek,
                                             onEdit = edit,
-                                            onToggle = toggle,
+                                            onToggle = { id ->
+                                                val task = byId[id]
+                                                val directDay = task?.let { PlannerEngine.effectiveTodoDay(it, byId) }
+                                                val isProjectedFuture = task?.reminder != null &&
+                                                    task.reminder.repeat.kind != RepeatKind.NONE &&
+                                                    directDay != null && dk != directDay
+                                                if (isProjectedFuture && task != null) edit(task) else toggle(id)
+                                            },
                                             onReschedule = reschedule,
                                             onDelete = deleteTodo,
                                         )

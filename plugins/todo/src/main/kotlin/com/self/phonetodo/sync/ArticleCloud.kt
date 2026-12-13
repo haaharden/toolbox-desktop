@@ -67,8 +67,8 @@ internal class ArticleCloud(store: () -> ArticleRepository) : CloudScope {
         val originals = if (protect) local.filter { it.deletedAt == null }.flatMap { it.assets } else emptyList()
         for (assetName in (originals + needed).distinct()) {
             files.checkActive()
-            val cloudName = "a-$assetName"
             val expectedHash = articleAssetHash(assetName)
+            val cloudName = "b-$expectedHash"
             val cachedFile = repo.cached(assetName)
             val existing = cachedFile.takeIf { it.isFile }?.readBytes()?.takeIf {
                 it.isNotEmpty() && it.size <= MAX_ARTICLE_ASSET_BYTES && cloudHash(it) == expectedHash

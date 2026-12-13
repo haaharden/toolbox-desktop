@@ -53,7 +53,8 @@ object SyncMerger {
         .thenComparator { a, b -> compareSyncPayload(a, b, StageFocus.serializer()) }
 
     fun isSemanticallyEqual(a: TodoData, b: TodoData): Boolean =
-        a.version == b.version && a.todos == b.todos && a.habits == b.habits && a.memos == b.memos &&
+        a.version == b.version && a.todos == b.todos && a.completions == b.completions &&
+            a.habits == b.habits && a.memos == b.memos &&
             a.memoLastTidiedAt == b.memoLastTidiedAt && a.plans == b.plans && a.stageFocus == b.stageFocus &&
             a.categories.map { it.copy(collapsed = false) } == b.categories.map { it.copy(collapsed = false) }
 

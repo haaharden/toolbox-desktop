@@ -18,7 +18,10 @@ internal fun mergeProjection(habits: Boolean, local: JsonObject, heads: List<Jso
     fun <T> mergePart(key: String, serializer: KSerializer<T>, empty: T, merge: (T, T, Long) -> T): JsonObject {
         fun decode(doc: JsonObject) = decodeRemote(doc.getValue(key).jsonObject, serializer, empty)
         var data = decode(local)
-        heads.forEach { data = merge(data, decode(it), now) }
+        heads.forEachIndexed { idx, head ->
+            val pruneAt = if (idx == heads.lastIndex) now else 0L
+            data = merge(data, decode(head), pruneAt)
+        }
         var encoded = todoCodec.encodeToJsonElement(serializer, data)
         for (doc in listOf(local) + heads) encoded = preserveRemoteFields(encoded, doc[key])
         return encoded.jsonObject

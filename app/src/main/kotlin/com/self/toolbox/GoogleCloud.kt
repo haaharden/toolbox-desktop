@@ -40,7 +40,7 @@ private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine {
     fun validated(): Selection {
         verify(!connected || account != null)
         verify(account?.matches(Regex("[a-f0-9]{64}")) != false)
-        return copy(enabled = if (connected) enabled.intersect(setOf("todo", "habits", "meals")) else emptySet())
+        return copy(enabled = if (connected) enabled.intersect(setOf("todo", "habits", "meals", "diet", "articles")) else emptySet())
     }
 }
 internal data class CloudRow(val id: String, val title: String, val enabled: Boolean,

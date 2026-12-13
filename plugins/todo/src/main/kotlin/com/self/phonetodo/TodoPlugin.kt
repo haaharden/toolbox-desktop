@@ -88,6 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.self.phonetodo.data.ArticleRepository
+import com.self.phonetodo.data.DietGuideRepository
 import com.self.phonetodo.data.JournalRepository
 import com.self.phonetodo.data.MealImageProcessor
 import com.self.phonetodo.data.MealRepository
@@ -99,6 +100,8 @@ import com.self.phonetodo.data.UsageRepository
 import com.self.phonetodo.domain.PlannerEngine
 import com.self.phonetodo.domain.editedField
 import com.self.phonetodo.domain.ReminderCalculator
+import com.self.phonetodo.model.DietItem
+import com.self.phonetodo.model.DietRecipe
 import com.self.phonetodo.model.RewardRule
 import com.self.phonetodo.model.MealType
 import com.self.phonetodo.model.PhoneTodoComponentNames
@@ -127,6 +130,8 @@ import com.self.phonetodo.ui.components.LocalEditorDraftFlushRegistry
 import com.self.phonetodo.ui.components.TodoHaptics
 import com.self.phonetodo.ui.components.TodoMotion
 import com.self.phonetodo.ui.importer.ImportScreen
+import com.self.phonetodo.ui.meals.DietItemEditorSheet
+import com.self.phonetodo.ui.meals.DietRecipeEditorSheet
 import com.self.phonetodo.ui.meals.MealSettingsSheet
 import com.self.phonetodo.ui.meals.MealsScreenContent
 import com.self.phonetodo.ui.plan.PlanDeleteConfirmDialog
@@ -218,6 +223,10 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         com.self.phonetodo.sync.MealCloud {
             onActivate(app)
             mealRepository
+        },
+        com.self.phonetodo.sync.DietGuideCloud {
+            onActivate(app)
+            dietGuideRepository
         },
         com.self.phonetodo.sync.ArticleCloud {
             onActivate(app)
@@ -319,6 +328,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
     lateinit var mealRepository: MealRepository
         private set
     lateinit var articleRepository: ArticleRepository
+    lateinit var dietGuideRepository: DietGuideRepository
         private set
     lateinit var usageRepository: UsageRepository
         private set
@@ -420,6 +430,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         journalRepository = JournalRepository(app)
         mealRepository = MealRepository(app)
         articleRepository = ArticleRepository(app)
+        dietGuideRepository = DietGuideRepository(app)
         usageRepository = UsageRepository(app)
         reminderScheduler = ReminderScheduler(app, todoRepository, journalRepository, settingsRepository, mealRepository) { runtime.active }
         unlockBannerController = UnlockBannerController(
@@ -467,6 +478,10 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         articleRepository.onDataMutated = changed@{ triggerSync ->
             if (!runtime.active) return@changed
             if (triggerSync) cloud?.edited("articles")
+        }
+        dietGuideRepository.onDataMutated = changed@{ triggerSync ->
+            if (!runtime.active) return@changed
+            if (triggerSync) cloud?.edited("diet")
         }
 
 
@@ -547,7 +562,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
                 requestedTabState = MainTab.MEALS
                 matched = true
             }
-            "thoughts" -> {
+            "thoughts", "memos" -> {
                 requestedTabState = MainTab.THOUGHTS
                 matched = true
             }
@@ -555,7 +570,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
                 requestedTabState = MainTab.REFLECTIONS
                 matched = true
             }
-            "rewards", "memos" -> {
+            "rewards" -> {
                 requestedTabState = MainTab.REWARDS
                 matched = true
             }
@@ -810,6 +825,7 @@ private fun TodoPluginRoot(
     val drive = (host.application as? com.self.toolbox.pluginapi.CloudOwner)?.cloud
     val mealData by plugin.mealRepository.data.collectAsState()
     val articleData by plugin.articleRepository.data.collectAsState()
+    val dietGuideData by plugin.dietGuideRepository.data.collectAsState()
     val recoveryNotice by plugin.todoRepository.recoveryNotice.collectAsState()
     val usageOverview by plugin.usageRepository.overview.collectAsState()
     val settings by plugin.settingsRepository.settings.collectAsState()
@@ -857,6 +873,11 @@ private fun TodoPluginRoot(
     var pendingDeletePlan by remember { mutableStateOf<Plan?>(null) }
 
     var showMealSettingsSheet by remember { mutableStateOf(false) }
+    var showDietRecipeSheet by remember { mutableStateOf(false) }
+    var editingDietRecipe by remember { mutableStateOf<DietRecipe?>(null) }
+    var showDietItemSheet by remember { mutableStateOf(false) }
+    var editingDietItem by remember { mutableStateOf<DietItem?>(null) }
+    var defaultDietItemKind by remember { mutableStateOf("ingredient") }
 
     var activeViewedDay by remember { mutableStateOf(PlannerEngine.todayDayKey()) }
 
@@ -941,10 +962,25 @@ private fun TodoPluginRoot(
         return parsed.atTime(nowTime).atZone(zone).toInstant().toEpochMilli()
     }
 
-    fun saveMealCapture(type: MealType, targetDate: String, fallbackError: String, compress: () -> Result<ByteArray>) {
+    fun saveMealCapture(
+        type: MealType,
+        targetDate: String,
+        fallbackError: String,
+        onSavedCleanup: (() -> Unit)? = null,
+        compress: () -> Result<ByteArray>,
+    ) {
         scope.launch {
-            withContext(Dispatchers.IO) { compress() }.onSuccess { bytes ->
-                plugin.mealRepository.addCapturedMeal(mealType = type, jpegBytes = bytes, capturedAt = resolveMealCapturedAt(targetDate))
+            val result = withContext(Dispatchers.IO) {
+                compress().mapCatching { bytes ->
+                    plugin.mealRepository.addCapturedMeal(
+                        mealType = type,
+                        jpegBytes = bytes,
+                        capturedAt = resolveMealCapturedAt(targetDate),
+                    )
+                }
+            }
+            result.onSuccess {
+                onSavedCleanup?.invoke()
                 Toast.makeText(activity, "已本地保存${type.label}记录", Toast.LENGTH_SHORT).show()
             }.onFailure { err ->
                 Toast.makeText(activity, err.message ?: fallbackError, Toast.LENGTH_SHORT).show()
@@ -963,8 +999,13 @@ private fun TodoPluginRoot(
         pendingCaptureDateKey = null
         val file = path?.let(::File)
         if (success && file != null && file.isFile) {
-            saveMealCapture(type, targetDate, "处理照片失败") {
-                MealImageProcessor.compressFile(file).also { runCatching { file.delete() } }
+            saveMealCapture(
+                type = type,
+                targetDate = targetDate,
+                fallbackError = "处理照片失败",
+                onSavedCleanup = { runCatching { file.delete() } },
+            ) {
+                MealImageProcessor.compressFile(file)
             }
         } else {
             file?.let { runCatching { it.delete() } }
@@ -1058,6 +1099,8 @@ private fun TodoPluginRoot(
         editingPlanDraft = null
         pendingDeletePlan = null
         showMealSettingsSheet = false
+        showDietRecipeSheet = false
+        showDietItemSheet = false
         reschedulingTodo = null
         if (!keepActiveTodo) {
             showTodoEditor = false
@@ -1070,6 +1113,7 @@ private fun TodoPluginRoot(
         if (requestedTab != null) {
             flushAndDismissEditors()
             currentTab = requestedTab
+            if (requestedTab == MainTab.THOUGHTS) thoughtSubTab = 0
             overlayPage = OverlayPage.NONE
             if (requestedTab == MainTab.TODOS) {
                 todoRange = 0
@@ -1126,7 +1170,7 @@ private fun TodoPluginRoot(
         }
     }
 
-    val anyEditorOpen = showTodoEditor || showThoughtEditor || showRewardEditor || showMealSettingsSheet || editingPlanDraft != null
+    val anyEditorOpen = showTodoEditor || showThoughtEditor || showRewardEditor || showMealSettingsSheet || showDietRecipeSheet || showDietItemSheet || editingPlanDraft != null
     BackHandler(enabled = overlayPage == OverlayPage.NONE && !anyEditorOpen && currentTab != MainTab.TODOS) {
         currentTab = MainTab.TODOS
     }
@@ -1309,6 +1353,7 @@ private fun TodoPluginRoot(
 
                         MainTab.MEALS -> MealsScreenContent(
                             mealData = mealData,
+                            dietGuideData = dietGuideData,
                             settings = settings,
                             todayKey = todayKey,
                             selectedDateKey = selectedMealDate,
@@ -1332,6 +1377,30 @@ private fun TodoPluginRoot(
                                     isMealSyncing = true
                                     try { drive.sync() } finally { isMealSyncing = false }
                                 }
+                            },
+                            onCopyDietMenu = { text ->
+                                val clipboard = activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("安全饮食菜单", text))
+                                Toast.makeText(activity, "已复制安全菜单与忌口清单", Toast.LENGTH_SHORT).show()
+                            },
+                            onQuickAddMinefield = { name, reaction, severity ->
+                                plugin.dietGuideRepository.saveItem(
+                                    kind = "minefield",
+                                    name = name,
+                                    safety = "avoid",
+                                    severity = severity,
+                                    reaction = reaction,
+                                )
+                                Toast.makeText(activity, "已记录雷区「$name」", Toast.LENGTH_SHORT).show()
+                            },
+                            onOpenDietRecipeEditor = { target ->
+                                editingDietRecipe = target
+                                showDietRecipeSheet = true
+                            },
+                            onOpenDietItemEditor = { target, kind ->
+                                editingDietItem = target
+                                defaultDietItemKind = kind
+                                showDietItemSheet = true
                             },
                         )
 
@@ -1860,6 +1929,7 @@ private fun TodoPluginRoot(
                 },
                 onSave = { title, content, pinned, autoSaved, closeSheet ->
                     val initial = editingThought
+                    var savedAsNew = false
                     if (initial == null) {
                         plugin.thoughtRepository.addThought(
                             title = title,
@@ -1867,19 +1937,29 @@ private fun TodoPluginRoot(
                             pinned = pinned,
                         )
                     } else {
-                        plugin.thoughtRepository.updateThought(initial.id) { current ->
+                        val updated = plugin.thoughtRepository.updateThought(initial.id) { current ->
                             current.copy(
                                 title = editedField(initial.title.trim(), title, current.title),
                                 content = editedField(initial.content.trimEnd(), content, current.content),
                                 pinned = editedField(initial.pinned, pinned, current.pinned),
                             )
                         }
+                        if (updated == null) {
+                            plugin.thoughtRepository.addThought(
+                                title = title,
+                                content = content,
+                                pinned = pinned,
+                            )
+                            savedAsNew = true
+                        }
                     }
                     if (closeSheet) {
                         showThoughtEditor = false
                         editingThought = null
                     }
-                    if (autoSaved) {
+                    if (savedAsNew) {
+                        Toast.makeText(activity, "原思考已被其他设备删除，已另存为新思考", Toast.LENGTH_SHORT).show()
+                    } else if (autoSaved) {
                         Toast.makeText(activity, "已自动保存", Toast.LENGTH_SHORT).show()
                     }
                 },
@@ -1975,6 +2055,51 @@ private fun TodoPluginRoot(
                 openCloud = host::openToolboxSettings,
                 onSetMealReminder = ::setMealReminderTime,
                 onDismiss = { showMealSettingsSheet = false },
+            )
+        }
+
+        if (showDietRecipeSheet) {
+            DietRecipeEditorSheet(
+                recipe = editingDietRecipe,
+                onDismiss = { showDietRecipeSheet = false },
+                onSave = { id, name, mealTags, safety, safePortion, ingredients, seasonings, steps, note, pinned ->
+                    plugin.dietGuideRepository.saveRecipe(
+                        id = id,
+                        name = name,
+                        mealTags = mealTags,
+                        safety = safety,
+                        safePortion = safePortion,
+                        ingredients = ingredients,
+                        seasonings = seasonings,
+                        steps = steps,
+                        note = note,
+                        pinned = pinned,
+                    )
+                },
+                onDelete = { plugin.dietGuideRepository.deleteRecipe(it) },
+            )
+        }
+
+        if (showDietItemSheet) {
+            DietItemEditorSheet(
+                item = editingDietItem,
+                defaultKind = defaultDietItemKind,
+                onDismiss = { showDietItemSheet = false },
+                onSave = { id, kind, name, category, safety, safeAmount, reaction, severity, note, pinned ->
+                    plugin.dietGuideRepository.saveItem(
+                        id = id,
+                        kind = kind,
+                        name = name,
+                        category = category,
+                        safety = safety,
+                        safeAmount = safeAmount,
+                        reaction = reaction,
+                        severity = severity,
+                        note = note,
+                        pinned = pinned,
+                    )
+                },
+                onDelete = { plugin.dietGuideRepository.deleteItem(it) },
             )
         }
 

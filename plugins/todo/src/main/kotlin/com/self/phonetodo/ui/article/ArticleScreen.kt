@@ -929,7 +929,7 @@ private sealed class MdBlock {
 }
 
 private val IMG_LINE_REGEX = Regex("""^!\[([^\]]*)]\(([^)]+)\)$""")
-private val HEADING_LINE_REGEX = Regex("""^(#{1,3})\s+(.+)$""")
+private val HEADING_LINE_REGEX = Regex("""^(#{1,6})\s+(.+)$""")
 private val HR_LINE_REGEX = Regex("""^([-*_]){3,}$""")
 private val UL_LINE_REGEX = Regex("""^[-*•]\s+(.+)$""")
 private val OL_LINE_REGEX = Regex("""^\d+\.\s+(.+)$""")
@@ -967,7 +967,7 @@ private fun parseMarkdownBlocks(markdown: String): List<MdBlock> {
             continue
         }
         HEADING_LINE_REGEX.matchEntire(trimmed)?.let { m ->
-            out.add(MdBlock.Heading(m.groupValues[1].length, m.groupValues[2]))
+            out.add(MdBlock.Heading(m.groupValues[1].length.coerceIn(1, 3), m.groupValues[2]))
             i++
             continue
         }
@@ -1003,10 +1003,16 @@ private fun parseMarkdownBlocks(markdown: String): List<MdBlock> {
         val para = mutableListOf<String>()
         while (i < lines.size) {
             val t = lines[i].trim()
-            if (t.isEmpty() || t.startsWith("#") || t.startsWith(">") || t.startsWith("```") ||
+            if (t.isEmpty() || HEADING_LINE_REGEX.matches(t) || t.startsWith(">") || t.startsWith("```") ||
                 IMG_LINE_REGEX.matches(t) || HR_LINE_REGEX.matches(t) ||
                 UL_LINE_REGEX.matches(t) || OL_LINE_REGEX.matches(t)
-            ) break
+            ) {
+                if (para.isEmpty()) {
+                    para.add(t)
+                    i++
+                }
+                break
+            }
             para.add(t)
             i++
         }

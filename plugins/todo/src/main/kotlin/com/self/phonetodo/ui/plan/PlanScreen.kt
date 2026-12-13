@@ -313,12 +313,22 @@ internal fun PlanScreenContent(
     fun subThemeOf(plan: Plan): Plan? =
         plan.parentId?.takeIf { it in subThemeIds }?.let { byId[it] }
 
-    // Evolution Tree is strictly Period-first (现在/之后/未来) showing ALL themes & sub-themes together.
-    val activeSubTheme: Plan? = null
-    val activeTheme: Plan? = null
-    val defaultParentForNewPlan = themes.firstOrNull()?.id
+    val selectedNode = selectedCategoryId?.let { byId[it] }
+    val activeSubTheme: Plan? = selectedNode?.takeIf { it.id in subThemeIds }
+    val activeTheme: Plan? = when {
+        activeSubTheme != null -> themeOf(activeSubTheme)
+        selectedNode?.parentId == null -> selectedNode
+        else -> null
+    }
+    val defaultParentForNewPlan = activeSubTheme?.id ?: activeTheme?.id ?: themes.firstOrNull()?.id
 
-    val scopedLeaves = leafPlans
+    val scopedLeaves = remember(leafPlans, activeTheme?.id, activeSubTheme?.id) {
+        when {
+            activeSubTheme != null -> leafPlans.filter { it.parentId == activeSubTheme.id }
+            activeTheme != null -> leafPlans.filter { themeOf(it)?.id == activeTheme.id }
+            else -> leafPlans
+        }
+    }
 
     val draftPool = remember(scopedLeaves) {
         scopedLeaves.filter { it.stage == null }
@@ -465,6 +475,68 @@ internal fun PlanScreenContent(
                     }
                 }
             } else {
+                // 1.5 Compact Theme Strip so empty/draft themes & sub-themes are always visible, editable & deletable
+                item(key = "plan_theme_strip") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val allSelected = activeTheme == null
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (allSelected) colors.primaryContainer else studio.surfaceSubtle,
+                            border = BorderStroke(0.5.dp, if (allSelected) colors.primary.copy(alpha = 0.45f) else colors.outlineVariant),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable {
+                                    TodoHaptics.tick(view)
+                                    onSelectCategory(null)
+                                },
+                        ) {
+                            Text(
+                                text = "全部主题 ${themes.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (allSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (allSelected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                        themes.forEach { t ->
+                            val selected = activeTheme?.id == t.id
+                            val tColor = habitAccentColor(t.color, studio.isDark, studio.terracotta)
+                            val tCount = leafPlans.count { themeOf(it)?.id == t.id }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (selected) tColor.copy(alpha = if (studio.isDark) 0.24f else 0.14f) else studio.surfaceSubtle,
+                                border = BorderStroke(if (selected) 1.dp else 0.5.dp, if (selected) tColor else colors.outlineVariant),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        TodoHaptics.tick(view)
+                                        onSelectCategory(if (selected) null else t.id)
+                                    },
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Box(Modifier.size(7.dp).clip(CircleShape).background(tColor))
+                                    Text(
+                                        text = "${t.title} $tCount",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) tColor else colors.onSurface,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // 2. When a Theme is selected, show compact Theme header & Sub-theme strip
                 if (activeTheme != null) {
                     val themeAccent = habitAccentColor(activeTheme.color, studio.isDark, studio.terracotta)
@@ -1509,19 +1581,21 @@ internal fun PlanEditorSheet(
     val studio = MaterialTheme.studioColors
     val chipColors = warmStudioFilterChipColors()
 
-    val rootThemes = remember(allPlans) { allPlans.filter { it.parentId == null && it.id != draft.id } }
+    val activeAllPlans = remember(allPlans) { allPlans.filter { it.status != PlanStatus.ARCHIVED } }
+    val rootThemes = remember(activeAllPlans, draft.id) { activeAllPlans.filter { it.parentId == null && it.id != draft.id } }
     val rootIds = remember(rootThemes) { rootThemes.map { it.id }.toSet() }
-    val childrenByParent = remember(allPlans) { allPlans.filter { it.parentId != null }.groupBy { it.parentId!! } }
+    val childrenByParent = remember(activeAllPlans) { activeAllPlans.filter { it.parentId != null }.groupBy { it.parentId!! } }
     val isSubTheme = !isCategory && (draft.pinned || (draft.id.isNotEmpty() && childrenByParent[draft.id].orEmpty().isNotEmpty()))
 
-    var title by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(draft.title) }
-    var note by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(draft.note) }
-    var points by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(draft.rewardPoints.toString()) }
-    var milestones by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(draft.milestones) }
-    var parentId by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(draft.parentId) }
-    var stage by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(draft.stage) }
-    var weight by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(draft.weight ?: "secondary") }
-    var color by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(if (isCategory) draft.color.ifBlank { "pine" } else draft.color) }
+    val initial = remember(draft.id, draft.parentId, draft.pinned) { draft }
+    var title by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(initial.title) }
+    var note by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(initial.note) }
+    var points by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(initial.rewardPoints.toString()) }
+    var milestones by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(initial.milestones) }
+    var parentId by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(initial.parentId) }
+    var stage by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(initial.stage) }
+    var weight by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(initial.weight ?: "secondary") }
+    var color by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(if (isCategory) initial.color.ifBlank { "pine" } else initial.color) }
     var newMilestoneTitle by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf("") }
     var savedOrCancelled by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(false) }
 
@@ -1557,17 +1631,17 @@ internal fun PlanEditorSheet(
     }
 
     fun hasChanges(): Boolean {
-        if (draft.id.isEmpty()) {
+        if (initial.id.isEmpty()) {
             return title.trim().isNotEmpty() || note.trim().isNotEmpty() || milestones.isNotEmpty() || newMilestoneTitle.trim().isNotEmpty()
         }
-        return title.trim() != draft.title.trim() ||
-            note.trim() != draft.note.trim() ||
-            parsePointsInput(points) != draft.rewardPoints ||
-            milestones != draft.milestones ||
-            parentId != draft.parentId ||
-            stage != draft.stage ||
-            weight != (draft.weight ?: "secondary") ||
-            color != draft.color ||
+        return title.trim() != initial.title.trim() ||
+            note.trim() != initial.note.trim() ||
+            parsePointsInput(points) != initial.rewardPoints ||
+            milestones != initial.milestones ||
+            parentId != initial.parentId ||
+            stage != initial.stage ||
+            weight != (initial.weight ?: "secondary") ||
+            color != initial.color ||
             newMilestoneTitle.trim().isNotEmpty()
     }
 

@@ -221,8 +221,12 @@ internal class Drive(
     fun collection(prefix: String, index: DriveIndex): CloudFiles {
         verify(identity != null && prefix.matches(Regex("[A-Za-z0-9-]+-")))
         val parent = directory(index,"_系统")
-        val photos = if (prefix == "Toolbox-v1-meals-") directory(index,"饮食","照片") else null
-        fun parentFor(name: String) = if (name.startsWith("b-")) photos ?: throw CloudCorruption() else parent
+        val blobs = when (prefix) {
+            "Toolbox-v1-meals-" -> directory(index, "饮食", "照片")
+            "Toolbox-v1-articles-" -> directory(index, "文章", "配图")
+            else -> null
+        }
+        fun parentFor(name: String) = if (name.startsWith("b-")) blobs ?: throw CloudCorruption() else parent
         fun add(f: JsonObject) {
             val key = f.property("tb") ?: return
             if (!key.startsWith(prefix)) return
@@ -236,7 +240,7 @@ internal class Drive(
         if (page == null) {
             index.files.clear()
             index.cursor = json(send("drive/v3/changes/startPageToken")).str("startPageToken")
-            val files = listOfNotNull(parent,photos).flatMap { listFiles("trashed = false and '$it' in parents") }
+            val files = listOfNotNull(parent,blobs).flatMap { listFiles("trashed = false and '$it' in parents") }
             files.forEach(::add)
         } else {
             val seen = mutableSetOf<String>()
@@ -272,8 +276,13 @@ internal class Drive(
                 if (name in index.files.values) return
                 val meta = buildJsonObject {
                     if (name.startsWith("b-")) {
-                        put("mimeType", "image/jpeg")
-                        put("name", "餐照 " + name.substring(2,14) + ".jpg")
+                        if (prefix == "Toolbox-v1-meals-") {
+                            put("mimeType", "image/jpeg")
+                            put("name", "餐照 " + name.substring(2, 14) + ".jpg")
+                        } else {
+                            put("mimeType", "application/octet-stream")
+                            put("name", "配图 " + name.substring(2, 14) + ".bin")
+                        }
                     } else put("name",prefix + name)
                     putJsonArray("parents") { add(parentFor(name)) }
                     putJsonObject("appProperties") { put("tb",prefix+name) }
