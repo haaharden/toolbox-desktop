@@ -94,7 +94,6 @@ import com.self.phonetodo.data.SettingsRepository
 import com.self.phonetodo.data.ThoughtRepository
 import com.self.phonetodo.data.TodoRepository
 import com.self.phonetodo.data.UsageRepository
-import com.self.phonetodo.domain.MealEngine
 import com.self.phonetodo.domain.PlannerEngine
 import com.self.phonetodo.domain.editedField
 import com.self.phonetodo.domain.ReminderCalculator
@@ -815,6 +814,7 @@ private fun TodoPluginRoot(
     var currentTab by remember { mutableStateOf(MainTab.TODOS) }
     var todoRange by rememberSaveable { mutableIntStateOf(0) }
     var selectedMealDate by rememberSaveable { mutableStateOf(PlannerEngine.todayDayKey()) }
+    var lastObservedMealToday by remember { mutableStateOf(PlannerEngine.todayDayKey()) }
     var pendingCaptureMealKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCaptureFilePath by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCaptureDateKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -931,6 +931,17 @@ private fun TodoPluginRoot(
         return parsed.atTime(nowTime).atZone(zone).toInstant().toEpochMilli()
     }
 
+    fun saveMealCapture(type: MealType, targetDate: String, fallbackError: String, compress: () -> Result<ByteArray>) {
+        scope.launch {
+            withContext(Dispatchers.IO) { compress() }.onSuccess { bytes ->
+                plugin.mealRepository.addCapturedMeal(mealType = type, jpegBytes = bytes, capturedAt = resolveMealCapturedAt(targetDate))
+                Toast.makeText(activity, "已本地保存${type.label}记录", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                Toast.makeText(activity, err.message ?: fallbackError, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     val mealCameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture(),
     ) { success ->
@@ -940,26 +951,10 @@ private fun TodoPluginRoot(
         pendingCaptureFilePath = null
         pendingCaptureMealKey = null
         pendingCaptureDateKey = null
-        val file = path?.let { File(it) }
+        val file = path?.let(::File)
         if (success && file != null && file.isFile) {
-            scope.launch {
-                val compressed = withContext(Dispatchers.IO) {
-                    val res = MealImageProcessor.compressFile(file)
-                    runCatching { file.delete() }
-                    res
-                }
-                compressed.onSuccess { bytes ->
-                    val capturedAt = resolveMealCapturedAt(targetDate)
-                    plugin.mealRepository.addCapturedMeal(
-                        mealType = type,
-                        jpegBytes = bytes,
-                        capturedAt = capturedAt,
-                    )
-                    val msg = "已本地保存${type.label}记录"
-                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
-                }.onFailure { err ->
-                    Toast.makeText(activity, err.message ?: "处理照片失败", Toast.LENGTH_SHORT).show()
-                }
+            saveMealCapture(type, targetDate, "处理照片失败") {
+                MealImageProcessor.compressFile(file).also { runCatching { file.delete() } }
             }
         } else {
             file?.let { runCatching { it.delete() } }
@@ -974,22 +969,8 @@ private fun TodoPluginRoot(
         pendingCaptureMealKey = null
         pendingCaptureDateKey = null
         if (uri != null) {
-            scope.launch {
-                val compressed = withContext(Dispatchers.IO) {
-                    MealImageProcessor.compressUri(activity, uri)
-                }
-                compressed.onSuccess { bytes ->
-                    val capturedAt = resolveMealCapturedAt(targetDate)
-                    plugin.mealRepository.addCapturedMeal(
-                        mealType = type,
-                        jpegBytes = bytes,
-                        capturedAt = capturedAt,
-                    )
-                    val msg = "已本地保存${type.label}记录"
-                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
-                }.onFailure { err ->
-                    Toast.makeText(activity, err.message ?: "读取相册照片失败", Toast.LENGTH_SHORT).show()
-                }
+            saveMealCapture(type, targetDate, "读取相册照片失败") {
+                MealImageProcessor.compressUri(activity, uri)
             }
         }
     }
@@ -1032,6 +1013,12 @@ private fun TodoPluginRoot(
     }
 
 
+    LaunchedEffect(todayKey) {
+        if (selectedMealDate == lastObservedMealToday || selectedMealDate > todayKey) {
+            selectedMealDate = todayKey
+        }
+        lastObservedMealToday = todayKey
+    }
     LaunchedEffect(resumeTick) {
         nowMillis = System.currentTimeMillis()
     }
@@ -1187,12 +1174,7 @@ private fun TodoPluginRoot(
             val (topTitle, topSub) = when (currentTab) {
                 MainTab.TODOS -> "待办" to todayFormatted
                 MainTab.PLANS -> "规划" to "$activePlanCount 项进行中"
-                MainTab.MEALS -> {
-                    val count = remember(mealData, todayKey) {
-                        MealType.MAIN_MEALS.count { MealEngine.hasRecordedMeal(mealData, todayKey, it) }
-                    }
-                    "饮食" to "今日三餐已记 $count/3"
-                }
+                MainTab.MEALS -> "饮食" to todayFormatted
                 MainTab.REFLECTIONS -> "反思" to todayFormatted
                 MainTab.THOUGHTS -> "思考" to "${activeThoughts.size} 篇记录"
                 MainTab.REWARDS -> "积分" to "自律激励 · 积分兑换"
@@ -1310,7 +1292,6 @@ private fun TodoPluginRoot(
                             selectedDateKey = selectedMealDate,
                             onSelectDateKey = { selectedMealDate = it },
                             isSyncing = isMealSyncing,
-                            driveEnabled = drive?.active("meals") == true,
                             bottomPadding = pageBottomPadding,
                             resolveImageFile = { plugin.mealRepository.imageFileFor(it) },
                             onCaptureCamera = { mealType -> launchMealCamera(mealType, selectedMealDate) },

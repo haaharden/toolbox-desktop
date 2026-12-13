@@ -12,68 +12,16 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CameraAlt
-import androidx.compose.material.icons.rounded.CheckCircleOutline
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.HealthAndSafety
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.LocalCafe
-import androidx.compose.material.icons.rounded.NightsStay
-import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Restaurant
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.WbSunny
-import androidx.compose.material.icons.rounded.WbTwilight
-import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,9 +32,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -94,17 +39,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.self.phonetodo.data.MealImageProcessor
 import com.self.phonetodo.domain.MealEngine
-import com.self.phonetodo.model.AppSettings
-import com.self.phonetodo.model.MealAnalysis
-import com.self.phonetodo.model.MealData
-import com.self.phonetodo.model.MealRecord
-import com.self.phonetodo.model.MealType
+import com.self.phonetodo.model.*
 import com.self.phonetodo.ui.components.CompactTimePill
 import com.self.phonetodo.ui.components.DaySelector
 import com.self.phonetodo.ui.components.EditorSheetContainer
-import com.self.phonetodo.ui.components.EditorSheetController
-import com.self.phonetodo.ui.components.TodoPageLayout
 import com.self.phonetodo.ui.components.TodoHaptics
+import com.self.phonetodo.ui.components.TodoPageLayout
 import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import com.self.phonetodo.ui.theme.studioColors
 import com.self.phonetodo.ui.theme.warmStudioTextFieldColors
@@ -125,7 +65,6 @@ internal fun MealsScreenContent(
     selectedDateKey: String,
     onSelectDateKey: (String) -> Unit,
     isSyncing: Boolean,
-    driveEnabled: Boolean = false,
     bottomPadding: Dp = 104.dp,
     resolveImageFile: (MealRecord) -> File? = { null },
     onCaptureCamera: (MealType) -> Unit,
@@ -145,12 +84,8 @@ internal fun MealsScreenContent(
         runCatching { LocalDate.parse(selectedDateKey) }.getOrDefault(todayDate)
     }
     val isToday = selectedDate == todayDate
-
-    val dayRecords = remember(mealData, selectedDateKey) {
-        mealData.recordsForDate(selectedDateKey)
-    }
-    val recordsByType = remember(dayRecords) {
-        dayRecords.groupBy { it.resolvedMealType() }
+    val recordsByType = remember(mealData, selectedDateKey) {
+        mealData.recordsForDate(selectedDateKey).groupBy { it.resolvedMealType() }
     }
     val snacks = recordsByType[MealType.SNACK].orEmpty()
 
@@ -158,205 +93,78 @@ internal fun MealsScreenContent(
     var pendingDeleteRecord by remember { mutableStateOf<MealRecord?>(null) }
     var viewerFile by remember { mutableStateOf<File?>(null) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .imePadding(),
+            modifier = Modifier.fillMaxSize().imePadding(),
             contentPadding = TodoPageLayout.padding(bottomPadding, top = TodoPageLayout.top),
             verticalArrangement = Arrangement.spacedBy(TodoPageLayout.gap),
         ) {
-            // Compact toolbar: sync summary + "+ 加餐" + refresh + reminder/sync settings
-            item(key = "meals_action_bar") {
-                val spinAngle = if (isSyncing) {
-                    val inf = rememberInfiniteTransition(label = "mealSyncSpin")
-                    inf.animateFloat(
-                        initialValue = 0f,
-                        targetValue = 360f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(900, easing = LinearEasing),
-                            repeatMode = RepeatMode.Restart,
-                        ),
-                        label = "mealSpinAngle",
-                    ).value
-                } else {
-                    0f
-                }
-
-                val recordedMainCount = MealType.MAIN_MEALS.count { !recordsByType[it].isNullOrEmpty() }
-                val summaryText = when {
-                    isSyncing -> "正在同步饮食记录…"
-                    driveEnabled -> "Google Drive · 三餐已记 $recordedMainCount/3"
-                    else -> "仅本机 · 三餐已记 $recordedMainCount/3"
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().height(TodoPageLayout.toolbarHeight),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = studio.surfaceSubtle,
-                        border = BorderStroke(0.5.dp, colors.outlineVariant),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            val dotColor = when {
-                                driveEnabled -> colors.primary
-                                else -> colors.onSurfaceVariant
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(dotColor),
-                            )
-                            Text(
-                                text = summaryText,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-
-                    // Quick "+ 加餐" capture button
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = studio.terracotta.copy(alpha = if (studio.isDark) 0.20f else 0.12f),
-                        contentColor = studio.terracotta,
-                        border = BorderStroke(0.5.dp, studio.terracotta.copy(alpha = 0.28f)),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                TodoHaptics.confirm(view)
-                                onCaptureCamera(MealType.SNACK)
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = null,
-                                tint = studio.terracotta,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                text = "加餐",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = studio.terracotta,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-
-                    // Refresh / sync analyses
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = colors.surface,
-                        contentColor = colors.onSurfaceVariant,
-                        border = BorderStroke(0.5.dp, colors.outlineVariant),
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(enabled = !isSyncing) {
-                                TodoHaptics.tap(view)
-                                onSyncNow(selectedDateKey)
-                            },
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "饮食同步",
-                                tint = if (isSyncing) colors.primary else colors.onSurfaceVariant,
-                                modifier = Modifier
-                                    .size(17.dp)
-                                    .graphicsLayer { rotationZ = spinAngle },
-                            )
-                        }
-                    }
-
-                    // Reminder & Sync settings button
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = colors.surface,
-                        contentColor = colors.onSurfaceVariant,
-                        border = BorderStroke(0.5.dp, colors.outlineVariant),
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                TodoHaptics.tap(view)
-                                onOpenSettings()
-                            },
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Tune,
-                                contentDescription = "饮食提醒与同步设置",
-                                tint = colors.onSurfaceVariant,
-                                modifier = Modifier.size(17.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Date navigator
             item(key = "meals_day_selector") {
                 DaySelector(
                     day = selectedDate,
-                    onChange = { next ->
-                        TodoHaptics.tick(view)
-                        onSelectDateKey(next.toString())
-                    },
+                    onChange = { TodoHaptics.tick(view); onSelectDateKey(it.toString()) },
                     maxDay = todayDate,
                     today = todayDate,
                 )
             }
 
-            // Three main meal cards: 早餐 / 午餐 / 晚餐
-            MealType.MAIN_MEALS.forEach { mealType ->
-                item(key = "meal_slot_${mealType.key}_$selectedDateKey") {
-                    MealSlotCard(
-                        mealType = mealType,
-                        records = recordsByType[mealType].orEmpty(),
-                        reminderTime = settings.mealReminderTime(mealType),
-                        isToday = isToday,
-                        resolveImageFile = resolveImageFile,
-                        onSetReminderTime = { next -> onSetMealReminder(mealType, next) },
-                        onCaptureCamera = { onCaptureCamera(mealType) },
-                        onPickGallery = { onPickGallery(mealType) },
-                        onRetrySync = { onSyncNow(selectedDateKey) },
-                        onEditNote = { editingNoteRecord = it },
-                        onDeleteRecord = { pendingDeleteRecord = it },
-                        onOpenPhoto = { viewerFile = it },
+            item(key = "meals_action_bar") {
+                val spinAngle = if (isSyncing) {
+                    rememberInfiniteTransition(label = "mealSyncSpin").animateFloat(
+                        initialValue = 0f,
+                        targetValue = 360f,
+                        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+                        label = "mealSpinAngle",
+                    ).value
+                } else 0f
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MealChip(
+                        label = "加餐",
+                        icon = Icons.Rounded.Add,
+                        containerColor = studio.terracotta.copy(alpha = if (studio.isDark) 0.20f else 0.12f),
+                        contentColor = studio.terracotta,
+                        borderColor = studio.terracotta.copy(alpha = 0.28f),
+                        corner = 12.dp,
+                        horizontalPadding = 10.dp,
+                        verticalPadding = 7.dp,
+                        bold = true,
+                        onClick = { TodoHaptics.confirm(view); onCaptureCamera(MealType.SNACK) },
+                    )
+                    Spacer(Modifier.weight(1f))
+                    MealIconButton(
+                        icon = Icons.Rounded.Refresh,
+                        contentDescription = "饮食同步",
+                        tint = if (isSyncing) colors.primary else colors.onSurfaceVariant,
+                        enabled = !isSyncing,
+                        rotation = spinAngle,
+                        onClick = { TodoHaptics.tap(view); onSyncNow(selectedDateKey) },
+                    )
+                    MealIconButton(
+                        icon = Icons.Rounded.Tune,
+                        contentDescription = "饮食提醒与同步设置",
+                        tint = colors.onSurfaceVariant,
+                        onClick = { TodoHaptics.tap(view); onOpenSettings() },
                     )
                 }
             }
 
-            // Snacks card (if any recorded on selected date, or compact prompt when today)
-            if (snacks.isNotEmpty()) {
-                item(key = "meal_slot_snack_$selectedDateKey") {
+            val slots = if (snacks.isNotEmpty()) MealType.MAIN_MEALS + MealType.SNACK else MealType.MAIN_MEALS
+            slots.forEach { mealType ->
+                item(key = "meal_slot_${mealType.key}_$selectedDateKey") {
                     MealSlotCard(
-                        mealType = MealType.SNACK,
-                        records = snacks,
-                        reminderTime = null,
+                        mealType = mealType,
+                        records = recordsByType[mealType].orEmpty(),
+                        reminderTime = if (mealType == MealType.SNACK) null else settings.mealReminderTime(mealType),
                         isToday = isToday,
                         resolveImageFile = resolveImageFile,
-                        onSetReminderTime = {},
-                        onCaptureCamera = { onCaptureCamera(MealType.SNACK) },
-                        onPickGallery = { onPickGallery(MealType.SNACK) },
+                        onSetReminderTime = { onSetMealReminder(mealType, it) },
+                        onCaptureCamera = { onCaptureCamera(mealType) },
+                        onPickGallery = { onPickGallery(mealType) },
                         onRetrySync = { onSyncNow(selectedDateKey) },
                         onEditNote = { editingNoteRecord = it },
                         onDeleteRecord = { pendingDeleteRecord = it },
@@ -367,7 +175,6 @@ internal fun MealsScreenContent(
         }
     }
 
-    // Optional short note editor dialog
     editingNoteRecord?.let { target ->
         var noteText by remember(target.id) { mutableStateOf(target.note) }
         WarmStudioAlertDialog(
@@ -389,56 +196,33 @@ internal fun MealsScreenContent(
                 )
             },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        TodoHaptics.confirm(view)
-                        onUpdateNote(target.id, noteText)
-                        editingNoteRecord = null
-                    },
-                ) {
+                TextButton(onClick = { TodoHaptics.confirm(view); onUpdateNote(target.id, noteText); editingNoteRecord = null }) {
                     Text("保存", color = colors.primary, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { editingNoteRecord = null }) {
-                    Text("取消", color = colors.onSurfaceVariant)
-                }
+                TextButton(onClick = { editingNoteRecord = null }) { Text("取消", color = colors.onSurfaceVariant) }
             },
         )
     }
 
-    // Delete confirmation dialog
     pendingDeleteRecord?.let { target ->
         WarmStudioAlertDialog(
             onDismissRequest = { pendingDeleteRecord = null },
             title = { Text("删除这条饮食记录？") },
             text = { Text("将从手机本地移除这条${target.resolvedMealType().label}记录与本地图片。") },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        TodoHaptics.confirm(view)
-                        onDeleteMeal(target.id)
-                        pendingDeleteRecord = null
-                    },
-                ) {
+                TextButton(onClick = { TodoHaptics.confirm(view); onDeleteMeal(target.id); pendingDeleteRecord = null }) {
                     Text("删除", color = colors.error, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDeleteRecord = null }) {
-                    Text("取消", color = colors.onSurfaceVariant)
-                }
+                TextButton(onClick = { pendingDeleteRecord = null }) { Text("取消", color = colors.onSurfaceVariant) }
             },
         )
     }
 
-    // Full-screen photo preview dialog
-    viewerFile?.let { file ->
-        MealPhotoViewerDialog(
-            file = file,
-            onDismiss = { viewerFile = null },
-        )
-    }
+    viewerFile?.let { MealPhotoViewerDialog(file = it, onDismiss = { viewerFile = null }) }
 }
 
 @Composable
@@ -460,28 +244,13 @@ private fun MealSlotCard(
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
     val accent = mealAccentColor(mealType)
+    val (defaultH, defaultM) = mealType.defaultHourMinute()
 
-    val (defaultH, defaultM) = when (mealType) {
-        MealType.BREAKFAST -> 8 to 0
-        MealType.LUNCH -> 12 to 0
-        MealType.DINNER -> 18 to 30
-        MealType.SNACK -> 15 to 30
-    }
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = colors.surface,
-        contentColor = colors.onSurface,
-        border = BorderStroke(0.5.dp, colors.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
+    MealCardSurface(corner = 16.dp, color = colors.surface) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 13.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Card header: icon + meal title + reminder time pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -493,28 +262,15 @@ private fun MealSlotCard(
                     modifier = Modifier.size(34.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = mealIcon(mealType),
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Icon(mealIcon(mealType), contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
                     }
                 }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = mealType.label,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.onSurface,
-                        )
-                        if (records.isNotEmpty()) {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(mealType.label, style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
+                        if (records.size == 1) {
                             Text(
-                                text = formatCaptureClock(records.first().capturedAt),
+                                text = formatCaptureClock(records.first()),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = colors.onSurfaceVariant,
                             )
@@ -528,7 +284,6 @@ private fun MealSlotCard(
                         )
                     }
                 }
-
                 if (mealType != MealType.SNACK) {
                     CompactTimePill(
                         value = reminderTime,
@@ -542,87 +297,47 @@ private fun MealSlotCard(
             }
 
             if (records.isEmpty()) {
-                // Quick capture row: primary camera + subtle gallery
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isToday) colors.primary else studio.surfaceSubtle,
+                    MealChip(
+                        label = if (isToday) "拍照记录" else "补拍记录",
+                        icon = Icons.Rounded.CameraAlt,
+                        containerColor = if (isToday) colors.primary else studio.surfaceSubtle,
                         contentColor = if (isToday) colors.onPrimary else colors.onSurface,
-                        border = if (isToday) null else BorderStroke(0.5.dp, colors.outlineVariant),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                TodoHaptics.confirm(view)
-                                onCaptureCamera()
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CameraAlt,
-                                contentDescription = null,
-                                tint = if (isToday) colors.onPrimary else colors.onSurface,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (isToday) "拍照记录" else "补拍记录",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isToday) colors.onPrimary else colors.onSurface,
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = studio.surfaceSubtle,
+                        borderColor = if (isToday) null else colors.outlineVariant,
+                        corner = 12.dp,
+                        horizontalPadding = 14.dp,
+                        verticalPadding = 10.dp,
+                        iconSize = 16.dp,
+                        bold = true,
+                        modifier = Modifier.weight(1f),
+                        onClick = { TodoHaptics.confirm(view); onCaptureCamera() },
+                    )
+                    MealChip(
+                        label = "相册",
+                        icon = Icons.Rounded.PhotoLibrary,
+                        containerColor = studio.surfaceSubtle,
                         contentColor = colors.onSurface,
-                        border = BorderStroke(0.5.dp, colors.outlineVariant),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                TodoHaptics.tap(view)
-                                onPickGallery()
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PhotoLibrary,
-                                contentDescription = null,
-                                tint = colors.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = "相册",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Medium,
-                                color = colors.onSurface,
-                            )
-                        }
-                    }
+                        iconTint = colors.onSurfaceVariant,
+                        borderColor = colors.outlineVariant,
+                        corner = 12.dp,
+                        horizontalPadding = 13.dp,
+                        verticalPadding = 10.dp,
+                        iconSize = 16.dp,
+                        onClick = { TodoHaptics.tap(view); onPickGallery() },
+                    )
                 }
             } else {
                 records.forEachIndexed { idx, record ->
-                    if (idx > 0) {
-                        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
-                    }
+                    if (idx > 0) HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
                     MealRecordBody(
                         record = record,
                         imageFile = resolveImageFile(record),
+                        showTime = records.size > 1,
+                        showAddActions = idx == records.lastIndex,
                         onCaptureMore = onCaptureCamera,
                         onPickGallery = onPickGallery,
                         onRetrySync = onRetrySync,
@@ -640,6 +355,8 @@ private fun MealSlotCard(
 private fun MealRecordBody(
     record: MealRecord,
     imageFile: File?,
+    showTime: Boolean,
+    showAddActions: Boolean,
     onCaptureMore: () -> Unit,
     onPickGallery: () -> Unit,
     onRetrySync: () -> Unit,
@@ -650,13 +367,8 @@ private fun MealRecordBody(
     val view = LocalView.current
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
-
-    val thumbnail by produceState<Bitmap?>(initialValue = null, key1 = imageFile?.absolutePath) {
-        value = if (imageFile != null && imageFile.isFile) {
-            withContext(Dispatchers.IO) { MealImageProcessor.decodeThumbnail(imageFile, 256) }
-        } else {
-            null
-        }
+    val thumbnail by produceState<Bitmap?>(null, imageFile?.absolutePath, imageFile?.lastModified()) {
+        value = imageFile?.takeIf { it.isFile }?.let { withContext(Dispatchers.IO) { MealImageProcessor.decodeThumbnail(it, 256) } }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -665,7 +377,6 @@ private fun MealRecordBody(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top,
         ) {
-            // Rounded square photo thumbnail
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = studio.surfaceSubtle,
@@ -673,9 +384,7 @@ private fun MealRecordBody(
                 modifier = Modifier
                     .size(82.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable(enabled = imageFile != null && imageFile.isFile) {
-                        imageFile?.let(onOpenPhoto)
-                    },
+                    .clickable(enabled = imageFile?.isFile == true) { imageFile?.let(onOpenPhoto) },
             ) {
                 if (thumbnail != null) {
                     Image(
@@ -686,66 +395,41 @@ private fun MealRecordBody(
                     )
                 } else {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Image,
-                            contentDescription = null,
-                            tint = colors.onSurfaceVariant.copy(alpha = 0.55f),
-                            modifier = Modifier.size(26.dp),
-                        )
+                        Icon(Icons.Rounded.Image, null, tint = colors.onSurfaceVariant.copy(alpha = 0.55f), modifier = Modifier.size(26.dp))
                     }
                 }
             }
 
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                // Status pill + delete action
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    MealStatusBadge(
-                        record = record,
-                        onRetry = onRetrySync,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MealStatusBadge(record = record, onRetry = onRetrySync)
+                        if (showTime) {
+                            Text(formatCaptureClock(record), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                        }
+                    }
                     IconButton(
-                        onClick = {
-                            TodoHaptics.tick(view)
-                            onDelete()
-                        },
+                        onClick = { TodoHaptics.tick(view); onDelete() },
                         modifier = Modifier.size(28.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "删除记录",
-                            tint = colors.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        Icon(Icons.Rounded.DeleteOutline, "删除记录", tint = colors.onSurfaceVariant, modifier = Modifier.size(16.dp))
                     }
                 }
 
-
-                // Optional short note
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable {
-                            TodoHaptics.tap(view)
-                            onEditNote()
-                        }
+                        .clickable { TodoHaptics.tap(view); onEditNote() }
                         .padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.EditNote,
-                        contentDescription = null,
-                        tint = colors.onSurfaceVariant,
-                        modifier = Modifier.size(15.dp),
-                    )
+                    Icon(Icons.Rounded.EditNote, null, tint = colors.onSurfaceVariant, modifier = Modifier.size(15.dp))
                     Text(
                         text = record.note.ifBlank { "补一句短备注（可选）" },
                         style = MaterialTheme.typography.bodySmall,
@@ -755,93 +439,47 @@ private fun MealRecordBody(
                     )
                 }
 
-                // Quick retake / add second photo actions
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CompactActionChip(
-                        icon = Icons.Rounded.CameraAlt,
-                        label = "补拍",
-                        onClick = {
-                            TodoHaptics.tap(view)
-                            onCaptureMore()
-                        },
-                    )
-                    CompactActionChip(
-                        icon = Icons.Rounded.PhotoLibrary,
-                        label = "相册",
-                        onClick = {
-                            TodoHaptics.tap(view)
-                            onPickGallery()
-                        },
-                    )
+                if (showAddActions) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        MealChip(
+                            label = "补拍",
+                            icon = Icons.Rounded.CameraAlt,
+                            onClick = { TodoHaptics.tap(view); onCaptureMore() },
+                        )
+                        MealChip(
+                            label = "相册",
+                            icon = Icons.Rounded.PhotoLibrary,
+                            onClick = { TodoHaptics.tap(view); onPickGallery() },
+                        )
+                    }
                 }
             }
         }
 
-        LocalDot.current?.let { DotCard(it,record) }
-        record.analysis?.let { analysis ->
-            MealAnalysisCard(analysis = analysis)
-        }
+        LocalDot.current?.let { DotCard(it, record) }
+        record.analysis?.let { MealAnalysisCard(it) }
     }
 }
 
 @Composable
-private fun MealStatusBadge(
-    record: MealRecord,
-    onRetry: () -> Unit,
-) {
+private fun MealStatusBadge(record: MealRecord, onRetry: () -> Unit) {
     val studio = MaterialTheme.studioColors
     val colors = MaterialTheme.colorScheme
-
-    data class BadgeSpec(
-        val icon: ImageVector,
-        val label: String,
-        val tint: Color,
-        val clickable: Boolean = false,
+    val (icon, label, tint) = when {
+        !record.uploaded -> Triple(Icons.Rounded.CloudUpload, "已保存", colors.onSurfaceVariant)
+        record.analysis != null -> Triple(Icons.Rounded.CheckCircleOutline, "已分析", studio.success)
+        else -> Triple(Icons.Rounded.CloudDone, "已同步", colors.onSurfaceVariant)
+    }
+    MealChip(
+        label = label,
+        icon = icon,
+        containerColor = tint.copy(alpha = if (studio.isDark) 0.18f else 0.11f),
+        contentColor = tint,
+        borderColor = null,
+        corner = 999.dp,
+        bold = true,
+        onClick = if (!record.uploaded) onRetry else null,
     )
-
-    val spec = when {
-        !record.uploaded ->
-            BadgeSpec(Icons.Rounded.CloudUpload, "已保存", colors.onSurfaceVariant, clickable = true)
-        record.analysis != null ->
-            BadgeSpec(Icons.Rounded.CheckCircleOutline, "已分析", studio.success)
-        else ->
-            BadgeSpec(Icons.Rounded.CloudDone, "已同步", colors.onSurfaceVariant)
-    }
-
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = spec.tint.copy(alpha = if (studio.isDark) 0.18f else 0.11f),
-        modifier = if (spec.clickable) {
-            Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .clickable(onClick = onRetry)
-        } else {
-            Modifier
-        },
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Icon(
-                imageVector = spec.icon,
-                contentDescription = null,
-                tint = spec.tint,
-                modifier = Modifier.size(13.dp),
-            )
-            Text(
-                text = spec.label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = spec.tint,
-                maxLines = 1,
-            )
-        }
-    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -851,24 +489,18 @@ private fun MealAnalysisCard(analysis: MealAnalysis) {
     val studio = MaterialTheme.studioColors
     var detailExpanded by rememberSaveable(analysis.mealId, analysis.analyzedAt) { mutableStateOf(false) }
 
-    val riskColor = when (analysis.riskLevel.trim().lowercase(Locale.ROOT)) {
+    val riskKey = analysis.riskLevel.trim().lowercase(Locale.ROOT)
+    val knownRisk = riskKey in setOf("high", "medium", "moderate", "low")
+    val riskColor = when (riskKey) {
         "high" -> studio.danger
         "medium", "moderate" -> studio.warning
         "low" -> studio.success
         else -> colors.onSurfaceVariant
     }
 
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = studio.surfaceSubtle,
-        contentColor = colors.onSurface,
-        border = BorderStroke(0.5.dp, colors.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
+    MealCardSurface(corner = 12.dp, color = studio.surfaceSubtle) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
@@ -876,16 +508,8 @@ private fun MealAnalysisCard(analysis: MealAnalysis) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = studio.terracotta,
-                        modifier = Modifier.size(14.dp),
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Icon(Icons.Rounded.AutoAwesome, null, tint = studio.terracotta, modifier = Modifier.size(14.dp))
                     Text(
                         text = if (analysis.confirmed) "本人确认 · 图片估计" else "健康分析",
                         style = MaterialTheme.typography.labelLarge,
@@ -893,87 +517,58 @@ private fun MealAnalysisCard(analysis: MealAnalysis) {
                         color = colors.onSurface,
                     )
                 }
-
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = riskColor.copy(alpha = if (studio.isDark) 0.20f else 0.12f),
-                ) {
-                    Text(
-                        text = MealEngine.riskLevelLabel(analysis.riskLevel),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = riskColor,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                if (knownRisk) {
+                    MealChip(
+                        label = MealEngine.riskLevelLabel(analysis.riskLevel),
+                        containerColor = riskColor.copy(alpha = if (studio.isDark) 0.20f else 0.12f),
+                        contentColor = riskColor,
+                        borderColor = null,
+                        corner = 999.dp,
+                        verticalPadding = 2.dp,
+                        bold = true,
                     )
                 }
             }
 
             if (analysis.summary.isNotBlank()) {
-                Text(
-                    text = analysis.summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurface,
-                )
+                Text(analysis.summary, style = MaterialTheme.typography.bodySmall, color = colors.onSurface)
             }
 
             if (analysis.foods.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     analysis.foods.forEach { food ->
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = colors.surface,
-                            border = BorderStroke(0.5.dp, colors.outlineVariant),
-                        ) {
-                            Text(
-                                text = food,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onSurface,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
-                        }
+                        MealChip(
+                            label = food,
+                            containerColor = colors.surface,
+                            contentColor = colors.onSurface,
+                            borderColor = colors.outlineVariant,
+                            corner = 999.dp,
+                            verticalPadding = 3.dp,
+                        )
                     }
                 }
             }
 
             if (analysis.siboNotes.isNotBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
+                MealCardSurface(
+                    corner = 10.dp,
                     color = riskColor.copy(alpha = if (studio.isDark) 0.14f else 0.08f),
-                    border = BorderStroke(0.5.dp, riskColor.copy(alpha = 0.24f)),
-                    modifier = Modifier.fillMaxWidth(),
+                    borderColor = riskColor.copy(alpha = 0.24f),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.Top,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.HealthAndSafety,
-                            contentDescription = null,
-                            tint = riskColor,
-                            modifier = Modifier
-                                .padding(top = 1.dp)
-                                .size(14.dp),
-                        )
-                        Text(
-                            text = analysis.siboNotes,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Icon(Icons.Rounded.HealthAndSafety, null, tint = riskColor, modifier = Modifier.padding(top = 1.dp).size(14.dp))
+                        Text(analysis.siboNotes, style = MaterialTheme.typography.bodySmall, color = colors.onSurface, modifier = Modifier.weight(1f))
                     }
                 }
             }
 
             if (analysis.detailMarkdown.isNotBlank()) {
                 Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { detailExpanded = !detailExpanded }
-                        .padding(vertical = 2.dp),
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { detailExpanded = !detailExpanded }.padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -991,50 +586,9 @@ private fun MealAnalysisCard(analysis: MealAnalysis) {
                     )
                 }
                 AnimatedVisibility(visible = detailExpanded) {
-                    Text(
-                        text = analysis.detailMarkdown,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
+                    Text(analysis.detailMarkdown, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun CompactActionChip(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val studio = MaterialTheme.studioColors
-    Surface(
-        shape = RoundedCornerShape(9.dp),
-        color = studio.surfaceSubtle,
-        border = BorderStroke(0.5.dp, colors.outlineVariant),
-        modifier = Modifier
-            .clip(RoundedCornerShape(9.dp))
-            .clickable(onClick = onClick),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = colors.onSurfaceVariant,
-                modifier = Modifier.size(13.dp),
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Medium,
-                color = colors.onSurface,
-            )
         }
     }
 }
@@ -1047,7 +601,6 @@ internal fun MealSettingsSheet(
     onSetMealReminder: (MealType, String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val view = LocalView.current
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
 
@@ -1055,12 +608,10 @@ internal fun MealSettingsSheet(
         topInsetPadding = 48.dp,
         initialHeightDp = 520.dp,
         surfaceModifier = Modifier.imePadding(),
-        onAutoSaveAndClose = { ctrl -> ctrl.closeWithAnimation(onDismiss) },
+        onAutoSaveAndClose = { it.closeWithAnimation(onDismiss) },
         headerContent = { ctrl ->
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -1072,66 +623,32 @@ internal fun MealSettingsSheet(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(
-                    onClick = { ctrl.closeWithAnimation(onDismiss) },
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "关闭",
-                        tint = colors.onSurfaceVariant,
-                    )
+                IconButton(onClick = { ctrl.closeWithAnimation(onDismiss) }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.Close, "关闭", tint = colors.onSurfaceVariant)
                 }
             }
             HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
         },
         bodyContent = { ctrl ->
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text(
-                    text = "三餐拍照提醒（当日已拍自动免打扰）",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.onSurface,
-                )
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = studio.surfaceSubtle,
-                    border = BorderStroke(0.5.dp, colors.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
+                Text("三餐拍照提醒（当日已拍自动免打扰）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                MealCardSurface(corner = 14.dp, color = studio.surfaceSubtle) {
+                    Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         MealType.MAIN_MEALS.forEachIndexed { idx, mealType ->
-                            if (idx > 0) {
-                                HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
-                            }
-                            val (h, m) = when (mealType) {
-                                MealType.BREAKFAST -> 8 to 0
-                                MealType.LUNCH -> 12 to 0
-                                MealType.DINNER -> 18 to 30
-                                MealType.SNACK -> 15 to 30
-                            }
+                            if (idx > 0) HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
+                            val (h, m) = mealType.defaultHourMinute()
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text(
-                                    text = "${mealType.label}提醒",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.onSurface,
-                                )
+                                Text("${mealType.label}提醒", style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
                                 CompactTimePill(
                                     value = settings.mealReminderTime(mealType),
-                                    onChange = { next -> onSetMealReminder(mealType, next) },
+                                    onChange = { onSetMealReminder(mealType, it) },
                                     emptyLabel = "已关闭",
                                     dialogTitle = "${mealType.label}拍照提醒",
                                     defaultHour = h,
@@ -1141,9 +658,7 @@ internal fun MealSettingsSheet(
                         }
                     }
                 }
-
                 HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
-
                 Button(onClick = { ctrl.closeWithAnimation { onDismiss(); openCloud() } }) { Text("全局云同步 · Google Drive") }
                 dotSettings()
             }
@@ -1153,46 +668,102 @@ internal fun MealSettingsSheet(
 }
 
 @Composable
-private fun MealPhotoViewerDialog(
-    file: File,
-    onDismiss: () -> Unit,
-) {
-    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = file.absolutePath) {
+private fun MealPhotoViewerDialog(file: File, onDismiss: () -> Unit) {
+    val bitmap by produceState<Bitmap?>(null, file.absolutePath, file.lastModified()) {
         value = withContext(Dispatchers.IO) { MealImageProcessor.decodeFullPreview(file, 1280) }
     }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.92f))
-                .clickable(onClick = onDismiss),
+            modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.92f)).clickable(onClick = onDismiss),
             contentAlignment = Alignment.Center,
         ) {
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap!!.asImageBitmap(),
-                    contentDescription = "饮食照片预览",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                )
+            bitmap?.let {
+                Image(it.asImageBitmap(), "饮食照片预览", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().padding(16.dp))
             }
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(16.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "关闭预览",
-                    tint = Color.White,
-                )
+            IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)) {
+                Icon(Icons.Rounded.Close, "关闭预览", tint = Color.White)
             }
+        }
+    }
+}
+
+@Composable
+internal fun MealCardSurface(
+    corner: Dp,
+    color: Color,
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(corner),
+        color = color,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(0.5.dp, borderColor),
+        modifier = modifier.fillMaxWidth(),
+        content = content,
+    )
+}
+
+@Composable
+internal fun MealChip(
+    label: String,
+    icon: ImageVector? = null,
+    containerColor: Color = MaterialTheme.studioColors.surfaceSubtle,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    iconTint: Color = contentColor,
+    borderColor: Color? = MaterialTheme.colorScheme.outlineVariant,
+    corner: Dp = 9.dp,
+    horizontalPadding: Dp = 8.dp,
+    verticalPadding: Dp = 4.dp,
+    iconSize: Dp = 13.dp,
+    bold: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+) {
+    val shape = RoundedCornerShape(corner)
+    Surface(
+        shape = shape,
+        color = containerColor,
+        contentColor = contentColor,
+        border = borderColor?.let { BorderStroke(0.5.dp, it) },
+        modifier = modifier.let { if (onClick != null) it.clip(shape).clickable(onClick = onClick) else it },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = horizontalPadding, vertical = verticalPadding),
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            icon?.let { Icon(it, null, tint = iconTint, modifier = Modifier.size(iconSize)) }
+            Text(
+                text = label,
+                style = if (verticalPadding >= 7.dp) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelSmall,
+                fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Medium,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MealIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    enabled: Boolean = true,
+    rotation: Float = 0f,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.size(34.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled, onClick = onClick),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription, tint = tint, modifier = Modifier.size(17.dp).graphicsLayer { rotationZ = rotation })
         }
     }
 }
@@ -1215,8 +786,12 @@ private fun mealIcon(type: MealType): ImageVector = when (type) {
     MealType.SNACK -> Icons.Rounded.LocalCafe
 }
 
-private fun formatCaptureClock(epochMs: Long): String = runCatching {
-    Instant.ofEpochMilli(epochMs)
-        .atZone(ZoneId.systemDefault())
-        .format(DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT))
+private fun MealType.defaultHourMinute(): Pair<Int, Int> {
+    val parts = (defaultTime ?: "15:30").split(':')
+    return (parts.getOrNull(0)?.toIntOrNull() ?: 15) to (parts.getOrNull(1)?.toIntOrNull() ?: 30)
+}
+
+private fun formatCaptureClock(record: MealRecord): String = runCatching {
+    val zone = runCatching { ZoneId.of(record.zone) }.getOrDefault(ZoneId.systemDefault())
+    Instant.ofEpochMilli(record.capturedAt).atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT))
 }.getOrDefault("")
