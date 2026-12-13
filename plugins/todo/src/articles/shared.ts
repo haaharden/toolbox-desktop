@@ -1,0 +1,31 @@
+export type Article = {
+  id: string
+  title: string
+  source: string
+  sourceUrl: string
+  contentMarkdown: string
+  assets: string[]
+  readingMinutes: number
+  read: boolean
+  createdAt: number
+  updatedAt: number
+  deletedAt: number | null
+}
+
+export type ArticleData = {
+  version: 1
+  articles: Article[]
+}
+
+export const ARTICLE_ASSET_PREFIX = 'article-asset://'
+
+export function estimateReadingMinutes(markdown: string): number {
+  const plain = markdown
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[`#>*_\-~]/g, ' ')
+  const cjk = (plain.match(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g) ?? []).length
+  const words = (plain.replace(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g, ' ').match(/[A-Za-z0-9]+/g) ?? []).length
+  const totalUnits = cjk + words * 1.4
+  return Math.max(1, Math.round(totalUnits / 360))
+}

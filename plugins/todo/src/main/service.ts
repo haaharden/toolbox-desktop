@@ -1,4 +1,3 @@
-import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { FocusHudHandle, HostActivity, PluginHostContext } from '@toolbox/sdk'
 import { dayKey, isClockTime, localZone, wallToEpoch } from '../dates'
@@ -12,7 +11,6 @@ import { advanceReminders, dueReminders, enqueueDueAlerts, nextReminderWakeAt, r
 import { habitDueOn } from './state'
 import { Storage } from './storage'
 import { monotonicTs, todoEffectiveTs } from './timestamps'
-import { VaultManager, vaultPath } from './vault'
 
 const flushTimeout = 2_500
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
@@ -40,13 +38,9 @@ export class TodoService {
   private reminderBusy = false
   private reminderSync?: Promise<void>
   private suspended = false
-  private vault?: VaultManager
-  private vaultProfileId!: string
-  private vaultRun?: { vault: VaultManager; run: Promise<void> }
   private dueAlerts: Snapshot['dueAlerts'] = { todos: [], habits: [], reflection: null }
 
-  constructor(private readonly ctx: PluginHostContext, readonly clock = Date.now,
-    zone = localZone, private readonly defaultVaultPath?: string) {
+  constructor(private readonly ctx: PluginHostContext, readonly clock = Date.now, zone = localZone) {
     this.zone = validZone(zone)
   }
 
@@ -54,7 +48,6 @@ export class TodoService {
     this.storage = new Storage(this.ctx.dataDir, () => {
       this.stopScheduling()
       this.ready = false
-      this.vault?.close()
     })
     let backup: (() => Promise<void>) | undefined
     const state = await this.storage.load(job => { backup = job })
@@ -63,7 +56,6 @@ export class TodoService {
     if (createBackup) this.backupTimer = setTimeout(() => {
       this.backupRun = createBackup().catch(error => console.warn('Todo backup:', errorMessage(error)))
     }, 4_000)
-    this.vaultProfileId = await this.storage.vaultProfileId()
     const { settings, ...docs } = state
     this.docs = docs
     this.settings = settings
@@ -88,8 +80,6 @@ export class TodoService {
       },
     })
     this.updateFocusHud()
-    this.bindVault()
-    await this.refreshVault(false)
     if (this.stopping) return
     this.hostActivity('focus')
     this.ctx.registerHotkey('quick-add', 'Ctrl+Alt+N', () => {
@@ -104,7 +94,6 @@ export class TodoService {
     this.stopping = true
     this.focusHud?.dispose()
     this.focusHud = undefined
-    this.vault?.stopWatching()
     clearTimeout(this.reminderTimer)
     clearTimeout(this.backupTimer)
   }
@@ -113,9 +102,6 @@ export class TodoService {
     this.stopScheduling()
     let deadline: ReturnType<typeof setTimeout> | undefined
     const flush = (async () => {
-      await this.chain
-      await this.vaultRun?.run
-      await this.refreshVault(false, true)
       await Promise.all([this.backupRun, this.chain])
     })().catch(error => console.warn('Todo flush:', errorMessage(error)))
     try {
@@ -136,7 +122,6 @@ export class TodoService {
   private state(): Snapshot {
     return { docs: this.docs, settings: this.settings,
       today: this.today, quickAdd: this.quickAdd, focusHudHidden: this.focusHudHidden, revision: this.revision, canUndo: Boolean(this.undo), dueAlerts: this.dueAlerts,
-      vault: { ...(this.vault?.status ?? { enabled: false, path: this.vaultDirectory(), lastSyncedAt: null, warning: null }) },
     }
   }
 
@@ -203,7 +188,6 @@ export class TodoService {
     }
     if (documents.todos || documents.journals || scheduleSettingsChanged) this.scheduleReminder()
     const changedDocs = documentKeys.some(key => changes[key] !== undefined)
-    if (changedDocs) this.vault?.request()
     const cloud = this.ctx.cloud
     if (origin === 'local' && changedDocs && cloud && (cloud.active('todo') || cloud.active('habits'))) cloud.edited()
     return true
@@ -255,7 +239,7 @@ export class TodoService {
   }
 
   async configure(patch: Partial<Settings>) {
-    const vaultChanged = await this.locked(async () => {
+    await this.locked(async () => {
       const now = this.clock()
       const today = dayKey(now, this.zone)
       const nextPatch: Partial<Settings> = { ...patch }
@@ -289,77 +273,9 @@ export class TodoService {
       }
       const settings = settingsDecoder({ ...this.settings, ...nextPatch })
       await this.write(draftDocs, settings, reflectionReminderChanged ? 'local' : 'preferences', now)
-      const vaultChanged = this.bindVault()
       this.publish()
-      return vaultChanged
     })
-    return vaultChanged ? this.syncVault() : this.snapshot()
-  }
-
-  private vaultDirectory() { return vaultPath(this.settings, this.ctx.dataDir, this.defaultVaultPath) }
-
-  private bindVault() {
-    if (this.stopping) return false
-    const path = this.vaultDirectory()
-    if (this.settings.vaultEnabled ? this.vault?.path === path : !this.vault) return false
-    this.vault?.close()
-    this.vault = this.settings.vaultEnabled ? new VaultManager(path, this.vaultProfileId, () => {
-      if (!this.ready || this.stopping) return
-      if (this.vaultRun?.vault === this.vault) this.vault?.request()
-      else void this.refreshVault()
-    }) : undefined
-    return true
-  }
-
-  private refreshVault(publishStatus = true, closing = false): Promise<void> {
-    const vault = this.vault
-    if (!vault || !this.ready || this.stopping && !closing) return Promise.resolve()
-    if (this.vaultRun?.vault === vault) return this.vaultRun.run
-    const run = this.locked(async () => {
-      if (this.vault !== vault) return
-      const old = { ...vault.status }, now = this.clock()
-      try {
-        const scan = await vault.scan(this.docs, now, this.zone)
-        if (!this.ready) return
-        if (scan.edits.size || scan.absent.size) {
-          const docs = structuredClone(this.docs)
-          vault.apply(scan, docs, now, this.zone)
-          if (await this.write(docs, this.settings, 'local', now)) this.publish()
-        }
-        if (this.ready) await vault.finish(scan, this.docs, now, this.zone)
-      } catch (error) { vault.status.warning = errorMessage(error) }
-      if (publishStatus && !isDeepStrictEqual(old, vault.status)) this.publish()
-    }, closing).catch(error => {
-      if (this.ready && this.vault === vault) { vault.status.warning = errorMessage(error); this.publish() }
-    }).finally(() => {
-      if (this.vaultRun?.run === run) this.vaultRun = undefined
-    })
-    this.vaultRun = { vault, run }
-    return run
-  }
-
-  async syncVault() {
-    await this.refreshVault()
     return this.snapshot()
-  }
-
-  async openVault() {
-    const vault = this.vault
-    if (!vault) throw new Error('Markdown Vault 未启用')
-    await this.refreshVault()
-    if (this.vault !== vault) throw new Error('Markdown Vault 目录已变更')
-    if (!this.ctx.openPath) throw new Error('当前宿主不支持打开目录')
-    await this.ctx.openPath(vault.path)
-  }
-
-  getAgentPrompt(kind: 'triage_inbox' | 'daily_review' | 'plan_breakdown') {
-    const path = (name: string) => '`' + join(this.vaultDirectory(), name).replaceAll('`', '') + '`'
-    const instructions = {
-      triage_inbox: 'Review ' + path('INBOX.md') + ' and ' + path('tasks/active.md') + ' for duplicates. Check ' + path('plans') + ' for possible links. Propose what to keep, schedule, or archive.',
-      daily_review: 'Review recent entries in ' + path('reflections') + ' and the checklist in ' + path('tasks/active.md') + '. Summarize recurring themes and suggest a next step.',
-      plan_breakdown: 'Read ' + path('plans') + ' and ' + path('tasks/active.md') + '. Break the selected plan into milestones and small next steps.',
-    }
-    return 'Read ' + path('AGENT_GUIDE.md') + ' first and preserve stable IDs. ' + instructions[kind]
   }
 
   dismissAlert(kind: 'todo' | 'habit' | 'reflection', id?: string) {

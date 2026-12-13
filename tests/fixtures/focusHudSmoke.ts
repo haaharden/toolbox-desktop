@@ -52,7 +52,7 @@ export async function focusHudSmoke() {
   app.setPath('userData', data)
   const startedAt = Date.now() - 4345_000
   writeFileSync(join(data, 'settings.json'), JSON.stringify({ theme: 'dark', accelerator: 'Ctrl+Alt+Shift+F9' }))
-  writeFileSync(join(pluginData, 'settings.json'), JSON.stringify({ vaultEnabled: false,
+  writeFileSync(join(pluginData, 'settings.json'), JSON.stringify({
     focusTracker: { runningStartedAt: startedAt, dayKey: dayKey(startedAt), monthKey: dayKey(startedAt).slice(0, 7) } }))
   const host = await launch()
   assert(host)

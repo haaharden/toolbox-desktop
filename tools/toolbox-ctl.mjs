@@ -1,0 +1,664 @@
+#!/usr/bin/env node
+/**
+ * toolbox-ctl.mjs — Unified atomic CLI for AI Chief-of-Staff (e.g. health coach)
+ * to inspect and manage all Toolbox data (todos, plans, habits, meals, reflections,
+ * thoughts, rewards, and articles with offline images).
+ */
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { extname, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+
+const dataDir = process.env.TOOLBOX_DATA_DIR || join(process.env.APPDATA || '', 'ToolboxNext', 'plugins', 'todo', 'data')
+const todosFile = join(dataDir, 'todos.json')
+const journalsFile = join(dataDir, 'journals.json')
+const thoughtsFile = join(dataDir, 'thoughts.json')
+const rewardsFile = join(dataDir, 'rewards.json')
+const mealsDir = join(dataDir, 'meals')
+const mealsFile = join(mealsDir, 'meals.json')
+const articlesDir = join(dataDir, 'articles')
+const articlesFile = join(articlesDir, 'articles.json')
+
+const MAX_IMAGE_BYTES = 24 * 1024 * 1024
+const ASSET_PREFIX = 'article-asset://'
+const VALID_ASSET_RE = /^[a-f0-9]{64}\.(jpg|jpeg|png|webp|gif)$/
+const VALID_RISKS = new Set(['low', 'medium', 'high'])
+
+function todayDayKey() {
+  const d = new Date()
+  const pad = n => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+async function readJson(path, fallback) {
+  if (!existsSync(path)) return fallback
+  const raw = await readFile(path, 'utf8')
+  return JSON.parse(raw)
+}
+
+async function writeAtomic(path, body) {
+  const temp = `${path}.${randomUUID()}.tmp`
+  try {
+    await writeFile(temp, body, { flush: true })
+    for (let i = 0; ; i++) {
+      try { await rename(temp, path); return }
+      catch (err) {
+        if (i >= 4 || !['EPERM', 'EACCES', 'EBUSY'].includes(err?.code ?? '')) throw err
+        await delay(20 * 2 ** i)
+      }
+    }
+  } finally {
+    await rm(temp, { force: true })
+  }
+}
+
+async function readStdin() {
+  const chunks = []
+  for await (const chunk of process.stdin) chunks.push(chunk)
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+function getFlag(args, name) {
+  const idx = args.indexOf(name)
+  return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : undefined
+}
+
+function estimateReadingMinutes(markdown) {
+  const plain = markdown
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[`#>*_\-~]/g, ' ')
+  const cjk = (plain.match(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g) ?? []).length
+  const words = (plain.replace(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g, ' ').match(/[A-Za-z0-9]+/g) ?? []).length
+  return Math.max(1, Math.round((cjk + words * 1.4) / 360))
+}
+
+function detectImageExt(bytes, contentType = '', urlOrPath = '') {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'jpg'
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'png'
+  if (bytes.length >= 12 && bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP') return 'webp'
+  if (bytes.length >= 6 && bytes.subarray(0, 3).toString('ascii') === 'GIF') return 'gif'
+  const ct = contentType.toLowerCase()
+  if (ct.includes('png')) return 'png'
+  if (ct.includes('webp')) return 'webp'
+  if (ct.includes('gif')) return 'gif'
+  if (ct.includes('jpeg') || ct.includes('jpg')) return 'jpg'
+  const cleanPath = urlOrPath.split('?')[0].split('#')[0]
+  const e = extname(cleanPath).slice(1).toLowerCase()
+  if (['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(e)) return e === 'jpeg' ? 'jpg' : e
+  return 'jpg'
+}
+
+async function ingestImageAsset(ref) {
+  let bytes
+  let contentType = ''
+  if (/^https?:\/\//i.test(ref)) {
+    const res = await fetch(ref, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+      },
+      signal: AbortSignal.timeout(25_000),
+    })
+    if (!res.ok) throw Error(`Failed to fetch image ${ref}: HTTP ${res.status}`)
+    contentType = res.headers.get('content-type') || ''
+    bytes = Buffer.from(await res.arrayBuffer())
+  } else {
+    const localPath = ref.startsWith('file://') ? fileURLToPath(ref) : ref
+    bytes = await readFile(localPath)
+  }
+  if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) {
+    throw Error(`Invalid image size (${bytes.length} bytes) for ${ref}`)
+  }
+  const ext = detectImageExt(bytes, contentType, ref)
+  const hash = createHash('sha256').update(bytes).digest('hex')
+  const filename = `${hash}.${ext}`
+  await mkdir(articlesDir, { recursive: true })
+  const targetPath = join(articlesDir, filename)
+  if (!existsSync(targetPath)) {
+    await writeAtomic(targetPath, bytes)
+  }
+  return filename
+}
+
+async function localizeMarkdownImages(markdown) {
+  const regex = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g
+  const matches = [...markdown.matchAll(regex)]
+  if (!matches.length) return { markdown, assets: [] }
+
+  const assets = new Set()
+  let out = ''
+  let cursor = 0
+  for (const m of matches) {
+    const full = m[0]
+    const alt = m[1] ?? ''
+    const rawRef = m[2] ?? ''
+    out += markdown.slice(cursor, m.index)
+    cursor = m.index + full.length
+
+    if (rawRef.startsWith(ASSET_PREFIX)) {
+      const name = rawRef.slice(ASSET_PREFIX.length)
+      if (VALID_ASSET_RE.test(name)) assets.add(name)
+      out += full
+      continue
+    }
+    try {
+      const filename = await ingestImageAsset(rawRef)
+      assets.add(filename)
+      out += `![${alt}](${ASSET_PREFIX}${filename})`
+    } catch (err) {
+      process.stderr.write(`[warn] skipped image ${rawRef}: ${err.message}\n`)
+      out += full
+    }
+  }
+  out += markdown.slice(cursor)
+  return { markdown: out, assets: [...assets] }
+}
+
+function renderDraftInline(text, inlineStyleRanges = [], entityRanges = [], entityByKey = new Map()) {
+  if (!text) return ''
+  // Collect formatting boundaries cleanly using character-level markers
+  const chars = [...text]
+  const bold = new Array(chars.length).fill(false)
+  const italic = new Array(chars.length).fill(false)
+  const linkAt = new Array(chars.length).fill(null)
+
+  for (const r of inlineStyleRanges || []) {
+    const start = Math.max(0, r.offset || 0)
+    const end = Math.min(chars.length, start + (r.length || 0))
+    const style = String(r.style || '').toUpperCase()
+    for (let i = start; i < end; i++) {
+      if (style === 'BOLD') bold[i] = true
+      if (style === 'ITALIC') italic[i] = true
+    }
+  }
+  for (const e of entityRanges || []) {
+    const ent = entityByKey.get(String(e.key))
+    if (ent?.type === 'LINK' && ent.data?.url) {
+      const start = Math.max(0, e.offset || 0)
+      const end = Math.min(chars.length, start + (e.length || 0))
+      for (let i = start; i < end; i++) linkAt[i] = ent.data.url
+    }
+  }
+
+  let out = ''
+  let i = 0
+  while (i < chars.length) {
+    const b = bold[i], it = italic[i], lk = linkAt[i]
+    let j = i + 1
+    while (j < chars.length && bold[j] === b && italic[j] === it && linkAt[j] === lk) j++
+    let seg = chars.slice(i, j).join('')
+    const trimmed = seg.trim()
+    if (trimmed) {
+      const lead = seg.slice(0, seg.indexOf(trimmed))
+      const trail = seg.slice(seg.indexOf(trimmed) + trimmed.length)
+      let inner = trimmed
+      if (b && it) inner = `***${inner}***`
+      else if (b) inner = `**${inner}**`
+      else if (it) inner = `*${inner}*`
+      if (lk) inner = `[${inner}](${lk})`
+      seg = `${lead}${inner}${trail}`
+    }
+    out += seg
+    i = j
+  }
+  return out
+}
+
+function convertXArticleToMarkdown(tweet) {
+  const art = tweet.article
+  const lines = []
+  const coverUrl = art.cover_media?.media_info?.original_img_url
+  if (coverUrl) lines.push(`![](${coverUrl})`, '')
+
+  const mediaById = new Map()
+  for (const m of art.media_entities || []) {
+    if (m.media_id && m.media_info?.original_img_url) {
+      mediaById.set(String(m.media_id), m.media_info.original_img_url)
+    }
+  }
+  const entityByKey = new Map()
+  const rawMap = art.content?.entityMap
+  if (Array.isArray(rawMap)) {
+    for (const entry of rawMap) entityByKey.set(String(entry.key), entry.value)
+  } else if (rawMap && typeof rawMap === 'object') {
+    for (const [k, v] of Object.entries(rawMap)) entityByKey.set(String(k), v)
+  }
+
+  let orderedCounter = 0
+  for (const block of art.content?.blocks || []) {
+    const type = block.type || 'unstyled'
+    if (type !== 'ordered-list-item') orderedCounter = 0
+
+    if (type === 'atomic') {
+      for (const er of block.entityRanges || []) {
+        const ent = entityByKey.get(String(er.key))
+        if (!ent) continue
+        if (ent.type === 'DIVIDER') {
+          lines.push('---', '')
+        } else if (ent.type === 'MEDIA') {
+          for (const mi of ent.data?.mediaItems || []) {
+            const url = mediaById.get(String(mi.mediaId))
+            if (url) lines.push(`![](${url})`, '')
+          }
+        }
+      }
+      continue
+    }
+
+    const formatted = renderDraftInline(block.text || '', block.inlineStyleRanges, block.entityRanges, entityByKey).trimEnd()
+    if (!formatted) continue
+
+    if (type === 'header-one') lines.push(`# ${formatted}`, '')
+    else if (type === 'header-two') lines.push(`## ${formatted}`, '')
+    else if (type === 'header-three') lines.push(`### ${formatted}`, '')
+    else if (type === 'blockquote') lines.push(`> ${formatted}`, '')
+    else if (type === 'unordered-list-item') lines.push(`- ${formatted}`)
+    else if (type === 'ordered-list-item') {
+      orderedCounter++
+      lines.push(`${orderedCounter}. ${formatted}`)
+    } else {
+      lines.push(formatted, '')
+    }
+  }
+  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}
+
+async function fetchXStatusPayload(xUrl) {
+  const m = /https?:\/\/(?:www\.)?(?:x\.com|twitter\.com)\/([A-Za-z0-9_]+)\/status\/(\d+)/i.exec(xUrl.trim())
+  if (!m) throw Error(`Unsupported X/Twitter status URL: ${xUrl}`)
+  const [, handle, statusId] = m
+  const apiUrl = `https://api.fxtwitter.com/${handle}/status/${statusId}`
+  const res = await fetch(apiUrl, {
+    headers: { 'User-Agent': 'ToolboxArticleReader/1.0' },
+    signal: AbortSignal.timeout(25_000),
+  })
+  if (!res.ok) throw Error(`FxTwitter API HTTP ${res.status} for ${apiUrl}`)
+  const data = await res.json()
+  const tweet = data?.tweet
+  if (!tweet) throw Error('No tweet data returned')
+
+  const screenName = tweet.author?.screen_name || handle
+  const source = `X · @${screenName}`
+  const sourceUrl = `https://x.com/${screenName}/status/${statusId}`
+
+  if (tweet.article?.content?.blocks?.length) {
+    return {
+      title: String(tweet.article.title || `Post by @${screenName}`).trim(),
+      source,
+      sourceUrl,
+      contentMarkdown: convertXArticleToMarkdown(tweet),
+    }
+  }
+
+  const parts = []
+  if (tweet.text) parts.push(tweet.text.trim())
+  for (const photo of tweet.media?.photos || []) {
+    if (photo.url) parts.push(`![](${photo.url})`)
+  }
+  const firstLine = (tweet.text || '').split('\n').map(s => s.trim()).find(Boolean) || `Post by @${screenName}`
+  return {
+    title: firstLine.slice(0, 80),
+    source,
+    sourceUrl,
+    contentMarkdown: parts.join('\n\n'),
+  }
+}
+
+async function saveArticleRecord(doc, payload, { upsert = false } = {}) {
+  const title = String(payload.title || '').trim()
+  const source = String(payload.source || '').trim()
+  const sourceUrl = String(payload.sourceUrl || payload.url || '').trim()
+  const rawMd = String(payload.contentMarkdown || payload.markdown || payload.content || '').trim()
+  if (!title || !rawMd) throw Error('Article requires non-empty title and contentMarkdown')
+
+  const { markdown, assets } = await localizeMarkdownImages(rawMd)
+  const readingMinutes = Number.isSafeInteger(payload.readingMinutes) && payload.readingMinutes >= 1
+    ? payload.readingMinutes
+    : estimateReadingMinutes(markdown)
+  const now = Date.now()
+
+  const existingIdx = upsert && sourceUrl
+    ? doc.articles.findIndex(a => a.deletedAt === null && a.sourceUrl === sourceUrl)
+    : -1
+
+  let saved
+  if (existingIdx >= 0) {
+    const prev = doc.articles[existingIdx]
+    saved = {
+      ...prev,
+      title,
+      source,
+      sourceUrl,
+      contentMarkdown: markdown,
+      assets,
+      readingMinutes,
+      updatedAt: Math.max(now, prev.updatedAt + 1),
+    }
+    doc.articles[existingIdx] = saved
+  } else {
+    saved = {
+      id: `art_${randomUUID().replaceAll('-', '').slice(0, 16)}`,
+      title,
+      source,
+      sourceUrl,
+      contentMarkdown: markdown,
+      assets,
+      readingMinutes,
+      read: Boolean(payload.read),
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    }
+    doc.articles.push(saved)
+  }
+
+  doc.version = 1
+  doc.articles.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  await writeAtomic(articlesFile, JSON.stringify(doc))
+  return saved
+}
+
+const [, , domain, subcmd, ...rest] = process.argv
+
+if (domain === 'summary') {
+  const today = todayDayKey()
+  const todosDoc = await readJson(todosFile, { todos: [], plans: [], habits: [] })
+  const journalsDoc = await readJson(journalsFile, { reflectionTopics: [], dailyJournals: [] })
+  const thoughtsDoc = await readJson(thoughtsFile, { thoughts: [] })
+  const rewardsDoc = await readJson(rewardsFile, { entries: [] })
+  const mealsDoc = await readJson(mealsFile, { version: 1, records: [] })
+  const articlesDoc = await readJson(articlesFile, { version: 1, articles: [] })
+
+  const activeTodos = (todosDoc.todos || []).filter(t => !t.deletedAt)
+  const openTodos = activeTodos.filter(t => !t.done)
+  const todayTodos = openTodos.filter(t => t.planScope === 'day' && t.planKey && t.planKey <= today)
+  const activePlans = (todosDoc.plans || []).filter(p => !p.deletedAt && p.status !== 'archived')
+  const leafPlans = activePlans.filter(p => p.parentId !== null)
+  const stageCounts = { now: 0, next: 0, later: 0, draft: 0 }
+  for (const p of leafPlans) {
+    if (p.completedAt || p.status === 'done') continue
+    if (p.stage === 'now') stageCounts.now++
+    else if (p.stage === 'next') stageCounts.next++
+    else if (p.stage === 'later') stageCounts.later++
+    else stageCounts.draft++
+  }
+  const activeMeals = (mealsDoc.records || []).filter(m => m.deletedAt === null)
+  const pendingMeals = activeMeals.filter(m => !m.analysis && m.hash)
+  const activeArticles = (articlesDoc.articles || []).filter(a => a.deletedAt === null)
+  const balance = (rewardsDoc.entries || []).filter(e => !e.deletedAt).reduce((s, e) => s + (e.points || 0), 0)
+
+  console.log(JSON.stringify({
+    today,
+    dataDir,
+    todos: {
+      openTotal: openTodos.length,
+      todayOrOverdue: todayTodos.map(t => ({ id: t.id, text: t.text, planKey: t.planKey })),
+    },
+    plans: {
+      stageCounts,
+      nowOverloaded: stageCounts.now > 5,
+      stageFocus: todosDoc.stageFocus || null,
+    },
+    habits: (todosDoc.habits || []).filter(h => !h.deletedAt && !h.archived).map(h => ({
+      id: h.id, name: h.name, frequencyKind: h.frequencyKind, reminderTime: h.reminderTime || null,
+    })),
+    meals: {
+      total: activeMeals.length,
+      pendingCount: pendingMeals.length,
+      todayMeals: activeMeals.filter(m => m.dateKey === today).map(m => ({
+        id: m.id, mealType: m.mealType, note: m.note, riskLevel: m.analysis?.riskLevel ?? null, summary: m.analysis?.summary ?? null,
+      })),
+    },
+    reflections: {
+      topics: (journalsDoc.reflectionTopics || []).filter(t => !t.deletedAt && !t.archived).map(t => t.name || t.title || ''),
+      recentDays: (journalsDoc.dailyJournals || []).filter(j => !j.deletedAt).slice(-5).map(j => ({
+        dayKey: j.dayKey, answerCount: Object.keys(j.answers || {}).length,
+      })),
+    },
+    thoughts: (thoughtsDoc.thoughts || []).filter(t => !t.deletedAt).map(t => ({ id: t.id, title: t.title, pinned: !!t.pinned })),
+    articles: {
+      total: activeArticles.length,
+      unreadCount: activeArticles.filter(a => !a.read).length,
+      items: activeArticles.map(a => ({ id: a.id, title: a.title, source: a.source, readingMinutes: a.readingMinutes, read: a.read })),
+    },
+    rewards: { balance },
+  }, null, 2))
+} else if (domain === 'todos') {
+  const doc = await readJson(todosFile, { version: 1, todos: [], plans: [], habits: [] })
+  const active = (doc.todos || []).filter(t => !t.deletedAt)
+  if (subcmd === 'list') {
+    const today = todayDayKey()
+    let rows = active
+    if (rest.includes('--today')) rows = rows.filter(t => !t.done && t.planScope === 'day' && t.planKey && t.planKey <= today)
+    else if (rest.includes('--done')) rows = rows.filter(t => t.done)
+    else if (!rest.includes('--all')) rows = rows.filter(t => !t.done)
+    console.log(JSON.stringify(rows.map(t => ({ id: t.id, text: t.text, done: !!t.done, planScope: t.planScope, planKey: t.planKey })), null, 2))
+  } else if (subcmd === 'add') {
+    const text = (getFlag(rest, '--text') || '').trim()
+    if (!text) throw Error('Usage: toolbox-ctl todos add --text "..." [--day YYYY-MM-DD]')
+    const day = getFlag(rest, '--day') || todayDayKey()
+    const now = Date.now()
+    const item = {
+      id: `todo_${randomUUID().replaceAll('-', '').slice(0, 12)}`,
+      text,
+      done: false,
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+      planScope: 'day',
+      planKey: day,
+    }
+    doc.todos = [...(doc.todos || []), item]
+    await writeAtomic(todosFile, JSON.stringify(doc, null, 2))
+    console.log(JSON.stringify({ ok: true, todo: item }))
+  } else if (subcmd === 'done') {
+    const id = rest[0]
+    const idx = (doc.todos || []).findIndex(t => t.id === id && !t.deletedAt)
+    if (idx < 0) throw Error(`Todo not found: ${id}`)
+    const now = Date.now()
+    doc.todos[idx] = { ...doc.todos[idx], done: true, completedAt: now, updatedAt: Math.max(now, (doc.todos[idx].updatedAt || 0) + 1) }
+    await writeAtomic(todosFile, JSON.stringify(doc, null, 2))
+    console.log(JSON.stringify({ ok: true, id }))
+  } else {
+    throw Error('Usage: toolbox-ctl todos <list|add|done>')
+  }
+} else if (domain === 'plans') {
+  const doc = await readJson(todosFile, { version: 1, todos: [], plans: [], habits: [] })
+  const active = (doc.plans || []).filter(p => !p.deletedAt && p.status !== 'archived')
+  if (subcmd === 'list') {
+    const stage = getFlag(rest, '--stage')
+    const rows = stage ? active.filter(p => (stage === 'draft' ? !p.stage : p.stage === stage)) : active
+    console.log(JSON.stringify(rows.map(p => ({
+      id: p.id, title: p.title, parentId: p.parentId, stage: p.stage || null, color: p.color || '', note: p.note || '',
+    })), null, 2))
+  } else if (subcmd === 'stage') {
+    const [id, nextStage] = rest
+    const idx = (doc.plans || []).findIndex(p => p.id === id && !p.deletedAt)
+    if (idx < 0) throw Error(`Plan not found: ${id}`)
+    const stage = nextStage === 'draft' ? null : nextStage
+    if (stage !== null && !['now', 'next', 'later'].includes(stage)) throw Error('Stage must be now|next|later|draft')
+    const now = Date.now()
+    doc.plans[idx] = { ...doc.plans[idx], stage, updatedAt: Math.max(now, (doc.plans[idx].updatedAt || 0) + 1) }
+    await writeAtomic(todosFile, JSON.stringify(doc, null, 2))
+    console.log(JSON.stringify({ ok: true, id, stage }))
+  } else {
+    throw Error('Usage: toolbox-ctl plans <list|stage>')
+  }
+} else if (domain === 'meals') {
+  const doc = await readJson(mealsFile, { version: 1, records: [] })
+  if (subcmd === 'pending') {
+    const pending = (doc.records || [])
+      .filter(r => r.deletedAt === null && r.hash && existsSync(join(mealsDir, `${r.hash}.jpg`)) && !r.analysis)
+      .sort((a, b) => a.capturedAt - b.capturedAt)
+      .map(r => ({ id: r.id, dateKey: r.dateKey, mealType: r.mealType, note: r.note || '', photoPath: join(mealsDir, `${r.hash}.jpg`) }))
+    console.log(JSON.stringify(pending, null, 2))
+  } else if (subcmd === 'list') {
+    const limit = Number(getFlag(rest, '--limit') || 20)
+    const rows = (doc.records || []).filter(r => r.deletedAt === null).sort((a, b) => b.capturedAt - a.capturedAt).slice(0, limit)
+    console.log(JSON.stringify(rows, null, 2))
+  } else if (subcmd === 'save') {
+    const mealId = rest[0]
+    if (!mealId) throw Error('Usage: toolbox-ctl meals save <mealId> [--json payload]')
+    const raw = getFlag(rest, '--json') ?? await readStdin()
+    const input = JSON.parse(raw)
+    const riskLevel = String(input.riskLevel || '').trim().toLowerCase()
+    if (!VALID_RISKS.has(riskLevel)) throw Error(`riskLevel must be low|medium|high`)
+    const idx = doc.records.findIndex(r => r.id === mealId && r.deletedAt === null)
+    if (idx < 0) throw Error(`Active meal not found: ${mealId}`)
+    const rec = doc.records[idx]
+    const now = Date.now()
+    const analysis = {
+      version: 1,
+      mealId: rec.id,
+      dateKey: rec.dateKey,
+      mealType: rec.mealType,
+      analyzedAt: Math.max(now, (rec.analysis?.analyzedAt ?? 0) + 1),
+      summary: String(input.summary || '').trim(),
+      foods: Array.isArray(input.foods) ? input.foods.map(v => String(v).trim()).filter(Boolean).slice(0, 20) : [],
+      riskLevel,
+      siboNotes: String(input.siboNotes || '').trim(),
+      detailMarkdown: String(input.detailMarkdown || '').trim(),
+      confirmed: rec.analysis?.confirmed === true,
+      inputVersion: null,
+    }
+    doc.records[idx] = { ...rec, analysis, updatedAt: Math.max(now, rec.updatedAt + 1) }
+    doc.records.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    await writeAtomic(mealsFile, JSON.stringify(doc))
+    console.log(JSON.stringify({ ok: true, mealId: rec.id, riskLevel }))
+  } else {
+    throw Error('Usage: toolbox-ctl meals <pending|list|save>')
+  }
+} else if (domain === 'thoughts') {
+  const doc = await readJson(thoughtsFile, { version: 1, thoughts: [] })
+  const active = (doc.thoughts || []).filter(t => !t.deletedAt)
+  if (subcmd === 'list') {
+    console.log(JSON.stringify(active.map(t => ({ id: t.id, title: t.title, pinned: !!t.pinned, updatedAt: t.updatedAt })), null, 2))
+  } else if (subcmd === 'get') {
+    const found = active.find(t => t.id === rest[0])
+    if (!found) throw Error(`Thought not found: ${rest[0]}`)
+    console.log(JSON.stringify(found, null, 2))
+  } else if (subcmd === 'append') {
+    const id = rest[0]
+    const heading = (getFlag(rest, '--heading') || '').trim()
+    const body = (getFlag(rest, '--body') || '').trim()
+    const idx = (doc.thoughts || []).findIndex(t => t.id === id && !t.deletedAt)
+    if (idx < 0) throw Error(`Thought not found: ${id}`)
+    if (!heading) throw Error('Usage: toolbox-ctl thoughts append <id> --heading "..." --body "..."')
+    const cur = doc.thoughts[idx]
+    const chunk = body ? `## ${heading}\n${body}` : `## ${heading}`
+    const nextContent = cur.content?.trimEnd() ? `${cur.content.trimEnd()}\n\n${chunk}` : chunk
+    const now = Date.now()
+    doc.thoughts[idx] = { ...cur, content: nextContent, updatedAt: Math.max(now, (cur.updatedAt || 0) + 1) }
+    await writeAtomic(thoughtsFile, JSON.stringify(doc, null, 2))
+    console.log(JSON.stringify({ ok: true, id }))
+  } else {
+    throw Error('Usage: toolbox-ctl thoughts <list|get|append>')
+  }
+} else if (domain === 'reflections') {
+  const doc = await readJson(journalsFile, { version: 1, reflectionTopics: [], dailyJournals: [] })
+  const days = Number(getFlag(rest, '--days') || 7)
+  const journals = (doc.dailyJournals || []).filter(j => !j.deletedAt).sort((a, b) => b.dayKey.localeCompare(a.dayKey)).slice(0, days)
+  console.log(JSON.stringify({
+    topics: (doc.reflectionTopics || []).filter(t => !t.deletedAt && !t.archived),
+    recentJournals: journals,
+  }, null, 2))
+} else if (domain === 'articles') {
+  await mkdir(articlesDir, { recursive: true })
+  const doc = await readJson(articlesFile, { version: 1, articles: [] })
+  if (!Array.isArray(doc.articles)) doc.articles = []
+
+  if (subcmd === 'list') {
+    let rows = doc.articles.filter(a => a.deletedAt === null)
+    if (rest.includes('--unread')) rows = rows.filter(a => !a.read)
+    if (rest.includes('--read')) rows = rows.filter(a => a.read)
+    rows.sort((a, b) => Number(a.read) - Number(b.read) || b.createdAt - a.createdAt)
+    console.log(JSON.stringify(rows.map(a => ({
+      id: a.id, title: a.title, source: a.source, sourceUrl: a.sourceUrl,
+      readingMinutes: a.readingMinutes, read: a.read, assetCount: (a.assets || []).length,
+    })), null, 2))
+  } else if (subcmd === 'add') {
+    const jsonFile = getFlag(rest, '--json-file')
+    const jsonArg = getFlag(rest, '--json')
+    const mdFile = getFlag(rest, '--markdown-file')
+    const upsert = rest.includes('--upsert')
+
+    let payload
+    if (jsonFile) {
+      payload = JSON.parse(await readFile(jsonFile, 'utf8'))
+    } else if (jsonArg) {
+      payload = JSON.parse(jsonArg)
+    } else if (getFlag(rest, '--title')) {
+      const contentMarkdown = mdFile ? await readFile(mdFile, 'utf8') : (getFlag(rest, '--content') || await readStdin())
+      payload = {
+        title: getFlag(rest, '--title'),
+        source: getFlag(rest, '--source') || '',
+        sourceUrl: getFlag(rest, '--url') || '',
+        contentMarkdown,
+      }
+    } else {
+      payload = JSON.parse(await readStdin())
+    }
+
+    const saved = await saveArticleRecord(doc, payload, { upsert })
+    console.log(JSON.stringify({
+      ok: true,
+      id: saved.id,
+      title: saved.title,
+      source: saved.source,
+      readingMinutes: saved.readingMinutes,
+      assets: saved.assets,
+    }, null, 2))
+  } else if (subcmd === 'import-x') {
+    const xUrl = rest[0]
+    if (!xUrl) throw Error('Usage: toolbox-ctl articles import-x <https://x.com/.../status/...> [--upsert]')
+    const upsert = rest.includes('--upsert')
+    const payload = await fetchXStatusPayload(xUrl)
+    const saved = await saveArticleRecord(doc, payload, { upsert })
+    console.log(JSON.stringify({
+      ok: true,
+      id: saved.id,
+      title: saved.title,
+      source: saved.source,
+      sourceUrl: saved.sourceUrl,
+      readingMinutes: saved.readingMinutes,
+      assetsCount: saved.assets.length,
+      assets: saved.assets,
+      chars: saved.contentMarkdown.length,
+    }, null, 2))
+  } else if (subcmd === 'read') {
+    const [id, flag] = rest
+    const idx = doc.articles.findIndex(a => a.id === id && a.deletedAt === null)
+    if (idx < 0) throw Error(`Article not found: ${id}`)
+    const read = flag !== 'false'
+    const now = Date.now()
+    doc.articles[idx] = { ...doc.articles[idx], read, updatedAt: Math.max(now, doc.articles[idx].updatedAt + 1) }
+    await writeAtomic(articlesFile, JSON.stringify(doc))
+    console.log(JSON.stringify({ ok: true, id, read }))
+  } else if (subcmd === 'delete') {
+    const id = rest[0]
+    const idx = doc.articles.findIndex(a => a.id === id && a.deletedAt === null)
+    if (idx < 0) throw Error(`Article not found: ${id}`)
+    const now = Date.now()
+    const stamp = Math.max(now, doc.articles[idx].updatedAt + 1)
+    doc.articles[idx] = { ...doc.articles[idx], assets: [], updatedAt: stamp, deletedAt: stamp }
+    await writeAtomic(articlesFile, JSON.stringify(doc))
+    console.log(JSON.stringify({ ok: true, id }))
+  } else {
+    throw Error('Usage: toolbox-ctl articles <list|add|read|delete>')
+  }
+} else {
+  console.error([
+    'Usage: node toolbox-ctl.mjs <command> [args]',
+    '  summary',
+    '  todos <list|add|done>',
+    '  plans <list|stage>',
+    '  meals <pending|list|save>',
+    '  reflections [--days 7]',
+    '  thoughts <list|get|append>',
+    '  articles <list|add|read|delete>',
+  ].join('\n'))
+  process.exit(2)
+}

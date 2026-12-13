@@ -25,6 +25,15 @@ const isoDay = (epoch: number) => new Date(epoch).toISOString().slice(0, 10)
 export const isDateKey = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(dayEpoch(date)) && isoDay(dayEpoch(date)) === date
 export const isClockTime = (time: string) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)
 export const addDays = (date: string, delta: number) => isoDay(dayEpoch(date) + delta * dayMs)
+export function isoWeekKey(date: string): string {
+  const [y = 2026, m = 1, d = 1] = date.split('-').map(Number)
+  const utc = new Date(Date.UTC(y, m - 1, d))
+  const dayNum = utc.getUTCDay() || 7
+  utc.setUTCDate(utc.getUTCDate() + 4 - dayNum)
+  const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1))
+  const weekNo = Math.ceil((((utc.getTime() - yearStart.getTime()) / dayMs) + 1) / 7)
+  return `${utc.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`
+}
 const weekday = (date: string) => new Date(dayEpoch(date)).getUTCDay()
 const weekdayOffset = (date: string) => (weekday(date) + 6) % 7
 const monthIndex = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1

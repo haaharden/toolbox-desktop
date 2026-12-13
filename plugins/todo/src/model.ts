@@ -86,9 +86,18 @@ export const todo = timestamped({ text: string, done: flag, doneAt: nullableInt,
   energy: optional(enumOf(...energies)), timeSlot: optional(enumOf(...timeSlots)), nextStep: text, focusOrder: optional(focusSlot),
   bucket: optional(enumOf('active', 'radar')), rewardPoints: zero, sortOrder: omitUndefined(integer) })
 export const habitsKinds = ['daily', 'weekdays', 'weeklyCount', 'monthly'] as const
+export const habitSections = ['habit', 'week', 'month'] as const
+export type HabitSection = typeof habitSections[number]
 export const habit = timestamped({ name: string, frequencyKind: defaultTo(enumOf(...habitsKinds), 'daily'), weekdays,
-  monthDays, weeklyTarget: defaultTo(integer, 3), reminderTime: nullableString, strongAlert: flag, color: paint, completedDates: dates,
+  monthDays, weeklyTarget: defaultTo(integer, 3), section: optional(enumOf(...habitSections)), scopeKey: nullableString,
+  reminderTime: nullableString, strongAlert: flag, color: paint, completedDates: dates,
   checkUpdatedAt: recentChecks, archived: flag, planId: nullableString, rewardPoints: zero, sortOrder: omitUndefined(integer) })
+
+export function effectiveHabitSection(item: { section?: HabitSection | null; frequencyKind: string }): HabitSection {
+  if (item.section) return item.section
+  if (item.frequencyKind === 'monthly') return 'month'
+  return 'habit'
+}
 export const memo = timestamped({ content: string, archived: flag, archivedAt: nullableInt })
 export const planStatuses = ['idea', 'active', 'completed', 'archived'] as const
 export const horizonTypes = ['open', 'month', 'quarter', 'year', 'custom'] as const
@@ -153,8 +162,6 @@ export interface Settings {
   habitRemindedOn: Record<string, string>
   reflectionReminderTime: string | null
   reflectionRemindedOn: string | null
-  vaultEnabled: boolean
-  vaultPath: string
   morningResetDate: string | null
   focusTracker: Decoded<typeof focusTracker>
 }
@@ -168,9 +175,8 @@ export const settingsDecoder: Decoder<Settings> = (v, p) => object({ showDone: y
   collapsedTasks: dates, habitRemindedOn: defaultTo((value, path) => Object.fromEntries(
     Object.entries(record(value, path)).map(([id, day]) => [id, string(day, path)])), () => ({})),
   reflectionReminderTime: nullableString, reflectionRemindedOn: nullableString,
-  vaultEnabled: yes, vaultPath: text, morningResetDate: nullableString,
+  morningResetDate: nullableString,
   focusTracker: defaultTo(focusTracker, () => focusTracker({})) })(v, p, true)
-export interface VaultStatus { enabled: boolean; path: string; lastSyncedAt: number | null; warning: string | null }
 export interface DueAlerts {
   todos: { id: string; text: string; priority: Todo['priority']; strongAlert: boolean; firedAt: number }[]
   habits: { id: string; name: string; firedAt: number }[]
@@ -178,5 +184,5 @@ export interface DueAlerts {
 }
 export interface Snapshot {
   docs: Documents; settings: Settings; canUndo: boolean
-  today: string; quickAdd: number; revision: number; focusHudHidden: boolean; vault: VaultStatus; dueAlerts: DueAlerts
+  today: string; quickAdd: number; revision: number; focusHudHidden: boolean; dueAlerts: DueAlerts
 }

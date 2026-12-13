@@ -6,7 +6,7 @@ import type { Snapshot } from '../model'
 
 export type Call = (method: string, payload?: unknown) => Promise<unknown>
 export type Editor = {
-  type: 'todo' | 'habit' | 'plan' | 'thought' | 'topic' | 'rule' | 'reward' | 'settings' | 'focusRate' | 'adjustPoints'
+  type: 'todo' | 'habit' | 'plan' | 'thought' | 'topic' | 'rule' | 'reward' | 'focusRate' | 'adjustPoints'
   id?: string
   parent?: string
   date?: string

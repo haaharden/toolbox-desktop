@@ -62,7 +62,7 @@ async function mockDrive() {
 }
 async function windows(root: string) {
   const service = new TodoService({ dataDir: root, secrets: { get: async () => undefined }, window: {},
-    notify: vi.fn(), emit: vi.fn(), registerHotkey: vi.fn() } as unknown as PluginHostContext, Date.now, 'UTC', '')
+    notify: vi.fn(), emit: vi.fn(), registerHotkey: vi.fn() } as unknown as PluginHostContext, Date.now, 'UTC')
   await service.start()
   return { service, todo: new Replica(join(root, 'cloud'), todoScope('todo', service)),
     habits: new Replica(join(root, 'cloud'), todoScope('habits', service)) }

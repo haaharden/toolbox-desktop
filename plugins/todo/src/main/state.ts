@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { addDays, dayKey, defaultPlanReminder, nextOccurrence, onLocalDay, scheduledTodoDay } from '../dates'
-import { live, plan, planDone, todo } from '../model'
+import { addDays, dayKey, defaultPlanReminder, isoWeekKey, nextOccurrence, onLocalDay, scheduledTodoDay } from '../dates'
+import { effectiveHabitSection, live, plan, planDone, todo } from '../model'
 import type { Documents, Habit, Plan, Todo } from '../model'
 import { award, revokeSource, revokeTodo } from './rewards'
 import { effectiveTs, monotonicTs, todoEffectiveTs } from './timestamps'
@@ -226,6 +226,15 @@ export function habitWeeklyCompleted(value: Habit, date: string) {
 
 export function habitDueOn(value: Habit, date: string) {
   if (value.archived || !live(value)) return false
+  if (value.scopeKey) {
+    if (/^\d{4}-W\d{2}$/.test(value.scopeKey)) {
+      if (isoWeekKey(date) !== value.scopeKey || habitWeeklyCompleted(value, date) > 0) return false
+    } else if (/^\d{4}-\d{2}$/.test(value.scopeKey)) {
+      if (date.slice(0, 7) !== value.scopeKey || habitMonthlyCompleted(value, date)) return false
+    }
+  }
+  const sec = effectiveHabitSection(value)
+  if (sec === 'week' && habitWeeklyCompleted(value, date) > 0) return false
   if (value.frequencyKind === 'monthly') return isMonthDayDue(value.monthDays, date) && !habitMonthlyCompleted(value, date)
   const weekday = new Date(date + 'T00:00:00Z').getUTCDay()
   if (!habitDue(value, weekday)) return false

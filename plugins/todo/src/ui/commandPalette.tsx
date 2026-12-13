@@ -28,10 +28,8 @@ type PaletteProps = {
     newPlan: () => void
     newThought: () => void
     newTopic: () => void
-    openSettings: () => void
     navigate: (page: Domain) => void
     startFocus: () => void
-    openVault: () => void
     syncCloud: () => void
     openTodo: (id: string) => void
     openPlan: (id: string) => void
@@ -47,8 +45,6 @@ function collectItems(state: Snapshot, actions: PaletteProps['actions']): Palett
     { id: 'act:new-plan', group: commands, title: '新建规划', icon: 'plans', run: actions.newPlan },
     { id: 'act:new-thought', group: commands, title: '新建思考', icon: 'thinking', run: actions.newThought },
     { id: 'act:new-topic', group: commands, title: '新建反思主题', icon: 'reflections', run: actions.newTopic },
-    { id: 'act:settings', group: commands, title: '打开待办设置', icon: 'settings', run: actions.openSettings },
-    { id: 'act:vault', group: commands, title: '打开明文目录', subtitle: state.vault.path, icon: 'folder', run: actions.openVault },
     { id: 'act:sync', group: commands, title: '打开云同步设置', subtitle: 'Google Drive', icon: 'sync', run: actions.syncCloud },
   ]
   const rows = state.docs.todos.todos.filter(row => live(row) && !row.done)

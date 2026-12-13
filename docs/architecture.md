@@ -1,36 +1,33 @@
-# Toolbox Next 架构
+# Toolbox Next 架构与同步
 
 ## 应用身份
 
 | 项目 | Windows | Android |
 | --- | --- | --- |
-| 当前版本 | 0.1.8 | 0.1.9，`versionCode=10` |
-| 应用标识 | `appId=com.self.toolbox.next`，`productName=ToolboxNext` | `applicationId=com.self.toolbox` |
+| 应用标识 | `appId=com.self.toolbox.next` / `ToolboxNext` | `applicationId=com.self.toolbox` |
 | 宿主 | Electron 工作区 `@toolbox/next` | Gradle 模块 `:app` |
 | 数据位置 | `%APPDATA%\ToolboxNext` | 应用私有目录，同步状态在 `noBackupFilesDir/drive` |
-| 发布标签 | `desktop-v0.1.8` | `mobile-v0.1.9` |
+| 发布标签 | `desktop-vX.Y.Z`（`haaharden/toolbox-desktop`） | `mobile-vX.Y.Z`（`haaharden/toolbox-mobile`） |
 
-在原有 Toolbox Next 上升级，沿用应用标识、数据目录、账号和已启用的同步分组。新设备或全新安装需要重新连接 Google Drive 并选择分组。Android 系统权限、账号选择、设备凭据和插件开关属于本机。软件通过 GitHub Release 更新，业务数据通过 Google Drive 同步。
+版本号以各仓库构建配置（`package.json` / `build.gradle.kts`）为准。
 
 ## 模块边界
 
-- Windows 宿主负责窗口、快捷键、凭据、插件生命周期、IPC、同步调度和更新。待办插件通过 `CloudAdapter` 提供待办与积分、习惯与反思、饮食与照片三组的快照、合并、校验、提交与明细生成。饮食模块位于 `plugins/todo/src/meals`，数据保存在 `%APPDATA%\ToolboxNext\plugins\todo\data\meals`。云端分组标识仍为 `meals`。
-- Android 宿主通过 `ServiceLoader` 发现静态链接的插件，按需激活。待办插件通过 `CloudScope` 将相同的三组数据接入宿主调度器，通过 `PluginActionBus` 和平台桥接调用其他模块。
-- 宿主按账号和分组管理同步检查点。Windows 的 `Cloud` 与 Android 的 `GoogleCloud` 负责授权及调度，`Replica` 负责合并和本机历史，`Drive` 负责文件定位、访问检查和数据传输。
-- 手机端单独开启 Dot 餐照分析后，通过两个私人 Google 表格交接。Dot 的云端任务需另行设置为每小时运行一次。表格中的任务及结果必须通过关联信息、版本和内容检查。同步一顿饭不会自动授权外部服务看图。
+- **Windows 宿主**：窗口、热键、通知、DPAPI 凭据、插件生命周期、IPC、同步调度与更新。待办插件通过 `CloudAdapter` 提供 `todo`、`habits`、`meals` 三组数据的快照、合并、校验、提交与可读明细生成；饮食同步后支持按配置触发本机加密 Webhook。
+- **Android 宿主**：通过 `ServiceLoader` 发现静态链接的插件（`:plugins:todo`、`:plugins:zai`）并按需激活；待办插件通过 `CloudScope` 接入相同三组云同步，跨模块调用通过 `PluginActionBus` 与平台桥接完成。
+- **云同步分层**：Windows `Cloud` / Android `GoogleCloud` 负责授权与调度，`Replica` 负责本机快照、历史（每组最多 20 份）与合并，`Drive` 负责私人 `Toolbox` 目录定位、访问校验与传输。
 
-## 一次同步的顺序
+## 同步流程
 
-1. 本机编辑先保存。调度器只处理已启用插件中用户选定的分组。联网后先核对账号，再读取该组云端变化。
-2. 首次同步或恢复时，保存本机快照并暂存需要保护的附件。按文件摘要校验原件，合并记录，先传缺少的附件，再追加引用它们的记录。
-3. 插件提交前复核本机快照，避免覆盖同步期间的编辑。回读已保存数据后，原子替换该组检查点，写入成功时间及待导出的明细状态。
-4. 再从已提交的数据生成可读明细。新增文件和不可变记录使用 Drive v3。已有文本需要更新时，使用 v2 文件资源的强 ETag 和带 `If-Match` 的 v2 `PUT`。缺少有效标识、内容被手动修改或条件不符时，保留原文件并记录待重试项。
-5. 导出重试先比对本机快照和已提交的摘要。如果期间出现新修改，先等新同步完成。单个明细失败不撤销业务数据，也不需要重新恢复该组历史。
+1. 本机编辑先落盘；调度器仅同步已启用插件中用户选中的分组，会话开始前先通过 `about.get` 核对账号身份。
+2. 首次合并或历史恢复时先保存本机备份；合并记录后按内容摘要先上传缺失附件，再发布不可变记录。
+3. 提交本机前复核快照避免覆盖并发编辑；回读校验后原子更新检查点并记录待导出的可读明细。
+4. 可读明细供查看统计：新增文件用 Drive v3，更新已有文本用 Drive v2 强 ETag + `If-Match` 条件 `PUT`。单条明细冲突或失败不撤销已提交的业务数据，稍后单独重试。
 
-## 发布前核对
+## Google Cloud 配置
 
-两端使用 Google Cloud 项目 `toolbox-reader-517412` 和 `drive.file` 范围。Windows 项目元数据位于 `apps/host/src/main/google-project.json`。发布构建通过 `tools/provision-google.mjs` 从 `TOOLBOX_INSTALLED_CLIENT_FILE` 或本机 `%LOCALAPPDATA%\ToolboxNext-Dev\GoogleDrive\windows-oauth.dpapi` 读取客户端配置。发布者配置桌面应用客户端，在该项目中为 Android 包名 `com.self.toolbox` 和实际签名证书 SHA-1 配置 Android OAuth 客户端。不同签名的调试包需匹配各自的注册信息。核对 Drive API、同意页面和测试用户范围。Android 的 Dot 交接还需 Sheets API。
+两端共用 Google Cloud 项目 `toolbox-reader-517412` 与 `drive.file` 权限（无需额外 API）：
+- Windows：桌面应用 OAuth 客户端，公开项目标识在 `apps/host/src/main/google-project.json`，构建时由 `tools/provision-google.mjs` 注入本机凭据。
+- Android：包名 `com.self.toolbox` 对应正式/调试签名证书 SHA-1 的 Android OAuth 客户端。
 
-使用隔离账号验证三组新增、离线编辑、重启、双向合并及附件读取。另测取消授权、换号、并发修改、缺失 ETag、损坏附件和明细重试。回环测试可验证本地协议与状态处理，正式发布前仍需验证实际登录和云端读写。
-
-[使用与恢复](drive.md) · [Dot 交接](dot.md)
+详细协议与合并规则见 `contract/sync-contract.md` 与 `contract/drive/sync-contract.md`（Android 位于 `plugins/todo/contract/`）。

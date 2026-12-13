@@ -53,16 +53,6 @@ export class Storage {
     } finally { await rm(temp, { force: true }) }
   }
 
-  async vaultProfileId() {
-    this.assertOwner()
-    const path = join(this.directory, '.vault-profile-id')
-    const previous = await readFile(path, 'utf8').catch(error => { if (!missing(error)) throw error })
-    if (previous && /^[0-9a-f-]{36}$/.test(previous.trim())) return previous.trim()
-    const id = randomUUID()
-    await this.atomic(path, id + '\n')
-    return id
-  }
-
   private async writeFiles(changes: Partial<Files>) {
     for (const key of fileKeys) {
       if (changes[key] !== undefined) await this.atomic(join(this.directory, filename(key)), JSON.stringify(changes[key]) + '\n')

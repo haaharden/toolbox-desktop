@@ -308,9 +308,6 @@ export function handlers(service: TodoService) {
       const p = args(value)
       return parseQuickCapture(string(p.raw), dateKey(p.today ?? dayKey(service.clock(), service.zone)))
     },
-    openVault: () => service.openVault(),
-    syncVault: () => service.syncVault(),
-    getAgentPrompt: (value: unknown) => service.getAgentPrompt(enumOf('triage_inbox', 'daily_review', 'plan_breakdown')(args(value).kind)),
     toggleTodo: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
       const task = active(docs.todos.todos, id(p))
@@ -345,7 +342,7 @@ export function handlers(service: TodoService) {
     saveHabit: (value: unknown) => service.change((docs, settings, now) => {
       const p = args(value)
       const existing = typeof p.id === 'string' ? active(docs.todos.habits, p.id) : undefined
-      const patch = fields(p, ['id', 'name', 'frequencyKind', 'weekdays', 'monthDays', 'weeklyTarget', 'reminderTime', 'color', 'archived', 'planId', 'strongAlert', 'rewardPoints'])
+      const patch = fields(p, ['id', 'name', 'frequencyKind', 'weekdays', 'monthDays', 'weeklyTarget', 'section', 'scopeKey', 'reminderTime', 'color', 'archived', 'planId', 'strongAlert', 'rewardPoints'])
       patch.name = required(p.name ?? existing?.name, '习惯名称')
       if (patch.strongAlert !== undefined) boolean(patch.strongAlert)
       if (patch.reminderTime === '') patch.reminderTime = null
@@ -536,7 +533,7 @@ export function handlers(service: TodoService) {
     revoke: (value: unknown) => service.change((docs, _settings, now) => revoke(docs.rewards, row => row.id === id(args(value)), now)),
     configure: (value: unknown) => {
       const p = args(value)
-      return service.configure(fields(p, ['showDone', 'vaultEnabled', 'vaultPath', 'reflectionReminderTime']) as Partial<Settings>)
+      return service.configure(fields(p, ['showDone', 'reflectionReminderTime']) as Partial<Settings>)
     },
     sync: () => service.syncNow(),
   } satisfies DesktopPluginMain['rpc']

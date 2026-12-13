@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Button, Checkbox, IconButton, Input } from '@toolbox/ui'
-import { live, planDone } from '../model'
+import { isoWeekKey } from '../dates'
+import { effectiveHabitSection, live, planDone } from '../model'
 import type { Plan, Snapshot } from '../model'
 import { sortByOrder } from './dnd'
 import { Icon } from './icons'
@@ -11,7 +12,8 @@ import type { OpenDrawer, ViewProps } from './shared'
 
 type StageFocus = Snapshot['docs']['todos']['stageFocus']
 type StageId = 'now' | 'next' | 'later'
-type WeightId = 'primary' | 'secondary' | 'maintenance'
+
+const PLAN_COLORS = ['terracotta', 'amber', 'indigo', 'pine', 'rose', 'slate'] as const
 
 const planColorVar: Record<string, string> = {
   pine: 'var(--tb-plan-pine)',
@@ -27,14 +29,6 @@ const PERIODS: { id: StageId; label: string; hint: string; accent: string }[] = 
   { id: 'next', label: '之后', hint: '下一阶段', accent: 'var(--tb-plan-indigo)' },
   { id: 'later', label: '未来', hint: '长期储备', accent: 'var(--tb-plan-pine)' },
 ]
-
-const WEIGHTS: { id: WeightId; label: string }[] = [
-  { id: 'primary', label: '主焦点' },
-  { id: 'secondary', label: '推进' },
-  { id: 'maintenance', label: '维护' },
-]
-
-const weightRank: Record<string, number> = { primary: 0, secondary: 1, maintenance: 2 }
 
 function readPeriodFocus(sf: StageFocus, period: StageId): string {
   if (period === 'now') return sf.text.trim()
@@ -67,7 +61,7 @@ function PeriodFocusInput({ period, value, accent, onSave }: {
   }
 
   return <div data-period-focus={period}
-    className="flex items-start gap-2 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-3 py-2 text-[12.5px] leading-[1.5]">
+    className="flex items-start gap-2 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-3 py-2 text-[12.5px] leading-[1.5]">
     <span className="mt-[2px] shrink-0 rounded-[5px] px-1.5 py-[1px] text-[10.5px] font-semibold"
       style={{ backgroundColor: `color-mix(in srgb, ${accent} 14%, transparent)`, color: accent }}>
       本期重点
@@ -89,33 +83,53 @@ function PeriodFocusInput({ period, value, accent, onSave }: {
   </div>
 }
 
-function TreeNode({ item, color, pending, onToggle, openDrawer, onSend, onUpdate, onDragStart }: {
+function ColorSwatchPopover({ current, onPick }: { current: string; onPick: (next: string) => void }) {
+  return <div className="inline-flex items-center gap-1 rounded-full border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface)] px-1.5 py-1 shadow-[var(--tb-shadow-sm)]"
+    onClick={e => e.stopPropagation()}>
+    {PLAN_COLORS.map(c => <button key={c} type="button" aria-label={'切换颜色 ' + c}
+      onClick={() => onPick(c)}
+      className={'size-3.5 cursor-pointer rounded-full border transition-transform hover:scale-110 ' +
+        (current === c ? 'border-[var(--tb-text)] scale-110' : 'border-transparent')}
+      style={{ backgroundColor: planColorVar[c] }} />)}
+  </div>
+}
+
+function TreeNode({ item, inheritedColor, pending, onToggle, openDrawer, onUpdate, onDragStart, onDropBefore, colorPickerId, setColorPickerId }: {
   item: Plan
-  color: string
+  inheritedColor: string
   pending: string[]
   onToggle: (id: string, done: boolean) => void
   openDrawer: OpenDrawer
-  onSend: (id: string) => void
   onUpdate: (id: string, patch: Record<string, unknown>) => void
-  onDragStart: (id: string) => void
+  onDragStart: (kind: 'item', id: string) => void
+  onDropBefore: (targetId: string) => void
+  colorPickerId: string | null
+  setColorPickerId: (id: string | null) => void
 }) {
   const done = planDone(item)
-  const weight: WeightId = (item.weight as WeightId | null) ?? 'secondary'
+  const effectiveKey = item.color && planColorVar[item.color] ? item.color : inheritedColor
+  const color = planColorVar[effectiveKey] ?? 'var(--tb-warm)'
+  const hasCustomColor = item.color !== inheritedColor && Boolean(planColorVar[item.color])
   const totalMs = item.milestones.length
   const doneMs = item.milestones.filter(m => m.done).length
-  const nextWeight: WeightId = weight === 'primary' ? 'secondary' : weight === 'secondary' ? 'maintenance' : 'primary'
-  const weightLabel = weight === 'primary' ? '主焦点' : weight === 'maintenance' ? '维护' : '推进'
+  const picking = colorPickerId === item.id
 
-  return <div data-plan-id={item.id} draggable onDragStart={() => onDragStart(item.id)}
-    className={'group/node relative rounded-[9px] border bg-[var(--tb-surface)] px-3 py-2 transition-[border-color,box-shadow,opacity] duration-150 ' +
-      (weight === 'maintenance' ? 'border-dashed border-[var(--tb-border)] opacity-80' : 'border-solid border-[var(--tb-border)]') +
-      (done ? ' opacity-55' : ' hover:border-[var(--tb-border-strong)] hover:shadow-[var(--tb-shadow-xs)]')}
-    style={weight === 'primary' && !done ? {
-      borderLeftWidth: 3,
-      borderLeftColor: color,
-      backgroundColor: `color-mix(in srgb, ${color} 6%, var(--tb-surface))`,
-    } : undefined}>
-    <span aria-hidden="true" className="pointer-events-none absolute top-[15px] -left-[10px] h-[1.5px] w-[10px] opacity-45" style={{ backgroundColor: color }} />
+  return <div data-plan-id={item.id} draggable
+    onDragStart={e => { e.stopPropagation(); onDragStart('item', item.id) }}
+    onDragOver={e => { e.preventDefault(); e.stopPropagation() }}
+    onDrop={e => { e.preventDefault(); e.stopPropagation(); onDropBefore(item.id) }}
+    className={'group/node relative cursor-grab rounded-[9px] border border-solid bg-[var(--tb-surface)] px-3 py-2.5 transition-[border-color,box-shadow,opacity] duration-150 active:cursor-grabbing ' +
+      (done ? 'opacity-50' : 'hover:shadow-[var(--tb-shadow-xs)]')}
+    style={{
+      borderColor: hasCustomColor && !done
+        ? `color-mix(in srgb, ${color} 55%, var(--tb-border))`
+        : 'var(--tb-border)',
+      borderLeftWidth: hasCustomColor && !done ? 3 : 1,
+      borderLeftColor: hasCustomColor && !done ? color : undefined,
+      backgroundColor: hasCustomColor && !done
+        ? `color-mix(in srgb, ${color} 7%, var(--tb-surface))`
+        : 'var(--tb-surface)',
+    }}>
     <div className="flex min-w-0 items-start gap-2">
       <span className="mt-[2px] flex shrink-0 items-center">
         <Checkbox tone={done ? 'success' : 'default'} aria-label={(done ? '重开 ' : '完成 ') + item.title}
@@ -123,37 +137,26 @@ function TreeNode({ item, color, pending, onToggle, openDrawer, onSend, onUpdate
           onChange={e => onToggle(item.id, e.currentTarget.checked)} />
       </span>
       <div className="grid min-w-0 flex-1 gap-1">
-        <button type="button" onClick={() => openDrawer({ kind: 'plan', id: item.id })}
-          className={'cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-[13.5px] leading-[1.45] [overflow-wrap:anywhere] ' +
-            (done ? 'text-[var(--tb-muted)] line-through decoration-[var(--tb-subtle)]'
-              : weight === 'primary' ? 'font-semibold text-[var(--tb-text)]' : 'font-medium text-[var(--tb-text)]')}>
-          {item.title}
-        </button>
-        {item.note && <p className="m-0 line-clamp-2 text-[11.5px] leading-[1.45] text-[var(--tb-muted)]">{item.note}</p>}
-        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-          <button type="button" title="点击切换权重（主焦点 / 推进 / 维护）"
-            onClick={() => onUpdate(item.id, { weight: nextWeight })}
-            className={'cursor-pointer rounded-full border-0 px-1.5 py-[1px] font-[inherit] text-[10.5px] leading-tight font-medium transition-colors ' +
-              (weight === 'primary'
-                ? 'bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]'
-                : weight === 'maintenance'
-                  ? 'bg-[var(--tb-surface-2)] text-[var(--tb-subtle)]'
-                  : 'bg-[var(--tb-surface-2)] text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
-            {weightLabel}
+        <div className="flex min-w-0 items-start gap-1.5">
+          <button type="button" onClick={() => openDrawer({ kind: 'plan', id: item.id })}
+            className={'min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-[13.5px] leading-[1.45] [overflow-wrap:anywhere] ' +
+              (done ? 'text-[var(--tb-muted)] line-through decoration-[var(--tb-subtle)]' : 'font-medium text-[var(--tb-text)]')}>
+            {item.title}
           </button>
+          <button type="button" aria-label="自定义框颜色" title="自定义框颜色"
+            onClick={e => { e.stopPropagation(); setColorPickerId(picking ? null : item.id) }}
+            className={'mt-[4px] size-3 shrink-0 cursor-pointer rounded-full border border-solid border-[var(--tb-border-strong)] transition-opacity ' +
+              (picking || hasCustomColor ? 'opacity-100' : 'opacity-0 group-hover/node:opacity-85')}
+            style={{ backgroundColor: color }} />
+        </div>
+        {item.note && <p className="m-0 line-clamp-2 text-[12px] leading-[1.45] text-[var(--tb-muted)]">{item.note}</p>}
+        {(totalMs > 0 || item.rewardPoints !== 0 || picking) && <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
           {totalMs > 0 && <span className="text-[11px] tabular-nums text-[var(--tb-muted)]">{doneMs}/{totalMs}</span>}
           <PointBadge points={item.rewardPoints} />
-          <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-focus-within/node:opacity-100 group-hover/node:opacity-100">
-            {!done && <button type="button" title="发送到今日待办" onClick={() => onSend(item.id)}
-              className="cursor-pointer rounded-[6px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] font-medium text-[var(--tb-warm)] hover:bg-[var(--tb-warm-surface)]">
-              +今日
-            </button>}
-            <button type="button" title="退回未挂树草稿池" onClick={() => onUpdate(item.id, { stage: null })}
-              className="cursor-pointer rounded-[6px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:bg-[var(--tb-surface-2)] hover:text-[var(--tb-text)]">
-              退回
-            </button>
-          </div>
-        </div>
+          {picking && <div className="ml-auto">
+            <ColorSwatchPopover current={effectiveKey} onPick={c => { onUpdate(item.id, { color: c }); setColorPickerId(null) }} />
+          </div>}
+        </div>}
       </div>
     </div>
   </div>
@@ -165,16 +168,18 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
   const [quickTitle, setQuickTitle] = useState('')
   const [quickParentId, setQuickParentId] = useState('')
   const [adding, setAdding] = useState(false)
-  const [dragPlanId, setDragPlanId] = useState<string | null>(null)
+  const [dragState, setDragState] = useState<{ kind: 'theme' | 'subtheme' | 'item'; id: string } | null>(null)
   const [dragOverPeriod, setDragOverPeriod] = useState<StageId | 'pool' | null>(null)
   const [mountingId, setMountingId] = useState<string | null>(null)
   const [mountPeriod, setMountPeriod] = useState<StageId>('now')
-  const [mountWeight, setMountWeight] = useState<WeightId>('secondary')
+  const [colorPickerId, setColorPickerId] = useState<string | null>(null)
 
   const activeHabits = useMemo(() => state.docs.todos.habits.filter(h => live(h) && !h.archived), [state.docs.todos.habits])
-  const dailyCount = activeHabits.filter(h => h.frequencyKind === 'daily').length
-  const weeklyCount = activeHabits.filter(h => h.frequencyKind === 'weekdays' || h.frequencyKind === 'weeklyCount').length
-  const monthlyCount = activeHabits.filter(h => h.frequencyKind === 'monthly').length
+  const currentWeekKey = isoWeekKey(state.today)
+  const currentMonthKey = state.today.slice(0, 7)
+  const habitCount = activeHabits.filter(h => effectiveHabitSection(h) === 'habit').length
+  const weekCount = activeHabits.filter(h => effectiveHabitSection(h) === 'week' && (!h.scopeKey || h.scopeKey === currentWeekKey)).length
+  const monthCount = activeHabits.filter(h => effectiveHabitSection(h) === 'month' && (!h.scopeKey || h.scopeKey === currentMonthKey)).length
 
   const plans = useMemo(
     () => state.docs.todos.plans.filter(row => live(row) && row.status !== 'archived'),
@@ -228,8 +233,13 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
     void call('savePlan', { id, ...patch }).then(() => { if (message) toast?.(message) }, () => {})
   }
 
-  const sendToToday = (id: string) => {
-    void call('sendPlan', { id }).then(() => toast?.('已加入待办'), () => {})
+  const reorderIds = (ids: string[], movingId: string, beforeId: string) => {
+    if (movingId === beforeId) return
+    const filtered = ids.filter(x => x !== movingId)
+    const targetIdx = filtered.indexOf(beforeId)
+    if (targetIdx < 0) return
+    filtered.splice(targetIdx, 0, movingId)
+    void call('reorder', { kind: 'plan', ids: filtered }).catch(() => {})
   }
 
   const saveFocus = (period: StageId, text: string) => {
@@ -244,7 +254,7 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
     if (!title || !effectiveQuickParent || adding) return
     setAdding(true)
     try {
-      await call('savePlan', { title, note: '', parentId: effectiveQuickParent, stage: null, weight: 'secondary', rewardPoints: 0 })
+      await call('savePlan', { title, note: '', parentId: effectiveQuickParent, stage: null, rewardPoints: 0 })
       setQuickTitle('')
       toast?.('已收入未挂树草稿池')
     } catch { /* RPC wrapper shows error */ }
@@ -255,16 +265,12 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
 
   const planSubTabs: { id: 'tree' | RhythmKind; label: string; count: number }[] = [
     { id: 'tree', label: '时期演化树', count: leafPlans.length },
-    { id: 'daily', label: '每日习惯表', count: dailyCount },
-    { id: 'weekly', label: '每周规划表', count: weeklyCount },
-    { id: 'monthly', label: '每月规划表', count: monthlyCount },
+    { id: 'habit', label: '习惯', count: habitCount },
+    { id: 'week', label: '本周规划', count: weekCount },
+    { id: 'month', label: '本月规划', count: monthCount },
   ]
 
-  const sortPeriodItems = (items: Plan[]) => [...items].sort((a, b) => {
-    const doneDiff = Number(planDone(a)) - Number(planDone(b))
-    if (doneDiff !== 0) return doneDiff
-    return (weightRank[a.weight ?? 'secondary'] ?? 1) - (weightRank[b.weight ?? 'secondary'] ?? 1)
-  })
+  const sortManual = (items: Plan[]) => sortByOrder(items).sort((a, b) => Number(planDone(a)) - Number(planDone(b)))
 
   return <div data-plans-view className="grid min-w-0 gap-4">
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
@@ -303,39 +309,18 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
         </div>
         <div className="grid gap-0.5">
           <h2 className="m-0 font-[family-name:var(--tb-display)] text-[15px] font-semibold text-[var(--tb-text)]">建立你的时期演化树</h2>
-          <p className={muted + ' !text-[12.5px]'}>按「现在 → 之后 → 未来」三个时期展开不同主题与子主题，先新建第一个主题开始吧。</p>
+          <p className={muted + ' !text-[12.5px]'}>按「现在 → 之后 → 未来」三个时期展开主题与子主题，上下拖拽即可表达优先级。</p>
         </div>
       </div>
       <Button tone="primary" onClick={() => open({ type: 'plan' })}><Icon name="plus" />新建主题</Button>
     </section>
     : <section data-evolution-tree className="grid min-w-0 gap-4">
-      {/* Compact theme legend strip (all themes stay visible together in the tree; click to edit or add sub-theme) */}
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5 px-0.5">
-        <span className="text-[11.5px] font-medium text-[var(--tb-subtle)]">主题：</span>
-        {themes.map(theme => {
-          const dotColor = planColorVar[theme.color] ?? 'var(--tb-warm)'
-          const subCount = (childrenByParent.get(theme.id) ?? []).filter(isSubTheme).length
-          return <div key={theme.id} data-plan-theme-pill={theme.id}
-            className="inline-flex items-center gap-1 rounded-full border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] py-0.5 pr-1 pl-2 text-[11.5px] text-[var(--tb-text)]">
-            <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: dotColor }} />
-            <button type="button" onClick={() => openDrawer({ kind: 'plan', id: theme.id })} title={'编辑主题：' + theme.title}
-              className="cursor-pointer border-0 bg-transparent p-0 font-[inherit] text-[11.5px] font-medium text-[var(--tb-text)] hover:text-[var(--tb-warm)]">
-              {theme.title}
-            </button>
-            {subCount > 0 && <span className="text-[10.5px] text-[var(--tb-subtle)]">({subCount}子)</span>}
-            <button type="button" title={'在「' + theme.title + '」下新建子主题'}
-              onClick={() => open({ type: 'plan', parent: theme.id, date: 'subtheme' })}
-              className="cursor-pointer rounded-full border-0 bg-[var(--tb-surface-subtle)] px-1.5 py-0 font-[inherit] text-[10.5px] text-[var(--tb-muted)] hover:bg-[var(--tb-surface-2)] hover:text-[var(--tb-text)]">
-              +子主题
-            </button>
-          </div>
-        })}
-      </div>
-
-      {/* Full-width 3-period Timeline Evolution Tree: 现在 -> 之后 -> 未来 */}
+      {/* Full-width 3-period Evolution Tree: 现在 -> 之后 -> 未来 */}
       <div className="grid min-w-0 gap-4 @min-[860px]/workspace:grid-cols-3">
         {PERIODS.map((period, pIdx) => {
           const periodItems = leafPlans.filter(item => item.stage === period.id)
+          const activeUndoneCount = periodItems.filter(it => !planDone(it)).length
+          const isOverloaded = period.id === 'now' && activeUndoneCount > 5
           const byTheme = new Map<string, Plan[]>()
           for (const item of periodItems) {
             const root = rootThemeOf(item)
@@ -345,91 +330,174 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
           const isOver = dragOverPeriod === period.id
 
           return <div key={period.id} data-plan-period={period.id}
-            onDragOver={e => { if (dragPlanId) { e.preventDefault(); setDragOverPeriod(period.id) } }}
+            onDragOver={e => { if (dragState?.kind === 'item') { e.preventDefault(); setDragOverPeriod(period.id) } }}
             onDragLeave={() => { if (dragOverPeriod === period.id) setDragOverPeriod(null) }}
             onDrop={e => {
               e.preventDefault()
-              if (dragPlanId) updatePlan(dragPlanId, { stage: period.id }, `已移入「${period.label}」`)
-              setDragPlanId(null)
+              if (dragState?.kind === 'item') updatePlan(dragState.id, { stage: period.id }, `已移入「${period.label}」`)
+              setDragState(null)
               setDragOverPeriod(null)
             }}
-            className={'flex min-w-0 flex-col gap-3 rounded-[var(--tb-radius)] border bg-[var(--tb-surface)] p-4 shadow-[var(--tb-shadow-sm)] transition-colors ' +
+            className={'flex min-w-0 flex-col gap-3.5 rounded-[var(--tb-radius)] border bg-[var(--tb-surface)] p-4 shadow-[var(--tb-shadow-sm)] transition-colors ' +
               (isOver
                 ? 'border-solid border-[var(--tb-warm)] bg-[var(--tb-warm-surface)]/30'
                 : pIdx === 0 ? 'border-solid border-[var(--tb-warm-border)]' : 'border-solid border-[var(--tb-border)]')}>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span aria-hidden="true" className="size-2.5 rounded-full" style={{ backgroundColor: period.accent }} />
                 <h2 className="m-0 font-[family-name:var(--tb-display)] text-[15px] font-semibold text-[var(--tb-text)]">{period.label}</h2>
                 <span className="text-[11.5px] text-[var(--tb-subtle)]">{period.hint} · {periodItems.length}</span>
               </div>
-              <IconButton label={'在「' + period.label + '」新增规划'} className="!size-6 !min-h-6 !p-0 text-[var(--tb-muted)] hover:text-[var(--tb-text)]"
-                onClick={() => open({ type: 'plan', parent: themes[0]!.id })}>
-                <Icon name="plus" className="size-3.5" />
-              </IconButton>
+              <div className="flex items-center gap-1.5">
+                {isOverloaded && <span data-now-overload-hint
+                  className="rounded-full border border-solid border-[var(--tb-warning)]/35 bg-[var(--tb-warning-surface)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--tb-warning)]">
+                  较满 · 建议聚焦 3–5 项
+                </span>}
+                <IconButton label={'在「' + period.label + '」新增规划'} className="!size-6 !min-h-6 !p-0 text-[var(--tb-muted)] hover:text-[var(--tb-text)]"
+                  onClick={() => open({ type: 'plan', parent: themes[0]!.id })}>
+                  <Icon name="plus" className="size-3.5" />
+                </IconButton>
+              </div>
             </div>
 
             <PeriodFocusInput period={period.id} value={readPeriodFocus(state.docs.todos.stageFocus, period.id)}
               accent={period.accent} onSave={next => saveFocus(period.id, next)} />
 
-            {activeThemes.length === 0 ? <div className="grid flex-1 place-items-center rounded-[10px] border border-dashed border-[var(--tb-border)] bg-[var(--tb-surface-subtle)]/50 px-3 py-8 text-center text-[12px] text-[var(--tb-subtle)]">
-              暂无节点 · 拖入规划或从草稿池挂上树
+            {activeThemes.length === 0 ? <div className="grid flex-1 place-items-center rounded-[11px] border border-dashed border-[var(--tb-border)] bg-[var(--tb-surface-subtle)]/50 px-3 py-8 text-center text-[12px] text-[var(--tb-subtle)]">
+              暂无内容 · 可拖入规划或从下方草稿池挂上树
             </div>
               : <div className="grid content-start gap-3.5">
                 {activeThemes.map(theme => {
                   const color = planColorVar[theme.color] ?? 'var(--tb-warm)'
                   const themeItems = byTheme.get(theme.id) ?? []
-                  const directItems = sortPeriodItems(themeItems.filter(it => !subThemeOf(it)))
+                  const directItems = sortManual(themeItems.filter(it => !subThemeOf(it)))
                   const bySubTheme = new Map<string, Plan[]>()
                   for (const it of themeItems) {
                     const st = subThemeOf(it)
                     if (st) appendGroup(bySubTheme, st.id, it)
                   }
                   const orderedSubs = (childrenByParent.get(theme.id) ?? []).filter(st => bySubTheme.has(st.id))
+                  const pickingThemeColor = colorPickerId === theme.id
 
-                  return <div key={theme.id} className="grid gap-2">
-                    <div className="group/theme flex items-center gap-1.5 text-[12px] font-semibold text-[var(--tb-text)]">
-                      <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+                  return <div key={theme.id} data-theme-group={theme.id} draggable
+                    onDragStart={e => { e.stopPropagation(); setDragState({ kind: 'theme', id: theme.id }) }}
+                    onDragOver={e => { if (dragState?.kind === 'theme') { e.preventDefault(); e.stopPropagation() } }}
+                    onDrop={e => {
+                      if (dragState?.kind === 'theme') {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        reorderIds(themes.map(t => t.id), dragState.id, theme.id)
+                        setDragState(null)
+                      }
+                    }}
+                    className="grid gap-2.5 rounded-[12px] border border-solid bg-[var(--tb-surface-subtle)] p-3 transition-shadow hover:shadow-[var(--tb-shadow-xs)]"
+                    style={{
+                      borderColor: `color-mix(in srgb, ${color} 32%, var(--tb-border))`,
+                      borderLeftWidth: 3.5,
+                      borderLeftColor: color,
+                    }}>
+                    {/* Distinct Theme Header inside Theme Container */}
+                    <div className="group/theme flex min-w-0 items-center gap-2">
+                      <button type="button" aria-label={'切换主题颜色 ' + theme.title} title="点击修改主题框颜色"
+                        onClick={e => { e.stopPropagation(); setColorPickerId(pickingThemeColor ? null : theme.id) }}
+                        className="size-3 shrink-0 cursor-pointer rounded-full border border-solid border-[var(--tb-border-strong)] transition-transform hover:scale-110"
+                        style={{ backgroundColor: color }} />
                       <button type="button" onClick={() => openDrawer({ kind: 'plan', id: theme.id })}
-                        className="cursor-pointer truncate border-0 bg-transparent p-0 font-[inherit] text-[12px] font-semibold text-[var(--tb-text)] hover:text-[var(--tb-warm)]">
+                        className="min-w-0 flex-1 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-[family-name:var(--tb-display)] text-[13.5px] font-semibold text-[var(--tb-text)] hover:text-[var(--tb-warm)]">
                         {theme.title}
                       </button>
-                      <span className="text-[11px] font-normal tabular-nums text-[var(--tb-subtle)]">{themeItems.length}</span>
-                      <button type="button" title={'在「' + theme.title + '」下新增规划'}
+                      <span className="shrink-0 text-[11px] tabular-nums text-[var(--tb-subtle)]">{themeItems.length}</span>
+                      <button type="button" title={'在「' + theme.title + '」下新建子主题'}
+                        onClick={() => open({ type: 'plan', parent: theme.id, date: 'subtheme' })}
+                        className="shrink-0 cursor-pointer rounded-[6px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-muted)] opacity-0 transition-opacity group-hover/theme:opacity-100 hover:bg-[var(--tb-surface-2)] hover:text-[var(--tb-text)]">
+                        +子主题
+                      </button>
+                      <button type="button" title={'在「' + theme.title + '」下添加规划'}
                         onClick={() => open({ type: 'plan', parent: theme.id })}
-                        className="ml-auto cursor-pointer rounded-[5px] border-0 bg-transparent px-1 py-0 font-[inherit] text-[11px] text-[var(--tb-muted)] opacity-0 transition-opacity group-hover/theme:opacity-100 hover:bg-[var(--tb-surface-2)] hover:text-[var(--tb-text)]">
-                        + 规划
+                        className="shrink-0 cursor-pointer rounded-[6px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-muted)] opacity-0 transition-opacity group-hover/theme:opacity-100 hover:bg-[var(--tb-surface-2)] hover:text-[var(--tb-text)]">
+                        +规划
                       </button>
                     </div>
 
-                    <div className="ml-1 grid gap-2 border-0 border-l-[1.5px] border-solid pl-2.5"
-                      style={{ borderLeftColor: `color-mix(in srgb, ${color} 45%, transparent)` }}>
-                      {directItems.map(item => <TreeNode key={item.id} item={item} color={color}
-                        {...{ pending, onToggle: toggle, openDrawer, onSend: sendToToday, onUpdate: updatePlan, onDragStart: setDragPlanId }} />)}
+                    {pickingThemeColor && <ColorSwatchPopover current={theme.color}
+                      onPick={c => { updatePlan(theme.id, { color: c }); setColorPickerId(null) }} />}
 
-                      {orderedSubs.map(sub => {
-                        const subLeaves = sortPeriodItems(bySubTheme.get(sub.id) ?? [])
-                        return <div key={sub.id} className="grid gap-1.5 pt-0.5">
-                          <div className="group/sub flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--tb-muted)]">
-                            <span aria-hidden="true" className="text-[10px] opacity-70">↳</span>
-                            <button type="button" onClick={() => openDrawer({ kind: 'plan', id: sub.id })}
-                              className="cursor-pointer truncate border-0 bg-transparent p-0 font-[inherit] text-[11.5px] font-semibold text-[var(--tb-muted)] hover:text-[var(--tb-text)]">
-                              {sub.title}
-                            </button>
-                            <button type="button" title={'在子主题「' + sub.title + '」下新增规划'}
-                              onClick={() => open({ type: 'plan', parent: sub.id })}
-                              className="ml-auto cursor-pointer rounded-[5px] border-0 bg-transparent px-1 py-0 font-[inherit] text-[10.5px] text-[var(--tb-subtle)] opacity-0 transition-opacity group-hover/sub:opacity-100 hover:bg-[var(--tb-surface-2)] hover:text-[var(--tb-text)]">
-                              +
-                            </button>
-                          </div>
-                          <div className="ml-1.5 grid gap-1.5 border-0 border-l border-dashed pl-2.5"
-                            style={{ borderLeftColor: `color-mix(in srgb, ${color} 40%, transparent)` }}>
-                            {subLeaves.map(item => <TreeNode key={item.id} item={item} color={color}
-                              {...{ pending, onToggle: toggle, openDrawer, onSend: sendToToday, onUpdate: updatePlan, onDragStart: setDragPlanId }} />)}
-                          </div>
+                    {/* Direct Plan Cards under Theme */}
+                    {directItems.length > 0 && <div className="grid gap-2">
+                      {directItems.map(item => <TreeNode key={item.id} item={item} inheritedColor={theme.color}
+                        pending={pending} onToggle={toggle} openDrawer={openDrawer} onUpdate={updatePlan}
+                        onDragStart={(k, id) => setDragState({ kind: k, id })}
+                        onDropBefore={targetId => {
+                          if (dragState?.kind === 'item') {
+                            const dragged = byId.get(dragState.id)
+                            if (dragged && dragged.stage === period.id && dragged.parentId === item.parentId) {
+                              reorderIds(directItems.map(d => d.id), dragState.id, targetId)
+                            } else if (dragged) {
+                              updatePlan(dragState.id, { stage: period.id, parentId: item.parentId })
+                            }
+                            setDragState(null)
+                            setDragOverPeriod(null)
+                          }
+                        }}
+                        colorPickerId={colorPickerId} setColorPickerId={setColorPickerId} />)}
+                    </div>}
+
+                    {/* Nested Sub-theme Containers */}
+                    {orderedSubs.map(sub => {
+                      const subLeaves = sortManual(bySubTheme.get(sub.id) ?? [])
+                      const subColorKey = sub.color && planColorVar[sub.color] ? sub.color : theme.color
+                      const subColor = planColorVar[subColorKey] ?? color
+                      const pickingSubColor = colorPickerId === sub.id
+                      return <div key={sub.id} data-subtheme-group={sub.id} draggable
+                        onDragStart={e => { e.stopPropagation(); setDragState({ kind: 'subtheme', id: sub.id }) }}
+                        onDragOver={e => { if (dragState?.kind === 'subtheme') { e.preventDefault(); e.stopPropagation() } }}
+                        onDrop={e => {
+                          if (dragState?.kind === 'subtheme') {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            reorderIds((childrenByParent.get(theme.id) ?? []).map(c => c.id), dragState.id, sub.id)
+                            setDragState(null)
+                          }
+                        }}
+                        className="ml-2 grid gap-2 rounded-[10px] border border-dashed bg-[var(--tb-surface)]/65 p-2.5"
+                        style={{ borderColor: `color-mix(in srgb, ${subColor} 45%, var(--tb-border))` }}>
+                        <div className="group/sub flex items-center gap-1.5">
+                          <button type="button" aria-label={'切换子主题颜色 ' + sub.title}
+                            onClick={e => { e.stopPropagation(); setColorPickerId(pickingSubColor ? null : sub.id) }}
+                            className="size-2.5 shrink-0 cursor-pointer rounded-full border-0"
+                            style={{ backgroundColor: subColor }} />
+                          <button type="button" onClick={() => openDrawer({ kind: 'plan', id: sub.id })}
+                            className="min-w-0 flex-1 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-[inherit] text-[12px] font-semibold text-[var(--tb-muted)] hover:text-[var(--tb-text)]">
+                            {sub.title}
+                          </button>
+                          <button type="button" title={'在子主题「' + sub.title + '」下新增规划'}
+                            onClick={() => open({ type: 'plan', parent: sub.id })}
+                            className="cursor-pointer rounded-[5px] border-0 bg-transparent px-1 py-0 font-[inherit] text-[11px] text-[var(--tb-subtle)] opacity-0 transition-opacity group-hover/sub:opacity-100 hover:bg-[var(--tb-surface-2)] hover:text-[var(--tb-text)]">
+                            +
+                          </button>
                         </div>
-                      })}
-                    </div>
+                        {pickingSubColor && <ColorSwatchPopover current={subColorKey}
+                          onPick={c => { updatePlan(sub.id, { color: c }); setColorPickerId(null) }} />}
+                        <div className="grid gap-1.5">
+                          {subLeaves.map(item => <TreeNode key={item.id} item={item} inheritedColor={subColorKey}
+                            pending={pending} onToggle={toggle} openDrawer={openDrawer} onUpdate={updatePlan}
+                            onDragStart={(k, id) => setDragState({ kind: k, id })}
+                            onDropBefore={targetId => {
+                              if (dragState?.kind === 'item') {
+                                const dragged = byId.get(dragState.id)
+                                if (dragged && dragged.stage === period.id && dragged.parentId === sub.id) {
+                                  reorderIds(subLeaves.map(d => d.id), dragState.id, targetId)
+                                } else if (dragged) {
+                                  updatePlan(dragState.id, { stage: period.id, parentId: sub.id })
+                                }
+                                setDragState(null)
+                                setDragOverPeriod(null)
+                              }
+                            }}
+                            colorPickerId={colorPickerId} setColorPickerId={setColorPickerId} />)}
+                        </div>
+                      </div>
+                    })}
                   </div>
                 })}
               </div>}
@@ -437,14 +505,14 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
         })}
       </div>
 
-      {/* Bottom: Unmounted Draft Pool */}
+      {/* Bottom: Unmounted Draft Pool (collapsible or calm) */}
       <div data-plan-draft-pool
-        onDragOver={e => { if (dragPlanId) { e.preventDefault(); setDragOverPeriod('pool') } }}
+        onDragOver={e => { if (dragState?.kind === 'item') { e.preventDefault(); setDragOverPeriod('pool') } }}
         onDragLeave={() => { if (dragOverPeriod === 'pool') setDragOverPeriod(null) }}
         onDrop={e => {
           e.preventDefault()
-          if (dragPlanId) updatePlan(dragPlanId, { stage: null }, '已退回未挂树草稿池')
-          setDragPlanId(null)
+          if (dragState?.kind === 'item') updatePlan(dragState.id, { stage: null }, '已移回草稿池')
+          setDragState(null)
           setDragOverPeriod(null)
         }}
         className={'grid min-w-0 gap-3 rounded-[var(--tb-radius)] border p-4 shadow-[var(--tb-shadow-sm)] transition-colors ' +
@@ -456,11 +524,11 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
             <span className="text-[13.5px] font-semibold text-[var(--tb-text)]">未挂树 · 规划草稿池</span>
             <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[2px] text-[11px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{unmounted.length}</span>
           </div>
-          <span className="text-[11.5px] text-[var(--tb-subtle)]">先写下想法，想好属于「现在 / 之后 / 未来」后再一键挂上树或直接拖入上方时期</span>
+          <span className="text-[11.5px] text-[var(--tb-subtle)]">上下拖拽大主题或卡片调整顺序 · 拖到上方时期即可挂上树</span>
         </div>
 
         {mountingItem && <div className="flex flex-wrap items-center gap-2 rounded-[9px] border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)]/45 px-3 py-2 text-[12.5px]">
-          <span className="font-medium text-[var(--tb-text)]">将「{mountingItem.title}」挂上树：</span>
+          <span className="font-medium text-[var(--tb-text)]">将「{mountingItem.title}」挂入：</span>
           <div className="inline-flex gap-1">
             {PERIODS.map(p => <button key={p.id} type="button" aria-pressed={mountPeriod === p.id} onClick={() => setMountPeriod(p.id)}
               className={'cursor-pointer rounded-full border border-solid px-2.5 py-0.5 font-[inherit] text-[11.5px] ' +
@@ -468,28 +536,21 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
               {p.label}
             </button>)}
           </div>
-          <div className="inline-flex gap-1">
-            {WEIGHTS.map(w => <button key={w.id} type="button" aria-pressed={mountWeight === w.id} onClick={() => setMountWeight(w.id)}
-              className={'cursor-pointer rounded-full border border-solid px-2 py-0.5 font-[inherit] text-[11px] ' +
-                (mountWeight === w.id ? 'border-[var(--tb-border-strong)] bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)]' : 'border-[var(--tb-border)] bg-[var(--tb-surface)] text-[var(--tb-muted)]')}>
-              {w.label}
-            </button>)}
-          </div>
           <Button tone="primary" className="!min-h-[26px] !px-2.5 !py-0 !text-[12px]" onClick={() => {
-            updatePlan(mountingItem.id, { stage: mountPeriod, weight: mountWeight }, `已挂上「${PERIODS.find(p => p.id === mountPeriod)?.label}」`)
+            updatePlan(mountingItem.id, { stage: mountPeriod }, `已挂入「${PERIODS.find(p => p.id === mountPeriod)?.label}」`)
             setMountingId(null)
           }}>确认挂树</Button>
           <Button tone="quiet" className="!min-h-[26px] !px-2 !py-0 !text-[12px]" onClick={() => setMountingId(null)}>取消</Button>
         </div>}
 
-        {unmounted.length === 0 ? <p className={muted + ' m-0 text-[12.5px]'}>草稿池清空啦，所有规划都已挂在时期演化树上。</p>
+        {unmounted.length === 0 ? <p className={muted + ' m-0 text-[12.5px]'}>草稿池为空。</p>
           : <div className="flex flex-wrap gap-2">
             {unmounted.map(item => {
               const root = rootThemeOf(item)
               const sub = subThemeOf(item)
-              const color = planColorVar[root?.color ?? 'pine'] ?? 'var(--tb-warm)'
-              return <div key={item.id} data-plan-id={item.id} draggable onDragStart={() => setDragPlanId(item.id)}
-                className="group/draft inline-flex max-w-full cursor-grab items-center gap-2 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2.5 py-1.5 text-[13px] transition-colors hover:border-[var(--tb-border-strong)] hover:bg-[var(--tb-surface)]">
+              const color = planColorVar[item.color || root?.color || 'pine'] ?? 'var(--tb-warm)'
+              return <div key={item.id} data-plan-id={item.id} draggable onDragStart={() => setDragState({ kind: 'item', id: item.id })}
+                className="inline-flex max-w-full cursor-grab items-center gap-2 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2.5 py-1.5 text-[13px] transition-colors hover:border-[var(--tb-border-strong)] hover:bg-[var(--tb-surface)]">
                 <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />
                 <button type="button" onClick={() => openDrawer({ kind: 'plan', id: item.id })}
                   className={'max-w-[260px] cursor-pointer truncate border-0 bg-transparent p-0 text-left font-[inherit] text-[13px] ' +
@@ -500,7 +561,7 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
                   {root?.title}{sub ? ` / ${sub.title}` : ''}
                 </span>
                 <PointBadge points={item.rewardPoints} />
-                <button type="button" onClick={() => { setMountingId(item.id); setMountPeriod('now'); setMountWeight('secondary') }}
+                <button type="button" onClick={() => { setMountingId(item.id); setMountPeriod('now') }}
                   className="cursor-pointer rounded-full border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] px-2 py-[1px] font-[inherit] text-[11px] font-medium text-[var(--tb-warm)] hover:border-[var(--tb-warm)]">
                   挂上树
                 </button>
@@ -525,7 +586,7 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
             placeholder="随手写一条规划收入草稿池，Enter 确认…"
             value={quickTitle} readOnly={adding} onChange={e => setQuickTitle(e.currentTarget.value)}
             className="min-w-[160px] flex-1 !border-0 !bg-transparent !px-1 !py-0.5 !text-[13px] !shadow-none !ring-0" />
-          {quickTitle.trim() && <Button type="submit" tone="primary" disabled={adding} className="!min-h-[26px] !px-2.5 !py-0.5 !text-[12px]">收入草稿池</Button>}
+          {quickTitle.trim() && <Button type="submit" tone="primary" disabled={adding} className="!min-h-[26px] !px-2.5 !py-0 !text-[12px]">收入草稿池</Button>}
         </form>
       </div>
     </section>}

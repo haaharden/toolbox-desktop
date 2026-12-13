@@ -29,7 +29,7 @@
 
 Todo 的 `planScope` 取 `day/backlog/week/month` 或 `null`。DAY 的 `planTarget` 为日期键，BACKLOG 为 `null`，旧 WEEK/MONTH 读入 `YYYY-Www`/`YYYY-MM`。Plan 的 `periodKey` 按 `horizonType` 为 `null`、`YYYY-MM`、`YYYY-Q1` 至 `YYYY-Q4`、`YYYY` 或 `YYYY-MM-DD`。
 
-`stageFocus`、`focusOrder`、`bucket`、优先级、精力、时段及第一步等旧字段继续按原类型往返同步。新版桌面视图不以这些字段分类或展示，不删除旧客户端写入的值。`vaultEnabled`、`vaultPath`、`focusTracker`、`habitRemindedOn`、`reflectionRemindedOn` 为设备本地设置，不属于云文档。`focusTracker` 包含 `dayKey`、`todaySeconds`、`monthKey`、`monthSeconds`、`runningStartedAt`（可空）、`pointsPerMinute`（默认 1，非负整数）与最多 90 个 `settledDays`。
+`stageFocus`、`focusOrder`、`bucket`、优先级、精力、时段及第一步等旧字段继续按原类型往返同步。新版桌面视图不以这些字段分类或展示，不删除旧客户端写入的值。`focusTracker`、`habitRemindedOn`、`reflectionRemindedOn` 为设备本地设置，不属于云文档。`focusTracker` 包含 `dayKey`、`todaySeconds`、`monthKey`、`monthSeconds`、`runningStartedAt`（可空）、`pointsPerMinute`（默认 1，非负整数）与最多 90 个 `settledDays`。
 
 ## 合并
 

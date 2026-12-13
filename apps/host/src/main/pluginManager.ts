@@ -10,7 +10,6 @@ import { readJson, validPluginId, writeAtomic } from './storage'
 export interface BuiltinPlugin {
   manifest: PluginManifest
   load: () => Promise<{ default: DesktopPluginMain }>
-  prepareData?: (root: string, dataDir: string) => Promise<void>
 }
 
 type Entry = BuiltinPlugin & {
@@ -165,7 +164,6 @@ export class PluginManager {
     const dataDir = join(this.options.root, 'plugins', id, 'data')
     try {
       await mkdir(dataDir, { recursive: true })
-      await entry.prepareData?.(this.options.root, dataDir)
       const services = this.options.services(id)
       entry.releaseHotkeys = services.unregisterHotkeys
       const ctx = Object.freeze<PluginHostContext>({

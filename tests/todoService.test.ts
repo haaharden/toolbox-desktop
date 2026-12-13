@@ -503,8 +503,6 @@ it('reschedules for a new reminder, the next habit, and midnight without waiting
   vi.setSystemTime(new Date('2026-12-05T23:57:00Z'))
   try {
     await svc.start()
-    // This test advances a fake clock by minutes while real disk I/O cannot advance with it.
-    await svc.rpc.configure({ vaultEnabled: false })
     let notify!: () => void
     host.ctx.notify.mockImplementation(() => notify())
     const task = new Promise<void>(resolve => { notify = resolve })
@@ -934,13 +932,12 @@ it('starts the built-in Todo plugin, executes actions from another plugin and ke
   } finally { await restarted.stop() }
 })
 
-it('reorders todos, plans, habits and reflection topics, persists across restart, cloud merge and vault round-trip', async () => {
+it('reorders todos, plans, habits and reflection topics, persists across restart and cloud merge', async () => {
   const root = await scratch()
   const dataDir = join(root, 'data')
-  const vaultDir = join(root, 'vault')
   let clock = now
   const start = async (dir = dataDir) => {
-    const svc = new TodoService(context(dir).ctx, () => clock++, 'UTC', vaultDir)
+    const svc = new TodoService(context(dir).ctx, () => clock++, 'UTC')
     await svc.start()
     return svc
   }
@@ -971,9 +968,6 @@ it('reorders todos, plans, habits and reflection topics, persists across restart
     const t4 = await first.rpc.saveTodo({ text: 'Task 4', planScope: 'day', planTarget: '2026-12-05' })
     expect(t4.sortOrder).toBe(-1)
     await first.rpc.deleteTodo({ id: t4.id })
-
-    await first.rpc.syncVault()
-    expect(first.snapshot().vault.warning).toBeNull()
   } finally {
     await first.stop()
   }
@@ -1002,20 +996,6 @@ it('reorders todos, plans, habits and reflection topics, persists across restart
     await restarted.stop()
   }
 
-  // Fresh profile adopting the Markdown Vault preserves sortOrder and topic order.
-  const adopted = await start(join(root, 'adopted'))
-  try {
-    const snap = adopted.snapshot()
-    expect(snap.vault.warning).toBeNull()
-    expect(sortByOrder(snap.docs.todos.todos.filter(row => row.deletedAt === null)).map(row => row.id)).toEqual([ids.t3, ids.t1, ids.t2])
-    expect(sortByOrder(snap.docs.todos.plans.filter(row => row.parentId === null)).map(row => row.id)).toEqual([ids.cat2, ids.cat1])
-    expect(sortByOrder(snap.docs.todos.plans.filter(row => row.parentId === ids.cat1)).map(row => row.id)).toEqual([ids.p2, ids.p1])
-    expect(sortByOrder(snap.docs.todos.habits).map(row => row.id)).toEqual([ids.h2, ids.h1])
-    expect(snap.docs.journals.reflectionTopics.map(row => row.id)).toEqual([ids.top2, ids.top1])
-  } finally {
-    await adopted.stop()
-  }
-
   // Pure reorderIds helper edge cases.
   expect(reorderIds(['a', 'b', 'c'], 'c', 'a', 'before')).toEqual(['c', 'a', 'b'])
   expect(reorderIds(['a', 'b', 'c'], 'a', 'b', 'after')).toEqual(['b', 'a', 'c'])
@@ -1036,7 +1016,7 @@ it('decodes legacy settings.json without reflection reminder fields while preser
   }
   await writeFile(join(dir, 'settings.json'), JSON.stringify(legacy))
   const loaded = await new Storage(dir).load()
-  const { lastSyncAt: retiredTime, ...preserved } = legacy
+  const { lastSyncAt: _retiredTime, vaultEnabled: _ve, vaultPath: _vp, ...preserved } = legacy
   expect(loaded.settings).toEqual({
     ...preserved,
     reflectionReminderTime: null,
@@ -1278,13 +1258,12 @@ it('migrates legacy local reflectionReminderTime into journals.json, preserves l
   }
 })
 
-it('preserves all daily habit fields across storage, merge, Drive sync, and Vault adoption', async () => {
+it('preserves all daily habit fields across storage, merge and Drive sync', async () => {
   const root = await scratch()
   const dataDir = join(root, 'data')
-  const vaultDir = join(root, 'vault')
   let tick = Date.parse('2026-12-09T08:00:00Z')
 
-  const first = new TodoService(context(dataDir).ctx, () => tick++, 'UTC', vaultDir)
+  const first = new TodoService(context(dataDir).ctx, () => tick++, 'UTC')
   await first.start()
   let habitId!: string
   let planId!: string
@@ -1304,7 +1283,6 @@ it('preserves all daily habit fields across storage, merge, Drive sync, and Vaul
     habitId = created.id
     await first.rpc.reorder({ kind: 'habit', ids: [created.id] })
     await first.rpc.checkHabit({ id: created.id, day: '2026-12-09' })
-    await first.rpc.syncVault()
 
     const cloudTodos = structuredClone(first.snapshot().docs.todos)
     const cloudHabit = cloudTodos.habits.find(row => row.id === habitId)!
@@ -1350,32 +1328,8 @@ it('preserves all daily habit fields across storage, merge, Drive sync, and Vaul
       planId,
       completedDates: ['2026-12-08', '2026-12-09'],
     })
-    await first.rpc.syncVault()
   } finally {
     await first.stop()
-  }
-
-  // Foreign profile with stale check-ins adopting the Vault merges check-ins instead of dropping them.
-  const staleDir = join(root, 'stale-profile')
-  const staleDisk = new Storage(staleDir)
-  await staleDisk.load()
-  await staleDisk.commit({
-    todos: decodeDocument('todos', {
-      habits: [{
-        id: habitId, name: 'Local name', reminderTime: '07:00', rewardPoints: 5,
-        completedDates: ['2026-12-07'], checkUpdatedAt: { '2026-12-07': tick + 500 },
-        createdAt: 1, updatedAt: tick + 500,
-      }],
-    }),
-  })
-  const adopted = new TodoService(context(staleDir).ctx, () => tick + 600, 'UTC', vaultDir)
-  await adopted.start()
-  try {
-    const adoptedHabit = adopted.snapshot().docs.todos.habits.find(row => row.id === habitId)!
-    expect(adoptedHabit.name).toBe('Local name')
-    expect(adoptedHabit.completedDates).toEqual(['2026-12-07', '2026-12-08', '2026-12-09'])
-  } finally {
-    await adopted.stop()
   }
 })
 

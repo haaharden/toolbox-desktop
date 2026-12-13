@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import type { DesktopPluginMain, PluginHostContext } from '@toolbox/sdk'
+import { ArticleStore } from '../articles/main'
 import { MealStore } from '../meals/main'
 import { pluginActions } from './actions'
 import { todoScope } from './cloud'
@@ -8,6 +9,7 @@ import { TodoService } from './service'
 function createServices(ctx: PluginHostContext) {
   const todo = new TodoService(ctx)
   const meals = new MealStore(ctx, join(ctx.dataDir, 'meals'))
+  const articles = new ArticleStore(ctx, join(ctx.dataDir, 'articles'))
   const rpc = {
     ...todo.rpc,
     listMeals: () => meals.list(),
@@ -17,8 +19,13 @@ function createServices(ctx: PluginHostContext) {
     mealWebhookStatus: () => meals.webhookStatus(),
     saveMealWebhook: (url: unknown) => meals.saveWebhook(url),
     testMealWebhook: () => meals.triggerWebhook(),
+    listArticles: () => articles.list(),
+    articleAsset: (name: unknown) => articles.asset(name),
+    saveArticle: (input: unknown) => articles.save(input),
+    setArticleRead: (input: unknown) => articles.setRead(input),
+    deleteArticle: (input: unknown) => articles.delete(input),
   }
-  return { todo, meals, rpc }
+  return { todo, meals, articles, rpc }
 }
 
 let service: ReturnType<typeof createServices> | undefined
@@ -30,19 +37,19 @@ const current = () => {
 const entry: DesktopPluginMain = {
   async onActivate(ctx) {
     const services = createServices(ctx)
-    await services.meals.start()
+    await Promise.all([services.meals.start(), services.articles.start()])
     service = services
     await services.todo.start()
   },
   async onDeactivate() {
     const active = service
     service = undefined
-    if (active) await Promise.all([active.todo.stop(), active.meals.stop()])
+    if (active) await Promise.all([active.todo.stop(), active.meals.stop(), active.articles.stop()])
   },
   onHostActivity(activity) { service?.todo.hostActivity(activity) },
   cloud: () => {
-    const { todo, meals } = current()
-    return [todoScope('todo', todo), todoScope('habits', todo), meals.adapter()]
+    const { todo, meals, articles } = current()
+    return [todoScope('todo', todo), todoScope('habits', todo), meals.adapter(), articles.adapter()]
   },
   actions: pluginActions(() => current().todo),
   get rpc() { return current().rpc },

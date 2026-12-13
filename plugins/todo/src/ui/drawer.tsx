@@ -111,7 +111,7 @@ function PlanDetail({ plan, allPlans, call, onClose }: { plan: Plan; allPlans: P
         ...(isRoot || isSubTheme ? {} : nextStage === initial.stage ? {} : { stage: nextStage }),
         ...(isRoot || isSubTheme ? {} : nextWeight === initial.weight ? {} : { weight: nextWeight }),
         ...(!isRoot && nextParent !== initial.parentId ? { parentId: nextParent } : {}),
-        ...(isRoot && color !== initial.color ? { color } : {}),
+        ...(color !== initial.color ? { color } : {}),
         ...(items === initial.milestones || JSON.stringify(items) === JSON.stringify(initial.milestones) ? {} : { milestones: items }),
       })
     }}>
@@ -120,21 +120,10 @@ function PlanDetail({ plan, allPlans, call, onClose }: { plan: Plan; allPlans: P
       <div className="grid gap-1.5">
         <span className="text-[12px] font-medium text-[var(--tb-muted)]">所属时期</span>
         <div className="flex flex-wrap gap-1.5">
-          {([['', '未挂树'], ['now', '此刻'], ['next', '下一阶段'], ['later', '远期']] as const).map(([val, label]) =>
+          {([['', '未挂树'], ['now', '现在'], ['next', '之后'], ['later', '未来']] as const).map(([val, label]) =>
             <button key={val} type="button" onClick={() => setStage(val)}
               className={'cursor-pointer rounded-[7px] border border-solid px-2.5 py-1 font-[inherit] text-[12px] ' +
                 (stage === val ? 'border-[var(--tb-warm)] bg-[var(--tb-warm)] font-semibold text-white' : 'border-[var(--tb-border)] bg-[var(--tb-surface)] text-[var(--tb-text)]')}>
-              {label}
-            </button>)}
-        </div>
-      </div>
-      <div className="grid gap-1.5">
-        <span className="text-[12px] font-medium text-[var(--tb-muted)]">重点权重</span>
-        <div className="flex flex-wrap gap-1.5">
-          {([['primary', '主焦点'], ['secondary', '推进'], ['maintenance', '维护']] as const).map(([val, label]) =>
-            <button key={val} type="button" onClick={() => setWeight(val)}
-              className={'cursor-pointer rounded-[7px] border border-solid px-2.5 py-1 font-[inherit] text-[12px] ' +
-                (weight === val ? 'border-[var(--tb-text)] bg-[var(--tb-text)] font-semibold text-[var(--tb-surface)]' : 'border-[var(--tb-border)] bg-[var(--tb-surface)] text-[var(--tb-text)]')}>
               {label}
             </button>)}
         </div>
@@ -150,15 +139,15 @@ function PlanDetail({ plan, allPlans, call, onClose }: { plan: Plan; allPlans: P
         </select>
       </label>}
     </div>}
-    {isRoot && <div className="grid gap-1.5">
-      <span className="text-[12px] font-medium text-[var(--tb-muted)]">主题颜色</span>
+    <div className="grid gap-1.5">
+      <span className="text-[12px] font-medium text-[var(--tb-muted)]">框颜色</span>
       <div className="flex flex-wrap gap-2">
         {(['terracotta', 'amber', 'indigo', 'pine', 'slate', 'rose'] as const).map(c =>
           <button key={c} type="button" aria-label={'颜色 ' + c} onClick={() => setColor(c)}
             className={'size-6 cursor-pointer rounded-full border-2 ' + (color === c ? 'border-[var(--tb-text)] scale-110' : 'border-transparent')}
             style={{ backgroundColor: `var(--tb-plan-${c})` }} />)}
       </div>
-    </div>}
+    </div>
     <TextField label="备注" name="note" value={initial.note} area rows={4} autoGrow />
     <TextField label="完成加分 (默认 0)" name="rewardPoints" type="number" value={initial.rewardPoints} />
     <div className="rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5">

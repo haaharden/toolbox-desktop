@@ -4,6 +4,7 @@ import type { PluginUIProps } from '@toolbox/sdk'
 import { Button, Card } from '@toolbox/ui'
 import { live, planDone } from '../model'
 import type { Snapshot } from '../model'
+import { Articles } from '../articles/ui'
 import { Meals } from '../meals/ui'
 import { CommandPalette } from './commandPalette'
 import { Points, Thinking } from './domains'
@@ -14,7 +15,7 @@ import { domains, type Domain } from './navigation'
 import { Plans } from './plans'
 import { Reflections } from './reflections'
 import { errorText } from './shared'
-import type { Call, DrawerTarget, Editor, Open } from './shared'
+import type { Call, DrawerTarget, Editor } from './shared'
 import { taskRange, Tasks } from './tasks'
 import type { QuickReminder, TaskRange } from './tasks'
 
@@ -62,7 +63,7 @@ function isEditableTarget(target: EventTarget | null) {
 const railControl = 'flex min-h-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent p-0 font-[inherit] text-[13px] text-[var(--tb-muted)] transition-colors hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] disabled:cursor-default disabled:opacity-45'
 
 function WorkspaceNav({
-  state, domain, choose, onManualSync, onOpenPalette, open,
+  state, domain, choose, onManualSync, onOpenPalette,
   sidebarWidth, collapsed, onToggleCollapsed, dragging, onResizeStart, onResizeReset, onResizeStep,
 }: {
   state?: Snapshot
@@ -70,7 +71,6 @@ function WorkspaceNav({
   choose: (id: Domain) => void
   onManualSync: () => void
   onOpenPalette: () => void
-  open: Open
   sidebarWidth: number
   collapsed: boolean
   onToggleCollapsed: () => void
@@ -112,7 +112,7 @@ function WorkspaceNav({
       </button>
     </div>
 
-    <nav aria-label="待办主导航" className="order-last col-span-full grid w-full min-w-0 grid-cols-6 gap-1 min-[840px]:order-none min-[840px]:min-h-0 min-[840px]:grid-cols-1 min-[840px]:overflow-y-auto min-[840px]:[scrollbar-width:none]">
+    <nav aria-label="待办主导航" className="order-last col-span-full grid w-full min-w-0 grid-cols-7 gap-1 min-[840px]:order-none min-[840px]:min-h-0 min-[840px]:grid-cols-1 min-[840px]:overflow-y-auto min-[840px]:[scrollbar-width:none]">
       {domains.map(({ id, title }) => {
         const active = id === domain
         return <button key={id} data-domain={id} aria-label={title} title={title} aria-current={active ? 'page' : undefined} type="button"
@@ -132,9 +132,6 @@ function WorkspaceNav({
     <div className="flex shrink-0 items-center gap-0.5 min-[840px]:mt-auto min-[840px]:flex-col">
       <button type="button" aria-label="云同步" title="Google Drive 同步设置" disabled={!state} onClick={onManualSync} className={footerControl}>
         <Icon name="cloud" className="size-4" /><span className={'max-[410px]:sr-only' + railLabel}>云同步</span>
-      </button>
-      <button type="button" aria-label="待办设置" title="待办设置" disabled={!state} onClick={() => open({ type: 'settings' })} className={footerControl}>
-        <Icon name="settings" className="size-4" /><span className={'max-[410px]:sr-only' + railLabel}>待办设置</span>
       </button>
     </div>
 
@@ -356,14 +353,12 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
     newPlan: () => { closeDrawer(); choose('plans'); setEditor({ type: 'plan' }) },
     newThought: () => { closeDrawer(); choose('thinking'); setEditor({ type: 'thought' }) },
     newTopic: () => { closeDrawer(); choose('reflections'); setEditor({ type: 'topic' }) },
-    openSettings: () => setEditor({ type: 'settings' }),
     navigate: (next: Domain) => { closeDrawer(); choose(next) },
     startFocus: () => {
       closeDrawer()
       choose('tasks')
       void call('standaloneFocus', { action: 'start' }).catch(() => {})
     },
-    openVault: () => { void call('openVault').catch(() => {}) },
     syncCloud: onManualSync,
     openTodo: (id: string) => {
       if (!state) return
@@ -388,7 +383,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
     <WorkspaceNav {...{
       state, domain, choose, onManualSync, sidebarWidth, collapsed, onToggleCollapsed, dragging,
       onResizeStart, onResizeReset, onResizeStep,
-    }} onOpenPalette={() => setPaletteOpen(true)} open={setEditor} />
+    }} onOpenPalette={() => setPaletteOpen(true)} />
 
     <section ref={workspace} data-todo-workspace={domain}
       onScroll={event => { scrollByDomain.current[domain] = event.currentTarget.scrollTop }}
@@ -411,6 +406,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
       {state && domain === 'meals' && <Meals invoke={invoke} onEvent={onEvent} />}
       {state && domain === 'reflections' && <Reflections {...{ state, call, toast }} open={setEditor} />}
       {state && domain === 'thinking' && <Thinking {...{ state, call, toast }} open={setEditor} selected={thoughtSelected} onSelect={setThoughtSelected} />}
+      {state && domain === 'articles' && <Articles invoke={invoke} onEvent={onEvent} toast={toast} />}
       {state && domain === 'points' && <Points {...{ state, call, toast }} open={setEditor} />}
       </div>
     </section>

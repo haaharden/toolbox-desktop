@@ -1,18 +1,19 @@
 import { useState } from 'react'
 import { Button, IconButton, Input, TimePicker } from '@toolbox/ui'
-import { addDays } from '../dates'
-import { live } from '../model'
-import type { Habit } from '../model'
+import { addDays, isoWeekKey } from '../dates'
+import { effectiveHabitSection, live } from '../model'
+import type { Habit, HabitSection } from '../model'
 import { DragGrip, DropLine, sortByOrder, useSortableList } from './dnd'
 import { Icon } from './icons'
 import { muted, PointBadge, reveal, weekdayLabels } from './shared'
 import type { Call, ViewProps } from './shared'
 
-export type RhythmKind = 'daily' | 'weekly' | 'monthly'
+export type RhythmKind = HabitSection
 
 const QUICK_TIMES = ['07:30', '08:30', '09:00', '12:30', '18:00', '20:00', '21:30'] as const
 const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const
 const MONTH_DAY_PRESETS = [1, 5, 10, 15, 20, 25, -1] as const
+const WEEKLY_COUNT_PRESETS = [1, 2, 3, 4, 5, 6] as const
 
 function weekMonday(date: string) {
   const wd = new Date(date + 'T00:00:00Z').getUTCDay()
@@ -21,6 +22,12 @@ function weekMonday(date: string) {
 
 function daysOfWeekFromMonday(monday: string) {
   return Array.from({ length: 7 }, (_, i) => addDays(monday, i))
+}
+
+function formatWeekSpan(monday: string) {
+  const sunday = addDays(monday, 6)
+  const fmt = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`
+  return `${fmt(monday)}–${fmt(sunday)}`
 }
 
 function recentMonths(today: string, count: number) {
@@ -47,6 +54,17 @@ function habitStreak(habit: Habit, today: string) {
 }
 
 function formatSchedule(habit: Habit): string {
+  const sec = effectiveHabitSection(habit)
+  if (sec === 'week') {
+    const sorted = [...new Set(habit.weekdays)].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7))
+    const dayStr = sorted.length === 0 || sorted.length === 7 ? '每天' : '周' + sorted.map(d => weekdayLabels[d]).join('、')
+    return (habit.scopeKey ? '仅本周 · ' : '每周重复 · ') + dayStr
+  }
+  if (sec === 'month') {
+    const days = habit.monthDays.length > 0 ? habit.monthDays : [1]
+    const dayStr = days.map(d => (d === -1 ? '月末' : `${d}日`)).join('、')
+    return (habit.scopeKey ? '仅本月 · ' : '每月重复 · ') + dayStr
+  }
   if (habit.frequencyKind === 'daily') return '每天'
   if (habit.frequencyKind === 'weeklyCount') return `每周 ${Math.max(1, habit.weeklyTarget)} 次`
   if (habit.frequencyKind === 'monthly') {
@@ -62,13 +80,29 @@ function formatSchedule(habit: Habit): string {
 
 function nextReminderPreview(habit: Habit, today: string): string | null {
   if (!habit.reminderTime) return null
+  const currentWeek = isoWeekKey(today)
+  const currentMonth = today.slice(0, 7)
+  if (habit.scopeKey) {
+    if (/^\d{4}-W\d{2}$/.test(habit.scopeKey) && habit.scopeKey !== currentWeek) return null
+    if (/^\d{4}-\d{2}$/.test(habit.scopeKey) && habit.scopeKey !== currentMonth) return null
+  }
   if (habit.frequencyKind === 'daily') {
+    return (habit.completedDates.includes(today) ? '明日 ' : '今日 ') + habit.reminderTime
+  }
+  if (habit.frequencyKind === 'weeklyCount') {
+    const wkDays = daysOfWeekFromMonday(weekMonday(today))
+    const doneCount = wkDays.filter(d => habit.completedDates.includes(d)).length
+    if (doneCount >= Math.max(1, habit.weeklyTarget)) return '本周已达标'
     return (habit.completedDates.includes(today) ? '明日 ' : '今日 ') + habit.reminderTime
   }
   if (habit.frequencyKind === 'weekdays') {
     const set = new Set(habit.weekdays.length ? habit.weekdays : [0, 1, 2, 3, 4, 5, 6])
+    const sec = effectiveHabitSection(habit)
+    const wkDays = daysOfWeekFromMonday(weekMonday(today))
+    if (sec === 'week' && wkDays.some(d => habit.completedDates.includes(d))) return '本周已完成'
     for (let i = 0; i < 8; i++) {
       const d = addDays(today, i)
+      if (habit.scopeKey && isoWeekKey(d) !== habit.scopeKey) break
       const wd = new Date(d + 'T00:00:00Z').getUTCDay()
       if (!set.has(wd)) continue
       if (i === 0 && habit.completedDates.includes(today)) continue
@@ -77,13 +111,14 @@ function nextReminderPreview(habit: Habit, today: string): string | null {
   }
   if (habit.frequencyKind === 'monthly') {
     const targets = habit.monthDays.length ? habit.monthDays : [1]
+    if (habit.completedDates.some(c => c.slice(0, 7) === currentMonth)) return '本月已完成'
     for (let i = 0; i < 65; i++) {
       const d = addDays(today, i)
+      if (habit.scopeKey && d.slice(0, 7) !== habit.scopeKey) break
       const [y = 2026, m = 1, day = 1] = d.split('-').map(Number)
       const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate()
       const hit = targets.some(t => t === day || (day === lastDay && (t === -1 || t > lastDay)))
       if (!hit) continue
-      if (habit.completedDates.some(c => c.slice(0, 7) === d.slice(0, 7))) continue
       return (i === 0 ? '今天 ' : `${m}月${day}日 `) + habit.reminderTime
     }
   }
@@ -121,9 +156,12 @@ function InlineReminderPill({ habit, call, onOpenChange }: {
 
 export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & { kind: RhythmKind }) {
   const [title, setTitle] = useState('')
-  const [time, setTime] = useState(kind === 'daily' ? '09:00' : kind === 'weekly' ? '20:00' : '10:00')
-  const [points, setPoints] = useState(kind === 'daily' ? '5' : kind === 'weekly' ? '15' : '20')
+  const [time, setTime] = useState(kind === 'habit' ? '09:00' : kind === 'week' ? '20:00' : '10:00')
+  const [points, setPoints] = useState(kind === 'habit' ? '5' : kind === 'week' ? '15' : '20')
   const [strongAlert, setStrongAlert] = useState(false)
+  const [habitMode, setHabitMode] = useState<'daily' | 'weeklyCount' | 'weekdays'>('daily')
+  const [weeklyTarget, setWeeklyTarget] = useState(3)
+  const [repeatPeriod, setRepeatPeriod] = useState(false)
   const [pickedWeekdays, setPickedWeekdays] = useState<number[]>([0])
   const [pickedMonthDays, setPickedMonthDays] = useState<number[]>([1])
   const [adding, setAdding] = useState(false)
@@ -131,12 +169,16 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
   const [openPickerId, setOpenPickerId] = useState<string | null>(null)
 
   const today = state.today
+  const currentWeekKey = isoWeekKey(today)
+  const currentMonthKey = today.slice(0, 7)
   const allHabits = sortByOrder(state.docs.todos.habits.filter(h => live(h) && !h.archived))
-  const items = allHabits.filter(h =>
-    kind === 'daily' ? h.frequencyKind === 'daily'
-      : kind === 'weekly' ? (h.frequencyKind === 'weekdays' || h.frequencyKind === 'weeklyCount')
-        : h.frequencyKind === 'monthly',
-  )
+  const items = allHabits.filter(h => {
+    const sec = effectiveHabitSection(h)
+    if (sec !== kind) return false
+    if (kind === 'week') return !h.scopeKey || h.scopeKey === currentWeekKey
+    if (kind === 'month') return !h.scopeKey || h.scopeKey === currentMonthKey
+    return true
+  })
 
   const sortable = useSortableList('rhythm:' + kind, items.map(h => h.id), nextIds => {
     void call('reorder', { kind: 'habit', ids: nextIds }).catch(() => {})
@@ -166,15 +208,22 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
   const togglePeriodCheck = (habit: Habit, periodDays: string[]) => {
     if (pendingIds.includes(habit.id)) return
     const existing = periodDays.find(d => habit.completedDates.includes(d))
-    const targetDay = existing ?? today
-    toggleDayCheck(habit, targetDay)
+    toggleDayCheck(habit, existing ?? today)
   }
 
   const toggleMonthCheck = (habit: Habit, monthKey: string) => {
     if (pendingIds.includes(habit.id)) return
     const existing = habit.completedDates.find(d => d.slice(0, 7) === monthKey)
-    const targetDay = existing ?? today
-    toggleDayCheck(habit, targetDay)
+    toggleDayCheck(habit, existing ?? today)
+  }
+
+  const toggleRepeat = (habit: Habit) => {
+    const isRepeating = !habit.scopeKey
+    const nextScope = isRepeating ? (kind === 'week' ? currentWeekKey : currentMonthKey) : null
+    void call('saveHabit', { id: habit.id, scopeKey: nextScope }).then(
+      () => toast?.(nextScope ? (kind === 'week' ? '已设为仅本周' : '已设为仅本月') : (kind === 'week' ? '已开启每周重复' : '已开启每月重复')),
+      () => {},
+    )
   }
 
   async function submitNew() {
@@ -182,33 +231,46 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
     if (!clean || adding) return
     const pts = Number.parseInt(points, 10)
     const rewardPoints = Number.isSafeInteger(pts) ? pts : 0
+    const frequencyKind: Habit['frequencyKind'] = kind === 'habit'
+      ? habitMode
+      : kind === 'week' ? 'weekdays' : 'monthly'
+    const scopeKey = kind === 'habit'
+      ? null
+      : repeatPeriod ? null : (kind === 'week' ? currentWeekKey : currentMonthKey)
     setAdding(true)
     try {
       await call('saveHabit', {
         name: clean,
-        frequencyKind: kind === 'daily' ? 'daily' : kind === 'weekly' ? 'weekdays' : 'monthly',
-        weekdays: kind === 'weekly' ? (pickedWeekdays.length ? pickedWeekdays : [0]) : [],
-        monthDays: kind === 'monthly' ? (pickedMonthDays.length ? pickedMonthDays : [1]) : [],
+        section: kind,
+        scopeKey,
+        frequencyKind,
+        weekdays: frequencyKind === 'weekdays' ? (pickedWeekdays.length ? pickedWeekdays : [0]) : [],
+        monthDays: frequencyKind === 'monthly' ? (pickedMonthDays.length ? pickedMonthDays : [1]) : [],
+        weeklyTarget: frequencyKind === 'weeklyCount' ? weeklyTarget : 3,
         reminderTime: time || null,
         strongAlert: Boolean(time) && strongAlert,
         rewardPoints,
       })
       setTitle('')
-      toast?.('已加入并开启自动提醒')
+      toast?.(time ? '已加入并开启到点提醒' : '已加入')
     } catch { /* RPC wrapper shows error */ }
     finally { setAdding(false) }
   }
 
-  const placeholder = kind === 'daily'
-    ? '写下每天要坚持的小习惯（提醒不加分，打卡才加分）…'
-    : kind === 'weekly'
-      ? '写下每周固定推进的规划（如周日复盘、力量训练）…'
-      : '写下每月固定日期的规划（如1日对账、月末复盘）…'
+  const placeholder = kind === 'habit'
+    ? '写下要养成的习惯（支持每天、每周几次或指定周几提醒）…'
+    : kind === 'week'
+      ? '写下本周要推进的规划（可勾选是否每周重复）…'
+      : '写下本月要完成的规划（可勾选是否每月重复）…'
 
-  const metaTitle = kind === 'daily' ? '每日习惯表' : kind === 'weekly' ? '每周规划表' : '每月规划表'
+  const metaTitle = kind === 'habit'
+    ? '习惯'
+    : kind === 'week'
+      ? `本周规划 · ${formatWeekSpan(thisMonday)}`
+      : `本月规划 · ${today.slice(0, 4)}年${Number(today.slice(5, 7))}月`
 
   return <div data-rhythm-view={kind} className="grid min-w-0 gap-4">
-    {/* Quick Repeat-Reminder Composer */}
+    {/* Composer */}
     <form className="grid min-w-0 gap-2.5 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-surface)] p-3.5 shadow-[var(--tb-shadow-sm)]"
       onSubmit={e => { e.preventDefault(); void submitNew() }}>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -236,42 +298,121 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
         </div>
       </div>
 
-      {kind === 'weekly' && <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-[11.5px] text-[var(--tb-muted)]">每周重复日：</span>
-        {WEEKDAY_ORDER.map(day => {
-          const on = pickedWeekdays.includes(day)
-          return <button key={day} type="button" aria-pressed={on}
-            onClick={() => setPickedWeekdays(prev => prev.includes(day) ? (prev.length > 1 ? prev.filter(x => x !== day) : prev) : [...prev, day])}
+      {/* Habit cadence selector */}
+      {kind === 'habit' && <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[11.5px] text-[var(--tb-muted)]">频率：</span>
+        {([['daily', '每天'], ['weeklyCount', '每周几次'], ['weekdays', '指定周几']] as const).map(([m, label]) => (
+          <button key={m} type="button" aria-pressed={habitMode === m} onClick={() => setHabitMode(m)}
             className={'cursor-pointer rounded-full border border-solid px-2.5 py-0.5 font-[inherit] text-[11.5px] transition-colors ' +
-              (on
+              (habitMode === m
                 ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-warm)]'
                 : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
-            周{weekdayLabels[day]}
+            {label}
           </button>
-        })}
+        ))}
+
+        {habitMode === 'weeklyCount' && <div className="flex flex-wrap items-center gap-1 pl-1">
+          <span className="text-[11.5px] text-[var(--tb-muted)]">目标：</span>
+          {WEEKLY_COUNT_PRESETS.map(n => (
+            <button key={n} type="button" aria-pressed={weeklyTarget === n} onClick={() => setWeeklyTarget(n)}
+              className={'cursor-pointer rounded-full border border-solid px-2 py-0.5 font-[inherit] text-[11.5px] tabular-nums transition-colors ' +
+                (weeklyTarget === n
+                  ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-warm)]'
+                  : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
+              {n}次/周
+            </button>
+          ))}
+        </div>}
+
+        {habitMode === 'weekdays' && <div className="flex flex-wrap items-center gap-1 pl-1">
+          {WEEKDAY_ORDER.map(day => {
+            const on = pickedWeekdays.includes(day)
+            return <button key={day} type="button" aria-pressed={on}
+              onClick={() => setPickedWeekdays(prev => prev.includes(day) ? (prev.length > 1 ? prev.filter(x => x !== day) : prev) : [...prev, day])}
+              className={'cursor-pointer rounded-full border border-solid px-2 py-0.5 font-[inherit] text-[11.5px] transition-colors ' +
+                (on
+                  ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-warm)]'
+                  : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
+              周{weekdayLabels[day]}
+            </button>
+          })}
+        </div>}
       </div>}
 
-      {kind === 'monthly' && <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-[11.5px] text-[var(--tb-muted)]">每月重复日：</span>
-        {MONTH_DAY_PRESETS.map(day => {
-          const on = pickedMonthDays.includes(day)
-          return <button key={day} type="button" aria-pressed={on}
-            onClick={() => setPickedMonthDays(prev => prev.includes(day) ? (prev.length > 1 ? prev.filter(x => x !== day) : prev) : [...prev, day])}
+      {/* This Week composer options */}
+      {kind === 'week' && <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-1">
+          <button type="button" aria-pressed={!repeatPeriod} onClick={() => setRepeatPeriod(false)}
             className={'cursor-pointer rounded-full border border-solid px-2.5 py-0.5 font-[inherit] text-[11.5px] transition-colors ' +
-              (on
+              (!repeatPeriod
                 ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-warm)]'
                 : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
-            {day === -1 ? '每月末' : `${day}日`}
+            仅本周
           </button>
-        })}
+          <button type="button" aria-pressed={repeatPeriod} onClick={() => setRepeatPeriod(true)}
+            className={'inline-flex cursor-pointer items-center gap-1 rounded-full border border-solid px-2.5 py-0.5 font-[inherit] text-[11.5px] transition-colors ' +
+              (repeatPeriod
+                ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-warm)]'
+                : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
+            <Icon name="repeat" className="size-3" />每周重复
+          </button>
+        </div>
+        <span className="text-[11.5px] text-[var(--tb-muted)]">提醒日：</span>
+        <div className="flex flex-wrap items-center gap-1">
+          {WEEKDAY_ORDER.map(day => {
+            const on = pickedWeekdays.includes(day)
+            return <button key={day} type="button" aria-pressed={on}
+              onClick={() => setPickedWeekdays(prev => prev.includes(day) ? (prev.length > 1 ? prev.filter(x => x !== day) : prev) : [...prev, day])}
+              className={'cursor-pointer rounded-full border border-solid px-2 py-0.5 font-[inherit] text-[11.5px] transition-colors ' +
+                (on
+                  ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-warm)]'
+                  : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
+              周{weekdayLabels[day]}
+            </button>
+          })}
+        </div>
+      </div>}
+
+      {/* This Month composer options */}
+      {kind === 'month' && <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-1">
+          <button type="button" aria-pressed={!repeatPeriod} onClick={() => setRepeatPeriod(false)}
+            className={'cursor-pointer rounded-full border border-solid px-2.5 py-0.5 font-[inherit] text-[11.5px] transition-colors ' +
+              (!repeatPeriod
+                ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-warm)]'
+                : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
+            仅本月
+          </button>
+          <button type="button" aria-pressed={repeatPeriod} onClick={() => setRepeatPeriod(true)}
+            className={'inline-flex cursor-pointer items-center gap-1 rounded-full border border-solid px-2.5 py-0.5 font-[inherit] text-[11.5px] transition-colors ' +
+              (repeatPeriod
+                ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-warm)]'
+                : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
+            <Icon name="repeat" className="size-3" />每月重复
+          </button>
+        </div>
+        <span className="text-[11.5px] text-[var(--tb-muted)]">提醒日：</span>
+        <div className="flex flex-wrap items-center gap-1">
+          {MONTH_DAY_PRESETS.map(day => {
+            const on = pickedMonthDays.includes(day)
+            return <button key={day} type="button" aria-pressed={on}
+              onClick={() => setPickedMonthDays(prev => prev.includes(day) ? (prev.length > 1 ? prev.filter(x => x !== day) : prev) : [...prev, day])}
+              className={'cursor-pointer rounded-full border border-solid px-2 py-0.5 font-[inherit] text-[11.5px] transition-colors ' +
+                (on
+                  ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-warm)]'
+                  : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
+              {day === -1 ? '月末' : `${day}日`}
+            </button>
+          })}
+        </div>
       </div>}
 
       <p className="m-0 text-[11.5px] text-[var(--tb-muted)]">
-        到选定时间会自动弹窗与手机提醒；不自动塞进今日待办，也不因提醒加分——只有点击完成才计入积分。
+        到选定时间会自动弹窗与手机提醒；不挪入今日待办，提醒本身不加分——只有点击完成才计入积分。
       </p>
     </form>
 
-    {/* Rhythm Table List */}
+    {/* Rhythm List */}
     <div className="min-w-0 overflow-hidden rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)]">
       <header className="flex items-center justify-between gap-2 border-0 border-b border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/70 px-4 py-2.5">
         <div className="flex items-center gap-2">
@@ -279,16 +420,16 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
           <span className="rounded-full bg-[var(--tb-surface-2)] px-2 py-0.5 text-[11px] font-medium tabular-nums text-[var(--tb-muted)]">{items.length}</span>
         </div>
         <Button tone="quiet" className="!min-h-7 !px-2 !text-[12px]"
-          onClick={() => open({ type: 'habit', date: kind === 'weekly' ? 'weekdays' : kind })}>
+          onClick={() => open({ type: 'habit', date: kind === 'week' ? 'weekdays' : kind === 'month' ? 'monthly' : 'daily' })}>
           <Icon name="plus" className="size-3.5" />完整新建
         </Button>
       </header>
 
       {items.length === 0 ? <div className="px-4 py-7 text-center">
         <p className={muted + ' m-0 text-[13px]'}>
-          {kind === 'daily' ? '还没有每日习惯，在上方输入一项开始每日打卡。'
-            : kind === 'weekly' ? '还没有每周规划，在上方选好周几和提醒时间即可自动循环提醒。'
-              : '还没有每月规划，在上方选好每月几号或月末即可自动按月提醒。'}
+          {kind === 'habit' ? '还没有习惯，在上方选好频率（每天 / 每周几次 / 指定周几）和提醒时间即可开始。'
+            : kind === 'week' ? '本周还没有规划，在上方写下本周要推进的事项，可按需开启每周重复。'
+              : '本月还没有规划，在上方写下本月要完成的事项，可按需开启每月重复。'}
         </p>
       </div> : <div className="divide-y divide-[var(--tb-border-subtle)]">
         {items.map(habit => {
@@ -296,6 +437,8 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
           const pickerOpen = openPickerId === habit.id
           const streak = habitStreak(habit, today)
           const nextHint = nextReminderPreview(habit, today)
+          const weekDoneCount = currentWeekDays.filter(d => habit.completedDates.includes(d)).length
+          const isOneShot = Boolean(habit.scopeKey)
           return <div key={habit.id} data-habit-id={habit.id}
             {...sortable.itemProps(habit.id, { disabled: pickerOpen })}
             className={'group/row relative flex min-w-0 flex-wrap items-center justify-between gap-3 py-3 pr-4 pl-6 transition-colors hover:bg-[var(--tb-row-hover)] ' + (dragging ? 'opacity-40' : '')}>
@@ -305,21 +448,35 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
               <div className="flex min-w-0 items-center gap-2">
                 <span className="min-w-0 font-medium text-[14px] text-[var(--tb-text)] [overflow-wrap:anywhere]">{habit.name}</span>
                 <PointBadge points={habit.rewardPoints} />
+                {(kind === 'week' || kind === 'month') && (
+                  <button type="button" onClick={() => toggleRepeat(habit)} title="点击切换是否重复"
+                    className={'inline-flex h-5 cursor-pointer items-center gap-1 rounded-full border border-solid px-2 font-[inherit] text-[10.5px] transition-colors ' +
+                      (!isOneShot
+                        ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] font-medium text-[var(--tb-warm)]'
+                        : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
+                    {!isOneShot && <Icon name="repeat" className="size-2.5" />}
+                    <span>{!isOneShot ? (kind === 'week' ? '每周重复' : '每月重复') : (kind === 'week' ? '仅本周' : '仅本月')}</span>
+                  </button>
+                )}
                 <IconButton label={'编辑 ' + habit.name} className={'!size-6 !min-h-6 !p-0 ' + reveal}
                   onClick={() => open({ type: 'habit', id: habit.id })}><Icon name="edit" className="size-3.5" /></IconButton>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-[var(--tb-muted)]">
                 <InlineReminderPill habit={habit} call={call}
                   onOpenChange={isOpen => setOpenPickerId(cur => isOpen ? habit.id : cur === habit.id ? null : cur)} />
-                {kind === 'daily' && streak > 0 && <span className="inline-flex items-center gap-0.5 font-medium tabular-nums text-[var(--tb-warm)]">
+                {kind === 'habit' && habit.frequencyKind === 'daily' && streak > 0 && <span className="inline-flex items-center gap-0.5 font-medium tabular-nums text-[var(--tb-warm)]">
                   <Icon name="flame" className="size-3" />连打 {streak} 天
+                </span>}
+                {kind === 'habit' && habit.frequencyKind === 'weeklyCount' && <span className={'inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums ' +
+                  (weekDoneCount >= Math.max(1, habit.weeklyTarget) ? 'bg-[var(--tb-success-surface)] text-[var(--tb-success)]' : 'bg-[var(--tb-surface-2)] text-[var(--tb-muted)]')}>
+                  本周 {weekDoneCount}/{Math.max(1, habit.weeklyTarget)} 次
                 </span>}
                 {nextHint && <span className="tabular-nums text-[var(--tb-subtle)]">下次：{nextHint}</span>}
               </div>
             </div>
 
             {/* Right Matrix */}
-            {kind === 'daily' && <div className="flex shrink-0 items-center gap-1.5">
+            {kind === 'habit' && <div className="flex shrink-0 items-center gap-1.5">
               {currentWeekDays.map((day, idx) => {
                 const done = habit.completedDates.includes(day)
                 const isToday = day === today
@@ -343,7 +500,18 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
               })}
             </div>}
 
-            {kind === 'weekly' && <div className="flex shrink-0 items-center gap-1.5">
+            {kind === 'week' && (isOneShot ? (() => {
+              const done = currentWeekDays.some(d => habit.completedDates.includes(d))
+              return <button type="button" disabled={pendingIds.includes(habit.id)}
+                onClick={() => togglePeriodCheck(habit, currentWeekDays)}
+                className={'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border border-solid px-2.5 font-[inherit] text-[12px] font-medium transition-colors ' +
+                  (done
+                    ? 'border-[var(--tb-success)] bg-[var(--tb-success)] text-white'
+                    : 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)]/60 text-[var(--tb-warm)] hover:bg-[var(--tb-warm-surface)]')}>
+                <Icon name="check" className="size-3.5" />
+                <span>{done ? '本周已完成' : '标记完成'}</span>
+              </button>
+            })() : <div className="flex shrink-0 items-center gap-1.5">
               {recentWeeks.map(wk => {
                 const done = wk.days.some(d => habit.completedDates.includes(d))
                 return <div key={wk.monday} className="flex flex-col items-center gap-0.5">
@@ -361,9 +529,20 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
                   </button>
                 </div>
               })}
-            </div>}
+            </div>)}
 
-            {kind === 'monthly' && <div className="flex shrink-0 items-center gap-1.5">
+            {kind === 'month' && (isOneShot ? (() => {
+              const done = habit.completedDates.some(d => d.slice(0, 7) === currentMonthKey)
+              return <button type="button" disabled={pendingIds.includes(habit.id)}
+                onClick={() => toggleMonthCheck(habit, currentMonthKey)}
+                className={'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border border-solid px-2.5 font-[inherit] text-[12px] font-medium transition-colors ' +
+                  (done
+                    ? 'border-[var(--tb-success)] bg-[var(--tb-success)] text-white'
+                    : 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)]/60 text-[var(--tb-warm)] hover:bg-[var(--tb-warm-surface)]')}>
+                <Icon name="check" className="size-3.5" />
+                <span>{done ? '本月已完成' : '标记完成'}</span>
+              </button>
+            })() : <div className="flex shrink-0 items-center gap-1.5">
               {months.map((mo, idx) => {
                 const isCurrent = idx === months.length - 1
                 const done = habit.completedDates.some(d => d.slice(0, 7) === mo.key)
@@ -382,7 +561,7 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
                   </button>
                 </div>
               })}
-            </div>}
+            </div>)}
           </div>
         })}
       </div>}

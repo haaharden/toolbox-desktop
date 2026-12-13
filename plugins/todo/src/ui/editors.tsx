@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { Badge, Button, Checkbox, DatePicker, Input, Select, TimePicker } from '@toolbox/ui'
+import { Button, Checkbox, DatePicker, Input, Select, TimePicker } from '@toolbox/ui'
 import { dayKey, defaultTodoReminder, reminderDisplay } from '../dates'
 import { live } from '../model'
 import type { Habit, Snapshot, Todo } from '../model'
 import { EditorDialog, Field, FieldGroup, formCheck, formNumber, formOptional, formText, errorText,
-  localDateTime, muted, Options, pointFeedback, recurrenceLabels, signedNumber, TextField, weekdayLabels } from './shared'
+  muted, Options, pointFeedback, recurrenceLabels, signedNumber, TextField, weekdayLabels } from './shared'
 import type { Call, Editor } from './shared'
 
 export function TodoFields({ state, task, date, autoFocus = false }: { state: Snapshot; task?: Todo; date?: string; autoFocus?: boolean }) {
@@ -127,57 +127,6 @@ function HabitFields({ item, defaultFreq }: { item?: Habit; defaultFreq?: Habit[
     {reminderTime && <Checkbox name="strongAlert" defaultChecked={item?.strongAlert ?? false}>手机闹钟级强提醒</Checkbox>}
     <TextField label="完成加分 (默认 0)" name="rewardPoints" value={item?.rewardPoints ?? 0} type="number" />
     {item && <Checkbox name="archived" defaultChecked={item.archived}>归档</Checkbox>}
-  </>
-}
-
-function SettingsFields({ state, call, close }: { state: Snapshot; call: Call; close: () => void }) {
-  const [syncingVault, setSyncingVault] = useState(false)
-  const s = state.settings
-  const v = state.vault
-  const [vaultEnabled, setVaultEnabled] = useState(s.vaultEnabled)
-  const [vaultPath, setVaultPath] = useState(s.vaultPath)
-  const vaultChanged = vaultEnabled !== s.vaultEnabled || vaultPath.trim() !== s.vaultPath
-
-  async function vaultAction(method: 'syncVault' | 'openVault') {
-    setSyncingVault(true)
-    try {
-      if (vaultChanged) await call('configure', { vaultEnabled, vaultPath })
-      await call(method)
-    } catch { /* RPC wrapper shows the error */ }
-    finally { setSyncingVault(false) }
-  }
-
-
-  return <>
-    <section className="grid min-w-0 gap-3">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[14px] font-semibold text-[var(--tb-text)]">本地 Markdown 文件</span>
-        <Badge tone={!vaultEnabled ? 'muted' : vaultChanged ? 'muted' : v.warning ? 'warning' : 'success'}>
-          {vaultChanged ? '待应用' : !vaultEnabled ? '未启用' : v.warning ? '有解析警告' : '双向同步中'}
-        </Badge>
-      </div>
-      <Checkbox name="vaultEnabled" checked={vaultEnabled} aria-disabled={syncingVault || undefined} onChange={e => { if (!syncingVault) setVaultEnabled(e.target.checked) }}>与本机明文目录双向同步</Checkbox>
-      <Field label="目录路径（留空使用默认目录）">
-        <Input name="vaultPath" value={vaultPath} placeholder={v.path} readOnly={syncingVault} onChange={e => setVaultPath(e.target.value)} />
-      </Field>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button disabled={!vaultEnabled || syncingVault} onClick={() => { void vaultAction('syncVault') }}>
-          {syncingVault ? '处理中…' : vaultChanged ? '保存并同步' : '立即同步'}
-        </Button>
-        <Button disabled={!vaultEnabled || syncingVault} onClick={() => { void vaultAction('openVault') }}>{vaultChanged ? '保存并打开目录' : '打开明文目录'}</Button>
-      </div>
-      {v.lastSyncedAt !== null && <p className={muted + ' !text-[12px] tabular-nums'}>上次同步 {localDateTime.format(v.lastSyncedAt)}</p>}
-      {v.warning && <p role="status" className="m-0 text-[12px] text-[var(--tb-warning)] [overflow-wrap:anywhere]">{v.warning}</p>}
-    </section>
-
-    <section className="flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-[var(--tb-border)] pt-3">
-      <div>
-        <strong className="text-[13px]">Google Drive</strong>
-        <p className={muted + ' !text-[12px]'}>{vaultChanged ? '保存或取消当前更改后再前往。' : '管理跨设备同步与备份恢复'}</p>
-      </div>
-      <Button disabled={vaultChanged || syncingVault} onClick={() => { close(); void call('openCloud') }}>云同步设置</Button>
-    </section>
-
   </>
 }
 
@@ -325,11 +274,8 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
     </>, form => send('saveReward', { name: formText(form, 'name'), cost: formNumber(form, 'cost'), note: formText(form, 'note') }),
     item ? () => send('deleteReward', {}) : undefined)
   }
-  if (type === 'focusRate') return dialog('专注积分', <>
+  return dialog('专注积分', <>
     <p className={muted}>每日专注从本地午夜起计算，次日按整分钟自动兑换积分。每月累计时长在新月份清零。</p>
     <TextField label="每分钟积分" name="pointsPerMinute" value={state.settings.focusTracker.pointsPerMinute} type="number" min={0} required autoFocus />
   </>, form => call('standaloneFocus', { action: 'setRate', pointsPerMinute: formNumber(form, 'pointsPerMinute') }))
-  return dialog('待办设置', <SettingsFields {...{ state, call, close }} />, form => call('configure', {
-    vaultEnabled: formCheck(form, 'vaultEnabled'), vaultPath: formText(form, 'vaultPath'),
-  }))
 }
