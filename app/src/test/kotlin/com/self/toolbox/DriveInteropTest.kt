@@ -107,10 +107,8 @@ class DriveInteropTest {
                 .newInstance(File(phone, dir).apply { mkdirs() })
             // Internal constructors let tests exercise the real storage without an Android Context.
             val meal = open(MealRepository::class.java, "photos")
-            meal.activeOwner = { owner }
             val mealScope = Class.forName("com.self.phonetodo.sync.MealCloud").constructors.single().newInstance({ meal }) as CloudScope
             if (step == "edit") {
-                meal.consent(owner)
                 meal.addCapturedMeal(MealType.DINNER, mealPhoto(17, 13), note = "换机晚餐")
                 // Supply the desktop RPC with a distinct JPEG outside both Android stores.
                 File(root, "desktop-photo.jpg").writeBytes(mealPhoto(23, 19))
@@ -137,16 +135,10 @@ class DriveInteropTest {
             val row = rows.single { it.mealType == MealType.DINNER.key }
             assertEquals("换机晚餐", row.note)
             assertArrayEquals(mealPhoto(17, 13), requireNotNull(fresh.imageFileFor(row)).readBytes())
-            if (step == "reconnect") {
-                val job = fresh.data.value.jobs.getValue(row.id)
-                assertEquals("待确认", job.status)
-                assertEquals("样例餐", job.candidates.single().summary)
-            }
             if (step == "verify") {
                 val desktop = rows.single { it.mealType == MealType.LUNCH.key }
                 assertEquals("桌面午餐", desktop.note)
                 assertArrayEquals(mealPhoto(23, 19), requireNotNull(fresh.imageFileFor(desktop)).readBytes())
-                assertTrue(fresh.data.value.jobs.isEmpty())
             }
         }
         val todo = Replica(File(root, "cloud"), TodoCloud({ data }, false))

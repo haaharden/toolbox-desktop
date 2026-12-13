@@ -456,7 +456,6 @@ private fun MealRecordBody(
             }
         }
 
-        LocalDot.current?.let { DotCard(it, record) }
         record.analysis?.let { MealAnalysisCard(it) }
     }
 }
@@ -595,7 +594,6 @@ private fun MealAnalysisCard(analysis: MealAnalysis) {
 
 @Composable
 internal fun MealSettingsSheet(
-    dotSettings: @Composable () -> Unit = {},
     settings: AppSettings,
     openCloud: () -> Unit,
     onSetMealReminder: (MealType, String?) -> Unit,
@@ -660,7 +658,6 @@ internal fun MealSettingsSheet(
                 }
                 HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
                 Button(onClick = { ctrl.closeWithAnimation { onDismiss(); openCloud() } }) { Text("全局云同步 · Google Drive") }
-                dotSettings()
             }
         },
         footerContent = {},

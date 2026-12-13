@@ -8,13 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.provider.Settings
 import androidx.core.app.NotificationCompat
-import com.self.phonetodo.data.UsageRepository
 import com.self.phonetodo.model.MealType
 import com.self.phonetodo.model.PhoneTodoComponentNames
 import com.self.phonetodo.model.RepeatKind
@@ -43,23 +40,13 @@ object NotificationHelper {
     fun ensureChannels(context: Context) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        // Remove all legacy persistent service notifications & stale channels cleanly
+        // Remove all legacy persistent/unlock-fallback notifications & stale channels cleanly
         runCatching { nm.cancel(LEGACY_NOTIFICATION_ID_FOREGROUND) }
+        runCatching { nm.cancel(NOTIFICATION_ID_UNLOCK_FALLBACK) }
         runCatching { nm.deleteNotificationChannel("phone_todo_persistent_v2") }
         runCatching { nm.deleteNotificationChannel("phone_todo_persistent_v3") }
         runCatching { nm.deleteNotificationChannel("phone_todo_strong_alert_v2") }
-
-        val unlockFallback = NotificationChannel(
-            CHANNEL_UNLOCK_FALLBACK,
-            "解锁顶部提醒（悬浮窗备用）",
-            NotificationManager.IMPORTANCE_HIGH,
-        ).apply {
-            description = "当未开启悬浮窗权限时，每次解锁以系统顶部横幅通知形式显示今日解锁与用机时长"
-            setShowBadge(false)
-            enableVibration(false)
-            setSound(null, null)
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-        }
+        runCatching { nm.deleteNotificationChannel(CHANNEL_UNLOCK_FALLBACK) }
 
         val reminder = NotificationChannel(
             CHANNEL_REMINDER,
@@ -94,7 +81,6 @@ object NotificationHelper {
             setBypassDnd(true)
         }
 
-        nm.createNotificationChannel(unlockFallback)
         nm.createNotificationChannel(reminder)
         nm.createNotificationChannel(strong)
     }
@@ -102,51 +88,6 @@ object NotificationHelper {
     private fun smallIconRes(): Int =
         HostResourceIds.todoNotificationIconRes.takeIf { it != 0 }
             ?: android.R.drawable.ic_popup_reminder
-
-    fun showUnlockFallbackNotification(
-        context: Context,
-        unlocks: Int,
-        screenMillis: Long,
-        needsOverlayPermission: Boolean,
-    ) {
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val openIntent = PendingIntent.getActivity(
-            context,
-            1002,
-            Intent().apply {
-                setClassName(context.packageName, PhoneTodoComponentNames.MAIN_ACTIVITY)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                putExtra(PhoneTodoComponentNames.EXTRA_OPEN_TAB, "stats")
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        val timeStr = UsageRepository.formatDurationShort(screenMillis)
-        val builder = NotificationCompat.Builder(context, CHANNEL_UNLOCK_FALLBACK)
-            .setSmallIcon(smallIconRes())
-            .setColor(BRAND_COLOR)
-            .setContentTitle("今日第 $unlocks 次解锁 · 已用 $timeStr")
-            .setContentText(if (needsOverlayPermission) "开启悬浮窗后将直接以顶部轻量胶囊弹出" else "点击查看今日用机统计")
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .setTimeoutAfter(4_500L)
-            .setContentIntent(openIntent)
-
-        if (needsOverlayPermission) {
-            val grantIntent = PendingIntent.getActivity(
-                context,
-                1003,
-                Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:${context.packageName}"),
-                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            builder.addAction(0, "开启悬浮窗", grantIntent)
-        }
-
-        runCatching { nm.notify(NOTIFICATION_ID_UNLOCK_FALLBACK, builder.build()) }
-    }
 
     internal fun shouldTriggerStrongAlert(strongAlert: Boolean, delayMs: Long): Boolean =
         strongAlert && delayMs <= STRONG_ALERT_MAX_DELAY_MS

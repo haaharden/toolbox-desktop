@@ -25,7 +25,6 @@ import com.self.phonetodo.data.SettingsRepository
 import com.self.phonetodo.data.UsageRepository
 import com.self.phonetodo.model.PhoneTodoComponentNames
 import com.self.phonetodo.model.AppSettings
-import com.self.phonetodo.reminder.NotificationHelper
 import java.time.LocalTime
 import kotlin.math.abs
 
@@ -54,18 +53,7 @@ class UnlockBannerController(
             if (cooldownMs > 0 && System.currentTimeMillis() - lastShownAt < cooldownMs) return
         }
 
-        val overview = usageRepository.refresh()
-        if (!Settings.canDrawOverlays(context)) {
-            if (!forcePreview) {
-                NotificationHelper.showUnlockFallbackNotification(
-                    context = context,
-                    unlocks = overview.todayUnlocks.coerceAtLeast(1),
-                    screenMillis = overview.todayScreenMillis,
-                    needsOverlayPermission = true,
-                )
-            }
-            return
-        }
+        if (!Settings.canDrawOverlays(context)) return
 
         val delayMs = if (forcePreview) 0L else 320L
         mainHandler.postDelayed({ showCapsuleInternal(settings, forcePreview) }, delayMs)
@@ -203,7 +191,7 @@ class UnlockBannerController(
             y = getStatusBarHeightPx() + 12.dp()
         }
 
-        val added = runCatching {
+        runCatching {
             capsule.alpha = 0f
             capsule.scaleX = 0.78f
             capsule.scaleY = 0.84f
@@ -219,16 +207,6 @@ class UnlockBannerController(
                 .setInterpolator(OvershootInterpolator(1.18f))
                 .start()
             scheduleAutoDismiss(settings.unlockBannerAutoDismissSeconds)
-            true
-        }.getOrDefault(false)
-
-        if (!added && !forcePreview) {
-            NotificationHelper.showUnlockFallbackNotification(
-                context = context,
-                unlocks = unlocksDisplay,
-                screenMillis = overview.todayScreenMillis,
-                needsOverlayPermission = false,
-            )
         }
     }
 

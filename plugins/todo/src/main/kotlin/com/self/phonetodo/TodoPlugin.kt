@@ -409,7 +409,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         todoRepository = TodoRepository(app, rewardRepository)
         thoughtRepository = ThoughtRepository(app)
         journalRepository = JournalRepository(app)
-        mealRepository = MealRepository(app).also { it.activeOwner = { cloud?.owner("meals") } }
+        mealRepository = MealRepository(app)
         usageRepository = UsageRepository(app)
         reminderScheduler = ReminderScheduler(app, todoRepository, journalRepository, settingsRepository, mealRepository) { runtime.active }
         unlockBannerController = UnlockBannerController(
@@ -633,16 +633,10 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         if (driveTodo) syncIfStale(minIntervalMs = 10_000L)
     }
 
-    private var lastDotCheck = 0L
     override fun onPeriodicTick() {
         if (!activatedFlag || !enabledFlag) return
         usageRepository.refresh()
         syncReminders(fireMissed = true)
-        if (cloud?.active("meals") == true && mealRepository.data.value.dotOwner != null &&
-            System.currentTimeMillis() - lastDotCheck > 15 * 60_000L) {
-            lastDotCheck = System.currentTimeMillis()
-            pluginScope.launch { cloud?.sync() }
-        }
         settleYesterdayPhoneRewards(force = false)
     }
 
@@ -1284,8 +1278,7 @@ private fun TodoPluginRoot(
                             send = ::handleSendPlanToToday,
                         )
 
-                        MainTab.MEALS -> androidx.compose.runtime.CompositionLocalProvider(com.self.phonetodo.ui.meals.LocalDot provides plugin.mealRepository) {
-                            MealsScreenContent(
+                        MainTab.MEALS -> MealsScreenContent(
                             mealData = mealData,
                             settings = settings,
                             todayKey = todayKey,
@@ -1312,7 +1305,6 @@ private fun TodoPluginRoot(
                                 }
                             },
                         )
-                        }
 
                         MainTab.REFLECTIONS -> com.self.phonetodo.ui.journal.ReflectionsScreen(
                             repository = plugin.journalRepository,
@@ -1890,9 +1882,6 @@ private fun TodoPluginRoot(
 
         if (showMealSettingsSheet) {
             MealSettingsSheet(
-                dotSettings = {
-                    com.self.phonetodo.ui.meals.DotSettings(plugin.mealRepository,drive?.owner("meals")) { drive?.edited("meals") }
-                },
                 settings = settings,
                 openCloud = host::openToolboxSettings,
                 onSetMealReminder = ::setMealReminderTime,

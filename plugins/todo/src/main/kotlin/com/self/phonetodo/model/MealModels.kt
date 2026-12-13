@@ -41,13 +41,6 @@ data class MealAnalysis(
 )
 
 @Serializable
-data class DotJob(
-    val owner: String, val generation: String, val task: String = "", val version: String = "",
-    val status: String = "待上传", val checked: Long = 0L, val sent: Long = 0L,
-    val candidates: List<MealAnalysis> = emptyList(), val revoked: Boolean = false,
-)
-
-@Serializable
 data class MealRecord(
     val id: String,
     val dateKey: String,
@@ -69,9 +62,6 @@ data class MealRecord(
 data class MealData(
     val version: Int = 1,
     val records: List<MealRecord> = emptyList(),
-    val dotOwner: String? = null,
-    val jobs: Map<String,DotJob> = emptyMap(),
-    val handoff: List<String> = emptyList(),
 ) {
     fun activeRecords(): List<MealRecord> = records.filter { it.deletedAt == null }
 

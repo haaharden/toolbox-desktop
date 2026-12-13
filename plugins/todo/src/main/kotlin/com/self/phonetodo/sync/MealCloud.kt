@@ -59,9 +59,6 @@ internal class MealCloud(store: () -> MealRepository) : CloudScope {
             "按餐次 ID 读取，未记录不等于未进餐。旧资料可能缺少时区。\n" + rows.filter { it.deletedAt == null }
                 .joinToString("\n") { photoCodec.encodeToJsonElement(it).toString() })
     }
-    override fun exchange(files: CloudFiles) {
-        files.handoff?.let { DotExchange(repo,it).run() }
-    }
     override fun describe(data: JsonObject) = "${decode(data).count { it.deletedAt == null }} 条饮食记录与照片"
     private fun transfer(local: List<Photo>, merged: List<Photo>, protect: Boolean, files: CloudFiles) {
         val names = files.names()
