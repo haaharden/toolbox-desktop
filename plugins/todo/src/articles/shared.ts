@@ -1,9 +1,11 @@
 export type Article = {
   id: string
   title: string
+  titleZh: string
   source: string
   sourceUrl: string
   contentMarkdown: string
+  contentMarkdownZh: string
   assets: string[]
   readingMinutes: number
   read: boolean

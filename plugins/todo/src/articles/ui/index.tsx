@@ -9,9 +9,11 @@ type OnEvent = (name: string, listener: (payload: unknown) => void) => () => voi
 type PaperTheme = 'dark' | 'warm' | 'light'
 type FontMode = 'sans' | 'serif'
 type ReadFilter = 'all' | 'unread' | 'read'
+type LangMode = 'zh' | 'en' | 'bi'
 
 const PAPER_STORAGE_KEY = 'toolbox.articles.paper'
 const FONT_STORAGE_KEY = 'toolbox.articles.font'
+const LANG_STORAGE_KEY = 'toolbox.articles.lang'
 
 function readStored<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
   try {
@@ -318,6 +320,59 @@ function ArticleMarkdown({
   return <div className="text-[16px] break-words [overflow-wrap:anywhere]">{blocks}</div>
 }
 
+function BilingualArticleMarkdown({
+  enMarkdown,
+  zhMarkdown,
+  invoke,
+  theme,
+  onZoom,
+}: {
+  enMarkdown: string
+  zhMarkdown: string
+  invoke: Invoke
+  theme: typeof paperStyles.dark
+  onZoom: (url: string, alt: string) => void
+}) {
+  const pairs = useMemo(() => {
+    const enBlocks = enMarkdown.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split(/\n\n+/).map(s => s.trim()).filter(Boolean)
+    const zhBlocks = zhMarkdown.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split(/\n\n+/).map(s => s.trim()).filter(Boolean)
+    const len = Math.max(enBlocks.length, zhBlocks.length)
+    return Array.from({ length: len }, (_, i) => ({
+      en: enBlocks[i] ?? '',
+      zh: zhBlocks[i] ?? '',
+    }))
+  }, [enMarkdown, zhMarkdown])
+
+  return <div className="grid gap-1 text-[16px] break-words [overflow-wrap:anywhere]">
+    {pairs.map((pair, idx) => {
+      const enTrim = pair.en.trim()
+      const zhTrim = pair.zh.trim()
+      const isMediaOrRule = /^!\[[^\]]*\]\([^)]+\)$/.test(enTrim) || /^([-*_]){3,}$/.test(enTrim) || (enTrim !== '' && enTrim === zhTrim)
+      if (isMediaOrRule) {
+        return <div key={idx}>
+          <ArticleMarkdown markdown={enTrim || zhTrim} invoke={invoke} theme={theme} onZoom={onZoom} />
+        </div>
+      }
+      return <div
+        key={idx}
+        className="border-0 border-b border-dashed py-3 first:pt-0 last:border-b-0"
+        style={{ borderColor: theme.border }}
+      >
+        {enTrim && (
+          <div className="text-[14.5px] opacity-72" style={{ color: theme.muted }}>
+            <ArticleMarkdown markdown={enTrim} invoke={invoke} theme={{ ...theme, text: theme.muted }} onZoom={onZoom} />
+          </div>
+        )}
+        {zhTrim && (
+          <div className={enTrim ? '-mt-2' : ''}>
+            <ArticleMarkdown markdown={zhTrim} invoke={invoke} theme={theme} onZoom={onZoom} />
+          </div>
+        )}
+      </div>
+    })}
+  </div>
+}
+
 export function Articles({
   invoke,
   onEvent,
@@ -333,6 +388,7 @@ export function Articles({
   const [filter, setFilter] = useState<ReadFilter>('all')
   const [paper, setPaper] = useState<PaperTheme>(() => readStored(PAPER_STORAGE_KEY, ['dark', 'warm', 'light'] as const, 'dark'))
   const [font, setFont] = useState<FontMode>(() => readStored(FONT_STORAGE_KEY, ['sans', 'serif'] as const, 'serif'))
+  const [lang, setLang] = useState<LangMode>(() => readStored(LANG_STORAGE_KEY, ['zh', 'en', 'bi'] as const, 'zh'))
   const [progress, setProgress] = useState(0)
   const [lightbox, setLightbox] = useState<{ url: string; alt: string } | null>(null)
   const [composerOpen, setComposerOpen] = useState(false)
@@ -384,6 +440,11 @@ export function Articles({
   function chooseFont(next: FontMode) {
     setFont(next)
     try { localStorage.setItem(FONT_STORAGE_KEY, next) } catch { /* ignore */ }
+  }
+
+  function chooseLang(next: LangMode) {
+    setLang(next)
+    try { localStorage.setItem(LANG_STORAGE_KEY, next) } catch { /* ignore */ }
   }
 
   async function toggleRead(article: Article) {
@@ -494,7 +555,7 @@ export function Articles({
                   aria-hidden="true"
                 />
                 <span className={'line-clamp-2 text-[13.5px] leading-[1.45] ' + (article.read ? 'font-normal text-[var(--tb-muted)]' : 'font-medium text-[var(--tb-text)]')}>
-                  {article.title}
+                  {lang === 'zh' && article.titleZh ? article.titleZh : article.title}
                 </span>
               </div>
               <div className="flex items-center gap-2 pl-3.5 text-[11.5px] text-[var(--tb-muted)]">
@@ -560,6 +621,28 @@ export function Articles({
               {label}
             </button>
           ))}
+          {current && current.contentMarkdownZh && (
+            <>
+              <span className="mx-1 h-3.5 w-px" style={{ background: theme.border }} />
+              {([['zh', '中文'], ['en', '原文'], ['bi', '中英对照']] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  data-article-lang={key}
+                  onClick={() => chooseLang(key)}
+                  className="h-7 cursor-pointer rounded-full border border-solid px-2.5 font-[inherit] text-[12px] transition-colors"
+                  style={{
+                    borderColor: lang === key ? theme.accent : theme.border,
+                    background: lang === key ? theme.quoteBg : 'transparent',
+                    color: lang === key ? theme.accent : theme.muted,
+                    fontWeight: lang === key ? 600 : 400,
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </>
+          )}
         </div>
 
         {current && (
@@ -641,16 +724,35 @@ export function Articles({
                 </span>
               </div>
               <h1 className="m-0 text-[27px] leading-[1.35] font-semibold tracking-[-0.02em]" style={{ color: theme.text }}>
-                {current.title}
+                {current.contentMarkdownZh && lang === 'zh'
+                  ? (current.titleZh || current.title)
+                  : current.contentMarkdownZh && lang === 'bi' && current.titleZh
+                    ? current.titleZh
+                    : current.title}
               </h1>
+              {current.contentMarkdownZh && lang === 'bi' && current.titleZh && (
+                <p className="mt-1.5 mb-0 text-[15px] leading-[1.45]" style={{ color: theme.muted }}>
+                  {current.title}
+                </p>
+              )}
             </header>
 
-            <ArticleMarkdown
-              markdown={current.contentMarkdown}
-              invoke={invoke}
-              theme={theme}
-              onZoom={(url, alt) => setLightbox({ url, alt })}
-            />
+            {current.contentMarkdownZh && lang === 'bi' ? (
+              <BilingualArticleMarkdown
+                enMarkdown={current.contentMarkdown}
+                zhMarkdown={current.contentMarkdownZh}
+                invoke={invoke}
+                theme={theme}
+                onZoom={(url, alt) => setLightbox({ url, alt })}
+              />
+            ) : (
+              <ArticleMarkdown
+                markdown={current.contentMarkdownZh && lang === 'zh' ? current.contentMarkdownZh : current.contentMarkdown}
+                invoke={invoke}
+                theme={theme}
+                onZoom={(url, alt) => setLightbox({ url, alt })}
+              />
+            )}
           </article>
         )}
       </div>

@@ -24,14 +24,18 @@ function requireValue(condition: unknown): asserts condition {
 }
 
 function parseArticle(raw: Article): Article {
+  const titleZh = raw.titleZh === undefined ? '' : raw.titleZh
+  const contentMarkdownZh = raw.contentMarkdownZh === undefined ? '' : raw.contentMarkdownZh
   requireValue(
     raw &&
     typeof raw === 'object' &&
     typeof raw.id === 'string' && validId.test(raw.id) &&
     typeof raw.title === 'string' &&
+    typeof titleZh === 'string' &&
     typeof raw.source === 'string' &&
     typeof raw.sourceUrl === 'string' &&
     typeof raw.contentMarkdown === 'string' &&
+    typeof contentMarkdownZh === 'string' &&
     Array.isArray(raw.assets) && raw.assets.every(isAssetName) &&
     Number.isSafeInteger(raw.readingMinutes) && raw.readingMinutes >= 1 &&
     typeof raw.read === 'boolean' &&
@@ -42,9 +46,11 @@ function parseArticle(raw: Article): Article {
   return {
     id: raw.id,
     title: raw.title,
+    titleZh,
     source: raw.source,
     sourceUrl: raw.sourceUrl,
     contentMarkdown: raw.contentMarkdown,
+    contentMarkdownZh,
     assets: raw.deletedAt === null ? [...new Set(raw.assets)] : [],
     readingMinutes: raw.readingMinutes,
     read: raw.read,

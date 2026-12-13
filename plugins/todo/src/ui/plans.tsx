@@ -118,16 +118,14 @@ function TreeNode({ item, inheritedColor, pending, onToggle, openDrawer, onUpdat
     onDragStart={e => { e.stopPropagation(); onDragStart('item', item.id) }}
     onDragOver={e => { e.preventDefault(); e.stopPropagation() }}
     onDrop={e => { e.preventDefault(); e.stopPropagation(); onDropBefore(item.id) }}
-    className={'group/node relative cursor-grab rounded-[9px] border border-solid bg-[var(--tb-surface)] px-3 py-2.5 transition-[border-color,box-shadow,opacity] duration-150 active:cursor-grabbing ' +
+    className={'group/node relative cursor-grab rounded-[9px] border border-solid px-3 py-2.5 transition-[border-color,background-color,box-shadow,opacity] duration-150 active:cursor-grabbing ' +
       (done ? 'opacity-50' : 'hover:shadow-[var(--tb-shadow-xs)]')}
     style={{
       borderColor: hasCustomColor && !done
-        ? `color-mix(in srgb, ${color} 55%, var(--tb-border))`
+        ? `color-mix(in srgb, ${color} 32%, var(--tb-border))`
         : 'var(--tb-border)',
-      borderLeftWidth: hasCustomColor && !done ? 3 : 1,
-      borderLeftColor: hasCustomColor && !done ? color : undefined,
       backgroundColor: hasCustomColor && !done
-        ? `color-mix(in srgb, ${color} 7%, var(--tb-surface))`
+        ? `color-mix(in srgb, ${color} 9%, var(--tb-surface))`
         : 'var(--tb-surface)',
     }}>
     <div className="flex min-w-0 items-start gap-2">
@@ -390,11 +388,10 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
                         setDragState(null)
                       }
                     }}
-                    className="grid gap-2.5 rounded-[12px] border border-solid bg-[var(--tb-surface-subtle)] p-3 transition-shadow hover:shadow-[var(--tb-shadow-xs)]"
+                    className="grid gap-2.5 rounded-[12px] border border-solid p-3 transition-shadow hover:shadow-[var(--tb-shadow-xs)]"
                     style={{
-                      borderColor: `color-mix(in srgb, ${color} 32%, var(--tb-border))`,
-                      borderLeftWidth: 3.5,
-                      borderLeftColor: color,
+                      borderColor: `color-mix(in srgb, ${color} 24%, var(--tb-border))`,
+                      backgroundColor: `color-mix(in srgb, ${color} 6%, var(--tb-surface-subtle))`,
                     }}>
                     {/* Distinct Theme Header inside Theme Container */}
                     <div className="group/theme flex min-w-0 items-center gap-2">
@@ -442,7 +439,7 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
                         colorPickerId={colorPickerId} setColorPickerId={setColorPickerId} />)}
                     </div>}
 
-                    {/* Nested Sub-theme Containers */}
+                    {/* Clean Sub-theme Groups: Hollow Circle Dot + Subtle Divider Line (No nested heavy box!) */}
                     {orderedSubs.map(sub => {
                       const subLeaves = sortManual(bySubTheme.get(sub.id) ?? [])
                       const subColorKey = sub.color && planColorVar[sub.color] ? sub.color : theme.color
@@ -459,17 +456,17 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
                             setDragState(null)
                           }
                         }}
-                        className="ml-2 grid gap-2 rounded-[10px] border border-dashed bg-[var(--tb-surface)]/65 p-2.5"
-                        style={{ borderColor: `color-mix(in srgb, ${subColor} 45%, var(--tb-border))` }}>
-                        <div className="group/sub flex items-center gap-1.5">
-                          <button type="button" aria-label={'切换子主题颜色 ' + sub.title}
+                        className="mt-1 grid gap-2">
+                        <div className="group/sub flex items-center gap-2 px-0.5">
+                          <button type="button" aria-label={'切换子主题颜色 ' + sub.title} title="点击修改子主题颜色"
                             onClick={e => { e.stopPropagation(); setColorPickerId(pickingSubColor ? null : sub.id) }}
-                            className="size-2.5 shrink-0 cursor-pointer rounded-full border-0"
-                            style={{ backgroundColor: subColor }} />
+                            className="size-[8px] shrink-0 cursor-pointer rounded-full border-[1.8px] border-solid bg-transparent p-0 transition-transform hover:scale-125"
+                            style={{ borderColor: subColor }} />
                           <button type="button" onClick={() => openDrawer({ kind: 'plan', id: sub.id })}
-                            className="min-w-0 flex-1 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-[inherit] text-[12px] font-semibold text-[var(--tb-muted)] hover:text-[var(--tb-text)]">
+                            className="shrink-0 cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-[12px] font-medium text-[var(--tb-muted)] hover:text-[var(--tb-text)]">
                             {sub.title}
                           </button>
+                          <span aria-hidden="true" className="h-px flex-1 bg-[var(--tb-border)]" />
                           <button type="button" title={'在子主题「' + sub.title + '」下新增规划'}
                             onClick={() => open({ type: 'plan', parent: sub.id })}
                             className="cursor-pointer rounded-[5px] border-0 bg-transparent px-1 py-0 font-[inherit] text-[11px] text-[var(--tb-subtle)] opacity-0 transition-opacity group-hover/sub:opacity-100 hover:bg-[var(--tb-surface-2)] hover:text-[var(--tb-text)]">
@@ -478,7 +475,7 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
                         </div>
                         {pickingSubColor && <ColorSwatchPopover current={subColorKey}
                           onPick={c => { updatePlan(sub.id, { color: c }); setColorPickerId(null) }} />}
-                        <div className="grid gap-1.5">
+                        <div className="grid gap-1.5 pl-3">
                           {subLeaves.map(item => <TreeNode key={item.id} item={item} inheritedColor={subColorKey}
                             pending={pending} onToggle={toggle} openDrawer={openDrawer} onUpdate={updatePlan}
                             onDragStart={(k, id) => setDragState({ kind: k, id })}

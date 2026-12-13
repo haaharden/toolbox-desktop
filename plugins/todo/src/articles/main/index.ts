@@ -38,9 +38,11 @@ async function replace(path: string, body: string | Uint8Array, check?: () => vo
 type SaveArticleInput = {
   id?: string
   title: string
+  titleZh?: string
   source?: string
   sourceUrl?: string
   contentMarkdown: string
+  contentMarkdownZh?: string
   assets?: string[]
   readingMinutes?: number
   read?: boolean
@@ -152,7 +154,9 @@ export class ArticleStore {
     const input = value as SaveArticleInput
     if (!input || typeof input !== 'object') throw Error('请检查文章内容')
     const title = typeof input.title === 'string' ? input.title.trim() : ''
+    const titleZh = typeof input.titleZh === 'string' ? input.titleZh.trim() : ''
     const contentMarkdown = typeof input.contentMarkdown === 'string' ? input.contentMarkdown.trim() : ''
+    const contentMarkdownZh = typeof input.contentMarkdownZh === 'string' ? input.contentMarkdownZh.trim() : ''
     if (!title) throw Error('请填写文章标题')
     if (!contentMarkdown) throw Error('请填写文章正文')
     const source = typeof input.source === 'string' ? input.source.trim() : ''
@@ -170,9 +174,11 @@ export class ArticleStore {
         saved = {
           ...existing,
           title,
+          titleZh,
           source,
           sourceUrl,
           contentMarkdown,
+          contentMarkdownZh,
           assets,
           readingMinutes,
           read: typeof input.read === 'boolean' ? input.read : existing.read,
@@ -185,9 +191,11 @@ export class ArticleStore {
       saved = {
         id,
         title,
+        titleZh,
         source,
         sourceUrl,
         contentMarkdown,
+        contentMarkdownZh,
         assets,
         readingMinutes,
         read: Boolean(input.read),

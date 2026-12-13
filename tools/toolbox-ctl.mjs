@@ -309,12 +309,16 @@ async function fetchXStatusPayload(xUrl) {
 
 async function saveArticleRecord(doc, payload, { upsert = false } = {}) {
   const title = String(payload.title || '').trim()
+  const titleZh = String(payload.titleZh || '').trim()
   const source = String(payload.source || '').trim()
   const sourceUrl = String(payload.sourceUrl || payload.url || '').trim()
   const rawMd = String(payload.contentMarkdown || payload.markdown || payload.content || '').trim()
+  const rawMdZh = String(payload.contentMarkdownZh || payload.markdownZh || '').trim()
   if (!title || !rawMd) throw Error('Article requires non-empty title and contentMarkdown')
 
   const { markdown, assets } = await localizeMarkdownImages(rawMd)
+  const zhRes = rawMdZh ? await localizeMarkdownImages(rawMdZh) : { markdown: '', assets: [] }
+  const allAssets = [...new Set([...assets, ...zhRes.assets])]
   const readingMinutes = Number.isSafeInteger(payload.readingMinutes) && payload.readingMinutes >= 1
     ? payload.readingMinutes
     : estimateReadingMinutes(markdown)
@@ -330,10 +334,12 @@ async function saveArticleRecord(doc, payload, { upsert = false } = {}) {
     saved = {
       ...prev,
       title,
+      titleZh: titleZh || prev.titleZh || '',
       source,
       sourceUrl,
       contentMarkdown: markdown,
-      assets,
+      contentMarkdownZh: zhRes.markdown || prev.contentMarkdownZh || '',
+      assets: allAssets,
       readingMinutes,
       updatedAt: Math.max(now, prev.updatedAt + 1),
     }
@@ -342,10 +348,12 @@ async function saveArticleRecord(doc, payload, { upsert = false } = {}) {
     saved = {
       id: `art_${randomUUID().replaceAll('-', '').slice(0, 16)}`,
       title,
+      titleZh,
       source,
       sourceUrl,
       contentMarkdown: markdown,
-      assets,
+      contentMarkdownZh: zhRes.markdown,
+      assets: allAssets,
       readingMinutes,
       read: Boolean(payload.read),
       createdAt: now,
@@ -628,6 +636,25 @@ if (domain === 'summary') {
       assets: saved.assets,
       chars: saved.contentMarkdown.length,
     }, null, 2))
+  } else if (subcmd === 'set-zh') {
+    const id = rest[0]
+    const idx = doc.articles.findIndex(a => a.id === id && a.deletedAt === null)
+    if (idx < 0) throw Error(`Article not found: ${id}`)
+    const titleZh = (getFlag(rest, '--title-zh') || '').trim()
+    const mdFile = getFlag(rest, '--markdown-file')
+    const rawZh = mdFile ? await readFile(mdFile, 'utf8') : (getFlag(rest, '--content') || await readStdin())
+    const { markdown: contentMarkdownZh, assets: zhAssets } = await localizeMarkdownImages(rawZh.trim())
+    const prev = doc.articles[idx]
+    const now = Date.now()
+    doc.articles[idx] = {
+      ...prev,
+      titleZh: titleZh || prev.titleZh || '',
+      contentMarkdownZh,
+      assets: [...new Set([...(prev.assets || []), ...zhAssets])],
+      updatedAt: Math.max(now, prev.updatedAt + 1),
+    }
+    await writeAtomic(articlesFile, JSON.stringify(doc))
+    console.log(JSON.stringify({ ok: true, id, titleZh: doc.articles[idx].titleZh, zhChars: contentMarkdownZh.length }))
   } else if (subcmd === 'read') {
     const [id, flag] = rest
     const idx = doc.articles.findIndex(a => a.id === id && a.deletedAt === null)
