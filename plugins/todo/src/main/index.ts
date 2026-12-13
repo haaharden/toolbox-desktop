@@ -14,6 +14,9 @@ function createServices(ctx: PluginHostContext) {
     mealPhoto: (hash: unknown) => meals.photo(hash),
     saveMeal: (input: unknown) => meals.save(input),
     deleteMeal: (input: unknown) => meals.delete(input),
+    mealWebhookStatus: () => meals.webhookStatus(),
+    saveMealWebhook: (url: unknown) => meals.saveWebhook(url),
+    testMealWebhook: () => meals.triggerWebhook(),
   }
   return { todo, meals, rpc }
 }

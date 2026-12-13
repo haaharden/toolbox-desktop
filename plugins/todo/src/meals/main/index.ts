@@ -38,13 +38,31 @@ async function replace(path: string, body: string | Uint8Array, check?: () => vo
   } finally { await rm(temp, { force: true }) }
 }
 
+const webhookKey = 'mealWebhookUrl'
+function parseWebhookUrl(raw: unknown): string {
+  if (typeof raw !== 'string') throw Error('Webhook 地址格式无效')
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  if (trimmed.length > 2048) throw Error('Webhook 地址过长')
+  let url: URL
+  try { url = new URL(trimmed) } catch { throw Error('请填写有效的 Webhook URL') }
+  const localHttp = url.protocol === 'http:' && (url.hostname === '127.0.0.1' || url.hostname === 'localhost')
+  if (url.protocol !== 'https:' && !localHttp) throw Error('Webhook 仅支持 HTTPS 或本机地址')
+  return url.toString()
+}
+
 type Edit = { id?: string; updatedAt?: number; capturedAt?: number; mealType: MealType; note: string; jpeg?: string }
 
 export class MealStore {
   private tail = Promise.resolve()
   private stopped = false
   private readonly file: string
-  constructor(private readonly ctx: PluginHostContext, private readonly dataDir: string) {
+  private readonly notified = new Set<string>()
+  constructor(
+    private readonly ctx: PluginHostContext,
+    private readonly dataDir: string,
+    private readonly post: typeof fetch = fetch,
+  ) {
     this.file = join(dataDir, 'meals.json')
   }
 
@@ -104,13 +122,69 @@ export class MealStore {
     return (await this.load()).records.filter(active)
       .sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.capturedAt - a.capturedAt)
   }
+  async webhookStatus() {
+    const raw = (await this.ctx.secrets?.get(webhookKey))?.trim() ?? ''
+    if (!raw) return { configured: false, host: '' }
+    try { return { configured: true, host: new URL(raw).host } } catch { return { configured: true, host: '' } }
+  }
+  async saveWebhook(raw: unknown) {
+    const url = parseWebhookUrl(raw)
+    if (url) {
+      await this.ctx.secrets.set(webhookKey, url)
+      this.notified.clear()
+      void this.notifyPending()
+    } else {
+      await this.ctx.secrets.delete(webhookKey)
+      this.notified.clear()
+    }
+    return this.webhookStatus()
+  }
+  async triggerWebhook() {
+    const url = (await this.ctx.secrets.get(webhookKey))?.trim()
+    if (!url) throw Error('请先保存 Webhook URL')
+    const pending = (await this.load()).records.filter(r => active(r) && !r.analysis && r.hash)
+    const response = await this.post(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ event: 'meals_pending', manual: true, count: pending.length, mealIds: pending.map(r => r.id) }),
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!response.ok) throw Error(`Webhook 返回 HTTP ${response.status}`)
+    return { ok: true, count: pending.length }
+  }
+  private async notifyPending(records?: Meal[]) {
+    if (this.stopped || !this.ctx.secrets) return
+    const url = (await this.ctx.secrets.get(webhookKey).catch(() => undefined))?.trim()
+    if (!url) return
+    const list = records ?? (await this.load().catch(() => undefined))?.records ?? []
+    const candidates: { meal: Meal; key: string }[] = []
+    for (const meal of list) {
+      if (!active(meal) || meal.analysis || !meal.hash) continue
+      const key = `${meal.id}:${meal.hash}:${meal.note}`
+      if (this.notified.has(key)) continue
+      if (await this.cached(meal.hash).catch(() => undefined)) candidates.push({ meal, key })
+    }
+    if (!candidates.length) return
+    candidates.forEach(c => this.notified.add(c.key))
+    try {
+      const response = await this.post(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ event: 'meals_pending', count: candidates.length, mealIds: candidates.map(c => c.meal.id) }),
+        signal: AbortSignal.timeout(10_000),
+      })
+      if (!response.ok) candidates.forEach(c => this.notified.delete(c.key))
+    } catch {
+      candidates.forEach(c => this.notified.delete(c.key))
+    }
+  }
   save(value: unknown) { return this.edit(value, false) }
   delete(value: unknown) { return this.edit(value, true) }
 
   private async edit(value: unknown, remove: boolean) {
     const input = value as Edit
     if (!input || typeof input !== 'object') throw Error('请检查餐次信息')
-    await this.commit(async current => {
+    const saved = await this.commit(async current => {
       const old = current.records.find(r => active(r) && r.id === input.id)
       if ((remove || input.id !== undefined) && (!old || old.updatedAt !== input.updatedAt))
         throw Error('这条饮食记录已更改，请重新打开后再试')
@@ -138,6 +212,7 @@ export class MealStore {
       return data([...current.records, { id, dateKey, mealType, capturedAt, fileStem, hash, note,
         analysis: null, updatedAt, deletedAt: null, zone }])
     })
+    if (!remove) void this.notifyPending(saved.records)
   }
 
   private async transfer(local: MealData, next: MealData, protect: boolean, files: CloudFiles) {
@@ -174,11 +249,15 @@ export class MealStore {
         await this.transfer(current, next, first || restore !== undefined, files)
         return next
       },
-      apply: (before, result, check) => this.commit(async current => {
-        check()
-        if (JSON.stringify(current) !== JSON.stringify(decode(before))) throw Error('同步期间餐次已更改，请重试')
-        return decode(result)
-      }, check),
+      apply: async (before, result, check) => {
+        const saved = await this.commit(async current => {
+          check()
+          if (JSON.stringify(current) !== JSON.stringify(decode(before))) throw Error('同步期间餐次已更改，请重试')
+          return decode(result)
+        }, check)
+        void this.notifyPending(saved.records)
+        return saved
+      },
     }
   }
 }

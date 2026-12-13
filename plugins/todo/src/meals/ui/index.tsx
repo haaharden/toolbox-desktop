@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PluginUIProps } from '@toolbox/sdk'
-import { Button, DatePicker, EmptyState } from '@toolbox/ui'
+import { Button, DatePicker, Dialog, EmptyState, Input } from '@toolbox/ui'
 import { Icon } from '../../ui/icons'
 import { errorText, muted } from '../../ui/shared'
 import { mealLabels, type Meal } from '../shared'
@@ -43,12 +43,61 @@ function MealTile({ meal, invoke, open }: Pick<PluginUIProps, 'invoke'> & { meal
   </button>
 }
 
+function WebhookDialog({ invoke, close }: Pick<PluginUIProps, 'invoke'> & { close: () => void }) {
+  const [status, setStatus] = useState<{ configured: boolean; host: string }>()
+  const [url, setUrl] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let live = true
+    void invoke('mealWebhookStatus').then(res => { if (live) setStatus(res as { configured: boolean; host: string }) },
+      err => { if (live) setError(errorText(err)) })
+    return () => { live = false }
+  }, [invoke])
+  async function run(task: () => Promise<void>) {
+    if (busy) return
+    setBusy(true); setError(''); setMessage('')
+    try { await task() } catch (err) { setError(errorText(err)) } finally { setBusy(false) }
+  }
+  return <Dialog open size="sm" onClose={() => { if (!busy) close() }} title="饮食分析 Webhook"
+    leading={<Icon name="spark" className="size-[18px] text-[var(--tb-warm)]" />}
+    footer={<div className="flex flex-wrap items-center justify-end gap-2">
+      {status?.configured && <Button tone="quiet" disabled={busy} className="mr-auto !text-[var(--tb-danger)]"
+        onClick={() => void run(async () => {
+          setStatus(await invoke('saveMealWebhook', '') as { configured: boolean; host: string })
+          setUrl(''); setMessage('已清除 Webhook')
+        })}>清除</Button>}
+      {status?.configured && <Button disabled={busy} onClick={() => void run(async () => {
+        const res = await invoke('testMealWebhook') as { count: number }
+        setMessage(res.count > 0 ? `已触发（当前 ${res.count} 条待分析）` : '已触发测试请求')
+      })}>测试触发</Button>}
+      <Button disabled={busy} onClick={close}>关闭</Button>
+      <Button tone="primary" disabled={busy || !url.trim()} onClick={() => void run(async () => {
+        setStatus(await invoke('saveMealWebhook', url) as { configured: boolean; host: string })
+        setUrl(''); setMessage('已加密保存，后续同步到新餐照将自动触发')
+      })}>保存</Button>
+    </div>}>
+    <div className="grid gap-3 text-[13.5px] leading-relaxed">
+      <div className={muted}>
+        {status?.configured ? `当前状态：已配置（${status.host || '已保存'}）` : '当前状态：未配置'}
+      </div>
+      <Input type="password" value={url} disabled={busy} placeholder="粘贴 Orca 自动化卡片上的 Webhook URL"
+        aria-label="Webhook URL" onChange={e => setUrl(e.currentTarget.value)} />
+      <p className={'m-0 text-[12.5px] ' + muted}>电脑端同步到新餐照后自动 POST 触发 Orca Bot；已由 Windows DPAPI 加密保存在本机，不会同步到云端。</p>
+      {message && <div role="status" className="text-[13px] text-[var(--tb-success)]">{message}</div>}
+      {error && <div role="alert" className="text-[13px] text-[var(--tb-danger)]">{error}</div>}
+    </div>
+  </Dialog>
+}
+
 export function Meals({ invoke, onEvent }: Pick<PluginUIProps, 'invoke' | 'onEvent'>) {
   const [items, setItems] = useState<Meal[]>()
   const [error, setError] = useState('')
   const [day, setDay] = useState('')
   const [page, setPage] = useState(0)
   const [entry, setEntry] = useState<Entry>()
+  const [webhookOpen, setWebhookOpen] = useState(false)
   const [revision, refresh] = useState(0)
   const top = useRef<HTMLDivElement>(null)
   useEffect(() => onEvent('mealsChanged', () => refresh(n => n + 1)), [onEvent])
@@ -89,10 +138,13 @@ export function Meals({ invoke, onEvent }: Pick<PluginUIProps, 'invoke' | 'onEve
         <div role="group" aria-label="日期范围" className="flex gap-0.5 rounded-[9px] bg-[var(--tb-surface-2)] p-0.5">
           <button type="button" data-meal-all className={filterButton} aria-pressed={!day} onClick={() => filter('')}>全部</button>
           <button type="button" data-meal-today className={filterButton} aria-pressed={day === today} onClick={() => filter(localDay(new Date()))}>今天</button>
-        </div>
+          {webhookOpen && <WebhookDialog invoke={invoke} close={() => setWebhookOpen(false)} />}
+  </div>
         <DatePicker compact clearable aria-label="按日期筛选" value={day} onChange={filter}
           placeholder="选择日期" className="w-[126px] !bg-[var(--tb-surface)]" />
-      </div>
+        {webhookOpen && <WebhookDialog invoke={invoke} close={() => setWebhookOpen(false)} />}
+  </div>
+      <Button tone="quiet" data-meal-webhook title="饮食分析 Webhook" onClick={() => setWebhookOpen(true)}><Icon name="spark" />Webhook</Button>
       <Button tone="warm" data-add-meal onClick={() => setEntry({ day, mode: 'edit' })}><Icon name="plus" />记录一餐</Button>
     </header>
 
@@ -109,19 +161,23 @@ export function Meals({ invoke, onEvent }: Pick<PluginUIProps, 'invoke' | 'onEve
             <div className="grid min-w-0 gap-[12px]" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, ' + tileWidth + '), 1fr))' }}>
               {group.meals.map(meal => <MealTile key={meal.id} meal={meal} invoke={invoke}
                 open={() => setEntry({ meal, day, mode: 'view' })} />)}
-            </div>
+              {webhookOpen && <WebhookDialog invoke={invoke} close={() => setWebhookOpen(false)} />}
+  </div>
           </section>)}
-      </div>}
+        {webhookOpen && <WebhookDialog invoke={invoke} close={() => setWebhookOpen(false)} />}
+  </div>}
     {!error && pages > 1 && <div className="mt-5 flex items-center justify-center gap-3">
       <Button disabled={!current} onClick={() => changePage(current - 1)}>上一页</Button>
       <span className={muted}>{current + 1} / {pages}</span>
       <Button disabled={current + 1 >= pages} onClick={() => changePage(current + 1)}>下一页</Button>
-    </div>}
+      {webhookOpen && <WebhookDialog invoke={invoke} close={() => setWebhookOpen(false)} />}
+  </div>}
     {entry && <MealDialog key={entry.mode} {...entry} setMode={mode => setEntry({ ...entry, mode })} invoke={invoke} close={() => setEntry(undefined)}
       saved={date => {
         setEntry(undefined)
         if (!entry.meal) filter(day || date !== today ? date : '')
         refresh(n => n + 1)
       }} />}
+    {webhookOpen && <WebhookDialog invoke={invoke} close={() => setWebhookOpen(false)} />}
   </div>
 }

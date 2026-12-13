@@ -26,12 +26,18 @@ const phone = {
     }, updatedAt: capture.capturedAt, deletedAt: null, zone: 'Asia/Shanghai' }],
 } satisfies MealData
 
-async function device() {
+async function device(post?: typeof fetch) {
   const dataDir = await mkdtemp(join(tmpdir(), 'toolbox-meals-'))
   roots.push(dataDir)
   const edited = vi.fn(), emit = vi.fn()
-  const ctx = { dataDir, emit, cloud: { active: () => true, edited } } as unknown as PluginHostContext
-  const store = new MealStore(ctx, dataDir)
+  const bag = new Map<string, string>()
+  const secrets = {
+    get: async (k: string) => bag.get(k),
+    set: async (k: string, v: string) => { bag.set(k, v) },
+    delete: async (k: string) => { bag.delete(k) },
+  }
+  const ctx = { dataDir, emit, secrets, cloud: { active: () => true, edited } } as unknown as PluginHostContext
+  const store = new MealStore(ctx, dataDir, post)
   await store.start()
   const adapter = store.adapter()
   return { dataDir, ctx, edited, emit, store, adapter,
@@ -153,4 +159,25 @@ it('refuses to publish invalid UTF-8 in a local note', async () => {
   await writeFile(join(a.dataDir, 'meals.json'), bytes)
   await expect(a.sync([], cloud, true)).rejects.toThrow()
   expect(cloud.put).not.toHaveBeenCalled()
+})
+
+it('validates meal webhook URL and notifies once when new unanalyzed meals sync in', async () => {
+  const post = vi.fn(async () => new Response('ok', { status: 200 })) as unknown as typeof fetch
+  const a = await device(post), cloud = drive()
+  await expect(a.store.saveWebhook('http://example.com/hook')).rejects.toThrow('HTTPS')
+  expect(await a.store.saveWebhook('https://hooks.example.test/orca/abc')).toEqual({ configured: true, host: 'hooks.example.test' })
+  cloud.entries.set('b-' + hash, image)
+  const pending: MealData = {
+    version: 1,
+    records: [{ ...phone.records[0]!, id: 'pending1', analysis: null }],
+  }
+  await a.sync([pending], cloud, true)
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+  const [, init] = (post as unknown as ReturnType<typeof vi.fn>).mock.calls[0]!
+  expect(JSON.parse(String(init.body))).toEqual({ event: 'meals_pending', count: 1, mealIds: ['pending1'] })
+  // Re-syncing the same unchanged meal must not re-fire the webhook.
+  await a.sync([pending], cloud)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  expect(post).toHaveBeenCalledTimes(1)
+  expect(await a.store.saveWebhook('')).toEqual({ configured: false, host: '' })
 })
