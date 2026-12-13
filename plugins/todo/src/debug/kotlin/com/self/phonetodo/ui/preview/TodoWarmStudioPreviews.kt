@@ -515,8 +515,9 @@ private fun RenderPlanEditorSheetPreview(mode: ThemeMode) {
             PlanEditorSheet(
                 draft = samplePlan,
                 isCategory = false,
+                allPlans = plans,
                 onDismiss = {},
-                onSave = { _, _, _, _ -> },
+                onSave = {},
                 onRequestDelete = {},
             )
         },

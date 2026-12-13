@@ -133,6 +133,63 @@ object JournalEngine {
             .filter { it.isNotEmpty() }
             .joinToString(" · ")
 
+    data class StructuredReflection(
+        val sections: Map<String, String>,
+        val extraOrder: List<String>,
+        val freeText: String,
+    )
+
+    private val HEADING_REGEX = Regex("""^###\s+(.+?)\s*$""")
+    private val SENTENCE_PUNCT = Regex("""[？?。！!]""")
+
+    fun parseReflectionSubTopics(prompt: String): List<String> {
+        val lines = prompt.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
+        val structured = lines.size >= 2 || (lines.size == 1 && lines[0].length <= 16 && !SENTENCE_PUNCT.containsMatchIn(lines[0]))
+        return if (structured) lines else emptyList()
+    }
+
+    fun parseStructuredReflection(content: String, subTopics: List<String>): StructuredReflection {
+        val buf = LinkedHashMap<String, MutableList<String>>()
+        val extraOrder = mutableListOf<String>()
+        val freeLines = mutableListOf<String>()
+        var current: String? = null
+        for (rawLine in content.replace("\r\n", "\n").replace("\r", "\n").split('\n')) {
+            val match = HEADING_REGEX.matchEntire(rawLine)
+            if (match != null) {
+                val heading = match.groupValues[1]
+                current = heading
+                if (heading !in buf) {
+                    buf[heading] = mutableListOf()
+                    if (heading !in subTopics) extraOrder.add(heading)
+                }
+            } else if (current != null) {
+                buf.getValue(current).add(rawLine)
+            } else {
+                freeLines.add(rawLine)
+            }
+        }
+        val sections = buf.mapValues { (_, lines) -> lines.joinToString("\n").trim() }
+        return StructuredReflection(sections = sections, extraOrder = extraOrder, freeText = freeLines.joinToString("\n").trim())
+    }
+
+    fun serializeStructuredReflection(
+        subTopics: List<String>,
+        extraOrder: List<String>,
+        sections: Map<String, String>,
+        freeText: String,
+    ): String {
+        val blocks = mutableListOf<String>()
+        val trimmedFree = freeText.trim()
+        if (trimmedFree.isNotEmpty()) blocks.add(trimmedFree)
+        val seen = mutableSetOf<String>()
+        for (heading in subTopics + extraOrder) {
+            if (!seen.add(heading)) continue
+            val body = sections[heading]?.trim().orEmpty()
+            if (body.isNotEmpty()) blocks.add("### $heading\n$body")
+        }
+        return blocks.joinToString("\n\n")
+    }
+
     /**
      * Inserts a reflection template at [cursorIndex] and positions the cursor right under the
      * first prompt heading so the user can start writing immediately.

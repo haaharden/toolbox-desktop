@@ -130,10 +130,10 @@ class ReminderScheduler(
             val habit = item.habitId
             val posted = NotificationHelper.showMemoTidyNotification(
                 context,
-                if (habit == null) "今晚反思" else "习惯打卡",
+                if (habit == null) "今晚反思" else "周期计划提醒",
                 if (habit == null) "记录今天的反思" else item.title,
                 if (habit == null) DAILY_REQ_CODE else requestCodeFor("habit:$habit"),
-                if (habit == null) "reflections" else "today",
+                if (habit == null) "reflections" else "plans",
             )
             if (posted) {
                 settings.update { current ->

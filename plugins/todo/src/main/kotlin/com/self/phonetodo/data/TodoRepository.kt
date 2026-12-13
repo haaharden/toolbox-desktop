@@ -617,8 +617,10 @@ class TodoRepository internal constructor(private val dataDir: File, private val
         name: String,
         frequencyKind: HabitFrequencyKind = HabitFrequencyKind.DAILY,
         weekdays: List<Int> = emptyList(),
+        monthDays: List<Int> = emptyList(),
         weeklyTarget: Int = 3,
         reminderTime: String? = null,
+        strongAlert: Boolean = false,
         color: String = "pine",
         rewardPoints: Int = 0,
     ): Habit? {
@@ -631,8 +633,10 @@ class TodoRepository internal constructor(private val dataDir: File, private val
             rewardPoints = rewardPoints,
             frequencyKind = frequencyKind,
             weekdays = if (frequencyKind == HabitFrequencyKind.WEEKDAYS) ReminderCalculator.normalizeWeekdays(weekdays) else emptyList(),
+            monthDays = if (frequencyKind == HabitFrequencyKind.MONTHLY) PlannerEngine.normalizeMonthDays(monthDays) else emptyList(),
             weeklyTarget = weeklyTarget.coerceIn(1, 7),
             reminderTime = reminderTime?.takeIf { it.isNotBlank() },
+            strongAlert = strongAlert,
             color = color.ifBlank { "pine" },
             completedDates = emptyList(),
             checkUpdatedAt = emptyMap(),
@@ -665,6 +669,11 @@ class TodoRepository internal constructor(private val dataDir: File, private val
                             } else {
                                 emptyList()
                             },
+                            monthDays = if (habit.frequencyKind == HabitFrequencyKind.MONTHLY) {
+                                PlannerEngine.normalizeMonthDays(habit.monthDays)
+                            } else {
+                                emptyList()
+                            },
                             weeklyTarget = habit.weeklyTarget.coerceIn(1, 7),
                             updatedAt = monotonicTs(now, existing.effectiveTs()),
                         )
@@ -676,7 +685,7 @@ class TodoRepository internal constructor(private val dataDir: File, private val
         }
     }
 
-    fun toggleHabitCheck(habitId: String, dayKey: String, now: Long = System.currentTimeMillis()): Boolean {
+    fun toggleHabitCheck(habitId: String, dayKey: String, now: Long = System.currentTimeMillis(), allowAnyDay: Boolean = false): Boolean {
         val parsedDay = runCatching { LocalDate.parse(dayKey) }.getOrNull() ?: return false
         val (next, done) = synchronized(lock) {
             val current = _data.value
@@ -688,7 +697,7 @@ class TodoRepository internal constructor(private val dataDir: File, private val
                     val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
                     if (parsedDay.isAfter(today)) return false
                 }
-                if (!PlannerEngine.isHabitScheduledOnDay(habit, dayKey)) return false
+                if (!allowAnyDay && !PlannerEngine.isHabitScheduledOnDay(habit, dayKey)) return false
             }
             val updated = habit.copy(
                 completedDates = if (done) (habit.completedDates + dayKey).distinct().sorted() else habit.completedDates - dayKey,
@@ -1050,15 +1059,21 @@ class TodoRepository internal constructor(private val dataDir: File, private val
         rewardPoints: Int = 0,
         milestones: List<PlanMilestone> = emptyList(),
         parentId: String? = null,
+        stage: String? = null,
+        weight: String? = null,
     ): Plan? {
         val trimmed = title.trim()
         if (trimmed.isEmpty()) return null
         val now = System.currentTimeMillis()
         var created: Plan? = null
         updateData { current ->
+            val active = current.activePlans()
+            val byId = active.associateBy { it.id }
+            // Allow up to 3 levels: Theme (1) -> Sub-theme (2) -> Plan (3).
             val resolvedParentId = parentId?.let { pid ->
-                val p = current.activePlans().firstOrNull { it.id == pid }
-                p?.parentId ?: p?.id
+                val p = byId[pid] ?: return@let null
+                val grand = p.parentId?.let { byId[it] }
+                if (grand?.parentId != null) grand.id else p.id
             }
             val plan = Plan(
                 id = "pl_${UUID.randomUUID()}",
@@ -1071,11 +1086,13 @@ class TodoRepository internal constructor(private val dataDir: File, private val
                 horizonType = horizonType,
                 periodKey = if (horizonType == PlanHorizonType.OPEN) null else periodKey?.takeIf { it.isNotBlank() },
                 color = color.ifBlank { "pine" },
-                pinned = if (resolvedParentId != null) false else pinned,
+                pinned = pinned,
                 manualProgress = null,
                 milestones = milestones,
+                stage = stage,
+                weight = weight,
                 rewardPoints = rewardPoints,
-                sortOrder = leadingOrder(current.activePlans().filter { it.status != PlanStatus.ARCHIVED && it.parentId == resolvedParentId }.mapNotNull { it.sortOrder }),
+                sortOrder = leadingOrder(active.filter { it.status != PlanStatus.ARCHIVED && it.parentId == resolvedParentId }.mapNotNull { it.sortOrder }),
                 createdAt = now,
                 updatedAt = now,
                 deletedAt = null,
@@ -1132,37 +1149,48 @@ class TodoRepository internal constructor(private val dataDir: File, private val
             }
 
             var autoCompletedParentTitle: String? = null
-            if (target.parentId == null && nextDone) {
-                updatedPlans = updatedPlans.map { child ->
-                    if (child.deletedAt == null && child.parentId == target.id && !child.isCompleted()) {
-                        child.copy(done = true, doneAt = now, status = PlanStatus.COMPLETED, updatedAt = monotonicTs(now, child.effectiveTs()))
-                    } else {
-                        child
+            if (nextDone) {
+                // Cascade completion down to all active descendants
+                val toComplete = mutableSetOf(target.id)
+                var grew = true
+                while (grew) {
+                    grew = false
+                    for (p in updatedPlans) {
+                        if (p.deletedAt == null && p.parentId in toComplete && p.id !in toComplete) {
+                            toComplete.add(p.id)
+                            grew = true
+                        }
                     }
                 }
-            } else if (target.parentId != null) {
-                val pid = target.parentId
-                val parent = updatedPlans.firstOrNull { it.deletedAt == null && it.id == pid }
-                if (parent != null) {
+                updatedPlans = updatedPlans.map { p ->
+                    if (p.id in toComplete && p.id != planId && !p.isCompleted()) {
+                        p.copy(done = true, doneAt = now, status = PlanStatus.COMPLETED, updatedAt = monotonicTs(now, p.effectiveTs()))
+                    } else p
+                }
+                // Cascade completion up to ancestors when all siblings are done
+                var pid = target.parentId
+                while (pid != null) {
+                    val parent = updatedPlans.firstOrNull { it.deletedAt == null && it.id == pid } ?: break
                     val siblings = updatedPlans.filter { it.deletedAt == null && it.parentId == pid }
-                    if (nextDone && siblings.isNotEmpty() && siblings.all { it.isCompleted() } && !parent.isCompleted()) {
-                        autoCompletedParentTitle = parent.title
+                    if (siblings.isNotEmpty() && siblings.all { it.isCompleted() } && !parent.isCompleted()) {
+                        if (autoCompletedParentTitle == null) autoCompletedParentTitle = parent.title
                         updatedPlans = updatedPlans.map { item ->
-                            if (item.id == pid) {
-                                item.copy(done = true, doneAt = now, status = PlanStatus.COMPLETED, updatedAt = monotonicTs(now, item.effectiveTs()))
-                            } else {
-                                item
-                            }
+                            if (item.id == pid) item.copy(done = true, doneAt = now, status = PlanStatus.COMPLETED, updatedAt = monotonicTs(now, item.effectiveTs())) else item
                         }
-                    } else if (!nextDone && parent.isCompleted()) {
+                        pid = parent.parentId
+                    } else break
+                }
+            } else {
+                // Reopen completed ancestors
+                var pid = target.parentId
+                while (pid != null) {
+                    val parent = updatedPlans.firstOrNull { it.deletedAt == null && it.id == pid } ?: break
+                    if (parent.isCompleted()) {
                         updatedPlans = updatedPlans.map { item ->
-                            if (item.id == pid) {
-                                item.copy(done = false, doneAt = null, status = PlanStatus.ACTIVE, updatedAt = monotonicTs(now, item.effectiveTs()))
-                            } else {
-                                item
-                            }
+                            if (item.id == pid) item.copy(done = false, doneAt = null, status = PlanStatus.ACTIVE, updatedAt = monotonicTs(now, item.effectiveTs())) else item
                         }
-                    }
+                        pid = parent.parentId
+                    } else break
                 }
             }
 
@@ -1388,15 +1416,43 @@ class TodoRepository internal constructor(private val dataDir: File, private val
         }
     }
 
+    fun updatePeriodFocus(stage: String, text: String) {
+        val now = System.currentTimeMillis()
+        val trimmed = text.trim()
+        updateData { current ->
+            val prev = current.stageFocus
+            val nextFocus = if (stage == "now") {
+                prev.copy(text = trimmed, updatedAt = monotonicTs(now, prev.updatedAt))
+            } else {
+                val prefix = "$stage:"
+                val others = prev.guardrails.filterNot { it.startsWith(prefix) }
+                val nextGuardrails = if (trimmed.isNotEmpty()) others + (prefix + trimmed) else others
+                prev.copy(guardrails = nextGuardrails, updatedAt = monotonicTs(now, prev.updatedAt))
+            }
+            current.copy(stageFocus = nextFocus)
+        }
+    }
+
     fun deletePlan(planId: String): Plan? {
         var previous: Plan? = null
         val now = System.currentTimeMillis()
         updateData { current ->
             val target = current.activePlans().firstOrNull { it.id == planId } ?: return@updateData current
             previous = target
+            val toDelete = mutableSetOf(planId)
+            var grew = true
+            while (grew) {
+                grew = false
+                for (p in current.plans) {
+                    if (p.deletedAt == null && p.parentId in toDelete && p.id !in toDelete) {
+                        toDelete.add(p.id)
+                        grew = true
+                    }
+                }
+            }
             current.copy(
                 plans = current.plans.map { p ->
-                    if (p.id == planId || (p.deletedAt == null && p.parentId == planId)) {
+                    if (p.id in toDelete) {
                         val at = monotonicTs(now, p.effectiveTs())
                         p.copy(deletedAt = at, updatedAt = at)
                     } else {

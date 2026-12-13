@@ -1845,26 +1845,36 @@ private fun TodoPluginRoot(
             PlanEditorSheet(
                 draft = liveDraft,
                 isCategory = liveDraft.parentId == null,
+                allPlans = activePlans,
                 onDismiss = { editingPlanDraft = null },
-                onSave = { title, note, points, milestones ->
+                onSave = { result ->
                     if (liveDraft.id.isEmpty()) {
                         val created = plugin.todoRepository.addPlan(
-                            title = title,
-                            note = note,
-                            parentId = liveDraft.parentId,
-                            rewardPoints = points,
-                            milestones = milestones,
+                            title = result.title,
+                            note = result.note,
+                            parentId = result.parentId,
+                            color = result.color,
+                            pinned = result.pinned,
+                            rewardPoints = result.rewardPoints,
+                            milestones = result.milestones,
+                            stage = result.stage,
+                            weight = result.weight,
                         )
-                        if (liveDraft.parentId == null && created != null) {
+                        if (result.parentId == null && created != null) {
                             selectedPlanCategoryId = created.id
                         }
                     } else {
                         plugin.todoRepository.updatePlan(liveDraft.id) { current ->
                             current.copy(
-                                title = editedField(liveDraft.title, title.trim(), current.title),
-                                note = editedField(liveDraft.note, note.trim(), current.note),
-                                rewardPoints = editedField(liveDraft.rewardPoints, points, current.rewardPoints),
-                                milestones = editedField(liveDraft.milestones, milestones, current.milestones),
+                                title = editedField(liveDraft.title, result.title.trim(), current.title),
+                                note = editedField(liveDraft.note, result.note.trim(), current.note),
+                                rewardPoints = editedField(liveDraft.rewardPoints, result.rewardPoints, current.rewardPoints),
+                                milestones = editedField(liveDraft.milestones, result.milestones, current.milestones),
+                                parentId = editedField(liveDraft.parentId, result.parentId, current.parentId),
+                                stage = editedField(liveDraft.stage, result.stage, current.stage),
+                                weight = editedField(liveDraft.weight, result.weight, current.weight),
+                                color = editedField(liveDraft.color, result.color, current.color),
+                                pinned = editedField(liveDraft.pinned, result.pinned, current.pinned),
                             )
                         }
                     }

@@ -419,6 +419,23 @@ object PlannerEngine {
     // Habits (Daily / Specific Weekdays / Flexible Weekly Count)
     // -------------------------------------------------------------------------
 
+    fun normalizeMonthDays(days: List<Int>): List<Int> {
+        val valid = days.filter { it == -1 || it in 1..31 }.distinct()
+        val normals = valid.filter { it > 0 }.sorted()
+        return if (-1 in valid) normals + (-1) else normals
+    }
+
+    fun isMonthDayDue(monthDays: List<Int>, dayKey: String): Boolean {
+        val date = parseDayKeyOrNull(dayKey) ?: return false
+        val lastDay = date.lengthOfMonth()
+        val d = date.dayOfMonth
+        val targets = if (monthDays.isEmpty()) listOf(1) else monthDays
+        return targets.any { target -> target == d || (d == lastDay && (target == -1 || target > lastDay)) }
+    }
+
+    fun isHabitCompletedInMonth(habit: Habit, monthKey: String): Boolean =
+        habit.completedDates.any { it.startsWith(monthKey) }
+
     fun isHabitScheduledOnDay(habit: Habit, dayKey: String): Boolean {
         if (habit.deletedAt != null || habit.archived) return false
         return when (habit.frequencyKind) {
@@ -427,6 +444,7 @@ object PlannerEngine {
                 if (habit.weekdays.isEmpty()) true else weekdayOfDayKey(dayKey) in habit.weekdays
             }
             HabitFrequencyKind.WEEKLY_COUNT -> true
+            HabitFrequencyKind.MONTHLY -> isMonthDayDue(habit.monthDays, dayKey)
         }
     }
 
@@ -437,9 +455,31 @@ object PlannerEngine {
         return habit.completedDates.count { it in weekDays }
     }
 
+    fun habitMonthlyStreak(habit: Habit, referenceDayKey: String): Int {
+        val ref = parseDayKeyOrNull(referenceDayKey) ?: return 0
+        var ym = java.time.YearMonth.from(ref)
+        var streak = 0
+        if (isHabitCompletedInMonth(habit, ym.toString())) {
+            streak = 1
+        }
+        ym = ym.minusMonths(1)
+        repeat(24) {
+            if (isHabitCompletedInMonth(habit, ym.toString())) {
+                streak++
+                ym = ym.minusMonths(1)
+            } else {
+                return streak
+            }
+        }
+        return streak
+    }
+
     fun habitStreak(habit: Habit, referenceDayKey: String): Int {
         if (habit.frequencyKind == HabitFrequencyKind.WEEKLY_COUNT) {
             return habitWeeklyStreak(habit, weekKeyOfDay(referenceDayKey))
+        }
+        if (habit.frequencyKind == HabitFrequencyKind.MONTHLY) {
+            return habitMonthlyStreak(habit, referenceDayKey)
         }
         val doneSet = habit.completedDates.toHashSet()
         var cursor = referenceDayKey
@@ -494,10 +534,15 @@ object PlannerEngine {
                 sorted.isEmpty() || sorted.size == 7 -> "每天"
                 sorted == listOf(1, 2, 3, 4, 5) -> "工作日"
                 sorted == listOf(6, 0) -> "周末"
-                else -> "周${sorted.joinToString("、") { WEEKDAY_NAMES[it] }}"
+                else -> "每周${sorted.joinToString("、") { WEEKDAY_NAMES[it] }}"
             }
         }
         HabitFrequencyKind.WEEKLY_COUNT -> "每周 ${habit.weeklyTarget.coerceAtLeast(1)} 次"
+        HabitFrequencyKind.MONTHLY -> {
+            val normalized = normalizeMonthDays(habit.monthDays)
+            if (normalized.isEmpty()) "每月 1 日"
+            else "每月 " + normalized.joinToString("、") { if (it == -1) "月末" else "${it}日" }
+        }
     }
 
     fun habitStatusChip(habit: Habit, dayKey: String): HabitStatusChip {
@@ -506,6 +551,10 @@ object PlannerEngine {
             val done = habitWeeklyCompletedCount(habit, weekKeyOfDay(dayKey))
             val target = habit.weeklyTarget.coerceAtLeast(1)
             return HabitStatusChip(text = "本周 $done/$target", met = done >= target)
+        }
+        if (habit.frequencyKind == HabitFrequencyKind.MONTHLY) {
+            val doneMonth = isHabitCompletedInMonth(habit, dayKey.take(7))
+            return HabitStatusChip(text = if (doneMonth) "本月已完成" else describeHabitFrequency(habit), met = doneMonth)
         }
         val streak = habitStreak(habit, dayKey)
         return if (streak > 0) {
@@ -517,12 +566,13 @@ object PlannerEngine {
 
     fun habitDaySummary(habits: List<Habit>, dayKey: String): HabitDaySummary {
         val wk = weekKeyOfDay(dayKey)
+        val mk = dayKey.take(7)
         val scheduled = habits.filter { isHabitScheduledOnDay(it, dayKey) }
         val completed = scheduled.count { h ->
-            if (h.frequencyKind == HabitFrequencyKind.WEEKLY_COUNT) {
-                isHabitDoneOnDay(h, dayKey) || habitWeeklyCompletedCount(h, wk) >= h.weeklyTarget.coerceAtLeast(1)
-            } else {
-                isHabitDoneOnDay(h, dayKey)
+            when (h.frequencyKind) {
+                HabitFrequencyKind.WEEKLY_COUNT -> isHabitDoneOnDay(h, dayKey) || habitWeeklyCompletedCount(h, wk) >= h.weeklyTarget.coerceAtLeast(1)
+                HabitFrequencyKind.MONTHLY -> isHabitCompletedInMonth(h, mk)
+                else -> isHabitDoneOnDay(h, dayKey)
             }
         }
         return HabitDaySummary(

@@ -103,6 +103,7 @@ enum class HabitFrequencyKind {
     @SerialName("daily") DAILY,
     @SerialName("weekdays") WEEKDAYS,
     @SerialName("weeklyCount") WEEKLY_COUNT,
+    @SerialName("monthly") MONTHLY,
 }
 
 @Serializable
@@ -112,10 +113,13 @@ data class Habit(
     val frequencyKind: HabitFrequencyKind = HabitFrequencyKind.DAILY,
     /** 0 = Sunday, 1 = Monday ... 6 = Saturday */
     val weekdays: List<Int> = emptyList(),
+    /** 1..31 for day of month, or -1 for last day of month (when frequencyKind == MONTHLY) */
+    val monthDays: List<Int> = emptyList(),
     /** Target count per week (1..7) when frequencyKind == WEEKLY_COUNT */
     val weeklyTarget: Int = 3,
-    /** Optional daily reminder time "HH:MM" */
+    /** Optional daily/periodic reminder time "HH:MM" */
     val reminderTime: String? = null,
+    val strongAlert: Boolean = false,
     val color: String = "pine",
     /** Sorted unique "YYYY-MM-DD" dates when completed */
     val completedDates: List<String> = emptyList(),

@@ -11,6 +11,7 @@ internal data class DailyReminder(
     val time: String,
     val at: Long,
     val mealType: MealType? = null,
+    val strongAlert: Boolean = false,
 )
 
 /** Prunes stale day markers and rearms a meal reminder if shifted to a later still-future time today. */
@@ -96,14 +97,15 @@ internal fun dailyReminders(
     zone: ZoneId,
 ): List<DailyReminder> = buildList {
     val key = day.toString()
-    fun reminder(id: String?, title: String, time: String?) {
+    fun reminder(id: String?, title: String, time: String?, strongAlert: Boolean = false) {
         val clock = time?.let { runCatching { LocalTime.parse(it) }.getOrNull() } ?: return
         add(
             DailyReminder(
-                id,
-                title,
-                time,
-                day.atTime(clock).atZone(zone).toInstant().toEpochMilli(),
+                habitId = id,
+                title = title,
+                time = time,
+                at = day.atTime(clock).atZone(zone).toInstant().toEpochMilli(),
+                strongAlert = strongAlert,
             )
         )
     }
@@ -123,8 +125,11 @@ internal fun dailyReminders(
                         habit,
                         PlannerEngine.weekKeyOfDay(key),
                     ) < habit.weeklyTarget.coerceAtLeast(1)
+                HabitFrequencyKind.MONTHLY ->
+                    PlannerEngine.isHabitScheduledOnDay(habit, key) &&
+                        !PlannerEngine.isHabitCompletedInMonth(habit, key.take(7))
             }
-        if (due) reminder(habit.id, habit.name, habit.reminderTime)
+        if (due) reminder(habit.id, habit.name, habit.reminderTime, habit.strongAlert)
     }
     val activeTopics = journals.reflectionTopics.filter { !it.archived && it.deletedAt == null }
     val todayEntries = journals.activeEntries().filter { it.dateKey == key && it.content.isNotBlank() }

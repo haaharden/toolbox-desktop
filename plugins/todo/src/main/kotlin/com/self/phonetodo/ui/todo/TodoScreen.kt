@@ -44,6 +44,10 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.UnfoldLess
+import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -110,6 +114,14 @@ import java.util.Locale
 
 private val WEEKDAY_CN = arrayOf("日", "一", "二", "三", "四", "五", "六")
 
+private fun maskTodoPreview(text: String, keepChars: Int = 4): String {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return ""
+    val cps = trimmed.codePoints().toArray()
+    if (cps.size <= keepChars) return trimmed
+    return String(cps, 0, keepChars) + "···"
+}
+
 @Composable
 internal fun TodoScreen(
     data: TodoData,
@@ -138,13 +150,15 @@ internal fun TodoScreen(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
+    val studio = MaterialTheme.studioColors
     var showManualEntry by rememberSaveable { mutableStateOf(false) }
     var doneExpanded by rememberSaveable { mutableStateOf(false) }
+    var tasksFolded by rememberSaveable { mutableStateOf(false) }
+    var privacyPeek by rememberSaveable { mutableStateOf(false) }
 
-    val clampedRange = range.coerceIn(0, 2)
-    val pagerState = rememberPagerState(initialPage = clampedRange, pageCount = { 3 })
+    val clampedRange = range.coerceIn(0, 1)
+    val pagerState = rememberPagerState(initialPage = clampedRange, pageCount = { 2 })
     val todayListState = rememberLazyListState()
-    val weekListState = rememberLazyListState()
     val futureListState = rememberLazyListState()
 
     // Sync user swipe -> external range state
@@ -158,7 +172,7 @@ internal fun TodoScreen(
             }
     }
 
-    // Sync external range updates (e.g., deep link to Today, or tapping "本周 N") -> pager
+    // Sync external range updates (e.g., deep link to Today, or tapping "未来 N") -> pager
     LaunchedEffect(clampedRange) {
         if (pagerState.currentPage != clampedRange && !pagerState.isScrollInProgress) {
             pagerState.animateScrollToPage(clampedRange)
@@ -166,7 +180,7 @@ internal fun TodoScreen(
     }
 
     LaunchedEffect(pagerState.currentPage, today) {
-        selectDay(PlannerEngine.shiftDayKey(today, listOf(0L, 1L, 15L)[pagerState.currentPage.coerceIn(0, 2)]))
+        selectDay(PlannerEngine.shiftDayKey(today, if (pagerState.currentPage == 0) 0L else 1L))
     }
 
     val activeTodos = remember(data) { data.activeTodos() }
@@ -175,21 +189,22 @@ internal fun TodoScreen(
     val todayDate = remember(today) { PlannerEngine.parseDayKey(today) }
 
     val groupedPending = remember(activeTodos, today) {
-        val buckets = Array(3) { mutableListOf<Todo>() }
+        val todayList = mutableListOf<Todo>()
+        val futureList = mutableListOf<Todo>()
         for (task in activeTodos) {
             if (!task.done) {
                 val idx = PlannerEngine.todoRangeIndex(task, today, byId)
-                buckets[idx].add(task)
+                if (idx == 0) todayList.add(task) else futureList.add(task)
             }
         }
-        buckets.map { list ->
-            PlannerEngine.sortPendingTodosForView(list, byId)
-        }
+        listOf(
+            PlannerEngine.sortPendingTodosForView(todayList, byId),
+            PlannerEngine.sortPendingTodosForView(futureList, byId),
+        )
     }
 
     val todayPending = groupedPending[0]
-    val weekPending = groupedPending[1]
-    val futurePending = groupedPending[2]
+    val futurePending = groupedPending[1]
 
     val overdueTodos = remember(todayPending, todayDate, byId) {
         todayPending.filter { task ->
@@ -204,49 +219,28 @@ internal fun TodoScreen(
             .sortedByDescending { it.doneAt ?: it.updatedAt }
     }
 
-    fun buildSectionsForRange(targetRange: Int, source: List<Todo>): List<Pair<String, List<Todo>>> {
+    val futureSections = remember(futurePending, today, todayDate, byId) {
         val map = LinkedHashMap<String, MutableList<Todo>>()
-        val sorted = PlannerEngine.sortPendingTodosForView(source, byId)
+        val sorted = PlannerEngine.sortPendingTodosForView(futurePending, byId)
         val tomorrowKey = PlannerEngine.shiftDayKey(today, 1)
+        val weekEndKey = PlannerEngine.shiftDayKey(today, 7)
         val thisMonthPrefix = today.take(7)
         for (task in sorted) {
             val dateStr = PlannerEngine.effectiveTodoDay(task, byId)
             val parsed = PlannerEngine.parseDayKeyOrNull(dateStr)
             val label = when {
                 parsed == null || dateStr == null -> "未定日期"
-                targetRange == 1 -> if (dateStr == tomorrowKey) {
-                    "明天 · ${parsed.monthValue}月${parsed.dayOfMonth}日"
-                } else {
-                    "周${WEEKDAY_CN[ReminderCalculator.toDeskWeekday(parsed.dayOfWeek)]} · ${parsed.monthValue}月${parsed.dayOfMonth}日"
-                }
-                else -> if (dateStr.startsWith(thisMonthPrefix)) {
-                    "本月"
-                } else {
-                    "更远 · ${dateStr.take(7)}"
-                }
+                dateStr == tomorrowKey -> "明天 · ${parsed.monthValue}月${parsed.dayOfMonth}日"
+                dateStr <= weekEndKey -> "近七日"
+                dateStr.startsWith(thisMonthPrefix) -> "本月"
+                else -> "更远 · ${dateStr.take(7)}"
             }
             map.getOrPut(label) { mutableListOf() }.add(task)
         }
-        return map.entries.map { it.key to it.value.toList() }
+        map.entries.map { it.key to it.value.toList() }
     }
 
-    val weekSections = remember(weekPending, today, todayDate, byId) {
-        buildSectionsForRange(1, weekPending)
-    }
-    val futureSections = remember(futurePending, today, todayDate, byId) {
-        buildSectionsForRange(2, futurePending)
-    }
-
-    val scheduledHabits = remember(data, today) {
-        data.activeHabits()
-            .filter { PlannerEngine.isHabitScheduledOnDay(it, today) }
-            .sortedWith(compareBy<Habit> { it.sortOrder ?: Int.MAX_VALUE }.thenBy { it.createdAt })
-    }
-    val habitSummary = remember(scheduledHabits, today) {
-        PlannerEngine.habitDaySummary(scheduledHabits, today)
-    }
-
-    val liveSegmentProgress = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 2f)
+    val liveSegmentProgress = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
 
     Column(
         modifier = Modifier
@@ -265,7 +259,6 @@ internal fun TodoScreen(
                 progress = liveSegmentProgress,
                 tabs = listOf(
                     "今日" to todayPending.size,
-                    "本周" to weekPending.size,
                     "未来" to futurePending.size,
                 ),
                 onSelectTab = { idx ->
@@ -277,12 +270,64 @@ internal fun TodoScreen(
             )
 
             Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (privacyPeek) studio.terracotta.copy(alpha = if (studio.isDark) 0.22f else 0.14f) else studio.surfaceSubtle,
+                contentColor = if (privacyPeek) studio.terracotta else colors.onSurfaceVariant,
+                border = BorderStroke(0.5.dp, if (privacyPeek) studio.terracotta.copy(alpha = 0.5f) else colors.outlineVariant),
+                modifier = Modifier
+                    .size(36.dp)
+                    .applePress(
+                        scaleDown = 0.92f,
+                        hapticTick = false,
+                        onClick = {
+                            TodoHaptics.tick(view)
+                            privacyPeek = !privacyPeek
+                        },
+                    ),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (privacyPeek) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        contentDescription = if (privacyPeek) "恢复完整显示" else "防窥简显（只看前4字）",
+                        tint = if (privacyPeek) studio.terracotta else colors.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (tasksFolded) colors.primaryContainer else studio.surfaceSubtle,
+                contentColor = if (tasksFolded) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                border = BorderStroke(0.5.dp, if (tasksFolded) colors.primary.copy(alpha = 0.45f) else colors.outlineVariant),
+                modifier = Modifier
+                    .size(36.dp)
+                    .applePress(
+                        scaleDown = 0.92f,
+                        hapticTick = false,
+                        onClick = {
+                            TodoHaptics.tick(view)
+                            tasksFolded = !tasksFolded
+                        },
+                    ),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (tasksFolded) Icons.Rounded.UnfoldMore else Icons.Rounded.UnfoldLess,
+                        contentDescription = if (tasksFolded) "展开待办" else "一键折叠待办",
+                        tint = if (tasksFolded) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
+            Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = colors.primary,
                 contentColor = colors.onPrimary,
                 shadowElevation = 0.dp,
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(40.dp)
                     .applePress(
                         scaleDown = 0.92f,
                         hapticTick = false,
@@ -308,11 +353,7 @@ internal fun TodoScreen(
             beyondViewportPageCount = 1,
             modifier = Modifier.fillMaxSize(),
         ) { page ->
-            val pageListState = when (page) {
-                0 -> todayListState
-                1 -> weekListState
-                else -> futureListState
-            }
+            val pageListState = if (page == 0) todayListState else futureListState
             LazyColumn(
                 state = pageListState,
                 modifier = Modifier.fillMaxSize(),
@@ -344,10 +385,19 @@ internal fun TodoScreen(
                         if (todayPending.isEmpty()) {
                             EmptyTodoCard(
                                 doneCount = todayCompleted.size,
-                                weekCount = weekPending.size,
-                                onGoWeek = {
+                                futureCount = futurePending.size,
+                                onGoFuture = {
                                     onRangeChange(1)
                                     scope.launch { pagerState.animateScrollToPage(1) }
+                                },
+                            )
+                        } else if (tasksFolded) {
+                            FoldedTodoSummaryCard(
+                                label = "待办已折叠",
+                                count = todayPending.size,
+                                onExpand = {
+                                    TodoHaptics.tick(view)
+                                    tasksFolded = false
                                 },
                             )
                         } else {
@@ -358,6 +408,7 @@ internal fun TodoScreen(
                                 todayKey = today,
                                 todayDate = todayDate,
                                 range = 0,
+                                privacyPeek = privacyPeek,
                                 onEdit = edit,
                                 onToggle = toggle,
                                 onReschedule = reschedule,
@@ -366,7 +417,7 @@ internal fun TodoScreen(
                         }
                     }
 
-                    if (todayCompleted.isNotEmpty()) {
+                    if (todayCompleted.isNotEmpty() && !tasksFolded) {
                         item(key = "today_completed") {
                             CollapsibleCompletedCard(
                                 completed = todayCompleted,
@@ -379,6 +430,7 @@ internal fun TodoScreen(
                                 planTitles = planTitles,
                                 todayKey = today,
                                 todayDate = todayDate,
+                                privacyPeek = privacyPeek,
                                 onEdit = edit,
                                 onToggle = toggle,
                                 onReschedule = reschedule,
@@ -386,18 +438,6 @@ internal fun TodoScreen(
                         }
                     }
 
-                    // Daily Habits section
-                    item(key = "habits_section") {
-                        DailyHabitsCard(
-                            habits = scheduledHabits,
-                            completedCount = habitSummary.completedCount,
-                            totalCount = habitSummary.totalCount,
-                            todayKey = today,
-                            onManageHabits = manageHabits,
-                            onToggleHabit = checkHabit,
-                            onUpdateHabitReminder = updateHabitReminder,
-                        )
-                    }
                     item(key = "quick_score") {
                         QuickScoreSection(
                             data = rewardData,
@@ -408,9 +448,8 @@ internal fun TodoScreen(
                         )
                     }
                 } else {
-                    val pageSections = if (page == 1) weekSections else futureSections
-                    if (pageSections.isEmpty()) {
-                        item(key = "range_empty_$page") {
+                    if (futureSections.isEmpty()) {
+                        item(key = "range_empty_future") {
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = colors.surface,
@@ -425,7 +464,7 @@ internal fun TodoScreen(
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     Text(
-                                        text = if (page == 1) "本周暂无待办安排" else "未来暂无待办安排",
+                                        text = "未来暂无待办安排",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = colors.onSurface,
@@ -438,9 +477,20 @@ internal fun TodoScreen(
                                 }
                             }
                         }
+                    } else if (tasksFolded) {
+                        item(key = "range_folded_future") {
+                            FoldedTodoSummaryCard(
+                                label = "未来待办已折叠",
+                                count = futurePending.size,
+                                onExpand = {
+                                    TodoHaptics.tick(view)
+                                    tasksFolded = false
+                                },
+                            )
+                        }
                     } else {
-                        pageSections.forEach { (sectionLabel, sectionTasks) ->
-                            item(key = "sec_${page}_$sectionLabel") {
+                        futureSections.forEach { (sectionLabel, sectionTasks) ->
+                            item(key = "sec_future_$sectionLabel") {
                                 TodoGroupPaperCard(
                                     tasks = sectionTasks,
                                     sectionLabel = sectionLabel,
@@ -448,7 +498,8 @@ internal fun TodoScreen(
                                     planTitles = planTitles,
                                     todayKey = today,
                                     todayDate = todayDate,
-                                    range = page,
+                                    range = 1,
+                                    privacyPeek = privacyPeek,
                                     onEdit = edit,
                                     onToggle = toggle,
                                     onReschedule = reschedule,
@@ -524,8 +575,8 @@ private fun OverdueBanner(
 @Composable
 private fun EmptyTodoCard(
     doneCount: Int,
-    weekCount: Int,
-    onGoWeek: () -> Unit,
+    futureCount: Int,
+    onGoFuture: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
@@ -568,13 +619,13 @@ private fun EmptyTodoCard(
                     text = if (doneCount > 0) {
                         "已完成 $doneCount 项，点上方 + 随时补充"
                     } else {
-                        "点上方 + 记一件，或右滑从本周安排里挑几项"
+                        "点上方 + 记一件，或右滑从未来安排里挑几项"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                 )
             }
-            if (weekCount > 0) {
+            if (futureCount > 0) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = studio.surfaceSubtle,
@@ -582,16 +633,70 @@ private fun EmptyTodoCard(
                     border = BorderStroke(0.5.dp, colors.outlineVariant),
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onGoWeek),
+                        .clickable(onClick = onGoFuture),
                 ) {
                     Text(
-                        text = "本周 $weekCount",
+                        text = "未来 $futureCount",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Medium,
                         color = colors.onSurface,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FoldedTodoSummaryCard(
+    label: String,
+    count: Int,
+    onExpand: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val studio = MaterialTheme.studioColors
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = colors.surface,
+        contentColor = colors.onSurface,
+        border = BorderStroke(0.5.dp, colors.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onExpand),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.UnfoldMore,
+                contentDescription = null,
+                tint = colors.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = "$label · $count 项进行中",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = studio.surfaceSubtle,
+                border = BorderStroke(0.5.dp, colors.outlineVariant),
+            ) {
+                Text(
+                    text = "展开",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.onSurface,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
             }
         }
     }
@@ -606,6 +711,7 @@ private fun TodoGroupPaperCard(
     todayKey: String,
     todayDate: LocalDate,
     range: Int,
+    privacyPeek: Boolean = false,
     onEdit: (Todo) -> Unit,
     onToggle: (String) -> Unit,
     onReschedule: (Todo) -> Unit,
@@ -662,6 +768,7 @@ private fun TodoGroupPaperCard(
                     todayKey = todayKey,
                     todayDate = todayDate,
                     range = range,
+                    privacyPeek = privacyPeek,
                     onEdit = { onEdit(task) },
                     onToggle = { onToggle(task.id) },
                     onReschedule = { onReschedule(task) },
@@ -682,6 +789,7 @@ private fun TodoGroupPaperCard(
                         todayKey = todayKey,
                         todayDate = todayDate,
                         range = range,
+                        privacyPeek = privacyPeek,
                         onEdit = { onEdit(child) },
                         onToggle = { onToggle(child.id) },
                         onReschedule = { onReschedule(child) },
@@ -704,6 +812,7 @@ private fun TodoPaperRow(
     todayKey: String,
     todayDate: LocalDate,
     range: Int,
+    privacyPeek: Boolean = false,
     onEdit: () -> Unit,
     onToggle: () -> Unit,
     onReschedule: () -> Unit,
@@ -771,16 +880,18 @@ private fun TodoPaperRow(
                 .padding(top = textTop, bottom = textBottom),
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
+            val displayTaskText = if (privacyPeek) maskTodoPreview(task.text) else task.text
             Text(
-                text = task.text,
+                text = displayTaskText,
                 style = titleStyle,
                 color = if (task.done) colors.onSurfaceVariant.copy(alpha = 0.60f) else colors.onSurface,
                 textDecoration = if (task.done) TextDecoration.LineThrough else TextDecoration.None,
             )
 
             if (!surfacedParentTitle.isNullOrBlank()) {
+                val displayParent = if (privacyPeek) maskTodoPreview(surfacedParentTitle) else surfacedParentTitle
                 Text(
-                    text = "隶属于：$surfacedParentTitle",
+                    text = "隶属于：$displayParent",
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.onSurfaceVariant,
                     maxLines = 1,
@@ -788,10 +899,11 @@ private fun TodoPaperRow(
                 )
             }
 
+            val visiblePlanTitle = if (privacyPeek) null else planTitle
             val hasMeta = overdueText != null ||
                 reminderInfo != null ||
                 task.rewardPoints != 0 ||
-                !planTitle.isNullOrBlank()
+                !visiblePlanTitle.isNullOrBlank()
 
             if (hasMeta) {
                 FlowRow(
@@ -818,9 +930,9 @@ private fun TodoPaperRow(
                             bgColor = accent.copy(alpha = if (studio.isDark) 0.18f else 0.10f),
                         )
                     }
-                    if (!planTitle.isNullOrBlank()) {
+                    if (!visiblePlanTitle.isNullOrBlank()) {
                         MetaPill(
-                            text = planTitle,
+                            text = visiblePlanTitle,
                             fgColor = colors.onSurfaceVariant,
                             bgColor = studio.surfaceSubtle,
                         )
@@ -921,6 +1033,7 @@ private fun CollapsibleCompletedCard(
     planTitles: Map<String, String>,
     todayKey: String,
     todayDate: LocalDate,
+    privacyPeek: Boolean = false,
     onEdit: (Todo) -> Unit,
     onToggle: (String) -> Unit,
     onReschedule: (Todo) -> Unit,
@@ -1001,6 +1114,7 @@ private fun CollapsibleCompletedCard(
                             todayKey = todayKey,
                             todayDate = todayDate,
                             range = 0,
+                            privacyPeek = privacyPeek,
                             onEdit = { onEdit(task) },
                             onToggle = { onToggle(task.id) },
                             onReschedule = { onReschedule(task) },

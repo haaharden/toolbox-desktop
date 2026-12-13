@@ -1,8 +1,10 @@
 package com.self.phonetodo.ui.journal
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -83,8 +86,24 @@ internal fun ReflectionInput(
     val studio = MaterialTheme.studioColors
     val saved = entry?.content.orEmpty()
     val draftKey = "$day:${topic.id}"
-    var draft by remember(draftKey, saved) {
+    val subTopics = remember(topic.prompt) { JournalEngine.parseReflectionSubTopics(topic.prompt) }
+    var draft by remember(draftKey) {
         mutableStateOf(drafts[draftKey] ?: saved)
+    }
+    var structured by remember(draftKey, subTopics) {
+        mutableStateOf(
+            if (subTopics.isNotEmpty()) JournalEngine.parseStructuredReflection(drafts[draftKey] ?: saved, subTopics)
+            else JournalEngine.StructuredReflection(emptyMap(), emptyList(), ""),
+        )
+    }
+
+    LaunchedEffect(saved, draftKey, subTopics) {
+        if (draftKey !in drafts && saved != draft) {
+            draft = saved
+            if (subTopics.isNotEmpty()) {
+                structured = JournalEngine.parseStructuredReflection(saved, subTopics)
+            }
+        }
     }
 
     // Switching days or scrolling an editor offscreen can cancel the debounce.
@@ -107,6 +126,10 @@ internal fun ReflectionInput(
 
     val isRecorded = saved.isNotBlank()
     val isDirty = draft != saved
+    val allSubSections = remember(subTopics, structured.extraOrder) { subTopics + structured.extraOrder }
+    val filledSubCount = remember(allSubSections, structured.sections) {
+        allSubSections.count { !structured.sections[it].isNullOrBlank() }
+    }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -138,6 +161,15 @@ internal fun ReflectionInput(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+
+                if (subTopics.isNotEmpty()) {
+                    Text(
+                        text = "$filledSubCount/${allSubSections.size}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = if (filledSubCount == allSubSections.size && allSubSections.isNotEmpty()) studio.success else colors.onSurfaceVariant,
+                    )
+                }
 
                 if (isDirty && !readOnly) {
                     Surface(
@@ -205,29 +237,143 @@ internal fun ReflectionInput(
                 }
             }
 
-            val inlinePrompt = remember(topic.prompt) { JournalEngine.formatPromptInline(topic.prompt) }
-            if (inlinePrompt.isNotEmpty()) {
-                Text(
-                    text = inlinePrompt,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                )
-            }
+            if (subTopics.isEmpty()) {
+                val inlinePrompt = remember(topic.prompt) { JournalEngine.formatPromptInline(topic.prompt) }
+                if (inlinePrompt.isNotEmpty()) {
+                    Text(
+                        text = inlinePrompt,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
 
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { next ->
-                    draft = next
-                    if (next == saved) drafts.remove(draftKey) else drafts[draftKey] = next
-                },
-                readOnly = readOnly,
-                placeholder = { Text("写下今天的思考与复盘…") },
-                colors = warmStudioTextFieldColors(),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 2,
-                maxLines = 6,
-            )
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { next ->
+                        draft = next
+                        if (next == saved) drafts.remove(draftKey) else drafts[draftKey] = next
+                    },
+                    readOnly = readOnly,
+                    placeholder = { Text("写下今天的思考与复盘…") },
+                    colors = warmStudioTextFieldColors(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2,
+                    maxLines = 6,
+                )
+            } else {
+                fun commitStructured(next: JournalEngine.StructuredReflection) {
+                    structured = next
+                    val serialized = JournalEngine.serializeStructuredReflection(
+                        subTopics = subTopics,
+                        extraOrder = next.extraOrder,
+                        sections = next.sections,
+                        freeText = next.freeText,
+                    )
+                    draft = serialized
+                    if (serialized == saved) drafts.remove(draftKey) else drafts[draftKey] = serialized
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (structured.freeText.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = studio.surfaceSubtle,
+                            border = BorderStroke(0.5.dp, colors.outlineVariant),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "原有记录（未分栏）",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.onSurfaceVariant,
+                                )
+                                OutlinedTextField(
+                                    value = structured.freeText,
+                                    onValueChange = { nextFree ->
+                                        commitStructured(structured.copy(freeText = nextFree))
+                                    },
+                                    readOnly = readOnly,
+                                    placeholder = { Text("历史未分栏记录…") },
+                                    colors = warmStudioTextFieldColors(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    minLines = 1,
+                                    maxLines = 4,
+                                )
+                            }
+                        }
+                    }
+
+                    allSubSections.forEach { heading ->
+                        val sectionValue = structured.sections[heading].orEmpty()
+                        val filled = sectionValue.isNotBlank()
+                        val isLegacySection = heading !in subTopics
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = studio.surfaceSubtle,
+                            border = BorderStroke(
+                                width = 0.5.dp,
+                                color = if (filled) studio.success.copy(alpha = 0.35f) else colors.outlineVariant,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(if (filled) studio.success else colors.outlineVariant),
+                                    )
+                                    Text(
+                                        text = heading,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (isLegacySection) {
+                                        Text(
+                                            text = "历史子主题",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = sectionValue,
+                                    onValueChange = { nextVal ->
+                                        val nextMap = structured.sections.toMutableMap().apply { put(heading, nextVal) }
+                                        commitStructured(structured.copy(sections = nextMap))
+                                    },
+                                    readOnly = readOnly,
+                                    placeholder = { Text("写下关于「$heading」的复盘…") },
+                                    colors = warmStudioTextFieldColors(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    minLines = 1,
+                                    maxLines = 5,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -693,9 +839,9 @@ internal fun ReflectionsScreenContent(
                     OutlinedTextField(
                         value = prompt,
                         onValueChange = { prompt = it },
-                        label = { Text("引导提示（常驻显示）") },
-                        placeholder = { Text("例如：今天最值得记住的一件事是什么？") },
-                        minLines = 2,
+                        label = { Text("子主题（每行一个，自动拆分为独立输入框）") },
+                        placeholder = { Text("例如：\n饮食\n运动\n久坐") },
+                        minLines = 3,
                         colors = warmStudioTextFieldColors(),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
