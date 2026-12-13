@@ -14,7 +14,7 @@ interface Settings {
   switching?: boolean
 }
 const loginMessage = '授权已失效或账号有变，请重新连接原账号'
-const supportedScopes = new Set(['todo', 'habits', 'meals'])
+const supportedScopes = new Set(['todo', 'habits', 'meals', 'diet', 'articles'])
 function syncFailure(error: unknown, group?: string) {
   if (error instanceof NeedsLogin) return loginMessage
   if (error instanceof DriveIssue) return error.message

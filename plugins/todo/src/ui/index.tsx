@@ -440,7 +440,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
       {state && domain === 'tasks' && <Tasks {...{ state, call, input, toast, draft, range, focusRequest }} open={setEditor} openDrawer={setDrawer}
         onRange={setRange} onDraft={setDraft} selection={quickReminder} onReminder={setQuickReminder} manageReflections={() => choose('reflections')} manageRules={() => choose('points')} />}
       {state && domain === 'plans' && <Plans {...{ state, call, toast }} selected={planSelected} onSelect={setPlanSelected} open={setEditor} openDrawer={setDrawer} />}
-      {state && domain === 'meals' && <Meals invoke={invoke} onEvent={onEvent} />}
+      {state && domain === 'meals' && <Meals invoke={invoke} onEvent={onEvent} toast={toast} />}
       {state && domain === 'reflections' && <Reflections {...{ state, call, toast }} open={setEditor} />}
       {state && domain === 'thinking' && <Thinking {...{ state, call, toast }} open={setEditor} selected={thoughtSelected} onSelect={setThoughtSelected} />}
       {state && domain === 'articles' && <Articles invoke={invoke} onEvent={onEvent} toast={toast} />}

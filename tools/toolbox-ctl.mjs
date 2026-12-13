@@ -18,6 +18,8 @@ const thoughtsFile = join(dataDir, 'thoughts.json')
 const rewardsFile = join(dataDir, 'rewards.json')
 const mealsDir = join(dataDir, 'meals')
 const mealsFile = join(mealsDir, 'meals.json')
+const dietDir = join(dataDir, 'diet')
+const dietFile = join(dietDir, 'diet-guide.json')
 const articlesDir = join(dataDir, 'articles')
 const articlesFile = join(articlesDir, 'articles.json')
 
@@ -373,21 +375,22 @@ const [, , domain, subcmd, ...rest] = process.argv
 
 if (domain === 'summary') {
   const today = todayDayKey()
-  const todosDoc = await readJson(todosFile, { todos: [], plans: [], habits: [] })
-  const journalsDoc = await readJson(journalsFile, { reflectionTopics: [], dailyJournals: [] })
+  const todosDoc = await readJson(todosFile, { todos: [], plans: [], habits: [], memos: [] })
+  const journalsDoc = await readJson(journalsFile, { reflectionTopics: [], entries: [] })
   const thoughtsDoc = await readJson(thoughtsFile, { thoughts: [] })
-  const rewardsDoc = await readJson(rewardsFile, { entries: [] })
+  const rewardsDoc = await readJson(rewardsFile, { ledger: [] })
   const mealsDoc = await readJson(mealsFile, { version: 1, records: [] })
+  const dietDoc = await readJson(dietFile, { version: 1, recipes: [], items: [] })
   const articlesDoc = await readJson(articlesFile, { version: 1, articles: [] })
 
   const activeTodos = (todosDoc.todos || []).filter(t => !t.deletedAt)
   const openTodos = activeTodos.filter(t => !t.done)
-  const todayTodos = openTodos.filter(t => t.planScope === 'day' && t.planKey && t.planKey <= today)
+  const todayTodos = openTodos.filter(t => t.planScope === 'day' && t.planTarget && t.planTarget <= today)
   const activePlans = (todosDoc.plans || []).filter(p => !p.deletedAt && p.status !== 'archived')
   const leafPlans = activePlans.filter(p => p.parentId !== null)
   const stageCounts = { now: 0, next: 0, later: 0, draft: 0 }
   for (const p of leafPlans) {
-    if (p.completedAt || p.status === 'done') continue
+    if (p.done || p.status === 'completed') continue
     if (p.stage === 'now') stageCounts.now++
     else if (p.stage === 'next') stageCounts.next++
     else if (p.stage === 'later') stageCounts.later++
@@ -395,15 +398,18 @@ if (domain === 'summary') {
   }
   const activeMeals = (mealsDoc.records || []).filter(m => m.deletedAt === null)
   const pendingMeals = activeMeals.filter(m => !m.analysis && m.hash)
+  const activeRecipes = (dietDoc.recipes || []).filter(r => r.deletedAt === null)
+  const activeDietItems = (dietDoc.items || []).filter(i => i.deletedAt === null)
   const activeArticles = (articlesDoc.articles || []).filter(a => a.deletedAt === null)
-  const balance = (rewardsDoc.entries || []).filter(e => !e.deletedAt).reduce((s, e) => s + (e.points || 0), 0)
+  const balance = (rewardsDoc.ledger || []).filter(e => !e.revokedAt).reduce((s, e) => s + (e.pointsDelta || 0), 0)
+  const openQuestions = (todosDoc.memos || []).filter(m => !m.deletedAt && !m.archived)
 
   console.log(JSON.stringify({
     today,
     dataDir,
     todos: {
       openTotal: openTodos.length,
-      todayOrOverdue: todayTodos.map(t => ({ id: t.id, text: t.text, planKey: t.planKey })),
+      todayOrOverdue: todayTodos.map(t => ({ id: t.id, text: t.text, planTarget: t.planTarget })),
     },
     plans: {
       stageCounts,
@@ -420,13 +426,20 @@ if (domain === 'summary') {
         id: m.id, mealType: m.mealType, note: m.note, riskLevel: m.analysis?.riskLevel ?? null, summary: m.analysis?.summary ?? null,
       })),
     },
+    dietGuide: {
+      recipesCount: activeRecipes.length,
+      ingredientsCount: activeDietItems.filter(i => i.kind === 'ingredient').length,
+      seasoningsCount: activeDietItems.filter(i => i.kind === 'seasoning').length,
+      minefieldsCount: activeDietItems.filter(i => i.kind === 'minefield').length,
+    },
     reflections: {
       topics: (journalsDoc.reflectionTopics || []).filter(t => !t.deletedAt && !t.archived).map(t => t.name || t.title || ''),
-      recentDays: (journalsDoc.dailyJournals || []).filter(j => !j.deletedAt).slice(-5).map(j => ({
-        dayKey: j.dayKey, answerCount: Object.keys(j.answers || {}).length,
+      recentEntries: (journalsDoc.entries || []).filter(j => !j.deletedAt).slice(-10).map(j => ({
+        dateKey: j.dateKey, topicId: j.topicId ?? null, title: j.title || '', length: (j.content || '').length,
       })),
     },
     thoughts: (thoughtsDoc.thoughts || []).filter(t => !t.deletedAt).map(t => ({ id: t.id, title: t.title, pinned: !!t.pinned })),
+    pendingQuestions: openQuestions.map(m => ({ id: m.id, content: m.content })),
     articles: {
       total: activeArticles.length,
       unreadCount: activeArticles.filter(a => !a.read).length,
@@ -435,15 +448,15 @@ if (domain === 'summary') {
     rewards: { balance },
   }, null, 2))
 } else if (domain === 'todos') {
-  const doc = await readJson(todosFile, { version: 1, todos: [], plans: [], habits: [] })
+  const doc = await readJson(todosFile, { version: 6, todos: [], plans: [], habits: [] })
   const active = (doc.todos || []).filter(t => !t.deletedAt)
   if (subcmd === 'list') {
     const today = todayDayKey()
     let rows = active
-    if (rest.includes('--today')) rows = rows.filter(t => !t.done && t.planScope === 'day' && t.planKey && t.planKey <= today)
+    if (rest.includes('--today')) rows = rows.filter(t => !t.done && t.planScope === 'day' && t.planTarget && t.planTarget <= today)
     else if (rest.includes('--done')) rows = rows.filter(t => t.done)
     else if (!rest.includes('--all')) rows = rows.filter(t => !t.done)
-    console.log(JSON.stringify(rows.map(t => ({ id: t.id, text: t.text, done: !!t.done, planScope: t.planScope, planKey: t.planKey })), null, 2))
+    console.log(JSON.stringify(rows.map(t => ({ id: t.id, text: t.text, done: !!t.done, planScope: t.planScope, planTarget: t.planTarget })), null, 2))
   } else if (subcmd === 'add') {
     const text = (getFlag(rest, '--text') || '').trim()
     if (!text) throw Error('Usage: toolbox-ctl todos add --text "..." [--day YYYY-MM-DD]')
@@ -453,11 +466,12 @@ if (domain === 'summary') {
       id: `todo_${randomUUID().replaceAll('-', '').slice(0, 12)}`,
       text,
       done: false,
+      doneAt: null,
       createdAt: now,
       updatedAt: now,
       deletedAt: null,
       planScope: 'day',
-      planKey: day,
+      planTarget: day,
     }
     doc.todos = [...(doc.todos || []), item]
     await writeAtomic(todosFile, JSON.stringify(doc, null, 2))
@@ -467,7 +481,7 @@ if (domain === 'summary') {
     const idx = (doc.todos || []).findIndex(t => t.id === id && !t.deletedAt)
     if (idx < 0) throw Error(`Todo not found: ${id}`)
     const now = Date.now()
-    doc.todos[idx] = { ...doc.todos[idx], done: true, completedAt: now, updatedAt: Math.max(now, (doc.todos[idx].updatedAt || 0) + 1) }
+    doc.todos[idx] = { ...doc.todos[idx], done: true, doneAt: now, updatedAt: Math.max(now, (doc.todos[idx].updatedAt || 0) + 1) }
     await writeAtomic(todosFile, JSON.stringify(doc, null, 2))
     console.log(JSON.stringify({ ok: true, id }))
   } else {
@@ -566,13 +580,76 @@ if (domain === 'summary') {
     throw Error('Usage: toolbox-ctl thoughts <list|get|append>')
   }
 } else if (domain === 'reflections') {
-  const doc = await readJson(journalsFile, { version: 1, reflectionTopics: [], dailyJournals: [] })
+  const doc = await readJson(journalsFile, { version: 1, reflectionTopics: [], entries: [] })
   const days = Number(getFlag(rest, '--days') || 7)
-  const journals = (doc.dailyJournals || []).filter(j => !j.deletedAt).sort((a, b) => b.dayKey.localeCompare(a.dayKey)).slice(0, days)
+  const entries = (doc.entries || []).filter(j => !j.deletedAt).sort((a, b) => (b.dateKey || '').localeCompare(a.dateKey || '')).slice(0, days * 5)
   console.log(JSON.stringify({
     topics: (doc.reflectionTopics || []).filter(t => !t.deletedAt && !t.archived),
-    recentJournals: journals,
+    recentEntries: entries,
   }, null, 2))
+} else if (domain === 'diet') {
+  await mkdir(dietDir, { recursive: true })
+  const doc = await readJson(dietFile, { version: 1, recipes: [], items: [] })
+  if (!Array.isArray(doc.recipes)) doc.recipes = []
+  if (!Array.isArray(doc.items)) doc.items = []
+  const splitList = s => (s || '').split(/[,，、\n]+/).map(x => x.trim()).filter(Boolean)
+  if (subcmd === 'list') {
+    console.log(JSON.stringify({
+      recipes: doc.recipes.filter(r => r.deletedAt === null),
+      ingredients: doc.items.filter(i => i.deletedAt === null && i.kind === 'ingredient'),
+      seasonings: doc.items.filter(i => i.deletedAt === null && i.kind === 'seasoning'),
+      minefields: doc.items.filter(i => i.deletedAt === null && i.kind === 'minefield'),
+    }, null, 2))
+  } else if (subcmd === 'add-recipe') {
+    const name = (getFlag(rest, '--name') || '').trim()
+    if (!name) throw Error('Usage: toolbox-ctl diet add-recipe --name "..." [--portion "..."] [--ingredients "a,b"] [--seasonings "a,b"] [--steps "..."] [--note "..."] [--safety safe|caution]')
+    const now = Date.now()
+    const row = {
+      id: `rcp_${randomUUID().replaceAll('-', '').slice(0, 16)}`,
+      name,
+      mealTags: splitList(getFlag(rest, '--meals') || 'lunch,dinner').filter(t => ['breakfast', 'lunch', 'dinner', 'snack'].includes(t)),
+      safety: getFlag(rest, '--safety') === 'caution' ? 'caution' : 'safe',
+      safePortion: (getFlag(rest, '--portion') || '').trim(),
+      ingredients: splitList(getFlag(rest, '--ingredients')),
+      seasonings: splitList(getFlag(rest, '--seasonings')),
+      steps: (getFlag(rest, '--steps') || '').trim(),
+      note: (getFlag(rest, '--note') || '').trim(),
+      pinned: rest.includes('--pinned'),
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    }
+    doc.recipes.push(row)
+    doc.recipes.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    await writeAtomic(dietFile, JSON.stringify(doc))
+    console.log(JSON.stringify({ ok: true, recipe: row }))
+  } else if (subcmd === 'add-item' || subcmd === 'add-minefield') {
+    const name = (getFlag(rest, '--name') || '').trim()
+    if (!name) throw Error(`Usage: toolbox-ctl diet ${subcmd} --name "..." [--kind ingredient|seasoning|minefield] [--category "..."] [--amount "..."] [--reaction "..."] [--severity high|medium|low] [--note "..."]`)
+    const kind = subcmd === 'add-minefield' ? 'minefield' : (getFlag(rest, '--kind') || 'ingredient')
+    const now = Date.now()
+    const row = {
+      id: `dit_${randomUUID().replaceAll('-', '').slice(0, 16)}`,
+      kind: ['ingredient', 'seasoning', 'minefield'].includes(kind) ? kind : 'ingredient',
+      name,
+      category: (getFlag(rest, '--category') || '').trim(),
+      safety: kind === 'minefield' ? 'avoid' : (getFlag(rest, '--safety') === 'caution' ? 'caution' : 'safe'),
+      safeAmount: (getFlag(rest, '--amount') || '').trim(),
+      reaction: (getFlag(rest, '--reaction') || '').trim(),
+      severity: ['high', 'medium', 'low'].includes(getFlag(rest, '--severity') || '') ? getFlag(rest, '--severity') : (kind === 'minefield' ? 'high' : 'low'),
+      note: (getFlag(rest, '--note') || '').trim(),
+      pinned: rest.includes('--pinned'),
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    }
+    doc.items.push(row)
+    doc.items.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    await writeAtomic(dietFile, JSON.stringify(doc))
+    console.log(JSON.stringify({ ok: true, item: row }))
+  } else {
+    throw Error('Usage: toolbox-ctl diet <list|add-recipe|add-item|add-minefield>')
+  }
 } else if (domain === 'articles') {
   await mkdir(articlesDir, { recursive: true })
   const doc = await readJson(articlesFile, { version: 1, articles: [] })

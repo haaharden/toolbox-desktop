@@ -24,12 +24,14 @@ function parseStructuredContent(content: string, subTopics: string[]) {
   const freeLines: string[] = []
   let current: string | null = null
   const buf: Record<string, string[]> = {}
+  const order: string[] = []
   for (const rawLine of content.replace(/\r\n?/g, '\n').split('\n')) {
     const match = /^###\s+(.+?)\s*$/.exec(rawLine)
     if (match) {
       current = match[1]!
       if (!buf[current]) {
         buf[current] = []
+        order.push(current)
         if (!subTopics.includes(current)) extraOrder.push(current)
       }
     } else if (current !== null) {
@@ -38,20 +40,26 @@ function parseStructuredContent(content: string, subTopics: string[]) {
       freeLines.push(rawLine)
     }
   }
-  for (const [k, lines] of Object.entries(buf)) sections[k] = lines.join('\n').trim()
-  return { sections, extraOrder, freeText: freeLines.join('\n').trim() }
+  const stripSep = (arr: string[], hasNext: boolean) => {
+    const copy = [...arr]
+    if (hasNext && copy.length > 0 && copy[copy.length - 1] === '') copy.pop()
+    return copy.join('\n')
+  }
+  order.forEach((k, idx) => {
+    sections[k] = stripSep(buf[k]!, idx < order.length - 1)
+  })
+  return { sections, extraOrder, freeText: stripSep(freeLines, order.length > 0) }
 }
 
 function serializeStructuredContent(subTopics: string[], extraOrder: string[], sections: Record<string, string>, freeText: string) {
   const blocks: string[] = []
-  const trimmedFree = freeText.trim()
-  if (trimmedFree) blocks.push(trimmedFree)
+  if (freeText.trim()) blocks.push(freeText)
   const seen = new Set<string>()
   for (const heading of [...subTopics, ...extraOrder]) {
     if (seen.has(heading)) continue
     seen.add(heading)
-    const body = (sections[heading] ?? '').trim()
-    if (body) blocks.push(`### ${heading}\n${body}`)
+    const body = sections[heading] ?? ''
+    if (body.trim()) blocks.push(`### ${heading}\n${body}`)
   }
   return blocks.join('\n\n')
 }
@@ -68,18 +76,30 @@ export function ReflectionField({ state, call, topic, date, compact, onEditTopic
   const settled = state.docs.rewards.ledger.find(row => row.revokedAt === null && row.sourceKey === 'reflection:' + topic.id + ':' + date + ':custom')
   const prompt = parsePromptCue(topic.prompt.trim())
   const hasSubTopics = prompt.subTopics.length > 0
-  const parsed = hasSubTopics ? parseStructuredContent(writing.value.content, prompt.subTopics) : null
+  const [structured, setStructured] = useState(() => parseStructuredContent(writing.value.content, prompt.subTopics))
+  const [syncedContent, setSyncedContent] = useState(writing.value.content)
+  if (hasSubTopics && writing.value.content !== syncedContent) {
+    setSyncedContent(writing.value.content)
+    setStructured(parseStructuredContent(writing.value.content, prompt.subTopics))
+  }
+  const parsed = hasSubTopics ? structured : null
   const filledSubCount = parsed ? prompt.subTopics.filter(sub => Boolean(parsed.sections[sub]?.trim())).length : 0
 
   const updateSubSection = (heading: string, nextVal: string) => {
     if (!parsed) return
     const nextSections = { ...parsed.sections, [heading]: nextVal }
+    const nextParsed = { ...parsed, sections: nextSections }
     const nextContent = serializeStructuredContent(prompt.subTopics, parsed.extraOrder, nextSections, parsed.freeText)
+    setStructured(nextParsed)
+    setSyncedContent(nextContent)
     writing.change({ content: nextContent })
   }
   const updateFreeText = (nextVal: string) => {
     if (!parsed) return
+    const nextParsed = { ...parsed, freeText: nextVal }
     const nextContent = serializeStructuredContent(prompt.subTopics, parsed.extraOrder, parsed.sections, nextVal)
+    setStructured(nextParsed)
+    setSyncedContent(nextContent)
     writing.change({ content: nextContent })
   }
 

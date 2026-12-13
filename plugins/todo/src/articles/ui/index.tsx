@@ -231,9 +231,9 @@ function ArticleMarkdown({
       }
 
       // Headings
-      const heading = /^(#{1,3})\s+(.+)$/.exec(trimmed)
+      const heading = /^(#{1,6})\s+(.+)$/.exec(trimmed)
       if (heading) {
-        const level = heading[1]!.length
+        const level = Math.min(3, heading[1]!.length)
         const content = renderInline(heading[2]!, theme.accent, theme.codeBg)
         if (level === 1) {
           out.push(<h2 key={k++} className="mt-9 mb-4 text-[22px] leading-[1.35] font-semibold tracking-[-0.015em]" style={{ color: theme.text }}>{content}</h2>)
@@ -296,7 +296,7 @@ function ArticleMarkdown({
       while (
         i < lines.length &&
         lines[i]!.trim() !== '' &&
-        !lines[i]!.trim().startsWith('#') &&
+        !/^#{1,6}\s+/.test(lines[i]!.trim()) &&
         !lines[i]!.trim().startsWith('>') &&
         !lines[i]!.trim().startsWith('```') &&
         !/^!\[[^\]]*\]\([^)]+\)$/.test(lines[i]!.trim()) &&
@@ -304,6 +304,10 @@ function ArticleMarkdown({
         !/^\d+\.\s+/.test(lines[i]!.trim()) &&
         !/^([-*_]){3,}$/.test(lines[i]!.trim())
       ) {
+        paraLines.push(lines[i]!.trim())
+        i++
+      }
+      if (paraLines.length === 0 && i < lines.length) {
         paraLines.push(lines[i]!.trim())
         i++
       }

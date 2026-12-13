@@ -238,11 +238,11 @@ export class ArticleStore {
     const originals = protect ? local.articles.filter(active).flatMap(a => a.assets) : []
     for (const assetName of new Set([...originals, ...needed])) {
       files.check()
-      const cloudName = 'a-' + assetName
+      const expectedHash = assetHash(assetName)
+      const cloudName = 'b-' + expectedHash
       const cached = await this.cachedAsset(assetName)
       const localBytes = cached ?? await files.recover?.(cloudName)
       const bytes = localBytes ?? await files.read(cloudName)
-      const expectedHash = assetHash(assetName)
       if (!cached) {
         if (bytes.length === 0 || bytes.length > maxBytes || sha(bytes) !== expectedHash) {
           throw Error('文章配图校验失败，请核对后重试')

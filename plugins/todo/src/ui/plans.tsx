@@ -164,6 +164,7 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
   const [adding, setAdding] = useState(false)
   const [dragState, setDragState] = useState<{ kind: 'theme' | 'subtheme' | 'item'; id: string } | null>(null)
   const [dragOverPeriod, setDragOverPeriod] = useState<StageId | 'pool' | null>(null)
+  const [filterThemeId, setFilterThemeId] = useState<string>('')
   const [mountingId, setMountingId] = useState<string | null>(null)
   const [mountPeriod, setMountPeriod] = useState<StageId>('now')
   const [colorPickerId, setColorPickerId] = useState<string | null>(null)
@@ -231,10 +232,12 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
 
   const saveFocus = (period: StageId, text: string) => {
     const patch = buildPeriodFocusPatch(state.docs.todos.stageFocus, period, text)
-    void call('saveStageFocus', patch).catch(() => {})
+    void call('saveFocus', patch).catch(() => {})
   }
 
-  const effectiveQuickParent = (quickParentId && byId.has(quickParentId)) ? quickParentId : (themes[0]?.id ?? '')
+  const activeFilterTheme = filterThemeId && themes.some(t => t.id === filterThemeId) ? filterThemeId : ''
+  const defaultNewPlanParent = activeFilterTheme || themes[0]?.id || ''
+  const effectiveQuickParent = (quickParentId && byId.has(quickParentId)) ? quickParentId : defaultNewPlanParent
 
   async function addQuickDraft() {
     const title = quickTitle.trim()
@@ -264,11 +267,94 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
           <Icon name="plus" className="size-3.5" />新建主题
         </Button>
         {themes.length > 0 && <Button tone="primary" className="!min-h-[28px] !rounded-[8px] !px-2.5 !py-0.5 !text-[12px]"
-          onClick={() => open({ type: 'plan', parent: themes[0]!.id })}>
+          onClick={() => open({ type: 'plan', parent: defaultNewPlanParent })}>
           <Icon name="plus" className="size-3.5" />添加规划
         </Button>}
       </div>
     </div>
+
+    {themes.length > 0 && <div data-plan-themes-bar className="grid min-w-0 gap-2 rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-3 py-2.5 shadow-[var(--tb-shadow-xs)]">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button type="button" aria-pressed={!activeFilterTheme} onClick={() => setFilterThemeId('')}
+          className={'cursor-pointer rounded-full border border-solid px-2.5 py-1 font-[inherit] text-[12px] transition-colors ' +
+            (!activeFilterTheme
+              ? 'border-[var(--tb-border-strong)] bg-[var(--tb-surface-2)] font-semibold text-[var(--tb-text)]'
+              : 'border-transparent bg-transparent text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]')}>
+          全部主题 · {themes.length}
+        </button>
+        {themes.map(theme => {
+          const color = planColorVar[theme.color] ?? 'var(--tb-warm)'
+          const selected = activeFilterTheme === theme.id
+          const count = leafPlans.filter(it => rootThemeOf(it)?.id === theme.id).length
+          return <div key={theme.id} draggable
+            onDragStart={e => { e.stopPropagation(); setDragState({ kind: 'theme', id: theme.id }) }}
+            onDragOver={e => { if (dragState?.kind === 'theme') { e.preventDefault(); e.stopPropagation() } }}
+            onDrop={e => {
+              if (dragState?.kind === 'theme') {
+                e.preventDefault()
+                e.stopPropagation()
+                reorderIds(themes.map(t => t.id), dragState.id, theme.id)
+                setDragState(null)
+              }
+            }}
+            className={'group/tchip inline-flex items-center gap-1 rounded-full border border-solid py-0.5 pr-1 pl-2.5 text-[12px] transition-colors ' +
+              (selected ? 'font-semibold text-[var(--tb-text)]' : 'text-[var(--tb-text)]/90 hover:border-[var(--tb-border-strong)]')}
+            style={{
+              borderColor: selected ? color : `color-mix(in srgb, ${color} 28%, var(--tb-border))`,
+              backgroundColor: selected
+                ? `color-mix(in srgb, ${color} 15%, var(--tb-surface))`
+                : `color-mix(in srgb, ${color} 6%, var(--tb-surface-subtle))`,
+            }}>
+            <button type="button" onClick={() => setFilterThemeId(selected ? '' : theme.id)}
+              className="inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 font-[inherit] text-[12px] text-inherit">
+              <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+              <span>{theme.title}</span>
+              <span className="text-[11px] tabular-nums text-[var(--tb-muted)]">{count}</span>
+            </button>
+            <button type="button" title={'在「' + theme.title + '」下添加规划'}
+              onClick={e => { e.stopPropagation(); open({ type: 'plan', parent: theme.id }) }}
+              className="cursor-pointer rounded-full border-0 bg-transparent px-1 py-0.5 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:bg-[var(--tb-surface-2)] hover:text-[var(--tb-text)]">
+              +规划
+            </button>
+            <button type="button" title={'在「' + theme.title + '」下新建子主题'}
+              onClick={e => { e.stopPropagation(); open({ type: 'plan', parent: theme.id, date: 'subtheme' }) }}
+              className="cursor-pointer rounded-full border-0 bg-transparent px-1 py-0.5 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:bg-[var(--tb-surface-2)] hover:text-[var(--tb-text)]">
+              +子主题
+            </button>
+            <button type="button" aria-label={'编辑或删除主题 ' + theme.title} title="编辑 / 改色 / 删除主题"
+              onClick={e => { e.stopPropagation(); openDrawer({ kind: 'plan', id: theme.id }) }}
+              className="inline-flex size-5 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-[var(--tb-muted)] hover:bg-[var(--tb-surface-2)] hover:text-[var(--tb-text)]">
+              <Icon name="edit" className="size-3" />
+            </button>
+          </div>
+        })}
+      </div>
+      {(() => {
+        const subThemesToShow = (activeFilterTheme ? themes.filter(t => t.id === activeFilterTheme) : themes)
+          .flatMap(t => (childrenByParent.get(t.id) ?? []).filter(isSubTheme).map(st => ({ theme: t, sub: st })))
+        if (subThemesToShow.length === 0) return null
+        return <div className="flex flex-wrap items-center gap-1.5 border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-2">
+          <span className="text-[11px] font-medium text-[var(--tb-subtle)]">子主题</span>
+          {subThemesToShow.map(({ theme, sub }) => {
+            const subColor = planColorVar[sub.color && planColorVar[sub.color] ? sub.color : theme.color] ?? 'var(--tb-warm)'
+            const subCount = leafPlans.filter(it => it.parentId === sub.id).length
+            return <div key={sub.id} className="inline-flex items-center gap-1 rounded-full border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] py-0.5 pr-1 pl-2 text-[11.5px]">
+              <span aria-hidden="true" className="size-[7px] shrink-0 rounded-full border-[1.6px] border-solid" style={{ borderColor: subColor }} />
+              <button type="button" onClick={() => openDrawer({ kind: 'plan', id: sub.id })}
+                className="cursor-pointer border-0 bg-transparent p-0 font-[inherit] text-[11.5px] text-[var(--tb-text)] hover:text-[var(--tb-warm)]">
+                {activeFilterTheme ? sub.title : `${theme.title} / ${sub.title}`}
+              </button>
+              <span className="text-[10.5px] tabular-nums text-[var(--tb-subtle)]">{subCount}</span>
+              <button type="button" title={'在子主题「' + sub.title + '」下添加规划'}
+                onClick={() => open({ type: 'plan', parent: sub.id })}
+                className="cursor-pointer rounded-full border-0 bg-transparent px-1 py-0 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:bg-[var(--tb-surface-2)] hover:text-[var(--tb-text)]">
+                +
+              </button>
+            </div>
+          })}
+        </div>
+      })()}
+    </div>}
 
     {themes.length === 0 ? <section className="flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-5 shadow-[var(--tb-shadow-sm)]">
       <div className="flex min-w-0 items-center gap-3.5">
@@ -286,7 +372,9 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
       {/* Full-width 3-period Evolution Tree: 现在 -> 之后 -> 未来 */}
       <div className="grid min-w-0 gap-4 @min-[860px]/workspace:grid-cols-3">
         {PERIODS.map((period, pIdx) => {
-          const periodItems = leafPlans.filter(item => item.stage === period.id)
+          const periodItems = leafPlans.filter(item =>
+            item.stage === period.id && (!activeFilterTheme || rootThemeOf(item)?.id === activeFilterTheme),
+          )
           const activeUndoneCount = periodItems.filter(it => !planDone(it)).length
           const isOverloaded = period.id === 'now' && activeUndoneCount > 5
           const byTheme = new Map<string, Plan[]>()
@@ -294,7 +382,7 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
             const root = rootThemeOf(item)
             if (root) appendGroup(byTheme, root.id, item)
           }
-          const activeThemes = themes.filter(t => byTheme.has(t.id))
+          const activeThemes = themes.filter(t => byTheme.has(t.id) && (!activeFilterTheme || t.id === activeFilterTheme))
           const isOver = dragOverPeriod === period.id
 
           return <div key={period.id} data-plan-period={period.id}
@@ -322,7 +410,7 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
                   较满 · 建议聚焦 3–5 项
                 </span>}
                 <IconButton label={'在「' + period.label + '」新增规划'} className="!size-6 !min-h-6 !p-0 text-[var(--tb-muted)] hover:text-[var(--tb-text)]"
-                  onClick={() => open({ type: 'plan', parent: themes[0]!.id })}>
+                  onClick={() => open({ type: 'plan', parent: defaultNewPlanParent, date: period.id })}>
                   <Icon name="plus" className="size-3.5" />
                 </IconButton>
               </div>

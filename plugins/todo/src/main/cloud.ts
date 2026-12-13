@@ -1,4 +1,5 @@
 import type { CloudAdapter } from '@toolbox/sdk'
+import { dayKey, wallToEpoch } from '../dates'
 import { decodeDocument, record } from '../model'
 import type { Documents } from '../model'
 import { canonical, merge, preserveLocalFold } from './merge'
@@ -24,14 +25,15 @@ function decode(id: Scope, raw: unknown): Documents {
 }
 export function reconcile(id: Scope, local: unknown, heads: unknown[], now: number) {
   const docs = decode(id, local)
-  for (const head of heads) {
-    const remote = decode(id, head)
-    docs.todos = merge('todos', docs.todos, remote.todos, now)
+  for (let i = 0; i < heads.length; i++) {
+    const remote = decode(id, heads[i])
+    const pruneAt = i === heads.length - 1 ? now : 0
+    docs.todos = merge('todos', docs.todos, remote.todos, pruneAt)
     if (id === 'todo') {
-      docs.thoughts = merge('thoughts', docs.thoughts, remote.thoughts, now)
-      docs.rewards = merge('rewards', docs.rewards, remote.rewards, now)
+      docs.thoughts = merge('thoughts', docs.thoughts, remote.thoughts, pruneAt)
+      docs.rewards = merge('rewards', docs.rewards, remote.rewards, pruneAt)
       disableLegacyAutoRules(docs.rewards, now)
-    } else docs.journals = merge('journals', docs.journals, remote.journals, now)
+    } else docs.journals = merge('journals', docs.journals, remote.journals, pruneAt)
   }
   return project(id, docs)
 }
@@ -66,13 +68,26 @@ export function todoScope(id: Scope, service: TodoService): CloudAdapter {
     },
     async apply(before, result, check) {
       const next = decode(id, result)
-      return service.change((draft, settings) => {
+      return service.change((draft, settings, now) => {
         check()
         if (canonical(project(id, draft)) !== canonical(before)) throw Error('编辑期间有新改动')
         if (id === 'habits') {
-          if (draft.journals.reflectionReminderTime !== next.journals.reflectionReminderTime) settings.reflectionRemindedOn = null
+          const today = dayKey(now, service.zone)
+          const isFutureToday = (time: string | null) => {
+            if (!time) return false
+            const at = wallToEpoch(today, time, service.zone)
+            return at !== null && at > now
+          }
+          if (draft.journals.reflectionReminderTime !== next.journals.reflectionReminderTime &&
+            isFutureToday(next.journals.reflectionReminderTime)) {
+            settings.reflectionRemindedOn = null
+          }
           const previous = new Map(draft.todos.habits.map(h => [h.id, h.reminderTime]))
-          for (const h of next.todos.habits) if (previous.get(h.id) !== h.reminderTime) delete settings.habitRemindedOn[h.id]
+          for (const h of next.todos.habits) {
+            if (previous.get(h.id) !== h.reminderTime && isFutureToday(h.reminderTime)) {
+              delete settings.habitRemindedOn[h.id]
+            }
+          }
           draft.todos.habits = next.todos.habits
           draft.journals = next.journals
         } else {

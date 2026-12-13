@@ -213,12 +213,16 @@ export class Drive {
   async collection(prefix: string, index: Index): Promise<CloudFiles> {
     verify(this.owner && /^[-a-zA-Z0-9]+-$/.test(prefix))
     const parent = await this.directory(index, '_系统')
-    const photos = prefix === 'Toolbox-v1-meals-' ? await this.directory(index, '饮食', '照片') : undefined
+    const blobs = prefix === 'Toolbox-v1-meals-'
+      ? await this.directory(index, '饮食', '照片')
+      : prefix === 'Toolbox-v1-articles-'
+        ? await this.directory(index, '文章', '配图')
+        : undefined
     const files = new Map(Object.entries(index.files))
     const add = (f:Entry) => {
       const key = f.appProperties?.tb
       if (typeof key !== 'string' || !key.startsWith(prefix)) return
-      requirePrivate(f, photos && key.startsWith(prefix + 'b-') ? photos : parent)
+      requirePrivate(f, blobs && key.startsWith(prefix + 'b-') ? blobs : parent)
       const name = key.slice(prefix.length)
       verify(validId.test(f.id) && validName.test(name) && (!f.sha256Checksum || f.sha256Checksum === name.slice(2)))
       files.set(f.id,name)
@@ -226,7 +230,7 @@ export class Drive {
     if (!index.cursor) {
       files.clear()
       index.cursor = (await (await this.send('drive/v3/changes/startPageToken')).json()).startPageToken
-      for (const folder of photos ? [parent, photos] : [parent]) {
+      for (const folder of blobs ? [parent, blobs] : [parent]) {
         for (const f of await this.list("trashed = false and '" + folder + "' in parents")) add(f)
       }
     } else {
@@ -259,9 +263,13 @@ export class Drive {
       put:async (name,bytes) => {
         verify(validName.test(name) && hash(bytes) === name.slice(2))
         if ([...files.values()].includes(name)) return
-        const photo = photos && name.startsWith('b-')
-        const display = photo ? { mimeType: 'image/jpeg', name: '餐照 ' + name.slice(2, 14) + '.jpg' } : { name: prefix + name }
-        const {id} = await this.upload({ ...display, parents: [photo ? photos : parent], appProperties: { tb: prefix + name } }, Buffer.from(bytes))
+        const isBlob = Boolean(blobs && name.startsWith('b-'))
+        const display = isBlob
+          ? (prefix === 'Toolbox-v1-meals-'
+            ? { mimeType: 'image/jpeg', name: '餐照 ' + name.slice(2, 14) + '.jpg' }
+            : { mimeType: 'application/octet-stream', name: '配图 ' + name.slice(2, 14) + '.bin' })
+          : { name: prefix + name }
+        const {id} = await this.upload({ ...display, parents: [isBlob ? blobs! : parent], appProperties: { tb: prefix + name } }, Buffer.from(bytes))
         verify(validId.test(id))
         files.set(id,name); index.files = Object.fromEntries(files)
         await read(name)

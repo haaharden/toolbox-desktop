@@ -164,31 +164,50 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
   }
   if (type === 'plan') {
     const item = row(state.docs.todos.plans)
+    const allPlans = state.docs.todos.plans.filter(p => live(p) && p.status !== 'archived')
+    const byId = new Map(allPlans.map(p => [p.id, p]))
+    const rootThemes = allPlans.filter(p => p.parentId === null)
+    const isSubTheme = (p: typeof allPlans[number]) =>
+      p.parentId !== null && byId.get(p.parentId)?.parentId === null &&
+      (p.pinned || allPlans.some(c => c.parentId === p.id))
+    const parentChoices = rootThemes.flatMap(t => {
+      const subs = allPlans.filter(p => p.parentId === t.id && isSubTheme(p))
+      return [
+        { id: t.id, label: t.title },
+        ...subs.map(st => ({ id: st.id, label: `${t.title} / ${st.title}` })),
+      ]
+    })
     const isSubThemeCreate = !item && Boolean(parent) && date === 'subtheme'
     const isRootCreate = !item && !parent
+    const defaultStage = item ? (item.stage ?? '') : (date === 'now' || date === 'next' || date === 'later' ? date : 'now')
+    const defaultParent = item?.parentId ?? parent ?? rootThemes[0]?.id ?? ''
     const titleLabel = item ? '编辑规划' : isSubThemeCreate ? '新建子主题' : parent ? '添加规划' : '新建主题'
     return dialog(titleLabel, <>
       <TextField label="标题" name="title" value={item?.title} required autoFocus />
-      {!isRootCreate && !isSubThemeCreate && <div className="grid grid-cols-2 gap-3">
-        <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">所属时期
-          <select name="stage" defaultValue={item?.stage ?? 'now'}
+      {!isRootCreate && !isSubThemeCreate && <div className="grid grid-cols-1 gap-3 min-[410px]:grid-cols-2">
+        {parentChoices.length > 0 && <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">归属主题 / 子主题
+          <select name="parentId" defaultValue={defaultParent}
             className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
-            <option value="">未挂树（草稿池）</option>
-            <option value="now">此刻</option>
-            <option value="next">下一阶段</option>
-            <option value="later">远期</option>
+            {parentChoices.map(opt => <option key={opt.id} value={opt.id}>{opt.label}</option>)}
           </select>
-        </label>
-        <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">重点权重
-          <select name="weight" defaultValue={item?.weight ?? 'secondary'}
+        </label>}
+        <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">所属时期
+          <select name="stage" defaultValue={defaultStage}
             className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
-            <option value="primary">主焦点</option>
-            <option value="secondary">推进</option>
-            <option value="maintenance">维护</option>
+            <option value="now">现在（当下主战）</option>
+            <option value="next">之后（下一阶段）</option>
+            <option value="later">未来（长期储备）</option>
+            <option value="">未挂树（草稿池）</option>
           </select>
         </label>
       </div>}
-      {isRootCreate && <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">主题颜色
+      {isSubThemeCreate && rootThemes.length > 0 && <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">归属主题
+        <select name="parentId" defaultValue={defaultParent}
+          className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
+          {rootThemes.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}
+        </select>
+      </label>}
+      {(isRootCreate || isSubThemeCreate) && <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">框颜色
         <select name="color" defaultValue="pine"
           className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
           <option value="terracotta">陶土红</option>
@@ -200,19 +219,19 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
         </select>
       </label>}
       <TextField label="备注" name="note" value={item?.note} rows={3} area autoGrow />
-      <TextField label="完成加分 (默认 0)" name="rewardPoints" value={item?.rewardPoints ?? 0} type="number" />
+      {!isRootCreate && !isSubThemeCreate && <TextField label="完成加分 (默认 0)" name="rewardPoints" value={item?.rewardPoints ?? 0} type="number" />}
     </>, form => {
       const stageRaw = formText(form, 'stage')
-      const weightRaw = formText(form, 'weight')
       const colorRaw = formText(form, 'color')
+      const chosenParent = formOptional(form, 'parentId') ?? parent ?? null
       return send('savePlan', {
         title: formText(form, 'title'),
         note: formText(form, 'note'),
-        ...(parent ? { parentId: parent } : {}),
+        ...(!isRootCreate && chosenParent ? { parentId: chosenParent } : {}),
         ...(isSubThemeCreate ? { pinned: true, stage: null } : {}),
-        ...(!isRootCreate && !isSubThemeCreate ? { stage: stageRaw || null, weight: weightRaw || 'secondary' } : {}),
-        ...(isRootCreate && colorRaw ? { color: colorRaw } : {}),
-        rewardPoints: formNumber(form, 'rewardPoints') ?? 0,
+        ...(!isRootCreate && !isSubThemeCreate ? { stage: stageRaw || null, weight: item?.weight ?? 'secondary' } : {}),
+        ...((isRootCreate || isSubThemeCreate) && colorRaw ? { color: colorRaw } : {}),
+        rewardPoints: isRootCreate || isSubThemeCreate ? 0 : (formNumber(form, 'rewardPoints') ?? 0),
       })
     })
   }

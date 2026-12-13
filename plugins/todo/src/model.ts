@@ -8,6 +8,7 @@ export function record(value: unknown, path?: string): Extensions {
 }
 export const string: Decoder<string> = (value, path) => typeof value === 'string' ? value : invalid(path)
 export const integer: Decoder<number> = (value, path) => typeof value === 'number' && Number.isSafeInteger(value) ? value : invalid(path)
+export const int32: Decoder<number> = (value, path) => typeof value === 'number' && Number.isSafeInteger(value) && value >= -2147483648 && value <= 2147483647 ? value : invalid(path)
 export const boolean: Decoder<boolean> = (value, path) => typeof value === 'boolean' ? value : invalid(path)
 export const enumOf = <const T extends string>(...values: T[]): Decoder<T> => (v, p) => values.includes(v as T) ? v as T : invalid(p)
 const defaultTo = <T>(decode: Decoder<T>, value: T | (() => T)): Decoder<T> => (input, path, known) =>
@@ -116,12 +117,12 @@ export const triggers = ['manual_action', 'todo_complete', 'habit_checkin', 'pla
 export const todoScopes = ['any', 'top_level', 'subtask', 'pinned'] as const
 export const planScopes = ['any', 'top_level', 'subplan'] as const
 export const usageMetrics = ['unlocks_under', 'screen_minutes_under', 'both_under'] as const
-export const rewardRule = timestamped({ name: string, points: integer, triggerKind: enumOf(...triggers), enabled: yes,
+export const rewardRule = timestamped({ name: string, points: int32, triggerKind: enumOf(...triggers), enabled: yes,
   dailyLimit: nullableInt, iconKey: defaultTo(string, 'bolt'), todoScope: defaultTo(enumOf(...todoScopes), 'any'),
   categoryId: nullableString, planId: nullableString, keyword: text, habitId: nullableString, planScope: defaultTo(enumOf(...planScopes), 'any'),
-  usageMetric: defaultTo(enumOf(...usageMetrics), 'unlocks_under'), maxUnlocks: defaultTo(integer, 25), maxScreenMinutes: defaultTo(integer, 120), tierGroup: yes })
-export const rewardItem = timestamped({ name: string, cost: integer, note: text, iconKey: defaultTo(string, 'gift'), enabled: yes })
-export const ledgerEntry = object({ id: string, kind: enumOf('earn', 'redeem', 'adjust'), pointsDelta: integer, title: string,
+  usageMetric: defaultTo(enumOf(...usageMetrics), 'unlocks_under'), maxUnlocks: defaultTo(int32, 25), maxScreenMinutes: defaultTo(int32, 120), tierGroup: yes })
+export const rewardItem = timestamped({ name: string, cost: int32, note: text, iconKey: defaultTo(string, 'gift'), enabled: yes })
+export const ledgerEntry = object({ id: string, kind: enumOf('earn', 'redeem', 'adjust'), pointsDelta: int32, title: string,
   detail: text, ruleId: nullableString, rewardItemId: nullableString, dayKey: string, sourceKey: nullableString, createdAt: zero, revokedAt: nullableInt })
 
 const version = (latest: number): Decoder<number> => (v, p) => {

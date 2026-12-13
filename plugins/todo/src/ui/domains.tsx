@@ -73,21 +73,30 @@ function parseThoughtBlocks(content: string): ParsedThought {
       introLines.push(line)
     }
   }
+  // Remove only the single blank separator line inserted before the next heading,
+  // preserving intentional trailing blank lines inside each block.
+  const stripTrailingSeparator = (arr: string[], hasNextHeading: boolean) => {
+    const copy = [...arr]
+    if (hasNextHeading && copy.length > 0 && copy[copy.length - 1] === '') copy.pop()
+    return copy.join('\n')
+  }
   return {
-    intro: introLines.join('\n').trimEnd(),
-    blocks: blocks.map(b => ({ level: b.level, title: b.title, body: b.lines.join('\n').replace(/^\n+/, '').trimEnd() })),
+    intro: stripTrailingSeparator(introLines, blocks.length > 0),
+    blocks: blocks.map((b, idx) => ({
+      level: b.level,
+      title: b.title,
+      body: stripTrailingSeparator(b.lines, idx < blocks.length - 1),
+    })),
   }
 }
 
 function serializeThoughtBlocks(parsed: ParsedThought): string {
   const chunks: string[] = []
-  const intro = parsed.intro.trimEnd()
-  if (intro.trim()) chunks.push(intro)
+  if (parsed.intro.trim()) chunks.push(parsed.intro)
   for (const block of parsed.blocks) {
     const prefix = block.level === 2 ? '##' : '###'
     const title = block.title.trim() || '未命名子主题'
-    const body = block.body.trimEnd()
-    chunks.push(body ? `${prefix} ${title}\n${body}` : `${prefix} ${title}`)
+    chunks.push(block.body.length > 0 ? `${prefix} ${title}\n${block.body}` : `${prefix} ${title}`)
   }
   return chunks.join('\n\n')
 }
@@ -99,12 +108,25 @@ function ThoughtDetail({ item, call, open, activeBlockIndex }: { item: Thought; 
     const saved = await call('saveThought', { id: item.id, ...patch }) as Thought
     return { value: fields(saved), stamp: saved.updatedAt }
   }, next => next.title.trim() ? '' : '标题不能为空')
+  const [structured, setStructured] = useState<ParsedThought>(() => parseThoughtBlocks(item.content))
+  const [syncedContent, setSyncedContent] = useState(item.content)
+  if (mode !== 'edit' && writing.value.content !== syncedContent) {
+    setSyncedContent(writing.value.content)
+    setStructured(parseThoughtBlocks(writing.value.content))
+  } else if (mode === 'edit' && writing.value.content !== syncedContent) {
+    // External sync or sub-topic added from sidebar while in edit mode
+    setSyncedContent(writing.value.content)
+    setStructured(parseThoughtBlocks(writing.value.content))
+  }
   const charCount = writing.value.content.replace(/\s+/g, '').length
-  const parsed = parseThoughtBlocks(writing.value.content)
+  const parsed = structured
   const hasBlocks = parsed.blocks.length > 0
 
   const commitStructured = (next: ParsedThought) => {
-    writing.change({ content: serializeThoughtBlocks(next) })
+    const serialized = serializeThoughtBlocks(next)
+    setStructured(next)
+    setSyncedContent(serialized)
+    writing.change({ content: serialized })
   }
 
   const updateBlock = (index: number, patch: Partial<ThoughtBlock>) => {

@@ -32,8 +32,9 @@ function todoOccursOnDay(task: Todo, day: string, byId: ReadonlyMap<string, Todo
   if (direct === day) return true
   const rem = task.reminder
   if (!rem || rem.repeat.kind === 'none') return false
-  const anchor = rem.date
-  if (!anchor || day < anchor) return false
+  const activeStart = rem.nextAt != null ? dayKey(rem.nextAt, localZone) : rem.date
+  const anchor = rem.date || activeStart
+  if (!anchor || !activeStart || day < activeStart) return false
   const interval = Math.max(1, rem.repeat.interval || 1)
   const kind = rem.repeat.kind
   if (kind === 'daily') {
@@ -195,7 +196,7 @@ function maskPreview(text: string): string {
   return chars.slice(0, keep).join('') + '···'
 }
 
-function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, sortable, onReorderSubtasks, privacyPeek = false }: {
+function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, sortable, onReorderSubtasks, privacyPeek = false, projectedFuture = false }: {
   task: Todo
   childrenRows?: Todo[]
   call: Call
@@ -205,6 +206,7 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, sortab
   sortable?: ReturnType<typeof useSortableList>
   onReorderSubtasks?: (nextIds: string[]) => void
   privacyPeek?: boolean
+  projectedFuture?: boolean
 }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(task.text)
@@ -234,11 +236,13 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, sortab
       onClick={open}>
       {canDrag && <DragGrip className="!top-[14px] !translate-y-0" />}
       <div className="mt-[2.5px]" onClick={e => e.stopPropagation()}>
-        <Checkbox tone={task.done ? 'success' : 'default'} aria-label={(task.done ? '重新打开 ' : '完成 ') + task.text} checked={task.done} disabled={pending} onChange={e => {
-          const done = e.currentTarget.checked
-          setPending(true)
-          void call('toggleTodo', { id: task.id, done }).then(() => { if (done) toast?.('已完成') }, () => {}).finally(() => setPending(false))
-        }} />
+        {projectedFuture ? <span title="未来重复预告（点击任务可编辑）"
+          className="inline-flex size-4 items-center justify-center rounded-[5px] border border-dashed border-[var(--tb-border-strong)] text-[10px] text-[var(--tb-subtle)]">↻</span>
+          : <Checkbox tone={task.done ? 'success' : 'default'} aria-label={(task.done ? '重新打开 ' : '完成 ') + task.text} checked={task.done} disabled={pending} onChange={e => {
+            const done = e.currentTarget.checked
+            setPending(true)
+            void call('toggleTodo', { id: task.id, done }).then(() => { if (done) toast?.('已完成') }, () => {}).finally(() => setPending(false))
+          }} />}
       </div>
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-1">
         {editing ? <form className="min-w-[min(12rem,100%)] flex-1" onClick={e => e.stopPropagation()} onSubmit={e => { e.preventDefault(); save() }}>
@@ -271,7 +275,7 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, sortab
   </div>
 }
 
-function TaskGroupList({ groupKey, items, byId, call, openDrawer, planName, toast, allowReorder = true, privacyPeek = false }: {
+function TaskGroupList({ groupKey, items, byId, call, openDrawer, planName, toast, allowReorder = true, privacyPeek = false, occurrenceDay }: {
   groupKey: string
   items: Todo[]
   byId: ReadonlyMap<string, Todo>
@@ -281,6 +285,7 @@ function TaskGroupList({ groupKey, items, byId, call, openDrawer, planName, toas
   toast: ViewProps['toast']
   allowReorder?: boolean
   privacyPeek?: boolean
+  occurrenceDay?: string
 }) {
   const ordered = (rows: Todo[]) => sortTasks(rows, byId, allowReorder)
 
@@ -295,10 +300,17 @@ function TaskGroupList({ groupKey, items, byId, call, openDrawer, planName, toas
   const sortable = useSortableList(groupKey, parents.map(row => row.id), reorder, !allowReorder)
 
   return <div className={'min-w-0 ' + dividers}>
-    {parents.map(task => <TaskRow key={task.id} task={task} childrenRows={children.get(task.id)}
-      sortable={allowReorder && parents.length > 1 ? sortable : undefined}
-      onReorderSubtasks={allowReorder ? reorder : undefined}
-      {...{ call, openDrawer, planName, toast, privacyPeek }} />)}
+    {parents.map(task => {
+      const directDay = occurrenceDay ? taskDay(task, byId) : null
+      const projectedFuture = Boolean(
+        occurrenceDay && task.reminder && task.reminder.repeat.kind !== 'none' && directDay && occurrenceDay !== directDay,
+      )
+      return <TaskRow key={task.id} task={task} childrenRows={children.get(task.id)}
+        sortable={allowReorder && parents.length > 1 ? sortable : undefined}
+        onReorderSubtasks={allowReorder ? reorder : undefined}
+        projectedFuture={projectedFuture}
+        {...{ call, openDrawer, planName, toast, privacyPeek }} />
+    })}
   </div>
 }
 
@@ -710,7 +722,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
 
             {tasks.length === 0 ? (!addingHere && <div className="px-4 py-2 text-[12px] text-[var(--tb-subtle)]">暂无安排</div>)
               : tasksFolded ? <div className="px-4 py-2 text-[12px] text-[var(--tb-muted)]">{tasks.length} 项待办（已折叠）</div>
-                : <TaskGroupList groupKey={'todo:week:' + day} items={tasks} allowReorder={false} {...{ byId, call, openDrawer, planName, toast, privacyPeek }} />}
+                : <TaskGroupList groupKey={'todo:week:' + day} items={tasks} allowReorder={false} occurrenceDay={day} {...{ byId, call, openDrawer, planName, toast, privacyPeek }} />}
           </div>
         })}
       </div>

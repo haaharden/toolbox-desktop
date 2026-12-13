@@ -157,8 +157,16 @@ export function onLocalDay(value: Reminder, today: string, now: number, zone: st
   const candidate = wallToEpoch(today, value.time, value.timeZone)
   if (candidate === null) return value
   const shift = Math.round((dayEpoch(today) - dayEpoch(dayKey(candidate, zone))) / dayMs)
-  const date = addDays(today, shift)
-  const scheduled = wallToEpoch(date, value.time, value.timeZone)
+  let date = addDays(today, shift)
+  let scheduled = wallToEpoch(date, value.time, value.timeZone)
+  if (scheduled !== null && dayKey(scheduled, zone) !== today) {
+    const localStart = wallToEpoch(today, '00:00', zone)
+    const nextStart = wallToEpoch(addDays(today, 1), '00:00', zone)
+    if (localStart !== null && nextStart !== null) {
+      scheduled = scheduled < localStart ? localStart : Math.min(scheduled, nextStart - minuteMs)
+      date = dayKey(scheduled, value.timeZone)
+    }
+  }
   if (repeating) return { ...value, nextAt: scheduled, lastFiredAt: null }
   return { ...value, date, nextAt: scheduled !== null && scheduled > now ? scheduled : null, lastFiredAt: null }
 }
