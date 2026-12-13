@@ -510,7 +510,7 @@ private fun MealAnalysisCard(analysis: MealAnalysis) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Icon(Icons.Rounded.AutoAwesome, null, tint = studio.terracotta, modifier = Modifier.size(14.dp))
                     Text(
-                        text = if (analysis.confirmed) "本人确认 · 图片估计" else "健康分析",
+                        text = "健康分析",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.onSurface,
