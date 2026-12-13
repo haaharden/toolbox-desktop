@@ -4,11 +4,11 @@
 
 | 项目 | Windows | Android |
 | --- | --- | --- |
-| 当前版本 | 0.1.5 | 0.1.7，`versionCode=8` |
+| 当前版本 | 0.1.6 | 0.1.7，`versionCode=8` |
 | 应用标识 | `appId=com.self.toolbox.next`，`productName=ToolboxNext` | `applicationId=com.self.toolbox` |
 | 宿主 | Electron 工作区 `@toolbox/next` | Gradle 模块 `:app` |
 | 数据位置 | `%APPDATA%\ToolboxNext` | 应用私有目录，同步状态在 `noBackupFilesDir/drive` |
-| 发布标签 | `desktop-v0.1.5` | `mobile-v0.1.7` |
+| 发布标签 | `desktop-v0.1.6` | `mobile-v0.1.7` |
 
 在原有 Toolbox Next 上升级，沿用应用标识、数据目录、账号和已启用的同步分组。新设备或全新安装需要重新连接 Google Drive 并选择分组。Android 系统权限、账号选择、设备凭据和插件开关属于本机。软件通过 GitHub Release 更新，业务数据通过 Google Drive 同步。
 
