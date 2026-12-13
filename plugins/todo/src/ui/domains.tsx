@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Button, Card, IconButton, Input, Textarea } from '@toolbox/ui'
+import { Button, Card, Checkbox, IconButton, Input, Textarea } from '@toolbox/ui'
 import { live } from '../model'
 import type { Thought } from '../model'
 import { manualPointRules, rewardBalance } from '../points'
@@ -196,12 +196,29 @@ function ThoughtDetail({ item, call, open, activeBlockIndex }: { item: Thought; 
   </article>
 }
 
-export function Thinking({ state, call, open, selected, onSelect }: ViewProps & { selected: string; onSelect: (id: string) => void }) {
+export function Thinking({ state, call, open, toast, selected, onSelect }: ViewProps & { selected: string; onSelect: (id: string) => void }) {
   const entries = [...state.docs.thoughts.thoughts.filter(live)].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt)
   const item = entries.find(row => row.id === selected) ?? entries[0]
   const [addingSub, setAddingSub] = useState(false)
   const [subTitleDraft, setSubTitleDraft] = useState('')
   const [activeBlockIndex, setActiveBlockIndex] = useState<number | null>(null)
+  const [questionDraft, setQuestionDraft] = useState('')
+  const [addingQuestion, setAddingQuestion] = useState(false)
+
+  const liveQuestions = state.docs.todos.memos.filter(live)
+  const openQuestions = liveQuestions.filter(m => !m.archived).sort((a, b) => b.createdAt - a.createdAt)
+  const archivedQuestions = liveQuestions.filter(m => m.archived).sort((a, b) => (b.archivedAt ?? b.updatedAt) - (a.archivedAt ?? a.updatedAt))
+
+  async function createQuestion() {
+    const content = questionDraft.trim()
+    if (!content || addingQuestion) return
+    setAddingQuestion(true)
+    try {
+      await call('saveMemo', { content })
+      setQuestionDraft('')
+    } catch { /* RPC wrapper shows error */ }
+    finally { setAddingQuestion(false) }
+  }
 
   async function createSubTopic() {
     const clean = subTitleDraft.trim()
@@ -221,7 +238,8 @@ export function Thinking({ state, call, open, selected, onSelect }: ViewProps & 
     })
   }
 
-  return <div data-thinking-view className="grid min-w-0 items-start gap-5 @min-[680px]/workspace:grid-cols-[232px_minmax(0,1fr)]">
+  return <div data-thinking-view className="grid min-w-0 gap-5">
+    <div className="grid min-w-0 items-start gap-5 @min-[680px]/workspace:grid-cols-[232px_minmax(0,1fr)]">
     <aside className="min-w-0 overflow-hidden rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)]">
       <div className="flex min-w-0 items-center justify-between gap-1.5 border-0 border-b border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/70 px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-1.5">
@@ -292,6 +310,80 @@ export function Thinking({ state, call, open, selected, onSelect }: ViewProps & 
       </div>
       <Button tone="primary" onClick={() => open({ type: 'thought' })}><Icon name="plus" />新建主题</Button>
     </div>}
+    </div>
+
+    {/* Bottom: Pending Questions to Think About (一条条分开，勾选即归档) */}
+    <section data-pending-questions className="min-w-0 overflow-hidden rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)]">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-0 border-b border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/70 px-4 py-2.5">
+        <div className="flex items-center gap-2">
+          <h2 className="m-0 font-[family-name:var(--tb-display)] text-[14px] font-semibold tracking-[-0.01em] text-[var(--tb-text)]">待思考的问题</h2>
+          <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[2px] text-[11px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{openQuestions.length}</span>
+        </div>
+        <span className="text-[11.5px] text-[var(--tb-subtle)]">勾选即归档</span>
+      </div>
+
+      <form onSubmit={e => { e.preventDefault(); void createQuestion() }}
+        className="flex min-w-0 items-center gap-2 border-0 border-b border-solid border-[var(--tb-border-subtle)] px-4 py-2.5">
+        <Input value={questionDraft} onChange={e => setQuestionDraft(e.currentTarget.value)} disabled={addingQuestion}
+          aria-label="添加待思考的问题" placeholder="记下一个还没想清楚的问题，Enter 添加…"
+          className="min-w-0 flex-1 !py-1.5 !text-[13.5px]" />
+        <Button type="submit" tone="primary" disabled={addingQuestion || !questionDraft.trim()} className="!min-h-8 !px-3 !text-[12.5px]">
+          <Icon name="plus" className="size-3.5" />添加
+        </Button>
+      </form>
+
+      {openQuestions.length === 0 ? (
+        <p className={muted + ' m-0 px-4 py-4 text-[13px]'}>暂无待思考的问题，脑海里冒出想深入琢磨的问题可以先记在这里。</p>
+      ) : (
+        <div className="divide-y divide-[var(--tb-border-subtle)]">
+          {openQuestions.map(q => (
+            <div key={q.id} data-question-id={q.id}
+              className="group/q flex min-w-0 items-start gap-2.5 px-4 py-2.5 transition-colors hover:bg-[var(--tb-row-hover)]">
+              <span className="mt-[2px] flex shrink-0 items-center">
+                <Checkbox aria-label={'归档问题 ' + q.content} checked={false}
+                  onChange={() => {
+                    void call('archiveMemo', { id: q.id, archived: true }).then(() => toast?.('已归档'), () => {})
+                  }} />
+              </span>
+              <span className="min-w-0 flex-1 text-[14px] leading-[1.55] text-[var(--tb-text)] [overflow-wrap:anywhere]">{q.content}</span>
+              <IconButton label={'删除问题 ' + q.content}
+                className={'!size-6 !min-h-6 !p-0 text-[var(--tb-muted)] hover:text-[var(--tb-danger)] ' + reveal}
+                onClick={() => { void call('deleteMemo', { id: q.id }).catch(() => {}) }}>
+                <Icon name="trash" className="size-3.5" />
+              </IconButton>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {archivedQuestions.length > 0 && (
+        <details className="group/arch border-0 border-t border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/45">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-2 text-[12px] font-medium text-[var(--tb-muted)] select-none hover:text-[var(--tb-text)]">
+            <Icon name="chevron" className="size-3 text-[var(--tb-subtle)] transition-transform duration-150 group-open/arch:rotate-90" />
+            <span>已归档问题</span>
+            <span className="rounded-full bg-[var(--tb-surface-2)] px-1.5 py-0.5 text-[10.5px] leading-none tabular-nums">{archivedQuestions.length}</span>
+          </summary>
+          <div className="divide-y divide-[var(--tb-border-subtle)] border-0 border-t border-solid border-[var(--tb-border-subtle)]">
+            {archivedQuestions.map(q => (
+              <div key={q.id} className="group/q flex min-w-0 items-start gap-2.5 px-4 py-2 opacity-75 hover:opacity-100">
+                <span className="mt-[2px] flex shrink-0 items-center">
+                  <Checkbox tone="success" aria-label={'取消归档 ' + q.content} checked={true}
+                    onChange={() => {
+                      void call('archiveMemo', { id: q.id, archived: false }).then(() => toast?.('已恢复到待思考'), () => {})
+                    }} />
+                </span>
+                <span className="min-w-0 flex-1 text-[13.5px] leading-[1.5] text-[var(--tb-muted)] line-through [overflow-wrap:anywhere]">{q.content}</span>
+                <IconButton label={'删除问题 ' + q.content}
+                  className={'!size-6 !min-h-6 !p-0 text-[var(--tb-muted)] hover:text-[var(--tb-danger)] ' + reveal}
+                  onClick={() => { void call('deleteMemo', { id: q.id }).catch(() => {}) }}>
+                  <Icon name="trash" className="size-3.5" />
+                </IconButton>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+    </section>
   </div>
 }
 

@@ -1,12 +1,9 @@
 import { useMemo, useState } from 'react'
 import { Button, Checkbox, IconButton, Input } from '@toolbox/ui'
-import { isoWeekKey } from '../dates'
-import { effectiveHabitSection, live, planDone } from '../model'
+import { live, planDone } from '../model'
 import type { Plan, Snapshot } from '../model'
 import { sortByOrder } from './dnd'
 import { Icon } from './icons'
-import { RhythmTableView } from './rhythmTables'
-import type { RhythmKind } from './rhythmTables'
 import { appendGroup, muted, PointBadge, quiet } from './shared'
 import type { OpenDrawer, ViewProps } from './shared'
 
@@ -161,7 +158,6 @@ function TreeNode({ item, inheritedColor, pending, onToggle, openDrawer, onUpdat
 }
 
 export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { selected: string; onSelect: (id: string) => void; openDrawer: OpenDrawer }) {
-  const [subTab, setSubTab] = useState<'tree' | RhythmKind>('tree')
   const [pending, setPending] = useState<string[]>([])
   const [quickTitle, setQuickTitle] = useState('')
   const [quickParentId, setQuickParentId] = useState('')
@@ -171,13 +167,6 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
   const [mountingId, setMountingId] = useState<string | null>(null)
   const [mountPeriod, setMountPeriod] = useState<StageId>('now')
   const [colorPickerId, setColorPickerId] = useState<string | null>(null)
-
-  const activeHabits = useMemo(() => state.docs.todos.habits.filter(h => live(h) && !h.archived), [state.docs.todos.habits])
-  const currentWeekKey = isoWeekKey(state.today)
-  const currentMonthKey = state.today.slice(0, 7)
-  const habitCount = activeHabits.filter(h => effectiveHabitSection(h) === 'habit').length
-  const weekCount = activeHabits.filter(h => effectiveHabitSection(h) === 'week' && (!h.scopeKey || h.scopeKey === currentWeekKey)).length
-  const monthCount = activeHabits.filter(h => effectiveHabitSection(h) === 'month' && (!h.scopeKey || h.scopeKey === currentMonthKey)).length
 
   const plans = useMemo(
     () => state.docs.todos.plans.filter(row => live(row) && row.status !== 'archived'),
@@ -261,34 +250,16 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
 
   const mountingItem = mountingId ? byId.get(mountingId) : undefined
 
-  const planSubTabs: { id: 'tree' | RhythmKind; label: string; count: number }[] = [
-    { id: 'tree', label: '时期演化树', count: leafPlans.length },
-    { id: 'habit', label: '习惯', count: habitCount },
-    { id: 'week', label: '本周规划', count: weekCount },
-    { id: 'month', label: '本月规划', count: monthCount },
-  ]
-
   const sortManual = (items: Plan[]) => sortByOrder(items).sort((a, b) => Number(planDone(a)) - Number(planDone(b)))
 
   return <div data-plans-view className="grid min-w-0 gap-4">
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-      <div role="tablist" aria-label="规划视角"
-        className="inline-flex max-w-full flex-wrap gap-0.5 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-segment-track)] p-[3px]">
-        {planSubTabs.map(tab => {
-          const active = subTab === tab.id
-          return <button key={tab.id} type="button" role="tab" data-plan-subtab={tab.id} aria-selected={active}
-            onClick={() => setSubTab(tab.id)}
-            className={'inline-flex min-h-[28px] cursor-pointer items-baseline gap-1.5 rounded-[7px] border-0 px-3 py-1 font-[inherit] text-[13px] transition-[background-color,color,box-shadow] duration-150 ' +
-              (active
-                ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-segment-shadow)]'
-                : 'bg-transparent font-medium text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
-            {tab.label}
-            <span className={'text-[11px] font-medium tabular-nums ' + (active ? 'text-[var(--tb-text)]/80' : 'text-[var(--tb-subtle)]')}>{tab.count}</span>
-          </button>
-        })}
+      <div className="flex items-baseline gap-2">
+        <h1 className="m-0 font-[family-name:var(--tb-display)] text-[16px] font-semibold tracking-[-0.015em] text-[var(--tb-text)]">时期演化树</h1>
+        <span className="rounded-full bg-[var(--tb-surface-2)] px-2 py-0.5 text-[11px] font-medium tabular-nums text-[var(--tb-muted)]">{leafPlans.length}</span>
       </div>
 
-      {subTab === 'tree' && <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
         <Button tone="quiet" className={quiet} onClick={() => open({ type: 'plan' })}>
           <Icon name="plus" className="size-3.5" />新建主题
         </Button>
@@ -296,11 +267,10 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
           onClick={() => open({ type: 'plan', parent: themes[0]!.id })}>
           <Icon name="plus" className="size-3.5" />添加规划
         </Button>}
-      </div>}
+      </div>
     </div>
 
-    {subTab !== 'tree' ? <RhythmTableView kind={subTab} {...{ state, call, open, toast }} />
-    : themes.length === 0 ? <section className="flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-5 shadow-[var(--tb-shadow-sm)]">
+    {themes.length === 0 ? <section className="flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-5 shadow-[var(--tb-shadow-sm)]">
       <div className="flex min-w-0 items-center gap-3.5">
         <div className="grid size-9 shrink-0 place-items-center rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)]">
           <Icon name="plans" className="size-4.5" />

@@ -11,11 +11,59 @@ import { TodayReflections } from './reflections'
 import { appendGroup, dividers, formatMonthDay, formatWeekday, listCard, localTime, PointBadge, quiet } from './shared'
 import type { Call, Open, OpenDrawer, ViewProps } from './shared'
 
-export const ranges = { today: '今日', future: '未来' } as const
+export const ranges = { today: '今日', week: '周任务', future: '未来' } as const
 export type TaskRange = keyof typeof ranges
 // Undefined follows the clock, null disables the reminder, and a selection holds both fields.
 export type QuickReminder = ReturnType<typeof defaultTodoReminder> | null | undefined
-const quickDays = { today: 0, future: 1 } as const
+const quickDays = { today: 0, week: 0, future: 1 } as const
+const WEEKDAY_NAMES_MON = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'] as const
+
+function weekMondayOf(date: string): string {
+  const wd = new Date(date + 'T00:00:00Z').getUTCDay()
+  return addDays(date, -((wd + 6) % 7))
+}
+
+function diffDaysUtc(from: string, to: string): number {
+  return Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86_400_000)
+}
+
+function todoOccursOnDay(task: Todo, day: string, byId: ReadonlyMap<string, Todo>): boolean {
+  const direct = taskDay(task, byId)
+  if (direct === day) return true
+  const rem = task.reminder
+  if (!rem || rem.repeat.kind === 'none') return false
+  const anchor = rem.date
+  if (!anchor || day < anchor) return false
+  const interval = Math.max(1, rem.repeat.interval || 1)
+  const kind = rem.repeat.kind
+  if (kind === 'daily') {
+    const diff = diffDaysUtc(anchor, day)
+    return diff >= 0 && diff % interval === 0
+  }
+  if (kind === 'weekly') {
+    const weekDiff = Math.floor(diffDaysUtc(weekMondayOf(anchor), weekMondayOf(day)) / 7)
+    if (weekDiff < 0 || weekDiff % interval !== 0) return false
+    const wd = new Date(day + 'T00:00:00Z').getUTCDay()
+    const anchorWd = new Date(anchor + 'T00:00:00Z').getUTCDay()
+    const allowed = rem.repeat.weekdays.length > 0 ? rem.repeat.weekdays : [anchorWd]
+    return allowed.includes(wd)
+  }
+  const [ay = 2026, am = 1, ad = 1] = anchor.split('-').map(Number)
+  const [ty = 2026, tm = 1, td = 1] = day.split('-').map(Number)
+  if (kind === 'monthly') {
+    const monthDiff = (ty - ay) * 12 + (tm - am)
+    if (monthDiff < 0 || monthDiff % interval !== 0) return false
+    const lastDay = new Date(Date.UTC(ty, tm, 0)).getUTCDate()
+    return td === Math.min(ad, lastDay)
+  }
+  if (kind === 'yearly') {
+    const yearDiff = ty - ay
+    if (yearDiff < 0 || yearDiff % interval !== 0 || tm !== am) return false
+    const lastDay = new Date(Date.UTC(ty, tm, 0)).getUTCDate()
+    return td === Math.min(ad, lastDay)
+  }
+  return false
+}
 
 export function taskDay(task: Todo, all?: ReadonlyMap<string, Todo>, zone = localZone): string | null {
   const date = scheduledTodoDay(task, zone)
@@ -357,6 +405,10 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
   const [composerOpen, setComposerOpen] = useState(() => Boolean(draft.trim()))
   const [tasksFolded, setTasksFolded] = useState(() => readFlag(TASKS_FOLDED_KEY))
   const [privacyPeek, setPrivacyPeek] = useState(() => readFlag(TASKS_PRIVACY_KEY))
+  const [weekOffset, setWeekOffset] = useState(0)
+  const [weekAddDay, setWeekAddDay] = useState<string | null>(null)
+  const [weekAddText, setWeekAddText] = useState('')
+  const [weekAdding, setWeekAdding] = useState(false)
   const handledFocus = useRef(0)
 
   const toggleFolded = () => {
@@ -387,16 +439,30 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
   const { today } = state
   const all = state.docs.todos.todos.filter(live)
   const byId = new Map(all.map(row => [row.id, row]))
-  const grouped: Record<TaskRange, Todo[]> = { today: [], future: [] }
+  const grouped: Record<TaskRange, Todo[]> = { today: [], week: [], future: [] }
   for (const task of all) if (!task.done) grouped[taskRange(task, today, byId)].push(task)
+
+  const viewedMonday = addDays(weekMondayOf(today), weekOffset * 7)
+  const viewedWeekDays = Array.from({ length: 7 }, (_, i) => addDays(viewedMonday, i))
+  const weekTasksByDay = viewedWeekDays.map((day, idx) => {
+    const rows = sortTasks(
+      all.filter(task => !task.done && task.parentId === null && todoOccursOnDay(task, day, byId)),
+      byId,
+      false,
+    )
+    return { day, weekdayLabel: WEEKDAY_NAMES_MON[idx]!, tasks: rows }
+  })
+  const viewedWeekTaskCount = weekTasksByDay.reduce((sum, d) => sum + d.tasks.length, 0)
+  grouped.week = weekTasksByDay.flatMap(d => d.tasks)
+
   const planNames = new Map(state.docs.todos.plans.filter(live).map(plan => [plan.id, plan.title]))
   const planName = (row: Todo) => planNames.get(row.planId ?? '')
   const overdue = grouped.today.filter(row => (taskDay(row, byId) ?? today) < today)
   const completed = all.filter(row => row.done && (row.doneAt !== null ? dayKey(row.doneAt) : taskDay(row, byId)) === today)
 
   const sections = new Map<string, Todo[]>()
-  if (range !== 'today') {
-    const dated = sortTasks(grouped[range], byId, false)
+  if (range === 'future') {
+    const dated = sortTasks(grouped.future, byId, false)
     const tomorrow = addDays(today, 1)
     const weekEnd = addDays(today, 7)
     for (const task of dated) {
@@ -409,6 +475,24 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
       appendGroup(sections, label, task)
     }
   }
+
+  async function addWeekDayTask(day: string) {
+    const text = weekAddText.trim()
+    if (!text || weekAdding) return
+    setWeekAdding(true)
+    try {
+      await call('saveTodo', { text, planScope: 'day', planTarget: day, reminder: null })
+      setWeekAddText('')
+      setWeekAddDay(null)
+    } catch { /* RPC wrapper shows error */ }
+    finally { setWeekAdding(false) }
+  }
+
+  const weekLabel = weekOffset === 0 ? '本周'
+    : weekOffset === 1 ? '下周'
+      : weekOffset === -1 ? '上周'
+        : weekOffset > 1 ? `${weekOffset}周后` : `${Math.abs(weekOffset)}周前`
+  const weekSpanText = `${formatMonthDay(viewedWeekDays[0]!)} – ${formatMonthDay(viewedWeekDays[6]!)}`
 
   const todayDoneCount = completed.length
   const todayPendingCount = grouped.today.length
@@ -432,7 +516,9 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
                 : 'bg-transparent font-medium text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}
             onClick={() => onRange(key)}>
             {ranges[key]}
-            <span className={'text-[11.5px] font-medium tabular-nums ' + (active ? 'text-[var(--tb-text)]/80' : 'text-[var(--tb-subtle)]')}>{grouped[key].length}</span>
+            <span className={'text-[11.5px] font-medium tabular-nums ' + (active ? 'text-[var(--tb-text)]/80' : 'text-[var(--tb-subtle)]')}>
+              {key === 'week' ? viewedWeekTaskCount : grouped[key].length}
+            </span>
           </button>
         })}
       </div>
@@ -554,6 +640,80 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
           <TodayReflections {...{ state, call, open, toast }} manage={manageReflections} />
         </div>
       </aside>
+    </div> : range === 'week' ? <div data-week-schedule className="grid min-w-0 gap-3.5">
+      {rangeHeader}
+      {composerNode}
+
+      {/* Week Switcher Bar: 上周 / 本周 / 下周 */}
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-3.5 py-2.5 shadow-[var(--tb-shadow-sm)]">
+        <div className="flex items-center gap-1.5">
+          <Button tone="neutral" className="!min-h-7 !px-2.5 !text-[12px]" onClick={() => setWeekOffset(v => v - 1)}>
+            <Icon name="back" className="size-3.5" />上一周
+          </Button>
+          <Button tone="neutral" className="!min-h-7 !px-2.5 !text-[12px]" onClick={() => setWeekOffset(v => v + 1)}>
+            下一周<Icon name="chevron" className="size-3.5" />
+          </Button>
+          {weekOffset !== 0 && <Button tone="quiet" className="!min-h-7 !px-2 !text-[12px] !text-[var(--tb-warm)]" onClick={() => setWeekOffset(0)}>
+            回到本周
+          </Button>}
+        </div>
+        <div className="flex items-baseline gap-2">
+          <span className="font-[family-name:var(--tb-display)] text-[14px] font-semibold text-[var(--tb-text)]">{weekLabel}</span>
+          <span className="text-[12px] tabular-nums text-[var(--tb-muted)]">{weekSpanText}</span>
+          <span className="rounded-full bg-[var(--tb-surface-2)] px-2 py-0.5 text-[11px] font-medium tabular-nums text-[var(--tb-muted)]">{viewedWeekTaskCount} 项</span>
+        </div>
+      </div>
+
+      {/* Monday -> Sunday 7-day breakdown */}
+      <div className="grid min-w-0 gap-2.5">
+        {weekTasksByDay.map(({ day, weekdayLabel, tasks }) => {
+          const isTodayDay = day === today
+          const isPast = day < today
+          const addingHere = weekAddDay === day
+          return <div key={day} data-week-day={day}
+            className={'min-w-0 overflow-hidden rounded-[var(--tb-radius)] border border-solid bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)] ' +
+              (isTodayDay ? 'border-[var(--tb-warm-border)]' : 'border-[var(--tb-border)]')}>
+            <div className={'flex items-center justify-between gap-2 px-4 py-2 ' +
+              (isTodayDay ? 'bg-[var(--tb-warm-surface)]/55' : 'bg-[var(--tb-surface-subtle)]/70') +
+              (tasks.length > 0 || addingHere ? ' border-0 border-b border-solid border-[var(--tb-border-subtle)]' : '')}>
+              <div className="flex min-w-0 items-center gap-2">
+                <span className={'font-[family-name:var(--tb-display)] text-[13.5px] font-semibold ' +
+                  (isTodayDay ? 'text-[var(--tb-warm)]' : isPast ? 'text-[var(--tb-muted)]' : 'text-[var(--tb-text)]')}>
+                  {weekdayLabel}
+                </span>
+                <span className="text-[12px] tabular-nums text-[var(--tb-muted)]">{formatMonthDay(day)}</span>
+                {isTodayDay && <span className="rounded-full bg-[var(--tb-warm)] px-1.5 py-[1px] text-[10px] font-semibold text-white">今天</span>}
+                {tasks.length > 0 && <span className="rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[1px] text-[11px] font-medium tabular-nums text-[var(--tb-muted)]">{tasks.length}</span>}
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <button type="button" onClick={() => { setWeekAddDay(addingHere ? null : day); setWeekAddText('') }}
+                  title={'在' + weekdayLabel + '快速添加待办'}
+                  className="inline-flex h-6 cursor-pointer items-center gap-0.5 rounded-[6px] border-0 bg-transparent px-1.5 font-[inherit] text-[11.5px] text-[var(--tb-muted)] transition-colors hover:bg-[var(--tb-surface-2)] hover:text-[var(--tb-text)]">
+                  <Icon name="plus" className="size-3" />添加
+                </button>
+                <IconButton label={'在' + weekdayLabel + '完整新建'} title="完整新建（可设重复/提醒）"
+                  className="!size-6 !min-h-6 !p-0 text-[var(--tb-subtle)] hover:text-[var(--tb-text)]"
+                  onClick={() => open({ type: 'todo', date: day })}>
+                  <Icon name="more" className="size-3" />
+                </IconButton>
+              </div>
+            </div>
+
+            {addingHere && <form className="flex items-center gap-2 border-0 border-b border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/40 px-4 py-2"
+              onSubmit={e => { e.preventDefault(); void addWeekDayTask(day) }}>
+              <Input autoFocus value={weekAddText} onChange={e => setWeekAddText(e.currentTarget.value)}
+                placeholder={`安排到 ${weekdayLabel} (${formatMonthDay(day)})，Enter 保存…`}
+                disabled={weekAdding} className="min-w-0 flex-1 !py-1 !text-[13px]" />
+              <Button type="submit" tone="primary" disabled={weekAdding || !weekAddText.trim()} className="!min-h-7 !px-2.5 !text-[12px]">加入</Button>
+              <IconButton label="取消" className="!size-6" onClick={() => { setWeekAddDay(null); setWeekAddText('') }}><Icon name="close" className="size-3" /></IconButton>
+            </form>}
+
+            {tasks.length === 0 ? (!addingHere && <div className="px-4 py-2 text-[12px] text-[var(--tb-subtle)]">暂无安排</div>)
+              : tasksFolded ? <div className="px-4 py-2 text-[12px] text-[var(--tb-muted)]">{tasks.length} 项待办（已折叠）</div>
+                : <TaskGroupList groupKey={'todo:week:' + day} items={tasks} allowReorder={false} {...{ byId, call, openDrawer, planName, toast, privacyPeek }} />}
+          </div>
+        })}
+      </div>
     </div> : <div className="grid min-w-0 gap-3.5">
       {rangeHeader}
       {composerNode}

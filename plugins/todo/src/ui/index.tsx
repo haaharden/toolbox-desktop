@@ -7,6 +7,7 @@ import type { Snapshot } from '../model'
 import { Articles } from '../articles/ui'
 import { Meals } from '../meals/ui'
 import { CommandPalette } from './commandPalette'
+import { DropLine, useSortableList } from './dnd'
 import { Points, Thinking } from './domains'
 import { PlanDrawer, TodoDrawer } from './drawer'
 import { Edit } from './editors'
@@ -24,6 +25,27 @@ const SIDEBAR_DEFAULT = 192
 const SIDEBAR_MIN = 176
 const SIDEBAR_MAX = 248
 const SIDEBAR_COLLAPSED_KEY = 'toolbox.todo.sidebarCollapsed'
+const DOMAIN_ORDER_KEY = 'toolbox.todo.domainOrder'
+
+function readDomainOrder(): Domain[] {
+  const allIds = domains.map(d => d.id)
+  try {
+    const raw = localStorage.getItem(DOMAIN_ORDER_KEY)
+    if (!raw) return allIds
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return allIds
+    const valid = parsed.filter((id): id is Domain => typeof id === 'string' && allIds.includes(id as Domain))
+    const missing = allIds.filter(id => !valid.includes(id))
+    return [...new Set([...valid, ...missing])]
+  } catch {
+    return allIds
+  }
+}
+
+function writeDomainOrder(order: Domain[]) {
+  try { localStorage.setItem(DOMAIN_ORDER_KEY, JSON.stringify(order)) }
+  catch { /* ignore storage restrictions */ }
+}
 
 function readSidebarCollapsed() {
   try { return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'true' }
@@ -87,6 +109,17 @@ function WorkspaceNav({
     thinking: docs.thoughts.thoughts.filter(live).length,
   }), [docs])
 
+  const [domainOrder, setDomainOrder] = useState<Domain[]>(readDomainOrder)
+  const orderedDomains = useMemo(() => {
+    const byId = new Map(domains.map(d => [d.id, d]))
+    return domainOrder.map(id => byId.get(id)).filter((d): d is typeof domains[number] => Boolean(d))
+  }, [domainOrder])
+  const navSortable = useSortableList('sidebar:domains', orderedDomains.map(d => d.id), nextIds => {
+    const next = nextIds as Domain[]
+    setDomainOrder(next)
+    writeDomainOrder(next)
+  })
+
   const sidebarStyle = { '--todo-sidebar-w': `${collapsed ? 52 : sidebarWidth}px` } as CSSProperties
   const railLabel = collapsed ? ' min-[840px]:sr-only' : ''
   const footerControl = railControl + ' gap-2 px-2 text-[12px] min-[840px]:min-h-9 min-[840px]:gap-3 min-[840px]:text-[13px] ' +
@@ -113,19 +146,23 @@ function WorkspaceNav({
     </div>
 
     <nav aria-label="待办主导航" className="order-last col-span-full grid w-full min-w-0 grid-cols-7 gap-1 min-[840px]:order-none min-[840px]:min-h-0 min-[840px]:grid-cols-1 min-[840px]:overflow-y-auto min-[840px]:[scrollbar-width:none]">
-      {domains.map(({ id, title }) => {
+      {orderedDomains.map(({ id, title }) => {
         const active = id === domain
-        return <button key={id} data-domain={id} aria-label={title} title={title} aria-current={active ? 'page' : undefined} type="button"
-          className={'flex min-h-8 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-[9px] border-0 px-1 font-[inherit] text-[12.5px] transition-colors motion-reduce:transition-none focus-visible:outline-offset-[-2px] min-[840px]:min-h-[37px] min-[840px]:text-[13.5px] ' +
-            (collapsed ? 'min-[840px]:mx-auto min-[840px]:w-9 ' : 'min-[840px]:justify-start min-[840px]:gap-3 min-[840px]:px-3 ') +
-            (active
-              ? 'bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-text)]'
-              : 'bg-transparent font-medium text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]')}
-          onClick={() => choose(id)}>
-          <Icon name={id} className={'size-4 max-[540px]:hidden ' + (active ? 'text-[var(--tb-warm)]' : '')} />
-          <span className={'truncate' + railLabel}>{title}</span>
-          {!!counts[id] && !collapsed && <span className="ml-auto hidden text-[12px] leading-none font-normal text-[var(--tb-muted)] tabular-nums min-[840px]:inline" aria-hidden="true">{counts[id]}</span>}
-        </button>
+        const isDraggingNav = navSortable.isDragging(id)
+        return <div key={id} className={'relative min-w-0 ' + (isDraggingNav ? 'opacity-45' : '')} {...navSortable.itemProps(id)}>
+          <DropLine position={navSortable.dropPosition(id)} />
+          <button data-domain={id} aria-label={title} title={title + '（可上下拖动排序）'} aria-current={active ? 'page' : undefined} type="button"
+            className={'flex min-h-8 w-full min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-[9px] border-0 px-1 font-[inherit] text-[12.5px] transition-colors motion-reduce:transition-none focus-visible:outline-offset-[-2px] min-[840px]:min-h-[37px] min-[840px]:text-[13.5px] ' +
+              (collapsed ? 'min-[840px]:mx-auto min-[840px]:w-9 ' : 'min-[840px]:justify-start min-[840px]:gap-3 min-[840px]:px-3 ') +
+              (active
+                ? 'bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-text)]'
+                : 'bg-transparent font-medium text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]')}
+            onClick={() => choose(id)}>
+            <Icon name={id} className={'size-4 max-[540px]:hidden ' + (active ? 'text-[var(--tb-warm)]' : '')} />
+            <span className={'truncate' + railLabel}>{title}</span>
+            {!!counts[id] && !collapsed && <span className="ml-auto hidden text-[12px] leading-none font-normal text-[var(--tb-muted)] tabular-nums min-[840px]:inline" aria-hidden="true">{counts[id]}</span>}
+          </button>
+        </div>
       })}
     </nav>
 
@@ -269,7 +306,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
       choose(target.domain as Domain)
     }
     if (target.range === 'today' || target.range === 'week' || target.range === 'future') {
-      setRange(target.range === 'today' ? 'today' : 'future')
+      setRange(target.range)
     }
   }), [onEvent, choose, closeEditor, closeDrawer])
 
