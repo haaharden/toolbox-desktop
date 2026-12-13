@@ -458,7 +458,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
   const viewedWeekDays = Array.from({ length: 7 }, (_, i) => addDays(viewedMonday, i))
   const weekTasksByDay = viewedWeekDays.map((day, idx) => {
     const rows = sortTasks(
-      all.filter(task => !task.done && task.parentId === null && todoOccursOnDay(task, day, byId)),
+      all.filter(task => !task.done && todoOccursOnDay(task, day, byId)),
       byId,
       false,
     )

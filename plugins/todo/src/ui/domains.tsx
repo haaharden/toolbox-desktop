@@ -1,5 +1,5 @@
-import { Fragment, useState } from 'react'
-import type { ReactNode } from 'react'
+import { Fragment, useRef, useState } from 'react'
+import type { MutableRefObject, ReactNode } from 'react'
 import { Button, Card, Checkbox, IconButton, Input, Textarea } from '@toolbox/ui'
 import { live } from '../model'
 import type { Thought } from '../model'
@@ -101,7 +101,13 @@ function serializeThoughtBlocks(parsed: ParsedThought): string {
   return chunks.join('\n\n')
 }
 
-function ThoughtDetail({ item, call, open, activeBlockIndex }: { item: Thought; call: Call; open: ViewProps['open']; activeBlockIndex: number | null }) {
+function ThoughtDetail({ item, call, open, activeBlockIndex, appendSubRef }: {
+  item: Thought
+  call: Call
+  open: ViewProps['open']
+  activeBlockIndex: number | null
+  appendSubRef: MutableRefObject<((title: string) => Promise<number>) | null>
+}) {
   const [mode, setMode] = useState<'edit' | 'raw' | 'preview'>('edit')
   const fields = (row: Thought) => ({ title: row.title, content: row.content })
   const writing = useWritingDraft({ value: fields(item), stamp: item.updatedAt }, async patch => {
@@ -127,6 +133,15 @@ function ThoughtDetail({ item, call, open, activeBlockIndex }: { item: Thought; 
     setStructured(next)
     setSyncedContent(serialized)
     writing.change({ content: serialized })
+  }
+
+  appendSubRef.current = async (title: string) => {
+    const currentParsed = mode === 'edit' ? parsed : parseThoughtBlocks(writing.value.content)
+    const nextBlocks: ThoughtBlock[] = [...currentParsed.blocks, { level: 2, title, body: '' }]
+    const nextIndex = currentParsed.blocks.length
+    commitStructured({ intro: currentParsed.intro, blocks: nextBlocks })
+    await writing.flush()
+    return nextIndex
   }
 
   const updateBlock = (index: number, patch: Partial<ThoughtBlock>) => {
@@ -226,6 +241,7 @@ export function Thinking({ state, call, open, toast, selected, onSelect }: ViewP
   const [activeBlockIndex, setActiveBlockIndex] = useState<number | null>(null)
   const [questionDraft, setQuestionDraft] = useState('')
   const [addingQuestion, setAddingQuestion] = useState(false)
+  const appendSubRef = useRef<((title: string) => Promise<number>) | null>(null)
 
   const liveQuestions = state.docs.todos.memos.filter(live)
   const openQuestions = liveQuestions.filter(m => !m.archived).sort((a, b) => b.createdAt - a.createdAt)
@@ -245,19 +261,26 @@ export function Thinking({ state, call, open, toast, selected, onSelect }: ViewP
   async function createSubTopic() {
     const clean = subTitleDraft.trim()
     if (!clean || !item) return
-    const parsed = parseThoughtBlocks(item.content)
-    const nextContent = serializeThoughtBlocks({
-      intro: parsed.intro,
-      blocks: [...parsed.blocks, { level: 2, title: clean, body: '' }],
-    })
-    const nextIndex = parsed.blocks.length
-    setSubTitleDraft('')
-    setAddingSub(false)
-    await call('saveThought', { id: item.id, title: item.title, content: nextContent }).catch(() => {})
-    setActiveBlockIndex(nextIndex)
-    requestAnimationFrame(() => {
-      document.getElementById(`thought-sub-${item.id}-${nextIndex}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    })
+    try {
+      let nextIndex = 0
+      if (appendSubRef.current) {
+        nextIndex = await appendSubRef.current(clean)
+      } else {
+        const parsed = parseThoughtBlocks(item.content)
+        const nextContent = serializeThoughtBlocks({
+          intro: parsed.intro,
+          blocks: [...parsed.blocks, { level: 2, title: clean, body: '' }],
+        })
+        nextIndex = parsed.blocks.length
+        await call('saveThought', { id: item.id, title: item.title, content: nextContent })
+      }
+      setSubTitleDraft('')
+      setAddingSub(false)
+      setActiveBlockIndex(nextIndex)
+      requestAnimationFrame(() => {
+        document.getElementById(`thought-sub-${item.id}-${nextIndex}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      })
+    } catch { /* RPC wrapper shows error; keep draft */ }
   }
 
   return <div data-thinking-view className="grid min-w-0 gap-5">
@@ -320,7 +343,7 @@ export function Thinking({ state, call, open, toast, selected, onSelect }: ViewP
           </div>}
       </div>
     </aside>
-    {item ? <ThoughtDetail key={item.id} activeBlockIndex={activeBlockIndex} {...{ item, open, call }} /> : <div className="flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-5 shadow-[var(--tb-shadow-sm)]">
+    {item ? <ThoughtDetail key={item.id} activeBlockIndex={activeBlockIndex} appendSubRef={appendSubRef} {...{ item, open, call }} /> : <div className="flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-5 shadow-[var(--tb-shadow-sm)]">
       <div className="flex min-w-0 items-center gap-3.5">
         <div className="grid size-9 shrink-0 place-items-center rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)]">
           <Icon name="thinking" className="size-4.5" />

@@ -510,7 +510,12 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
                           if (dragState?.kind === 'subtheme') {
                             e.preventDefault()
                             e.stopPropagation()
-                            reorderIds((childrenByParent.get(theme.id) ?? []).map(c => c.id), dragState.id, sub.id)
+                            const dragged = byId.get(dragState.id)
+                            if (dragged && dragged.parentId === theme.id) {
+                              reorderIds((childrenByParent.get(theme.id) ?? []).map(c => c.id), dragState.id, sub.id)
+                            } else if (dragged) {
+                              updatePlan(dragState.id, { parentId: theme.id }, `已移至「${theme.title}」`)
+                            }
                             setDragState(null)
                           }
                         }}
