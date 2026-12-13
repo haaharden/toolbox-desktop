@@ -46,14 +46,92 @@ function MarkdownPreview({ content }: { content: string }) {
   </div>
 }
 
+interface ThoughtBlock {
+  title: string
+  body: string
+}
+
+interface ParsedThought {
+  intro: string
+  blocks: ThoughtBlock[]
+}
+
+function parseThoughtBlocks(content: string): ParsedThought {
+  const lines = content.replace(/\r\n?/g, '\n').split('\n')
+  const introLines: string[] = []
+  const blocks: { title: string; lines: string[] }[] = []
+  let current: { title: string; lines: string[] } | null = null
+  for (const line of lines) {
+    const match = /^###\s+(.+?)\s*$/.exec(line)
+    if (match) {
+      current = { title: match[1]!, lines: [] }
+      blocks.push(current)
+    } else if (current) {
+      current.lines.push(line)
+    } else {
+      introLines.push(line)
+    }
+  }
+  return {
+    intro: introLines.join('\n').trimEnd(),
+    blocks: blocks.map(b => ({ title: b.title, body: b.lines.join('\n').replace(/^\n+/, '').trimEnd() })),
+  }
+}
+
+function serializeThoughtBlocks(parsed: ParsedThought): string {
+  const chunks: string[] = []
+  const intro = parsed.intro.trimEnd()
+  if (intro.trim()) chunks.push(intro)
+  for (const block of parsed.blocks) {
+    const title = block.title.trim() || '未命名子主题'
+    const body = block.body.trimEnd()
+    chunks.push(body ? `### ${title}\n${body}` : `### ${title}`)
+  }
+  return chunks.join('\n\n')
+}
+
+const THOUGHT_STARTERS = ['核心问题', '拆解思路', '结论与行动'] as const
+
 function ThoughtDetail({ item, call, open }: { item: Thought; call: Call; open: ViewProps['open'] }) {
-  const [preview, setPreview] = useState(false)
+  const [mode, setMode] = useState<'edit' | 'raw' | 'preview'>('edit')
+  const [newSubTitle, setNewSubTitle] = useState('')
   const fields = (row: Thought) => ({ title: row.title, content: row.content })
   const writing = useWritingDraft({ value: fields(item), stamp: item.updatedAt }, async patch => {
     const saved = await call('saveThought', { id: item.id, ...patch }) as Thought
     return { value: fields(saved), stamp: saved.updatedAt }
   }, next => next.title.trim() ? '' : '标题不能为空')
   const charCount = writing.value.content.replace(/\s+/g, '').length
+  const parsed = parseThoughtBlocks(writing.value.content)
+  const hasBlocks = parsed.blocks.length > 0
+
+  const commitStructured = (next: ParsedThought) => {
+    writing.change({ content: serializeThoughtBlocks(next) })
+  }
+
+  const addSubTopic = (rawTitle?: string) => {
+    const title = (rawTitle ?? newSubTitle).trim()
+    if (!title) return
+    commitStructured({ intro: parsed.intro, blocks: [...parsed.blocks, { title, body: '' }] })
+    setNewSubTitle('')
+  }
+
+  const updateBlock = (index: number, patch: Partial<ThoughtBlock>) => {
+    const nextBlocks = parsed.blocks.map((b, i) => (i === index ? { ...b, ...patch } : b))
+    commitStructured({ intro: parsed.intro, blocks: nextBlocks })
+  }
+
+  const moveBlockUp = (index: number) => {
+    if (index <= 0) return
+    const nextBlocks = [...parsed.blocks]
+    const [moved] = nextBlocks.splice(index, 1)
+    nextBlocks.splice(index - 1, 0, moved!)
+    commitStructured({ intro: parsed.intro, blocks: nextBlocks })
+  }
+
+  const removeBlock = (index: number) => {
+    const nextBlocks = parsed.blocks.filter((_, i) => i !== index)
+    commitStructured({ intro: parsed.intro, blocks: nextBlocks })
+  }
 
   return <article data-thought-detail className="min-w-0 overflow-hidden rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)]">
     <header className="grid min-w-0 gap-1.5 border-0 border-b border-solid border-[var(--tb-border-subtle)] px-5 pt-4 pb-3.5 @min-[700px]/workspace:px-6 @min-[700px]/workspace:pt-5 @min-[700px]/workspace:pb-3.5">
@@ -62,32 +140,92 @@ function ThoughtDetail({ item, call, open }: { item: Thought; call: Call; open: 
           className="w-full min-w-0 flex-1 !border-transparent !bg-transparent !px-0 !py-0.5 !font-[family-name:var(--tb-display)] !text-[20px] !leading-[1.3] !font-semibold !tracking-[-0.02em] !shadow-none !ring-0"
           onChange={event => writing.change({ title: event.currentTarget.value })} onBlur={() => { void writing.flush() }} />
         <div className="inline-flex shrink-0 items-center gap-0.5 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-segment-track)] p-[2px]">
-          <button type="button" aria-pressed={!preview} onClick={() => setPreview(false)}
+          {([['edit', '编辑'], ['raw', '原文'], ['preview', '预览']] as const).map(([key, label]) => <button key={key}
+            type="button" aria-pressed={mode === key} onClick={() => setMode(key)}
             className={'min-h-6 cursor-pointer rounded-[6px] border-0 px-2.5 py-0.5 font-[inherit] text-[12px] transition-[background-color,color,box-shadow] ' +
-              (!preview ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-segment-shadow)]' : 'bg-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
-            编辑
-          </button>
-          <button type="button" aria-pressed={preview} onClick={() => setPreview(true)}
-            className={'min-h-6 cursor-pointer rounded-[6px] border-0 px-2.5 py-0.5 font-[inherit] text-[12px] transition-[background-color,color,box-shadow] ' +
-              (preview ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-segment-shadow)]' : 'bg-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
-            预览
-          </button>
+              (mode === key ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-segment-shadow)]' : 'bg-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
+            {label}
+          </button>)}
         </div>
         <IconButton label="编辑主题设置" className={quiet} onClick={() => open({ type: 'thought', id: item.id })}><Icon name="edit" /></IconButton>
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--tb-subtle)]">
         {item.pinned && <span className="inline-flex items-center gap-1 font-medium text-[var(--tb-warm)]"><Icon name="pin" className="size-3" />已置顶</span>}
+        {hasBlocks && <span className="tabular-nums text-[var(--tb-muted)]">{parsed.blocks.length} 个子主题</span>}
         <span className="tabular-nums">{charCount} 字</span>
         {item.updatedAt > 0 && <span className="tabular-nums">更新于 {localDateTime.format(item.updatedAt)}</span>}
         <div className="ml-auto"><WritingStatus {...writing} /></div>
       </div>
     </header>
 
-    {preview ? <MarkdownPreview content={writing.value.content} />
-      : <Textarea aria-label="思考正文" value={writing.value.content} autoGrow rows={16} maxHeight={760} placeholder="把一件事慢慢想清楚… 支持 Markdown 标题、引用与列表。"
+    {mode === 'preview' ? <MarkdownPreview content={writing.value.content} />
+      : mode === 'raw' ? <Textarea aria-label="思考正文" value={writing.value.content} autoGrow rows={16} maxHeight={760} placeholder="把一件事慢慢想清楚… 支持 Markdown 标题、引用与列表。"
         className="block w-full min-w-0 !rounded-none !border-0 !bg-transparent !px-5 !py-4 !text-[15px] !leading-[1.8] !shadow-none !ring-0 focus:!border-transparent focus:!bg-transparent @min-[700px]/workspace:!px-6 @min-[700px]/workspace:!py-5"
         onChange={event => writing.change({ content: event.currentTarget.value })}
-        onBlur={() => { void writing.flush() }} />}
+        onBlur={() => { void writing.flush() }} />
+      : hasBlocks ? <div className="grid min-w-0 gap-3 px-5 py-4 @min-[700px]/workspace:px-6 @min-[700px]/workspace:py-5">
+        {parsed.intro.trim() && <div className="grid gap-1.5 rounded-[11px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3">
+          <span className="text-[11.5px] font-semibold text-[var(--tb-muted)]">总述 / 开头记录</span>
+          <Textarea aria-label="总述内容" value={parsed.intro} autoGrow rows={2} maxHeight={260}
+            className="w-full min-w-0 !border-0 !bg-transparent !p-0 !text-[14px] !leading-[1.7] !shadow-none !ring-0"
+            onChange={e => commitStructured({ intro: e.currentTarget.value, blocks: parsed.blocks })}
+            onBlur={() => { void writing.flush() }} />
+        </div>}
+
+        {parsed.blocks.map((block, index) => {
+          const filled = block.body.trim().length > 0
+          return <div key={index} data-thought-subtopic={index}
+            className={'grid min-w-0 gap-2 rounded-[12px] border border-solid bg-[var(--tb-surface-subtle)] p-3.5 transition-colors ' +
+              (filled ? 'border-[var(--tb-border-strong)]' : 'border-[var(--tb-border)]')}>
+            <div className="flex min-w-0 items-center gap-2">
+              <span aria-hidden="true" className={'size-2 shrink-0 rounded-full ' + (filled ? 'bg-[var(--tb-warm)]' : 'bg-[var(--tb-border-strong)]')} />
+              <input aria-label={`子主题 ${index + 1} 标题`} value={block.title}
+                onChange={e => updateBlock(index, { title: e.currentTarget.value })}
+                onBlur={() => { void writing.flush() }}
+                className="min-w-0 flex-1 border-0 bg-transparent p-0 font-[family-name:var(--tb-display)] text-[14.5px] font-semibold text-[var(--tb-text)] outline-none" />
+              <div className="flex shrink-0 items-center gap-0.5">
+                {index > 0 && <IconButton label="上移子主题" className="!size-6 !min-h-6 !p-0 text-[var(--tb-muted)]"
+                  onClick={() => moveBlockUp(index)}><Icon name="chevron" className="size-3 -rotate-90" /></IconButton>}
+                <IconButton label="删除子主题" className="!size-6 !min-h-6 !p-0 text-[var(--tb-muted)] hover:text-[var(--tb-danger)]"
+                  onClick={() => removeBlock(index)}><Icon name="close" className="size-3" /></IconButton>
+              </div>
+            </div>
+            <Textarea aria-label={block.title + ' 正文'} value={block.body} autoGrow rows={3} maxHeight={420}
+              placeholder={`写下关于「${block.title}」的思考…`}
+              className="w-full min-w-0 !rounded-[8px] !border-[var(--tb-border)] !bg-[var(--tb-surface)] !px-3 !py-2 !text-[14px] !leading-[1.75]"
+              onChange={e => updateBlock(index, { body: e.currentTarget.value })}
+              onBlur={() => { void writing.flush() }} />
+          </div>
+        })}
+
+        <form onSubmit={e => { e.preventDefault(); addSubTopic() }}
+          className="flex min-w-0 flex-wrap items-center gap-2 rounded-[10px] border border-dashed border-[var(--tb-border-strong)] bg-[var(--tb-surface-subtle)]/55 px-3 py-2">
+          <Icon name="plus" className="size-3.5 text-[var(--tb-warm)]" />
+          <Input aria-label="添加子主题框" placeholder="输入新子主题名称，Enter 新建独立子框…" value={newSubTitle}
+            onChange={e => setNewSubTitle(e.currentTarget.value)}
+            className="min-w-[180px] flex-1 !border-0 !bg-transparent !px-1 !py-0.5 !text-[13px] !shadow-none !ring-0" />
+          <Button type="submit" tone="neutral" disabled={!newSubTitle.trim()} className="!min-h-[26px] !px-2.5 !py-0 !text-[12px]">添加子主题</Button>
+        </form>
+      </div>
+      : <div className="grid min-w-0">
+        <Textarea aria-label="思考正文" value={writing.value.content} autoGrow rows={12} maxHeight={640} placeholder="把一件事慢慢想清楚… 也可在下方点「+ 添加子主题」拆分成结构化子框。"
+          className="block w-full min-w-0 !rounded-none !border-0 !bg-transparent !px-5 !py-4 !text-[15px] !leading-[1.8] !shadow-none !ring-0 focus:!border-transparent focus:!bg-transparent @min-[700px]/workspace:!px-6 @min-[700px]/workspace:!py-5"
+          onChange={event => writing.change({ content: event.currentTarget.value })}
+          onBlur={() => { void writing.flush() }} />
+        <div className="border-0 border-t border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/60 px-5 py-3 @min-[700px]/workspace:px-6">
+          <form onSubmit={e => { e.preventDefault(); addSubTopic() }} className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="text-[12px] font-medium text-[var(--tb-muted)]">结构化子主题框：</span>
+            {THOUGHT_STARTERS.map(label => <button key={label} type="button" onClick={() => addSubTopic(label)}
+              className="cursor-pointer rounded-full border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-0.5 font-[inherit] text-[11.5px] text-[var(--tb-muted)] transition-colors hover:border-[var(--tb-warm-border)] hover:text-[var(--tb-warm)]">
+              + {label}
+            </button>)}
+            <Input aria-label="新建子主题框" placeholder="或输入自定义子主题，Enter 创建…" value={newSubTitle}
+              onChange={e => setNewSubTitle(e.currentTarget.value)}
+              className="min-w-[160px] flex-1 !py-1 !text-[12.5px]" />
+            {newSubTitle.trim() && <Button type="submit" tone="primary" className="!min-h-[28px] !px-2.5 !py-0 !text-[12px]">创建子框</Button>}
+          </form>
+        </div>
+      </div>}
   </article>
 }
 

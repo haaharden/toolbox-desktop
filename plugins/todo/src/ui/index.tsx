@@ -91,22 +91,6 @@ function WorkspaceNav({
   const railLabel = collapsed ? ' min-[840px]:sr-only' : ''
   const footerControl = railControl + ' gap-2 px-2 text-[12px] min-[840px]:min-h-9 min-[840px]:gap-3 min-[840px]:text-[13px] ' +
     (collapsed ? 'min-[840px]:w-9 min-[840px]:px-0' : 'min-[840px]:w-full min-[840px]:justify-start min-[840px]:px-3')
-  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const cancelHover = useCallback(() => {
-    if (hoverTimerRef.current !== null) {
-      clearTimeout(hoverTimerRef.current)
-      hoverTimerRef.current = null
-    }
-  }, [])
-  useEffect(() => cancelHover, [cancelHover])
-  const scheduleHoverSwitch = (id: Domain) => {
-    cancelHover()
-    if (dragging || id === domain) return
-    hoverTimerRef.current = setTimeout(() => {
-      hoverTimerRef.current = null
-      choose(id)
-    }, 140)
-  }
 
   return <aside data-todo-sidebar data-sidebar-collapsed={collapsed} style={sidebarStyle}
     className={'relative grid min-w-0 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 gap-y-1.5 border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-rail)] px-3 py-2 min-[840px]:flex min-[840px]:min-h-0 min-[840px]:w-[var(--todo-sidebar-w)] min-[840px]:flex-col min-[840px]:gap-4 min-[840px]:border-r min-[840px]:border-b-0 min-[840px]:py-4 ' +
@@ -137,9 +121,7 @@ function WorkspaceNav({
             (active
               ? 'bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-text)]'
               : 'bg-transparent font-medium text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]')}
-          onMouseEnter={() => scheduleHoverSwitch(id)}
-          onMouseLeave={cancelHover}
-          onClick={() => { cancelHover(); choose(id) }}>
+          onClick={() => choose(id)}>
           <Icon name={id} className={'size-4 max-[540px]:hidden ' + (active ? 'text-[var(--tb-warm)]' : '')} />
           <span className={'truncate' + railLabel}>{title}</span>
           {!!counts[id] && !collapsed && <span className="ml-auto hidden text-[12px] leading-none font-normal text-[var(--tb-muted)] tabular-nums min-[840px]:inline" aria-hidden="true">{counts[id]}</span>}

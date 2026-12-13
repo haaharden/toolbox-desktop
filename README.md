@@ -6,7 +6,7 @@ Windows 上的 Electron 效率工具箱。`Ctrl+Alt+T` 呼出主窗，`Ctrl+Alt+
 
 ## 安装与同步
 
-Toolbox Next 0.1.7 使用 `ToolboxNext-Setup.exe` 安装。已安装 Toolbox Next 的用户可直接升级，继续使用 `%APPDATA%\ToolboxNext` 及原账号设置。饮食已并入「待办」，数据保存在 `plugins\todo\data\meals` 下。升级后请核对餐次和照片，保留原始文件。首次从其他应用迁入本机数据时，请先按下节导入，再运行安装包。
+Toolbox Next 0.1.8 使用 `ToolboxNext-Setup.exe` 安装。已安装 Toolbox Next 的用户可直接升级，继续使用 `%APPDATA%\ToolboxNext` 及原账号设置。饮食已并入「待办」，数据保存在 `plugins\todo\data\meals` 下。升级后请核对餐次和照片，保留原始文件。首次从其他应用迁入本机数据时，请先按下节导入，再运行安装包。
 
 首次连接时打开「全局设置 → 云同步 → 连接 Google Drive」。核对两端显示的邮箱。也可在电脑邮箱菜单和手机云同步的账号选项中查看跨端核对码。勾选同步分组并确认合并。两端均由「待办」插件提供待办与积分、习惯与反思、饮食与照片三组。未开启的组不传输业务数据。
 
@@ -57,4 +57,4 @@ npm start
 
 `npm run dist:win` 在检查、测试与构建后，生成 `release-next/ToolboxNext-Setup.exe` 及 `release-next/win-unpacked/ToolboxNext.exe`。
 
-宿主工作区为 `@toolbox/next`，`appId=com.self.toolbox.next`，`productName=ToolboxNext`。插件随宿主一起发布。默认更新源是 `haaharden/toolbox-desktop` 的 GitHub Release。正式版使用 `desktop-vX.Y.Z` 格式的标签，本版为 `desktop-v0.1.7`。附上安装包和同版本的 `latest.yml`，更新器按清单校验安装包 SHA-512。可在「插件管理」中检查更新。
+宿主工作区为 `@toolbox/next`，`appId=com.self.toolbox.next`，`productName=ToolboxNext`。插件随宿主一起发布。默认更新源是 `haaharden/toolbox-desktop` 的 GitHub Release。正式版使用 `desktop-vX.Y.Z` 格式的标签，本版为 `desktop-v0.1.8`。附上安装包和同版本的 `latest.yml`，更新器按清单校验安装包 SHA-512。可在「插件管理」中检查更新。
