@@ -3,7 +3,9 @@ package com.self.phonetodo.ui.thought
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -437,12 +439,67 @@ private fun ThoughtCard(
                     color = colors.outlineVariant,
                 )
 
-                Box(
+                val studio = LocalStudioColors.current
+                val parsed = remember(thought.content) { ThoughtEngine.parseStructuredThought(thought.content) }
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (thought.content.isNotBlank()) {
+                    if (parsed.sections.isNotEmpty()) {
+                        if (parsed.intro.isNotBlank()) {
+                            SelectionContainer {
+                                Text(
+                                    text = parsed.intro,
+                                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        parsed.sections.forEach { sec ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = studio.surfaceSubtle,
+                                border = BorderStroke(0.5.dp, colors.outlineVariant),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(if (sec.body.isNotBlank()) studio.terracotta else colors.outlineVariant),
+                                        )
+                                        Text(
+                                            text = sec.title,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.onSurface,
+                                        )
+                                    }
+                                    if (sec.body.isNotBlank()) {
+                                        SelectionContainer {
+                                            Text(
+                                                text = sec.body,
+                                                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
+                                                color = colors.onSurface,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if (thought.content.isNotBlank()) {
                         SelectionContainer {
                             Text(
                                 text = thought.content,

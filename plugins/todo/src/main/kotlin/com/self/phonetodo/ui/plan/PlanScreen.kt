@@ -113,9 +113,9 @@ private data class PeriodStageMeta(
 )
 
 private val PERIOD_STAGES = listOf(
-    PeriodStageMeta("now", "此刻", "当下主战场"),
-    PeriodStageMeta("next", "下一阶段", "衔接与蓄力"),
-    PeriodStageMeta("later", "远期", "方向与地平线"),
+    PeriodStageMeta("now", "现在", "当下主战"),
+    PeriodStageMeta("next", "之后", "下一阶段"),
+    PeriodStageMeta("later", "未来", "长期储备"),
 )
 
 private val WEIGHT_OPTIONS = listOf(
@@ -306,25 +306,12 @@ internal fun PlanScreenContent(
     fun subThemeOf(plan: Plan): Plan? =
         plan.parentId?.takeIf { it in subThemeIds }?.let { byId[it] }
 
-    // Selected node can be null (All), a root Theme id, or a Sub-theme id.
-    val selectedNode = selectedCategoryId?.let { byId[it] }
-    val activeSubTheme = selectedNode?.takeIf { it.id in subThemeIds }
-    val activeTheme = when {
-        activeSubTheme != null -> activeSubTheme.parentId?.let { byId[it] }
-        selectedNode != null && selectedNode.parentId == null -> selectedNode
-        else -> null
-    }
-    val defaultParentForNewPlan = activeSubTheme?.id ?: activeTheme?.id ?: themes.firstOrNull()?.id
+    // Evolution Tree is strictly Period-first (现在/之后/未来) showing ALL themes & sub-themes together.
+    val activeSubTheme: Plan? = null
+    val activeTheme: Plan? = null
+    val defaultParentForNewPlan = themes.firstOrNull()?.id
 
-    val scopedLeaves = remember(leafPlans, activeTheme, activeSubTheme, byId) {
-        leafPlans.filter { leaf ->
-            when {
-                activeSubTheme != null -> leaf.parentId == activeSubTheme.id
-                activeTheme != null -> themeOf(leaf)?.id == activeTheme.id
-                else -> true
-            }
-        }
-    }
+    val scopedLeaves = leafPlans
 
     val draftPool = remember(scopedLeaves) {
         scopedLeaves.filter { it.stage == null }
@@ -409,68 +396,52 @@ internal fun PlanScreenContent(
                     )
                 }
             } else {
-            // 1. Theme Strip: 全部 + Root Themes + "+ 主题"
+            // 1. Compact Theme Legend + Quick Actions (Always shows ALL themes together across 现在/之后/未来!)
             item(key = "theme_strip") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(TodoPageLayout.toolbarHeight)
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val allSelected = activeTheme == null
-                    FilterChip(
-                        selected = allSelected,
-                        onClick = {
-                            TodoHaptics.tick(view)
-                            onSelectCategory(null)
-                        },
-                        label = {
-                            Text(
-                                text = "全部 ${leafPlans.size}",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (allSelected) FontWeight.SemiBold else FontWeight.Normal,
-                            )
-                        },
-                        colors = chipColors,
-                        border = warmStudioFilterChipBorder(allSelected),
-                    )
-
                     themes.forEach { theme ->
-                        val themeLeaves = leafPlans.filter { themeOf(it)?.id == theme.id }
-                        val selected = activeTheme?.id == theme.id
                         val accent = habitAccentColor(theme.color, studio.isDark, studio.terracotta)
-                        FilterChip(
-                            selected = selected,
-                            onClick = {
-                                TodoHaptics.tick(view)
-                                onSelectCategory(theme.id)
-                            },
-                            leadingIcon = {
+                        val subCount = subThemesByTheme[theme.id].orEmpty().size
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = colors.surface,
+                            border = BorderStroke(0.5.dp, colors.outlineVariant),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable {
+                                    TodoHaptics.tap(view)
+                                    onOpenPlanEditor(theme)
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(8.dp)
+                                        .size(7.dp)
                                         .clip(CircleShape)
                                         .background(accent),
                                 )
-                            },
-                            label = {
                                 Text(
-                                    text = theme.title + if (themeLeaves.isNotEmpty()) " ${themeLeaves.size}" else "",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    text = theme.title + if (subCount > 0) " (${subCount}子)" else "",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.onSurface,
                                 )
-                            },
-                            colors = chipColors,
-                            border = warmStudioFilterChipBorder(selected),
-                        )
+                            }
+                        }
                     }
 
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = studio.surfaceSubtle,
-                        contentColor = colors.onSurfaceVariant,
                         border = BorderStroke(0.5.dp, colors.outlineVariant),
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
@@ -480,7 +451,7 @@ internal fun PlanScreenContent(
                             },
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
@@ -488,13 +459,42 @@ internal fun PlanScreenContent(
                                 imageVector = Icons.Rounded.Add,
                                 contentDescription = null,
                                 tint = studio.terracotta,
-                                modifier = Modifier.size(15.dp),
+                                modifier = Modifier.size(14.dp),
                             )
                             Text(
                                 text = "主题",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = colors.onSurface,
+                            )
+                        }
+                    }
+
+                    if (themes.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = studio.surfaceSubtle,
+                            border = BorderStroke(0.5.dp, colors.outlineVariant),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable {
+                                    TodoHaptics.tick(view)
+                                    onOpenPlanEditor(
+                                        Plan(
+                                            id = "",
+                                            title = "",
+                                            parentId = themes.first().id,
+                                            pinned = true,
+                                            stage = null,
+                                        ),
+                                    )
+                                },
+                        ) {
+                            Text(
+                                text = "+ 子主题",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             )
                         }
                     }
@@ -942,15 +942,19 @@ internal fun PlanScreenContent(
                                                             .clip(RoundedCornerShape(1.dp))
                                                             .background(accent.copy(alpha = 0.45f)),
                                                     )
+                                                    val directItems = itemsInTheme.filter { subThemeOf(it) == null }
+                                                    val groupedSubs = itemsInTheme.mapNotNull { p -> subThemeOf(p)?.let { it to p } }
+                                                        .groupBy({ it.first }, { it.second })
+                                                    val orderedSubs = subThemesByTheme[theme.id].orEmpty().filter { it in groupedSubs.keys }
                                                     Column(
                                                         modifier = Modifier.weight(1f),
                                                         verticalArrangement = Arrangement.spacedBy(6.dp),
                                                     ) {
-                                                        itemsInTheme.forEach { plan ->
+                                                        directItems.forEach { plan ->
                                                             TreePlanItemCard(
                                                                 plan = plan,
                                                                 accent = accent,
-                                                                subThemeTitle = if (activeSubTheme == null) subThemeOf(plan)?.title else null,
+                                                                subThemeTitle = null,
                                                                 onToggleDone = { onToggleDone(plan.id) },
                                                                 onEdit = {
                                                                     TodoHaptics.tap(view)
@@ -966,6 +970,69 @@ internal fun PlanScreenContent(
                                                                     mountingPlan = plan
                                                                 },
                                                             )
+                                                        }
+                                                        orderedSubs.forEach { sub ->
+                                                            val subItems = groupedSubs[sub].orEmpty()
+                                                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                                Row(
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                                    modifier = Modifier
+                                                                        .clip(RoundedCornerShape(6.dp))
+                                                                        .clickable {
+                                                                            TodoHaptics.tap(view)
+                                                                            onOpenPlanEditor(sub)
+                                                                        }
+                                                                        .padding(vertical = 2.dp),
+                                                                ) {
+                                                                    Text(
+                                                                        text = "↳ ${sub.title}",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        fontWeight = FontWeight.SemiBold,
+                                                                        color = colors.onSurfaceVariant,
+                                                                    )
+                                                                }
+                                                                Row(
+                                                                    modifier = Modifier
+                                                                        .fillMaxWidth()
+                                                                        .height(IntrinsicSize.Min),
+                                                                ) {
+                                                                    Box(
+                                                                        modifier = Modifier
+                                                                            .padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 2.dp)
+                                                                            .width(1.5.dp)
+                                                                            .fillMaxHeight()
+                                                                            .clip(RoundedCornerShape(1.dp))
+                                                                            .background(accent.copy(alpha = 0.35f)),
+                                                                    )
+                                                                    Column(
+                                                                        modifier = Modifier.weight(1f),
+                                                                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                                                                    ) {
+                                                                        subItems.forEach { plan ->
+                                                                            TreePlanItemCard(
+                                                                                plan = plan,
+                                                                                accent = accent,
+                                                                                subThemeTitle = null,
+                                                                                onToggleDone = { onToggleDone(plan.id) },
+                                                                                onEdit = {
+                                                                                    TodoHaptics.tap(view)
+                                                                                    onOpenPlanEditor(plan)
+                                                                                },
+                                                                                onSendToToday = { onSendToToday(plan) },
+                                                                                onCycleWeight = {
+                                                                                    TodoHaptics.tick(view)
+                                                                                    onMountPlan(plan.id, plan.stage, nextWeight(plan.weight))
+                                                                                },
+                                                                                onOpenMountPicker = {
+                                                                                    TodoHaptics.tap(view)
+                                                                                    mountingPlan = plan
+                                                                                },
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }

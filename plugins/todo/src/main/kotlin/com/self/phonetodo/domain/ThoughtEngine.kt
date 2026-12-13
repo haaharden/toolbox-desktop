@@ -80,6 +80,54 @@ object ThoughtEngine {
         return nextText to nextCursor
     }
 
+    data class ThoughtSection(
+        val title: String,
+        val body: String,
+    )
+
+    data class StructuredThought(
+        val intro: String,
+        val sections: List<ThoughtSection>,
+    )
+
+    private val SECTION_HEADING_REGEX = Regex("""^###\s+(.+?)\s*$""")
+
+    fun parseStructuredThought(content: String): StructuredThought {
+        val introLines = mutableListOf<String>()
+        val rawSections = mutableListOf<Pair<String, MutableList<String>>>()
+        for (line in content.replace("\r\n", "\n").replace("\r", "\n").split('\n')) {
+            val match = SECTION_HEADING_REGEX.matchEntire(line)
+            if (match != null) {
+                rawSections.add(match.groupValues[1] to mutableListOf())
+            } else if (rawSections.isNotEmpty()) {
+                rawSections.last().second.add(line)
+            } else {
+                introLines.add(line)
+            }
+        }
+        return StructuredThought(
+            intro = introLines.joinToString("\n").trimEnd(),
+            sections = rawSections.map { (title, bodyLines) ->
+                ThoughtSection(
+                    title = title,
+                    body = bodyLines.joinToString("\n").trimStart('\n').trimEnd(),
+                )
+            },
+        )
+    }
+
+    fun serializeStructuredThought(intro: String, sections: List<ThoughtSection>): String {
+        val chunks = mutableListOf<String>()
+        val cleanIntro = intro.trimEnd()
+        if (cleanIntro.isNotBlank()) chunks.add(cleanIntro)
+        for (sec in sections) {
+            val heading = sec.title.trim().ifEmpty { "未命名子主题" }
+            val body = sec.body.trimEnd()
+            chunks.add(if (body.isNotEmpty()) "### $heading\n$body" else "### $heading")
+        }
+        return chunks.joinToString("\n\n")
+    }
+
     fun isSemanticallyEqual(a: ThoughtData, b: ThoughtData): Boolean = a == b
 
     /** Deterministic per-item LWW + deletedAt tombstone merge with 30-day pruning. */
