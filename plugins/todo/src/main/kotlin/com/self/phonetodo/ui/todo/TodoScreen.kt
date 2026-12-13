@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -84,6 +85,7 @@ import com.self.phonetodo.domain.compactTime
 import com.self.phonetodo.model.AppSettings
 import com.self.phonetodo.model.FocusTracker
 import com.self.phonetodo.model.Habit
+import com.self.phonetodo.model.RepeatKind
 import com.self.phonetodo.model.RewardData
 import com.self.phonetodo.model.RewardRule
 import com.self.phonetodo.model.Todo
@@ -113,6 +115,47 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 private val WEEKDAY_CN = arrayOf("日", "一", "二", "三", "四", "五", "六")
+private val WEEKDAY_MON_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+private fun todoOccursOnDay(task: Todo, dayKey: String, byId: Map<String, Todo>): Boolean {
+    val direct = PlannerEngine.effectiveTodoDay(task, byId)
+    if (direct == dayKey) return true
+    val rem = task.reminder ?: return false
+    if (rem.repeat.kind == RepeatKind.NONE) return false
+    val anchorDate = PlannerEngine.parseDayKeyOrNull(rem.date) ?: return false
+    val targetDate = PlannerEngine.parseDayKeyOrNull(dayKey) ?: return false
+    if (targetDate.isBefore(anchorDate)) return false
+    val interval = rem.repeat.interval.coerceAtLeast(1)
+    return when (rem.repeat.kind) {
+        RepeatKind.DAILY -> {
+            val diff = ChronoUnit.DAYS.between(anchorDate, targetDate)
+            diff >= 0 && diff % interval == 0L
+        }
+        RepeatKind.WEEKLY -> {
+            val anchorMon = anchorDate.minusDays((anchorDate.dayOfWeek.value - 1).toLong())
+            val targetMon = targetDate.minusDays((targetDate.dayOfWeek.value - 1).toLong())
+            val weekDiff = ChronoUnit.DAYS.between(anchorMon, targetMon) / 7L
+            if (weekDiff < 0 || weekDiff % interval != 0L) return false
+            val targetWd = targetDate.dayOfWeek.value % 7 // 0=Sun..6=Sat
+            val anchorWd = anchorDate.dayOfWeek.value % 7
+            val allowed = rem.repeat.weekdays.ifEmpty { listOf(anchorWd) }
+            targetWd in allowed
+        }
+        RepeatKind.MONTHLY -> {
+            val monthDiff = (targetDate.year - anchorDate.year) * 12 + (targetDate.monthValue - anchorDate.monthValue)
+            if (monthDiff < 0 || monthDiff % interval != 0) return false
+            val expectedDay = minOf(anchorDate.dayOfMonth, targetDate.lengthOfMonth())
+            targetDate.dayOfMonth == expectedDay
+        }
+        RepeatKind.YEARLY -> {
+            val yearDiff = targetDate.year - anchorDate.year
+            if (yearDiff < 0 || yearDiff % interval != 0 || targetDate.monthValue != anchorDate.monthValue) return false
+            val expectedDay = minOf(anchorDate.dayOfMonth, targetDate.lengthOfMonth())
+            targetDate.dayOfMonth == expectedDay
+        }
+        RepeatKind.NONE -> false
+    }
+}
 
 private fun maskTodoPreview(text: String, keepChars: Int = 4): String {
     val trimmed = text.trim()
@@ -146,6 +189,7 @@ internal fun TodoScreen(
     onOpenRewards: () -> Unit,
     selectDay: (String) -> Unit,
     onAddTodo: () -> Unit = {},
+    onAddTodoForDay: (String) -> Unit = { selectDay(it); onAddTodo() },
 ) {
     val view = LocalView.current
     val scope = rememberCoroutineScope()
@@ -155,10 +199,12 @@ internal fun TodoScreen(
     var doneExpanded by rememberSaveable { mutableStateOf(false) }
     var tasksFolded by rememberSaveable { mutableStateOf(false) }
     var privacyPeek by rememberSaveable { mutableStateOf(false) }
+    var weekOffset by rememberSaveable { mutableStateOf(0) }
 
-    val clampedRange = range.coerceIn(0, 1)
-    val pagerState = rememberPagerState(initialPage = clampedRange, pageCount = { 2 })
+    val clampedRange = range.coerceIn(0, 2)
+    val pagerState = rememberPagerState(initialPage = clampedRange, pageCount = { 3 })
     val todayListState = rememberLazyListState()
+    val weekListState = rememberLazyListState()
     val futureListState = rememberLazyListState()
 
     // Sync user swipe -> external range state
@@ -180,7 +226,7 @@ internal fun TodoScreen(
     }
 
     LaunchedEffect(pagerState.currentPage, today) {
-        selectDay(PlannerEngine.shiftDayKey(today, if (pagerState.currentPage == 0) 0L else 1L))
+        selectDay(PlannerEngine.shiftDayKey(today, if (pagerState.currentPage == 2) 1L else 0L))
     }
 
     val activeTodos = remember(data) { data.activeTodos() }
@@ -205,6 +251,21 @@ internal fun TodoScreen(
 
     val todayPending = groupedPending[0]
     val futurePending = groupedPending[1]
+
+    val viewedWeekKey = remember(today, weekOffset) {
+        PlannerEngine.shiftWeekKey(PlannerEngine.weekKeyOfDay(today), weekOffset.toLong())
+    }
+    val viewedWeekDays = remember(viewedWeekKey) { PlannerEngine.daysOfWeek(viewedWeekKey) }
+    val weekTasksByDay = remember(activeTodos, viewedWeekDays, byId) {
+        viewedWeekDays.mapIndexed { idx, dk ->
+            val tasks = PlannerEngine.sortPendingTodosForView(
+                activeTodos.filter { !it.done && it.parentId == null && todoOccursOnDay(it, dk, byId) },
+                byId,
+            )
+            Triple(dk, WEEKDAY_MON_NAMES[idx], tasks)
+        }
+    }
+    val viewedWeekCount = remember(weekTasksByDay) { weekTasksByDay.sumOf { it.third.size } }
 
     val overdueTodos = remember(todayPending, todayDate, byId) {
         todayPending.filter { task ->
@@ -240,7 +301,7 @@ internal fun TodoScreen(
         map.entries.map { it.key to it.value.toList() }
     }
 
-    val liveSegmentProgress = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+    val liveSegmentProgress = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 2f)
 
     Column(
         modifier = Modifier
@@ -259,6 +320,7 @@ internal fun TodoScreen(
                 progress = liveSegmentProgress,
                 tabs = listOf(
                     "今日" to todayPending.size,
+                    "周任务" to viewedWeekCount,
                     "未来" to futurePending.size,
                 ),
                 onSelectTab = { idx ->
@@ -353,7 +415,11 @@ internal fun TodoScreen(
             beyondViewportPageCount = 1,
             modifier = Modifier.fillMaxSize(),
         ) { page ->
-            val pageListState = if (page == 0) todayListState else futureListState
+            val pageListState = when (page) {
+                0 -> todayListState
+                1 -> weekListState
+                else -> futureListState
+            }
             LazyColumn(
                 state = pageListState,
                 modifier = Modifier.fillMaxSize(),
@@ -387,8 +453,8 @@ internal fun TodoScreen(
                                 doneCount = todayCompleted.size,
                                 futureCount = futurePending.size,
                                 onGoFuture = {
-                                    onRangeChange(1)
-                                    scope.launch { pagerState.animateScrollToPage(1) }
+                                    onRangeChange(2)
+                                    scope.launch { pagerState.animateScrollToPage(2) }
                                 },
                             )
                         } else if (tasksFolded) {
@@ -446,6 +512,169 @@ internal fun TodoScreen(
                             onTrigger = onTriggerManualRule,
                             onOpenRewards = onOpenRewards,
                         )
+                    }
+                } else if (page == 1) {
+                    // Week Switcher Card: 上一周 / 本周 / 下一周
+                    item(key = "week_switcher_bar") {
+                        val monDate = PlannerEngine.parseDayKey(viewedWeekDays.first())
+                        val sunDate = PlannerEngine.parseDayKey(viewedWeekDays.last())
+                        val weekTitle = when {
+                            weekOffset == 0 -> "本周"
+                            weekOffset == 1 -> "下周"
+                            weekOffset == -1 -> "上周"
+                            weekOffset > 1 -> "${weekOffset}周后"
+                            else -> "${-weekOffset}周前"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = colors.surface,
+                            border = BorderStroke(0.5.dp, colors.outlineVariant),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                IconButton(
+                                    onClick = { TodoHaptics.tick(view); weekOffset -= 1 },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "上一周", tint = colors.onSurfaceVariant)
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        text = "$weekTitle · ${monDate.monthValue}/${monDate.dayOfMonth}–${sunDate.monthValue}/${sunDate.dayOfMonth}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.onSurface,
+                                    )
+                                }
+                                if (weekOffset != 0) {
+                                    TextButton(onClick = { TodoHaptics.tick(view); weekOffset = 0 }) {
+                                        Text("本周", style = MaterialTheme.typography.labelMedium, color = studio.terracotta)
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { TodoHaptics.tick(view); weekOffset += 1 },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(Icons.Rounded.ChevronRight, contentDescription = "下一周", tint = colors.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+
+                    // Monday -> Sunday 7 Day Sections
+                    weekTasksByDay.forEach { (dk, wdName, dayTasks) ->
+                        item(key = "week_day_$dk") {
+                            val d = PlannerEngine.parseDayKey(dk)
+                            val isTodayDay = dk == today
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = colors.surface,
+                                contentColor = colors.onSurface,
+                                border = BorderStroke(
+                                    if (isTodayDay) 0.9.dp else 0.5.dp,
+                                    if (isTodayDay) studio.terracotta.copy(alpha = 0.45f) else colors.outlineVariant,
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(if (isTodayDay) studio.terracotta.copy(alpha = if (studio.isDark) 0.14f else 0.08f) else studio.surfaceSubtle)
+                                            .padding(start = 14.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = wdName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isTodayDay) studio.terracotta else colors.onSurface,
+                                        )
+                                        Text(
+                                            text = "${d.monthValue}月${d.dayOfMonth}日",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = colors.onSurfaceVariant,
+                                        )
+                                        if (isTodayDay) {
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = studio.terracotta,
+                                            ) {
+                                                Text(
+                                                    text = "今天",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = colors.onPrimary,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.weight(1f))
+                                        if (dayTasks.isNotEmpty()) {
+                                            Text(
+                                                text = "${dayTasks.size} 项",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.onSurfaceVariant,
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                TodoHaptics.tap(view)
+                                                onAddTodoForDay(dk)
+                                            },
+                                            modifier = Modifier.size(30.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Add,
+                                                contentDescription = "在${wdName}添加待办",
+                                                tint = colors.onSurfaceVariant,
+                                                modifier = Modifier.size(17.dp),
+                                            )
+                                        }
+                                    }
+
+                                    if (dayTasks.isEmpty()) {
+                                        Text(
+                                            text = "暂无安排",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.onSurfaceVariant.copy(alpha = 0.65f),
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        )
+                                    } else if (tasksFolded) {
+                                        Text(
+                                            text = "${dayTasks.size} 项待办（已折叠）",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        )
+                                    } else {
+                                        TodoGroupPaperCard(
+                                            tasks = dayTasks,
+                                            sectionLabel = null,
+                                            byId = byId,
+                                            planTitles = planTitles,
+                                            todayKey = today,
+                                            todayDate = todayDate,
+                                            range = 1,
+                                            privacyPeek = privacyPeek,
+                                            onEdit = edit,
+                                            onToggle = toggle,
+                                            onReschedule = reschedule,
+                                            onDelete = deleteTodo,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 } else {
                     if (futureSections.isEmpty()) {

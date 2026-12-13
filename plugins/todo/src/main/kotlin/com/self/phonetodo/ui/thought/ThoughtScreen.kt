@@ -22,12 +22,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.graphics.SolidColor
 import com.self.phonetodo.ui.theme.LocalStudioColors
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Lightbulb
@@ -51,12 +54,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.self.phonetodo.domain.ThoughtEngine
+import com.self.phonetodo.model.Memo
 import com.self.phonetodo.model.Thought
+import com.self.phonetodo.ui.components.SubtaskCheckbox
 import com.self.phonetodo.ui.components.TodoPageLayout
 import com.self.phonetodo.ui.components.TodoHaptics
 import com.self.phonetodo.ui.components.TodoMotion
@@ -74,6 +81,12 @@ fun ThoughtScreen(
     onEditThought: (Thought) -> Unit,
     onTogglePin: (Thought) -> Unit,
     onCreateNew: () -> Unit,
+    pendingQuestions: List<Memo> = emptyList(),
+    archivedQuestions: List<Memo> = emptyList(),
+    onAddQuestion: (String) -> Unit = {},
+    onArchiveQuestion: (String) -> Unit = {},
+    onUnarchiveQuestion: (String) -> Unit = {},
+    onDeleteQuestion: (String) -> Unit = {},
 ) {
     val view = LocalView.current
     val colors = MaterialTheme.colorScheme
@@ -101,82 +114,76 @@ fun ThoughtScreen(
             .fillMaxSize()
             .imePadding(),
     ) {
-        if (sorted.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 18.dp)
-                    .padding(top = TodoPageLayout.firstCardTop, bottom = bottomPadding),
-                contentAlignment = Alignment.TopCenter,
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = colors.surface,
-                    contentColor = colors.onSurface,
-                    border = BorderStroke(0.5.dp, colors.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = TodoPageLayout.padding(bottomPadding, top = TodoPageLayout.top),
+            verticalArrangement = Arrangement.spacedBy(TodoPageLayout.gap),
+        ) {
+            if (sorted.isEmpty()) {
+                item(key = "thought_empty") {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = colors.surface,
+                        contentColor = colors.onSurface,
+                        border = BorderStroke(0.5.dp, colors.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = colors.primaryContainer,
-                            modifier = Modifier.size(44.dp),
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Lightbulb,
-                                    contentDescription = null,
-                                    tint = colors.onPrimaryContainer,
-                                    modifier = Modifier.size(22.dp),
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = colors.primaryContainer,
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lightbulb,
+                                        contentDescription = null,
+                                        tint = colors.onPrimaryContainer,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                text = "还没有思考主题",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.onSurface,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "定一个主题，把值得反复咀嚼的想法沉淀在这里，平时折叠收好，想看时一键展开。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(18.dp))
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = colors.primary,
+                                contentColor = colors.onPrimary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .clickable {
+                                        TodoHaptics.confirm(view)
+                                        onCreateNew()
+                                    },
+                            ) {
+                                Text(
+                                    text = "写下第一条思考",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.onPrimary,
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
                                 )
                             }
                         }
-                        Spacer(Modifier.height(14.dp))
-                        Text(
-                            text = "还没有思考主题",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.onSurface,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "定一个主题，把值得反复咀嚼的想法沉淀在这里，平时折叠收好，想看时一键展开。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(18.dp))
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = colors.primary,
-                            contentColor = colors.onPrimary,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(20.dp))
-                                .clickable {
-                                    TodoHaptics.confirm(view)
-                                    onCreateNew()
-                                },
-                        ) {
-                            Text(
-                                text = "写下第一条思考",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.onPrimary,
-                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
-                            )
-                        }
                     }
                 }
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = TodoPageLayout.padding(bottomPadding, top = TodoPageLayout.top),
-                verticalArrangement = Arrangement.spacedBy(TodoPageLayout.gap),
-            ) {
+            } else {
                 item(key = "thought_search") {
                     Row(
                         modifier = Modifier.fillMaxWidth().height(TodoPageLayout.toolbarHeight),
@@ -308,6 +315,268 @@ fun ThoughtScreen(
                                 onTogglePin(thought)
                             },
                         )
+                    }
+                }
+            }
+
+            // Bottom: Pending Questions Section (一条条分开，勾选即归档)
+            item(key = "pending_questions_card") {
+                PendingQuestionsCard(
+                    pending = pendingQuestions,
+                    archived = archivedQuestions,
+                    onAdd = onAddQuestion,
+                    onArchive = onArchiveQuestion,
+                    onUnarchive = onUnarchiveQuestion,
+                    onDelete = onDeleteQuestion,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PendingQuestionsCard(
+    pending: List<Memo>,
+    archived: List<Memo>,
+    onAdd: (String) -> Unit,
+    onArchive: (String) -> Unit,
+    onUnarchive: (String) -> Unit,
+    onDelete: (String) -> Unit,
+) {
+    val view = LocalView.current
+    val colors = MaterialTheme.colorScheme
+    val studio = LocalStudioColors.current
+    var draft by rememberSaveable { mutableStateOf("") }
+    var showArchived by rememberSaveable { mutableStateOf(false) }
+
+    fun submit() {
+        val clean = draft.trim()
+        if (clean.isEmpty()) return
+        TodoHaptics.confirm(view)
+        onAdd(clean)
+        draft = ""
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = colors.surface,
+        contentColor = colors.onSurface,
+        border = BorderStroke(0.5.dp, colors.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(studio.surfaceSubtle)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "待思考的问题",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onSurface,
+                )
+                Text(
+                    text = "${pending.size}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "勾选即归档",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant.copy(alpha = 0.75f),
+                )
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
+
+            // Quick add row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = studio.surfaceSubtle,
+                    border = BorderStroke(0.5.dp, colors.outlineVariant),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (draft.isEmpty()) {
+                            Text(
+                                text = "记下一个待思考的问题…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurfaceVariant.copy(alpha = 0.7f),
+                            )
+                        }
+                        BasicTextField(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+                            cursorBrush = SolidColor(colors.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { submit() }),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (draft.isNotBlank()) colors.primary else colors.surfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(enabled = draft.isNotBlank(), onClick = ::submit),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "添加待思考问题",
+                        tint = if (draft.isNotBlank()) colors.onPrimary else colors.onSurfaceVariant,
+                        modifier = Modifier.padding(9.dp).size(18.dp),
+                    )
+                }
+            }
+
+            if (pending.isEmpty()) {
+                Text(
+                    text = "暂无待思考的问题，随时记下脑海里想琢磨的事。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                )
+            } else {
+                pending.forEachIndexed { idx, item ->
+                    if (idx > 0) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            thickness = 0.5.dp,
+                            color = colors.outlineVariant,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SubtaskCheckbox(
+                            checked = false,
+                            onToggle = {
+                                TodoHaptics.confirm(view)
+                                onArchive(item.id)
+                            },
+                        )
+                        Text(
+                            text = item.content,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.onSurface,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                        )
+                        IconButton(
+                            onClick = {
+                                TodoHaptics.tick(view)
+                                onDelete(item.id)
+                            },
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "删除",
+                                tint = colors.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (archived.isNotEmpty()) {
+                HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            TodoHaptics.tick(view)
+                            showArchived = !showArchived
+                        }
+                        .background(studio.surfaceSubtle.copy(alpha = 0.6f))
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "已归档 (${archived.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .graphicsLayer { rotationZ = if (showArchived) 180f else 0f },
+                    )
+                }
+                if (showArchived) {
+                    archived.forEachIndexed { idx, item ->
+                        if (idx > 0) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                thickness = 0.5.dp,
+                                color = colors.outlineVariant,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SubtaskCheckbox(
+                                checked = true,
+                                onToggle = {
+                                    TodoHaptics.tick(view)
+                                    onUnarchive(item.id)
+                                },
+                            )
+                            Text(
+                                text = item.content,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                                textDecoration = TextDecoration.LineThrough,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                            )
+                            IconButton(
+                                onClick = {
+                                    TodoHaptics.tick(view)
+                                    onDelete(item.id)
+                                },
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "删除",
+                                    tint = colors.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }

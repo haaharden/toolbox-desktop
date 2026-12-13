@@ -1286,6 +1286,13 @@ private fun TodoPluginRoot(
                                 todoEditorDefaultPlanId = null
                                 showTodoEditor = true
                             },
+                            onAddTodoForDay = { dayKey ->
+                                activeViewedDay = dayKey
+                                returnToParentTodoId = null
+                                editingTodo = null
+                                todoEditorDefaultPlanId = null
+                                showTodoEditor = true
+                            },
                         )
 
                         MainTab.PLANS -> PlanScreen(
@@ -1379,6 +1386,12 @@ private fun TodoPluginRoot(
                                         onEditThought = { editingThought = it; showThoughtEditor = true },
                                         onTogglePin = { plugin.thoughtRepository.togglePinned(it.id) },
                                         onCreateNew = { editingThought = null; showThoughtEditor = true },
+                                        pendingQuestions = todoData.activeMemos(),
+                                        archivedQuestions = todoData.archivedMemos(),
+                                        onAddQuestion = { plugin.todoRepository.addMemo(it) },
+                                        onArchiveQuestion = { plugin.todoRepository.archiveMemo(it) },
+                                        onUnarchiveQuestion = { plugin.todoRepository.unarchiveMemo(it) },
+                                        onDeleteQuestion = { plugin.todoRepository.deleteMemo(it) },
                                     )
                                 } else {
                                     com.self.phonetodo.ui.article.ArticleScreen(

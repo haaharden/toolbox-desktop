@@ -324,21 +324,10 @@ internal fun PlanScreenContent(
         scopedLeaves.filter { it.stage == null }
     }
 
-    var activeSubTab by rememberSaveable { mutableStateOf(PlanSubTab.TREE) }
     var editingFocusStage by remember { mutableStateOf<PeriodStageMeta?>(null) }
     var mountingPlan by remember { mutableStateOf<Plan?>(null) }
     var quickDraftText by remember { mutableStateOf("") }
     var handledCreateTrigger by remember { mutableStateOf(openCreateTrigger) }
-
-    val currentWeekKey = remember(todayKey) { PlannerEngine.weekKeyOfDay(todayKey) }
-    val currentMonthKey = remember(todayKey) { todayKey.take(7) }
-    val dailyCount = remember(habits) { habits.count { habitEffectiveSection(it) == "habit" } }
-    val weeklyCount = remember(habits, currentWeekKey) {
-        habits.count { habitEffectiveSection(it) == "week" && (it.scopeKey == null || it.scopeKey == currentWeekKey) }
-    }
-    val monthlyCount = remember(habits, currentMonthKey) {
-        habits.count { habitEffectiveSection(it) == "month" && (it.scopeKey == null || it.scopeKey == currentMonthKey) }
-    }
 
     LaunchedEffect(openCreateTrigger) {
         if (openCreateTrigger > handledCreateTrigger) {
@@ -355,60 +344,66 @@ internal fun PlanScreenContent(
             contentPadding = TodoPageLayout.padding(bottomPadding, top = TodoPageLayout.top),
             verticalArrangement = Arrangement.spacedBy(TodoPageLayout.gap),
         ) {
-            // 0. Plan View Mode Switcher (Default: 时期演化树 | 每日习惯 | 每周规划 | 每月规划)
-            item(key = "plan_subtab_strip") {
+            // 0. Pure Evolution Tree Header
+            item(key = "plan_tree_header") {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    PlanSubTab.entries.forEach { tab ->
-                        val selected = activeSubTab == tab
-                        val count = when (tab) {
-                            PlanSubTab.TREE -> leafPlans.size
-                            PlanSubTab.DAILY -> dailyCount
-                            PlanSubTab.WEEKLY -> weeklyCount
-                            PlanSubTab.MONTHLY -> monthlyCount
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (selected) colors.primary else studio.surfaceSubtle,
-                            contentColor = if (selected) colors.onPrimary else colors.onSurfaceVariant,
-                            border = BorderStroke(0.5.dp, if (selected) colors.primary else colors.outlineVariant),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable {
-                                    TodoHaptics.tick(view)
-                                    activeSubTab = tab
-                                },
-                        ) {
-                            Text(
-                                text = "${tab.label} $count",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) colors.onPrimary else colors.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
-                        }
+                    Text(
+                        text = "时期演化树",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface,
+                    )
+                    Text(
+                        text = "${leafPlans.size} 项",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = studio.surfaceSubtle,
+                        border = BorderStroke(0.5.dp, colors.outlineVariant),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable {
+                                TodoHaptics.tick(view)
+                                onOpenPlanEditor(Plan(id = "", title = "", parentId = null, color = "pine"))
+                            },
+                    ) {
+                        Text(
+                            text = "+ 主题",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = studio.terracotta,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
                     }
-                    if (activeSubTab == PlanSubTab.TREE) {
+                    if (themes.isNotEmpty()) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = studio.surfaceSubtle,
-                            border = BorderStroke(0.5.dp, colors.outlineVariant),
+                            color = colors.primary,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
                                 .clickable {
-                                    TodoHaptics.tick(view)
-                                    onOpenPlanEditor(Plan(id = "", title = "", parentId = null, color = "pine"))
+                                    TodoHaptics.confirm(view)
+                                    onOpenPlanEditor(
+                                        Plan(
+                                            id = "",
+                                            title = "",
+                                            parentId = defaultParentForNewPlan,
+                                            stage = "now",
+                                        ),
+                                    )
                                 },
                         ) {
                             Text(
-                                text = "+ 主题",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = studio.terracotta,
+                                text = "+ 规划",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.onPrimary,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             )
                         }
@@ -416,19 +411,6 @@ internal fun PlanScreenContent(
                 }
             }
 
-            if (activeSubTab != PlanSubTab.TREE) {
-                item(key = "rhythm_table_${activeSubTab.name}") {
-                    RhythmTableContent(
-                        tab = activeSubTab,
-                        habits = habits,
-                        todayKey = todayKey,
-                        onCheckHabit = onCheckHabit,
-                        onAddHabit = onAddHabit,
-                        onUpdateHabit = onUpdateHabit,
-                        onDeleteHabit = onDeleteHabit,
-                    )
-                }
-            } else {
             if (themes.isEmpty()) {
                 item(key = "plans_empty_root") {
                     Surface(
@@ -1233,7 +1215,6 @@ internal fun PlanScreenContent(
                         }
                     }
                 }
-            }
             }
         }
     }
