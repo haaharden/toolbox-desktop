@@ -859,79 +859,157 @@ internal fun PlanScreenContent(
 
                                             Surface(
                                                 shape = RoundedCornerShape(14.dp),
-                                                color = themeAccent.copy(alpha = if (studio.isDark) 0.08f else 0.05f),
-                                                border = BorderStroke(0.75.dp, themeAccent.copy(alpha = if (studio.isDark) 0.34f else 0.24f)),
+                                                color = themeAccent.copy(alpha = if (studio.isDark) 0.065f else 0.045f),
+                                                border = BorderStroke(0.65.dp, themeAccent.copy(alpha = if (studio.isDark) 0.24f else 0.18f)),
                                                 modifier = Modifier.fillMaxWidth(),
                                             ) {
-                                                Row(
+                                                Column(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .height(IntrinsicSize.Min),
+                                                        .padding(horizontal = 11.dp, vertical = 10.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                                 ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .width(4.dp)
-                                                            .fillMaxHeight()
-                                                            .background(themeAccent),
-                                                    )
-                                                    Column(
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .padding(horizontal = 10.dp, vertical = 10.dp),
-                                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                    // Theme Container Header
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                                                     ) {
-                                                        // Theme Container Header
-                                                        Row(
-                                                            modifier = Modifier.fillMaxWidth(),
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                        ) {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .size(8.dp)
-                                                                    .clip(CircleShape)
-                                                                    .background(themeAccent),
-                                                            )
-                                                            Text(
-                                                                text = theme.title,
-                                                                style = MaterialTheme.typography.labelLarge,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                color = colors.onSurface,
-                                                                modifier = Modifier
-                                                                    .weight(1f)
-                                                                    .clip(RoundedCornerShape(6.dp))
-                                                                    .clickable {
-                                                                        TodoHaptics.tap(view)
-                                                                        onOpenPlanEditor(theme)
-                                                                    },
-                                                            )
-                                                            if (themeIdx > 0) {
-                                                                IconButton(
-                                                                    onClick = {
-                                                                        TodoHaptics.tick(view)
-                                                                        onMoveUp(theme.id, themeOrderIds)
-                                                                    },
-                                                                    modifier = Modifier.size(24.dp),
-                                                                ) {
-                                                                    Icon(
-                                                                        imageVector = Icons.Rounded.KeyboardArrowUp,
-                                                                        contentDescription = "上移主题",
-                                                                        tint = colors.onSurfaceVariant,
-                                                                        modifier = Modifier.size(16.dp),
-                                                                    )
-                                                                }
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(8.dp)
+                                                                .clip(CircleShape)
+                                                                .background(themeAccent),
+                                                        )
+                                                        Text(
+                                                            text = theme.title,
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = colors.onSurface,
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .clip(RoundedCornerShape(6.dp))
+                                                                .clickable {
+                                                                    TodoHaptics.tap(view)
+                                                                    onOpenPlanEditor(theme)
+                                                                },
+                                                        )
+                                                        if (themeIdx > 0) {
+                                                            IconButton(
+                                                                onClick = {
+                                                                    TodoHaptics.tick(view)
+                                                                    onMoveUp(theme.id, themeOrderIds)
+                                                                },
+                                                                modifier = Modifier.size(24.dp),
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                                                                    contentDescription = "上移主题",
+                                                                    tint = colors.onSurfaceVariant,
+                                                                    modifier = Modifier.size(16.dp),
+                                                                )
                                                             }
                                                         }
+                                                    }
 
-                                                        // Direct leaf plans inside theme
-                                                        if (directItems.isNotEmpty()) {
-                                                            val directIds = directItems.map { it.id }
-                                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                                directItems.forEachIndexed { itemIdx, plan ->
+                                                    // Direct leaf plans inside theme
+                                                    if (directItems.isNotEmpty()) {
+                                                        val directIds = directItems.map { it.id }
+                                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                            directItems.forEachIndexed { itemIdx, plan ->
+                                                                val itemAccent = if (plan.color.isNotBlank()) {
+                                                                    habitAccentColor(plan.color, studio.isDark, themeAccent)
+                                                                } else {
+                                                                    themeAccent
+                                                                }
+                                                                TreePlanItemCard(
+                                                                    plan = plan,
+                                                                    accent = itemAccent,
+                                                                    canMoveUp = itemIdx > 0,
+                                                                    onMoveUp = {
+                                                                        TodoHaptics.tick(view)
+                                                                        onMoveUp(plan.id, directIds)
+                                                                    },
+                                                                    onToggleDone = { onToggleDone(plan.id) },
+                                                                    onEdit = {
+                                                                        TodoHaptics.tap(view)
+                                                                        onOpenPlanEditor(plan)
+                                                                    },
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+
+                                                    // Clean Sub-theme Groups: Hollow Circle Dot + Subtle Divider Line
+                                                    orderedSubs.forEachIndexed { subIdx, sub ->
+                                                        val subItems = groupedSubs[sub].orEmpty()
+                                                        val subItemIds = subItems.map { it.id }
+                                                        val subAccent = if (sub.color.isNotBlank()) {
+                                                            habitAccentColor(sub.color, studio.isDark, themeAccent)
+                                                        } else {
+                                                            themeAccent
+                                                        }
+                                                        Column(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(top = 2.dp),
+                                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                        ) {
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                            ) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .size(7.dp)
+                                                                        .border(1.6.dp, subAccent, CircleShape),
+                                                                )
+                                                                Text(
+                                                                    text = sub.title,
+                                                                    style = MaterialTheme.typography.labelMedium,
+                                                                    fontWeight = FontWeight.Medium,
+                                                                    color = colors.onSurfaceVariant,
+                                                                    modifier = Modifier
+                                                                        .clip(RoundedCornerShape(6.dp))
+                                                                        .clickable {
+                                                                            TodoHaptics.tap(view)
+                                                                            onOpenPlanEditor(sub)
+                                                                        },
+                                                                )
+                                                                HorizontalDivider(
+                                                                    modifier = Modifier.weight(1f),
+                                                                    thickness = 0.5.dp,
+                                                                    color = colors.outlineVariant.copy(alpha = 0.7f),
+                                                                )
+                                                                if (subIdx > 0) {
+                                                                    IconButton(
+                                                                        onClick = {
+                                                                            TodoHaptics.tick(view)
+                                                                            onMoveUp(sub.id, subOrderIds)
+                                                                        },
+                                                                        modifier = Modifier.size(22.dp),
+                                                                    ) {
+                                                                        Icon(
+                                                                            imageVector = Icons.Rounded.KeyboardArrowUp,
+                                                                            contentDescription = "上移子主题",
+                                                                            tint = colors.onSurfaceVariant,
+                                                                            modifier = Modifier.size(15.dp),
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                            Column(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .padding(start = 10.dp),
+                                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                            ) {
+                                                                subItems.forEachIndexed { itemIdx, plan ->
                                                                     val itemAccent = if (plan.color.isNotBlank()) {
-                                                                        habitAccentColor(plan.color, studio.isDark, themeAccent)
+                                                                        habitAccentColor(plan.color, studio.isDark, subAccent)
                                                                     } else {
-                                                                        themeAccent
+                                                                        subAccent
                                                                     }
                                                                     TreePlanItemCard(
                                                                         plan = plan,
@@ -939,7 +1017,7 @@ internal fun PlanScreenContent(
                                                                         canMoveUp = itemIdx > 0,
                                                                         onMoveUp = {
                                                                             TodoHaptics.tick(view)
-                                                                            onMoveUp(plan.id, directIds)
+                                                                            onMoveUp(plan.id, subItemIds)
                                                                         },
                                                                         onToggleDone = { onToggleDone(plan.id) },
                                                                         onEdit = {
@@ -947,93 +1025,6 @@ internal fun PlanScreenContent(
                                                                             onOpenPlanEditor(plan)
                                                                         },
                                                                     )
-                                                                }
-                                                            }
-                                                        }
-
-                                                        // Nested Sub-theme containers
-                                                        orderedSubs.forEachIndexed { subIdx, sub ->
-                                                            val subItems = groupedSubs[sub].orEmpty()
-                                                            val subItemIds = subItems.map { it.id }
-                                                            val subAccent = if (sub.color.isNotBlank()) {
-                                                                habitAccentColor(sub.color, studio.isDark, themeAccent)
-                                                            } else {
-                                                                themeAccent
-                                                            }
-                                                            Surface(
-                                                                shape = RoundedCornerShape(12.dp),
-                                                                color = colors.surface.copy(alpha = if (studio.isDark) 0.72f else 0.88f),
-                                                                border = BorderStroke(0.5.dp, subAccent.copy(alpha = if (studio.isDark) 0.32f else 0.25f)),
-                                                                modifier = Modifier.fillMaxWidth(),
-                                                            ) {
-                                                                Column(
-                                                                    modifier = Modifier
-                                                                        .fillMaxWidth()
-                                                                        .padding(horizontal = 9.dp, vertical = 8.dp),
-                                                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                                                ) {
-                                                                    Row(
-                                                                        modifier = Modifier.fillMaxWidth(),
-                                                                        verticalAlignment = Alignment.CenterVertically,
-                                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                                    ) {
-                                                                        Box(
-                                                                            modifier = Modifier
-                                                                                .size(6.dp)
-                                                                                .clip(CircleShape)
-                                                                                .background(subAccent),
-                                                                        )
-                                                                        Text(
-                                                                            text = sub.title,
-                                                                            style = MaterialTheme.typography.labelMedium,
-                                                                            fontWeight = FontWeight.SemiBold,
-                                                                            color = colors.onSurfaceVariant,
-                                                                            modifier = Modifier
-                                                                                .weight(1f)
-                                                                                .clip(RoundedCornerShape(6.dp))
-                                                                                .clickable {
-                                                                                    TodoHaptics.tap(view)
-                                                                                    onOpenPlanEditor(sub)
-                                                                                },
-                                                                        )
-                                                                        if (subIdx > 0) {
-                                                                            IconButton(
-                                                                                onClick = {
-                                                                                    TodoHaptics.tick(view)
-                                                                                    onMoveUp(sub.id, subOrderIds)
-                                                                                },
-                                                                                modifier = Modifier.size(22.dp),
-                                                                            ) {
-                                                                                Icon(
-                                                                                    imageVector = Icons.Rounded.KeyboardArrowUp,
-                                                                                    contentDescription = "上移子主题",
-                                                                                    tint = colors.onSurfaceVariant,
-                                                                                    modifier = Modifier.size(15.dp),
-                                                                                )
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                    subItems.forEachIndexed { itemIdx, plan ->
-                                                                        val itemAccent = if (plan.color.isNotBlank()) {
-                                                                            habitAccentColor(plan.color, studio.isDark, subAccent)
-                                                                        } else {
-                                                                            subAccent
-                                                                        }
-                                                                        TreePlanItemCard(
-                                                                            plan = plan,
-                                                                            accent = itemAccent,
-                                                                            canMoveUp = itemIdx > 0,
-                                                                            onMoveUp = {
-                                                                                TodoHaptics.tick(view)
-                                                                                onMoveUp(plan.id, subItemIds)
-                                                                            },
-                                                                            onToggleDone = { onToggleDone(plan.id) },
-                                                                            onEdit = {
-                                                                                TodoHaptics.tap(view)
-                                                                                onOpenPlanEditor(plan)
-                                                                            },
-                                                                        )
-                                                                    }
                                                                 }
                                                             }
                                                         }

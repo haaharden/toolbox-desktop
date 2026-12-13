@@ -22,7 +22,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 private const val MAX_ARTICLE_ASSET_BYTES = 24 * 1024 * 1024
-private val articleCodec = Json { encodeDefaults = true; ignoreUnknownKeys = false }
+private val articleCodec = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
 private fun Article.validated(): Article {
     require(isValidArticleId(id))

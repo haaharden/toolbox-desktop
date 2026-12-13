@@ -29,9 +29,11 @@ fun estimateArticleReadingMinutes(markdown: String): Int {
 data class Article(
     val id: String,
     val title: String,
+    val titleZh: String = "",
     val source: String = "",
     val sourceUrl: String = "",
     val contentMarkdown: String,
+    val contentMarkdownZh: String = "",
     val assets: List<String> = emptyList(),
     val readingMinutes: Int = 1,
     val read: Boolean = false,

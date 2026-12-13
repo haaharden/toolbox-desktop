@@ -83,6 +83,12 @@ private enum class ArticleFilter(val label: String) {
     READ("已读"),
 }
 
+private enum class ArticleLangMode(val label: String) {
+    ZH("中文"),
+    EN("原文"),
+    BI("中英对照"),
+}
+
 private enum class ReaderPaper(
     val label: String,
     val bg: Color,
@@ -140,6 +146,7 @@ fun ArticleScreen(
     var selectedArticleId by rememberSaveable { mutableStateOf<String?>(null) }
     var paper by rememberSaveable { mutableStateOf(if (studio.isDark) ReaderPaper.DARK else ReaderPaper.WARM) }
     var useSerif by rememberSaveable { mutableStateOf(true) }
+    var langMode by rememberSaveable { mutableStateOf(ArticleLangMode.ZH) }
 
     val selectedArticle = remember(articles, selectedArticleId) {
         selectedArticleId?.let { id -> articles.firstOrNull { it.id == id } }
@@ -151,11 +158,13 @@ fun ArticleScreen(
             article = selectedArticle,
             paper = paper,
             useSerif = useSerif,
+            langMode = langMode,
             bottomPadding = bottomPadding,
             resolveAssetFile = resolveAssetFile,
             onBack = { selectedArticleId = null },
             onSelectPaper = { paper = it },
             onToggleSerif = { useSerif = !useSerif },
+            onSelectLangMode = { langMode = it },
             onToggleRead = { onToggleRead(selectedArticle) },
             onDelete = {
                 onDeleteArticle(selectedArticle)
@@ -298,7 +307,7 @@ fun ArticleScreen(
                                     .background(if (article.read) colors.outlineVariant else studio.terracotta),
                             )
                             Text(
-                                text = article.title,
+                                text = if (langMode == ArticleLangMode.ZH && article.titleZh.isNotBlank()) article.titleZh else article.title,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = if (article.read) FontWeight.Normal else FontWeight.SemiBold,
                                 color = if (article.read) colors.onSurfaceVariant else colors.onSurface,
@@ -340,11 +349,13 @@ private fun ArticleReaderView(
     article: Article,
     paper: ReaderPaper,
     useSerif: Boolean,
+    langMode: ArticleLangMode,
     bottomPadding: Dp,
     resolveAssetFile: (String) -> File?,
     onBack: () -> Unit,
     onSelectPaper: (ReaderPaper) -> Unit,
     onToggleSerif: () -> Unit,
+    onSelectLangMode: (ArticleLangMode) -> Unit,
     onToggleRead: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -358,8 +369,22 @@ private fun ArticleReaderView(
         (scrollState.value.toFloat() / scrollState.maxValue.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
+    val hasZh = article.contentMarkdownZh.isNotBlank()
+    val effectiveLang = if (hasZh) langMode else ArticleLangMode.EN
     val fontFamily = if (useSerif) FontFamily.Serif else FontFamily.SansSerif
-    val blocks = remember(article.contentMarkdown) { parseMarkdownBlocks(article.contentMarkdown) }
+    val activeMarkdown = if (effectiveLang == ArticleLangMode.ZH) article.contentMarkdownZh else article.contentMarkdown
+    val blocks = remember(activeMarkdown) { parseMarkdownBlocks(activeMarkdown) }
+    val bilingualPairs = remember(article.contentMarkdown, article.contentMarkdownZh, effectiveLang) {
+        if (effectiveLang != ArticleLangMode.BI) emptyList()
+        else {
+            val enChunks = article.contentMarkdown.replace("\r\n", "\n").replace("\r", "\n")
+                .split(Regex("""\n\n+""")).map { it.trim() }.filter { it.isNotEmpty() }
+            val zhChunks = article.contentMarkdownZh.replace("\r\n", "\n").replace("\r", "\n")
+                .split(Regex("""\n\n+""")).map { it.trim() }.filter { it.isNotEmpty() }
+            val count = maxOf(enChunks.size, zhChunks.size)
+            (0 until count).map { i -> (enChunks.getOrNull(i) ?: "") to (zhChunks.getOrNull(i) ?: "") }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -488,6 +513,40 @@ private fun ArticleReaderView(
 
         HorizontalDivider(thickness = 0.5.dp, color = paper.border)
 
+        if (hasZh) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ArticleLangMode.entries.forEach { mode ->
+                    val sel = effectiveLang == mode
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (sel) paper.quoteBg else Color.Transparent,
+                        border = BorderStroke(0.5.dp, if (sel) paper.accent else paper.border),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable {
+                                TodoHaptics.tick(view)
+                                onSelectLangMode(mode)
+                            },
+                    ) {
+                        Text(
+                            text = mode.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (sel) paper.accent else paper.muted,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = paper.border)
+        }
+
         // Editorial body
         SelectionContainer {
             Column(
@@ -551,13 +610,26 @@ private fun ArticleReaderView(
                     }
 
                     Text(
-                        text = article.title,
+                        text = when {
+                            effectiveLang == ArticleLangMode.ZH && article.titleZh.isNotBlank() -> article.titleZh
+                            effectiveLang == ArticleLangMode.BI && article.titleZh.isNotBlank() -> article.titleZh
+                            else -> article.title
+                        },
                         fontSize = 24.sp,
                         lineHeight = 33.sp,
                         fontWeight = FontWeight.SemiBold,
                         fontFamily = fontFamily,
                         color = paper.text,
                     )
+                    if (effectiveLang == ArticleLangMode.BI && article.titleZh.isNotBlank()) {
+                        Text(
+                            text = article.title,
+                            fontSize = 15.sp,
+                            lineHeight = 22.sp,
+                            fontFamily = fontFamily,
+                            color = paper.muted,
+                        )
+                    }
 
                     HorizontalDivider(
                         modifier = Modifier.padding(top = 6.dp),
@@ -566,115 +638,39 @@ private fun ArticleReaderView(
                     )
                 }
 
-                blocks.forEach { block ->
-                    when (block) {
-                        is MdBlock.Heading -> {
-                            val size = when (block.level) {
-                                1 -> 20.sp
-                                2 -> 18.sp
-                                else -> 16.5.sp
+                if (effectiveLang == ArticleLangMode.BI) {
+                    bilingualPairs.forEach { (enChunk, zhChunk) ->
+                        val isSameOrAsset = IMG_LINE_REGEX.matches(enChunk) || HR_LINE_REGEX.matches(enChunk) || (enChunk.isNotEmpty() && enChunk == zhChunk)
+                        if (isSameOrAsset) {
+                            parseMarkdownBlocks(enChunk.ifEmpty { zhChunk }).forEach { block ->
+                                RenderMarkdownBlock(block, paper, fontFamily, resolveAssetFile) { zoomedBitmap = it }
                             }
-                            Text(
-                                text = renderInlineStyled(block.text, paper),
-                                fontSize = size,
-                                lineHeight = (size.value * 1.45f).sp,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFamily = fontFamily,
-                                color = paper.text,
-                                modifier = Modifier.padding(top = 8.dp),
-                            )
-                        }
-                        is MdBlock.Paragraph -> {
-                            Text(
-                                text = renderInlineStyled(block.text, paper),
-                                fontSize = 16.sp,
-                                lineHeight = 30.sp,
-                                fontFamily = fontFamily,
-                                color = paper.text,
-                            )
-                        }
-                        is MdBlock.Quote -> {
-                            Surface(
-                                shape = RoundedCornerShape(topEnd = 10.dp, bottomEnd = 10.dp),
-                                color = paper.quoteBg,
+                        } else {
+                            Column(
                                 modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Row(modifier = Modifier.fillMaxWidth()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(3.dp)
-                                            .heightIn(min = 36.dp)
-                                            .background(paper.accent),
-                                    )
-                                    Text(
-                                        text = renderInlineStyled(block.text, paper),
-                                        fontSize = 15.5.sp,
-                                        lineHeight = 28.sp,
-                                        fontFamily = fontFamily,
-                                        color = paper.text,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    )
-                                }
-                            }
-                        }
-                        is MdBlock.ListBlock -> {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                block.items.forEachIndexed { idx, item ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Text(
-                                            text = if (block.ordered) "${idx + 1}." else "•",
-                                            fontSize = 16.sp,
-                                            lineHeight = 29.sp,
-                                            color = paper.accent,
-                                        )
-                                        Text(
-                                            text = renderInlineStyled(item, paper),
-                                            fontSize = 16.sp,
-                                            lineHeight = 29.sp,
-                                            fontFamily = fontFamily,
-                                            color = paper.text,
-                                            modifier = Modifier.weight(1f),
-                                        )
+                                if (enChunk.isNotEmpty()) {
+                                    parseMarkdownBlocks(enChunk).forEach { block ->
+                                        RenderMarkdownBlock(block, paper, fontFamily, resolveAssetFile, textColorOverride = paper.muted) { zoomedBitmap = it }
                                     }
                                 }
-                            }
-                        }
-                        is MdBlock.CodeBlock -> {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = paper.surface,
-                                border = BorderStroke(0.5.dp, paper.border),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = block.code,
-                                    fontSize = 13.5.sp,
-                                    lineHeight = 22.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = paper.text,
-                                    modifier = Modifier.padding(14.dp),
+                                if (zhChunk.isNotEmpty()) {
+                                    parseMarkdownBlocks(zhChunk).forEach { block ->
+                                        RenderMarkdownBlock(block, paper, fontFamily, resolveAssetFile) { zoomedBitmap = it }
+                                    }
+                                }
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(top = 4.dp),
+                                    thickness = 0.5.dp,
+                                    color = paper.border,
                                 )
                             }
                         }
-                        is MdBlock.Divider -> {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(vertical = 4.dp),
-                                thickness = 0.5.dp,
-                                color = paper.border,
-                            )
-                        }
-                        is MdBlock.ImageBlock -> {
-                            LocalArticleImage(
-                                src = block.src,
-                                alt = block.alt,
-                                paper = paper,
-                                resolveAssetFile = resolveAssetFile,
-                                onZoom = { zoomedBitmap = it },
-                            )
-                        }
+                    }
+                } else {
+                    blocks.forEach { block ->
+                        RenderMarkdownBlock(block, paper, fontFamily, resolveAssetFile) { zoomedBitmap = it }
                     }
                 }
             }
@@ -725,6 +721,127 @@ private fun ArticleReaderView(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun RenderMarkdownBlock(
+    block: MdBlock,
+    paper: ReaderPaper,
+    fontFamily: FontFamily,
+    resolveAssetFile: (String) -> File?,
+    textColorOverride: Color? = null,
+    onZoom: (Bitmap) -> Unit,
+) {
+    val bodyColor = textColorOverride ?: paper.text
+    when (block) {
+        is MdBlock.Heading -> {
+            val size = when (block.level) {
+                1 -> 20.sp
+                2 -> 18.sp
+                else -> 16.5.sp
+            }
+            Text(
+                text = renderInlineStyled(block.text, paper),
+                fontSize = size,
+                lineHeight = (size.value * 1.45f).sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = fontFamily,
+                color = bodyColor,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+        is MdBlock.Paragraph -> {
+            Text(
+                text = renderInlineStyled(block.text, paper),
+                fontSize = if (textColorOverride != null) 14.5.sp else 16.sp,
+                lineHeight = if (textColorOverride != null) 26.sp else 30.sp,
+                fontFamily = fontFamily,
+                color = bodyColor,
+            )
+        }
+        is MdBlock.Quote -> {
+            Surface(
+                shape = RoundedCornerShape(topEnd = 10.dp, bottomEnd = 10.dp),
+                color = paper.quoteBg,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .heightIn(min = 36.dp)
+                            .background(paper.accent),
+                    )
+                    Text(
+                        text = renderInlineStyled(block.text, paper),
+                        fontSize = 15.5.sp,
+                        lineHeight = 28.sp,
+                        fontFamily = fontFamily,
+                        color = bodyColor,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+            }
+        }
+        is MdBlock.ListBlock -> {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                block.items.forEachIndexed { idx, item ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = if (block.ordered) "${idx + 1}." else "•",
+                            fontSize = 16.sp,
+                            lineHeight = 29.sp,
+                            color = paper.accent,
+                        )
+                        Text(
+                            text = renderInlineStyled(item, paper),
+                            fontSize = if (textColorOverride != null) 14.5.sp else 16.sp,
+                            lineHeight = if (textColorOverride != null) 26.sp else 29.sp,
+                            fontFamily = fontFamily,
+                            color = bodyColor,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+        is MdBlock.CodeBlock -> {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = paper.surface,
+                border = BorderStroke(0.5.dp, paper.border),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = block.code,
+                    fontSize = 13.5.sp,
+                    lineHeight = 22.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = bodyColor,
+                    modifier = Modifier.padding(14.dp),
+                )
+            }
+        }
+        is MdBlock.Divider -> {
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 4.dp),
+                thickness = 0.5.dp,
+                color = paper.border,
+            )
+        }
+        is MdBlock.ImageBlock -> {
+            LocalArticleImage(
+                src = block.src,
+                alt = block.alt,
+                paper = paper,
+                resolveAssetFile = resolveAssetFile,
+                onZoom = onZoom,
+            )
+        }
     }
 }
 
