@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { PluginUIProps } from '@toolbox/sdk'
-import { Badge, Button, Dialog, Input, Textarea } from '@toolbox/ui'
+import { Button, Dialog, Input, Textarea } from '@toolbox/ui'
 import { Icon } from '../../ui/icons'
 import { errorText, muted } from '../../ui/shared'
 import { mealLabels, type Analysis, type Meal, type MealType } from '../shared'
@@ -17,7 +17,6 @@ function AnalysisDetails({ analysis }: { analysis: Analysis }) {
     <div className="flex flex-wrap items-center gap-2">
       <Icon name="spark" className="text-[var(--tb-warm)]" />
       <strong className="font-semibold">饮食分析</strong>
-      <Badge tone={analysis.confirmed ? 'success' : 'muted'}>{analysis.confirmed ? '已确认' : '未确认'}</Badge>
     </div>
     {analysis.summary && <div className="whitespace-pre-wrap">{analysis.summary}</div>}
     {foods && foods !== analysis.summary && <div>食物 · {foods}</div>}

@@ -35,10 +35,9 @@ function MealTile({ meal, invoke, open }: Pick<PluginUIProps, 'invoke'> & { meal
         <time className="text-[12px] text-[var(--tb-muted)] tabular-nums">{mealTime(meal)}</time>
       </span>
       {(note || summary) && <span title={note || summary || undefined} className="line-clamp-2 text-[12.5px] leading-[18px] text-[var(--tb-muted)] [overflow-wrap:anywhere]">{note || summary}</span>}
-      {analysis && <span className={'flex min-w-0 items-center gap-1 text-[11.5px] ' +
-        (analysis.confirmed ? 'text-[var(--tb-success)]' : 'text-[var(--tb-warm)]')}>
-        <Icon name={analysis.confirmed ? 'check' : 'spark'} className="size-3" />
-        <span className="truncate" title={summary || undefined}>{analysis.confirmed ? '已确认' : '有分析'}{note && summary && summary !== note ? ' · ' + summary : ''}</span>
+      {analysis && <span className="flex min-w-0 items-center gap-1 text-[11.5px] text-[var(--tb-warm)]">
+        <Icon name="spark" className="size-3" />
+        <span className="truncate" title={summary || undefined}>有分析{note && summary && summary !== note ? ' · ' + summary : ''}</span>
       </span>}
     </span>
   </button>
