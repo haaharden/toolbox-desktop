@@ -49,19 +49,53 @@ function remove<T extends SoftDeletable>(item: T, now: number, effective: (item:
 }
 
 function removeBranch<T extends TreeItem>(items: T[], id: string, now: number, effective: (item: T) => number = effectiveTs) {
-  const parent = active(items, id)
-  remove(parent, now, effective)
-  for (const child of items) if (isChild(child, parent)) remove(child, now, effective)
+  const root = active(items, id)
+  const queue: TreeItem[] = [root]
+  const seen = new Set<string>([root.id])
+  while (queue.length) {
+    const node = queue.shift()!
+    remove(node as T, now, effective)
+    for (const child of items) {
+      if (isChild(child, node) && !seen.has(child.id)) {
+        seen.add(child.id)
+        queue.push(child)
+      }
+    }
+  }
 }
 
 function removeTodoBranch(items: Todo[], todoId: string, now: number) {
   removeBranch(items, todoId, now, todoEffectiveTs)
 }
 
-function requireParent<T extends TreeItem>(items: T[], parentId: string, previous: T | undefined, label: string) {
-  const parent = active(items, parentId)
-  if (parent.id === previous?.id || parent.parentId || (previous && items.some(item => isChild(item, previous)))) {
-    throw new Error(label + '最多支持两层')
+function requireParent<T extends TreeItem>(items: T[], parentId: string, previous: T | undefined, label: string, maxDepth = 2) {
+  const byId = new Map(items.filter(live).map(item => [item.id, item]))
+  const parent = byId.get(parentId)
+  if (!parent) throw new Error('找不到父级' + label)
+  // Compute parent depth (root = 1) and check cycles against previous
+  let parentDepth = 0
+  let cursor: TreeItem | undefined = parent
+  const visited = new Set<string>()
+  while (cursor) {
+    if (previous && cursor.id === previous.id) throw new Error('不能把' + label + '挂到自己或子项下面')
+    if (visited.has(cursor.id)) break
+    visited.add(cursor.id)
+    parentDepth++
+    cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined
+  }
+  // Compute subtree height of previous (leaf = 1)
+  const subtreeHeight = (nodeId: string, guard = new Set<string>()): number => {
+    if (guard.has(nodeId)) return 1
+    guard.add(nodeId)
+    let best = 1
+    for (const item of byId.values()) {
+      if (item.parentId === nodeId) best = Math.max(best, 1 + subtreeHeight(item.id, guard))
+    }
+    return best
+  }
+  const height = previous ? subtreeHeight(previous.id) : 1
+  if (parentDepth + height > maxDepth) {
+    throw new Error(label + `最多支持${maxDepth === 3 ? '三' : '两'}层`)
   }
   return parent
 }
@@ -311,7 +345,7 @@ export function handlers(service: TodoService) {
     saveHabit: (value: unknown) => service.change((docs, settings, now) => {
       const p = args(value)
       const existing = typeof p.id === 'string' ? active(docs.todos.habits, p.id) : undefined
-      const patch = fields(p, ['id', 'name', 'frequencyKind', 'weekdays', 'weeklyTarget', 'reminderTime', 'color', 'archived', 'planId', 'strongAlert', 'rewardPoints'])
+      const patch = fields(p, ['id', 'name', 'frequencyKind', 'weekdays', 'monthDays', 'weeklyTarget', 'reminderTime', 'color', 'archived', 'planId', 'strongAlert', 'rewardPoints'])
       patch.name = required(p.name ?? existing?.name, '习惯名称')
       if (patch.strongAlert !== undefined) boolean(patch.strongAlert)
       if (patch.reminderTime === '') patch.reminderTime = null
@@ -341,7 +375,7 @@ export function handlers(service: TodoService) {
       patch.title = required(p.title ?? previous?.title, '规划标题')
       if (Object.hasOwn(patch, 'note')) patch.note = optional(patch.note, '备注')
       const parentId = Object.hasOwn(patch, 'parentId') ? patch.parentId : previous?.parentId
-      if (typeof parentId === 'string') requireParent(data.plans, parentId, previous, '规划')
+      if (typeof parentId === 'string') requireParent(data.plans, parentId, previous, '规划', 3)
       const period = patch.periodKey
       if (period !== undefined && period !== null) {
         const horizon = patch.horizonType ?? previous?.horizonType ?? 'open'

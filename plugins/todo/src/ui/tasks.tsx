@@ -3,19 +3,19 @@ import type { RefObject } from 'react'
 import { Button, Checkbox, DatePicker, formatElapsedTime, IconButton, Input, TimePicker } from '@toolbox/ui'
 import { addDays, dayKey, defaultTodoReminder, localZone, reminderDisplay, scheduledTodoDay, wallParts } from '../dates'
 import { live } from '../model'
-import type { Habit, Snapshot, Todo } from '../model'
-import { DragGrip, DropLine, sortByOrder, useSortableList } from './dnd'
+import type { Snapshot, Todo } from '../model'
+import { DragGrip, DropLine, useSortableList } from './dnd'
 import { Icon } from './icons'
 import { QuickPoints } from './quickPoints'
 import { TodayReflections } from './reflections'
-import { appendGroup, dividers, formatMonthDay, formatWeekday, listCard, localTime, muted, PointBadge, quiet, reveal, Section, weekdayLabels } from './shared'
+import { appendGroup, dividers, formatMonthDay, formatWeekday, listCard, localTime, PointBadge, quiet } from './shared'
 import type { Call, Open, OpenDrawer, ViewProps } from './shared'
 
-export const ranges = { today: '今日', week: '本周', future: '未来' } as const
+export const ranges = { today: '今日', future: '未来' } as const
 export type TaskRange = keyof typeof ranges
 // Undefined follows the clock, null disables the reminder, and a selection holds both fields.
 export type QuickReminder = ReturnType<typeof defaultTodoReminder> | null | undefined
-const quickDays = { today: 0, week: 1, future: 15 } as const
+const quickDays = { today: 0, future: 1 } as const
 
 export function taskDay(task: Todo, all?: ReadonlyMap<string, Todo>, zone = localZone): string | null {
   const date = scheduledTodoDay(task, zone)
@@ -25,7 +25,7 @@ export function taskDay(task: Todo, all?: ReadonlyMap<string, Todo>, zone = loca
 }
 export function taskRange(task: Todo, today: string, all?: ReadonlyMap<string, Todo>): TaskRange {
   const date = taskDay(task, all)
-  return date === null || date > addDays(today, 7) ? 'future' : date > today ? 'week' : 'today'
+  return date === null || date > today ? 'future' : 'today'
 }
 
 function taskReminderSort(task: Todo, zone = localZone): { has: 0 | 1; epoch: number; time: string } {
@@ -135,7 +135,19 @@ function FocusWidget({ tracker, hudHidden, call, open }: { hudHidden: boolean; t
   </section>
 }
 
-function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, sortable, onReorderSubtasks }: {
+const TASKS_FOLDED_KEY = 'tb:tasks:folded'
+const TASKS_PRIVACY_KEY = 'tb:tasks:privacy'
+function readFlag(key: string) {
+  try { return localStorage.getItem(key) === '1' } catch { return false }
+}
+function maskPreview(text: string): string {
+  const chars = Array.from(text.trim())
+  if (chars.length <= 2) return chars.join('')
+  const keep = chars.length <= 4 ? 2 : 4
+  return chars.slice(0, keep).join('') + '···'
+}
+
+function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, sortable, onReorderSubtasks, privacyPeek = false }: {
   task: Todo
   childrenRows?: Todo[]
   call: Call
@@ -144,6 +156,7 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, sortab
   toast: ViewProps['toast']
   sortable?: ReturnType<typeof useSortableList>
   onReorderSubtasks?: (nextIds: string[]) => void
+  privacyPeek?: boolean
 }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(task.text)
@@ -168,10 +181,10 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, sortab
     {...(sortable ? sortable.itemProps(task.id, { disabled: editing }) : {})}
     className={'relative min-w-0 transition-opacity duration-150 ' + (dragging ? 'opacity-40' : '')}>
     <DropLine position={dropPos} />
-    <div className={'group/row relative grid min-w-0 cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2.5 py-2.5 pr-3.5 pl-4 transition-colors duration-100 hover:bg-[var(--tb-row-hover)] ' +
+    <div className={'group/row relative grid min-w-0 cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2.5 py-2.5 pr-3.5 pl-6 transition-colors duration-100 hover:bg-[var(--tb-row-hover)] ' +
       (canDrag ? 'active:cursor-grabbing' : '')}
       onClick={open}>
-      {canDrag && <DragGrip className="!top-[19px] !translate-y-0" />}
+      {canDrag && <DragGrip className="!top-[14px] !translate-y-0" />}
       <div className="mt-[2.5px]" onClick={e => e.stopPropagation()}>
         <Checkbox tone={task.done ? 'success' : 'default'} aria-label={(task.done ? '重新打开 ' : '完成 ') + task.text} checked={task.done} disabled={pending} onChange={e => {
           const done = e.currentTarget.checked
@@ -188,7 +201,7 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, sortab
           className={'min-w-[min(9rem,100%)] flex-1 cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-[14px] leading-[22px] whitespace-pre-wrap [overflow-wrap:anywhere] ' +
             (task.done ? 'text-[var(--tb-muted)] line-through decoration-[var(--tb-subtle)]' : 'font-normal text-[var(--tb-text)]')}
           onClick={e => { e.stopPropagation(); clearTimeout(timer.current); if (!e.detail) open(); else if (e.detail === 1) timer.current = setTimeout(open, 220) }}
-          onDoubleClick={e => { e.stopPropagation(); clearTimeout(timer.current); setDraft(task.text); setEditing(true) }}>{task.text}</button>}
+          onDoubleClick={e => { e.stopPropagation(); clearTimeout(timer.current); setDraft(task.text); setEditing(true) }}>{privacyPeek ? maskPreview(task.text) : task.text}</button>}
         <div className="mt-[1px] ml-auto flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-1.5 text-[11.5px] text-[var(--tb-muted)] empty:hidden">
           {task.reminder && <span title={task.strongAlert ? '手机闹钟级强提醒' : '普通提醒'} data-reminder-kind={task.strongAlert ? 'alarm' : 'normal'}
             className={'inline-flex shrink-0 items-center gap-1 rounded-full border border-solid px-2 py-[2px] text-[11px] leading-tight tabular-nums ' +
@@ -198,19 +211,19 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, sortab
             {task.strongAlert && '强提醒'}
             {reminderTime != null ? localTime.format(reminderTime) : task.reminder.time}
           </span>}
-          {plan && <span className="max-w-[12rem] truncate rounded-full bg-[var(--tb-surface-2)] px-2 py-[2px] text-[11px] leading-tight text-[var(--tb-muted)]" title={plan}>{plan}</span>}
+          {plan && !privacyPeek && <span className="max-w-[12rem] truncate rounded-full bg-[var(--tb-surface-2)] px-2 py-[2px] text-[11px] leading-tight text-[var(--tb-muted)]" title={plan}>{plan}</span>}
           <PointBadge points={task.rewardPoints} />
         </div>
       </div>
     </div>
     {subList.length > 0 && <div className={'min-w-0 border-0 border-t border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/55 pl-6 ' + dividers}>
       {subList.map(child => <TaskRow key={child.id} task={child} sortable={subList.length > 1 ? subSort : undefined}
-        {...{ call, openDrawer, planName, toast }} />)}
+        {...{ call, openDrawer, planName, toast, privacyPeek }} />)}
     </div>}
   </div>
 }
 
-function TaskGroupList({ groupKey, items, byId, call, openDrawer, planName, toast, allowReorder = true }: {
+function TaskGroupList({ groupKey, items, byId, call, openDrawer, planName, toast, allowReorder = true, privacyPeek = false }: {
   groupKey: string
   items: Todo[]
   byId: ReadonlyMap<string, Todo>
@@ -219,6 +232,7 @@ function TaskGroupList({ groupKey, items, byId, call, openDrawer, planName, toas
   planName: (item: Todo) => string | undefined
   toast: ViewProps['toast']
   allowReorder?: boolean
+  privacyPeek?: boolean
 }) {
   const ordered = (rows: Todo[]) => sortTasks(rows, byId, allowReorder)
 
@@ -236,95 +250,8 @@ function TaskGroupList({ groupKey, items, byId, call, openDrawer, planName, toas
     {parents.map(task => <TaskRow key={task.id} task={task} childrenRows={children.get(task.id)}
       sortable={allowReorder && parents.length > 1 ? sortable : undefined}
       onReorderSubtasks={allowReorder ? reorder : undefined}
-      {...{ call, openDrawer, planName, toast }} />)}
+      {...{ call, openDrawer, planName, toast, privacyPeek }} />)}
   </div>
-}
-
-function habitStreak(habit: Habit, today: string) {
-  const dates = new Set(habit.completedDates)
-  const due = (date: string) => habit.frequencyKind !== 'weekdays' || habit.weekdays.includes(new Date(date + 'T00:00:00Z').getUTCDay())
-  let count = 0
-  for (let i = 0; i <= dates.size * 7 + 7; i++) {
-    const date = addDays(today, -i)
-    if (!due(date)) continue
-    if (dates.has(date)) count++
-    else if (i !== 0) break
-  }
-  return count
-}
-
-const HABIT_QUICK_TIMES = ['07:30', '08:30', '09:00', '12:30', '18:00', '21:00'] as const
-
-function HabitReminderPill({ habit, checked, call, onOpenChange }: {
-  habit: Habit; checked: boolean; call: Call; onOpenChange: (open: boolean) => void
-}) {
-  const [busy, setBusy] = useState(false)
-  if (!habit.reminderTime) return null
-  return <TimePicker name={'habitReminder:' + habit.id} value={habit.reminderTime} clearable disabled={busy}
-    quickTimes={HABIT_QUICK_TIMES} suggestedTime="09:00" onOpenChange={onOpenChange}
-    aria-label={`${habit.name} 提醒时间 ${habit.reminderTime}，点击修改或清除`}
-    onChange={next => {
-      const normalized = next || null
-      if (normalized === habit.reminderTime) return
-      setBusy(true)
-      void call('saveHabit', { id: habit.id, reminderTime: normalized }).catch(() => {}).finally(() => setBusy(false))
-    }}
-    renderTrigger={({ open, toggle, ref, triggerAttrs }) => <button ref={ref} type="button" disabled={busy}
-      data-no-drag data-habit-reminder={habit.id} draggable={false} {...triggerAttrs}
-      title={`每日 ${habit.reminderTime} 提醒，点击修改或清除`}
-      onClick={event => { event.stopPropagation(); toggle() }}
-      className={'inline-flex h-[20px] shrink-0 cursor-pointer items-center gap-1 rounded-full border border-solid px-1.5 font-[inherit] text-[10.5px] leading-none font-medium tabular-nums transition-[background-color,border-color,color,opacity] duration-150 disabled:cursor-default disabled:opacity-50 ' +
-        (open
-          ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]'
-          : checked
-            ? 'border-[var(--tb-border)]/80 bg-[var(--tb-surface-subtle)]/70 text-[var(--tb-subtle)] opacity-75 hover:border-[var(--tb-border-strong)] hover:text-[var(--tb-text)] hover:opacity-100'
-            : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)] hover:border-[var(--tb-border-strong)] hover:text-[var(--tb-text)]')}>
-      <Icon name="clock" className={'size-2.5 ' + (open ? 'text-[var(--tb-warm)]' : checked ? 'text-[var(--tb-subtle)]' : 'text-[var(--tb-warm)]/80')} />
-      <span>{habit.reminderTime}</span>
-    </button>} />
-}
-
-function HabitList({ state, call, open }: ViewProps) {
-  const habits = sortByOrder(state.docs.todos.habits.filter(row => live(row) && !row.archived))
-  const doneCount = habits.filter(habit => habit.completedDates.includes(state.today)).length
-  const [pending, setPending] = useState<string[]>([])
-  const [openPickerId, setOpenPickerId] = useState<string | null>(null)
-  const sortable = useSortableList('habit:active', habits.map(h => h.id), nextIds => {
-    void call('reorder', { kind: 'habit', ids: nextIds }).catch(() => {})
-  })
-  return <Section title="每日习惯" count={habits.length ? undefined : 0}
-    actions={<div className="flex items-center gap-1">
-      {habits.length > 0 && <span className="pr-1 text-[11.5px] font-medium tabular-nums text-[var(--tb-muted)]">{doneCount}/{habits.length}</span>}
-      <Button tone="quiet" className={quiet} onClick={() => open({ type: 'habit' })}><Icon name="plus" />新建</Button>
-    </div>}>
-    {!habits.length && <p className={muted + ' rounded-[9px] border border-dashed border-[var(--tb-border-strong)] bg-[var(--tb-surface-subtle)] px-3 py-2.5 text-[12.5px]'}>添加每天想坚持的小事，打卡会自动累计连胜。</p>}
-    {habits.length > 0 && <div className="grid min-w-0 gap-0.5">{habits.map(habit => {
-      const checked = habit.completedDates.includes(state.today)
-      const streak = habitStreak(habit, state.today)
-      const dragging = sortable.isDragging(habit.id)
-      const pickerOpen = openPickerId === habit.id
-      return <div key={habit.id} data-habit-id={habit.id}
-        {...sortable.itemProps(habit.id, { disabled: pickerOpen })}
-        className={'group/row relative flex min-w-0 items-center gap-1.5 rounded-[8px] py-1.5 pr-1.5 pl-2.5 transition-[background-color,opacity] duration-100 ' +
-          (dragging ? 'opacity-40 ' : '') +
-          (checked ? 'bg-[var(--tb-success-surface)]/50' : 'hover:bg-[var(--tb-nav-hover)]')}>
-        <DropLine position={sortable.dropPosition(habit.id)} />
-        {habits.length > 1 && <DragGrip className="!left-[1px]" />}
-        <Checkbox shape="circle" tone="success" aria-label={'打卡 ' + habit.name} checked={checked} disabled={pending.includes(habit.id)} onChange={() => {
-          setPending(ids => [...ids, habit.id])
-          void call('checkHabit', { id: habit.id, day: state.today }).catch(() => {}).finally(() => setPending(ids => ids.filter(id => id !== habit.id)))
-        }} />
-        <span className={'min-w-0 flex-1 pl-0.5 text-[13.5px] leading-[1.45] [overflow-wrap:anywhere] ' + (checked ? 'font-normal text-[var(--tb-muted)] line-through decoration-[var(--tb-subtle)]' : 'font-medium text-[var(--tb-text)]')}>{habit.name}</span>
-        <HabitReminderPill habit={habit} checked={checked} call={call} onOpenChange={isOpen => setOpenPickerId(current => isOpen ? habit.id : current === habit.id ? null : current)} />
-        <span className={'inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium tabular-nums ' + (streak > 0 ? 'text-[var(--tb-warm)]' : 'text-[var(--tb-subtle)]')}>
-          {streak > 0 && <Icon name="flame" className="size-3" />}
-          {streak} 天
-        </span>
-        <PointBadge points={habit.rewardPoints} />
-        <IconButton label={'编辑习惯 ' + habit.name} className={'!size-6 !min-h-6 !p-0 ' + reveal} onClick={() => open({ type: 'habit', id: habit.id })}><Icon name="edit" className="size-3.5" /></IconButton>
-      </div>
-    })}</div>}
-  </Section>
 }
 
 function QuickComposer({ call, input, range, draft, onDraft, selection, onReminder, onClose }: {
@@ -378,9 +305,7 @@ function QuickComposer({ call, input, range, draft, onDraft, selection, onRemind
     finally { setAdding(false) }
   }
 
-  const placeholder = range === 'today' ? '输入今日待办，Enter 立即添加…'
-    : range === 'week' ? '输入本周待办…'
-      : '输入未来待办…'
+  const placeholder = range === 'today' ? '输入今日待办，Enter 立即添加…' : '输入未来待办，Enter 立即添加…'
 
   return <form data-quick-add
     className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 rounded-[11px] border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-surface)] p-1.5 shadow-[var(--tb-shadow-sm)] ring-2 ring-[var(--tb-warm-surface)]"
@@ -430,7 +355,24 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
 }) {
   const [moving, setMoving] = useState(false)
   const [composerOpen, setComposerOpen] = useState(() => Boolean(draft.trim()))
+  const [tasksFolded, setTasksFolded] = useState(() => readFlag(TASKS_FOLDED_KEY))
+  const [privacyPeek, setPrivacyPeek] = useState(() => readFlag(TASKS_PRIVACY_KEY))
   const handledFocus = useRef(0)
+
+  const toggleFolded = () => {
+    setTasksFolded(prev => {
+      const next = !prev
+      try { localStorage.setItem(TASKS_FOLDED_KEY, next ? '1' : '0') } catch { /* ignore */ }
+      return next
+    })
+  }
+  const togglePrivacy = () => {
+    setPrivacyPeek(prev => {
+      const next = !prev
+      try { localStorage.setItem(TASKS_PRIVACY_KEY, next ? '1' : '0') } catch { /* ignore */ }
+      return next
+    })
+  }
 
   useEffect(() => {
     if (focusRequest > handledFocus.current) {
@@ -445,7 +387,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
   const { today } = state
   const all = state.docs.todos.todos.filter(live)
   const byId = new Map(all.map(row => [row.id, row]))
-  const grouped: Record<TaskRange, Todo[]> = { today: [], week: [], future: [] }
+  const grouped: Record<TaskRange, Todo[]> = { today: [], future: [] }
   for (const task of all) if (!task.done) grouped[taskRange(task, today, byId)].push(task)
   const planNames = new Map(state.docs.todos.plans.filter(live).map(plan => [plan.id, plan.title]))
   const planName = (row: Todo) => planNames.get(row.planId ?? '')
@@ -455,10 +397,15 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
   const sections = new Map<string, Todo[]>()
   if (range !== 'today') {
     const dated = sortTasks(grouped[range], byId, false)
+    const tomorrow = addDays(today, 1)
+    const weekEnd = addDays(today, 7)
     for (const task of dated) {
       const date = taskDay(task, byId)
-      const label = !date ? '未定日期' : range === 'future' ? (date.slice(0, 7) === today.slice(0, 7) ? '本月' : '更远 · ' + date.slice(0, 7))
-        : date === addDays(today, 1) ? '明天' : '周' + weekdayLabels[new Date(date + 'T00:00:00Z').getUTCDay()] + ' ' + date.slice(5)
+      const label = !date ? '未定日期'
+        : date === tomorrow ? '明天'
+          : date <= weekEnd ? '近七日'
+            : date.slice(0, 7) === today.slice(0, 7) ? '本月'
+              : '更远 · ' + date.slice(0, 7)
       appendGroup(sections, label, task)
     }
   }
@@ -501,6 +448,24 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
     </div>
 
     <div className="flex shrink-0 items-center gap-1.5">
+      <IconButton label={privacyPeek ? '关闭防窥简显' : '开启防窥简显（只看前几个字）'}
+        title={privacyPeek ? '已开启防窥简显（只显示前几个字），点击恢复全文' : '防窥简显：只显示待办前几个字'}
+        data-tasks-privacy-toggle aria-pressed={privacyPeek}
+        className={'!size-[30px] !border ' + (privacyPeek
+          ? '!border-[var(--tb-warm-border)] !bg-[var(--tb-warm-surface)] !text-[var(--tb-warm)]'
+          : '!border-[var(--tb-border)] !bg-[var(--tb-surface)] hover:!border-[var(--tb-border-strong)]')}
+        onClick={togglePrivacy}>
+        <Icon name="eye" className="size-3.5" />
+      </IconButton>
+      <IconButton label={tasksFolded ? '展开待办列表' : '一键折叠待办'}
+        title={tasksFolded ? '点击展开待办列表' : '一键折叠待办列表'}
+        data-tasks-fold-toggle aria-pressed={tasksFolded}
+        className={'!size-[30px] !border ' + (tasksFolded
+          ? '!border-[var(--tb-warm-border)] !bg-[var(--tb-warm-surface)] !text-[var(--tb-warm)]'
+          : '!border-[var(--tb-border)] !bg-[var(--tb-surface)] hover:!border-[var(--tb-border-strong)]')}
+        onClick={toggleFolded}>
+        <Icon name="chevron" className={'size-3.5 transition-transform duration-150 ' + (tasksFolded ? '' : 'rotate-90')} />
+      </IconButton>
       <Button tone="primary" data-quick-add-trigger title="添加待办 (N / Ctrl+N)"
         className="!min-h-[30px] !rounded-[8px] !px-2.5 !py-1 !text-[12.5px]"
         onClick={openComposer}>
@@ -534,9 +499,16 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
           }}>顺延今日</Button>
         </div>}
 
-        {grouped.today.length ? <div className={listCard}>
-          <TaskGroupList groupKey="todo:today" items={grouped.today} {...{ byId, call, openDrawer, planName, toast }} />
-        </div> : <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-3.5 shadow-[var(--tb-shadow-sm)]">
+        {grouped.today.length ? (tasksFolded ? <button type="button" data-tasks-folded-bar onClick={toggleFolded}
+          className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-2.5 text-left font-[inherit] text-[13px] text-[var(--tb-muted)] shadow-[var(--tb-shadow-sm)] transition-colors hover:border-[var(--tb-border-strong)] hover:text-[var(--tb-text)]">
+          <span className="inline-flex items-center gap-2 font-medium text-[var(--tb-text)]">
+            <Icon name="chevron" className="size-3.5 text-[var(--tb-subtle)]" />
+            今日待办已折叠
+          </span>
+          <span className="text-[12px] tabular-nums">{grouped.today.length} 项 · 点击展开</span>
+        </button> : <div className={listCard}>
+          <TaskGroupList groupKey="todo:today" items={grouped.today} {...{ byId, call, openDrawer, planName, toast, privacyPeek }} />
+        </div>) : <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-3.5 shadow-[var(--tb-shadow-sm)]">
           <div className="flex min-w-0 items-center gap-3">
             <span className={'grid size-8 shrink-0 place-items-center rounded-[9px] border border-solid ' +
               (todayDoneCount > 0
@@ -549,13 +521,13 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
                 {todayDoneCount > 0 ? '今日待办已清空' : '今日暂无待办'}
               </span>
               <span className="text-[12.5px] text-[var(--tb-muted)]">
-                {todayDoneCount > 0 ? `已完成 ${todayDoneCount} 项，按 N 随时补充或看看本周安排。` : '按 N 快速添加，或从本周安排里挑几项移到今天。'}
+                {todayDoneCount > 0 ? `已完成 ${todayDoneCount} 项，按 N 随时补充或看看未来安排。` : '按 N 快速添加，或从未来安排里挑几项移到今天。'}
               </span>
             </div>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-            {grouped.week.length > 0 && <Button tone="neutral" className="!min-h-7 !px-2.5 !text-[12px]" onClick={() => onRange('week')}>
-              本周 {grouped.week.length} 项
+            {grouped.future.length > 0 && <Button tone="neutral" className="!min-h-7 !px-2.5 !text-[12px]" onClick={() => onRange('future')}>
+              未来 {grouped.future.length} 项
             </Button>}
             <Button tone="quiet" className={quiet + ' !text-[var(--tb-warm)] hover:!bg-[var(--tb-warm-surface)]'} onClick={openComposer}>
               <Icon name="plus" className="size-3.5" />记一件
@@ -563,26 +535,23 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
           </div>
         </div>}
 
-        {completed.length > 0 && <details className="group/done min-w-0 overflow-hidden rounded-[11px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)]">
-          <summary className="flex cursor-pointer list-none items-center gap-2 px-3.5 py-2 text-[12.5px] font-medium text-[var(--tb-muted)] select-none transition-colors hover:text-[var(--tb-text)]">
+        {completed.length > 0 && <details className="group/done min-w-0 overflow-hidden rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)]">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-2.5 text-[12.5px] font-medium text-[var(--tb-muted)] select-none transition-colors hover:text-[var(--tb-text)]">
             <Icon name="chevron" className="size-3.5 text-[var(--tb-subtle)] transition-transform duration-150 group-open/done:rotate-90" />
             <span>今日已完成</span>
             <span className="rounded-full bg-[var(--tb-surface-2)] px-1.5 py-0.5 text-[11px] leading-none tabular-nums text-[var(--tb-muted)]">{completed.length}</span>
           </summary>
-          <div className="border-0 border-t border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface)]/55">
-            <TaskGroupList groupKey="todo:done" items={completed} allowReorder={false} {...{ byId, call, openDrawer, planName, toast }} />
+          <div className="border-0 border-t border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/55">
+            <TaskGroupList groupKey="todo:done" items={completed} allowReorder={false} {...{ byId, call, openDrawer, planName, toast, privacyPeek }} />
           </div>
         </details>}
-        <QuickPoints {...{ state, call, open, toast, manageRules }} />
       </section>
 
       <aside className="grid min-w-0 gap-3.5">
         <FocusWidget tracker={state.settings.focusTracker} hudHidden={state.focusHudHidden} {...{ call, open }} />
-        <div className="grid min-w-0 gap-4 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-4 shadow-[var(--tb-shadow-sm)]">
-          <HabitList {...{ state, call, open, toast }} />
-          <div className="border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-3.5">
-            <TodayReflections {...{ state, call, open, toast }} manage={manageReflections} />
-          </div>
+        <QuickPoints {...{ state, call, open, toast, manageRules }} />
+        <div className="grid min-w-0 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-3.5 shadow-[var(--tb-shadow-sm)]">
+          <TodayReflections {...{ state, call, open, toast }} manage={manageReflections} />
         </div>
       </aside>
     </div> : <div className="grid min-w-0 gap-3.5">
@@ -596,11 +565,13 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
         <Button tone="neutral" className="!min-h-7 !px-2.5 !text-[12px]" onClick={openComposer}><Icon name="plus" className="size-3.5" />添加待办</Button>
       </div> : <div data-task-sections className="grid min-w-0 gap-3.5">
         {[...sections].map(([label, tasks]) => <div key={label} className={listCard}>
-          <div className="flex items-center justify-between gap-2 border-0 border-b border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/70 px-4 py-2.5">
+          <button type="button" onClick={tasksFolded ? toggleFolded : undefined}
+            className={'flex w-full items-center justify-between gap-2 border-0 bg-[var(--tb-surface-subtle)]/70 px-4 py-2.5 text-left font-[inherit] ' +
+              (tasksFolded ? 'cursor-pointer hover:bg-[var(--tb-surface-subtle)]' : 'border-b border-solid border-[var(--tb-border-subtle)]')}>
             <h3 className="m-0 font-[family-name:var(--tb-display)] text-[13px] font-semibold tracking-[-0.005em] text-[var(--tb-text)]">{label}</h3>
             <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[2px] text-[11px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{tasks.length}</span>
-          </div>
-          <TaskGroupList groupKey={'todo:sec:' + range + ':' + label} items={tasks} {...{ byId, call, openDrawer, planName, toast }} />
+          </button>
+          {!tasksFolded && <TaskGroupList groupKey={'todo:sec:' + range + ':' + label} items={tasks} {...{ byId, call, openDrawer, planName, toast, privacyPeek }} />}
         </div>)}
       </div>}
     </div>}

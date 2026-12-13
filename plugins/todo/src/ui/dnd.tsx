@@ -133,14 +133,14 @@ export function DropLine({ position }: { position: DropPosition | null }) {
 
 export function DragGrip({ className = '' }: { className?: string }) {
   return <span aria-hidden="true" title="拖动调整顺序"
-    className={'pointer-events-none absolute top-1/2 left-[3px] inline-flex size-3.5 -translate-y-1/2 items-center justify-center text-[var(--tb-subtle)] opacity-0 transition-opacity duration-150 group-hover/row:opacity-60 group-focus-within/row:opacity-60 ' + className}>
-    <svg width="10" height="10" viewBox="0 0 12 12" fill="currentColor">
-      <circle cx="4" cy="2.5" r="1" />
-      <circle cx="8" cy="2.5" r="1" />
-      <circle cx="4" cy="6" r="1" />
-      <circle cx="8" cy="6" r="1" />
-      <circle cx="4" cy="9.5" r="1" />
-      <circle cx="8" cy="9.5" r="1" />
+    className={'pointer-events-none absolute top-1/2 left-[6px] inline-flex size-3.5 -translate-y-1/2 items-center justify-center text-[var(--tb-subtle)] opacity-0 transition-opacity duration-150 group-hover/row:opacity-55 group-focus-within/row:opacity-55 ' + className}>
+    <svg width="8" height="12" viewBox="0 0 8 12" fill="currentColor">
+      <circle cx="2" cy="2.5" r="0.9" />
+      <circle cx="6" cy="2.5" r="0.9" />
+      <circle cx="2" cy="6" r="0.9" />
+      <circle cx="6" cy="6" r="0.9" />
+      <circle cx="2" cy="9.5" r="0.9" />
+      <circle cx="6" cy="9.5" r="0.9" />
     </svg>
   </span>
 }

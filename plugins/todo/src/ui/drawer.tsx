@@ -73,21 +73,92 @@ function TodoDetail({ task, state, call, open, onClose, openDrawer }: {
 
 export function PlanDrawer({ planId, state, call, onClose }: { planId: string; state: Snapshot; call: Call; onClose: () => void }) {
   const plan = state.docs.todos.plans.find(row => live(row) && row.id === planId)
-  return plan ? <PlanDetail {...{ plan, call, onClose }} /> : null
+  return plan ? <PlanDetail {...{ plan, allPlans: state.docs.todos.plans.filter(row => live(row) && row.status !== 'archived'), call, onClose }} /> : null
 }
 
-function PlanDetail({ plan, call, onClose }: { plan: Plan; call: Call; onClose: () => void }) {
+function PlanDetail({ plan, allPlans, call, onClose }: { plan: Plan; allPlans: Plan[]; call: Call; onClose: () => void }) {
   const initial = useRef(plan).current
   const [milestones, setMilestones] = useState(plan.milestones)
+  const [stage, setStage] = useState<string>(plan.stage ?? '')
+  const [weight, setWeight] = useState<string>(plan.weight ?? 'secondary')
+  const [parentId, setParentId] = useState<string>(plan.parentId ?? '')
+  const [color, setColor] = useState<string>(plan.color || 'pine')
   const change = (id: string, patch: Partial<Plan['milestones'][number]>) => setMilestones(rows => rows.map(row => row.id === id ? { ...row, ...patch } : row))
-  return <Detail title={plan.parentId ? '规划详情' : '分类详情'} onClose={onClose} remove={() => call('deletePlan', { id: plan.id })}
+  const byId = new Map(allPlans.map(p => [p.id, p]))
+  const hasChildren = allPlans.some(p => p.parentId === plan.id)
+  const isRoot = initial.parentId === null
+  const isSubTheme = initial.parentId !== null && byId.get(initial.parentId)?.parentId === null && (initial.pinned || hasChildren)
+  const parentOptions = allPlans.filter(p => {
+    if (p.id === plan.id) return false
+    // Root themes or level-2 sub-themes can be parents (max depth 3)
+    const isLevel1 = p.parentId === null
+    const isLevel2 = p.parentId !== null && byId.get(p.parentId)?.parentId === null
+    if (hasChildren) return isLevel1 && !isRoot
+    return isLevel1 || isLevel2
+  })
+  return <Detail title={isRoot ? '主题详情' : isSubTheme ? '子主题详情' : '规划详情'} onClose={onClose} remove={() => call('deletePlan', { id: plan.id })}
     save={async form => {
       const title = formText(form, 'title').trim(), note = formText(form, 'note'), rewardPoints = formNumber(form, 'rewardPoints') ?? 0
       const items = milestones.map(row => ({ ...row, title: row.title.trim() })).filter(row => row.title)
-      return call('savePlan', { id: plan.id, ...(title === initial.title ? {} : { title }), ...(note === initial.note ? {} : { note }),
-        ...(rewardPoints === initial.rewardPoints ? {} : { rewardPoints }), ...(items === initial.milestones || JSON.stringify(items) === JSON.stringify(initial.milestones) ? {} : { milestones: items }) })
+      const nextStage = stage ? stage : null
+      const nextWeight = weight ? weight : null
+      const nextParent = parentId ? parentId : null
+      return call('savePlan', {
+        id: plan.id,
+        ...(title === initial.title ? {} : { title }),
+        ...(note === initial.note ? {} : { note }),
+        ...(rewardPoints === initial.rewardPoints ? {} : { rewardPoints }),
+        ...(isRoot || isSubTheme ? {} : nextStage === initial.stage ? {} : { stage: nextStage }),
+        ...(isRoot || isSubTheme ? {} : nextWeight === initial.weight ? {} : { weight: nextWeight }),
+        ...(!isRoot && nextParent !== initial.parentId ? { parentId: nextParent } : {}),
+        ...(isRoot && color !== initial.color ? { color } : {}),
+        ...(items === initial.milestones || JSON.stringify(items) === JSON.stringify(initial.milestones) ? {} : { milestones: items }),
+      })
     }}>
     <TextField label="标题" name="title" value={initial.title} required />
+    {!isRoot && !isSubTheme && <div className="grid gap-3 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3">
+      <div className="grid gap-1.5">
+        <span className="text-[12px] font-medium text-[var(--tb-muted)]">所属时期</span>
+        <div className="flex flex-wrap gap-1.5">
+          {([['', '未挂树'], ['now', '此刻'], ['next', '下一阶段'], ['later', '远期']] as const).map(([val, label]) =>
+            <button key={val} type="button" onClick={() => setStage(val)}
+              className={'cursor-pointer rounded-[7px] border border-solid px-2.5 py-1 font-[inherit] text-[12px] ' +
+                (stage === val ? 'border-[var(--tb-warm)] bg-[var(--tb-warm)] font-semibold text-white' : 'border-[var(--tb-border)] bg-[var(--tb-surface)] text-[var(--tb-text)]')}>
+              {label}
+            </button>)}
+        </div>
+      </div>
+      <div className="grid gap-1.5">
+        <span className="text-[12px] font-medium text-[var(--tb-muted)]">重点权重</span>
+        <div className="flex flex-wrap gap-1.5">
+          {([['primary', '主焦点'], ['secondary', '推进'], ['maintenance', '维护']] as const).map(([val, label]) =>
+            <button key={val} type="button" onClick={() => setWeight(val)}
+              className={'cursor-pointer rounded-[7px] border border-solid px-2.5 py-1 font-[inherit] text-[12px] ' +
+                (weight === val ? 'border-[var(--tb-text)] bg-[var(--tb-text)] font-semibold text-[var(--tb-surface)]' : 'border-[var(--tb-border)] bg-[var(--tb-surface)] text-[var(--tb-text)]')}>
+              {label}
+            </button>)}
+        </div>
+      </div>
+      {parentOptions.length > 0 && <label className="grid gap-1.5">
+        <span className="text-[12px] font-medium text-[var(--tb-muted)]">归属主题 / 子主题</span>
+        <select value={parentId} onChange={e => setParentId(e.currentTarget.value)}
+          className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
+          {parentOptions.map(opt => {
+            const p = opt.parentId ? byId.get(opt.parentId) : undefined
+            return <option key={opt.id} value={opt.id}>{p ? `${p.title} / ${opt.title}` : opt.title}</option>
+          })}
+        </select>
+      </label>}
+    </div>}
+    {isRoot && <div className="grid gap-1.5">
+      <span className="text-[12px] font-medium text-[var(--tb-muted)]">主题颜色</span>
+      <div className="flex flex-wrap gap-2">
+        {(['terracotta', 'amber', 'indigo', 'pine', 'slate', 'rose'] as const).map(c =>
+          <button key={c} type="button" aria-label={'颜色 ' + c} onClick={() => setColor(c)}
+            className={'size-6 cursor-pointer rounded-full border-2 ' + (color === c ? 'border-[var(--tb-text)] scale-110' : 'border-transparent')}
+            style={{ backgroundColor: `var(--tb-plan-${c})` }} />)}
+      </div>
+    </div>}
     <TextField label="备注" name="note" value={initial.note} area rows={4} autoGrow />
     <TextField label="完成加分 (默认 0)" name="rewardPoints" type="number" value={initial.rewardPoints} />
     <div className="rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5">

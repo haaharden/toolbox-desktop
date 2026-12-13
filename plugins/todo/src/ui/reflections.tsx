@@ -13,13 +13,51 @@ export const activeTopics = (state: Snapshot) => state.docs.journals.reflectionT
 const reflectionEntries = (state: Snapshot) => state.docs.journals.entries.filter(row => live(row) && row.topicId !== null)
 
 function parsePromptCue(prompt: string) {
-  const lines = prompt.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
-  const tags = lines.length > 1 && lines.every(line => line.length <= 16)
-  return { lines, tags, inline: lines.join(' · ') }
+  const lines = [...new Set(prompt.split(/\r?\n/).map(line => line.trim()).filter(Boolean))]
+  const isSubTopics = lines.length >= 2 || (lines.length === 1 && lines[0]!.length <= 16 && !/[？?。！!]/.test(lines[0]!))
+  return { lines, subTopics: isSubTopics ? lines : [], inline: lines.join(' · ') }
 }
 
-export function ReflectionField({ state, call, topic, date, compact }: {
-  state: Snapshot; call: Call; topic: ReflectionTopic; date: string; compact?: boolean
+function parseStructuredContent(content: string, subTopics: string[]) {
+  const sections: Record<string, string> = {}
+  const extraOrder: string[] = []
+  const freeLines: string[] = []
+  let current: string | null = null
+  const buf: Record<string, string[]> = {}
+  for (const rawLine of content.replace(/\r\n?/g, '\n').split('\n')) {
+    const match = /^###\s+(.+?)\s*$/.exec(rawLine)
+    if (match) {
+      current = match[1]!
+      if (!buf[current]) {
+        buf[current] = []
+        if (!subTopics.includes(current)) extraOrder.push(current)
+      }
+    } else if (current !== null) {
+      buf[current]!.push(rawLine)
+    } else {
+      freeLines.push(rawLine)
+    }
+  }
+  for (const [k, lines] of Object.entries(buf)) sections[k] = lines.join('\n').trim()
+  return { sections, extraOrder, freeText: freeLines.join('\n').trim() }
+}
+
+function serializeStructuredContent(subTopics: string[], extraOrder: string[], sections: Record<string, string>, freeText: string) {
+  const blocks: string[] = []
+  const trimmedFree = freeText.trim()
+  if (trimmedFree) blocks.push(trimmedFree)
+  const seen = new Set<string>()
+  for (const heading of [...subTopics, ...extraOrder]) {
+    if (seen.has(heading)) continue
+    seen.add(heading)
+    const body = (sections[heading] ?? '').trim()
+    if (body) blocks.push(`### ${heading}\n${body}`)
+  }
+  return blocks.join('\n\n')
+}
+
+export function ReflectionField({ state, call, topic, date, compact, onEditTopic }: {
+  state: Snapshot; call: Call; topic: ReflectionTopic; date: string; compact?: boolean; onEditTopic?: () => void
 }) {
   const entry = reflectionEntries(state).find(row => row.topicId === topic.id && row.dateKey === date)
   const writing = useWritingDraft({ value: { content: entry?.content ?? '' }, stamp: entry?.updatedAt ?? 0 }, async patch => {
@@ -29,45 +67,80 @@ export function ReflectionField({ state, call, topic, date, compact }: {
   const filled = Boolean(writing.value.content.trim())
   const settled = state.docs.rewards.ledger.find(row => row.revokedAt === null && row.sourceKey === 'reflection:' + topic.id + ':' + date + ':custom')
   const prompt = parsePromptCue(topic.prompt.trim())
+  const hasSubTopics = prompt.subTopics.length > 0
+  const parsed = hasSubTopics ? parseStructuredContent(writing.value.content, prompt.subTopics) : null
+  const filledSubCount = parsed ? prompt.subTopics.filter(sub => Boolean(parsed.sections[sub]?.trim())).length : 0
+
+  const updateSubSection = (heading: string, nextVal: string) => {
+    if (!parsed) return
+    const nextSections = { ...parsed.sections, [heading]: nextVal }
+    const nextContent = serializeStructuredContent(prompt.subTopics, parsed.extraOrder, nextSections, parsed.freeText)
+    writing.change({ content: nextContent })
+  }
+  const updateFreeText = (nextVal: string) => {
+    if (!parsed) return
+    const nextContent = serializeStructuredContent(prompt.subTopics, parsed.extraOrder, parsed.sections, nextVal)
+    writing.change({ content: nextContent })
+  }
 
   if (compact) {
     return <article data-reflection-topic={topic.id}
-      className={'grid min-w-0 gap-1.5 rounded-[10px] border border-solid p-2.5 transition-[border-color,background-color] duration-150 ' +
+      className={'grid min-w-0 gap-2 rounded-[10px] border border-solid p-2.5 transition-[border-color,background-color] duration-150 ' +
         (filled
           ? 'border-[var(--tb-success-border)] bg-[var(--tb-success-surface)]/40'
           : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)]')}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
         <h4 className="m-0 min-w-0 flex-1 font-[family-name:var(--tb-display)] text-[13.5px] font-semibold text-[var(--tb-text)] [overflow-wrap:anywhere]">{topic.name}</h4>
+        {hasSubTopics && <span className="text-[11px] tabular-nums text-[var(--tb-muted)]">{filledSubCount}/{prompt.subTopics.length}</span>}
         <PointBadge points={settled?.pointsDelta ?? topic.points} />
         {filled ? <span className="inline-flex items-center gap-1 rounded-full bg-[var(--tb-success-surface)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--tb-success)]">
           <Icon name="check" className="size-3" />
           {settled ? '已计分' : '已记录'}
         </span> : <IconButton label={'标记已完成 ' + topic.name} title="标记已完成" className="!size-6 !min-h-6 !p-0" onClick={() => {
-          writing.change({ content: '今日已复盘' }, false)
+          writing.change({ content: hasSubTopics ? `### ${prompt.subTopics[0]}\n今日已复盘` : '今日已复盘' }, false)
           void writing.flush()
         }}><span aria-hidden="true" className="size-3.5 shrink-0 rounded-full border-[1.5px] border-solid border-[var(--tb-checkbox-border)] transition-colors hover:border-[var(--tb-success)]" /></IconButton>}
       </div>
-      {prompt.inline && <p className="m-0 text-[11.5px] leading-[1.45] text-[var(--tb-muted)] [overflow-wrap:anywhere]">{prompt.inline}</p>}
-      <Textarea aria-label={topic.name + ' 反思正文'} autoGrow rows={2} maxHeight={260}
-        className="w-full min-w-0 !border-[var(--tb-border)] !bg-[var(--tb-surface)] !px-2.5 !py-1.5 !text-[13px] !leading-[1.55]"
-        placeholder="写下今天的记录…" value={writing.value.content}
-        onChange={e => writing.change({ content: e.currentTarget.value })} onBlur={() => { void writing.flush() }} />
+      {hasSubTopics && parsed ? <div className="grid min-w-0 gap-1.5">
+        {prompt.subTopics.map(sub => {
+          const val = parsed.sections[sub] ?? ''
+          return <div key={sub} className="grid min-w-0 gap-1 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-2">
+            <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--tb-text)]">
+              <span aria-hidden="true" className={'size-1.5 rounded-full ' + (val.trim() ? 'bg-[var(--tb-success)]' : 'bg-[var(--tb-border-strong)]')} />
+              <span>{sub}</span>
+            </div>
+            <Textarea aria-label={`${topic.name} · ${sub}`} autoGrow rows={1} maxHeight={180}
+              className="w-full min-w-0 !border-0 !bg-transparent !p-0 !text-[12.5px] !leading-[1.5] !shadow-none !ring-0"
+              placeholder={`记录「${sub}」…`} value={val}
+              onChange={e => updateSubSection(sub, e.currentTarget.value)} onBlur={() => { void writing.flush() }} />
+          </div>
+        })}
+        {parsed.freeText && <div className="grid min-w-0 gap-1 rounded-[8px] border border-dashed border-[var(--tb-border)] bg-[var(--tb-surface)] p-2">
+          <span className="text-[11px] font-medium text-[var(--tb-muted)]">原有记录</span>
+          <Textarea aria-label={`${topic.name} 原有记录`} autoGrow rows={1} maxHeight={180}
+            className="w-full min-w-0 !border-0 !bg-transparent !p-0 !text-[12.5px] !leading-[1.5] !shadow-none !ring-0"
+            value={parsed.freeText} onChange={e => updateFreeText(e.currentTarget.value)} onBlur={() => { void writing.flush() }} />
+        </div>}
+      </div> : <>
+        {prompt.inline && <p className="m-0 text-[11.5px] leading-[1.45] text-[var(--tb-muted)] [overflow-wrap:anywhere]">{prompt.inline}</p>}
+        <Textarea aria-label={topic.name + ' 反思正文'} autoGrow rows={2} maxHeight={260}
+          className="w-full min-w-0 !border-[var(--tb-border)] !bg-[var(--tb-surface)] !px-2.5 !py-1.5 !text-[13px] !leading-[1.55]"
+          placeholder="写下今天的记录…" value={writing.value.content}
+          onChange={e => writing.change({ content: e.currentTarget.value })} onBlur={() => { void writing.flush() }} />
+      </>}
       {writing.phase === 'error' && <WritingStatus {...writing} />}
     </article>
   }
 
   return <article data-reflection-topic={topic.id}
-    className="grid min-w-0 gap-2.5 px-5 py-4 transition-colors duration-150">
+    className="grid min-w-0 gap-3 px-5 py-4 transition-colors duration-150">
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-        <span aria-hidden="true" className={'size-1.5 shrink-0 rounded-full ' + (filled ? 'bg-[var(--tb-success)]' : 'bg-[var(--tb-border-strong)]')} />
+        <span aria-hidden="true" className={'size-2 shrink-0 rounded-full ' + (filled ? 'bg-[var(--tb-success)]' : 'bg-[var(--tb-border-strong)]')} />
         <h3 className="m-0 font-[family-name:var(--tb-display)] text-[15px] leading-[1.35] font-semibold tracking-[-0.01em] text-[var(--tb-text)] [overflow-wrap:anywhere]">{topic.name}</h3>
-        {prompt.tags && <div className="flex min-w-0 flex-wrap items-center gap-1">
-          {prompt.lines.map((cue, index) => <span key={index}
-            className="inline-flex items-center rounded-full bg-[var(--tb-surface-2)] px-2 py-[2px] text-[11.5px] leading-tight text-[var(--tb-muted)]">
-            {cue}
-          </span>)}
-        </div>}
+        {hasSubTopics && <span className="rounded-full bg-[var(--tb-surface-2)] px-2 py-[2px] text-[11px] font-medium tabular-nums text-[var(--tb-muted)]">
+          子主题 {filledSubCount}/{prompt.subTopics.length}
+        </span>}
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         <PointBadge points={settled?.pointsDelta ?? topic.points} />
@@ -80,17 +153,52 @@ export function ReflectionField({ state, call, topic, date, compact }: {
           {filled && <Icon name="check" className="size-3" />}
           {settled ? '已计分' : filled ? '已填写' : '未填写'}
         </span>
+        {onEditTopic && <IconButton label={'管理子主题 ' + topic.name} title="管理子主题" className="!size-6.5 !min-h-6.5 !p-0 text-[var(--tb-muted)]" onClick={onEditTopic}>
+          <Icon name="edit" className="size-3.5" />
+        </IconButton>}
         {!filled && <IconButton label={'标记已完成 ' + topic.name} title="标记已完成" className="!size-6.5 !min-h-6.5 !p-0" onClick={() => {
-          writing.change({ content: '今日已复盘' }, false)
+          writing.change({ content: hasSubTopics ? `### ${prompt.subTopics[0]}\n今日已复盘` : '今日已复盘' }, false)
           void writing.flush()
         }}><span aria-hidden="true" className="size-3.5 shrink-0 rounded-full border-[1.5px] border-solid border-[var(--tb-checkbox-border)] transition-colors hover:border-[var(--tb-success)]" /></IconButton>}
       </div>
     </div>
-    {!prompt.tags && prompt.inline && <p className="m-0 pl-3.5 text-[12.5px] leading-[1.5] text-[var(--tb-muted)] [overflow-wrap:anywhere]">{prompt.inline}</p>}
-    <Textarea aria-label={topic.name + ' 反思正文'} autoGrow rows={2} maxHeight={420}
-      className="w-full min-w-0 !rounded-[10px] !border-[var(--tb-border)] !bg-[var(--tb-surface-subtle)]/80 !px-3.5 !py-2.5 !text-[14px] !leading-[1.68] hover:!border-[var(--tb-border-strong)] focus:!bg-[var(--tb-surface)]"
-      placeholder="写下今天的想法、观察或一件值得记住的事…" value={writing.value.content}
-      onChange={e => writing.change({ content: e.currentTarget.value })} onBlur={() => { void writing.flush() }} />
+
+    {hasSubTopics && parsed ? <div className="grid min-w-0 grid-cols-1 gap-2.5 @min-[540px]/workspace:grid-cols-2">
+      {[...prompt.subTopics, ...parsed.extraOrder].map(sub => {
+        const val = parsed.sections[sub] ?? ''
+        const subFilled = Boolean(val.trim())
+        const isArchivedSub = !prompt.subTopics.includes(sub)
+        return <div key={sub} data-reflection-subtopic={sub}
+          className={'grid min-w-0 gap-1.5 rounded-[11px] border border-solid p-3 transition-[border-color,background-color] duration-150 ' +
+            (subFilled
+              ? 'border-[var(--tb-border-strong)] bg-[var(--tb-surface)]'
+              : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)]/75 hover:border-[var(--tb-border-strong)]')}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--tb-text)]">
+              <span aria-hidden="true" className={'size-1.5 rounded-full ' + (subFilled ? 'bg-[var(--tb-success)]' : 'bg-[var(--tb-border-strong)]')} />
+              {sub}
+              {isArchivedSub && <span className="text-[10.5px] font-normal text-[var(--tb-subtle)]">历史分栏</span>}
+            </span>
+          </div>
+          <Textarea aria-label={`${topic.name} · ${sub}`} autoGrow rows={2} maxHeight={260}
+            className="w-full min-w-0 !rounded-[8px] !border-0 !bg-transparent !p-0 !text-[13.5px] !leading-[1.6] !shadow-none !ring-0"
+            placeholder={`记录「${sub}」的观察与复盘…`} value={val}
+            onChange={e => updateSubSection(sub, e.currentTarget.value)} onBlur={() => { void writing.flush() }} />
+        </div>
+      })}
+      {parsed.freeText && <div className="grid min-w-0 gap-1.5 rounded-[11px] border border-dashed border-[var(--tb-border)] bg-[var(--tb-surface-subtle)]/60 p-3 @min-[540px]/workspace:col-span-2">
+        <span className="text-[12px] font-medium text-[var(--tb-muted)]">原有记录（未分栏）</span>
+        <Textarea aria-label={`${topic.name} 原有记录`} autoGrow rows={2} maxHeight={260}
+          className="w-full min-w-0 !border-0 !bg-transparent !p-0 !text-[13.5px] !leading-[1.6] !shadow-none !ring-0"
+          value={parsed.freeText} onChange={e => updateFreeText(e.currentTarget.value)} onBlur={() => { void writing.flush() }} />
+      </div>}
+    </div> : <>
+      {prompt.inline && <p className="m-0 pl-3.5 text-[12.5px] leading-[1.5] text-[var(--tb-muted)] [overflow-wrap:anywhere]">{prompt.inline}</p>}
+      <Textarea aria-label={topic.name + ' 反思正文'} autoGrow rows={2} maxHeight={420}
+        className="w-full min-w-0 !rounded-[10px] !border-[var(--tb-border)] !bg-[var(--tb-surface-subtle)]/80 !px-3.5 !py-2.5 !text-[14px] !leading-[1.68] hover:!border-[var(--tb-border-strong)] focus:!bg-[var(--tb-surface)]"
+        placeholder="写下今天的想法、观察或一件值得记住的事…" value={writing.value.content}
+        onChange={e => writing.change({ content: e.currentTarget.value })} onBlur={() => { void writing.flush() }} />
+    </>}
     {(writing.phase === 'error' || writing.phase === 'saving' || writing.phase === 'saved') && <WritingStatus {...writing} />}
   </article>
 }
@@ -316,7 +424,7 @@ export function Reflections({ state, call, open }: ViewProps) {
         </div>
         <Button tone="primary" onClick={() => open({ type: 'topic' })}><Icon name="plus" />新建主题</Button>
       </div> : <div className="min-w-0 [&>*+*]:border-0 [&>*+*]:border-t [&>*+*]:border-solid [&>*+*]:border-[var(--tb-border-subtle)]">
-        {shownTopics.map(topic => <ReflectionField key={selected + topic.id} {...{ state, call, topic }} date={selected} />)}
+        {shownTopics.map(topic => <ReflectionField key={selected + topic.id} {...{ state, call, topic }} date={selected} onEditTopic={() => open({ type: 'topic', id: topic.id })} />)}
         {missing.map(entry => <article key={entry.id} className="grid min-w-0 gap-2 px-5 py-4">
           <h3 className="m-0 text-[14.5px] font-semibold [overflow-wrap:anywhere]">{entry.title}</h3>
           <p className={muted + ' whitespace-pre-wrap [overflow-wrap:anywhere]'}>{entry.content}</p>

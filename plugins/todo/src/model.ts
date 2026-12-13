@@ -43,6 +43,11 @@ const weekday: Decoder<number> = (value, path) => {
   return day >= 0 && day <= 6 ? day : invalid(path)
 }
 const weekdays = array(weekday)
+const monthDay: Decoder<number> = (value, path) => {
+  const day = integer(value, path)
+  return day === -1 || (day >= 1 && day <= 31) ? day : invalid(path)
+}
+const monthDays = array(monthDay)
 const paint = defaultTo(string, 'pine')
 const item = { id: string, createdAt: zero, updatedAt: zero, deletedAt: nullableInt }
 function timestamped<S extends Record<string, Decoder<unknown>>>(fields: S) {
@@ -80,9 +85,9 @@ export const todo = timestamped({ text: string, done: flag, doneAt: nullableInt,
   planTarget: nullableString, planId: nullableString, priority: defaultTo(enumOf(...priorities), 'p2'),
   energy: optional(enumOf(...energies)), timeSlot: optional(enumOf(...timeSlots)), nextStep: text, focusOrder: optional(focusSlot),
   bucket: optional(enumOf('active', 'radar')), rewardPoints: zero, sortOrder: omitUndefined(integer) })
-export const habitsKinds = ['daily', 'weekdays', 'weeklyCount'] as const
+export const habitsKinds = ['daily', 'weekdays', 'weeklyCount', 'monthly'] as const
 export const habit = timestamped({ name: string, frequencyKind: defaultTo(enumOf(...habitsKinds), 'daily'), weekdays,
-  weeklyTarget: defaultTo(integer, 3), reminderTime: nullableString, color: paint, completedDates: dates,
+  monthDays, weeklyTarget: defaultTo(integer, 3), reminderTime: nullableString, strongAlert: flag, color: paint, completedDates: dates,
   checkUpdatedAt: recentChecks, archived: flag, planId: nullableString, rewardPoints: zero, sortOrder: omitUndefined(integer) })
 export const memo = timestamped({ content: string, archived: flag, archivedAt: nullableInt })
 export const planStatuses = ['idea', 'active', 'completed', 'archived'] as const

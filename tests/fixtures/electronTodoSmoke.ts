@@ -45,7 +45,9 @@ export async function todoSmoke() {
   const contents = window.webContents
   const errors: string[] = []
   contents.on('console-message', ({ level, message }) => { if (level === 'error') errors.push(message) })
-  const evaluate = <T>(script: string) => contents.executeJavaScript(script) as Promise<T>
+  const evaluate = <T>(script: string) => (contents.executeJavaScript(script) as Promise<T>).catch(err => {
+    throw new Error(`executeJavaScript failed for: ${script}\n${err instanceof Error ? err.message : String(err)}`)
+  })
   const query = (selector: string) => 'document.querySelector(' + JSON.stringify(selector) + ')'
   async function until(script: string, label = script) {
     const start = Date.now()
@@ -332,9 +334,6 @@ export async function todoSmoke() {
   await wait(task(parent) + ' ' + task(child))
   await has(task(parent), '+20分')
   await has('[data-standalone-focus]', '今日 25m · 本月 4h 10m')
-  await wait('[data-habit-reminder="' + readBook.id + '"]')
-  await has('[data-habit-reminder="' + readBook.id + '"]', '23:55')
-  await has('[data-habit-reminder="' + walk.id + '"]', '12:30')
 
   // Verify sidebar does not render a persistent Vault pill, while settings dialog retains Vault controls.
   assert.equal(await evaluate('!!document.querySelector("[data-vault-pill]")'), false,
@@ -367,22 +366,29 @@ export async function todoSmoke() {
   await shot('today-light')
   await theme('dark')
 
-  // Verify habit editor TimePicker + inline habit reminder capsule edit/clear without breaking check-in.
-  await click('[data-habit-id="' + habit.id + '"] [aria-label="编辑习惯 清水两杯"]')
+  // Verify habit editor TimePicker + inline habit reminder capsule + check-in inside Plans -> 每日习惯表.
+  await show('plans')
+  await wait('[data-plan-subtab="tree"][aria-selected="true"]')
+  await click('[data-plan-subtab="daily"]')
+  await wait('[data-rhythm-view="daily"]')
+  await wait('[data-habit-reminder="' + readBook.id + '"]')
+  await has('[data-habit-reminder="' + readBook.id + '"]', '23:55')
+  await has('[data-habit-reminder="' + walk.id + '"]', '12:30')
+  await click('[data-habit-id="' + habit.id + '"] [aria-label="编辑 清水两杯"]')
   await wait('dialog[open] [data-timepicker-trigger="reminderTime"]')
   await shotBoth('habit-editor')
   await click('dialog[open] [data-timepicker-trigger="reminderTime"]')
-  await wait('[data-timepicker-popover="reminderTime"] [data-quick-time="21:00"]')
-  await click('[data-timepicker-popover="reminderTime"] [data-quick-time="21:00"]')
+  await wait('[data-timepicker-popover="reminderTime"] [data-quick-time="20:00"]')
+  await click('[data-timepicker-popover="reminderTime"] [data-quick-time="20:00"]')
   await until('!' + query('[data-timepicker-popover="reminderTime"]'))
   await button('保存', 'dialog[open]')
   await until('!document.querySelector("dialog[open]")')
-  await has('[data-habit-reminder="' + habit.id + '"]', '21:00')
-  assert.equal((await snapshot()).docs.todos.habits.find(row => row.id === habit.id)?.reminderTime, '21:00')
+  await has('[data-habit-reminder="' + habit.id + '"]', '20:00')
+  assert.equal((await snapshot()).docs.todos.habits.find(row => row.id === habit.id)?.reminderTime, '20:00')
 
   // Adjust & clear habit reminder time directly via the inline clock capsule.
   const habitPill = '[data-habit-reminder="' + habit.id + '"]'
-  const habitPopover = '[data-timepicker-popover="habitReminder:' + habit.id + '"]'
+  const habitPopover = '[data-timepicker-popover="rhythmReminder:' + habit.id + '"]'
   await click(habitPill)
   await wait(habitPopover + ' [data-quick-time="18:00"]')
   await click(habitPopover + ' [data-quick-time="18:00"]')
@@ -392,8 +398,13 @@ export async function todoSmoke() {
   await click(habitPill)
   await wait(habitPopover)
   await button('清除', habitPopover)
-  await until('!' + query(habitPill))
+  await until('!' + query(habitPopover))
+  await has(habitPill, '设提醒')
   assert.equal((await snapshot()).docs.todos.habits.find(row => row.id === habit.id)?.reminderTime, null)
+  await click('[data-habit-id="' + habit.id + '"] button[aria-label*=" ' + today + ' "]')
+  await until(query('[data-habit-id="' + habit.id + '"] button[aria-label*=" ' + today + ' 已完成"]') + ' !== null')
+  await click('[data-plan-subtab="tree"]')
+  await show('tasks')
 
   await click('[data-focus-toggle]')
   await has('[data-focus-toggle]', '停止专注')
@@ -410,8 +421,6 @@ export async function todoSmoke() {
   await button('顺延今日', workspace)
   await until('!document.querySelector("[data-tasks-view]").textContent.includes("项待顺延")')
   assert.equal((await snapshot()).docs.todos.todos.find(row => row.id === carry.id)?.planTarget, today)
-  await click('[data-habit-id="' + habit.id + '"] input[type="checkbox"]')
-  await until(query('[data-habit-id="' + habit.id + '"] input[type="checkbox"]') + '.checked')
   await fill(field(mood), '写下来的那一刻。')
   await until(query('[data-reflection-topic="' + mood.id + '"] svg') + ' !== null')
 
@@ -438,7 +447,7 @@ export async function todoSmoke() {
 
   const quickEmpty = () => until(query(quick) + '.value === ""')
   await openQuick()
-  for (const [range, value, delta] of [['today', '今日快记 !p0', 0], ['week', '本周快记', 1], ['future', '未来快记', 15]] as const) {
+  for (const [range, value, delta] of [['today', '今日快记 !p0', 0], ['future', '未来快记', 1]] as const) {
     const start = Date.now()
     await click('[data-task-range="' + range + '"]')
     await painted()
@@ -452,8 +461,10 @@ export async function todoSmoke() {
     assert.equal(row.planTarget, row.reminder.date)
   }
   await has(task(future), future.text)
+  await has(task(later), later.text)
   await has(task(backlog), backlog.text)
   await has(workspace, '未定日期')
+  await has(workspace, '明天')
   await wait(task(future) + ' ' + task(futureChild))
   const hasTodayShortcut = () => evaluate<boolean>(`[...document.querySelectorAll('[data-todo-row] button')].some(node => node.textContent.trim() === '→ 今日')`)
   assert.equal(await hasTodayShortcut(), false, 'future tasks and nested subtasks have no move-to-today button')
@@ -463,10 +474,6 @@ export async function todoSmoke() {
   await button('保存', '[data-ui-drawer]')
   await until('!' + query(task(future)))
   assert.equal((await snapshot()).docs.todos.todos.find(row => row.id === future.id)?.planTarget, today)
-  await click('[data-task-range="week"]')
-  await has(task(later), later.text)
-  assert.equal(await hasTodayShortcut(), false, 'week tasks have no move-to-today button')
-  await has(workspace, '明天')
   await assertNoOverflow()
 
   const custom = '快记：自选日期与时间'
@@ -482,7 +489,6 @@ export async function todoSmoke() {
   await enter(typedTime)
   await until('!' + query(timePopover))
   assert.equal(await saved(custom), undefined, 'Enter in the time picker should not submit the task')
-  await click('[data-task-range="future"]')
   await show('thinking')
   await show('tasks')
   assert.equal(await evaluate(query(quick) + '.value'), custom)
@@ -494,7 +500,7 @@ export async function todoSmoke() {
   assert.equal(customSaved?.planTarget, customDate)
   assert.equal(customSaved?.reminder?.date, customDate)
   assert.equal(customSaved?.reminder?.time, '08:37')
-  assertNearDefault(await quickReminder(), 15, customSubmit)
+  assertNearDefault(await quickReminder(), 1, customSubmit)
 
   const clearReminder = quickBar + ' [aria-label="清除提醒"]'
   await click('[data-task-range="today"]')
@@ -515,11 +521,11 @@ export async function todoSmoke() {
   await click('[aria-label="收起添加栏"]')
   await until('!' + query(quickBar))
 
-  await click('[data-task-range="week"]')
-  await wait('[data-tasks-view="week"] [data-task-sections]')
-  const weekColumns = await evaluate<string>('getComputedStyle(document.querySelector("[data-task-sections]")).gridTemplateColumns')
-  assert.equal(weekColumns.trim().split(/\s+/).length, 1, 'week range must render as a single column: ' + weekColumns)
-  await shotBoth('week')
+  await click('[data-task-range="future"]')
+  await wait('[data-tasks-view="future"] [data-task-sections]')
+  const futureColumns = await evaluate<string>('getComputedStyle(document.querySelector("[data-task-sections]")).gridTemplateColumns')
+  assert.equal(futureColumns.trim().split(/\s+/).length, 1, 'future range must render as a single column: ' + futureColumns)
+  await shotBoth('future')
   await click('[data-task-range="today"]')
   await wait('[data-tasks-view="today"]')
 
@@ -531,12 +537,12 @@ export async function todoSmoke() {
   await until('!' + query('dialog[open]'))
 
   await show('plans')
-  const activeCategory = '[data-plan-category][aria-pressed="true"]'
-  assert.equal(await evaluate(query(activeCategory) + '.dataset.planCategory'), (await snapshot()).docs.todos.plans.find(row => row.parentId === null)?.id)
+  await wait('[data-plan-all][aria-pressed="true"]')
   await click('[data-plan-category="' + category.id + '"]')
+  await wait('[data-plan-category="' + category.id + '"][aria-pressed="true"]')
   await has('[data-plan-id="' + project.id + '"]', '+25分')
   assert.equal(await evaluate(`${query(workspace)}.textContent.includes('全部方向') || ${query(workspace)}.textContent.includes('近期排期')`), false)
-  const planTopDelta = await evaluate<number>('Math.abs(document.querySelector("[data-plans-view] > aside").getBoundingClientRect().top - document.querySelector("[data-plans-view] > section").getBoundingClientRect().top)')
+  const planTopDelta = await evaluate<number>('Math.abs(document.querySelector("[data-plans-view] aside").getBoundingClientRect().top - document.querySelector("[data-plans-view] section").getBoundingClientRect().top)')
   assert(planTopDelta <= 1, 'plans left rail and right sheet top edges should align: ' + planTopDelta)
   await shotBoth('plans')
   await click('[data-plan-id="' + project.id + '"] button')
@@ -697,15 +703,15 @@ export async function todoSmoke() {
   const quickRule = (id: string) => '[data-quick-rule="' + id + '"]'
   const quickBalance = (amount: number) => until(query('[data-quick-balance]') + '?.textContent === ' + JSON.stringify('当前余额 ' + amount + ' 分'))
   await wait(quickRule(review.id))
-  assert.equal(await evaluate(query(quickPoints) + '.previousElementSibling?.tagName'), 'DETAILS')
-  assert.equal(await evaluate(query(quickPoints + ' button') + '.textContent'), '自定义加分')
+  assert.equal(await evaluate(query(quickPoints) + '.previousElementSibling?.hasAttribute("data-standalone-focus")'), true)
+  assert.equal(await evaluate(query(quickPoints + ' [data-quick-custom]') + '.textContent.trim()'), '自定义')
   const quickRules = await evaluate<string[]>('[...document.querySelectorAll("[data-quick-rule]")].map(button => button.dataset.quickRule)')
   const posture = (await snapshot()).docs.rewards.rules.find(row => row.name === '二郎腿')!
   assert.deepEqual(quickRules.toSorted(), [initialPoints.id, review.id, penalty.id, posture.id,
     'rule_manual_study', 'rule_manual_start', 'rule_manual_exercise', 'rule_manual_putdown'].toSorted())
   assert(quickRules.indexOf(review.id) < quickRules.indexOf(penalty.id))
   await quickBalance(balance)
-  await button('自定义加分', quickPoints)
+  await click(quickPoints + ' [data-quick-custom]')
   const amountField = 'dialog[open] input[name="points"]'
   await button('+10', 'dialog[open]')
   assert.equal(await evaluate(query(amountField) + '.value'), '+10')
@@ -716,7 +722,7 @@ export async function todoSmoke() {
   await until('!' + query('dialog[open]'))
   await quickBalance(balance + 13)
   await has('[popover][role="status"]', '已记分 · 整理书桌 +13')
-  await button('自定义加分', quickPoints)
+  await click(quickPoints + ' [data-quick-custom]')
   await button('-5', 'dialog[open]')
   await button('记分', 'dialog[open]')
   await quickBalance(balance + 8)
@@ -741,7 +747,7 @@ export async function todoSmoke() {
     assert.equal(await evaluate('window.innerWidth'), width)
     for (const domain of domains) await show(domain)
     await show('tasks')
-    for (const range of ['today', 'week', 'future']) {
+    for (const range of ['today', 'future']) {
       await click('[data-task-range="' + range + '"]')
       await wait('[data-tasks-view="' + range + '"]')
       assert.equal(await evaluate('!!' + query(quickPoints)), range === 'today')

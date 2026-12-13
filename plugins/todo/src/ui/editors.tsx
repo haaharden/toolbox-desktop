@@ -4,7 +4,7 @@ import { dayKey, defaultTodoReminder, reminderDisplay } from '../dates'
 import { live } from '../model'
 import type { Habit, Snapshot, Todo } from '../model'
 import { EditorDialog, Field, FieldGroup, formCheck, formNumber, formOptional, formText, errorText,
-  localDateTime, muted, Options, pointFeedback, recurrenceLabels, signedNumber, TextField } from './shared'
+  localDateTime, muted, Options, pointFeedback, recurrenceLabels, signedNumber, TextField, weekdayLabels } from './shared'
 import type { Call, Editor } from './shared'
 
 export function TodoFields({ state, task, date, autoFocus = false }: { state: Snapshot; task?: Todo; date?: string; autoFocus?: boolean }) {
@@ -58,25 +58,75 @@ export function taskForm(form: FormData, today: string, initial?: Todo) {
   return update
 }
 
-const HABIT_DIALOG_QUICK_TIMES = ['07:30', '08:30', '09:00', '12:30', '18:00', '21:00'] as const
+const HABIT_DIALOG_QUICK_TIMES = ['07:30', '08:30', '09:00', '12:30', '18:00', '20:00', '21:30'] as const
+const HABIT_FREQ_OPTIONS: { value: Habit['frequencyKind']; label: string }[] = [
+  { value: 'daily', label: '每日习惯' },
+  { value: 'weekdays', label: '每周规划（指定星期）' },
+  { value: 'weeklyCount', label: '每周次数' },
+  { value: 'monthly', label: '每月规划（指定日期）' },
+]
+const MONTH_DAY_CHOICES = [1, 5, 10, 15, 20, 25, -1] as const
 
-function HabitFields({ item }: { item?: Habit }) {
+function HabitFields({ item, defaultFreq }: { item?: Habit; defaultFreq?: Habit['frequencyKind'] }) {
+  const [freq, setFreq] = useState<Habit['frequencyKind']>(item?.frequencyKind ?? defaultFreq ?? 'daily')
+  const [weekdays, setWeekdays] = useState<number[]>(item?.weekdays.length ? item.weekdays : [0])
+  const [monthDays, setMonthDays] = useState<number[]>(item?.monthDays.length ? item.monthDays : [1])
   const [reminderTime, setReminderTime] = useState(item?.reminderTime ?? '')
   return <>
     <TextField label="名称" name="name" value={item?.name} required autoFocus />
-    <FieldGroup label="每日提醒时间">{labelId => <div className="grid min-w-0 gap-1.5">
+    <FieldGroup label="周期类型">{labelId => <Select aria-labelledby={labelId} name="frequencyKind"
+      options={HABIT_FREQ_OPTIONS} value={freq} onChange={e => setFreq(e.target.value as Habit['frequencyKind'])} />}</FieldGroup>
+
+    {freq === 'weekdays' && <div className="grid gap-1.5">
+      <span className="text-[12.5px] font-medium text-[var(--tb-muted)]">每周重复日</span>
+      <input type="hidden" name="weekdaysCsv" value={weekdays.join(',')} />
+      <div className="flex flex-wrap gap-1.5">
+        {[1, 2, 3, 4, 5, 6, 0].map(day => {
+          const on = weekdays.includes(day)
+          return <button key={day} type="button" aria-pressed={on}
+            onClick={() => setWeekdays(prev => prev.includes(day) ? (prev.length > 1 ? prev.filter(x => x !== day) : prev) : [...prev, day])}
+            className={'cursor-pointer rounded-full border border-solid px-2.5 py-1 font-[inherit] text-[12px] ' +
+              (on ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-warm)]'
+                : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)]')}>
+            周{weekdayLabels[day]}
+          </button>
+        })}
+      </div>
+    </div>}
+
+    {freq === 'weeklyCount' && <TextField label="每周目标次数 (1-7)" name="weeklyTarget" type="number" min={1} value={item?.weeklyTarget ?? 3} />}
+
+    {freq === 'monthly' && <div className="grid gap-1.5">
+      <span className="text-[12.5px] font-medium text-[var(--tb-muted)]">每月重复日（可多选，支持每月末）</span>
+      <input type="hidden" name="monthDaysCsv" value={monthDays.join(',')} />
+      <div className="flex flex-wrap gap-1.5">
+        {MONTH_DAY_CHOICES.map(day => {
+          const on = monthDays.includes(day)
+          return <button key={day} type="button" aria-pressed={on}
+            onClick={() => setMonthDays(prev => prev.includes(day) ? (prev.length > 1 ? prev.filter(x => x !== day) : prev) : [...prev, day])}
+            className={'cursor-pointer rounded-full border border-solid px-2.5 py-1 font-[inherit] text-[12px] ' +
+              (on ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-warm)]'
+                : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)]')}>
+            {day === -1 ? '每月末' : `${day}日`}
+          </button>
+        })}
+      </div>
+    </div>}
+
+    <FieldGroup label="提醒时间">{labelId => <div className="grid min-w-0 gap-1.5">
       <div className="flex min-w-0 items-center gap-2">
         <TimePicker aria-labelledby={labelId} name="reminderTime" value={reminderTime} onChange={setReminderTime}
-          clearable quickTimes={HABIT_DIALOG_QUICK_TIMES} suggestedTime="09:00" placeholder="未设置（不提醒）" className="min-w-0 flex-1" />
+          clearable quickTimes={HABIT_DIALOG_QUICK_TIMES} suggestedTime="20:00" placeholder="未设置（不提醒）" className="min-w-0 flex-1" />
         {!reminderTime && <Button tone="neutral" className="!min-h-[38px] !shrink-0 !px-2.5 !text-[12px]"
-          onClick={() => setReminderTime('09:00')}>默认 09:00</Button>}
+          onClick={() => setReminderTime('20:00')}>默认 20:00</Button>}
       </div>
       <p className={muted + ' !text-[12px]'}>
-        {reminderTime ? `每日 ${reminderTime} 若尚未打卡将发出提醒，已打卡自动免打扰。` : '可选：设置每日到点提醒，已打卡时自动静默。'}
+        {reminderTime ? `到达设定的重复日期 ${reminderTime} 将自动提醒；提醒不加分，点击完成后才加分。` : '可选：设置到点自动提醒，已完成时自动静默。'}
       </p>
     </div>}</FieldGroup>
+    {reminderTime && <Checkbox name="strongAlert" defaultChecked={item?.strongAlert ?? false}>手机闹钟级强提醒</Checkbox>}
     <TextField label="完成加分 (默认 0)" name="rewardPoints" value={item?.rewardPoints ?? 0} type="number" />
-    {item && <Checkbox name="archived" defaultChecked={item.archived}>归档习惯</Checkbox>}
+    {item && <Checkbox name="archived" defaultChecked={item.archived}>归档</Checkbox>}
   </>
 }
 
@@ -165,24 +215,84 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
   }
   if (type === 'plan') {
     const item = row(state.docs.todos.plans)
-    return dialog(item ? '编辑规划' : parent ? '添加规划' : '新建分类', <>
+    const isSubThemeCreate = !item && Boolean(parent) && date === 'subtheme'
+    const isRootCreate = !item && !parent
+    const titleLabel = item ? '编辑规划' : isSubThemeCreate ? '新建子主题' : parent ? '添加规划' : '新建主题'
+    return dialog(titleLabel, <>
       <TextField label="标题" name="title" value={item?.title} required autoFocus />
+      {!isRootCreate && !isSubThemeCreate && <div className="grid grid-cols-2 gap-3">
+        <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">所属时期
+          <select name="stage" defaultValue={item?.stage ?? 'now'}
+            className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
+            <option value="">未挂树（草稿池）</option>
+            <option value="now">此刻</option>
+            <option value="next">下一阶段</option>
+            <option value="later">远期</option>
+          </select>
+        </label>
+        <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">重点权重
+          <select name="weight" defaultValue={item?.weight ?? 'secondary'}
+            className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
+            <option value="primary">主焦点</option>
+            <option value="secondary">推进</option>
+            <option value="maintenance">维护</option>
+          </select>
+        </label>
+      </div>}
+      {isRootCreate && <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">主题颜色
+        <select name="color" defaultValue="pine"
+          className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
+          <option value="terracotta">陶土红</option>
+          <option value="amber">琥珀黄</option>
+          <option value="indigo">靛蓝</option>
+          <option value="pine">松青</option>
+          <option value="slate">石板灰</option>
+          <option value="rose">玫瑰</option>
+        </select>
+      </label>}
       <TextField label="备注" name="note" value={item?.note} rows={3} area autoGrow />
       <TextField label="完成加分 (默认 0)" name="rewardPoints" value={item?.rewardPoints ?? 0} type="number" />
-    </>, form => send('savePlan', { title: formText(form, 'title'), note: formText(form, 'note'),
-      ...(parent ? { parentId: parent } : {}), rewardPoints: formNumber(form, 'rewardPoints') ?? 0 }))
+    </>, form => {
+      const stageRaw = formText(form, 'stage')
+      const weightRaw = formText(form, 'weight')
+      const colorRaw = formText(form, 'color')
+      return send('savePlan', {
+        title: formText(form, 'title'),
+        note: formText(form, 'note'),
+        ...(parent ? { parentId: parent } : {}),
+        ...(isSubThemeCreate ? { pinned: true, stage: null } : {}),
+        ...(!isRootCreate && !isSubThemeCreate ? { stage: stageRaw || null, weight: weightRaw || 'secondary' } : {}),
+        ...(isRootCreate && colorRaw ? { color: colorRaw } : {}),
+        rewardPoints: formNumber(form, 'rewardPoints') ?? 0,
+      })
+    })
   }
   if (type === 'habit') {
     const item = row(state.docs.todos.habits)
-    return dialog(item ? '编辑习惯' : '新建习惯', <HabitFields item={item} />,
-      form => send('saveHabit', { name: formText(form, 'name'), reminderTime: formOptional(form, 'reminderTime'),
-        rewardPoints: formNumber(form, 'rewardPoints') ?? 0, archived: formCheck(form, 'archived') }))
+    const defaultFreq = (editor.date === 'weekdays' || editor.date === 'monthly' || editor.date === 'weeklyCount' ? editor.date : 'daily') as Habit['frequencyKind']
+    return dialog(item ? '编辑周期计划' : '新建周期计划', <HabitFields item={item} defaultFreq={defaultFreq} />,
+      form => {
+        const frequencyKind = (formText(form, 'frequencyKind') || 'daily') as Habit['frequencyKind']
+        const parseNums = (key: string) => formText(form, key).split(',').map(v => Number.parseInt(v.trim(), 10)).filter(Number.isSafeInteger)
+        const reminderTime = formOptional(form, 'reminderTime')
+        return send('saveHabit', {
+          name: formText(form, 'name'),
+          frequencyKind,
+          weekdays: frequencyKind === 'weekdays' ? parseNums('weekdaysCsv') : [],
+          monthDays: frequencyKind === 'monthly' ? parseNums('monthDaysCsv') : [],
+          weeklyTarget: formNumber(form, 'weeklyTarget') ?? 3,
+          reminderTime,
+          strongAlert: Boolean(reminderTime) && formCheck(form, 'strongAlert'),
+          rewardPoints: formNumber(form, 'rewardPoints') ?? 0,
+          archived: formCheck(form, 'archived'),
+        })
+      })
   }
   if (type === 'topic') {
     const item = row(state.docs.journals.reflectionTopics)
     return dialog(item ? '编辑反思主题' : '新建反思主题', <>
       <TextField label="主题名称" name="name" value={item?.name} required autoFocus />
-      <TextField label="提示（可选）" name="prompt" value={item?.prompt} area rows={3} autoGrow />
+      <TextField label="子主题（每行一个，自动拆分为独立输入框）" name="prompt" value={item?.prompt} area rows={4} autoGrow placeholder={'例如：\n饮食\n运动\n久坐'} />
       <TextField label="完成加分 (默认 0)" name="points" value={item?.points ?? 0} type="number" />
       {item && <Checkbox name="archived" defaultChecked={item.archived}>归档主题</Checkbox>}
     </>, form => send('saveReflectionTopic', { name: formText(form, 'name'), prompt: formText(form, 'prompt'),

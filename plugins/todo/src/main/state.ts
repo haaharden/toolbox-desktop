@@ -94,14 +94,25 @@ export function setPlanDone(docs: Documents, id: string, done: boolean, now: num
     revokeSource(docs.rewards, 'plan', value.id, day, now)
     markPlan(value, false)
   }
-  const parent = values.find(value => value.id === item.parentId)
+  const byId = new Map(values.map(value => [value.id, value]))
+  const completeTree = (root: Plan) => {
+    complete(root)
+    for (const child of values) if (child.parentId === root.id && !planDone(child)) completeTree(child)
+  }
   if (done) {
-    complete(item)
-    for (const child of values) if (child.parentId === id && !planDone(child)) complete(child)
-    if (parent && !planDone(parent) && values.every(value => value.parentId !== parent.id || planDone(value))) complete(parent)
+    completeTree(item)
+    let ancestor = item.parentId ? byId.get(item.parentId) : undefined
+    while (ancestor && !planDone(ancestor) && values.every(value => value.parentId !== ancestor!.id || planDone(value))) {
+      complete(ancestor)
+      ancestor = ancestor.parentId ? byId.get(ancestor.parentId) : undefined
+    }
   } else {
     reopen(item)
-    if (parent && planDone(parent)) reopen(parent)
+    let ancestor = item.parentId ? byId.get(item.parentId) : undefined
+    while (ancestor && planDone(ancestor)) {
+      reopen(ancestor)
+      ancestor = ancestor.parentId ? byId.get(ancestor.parentId) : undefined
+    }
   }
   return item
 }
@@ -189,8 +200,21 @@ function weekStart(key: string) {
   return monday.toISOString().slice(0, 10)
 }
 
+export function isMonthDayDue(monthDays: readonly number[], date: string) {
+  const [y, m, d] = date.split('-').map(Number)
+  if (!y || !m || !d) return false
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate()
+  const targets = monthDays.length > 0 ? monthDays : [1]
+  return targets.some(day => day === d || (d === lastDay && (day === -1 || day > lastDay)))
+}
+
+export function habitMonthlyCompleted(value: Habit, date: string) {
+  const prefix = date.slice(0, 7)
+  return value.completedDates.some(day => day.slice(0, 7) === prefix)
+}
+
 export function habitDue(value: Habit, weekday: number) {
-  return !value.archived && live(value) && (value.frequencyKind !== 'weekdays' || value.weekdays.includes(weekday))
+  return !value.archived && live(value) && (value.frequencyKind !== 'weekdays' || value.weekdays.length === 0 || value.weekdays.includes(weekday))
 }
 
 export function habitWeeklyCompleted(value: Habit, date: string) {
@@ -201,6 +225,8 @@ export function habitWeeklyCompleted(value: Habit, date: string) {
 }
 
 export function habitDueOn(value: Habit, date: string) {
+  if (value.archived || !live(value)) return false
+  if (value.frequencyKind === 'monthly') return isMonthDayDue(value.monthDays, date) && !habitMonthlyCompleted(value, date)
   const weekday = new Date(date + 'T00:00:00Z').getUTCDay()
   if (!habitDue(value, weekday)) return false
   if (value.frequencyKind === 'weeklyCount') return habitWeeklyCompleted(value, date) < Math.max(1, value.weeklyTarget)
