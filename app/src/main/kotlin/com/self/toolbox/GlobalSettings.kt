@@ -30,7 +30,7 @@ import com.self.toolbox.pluginapi.ToolboxStartDestination
 import com.self.toolbox.pluginapi.ToolboxThemeMode
 
 private enum class SettingsPage(val title: String) {
-    HOME("全局设置"), DRIVE("云同步"), BACKUP("备份与迁移")
+    HOME("全局设置"), DRIVE("云同步")
 }
 
 @Composable
@@ -55,7 +55,7 @@ internal fun ToolboxSettingsScreen(
     }
     BackHandler(onBack = back)
     LaunchedEffect(cloud, state.connected, page) {
-        if (state.connected && page != SettingsPage.BACKUP) cloud.refreshIdentity()
+        if (state.connected) cloud.refreshIdentity()
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -75,7 +75,6 @@ internal fun ToolboxSettingsScreen(
                 ) {
                     when (page) {
                         SettingsPage.DRIVE -> CloudSettings(cloud)
-                        SettingsPage.BACKUP -> SettingsBlock { LocalExport { LocalImport() } }
                         SettingsPage.HOME -> {
                             SettingsBlock {
                                 DriveAccountRow(state, onClick = { page = SettingsPage.DRIVE })
@@ -127,8 +126,6 @@ internal fun ToolboxSettingsScreen(
                                 }
                             }
                             SettingsBlock {
-                                SettingsLink(Icons.Rounded.FolderZip, "备份与迁移") { page = SettingsPage.BACKUP }
-                                SettingsDivider()
                                 SettingsLink(Icons.Rounded.SystemUpdateAlt, "更新中心",
                                     if (hasAnyUpdate) "发现新版本" else BuildConfig.VERSION_NAME, onOpenUpdateCenter)
                             }

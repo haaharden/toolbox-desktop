@@ -117,6 +117,10 @@ data class Habit(
     val monthDays: List<Int> = emptyList(),
     /** Target count per week (1..7) when frequencyKind == WEEKLY_COUNT */
     val weeklyTarget: Int = 3,
+    /** Plan rhythm bucket: "habit" | "week" | "month" (null = infer from frequencyKind) */
+    val section: String? = null,
+    /** One-shot period key ("YYYY-Www" or "YYYY-MM"), or null for repeating */
+    val scopeKey: String? = null,
     /** Optional daily/periodic reminder time "HH:MM" */
     val reminderTime: String? = null,
     val strongAlert: Boolean = false,

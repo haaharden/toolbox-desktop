@@ -1,0 +1,55 @@
+package com.self.phonetodo.model
+
+import kotlinx.serialization.Serializable
+
+const val ARTICLE_DATA_VERSION = 1
+const val ARTICLE_ASSET_PREFIX = "article-asset://"
+
+private val ARTICLE_ASSET_REGEX = Regex("""^[a-f0-9]{64}\.(jpg|jpeg|png|webp|gif)$""")
+private val ARTICLE_ID_REGEX = Regex("""^[a-zA-Z0-9_-]{1,48}$""")
+private val CJK_REGEX = Regex("""[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]""")
+private val WORD_REGEX = Regex("""[A-Za-z0-9]+""")
+
+fun isValidArticleId(id: String): Boolean = ARTICLE_ID_REGEX.matches(id)
+fun isValidArticleAssetName(name: String): Boolean = ARTICLE_ASSET_REGEX.matches(name)
+fun articleAssetHash(name: String): String = name.take(64)
+
+fun estimateArticleReadingMinutes(markdown: String): Int {
+    val plain = markdown
+        .replace(Regex("""!\[[^\]]*]\([^)]+\)"""), " ")
+        .replace(Regex("""\[([^\]]+)]\([^)]+\)"""), "$1")
+        .replace(Regex("""[`#>*_\-~]"""), " ")
+    val cjk = CJK_REGEX.findAll(plain).count()
+    val words = WORD_REGEX.findAll(plain.replace(CJK_REGEX, " ")).count()
+    val units = cjk + words * 1.4
+    return maxOf(1, kotlin.math.round(units / 360.0).toInt())
+}
+
+@Serializable
+data class Article(
+    val id: String,
+    val title: String,
+    val source: String = "",
+    val sourceUrl: String = "",
+    val contentMarkdown: String,
+    val assets: List<String> = emptyList(),
+    val readingMinutes: Int = 1,
+    val read: Boolean = false,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
+    val deletedAt: Long? = null,
+)
+
+@Serializable
+data class ArticleData(
+    val version: Int = ARTICLE_DATA_VERSION,
+    val articles: List<Article> = emptyList(),
+) {
+    fun activeArticles(): List<Article> = articles
+        .filter { it.deletedAt == null }
+        .sortedWith(
+            compareBy<Article> { it.read }
+                .thenByDescending { it.createdAt }
+                .thenBy { it.id },
+        )
+}

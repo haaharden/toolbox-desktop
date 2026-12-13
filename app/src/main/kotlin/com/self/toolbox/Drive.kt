@@ -16,8 +16,8 @@ internal class LoginRequired : Exception()
 internal class CloudCorruption : Exception()
 internal class DriveIssue(val hint: String, val retryable: Boolean = false, val serviceUnavailable: Boolean = false) : Exception(hint)
 
-private fun httpIssue(code: Int, sheets: Boolean, error: ByteArray): DriveIssue {
-    val service = if (sheets) "Google 表格" else "Google Drive"
+private fun httpIssue(code: Int, error: ByteArray): DriveIssue {
+    val service = "Google Drive"
     val reason = runCatching {
         json(error).getValue("error").jsonObject.getValue("errors").jsonArray.first().jsonObject.str("reason")
     }.getOrNull()
@@ -64,7 +64,7 @@ internal class Drive(
         return owner
     }
     private fun send(path: String, params: Map<String, String> = emptyMap(), body: okhttp3.RequestBody? = null, etag: String? = null): ByteArray {
-        val url = (if (path.startsWith("sheets/")) "https://sheets.googleapis.com/" + path.removePrefix("sheets/") else "https://www.googleapis.com/$path").toHttpUrl().newBuilder().apply {
+        val url = "https://www.googleapis.com/$path".toHttpUrl().newBuilder().apply {
             params.forEach { (k, v) -> addQueryParameter(k, v) }
         }.build()
         val request = Request.Builder().url(url).header("Authorization", "Bearer $token").apply {
@@ -80,7 +80,7 @@ internal class Drive(
                 if (response.isSuccessful) return requireNotNull(response.body).bytes().also { guard() }
                 if (response.code == 401) throw LoginRequired()
                 if (body != null || n == 2 || (response.code != 429 && response.code < 500))
-                    throw httpIssue(response.code, path.startsWith("sheets/"), response.peekBody(8192).bytes())
+                    throw httpIssue(response.code, response.peekBody(8192).bytes())
                 Thread.sleep((response.header("Retry-After")?.toLongOrNull()?.times(1000) ?: (500L shl n)).coerceIn(500, 30000))
             }
         }
@@ -214,17 +214,6 @@ internal class Drive(
             verify(cloudHash(download(id)) == digest)
         }
     }
-    fun sheet(index: DriveIndex, key: String, name: String) = resolve(index,directory(index,"交接"),key,name,"application/vnd.google-apps.spreadsheet").str("id")
-    fun rows(id: String): JsonArray {
-        verify(id.matches(validId))
-        return json(send("sheets/v4/spreadsheets/$id/values/A1:Z10001",mapOf("valueRenderOption" to "FORMULA")))["values"]?.jsonArray ?: JsonArray(emptyList())
-    }
-    fun append(id: String, row: JsonArray) {
-        verify(id.matches(validId))
-        val body = buildJsonObject { putJsonArray("values") { add(row) } }
-        send("sheets/v4/spreadsheets/$id/values/A:Z:append",mapOf("valueInputOption" to "RAW","insertDataOption" to "INSERT_ROWS"),
-            body.toString().toRequestBody("application/json".toMediaType()))
-    }
     private fun download(id: String): ByteArray {
         verify(id.matches(validId))
         return send("drive/v3/files/$id",mapOf("alt" to "media"))
@@ -268,21 +257,6 @@ internal class Drive(
         }
         verify(!index.cursor.isNullOrBlank())
         return object : CloudFiles {
-            override val handoff = object : com.self.toolbox.pluginapi.Handoff {
-                override val owner = requireNotNull(identity)
-                override fun sheet(key: String, name: String) = this@Drive.sheet(index,key,name)
-                override fun readRows(id: String) = rows(id)
-                override fun append(id: String, row: JsonArray) = this@Drive.append(id,row)
-                override fun photoLink(hash: String): String {
-                    verify(prefix == "Toolbox-v1-meals-")
-                    val id = index.files.entries.first { it.value == "b-$hash" }.key
-                    verify(id.matches(validId))
-                    val file = json(send("drive/v3/files/$id",mapOf("fields" to fields)))
-                    checkPrivate(file,requireNotNull(photos))
-                    verify(file.str("sha256Checksum") == hash && file.str("mimeType") == "image/jpeg")
-                    return "https://drive.google.com/file/d/$id/view"
-                }
-            }
             override fun checkActive() = guard()
             override fun names() = index.files.values.toSortedSet()
             override fun read(name: String): ByteArray {

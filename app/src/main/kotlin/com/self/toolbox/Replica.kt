@@ -68,8 +68,7 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
         verify(cloudHash(target.readBytes()) == name.drop(2))
         return target
     }
-    /** Return any optional handoff warning separately from a failed primary sync. */
-    fun run(drive: Drive, restore: String? = null): String? {
+    fun run(drive: Drive, restore: String? = null) {
         val state = state()
         val first = state.success == 0L
         val previous = restore?.let { key -> Json.parseToJsonElement(history().first { it.digest == key }.json).jsonObject }
@@ -162,18 +161,6 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
         if (first || changed || dirty) backup(saved)
         files.checkActive()
         checkpoint.atomic(wire.encodeToString(state))
-        if (staging) return null
-        return try {
-            val pins = state.index.pins.toMap()
-            scope.exchange(files)
-            files.checkActive()
-            if (pins != state.index.pins) checkpoint.atomic(wire.encodeToString(state))
-            null
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            destination.checkActive()
-            if (e is CloudIssue) e.hint else "交接未完成，请检查表格和授权。"
-        }
     }
 
     /** Run only after the primary checkpoints are durable. A retry never reapplies business data. */

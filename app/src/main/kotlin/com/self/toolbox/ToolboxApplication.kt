@@ -39,7 +39,6 @@ class ToolboxApplication : Application(), ToolboxHostApp, com.self.toolbox.plugi
 
     override fun onCreate() {
         super.onCreate()
-        LocalArchive.recover(filesDir)
         settingsStore = ToolboxSettingsStore(this)
         ToolboxShellComponents.init(this, services)
         plugins = discoverBuiltInPlugins(classLoader)

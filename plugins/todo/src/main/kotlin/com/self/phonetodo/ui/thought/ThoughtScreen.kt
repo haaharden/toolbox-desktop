@@ -325,10 +325,7 @@ private fun ThoughtCard(
     onTogglePin: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val preview = remember(thought.content) { ThoughtEngine.previewLine(thought.content) }
-    val charCount = remember(thought.content) {
-        thought.content.count { !it.isWhitespace() }
-    }
+    val parsed = remember(thought.content) { ThoughtEngine.parseStructuredThought(thought.content) }
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = TodoMotion.SpringSnappy,
@@ -410,26 +407,15 @@ private fun ThoughtCard(
                     }
                 }
 
-                if (!expanded && preview.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
+                if (parsed.sections.isNotEmpty()) {
+                    Spacer(Modifier.height(3.dp))
                     Text(
-                        text = preview,
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "${parsed.sections.size} 个子主题",
+                        style = MaterialTheme.typography.labelSmall,
                         color = colors.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(end = 8.dp),
+                        maxLines = 1,
                     )
                 }
-
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = formatThoughtMeta(thought.updatedAt, nowMillis, charCount),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
 
             if (expanded) {
@@ -440,7 +426,6 @@ private fun ThoughtCard(
                 )
 
                 val studio = LocalStudioColors.current
-                val parsed = remember(thought.content) { ThoughtEngine.parseStructuredThought(thought.content) }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

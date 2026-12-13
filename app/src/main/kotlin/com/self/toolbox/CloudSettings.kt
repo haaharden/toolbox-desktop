@@ -50,7 +50,6 @@ internal fun CloudState.syncSummary(): String = when {
     rows.none { it.enabled } -> "已连接，尚未开启同步"
     rows.any { it.enabled && it.success == 0L } -> "等待首次同步"
     pendingExports.isNotEmpty() -> "数据已同步，云盘明细待更新"
-    rows.any { it.enabled && it.handoffWarning != null } -> "数据已同步，交接未完成"
     else -> "已连接，自动同步已开启"
 }
 
@@ -67,7 +66,7 @@ internal fun CloudState.shortStatus(): String = when {
     switching || review -> "待确认"
     rows.none { it.enabled } -> "未开启"
     changes.isNotEmpty() || rows.any { it.enabled && it.success == 0L } -> "待同步"
-    pendingExports.isNotEmpty() || rows.any { it.enabled && it.handoffWarning != null } -> "待处理"
+    pendingExports.isNotEmpty() -> "待处理"
     else -> "已同步"
 }
 
@@ -218,7 +217,6 @@ internal fun CloudPanel(
                     if (row.error != null) "重试" else "重试明细") {
                     if (row.error != null) retry(row.id, null) else retryDetails(row.id)
                 }
-                row.handoffWarning?.let { CloudWarning(it, true, canEdit, "重试交接") { retry(row.id, null) } }
             }
         }
     }

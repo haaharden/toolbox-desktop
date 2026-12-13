@@ -109,6 +109,8 @@ internal fun dailyReminders(
             )
         )
     }
+    val todayWeekKey = PlannerEngine.weekKeyOfDay(key)
+    val todayMonthKey = key.take(7)
     for (habit in data.activeHabits()) {
         if (
             habit.archived ||
@@ -116,6 +118,16 @@ internal fun dailyReminders(
                 settings.habitRemindedOn[habit.id]?.substringBefore('@') == key
         )
             continue
+        val scope = habit.scopeKey
+        if (scope != null) {
+            if (Regex("""^\d{4}-W\d{2}$""").matches(scope)) {
+                if (scope != todayWeekKey || PlannerEngine.habitWeeklyCompletedCount(habit, todayWeekKey) > 0) continue
+            } else if (Regex("""^\d{4}-\d{2}$""").matches(scope)) {
+                if (scope != todayMonthKey || PlannerEngine.isHabitCompletedInMonth(habit, todayMonthKey)) continue
+            }
+        }
+        val effectiveSection = habit.section ?: if (habit.frequencyKind == HabitFrequencyKind.MONTHLY) "month" else "habit"
+        if (effectiveSection == "week" && PlannerEngine.habitWeeklyCompletedCount(habit, todayWeekKey) > 0) continue
         val due =
             when (habit.frequencyKind) {
                 HabitFrequencyKind.DAILY -> true
@@ -123,11 +135,11 @@ internal fun dailyReminders(
                 HabitFrequencyKind.WEEKLY_COUNT ->
                     PlannerEngine.habitWeeklyCompletedCount(
                         habit,
-                        PlannerEngine.weekKeyOfDay(key),
+                        todayWeekKey,
                     ) < habit.weeklyTarget.coerceAtLeast(1)
                 HabitFrequencyKind.MONTHLY ->
                     PlannerEngine.isHabitScheduledOnDay(habit, key) &&
-                        !PlannerEngine.isHabitCompletedInMonth(habit, key.take(7))
+                        !PlannerEngine.isHabitCompletedInMonth(habit, todayMonthKey)
             }
         if (due) reminder(habit.id, habit.name, habit.reminderTime, habit.strongAlert)
     }

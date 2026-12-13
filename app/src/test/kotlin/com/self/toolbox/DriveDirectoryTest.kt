@@ -307,26 +307,6 @@ class DriveDirectoryTest {
         assertTrue(cloud.calls.isEmpty())
     }
 
-    @Test fun handoffFailuresLeavePrimarySyncAndPendingExportsIntact() {
-        val meals = object : SampleScope(id = "meals") {
-            var hasHint = false
-            override fun exchange(files: CloudFiles) {
-                if (hasHint) throw CloudIssue("餐照交接未完成")
-                throw IllegalArgumentException("raw provider message")
-            }
-        }
-        val replica = Replica(folder.root, meals)
-        val drive = FakeDrive().connect()
-        assertNull(replica.run(drive))
-        assertEquals("交接未完成，请检查表格和授权。", replica.run(drive))
-        meals.hasHint = true
-        assertEquals("餐照交接未完成", replica.run(drive))
-        assertTrue(replica.status().success > 0)
-        assertTrue(replica.status().detailsPending)
-        replica.exportDetails(drive)
-        assertFalse(replica.status().detailsPending)
-    }
-
     @Test fun httpFailuresUseTheSameHintAcrossGroups() {
         for ((code, reason, expected) in listOf(Triple(403, "storageQuotaExceeded", "云端空间"),
             Triple(403, "forbidden", "授权"), Triple(404, "notFound", "404"))) {

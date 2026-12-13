@@ -53,11 +53,6 @@ class CloudSchedulingTest {
         assertEquals(listOf(pending), result.pendingExports)
         assertEquals("数据已同步，云盘明细待更新", result.syncSummary())
         assertEquals("有更改待同步", result.edited(setOf("habits")).syncSummary())
-        val first = meals.copy(enabled = true, handoffWarning = "交接未完成")
-        assertEquals("等待首次同步", state.copy(rows = listOf(first)).syncSummary())
-        val handoff = state.copy(rows = listOf(first.copy(success = 10)))
-        assertFalse(handoff.needsRetry)
-        assertEquals("数据已同步，交接未完成", handoff.syncSummary())
     }
 
     @Test fun connectedWithoutGroupsCanCheckIdentityAndExpirationClearsTheAddress() {

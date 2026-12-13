@@ -83,6 +83,7 @@ object ThoughtEngine {
     data class ThoughtSection(
         val title: String,
         val body: String,
+        val level: Int = 2,
     )
 
     data class StructuredThought(
@@ -90,27 +91,28 @@ object ThoughtEngine {
         val sections: List<ThoughtSection>,
     )
 
-    private val SECTION_HEADING_REGEX = Regex("""^###\s+(.+?)\s*$""")
+    private val SECTION_HEADING_REGEX = Regex("""^(#{2,3})\s+(.+?)\s*$""")
 
     fun parseStructuredThought(content: String): StructuredThought {
         val introLines = mutableListOf<String>()
-        val rawSections = mutableListOf<Pair<String, MutableList<String>>>()
+        val rawSections = mutableListOf<Triple<Int, String, MutableList<String>>>()
         for (line in content.replace("\r\n", "\n").replace("\r", "\n").split('\n')) {
             val match = SECTION_HEADING_REGEX.matchEntire(line)
             if (match != null) {
-                rawSections.add(match.groupValues[1] to mutableListOf())
+                rawSections.add(Triple(match.groupValues[1].length, match.groupValues[2], mutableListOf()))
             } else if (rawSections.isNotEmpty()) {
-                rawSections.last().second.add(line)
+                rawSections.last().third.add(line)
             } else {
                 introLines.add(line)
             }
         }
         return StructuredThought(
             intro = introLines.joinToString("\n").trimEnd(),
-            sections = rawSections.map { (title, bodyLines) ->
+            sections = rawSections.map { (level, title, bodyLines) ->
                 ThoughtSection(
                     title = title,
                     body = bodyLines.joinToString("\n").trimStart('\n').trimEnd(),
+                    level = level,
                 )
             },
         )
@@ -121,9 +123,10 @@ object ThoughtEngine {
         val cleanIntro = intro.trimEnd()
         if (cleanIntro.isNotBlank()) chunks.add(cleanIntro)
         for (sec in sections) {
+            val hashes = if (sec.level == 3) "###" else "##"
             val heading = sec.title.trim().ifEmpty { "未命名子主题" }
             val body = sec.body.trimEnd()
-            chunks.add(if (body.isNotEmpty()) "### $heading\n$body" else "### $heading")
+            chunks.add(if (body.isNotEmpty()) "$hashes $heading\n$body" else "$hashes $heading")
         }
         return chunks.joinToString("\n\n")
     }

@@ -1,0 +1,933 @@
+package com.self.phonetodo.ui.article
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.self.phonetodo.model.ARTICLE_ASSET_PREFIX
+import com.self.phonetodo.model.Article
+import com.self.phonetodo.ui.components.TodoHaptics
+import com.self.phonetodo.ui.components.TodoPageLayout
+import com.self.phonetodo.ui.theme.LocalStudioColors
+import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private enum class ArticleFilter(val label: String) {
+    ALL("全部"),
+    UNREAD("未读"),
+    READ("已读"),
+}
+
+private enum class ReaderPaper(
+    val label: String,
+    val bg: Color,
+    val surface: Color,
+    val text: Color,
+    val muted: Color,
+    val border: Color,
+    val accent: Color,
+    val quoteBg: Color,
+) {
+    DARK(
+        label = "暗纸",
+        bg = Color(0xFF161614),
+        surface = Color(0xFF1E1D1A),
+        text = Color(0xFFEAE6DE),
+        muted = Color(0xFF9B958B),
+        border = Color(0x18FFFFFF),
+        accent = Color(0xFFD97757),
+        quoteBg = Color(0x16D97757),
+    ),
+    WARM(
+        label = "暖纸",
+        bg = Color(0xFFF7F3EB),
+        surface = Color(0xFFEFE9DD),
+        text = Color(0xFF2C2925),
+        muted = Color(0xFF736C61),
+        border = Color(0x1F2C2925),
+        accent = Color(0xFFB85C3B),
+        quoteBg = Color(0x12B85C3B),
+    ),
+    LIGHT(
+        label = "白纸",
+        bg = Color(0xFFFFFFFF),
+        surface = Color(0xFFF5F5F4),
+        text = Color(0xFF1F1F1D),
+        muted = Color(0xFF6C6B66),
+        border = Color(0x1A1F1F1D),
+        accent = Color(0xFFB85C3B),
+        quoteBg = Color(0x10B85C3B),
+    ),
+}
+
+@Composable
+fun ArticleScreen(
+    articles: List<Article>,
+    bottomPadding: Dp = 108.dp,
+    resolveAssetFile: (String) -> File?,
+    onToggleRead: (Article) -> Unit,
+    onDeleteArticle: (Article) -> Unit,
+) {
+    val view = LocalView.current
+    val colors = MaterialTheme.colorScheme
+    val studio = LocalStudioColors.current
+    var filter by rememberSaveable { mutableStateOf(ArticleFilter.ALL) }
+    var selectedArticleId by rememberSaveable { mutableStateOf<String?>(null) }
+    var paper by rememberSaveable { mutableStateOf(if (studio.isDark) ReaderPaper.DARK else ReaderPaper.WARM) }
+    var useSerif by rememberSaveable { mutableStateOf(true) }
+
+    val selectedArticle = remember(articles, selectedArticleId) {
+        selectedArticleId?.let { id -> articles.firstOrNull { it.id == id } }
+    }
+
+    if (selectedArticle != null) {
+        BackHandler { selectedArticleId = null }
+        ArticleReaderView(
+            article = selectedArticle,
+            paper = paper,
+            useSerif = useSerif,
+            bottomPadding = bottomPadding,
+            resolveAssetFile = resolveAssetFile,
+            onBack = { selectedArticleId = null },
+            onSelectPaper = { paper = it },
+            onToggleSerif = { useSerif = !useSerif },
+            onToggleRead = { onToggleRead(selectedArticle) },
+            onDelete = {
+                onDeleteArticle(selectedArticle)
+                selectedArticleId = null
+            },
+        )
+        return
+    }
+
+    val filtered = remember(articles, filter) {
+        when (filter) {
+            ArticleFilter.ALL -> articles
+            ArticleFilter.UNREAD -> articles.filter { !it.read }
+            ArticleFilter.READ -> articles.filter { it.read }
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = TodoPageLayout.padding(bottomPadding, top = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(TodoPageLayout.gap),
+    ) {
+        item(key = "article_filter_bar") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ArticleFilter.entries.forEach { f ->
+                    val selected = filter == f
+                    val count = when (f) {
+                        ArticleFilter.ALL -> articles.size
+                        ArticleFilter.UNREAD -> articles.count { !it.read }
+                        ArticleFilter.READ -> articles.count { it.read }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (selected) colors.primary else studio.surfaceSubtle,
+                        border = BorderStroke(0.5.dp, if (selected) colors.primary else colors.outlineVariant),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable {
+                                TodoHaptics.tick(view)
+                                filter = f
+                            },
+                    ) {
+                        Text(
+                            text = "${f.label} $count",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) colors.onPrimary else colors.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            item(key = "article_empty") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.surface,
+                    border = BorderStroke(0.5.dp, colors.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = colors.primaryContainer,
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoStories,
+                                    contentDescription = null,
+                                    tint = colors.onPrimaryContainer,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = if (articles.isEmpty()) "还没有收录文章" else "当前筛选下没有文章",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.onSurface,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "发给 AI 管家的文章链接会自动保留原文与配图同步到这里，随时安静阅读。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        } else {
+            items(filtered, key = { it.id }) { article ->
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.surface,
+                    border = BorderStroke(0.5.dp, colors.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable {
+                            TodoHaptics.tap(view)
+                            selectedArticleId = article.id
+                        },
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (article.source.isNotBlank()) {
+                            Text(
+                                text = article.source,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = studio.terracotta,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 7.dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (article.read) colors.outlineVariant else studio.terracotta),
+                            )
+                            Text(
+                                text = article.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = if (article.read) FontWeight.Normal else FontWeight.SemiBold,
+                                color = if (article.read) colors.onSurfaceVariant else colors.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(start = 15.dp),
+                        ) {
+                            Text(
+                                text = "约 ${article.readingMinutes} 分钟",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "·",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                            Text(
+                                text = if (article.read) "已读" else "未读",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (article.read) colors.onSurfaceVariant else studio.terracotta,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArticleReaderView(
+    article: Article,
+    paper: ReaderPaper,
+    useSerif: Boolean,
+    bottomPadding: Dp,
+    resolveAssetFile: (String) -> File?,
+    onBack: () -> Unit,
+    onSelectPaper: (ReaderPaper) -> Unit,
+    onToggleSerif: () -> Unit,
+    onToggleRead: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val view = LocalView.current
+    val uriHandler = LocalUriHandler.current
+    val scrollState = rememberScrollState()
+    var zoomedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    val progress = if (scrollState.maxValue > 0) {
+        (scrollState.value.toFloat() / scrollState.maxValue.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+
+    val fontFamily = if (useSerif) FontFamily.Serif else FontFamily.SansSerif
+    val blocks = remember(article.contentMarkdown) { parseMarkdownBlocks(article.contentMarkdown) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(paper.bg),
+    ) {
+        // Slim reading progress bar
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.dp)
+                .background(paper.border),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progress)
+                    .height(2.dp)
+                    .background(paper.accent),
+            )
+        }
+
+        // Reader control bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            IconButton(onClick = { TodoHaptics.tap(view); onBack() }, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.ArrowBack,
+                    contentDescription = "返回文章列表",
+                    tint = paper.text,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            ReaderPaper.entries.forEach { p ->
+                val sel = p == paper
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (sel) paper.quoteBg else Color.Transparent,
+                    border = BorderStroke(0.5.dp, if (sel) paper.accent else paper.border),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable {
+                            TodoHaptics.tick(view)
+                            onSelectPaper(p)
+                        },
+                ) {
+                    Text(
+                        text = p.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (sel) paper.accent else paper.muted,
+                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color.Transparent,
+                border = BorderStroke(0.5.dp, paper.border),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable {
+                        TodoHaptics.tick(view)
+                        onToggleSerif()
+                    },
+            ) {
+                Text(
+                    text = if (useSerif) "衬线" else "无衬线",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = paper.muted,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = if (article.read) paper.surface else paper.quoteBg,
+                border = BorderStroke(0.5.dp, if (article.read) paper.border else paper.accent),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable {
+                        TodoHaptics.confirm(view)
+                        onToggleRead()
+                    },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = if (article.read) paper.muted else paper.accent,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = if (article.read) "已读" else "标为已读",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = if (article.read) paper.muted else paper.accent,
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = { TodoHaptics.tick(view); confirmDelete = true },
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = "删除文章",
+                    tint = paper.muted,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+
+        HorizontalDivider(thickness = 0.5.dp, color = paper.border)
+
+        // Editorial body
+        SelectionContainer {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 22.dp)
+                    .padding(top = 22.dp, bottom = bottomPadding + 28.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                // Strictly minimal top header: ONLY Source + Reading time + Read status
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        val sourceLabel = article.source.ifBlank { article.sourceUrl }
+                        if (sourceLabel.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = if (article.sourceUrl.isNotBlank()) {
+                                    Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            runCatching { uriHandler.openUri(article.sourceUrl) }
+                                        }
+                                } else Modifier,
+                            ) {
+                                Text(
+                                    text = sourceLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (article.sourceUrl.isNotBlank()) paper.accent else paper.muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (article.sourceUrl.isNotBlank()) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.OpenInNew,
+                                        contentDescription = "打开原文",
+                                        tint = paper.accent,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                }
+                            }
+                            Text("·", style = MaterialTheme.typography.labelMedium, color = paper.muted)
+                        }
+                        Text(
+                            text = "约 ${article.readingMinutes} 分钟",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = paper.muted,
+                        )
+                        Text("·", style = MaterialTheme.typography.labelMedium, color = paper.muted)
+                        Text(
+                            text = if (article.read) "已读" else "未读",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (article.read) paper.muted else paper.accent,
+                        )
+                    }
+
+                    Text(
+                        text = article.title,
+                        fontSize = 24.sp,
+                        lineHeight = 33.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = fontFamily,
+                        color = paper.text,
+                    )
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(top = 6.dp),
+                        thickness = 0.5.dp,
+                        color = paper.border,
+                    )
+                }
+
+                blocks.forEach { block ->
+                    when (block) {
+                        is MdBlock.Heading -> {
+                            val size = when (block.level) {
+                                1 -> 20.sp
+                                2 -> 18.sp
+                                else -> 16.5.sp
+                            }
+                            Text(
+                                text = renderInlineStyled(block.text, paper),
+                                fontSize = size,
+                                lineHeight = (size.value * 1.45f).sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = fontFamily,
+                                color = paper.text,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                        }
+                        is MdBlock.Paragraph -> {
+                            Text(
+                                text = renderInlineStyled(block.text, paper),
+                                fontSize = 16.sp,
+                                lineHeight = 30.sp,
+                                fontFamily = fontFamily,
+                                color = paper.text,
+                            )
+                        }
+                        is MdBlock.Quote -> {
+                            Surface(
+                                shape = RoundedCornerShape(topEnd = 10.dp, bottomEnd = 10.dp),
+                                color = paper.quoteBg,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .heightIn(min = 36.dp)
+                                            .background(paper.accent),
+                                    )
+                                    Text(
+                                        text = renderInlineStyled(block.text, paper),
+                                        fontSize = 15.5.sp,
+                                        lineHeight = 28.sp,
+                                        fontFamily = fontFamily,
+                                        color = paper.text,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    )
+                                }
+                            }
+                        }
+                        is MdBlock.ListBlock -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                block.items.forEachIndexed { idx, item ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = if (block.ordered) "${idx + 1}." else "•",
+                                            fontSize = 16.sp,
+                                            lineHeight = 29.sp,
+                                            color = paper.accent,
+                                        )
+                                        Text(
+                                            text = renderInlineStyled(item, paper),
+                                            fontSize = 16.sp,
+                                            lineHeight = 29.sp,
+                                            fontFamily = fontFamily,
+                                            color = paper.text,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        is MdBlock.CodeBlock -> {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = paper.surface,
+                                border = BorderStroke(0.5.dp, paper.border),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = block.code,
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 22.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = paper.text,
+                                    modifier = Modifier.padding(14.dp),
+                                )
+                            }
+                        }
+                        is MdBlock.Divider -> {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(vertical = 4.dp),
+                                thickness = 0.5.dp,
+                                color = paper.border,
+                            )
+                        }
+                        is MdBlock.ImageBlock -> {
+                            LocalArticleImage(
+                                src = block.src,
+                                alt = block.alt,
+                                paper = paper,
+                                resolveAssetFile = resolveAssetFile,
+                                onZoom = { zoomedBitmap = it },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    zoomedBitmap?.let { bmp ->
+        Dialog(
+            onDismissRequest = { zoomedBitmap = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.9f))
+                    .clickable { zoomedBitmap = null }
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = "查看大图",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+    }
+
+    if (confirmDelete) {
+        WarmStudioAlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("删除文章") },
+            text = { Text("确定删除「${article.title}」吗？") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDelete = false
+                        onDelete()
+                    },
+                ) {
+                    Text("删除", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun LocalArticleImage(
+    src: String,
+    alt: String,
+    paper: ReaderPaper,
+    resolveAssetFile: (String) -> File?,
+    onZoom: (Bitmap) -> Unit,
+) {
+    var bitmap by remember(src) { mutableStateOf<Bitmap?>(null) }
+    var missing by remember(src) { mutableStateOf(false) }
+
+    LaunchedEffect(src) {
+        if (!src.startsWith(ARTICLE_ASSET_PREFIX)) {
+            missing = true
+            return@LaunchedEffect
+        }
+        val filename = src.removePrefix(ARTICLE_ASSET_PREFIX)
+        val loaded = withContext(Dispatchers.IO) {
+            val file = resolveAssetFile(filename) ?: return@withContext null
+            runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+        }
+        bitmap = loaded
+        missing = loaded == null
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val bmp = bitmap
+        if (bmp != null) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(0.5.dp, paper.border),
+                color = paper.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onZoom(bmp) },
+            ) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = alt.ifBlank { "文章配图" },
+                    contentScale = ContentScale.FillWidth,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        } else if (missing) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = paper.surface,
+                border = BorderStroke(0.5.dp, paper.border),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "配图暂未同步（${alt.ifBlank { "未命名图片" }}）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = paper.muted,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 18.dp),
+                )
+            }
+        }
+        if (alt.isNotBlank() && bmp != null) {
+            Text(
+                text = alt,
+                style = MaterialTheme.typography.labelSmall,
+                color = paper.muted,
+            )
+        }
+    }
+}
+
+private sealed class MdBlock {
+    data class Heading(val level: Int, val text: String) : MdBlock()
+    data class Paragraph(val text: String) : MdBlock()
+    data class Quote(val text: String) : MdBlock()
+    data class ListBlock(val ordered: Boolean, val items: List<String>) : MdBlock()
+    data class CodeBlock(val code: String) : MdBlock()
+    data class ImageBlock(val alt: String, val src: String) : MdBlock()
+    data object Divider : MdBlock()
+}
+
+private val IMG_LINE_REGEX = Regex("""^!\[([^\]]*)]\(([^)]+)\)$""")
+private val HEADING_LINE_REGEX = Regex("""^(#{1,3})\s+(.+)$""")
+private val HR_LINE_REGEX = Regex("""^([-*_]){3,}$""")
+private val UL_LINE_REGEX = Regex("""^[-*•]\s+(.+)$""")
+private val OL_LINE_REGEX = Regex("""^\d+\.\s+(.+)$""")
+private val INLINE_TOKEN_REGEX = Regex("""(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+]\([^)]+\))""")
+
+private fun parseMarkdownBlocks(markdown: String): List<MdBlock> {
+    val lines = markdown.replace("\r\n", "\n").replace("\r", "\n").split('\n')
+    val out = mutableListOf<MdBlock>()
+    var i = 0
+    while (i < lines.size) {
+        val trimmed = lines[i].trim()
+        if (trimmed.isEmpty()) {
+            i++
+            continue
+        }
+        if (trimmed.startsWith("```")) {
+            val code = mutableListOf<String>()
+            i++
+            while (i < lines.size && !lines[i].trim().startsWith("```")) {
+                code.add(lines[i])
+                i++
+            }
+            i++
+            out.add(MdBlock.CodeBlock(code.joinToString("\n")))
+            continue
+        }
+        IMG_LINE_REGEX.matchEntire(trimmed)?.let { m ->
+            out.add(MdBlock.ImageBlock(m.groupValues[1], m.groupValues[2]))
+            i++
+            continue
+        }
+        if (HR_LINE_REGEX.matches(trimmed)) {
+            out.add(MdBlock.Divider)
+            i++
+            continue
+        }
+        HEADING_LINE_REGEX.matchEntire(trimmed)?.let { m ->
+            out.add(MdBlock.Heading(m.groupValues[1].length, m.groupValues[2]))
+            i++
+            continue
+        }
+        if (trimmed.startsWith(">")) {
+            val q = mutableListOf<String>()
+            while (i < lines.size && lines[i].trim().startsWith(">")) {
+                q.add(lines[i].trim().removePrefix(">").trimStart())
+                i++
+            }
+            out.add(MdBlock.Quote(q.joinToString("\n")))
+            continue
+        }
+        if (UL_LINE_REGEX.matches(trimmed)) {
+            val items = mutableListOf<String>()
+            while (i < lines.size) {
+                val m = UL_LINE_REGEX.matchEntire(lines[i].trim()) ?: break
+                items.add(m.groupValues[1])
+                i++
+            }
+            out.add(MdBlock.ListBlock(ordered = false, items = items))
+            continue
+        }
+        if (OL_LINE_REGEX.matches(trimmed)) {
+            val items = mutableListOf<String>()
+            while (i < lines.size) {
+                val m = OL_LINE_REGEX.matchEntire(lines[i].trim()) ?: break
+                items.add(m.groupValues[1])
+                i++
+            }
+            out.add(MdBlock.ListBlock(ordered = true, items = items))
+            continue
+        }
+        val para = mutableListOf<String>()
+        while (i < lines.size) {
+            val t = lines[i].trim()
+            if (t.isEmpty() || t.startsWith("#") || t.startsWith(">") || t.startsWith("```") ||
+                IMG_LINE_REGEX.matches(t) || HR_LINE_REGEX.matches(t) ||
+                UL_LINE_REGEX.matches(t) || OL_LINE_REGEX.matches(t)
+            ) break
+            para.add(t)
+            i++
+        }
+        out.add(MdBlock.Paragraph(para.joinToString("\n")))
+    }
+    return out
+}
+
+private fun renderInlineStyled(text: String, paper: ReaderPaper): AnnotatedString = buildAnnotatedString {
+    var last = 0
+    for (m in INLINE_TOKEN_REGEX.findAll(text)) {
+        if (m.range.first > last) append(text.substring(last, m.range.first))
+        val tok = m.value
+        when {
+            tok.startsWith("**") && tok.endsWith("**") -> {
+                pushStyle(SpanStyle(fontWeight = FontWeight.SemiBold))
+                append(tok.substring(2, tok.length - 2))
+                pop()
+            }
+            tok.startsWith("*") && tok.endsWith("*") -> {
+                pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
+                append(tok.substring(1, tok.length - 1))
+                pop()
+            }
+            tok.startsWith("`") && tok.endsWith("`") -> {
+                pushStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = paper.surface))
+                append(tok.substring(1, tok.length - 1))
+                pop()
+            }
+            tok.startsWith("[") -> {
+                val linkLabel = tok.substring(1, tok.indexOf("]("))
+                pushStyle(SpanStyle(color = paper.accent, textDecoration = TextDecoration.Underline))
+                append(linkLabel)
+                pop()
+            }
+            else -> append(tok)
+        }
+        last = m.range.last + 1
+    }
+    if (last < text.length) append(text.substring(last))
+}

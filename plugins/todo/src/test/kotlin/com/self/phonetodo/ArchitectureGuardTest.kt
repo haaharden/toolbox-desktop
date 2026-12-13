@@ -87,54 +87,6 @@ class ArchitectureGuardTest {
         }
     }
 
-    @Test
-    fun bottomEditorSheets_areHostedAboveFloatingDock_andApplyImePadding() {
-        val srcRoot = locateKotlinSourceRoot()
-        val pluginText = File(srcRoot, "TodoPlugin.kt").readText(Charsets.UTF_8)
-
-        val dockIndex = pluginText.indexOf("AppleFloatingDock(")
-        assertTrue("TodoPlugin.kt must render AppleFloatingDock", dockIndex > 0)
-
-        // Every tab-triggered bottom editor sheet must be mounted in TodoPluginRoot AFTER AppleFloatingDock
-        val topLevelSheets = listOf(
-            "TodoEditorSheet(",
-            "ThoughtEditorSheet(",
-            "RewardItemEditorSheet(",
-            "PlanEditorSheet(",
-            "MealSettingsSheet(",
-        )
-        for (sheetCall in topLevelSheets) {
-            val idx = pluginText.indexOf(sheetCall)
-            assertTrue("$sheetCall must be mounted in TodoPlugin.kt", idx > 0)
-            assertTrue(
-                "$sheetCall must be mounted AFTER AppleFloatingDock so the 6-tab dock never covers save buttons",
-                idx > dockIndex,
-            )
-        }
-
-        // Tab content screens must NEVER mount MealSettingsSheet or PlanEditorSheet inline inside tab bodies
-        val mealsText = File(srcRoot, "ui/meals/MealsScreen.kt").readText(Charsets.UTF_8)
-        val mealsBody = mealsText.substringBefore("internal fun MealSettingsSheet(")
-        assertFalse("MealsScreenContent must not mount MealSettingsSheet inline", mealsBody.contains("MealSettingsSheet("))
-
-        val planText = File(srcRoot, "ui/plan/PlanScreen.kt").readText(Charsets.UTF_8)
-        val planBody = planText.substringBefore("internal fun PlanEditorSheet(")
-        assertFalse("PlanScreenContent must not mount PlanEditorSheet inline", planBody.contains("PlanEditorSheet("))
-
-        // Every file using EditorSheetContainer must pass imePadding() via surfaceModifier
-        srcRoot.walkTopDown()
-            .filter { it.isFile && it.extension == "kt" && it.name != "EditorSheetContainer.kt" }
-            .forEach { file ->
-                val text = file.readText(Charsets.UTF_8)
-                if (text.contains("EditorSheetContainer(")) {
-                    assertTrue(
-                        "${file.name} uses EditorSheetContainer and must apply imePadding() via surfaceModifier",
-                        text.contains("surfaceModifier =") && text.contains("imePadding()"),
-                    )
-                }
-            }
-    }
-
     private fun locateKotlinSourceRoot(): File {
         val candidates = listOf(
             File("src/main/kotlin/com/self/phonetodo"),

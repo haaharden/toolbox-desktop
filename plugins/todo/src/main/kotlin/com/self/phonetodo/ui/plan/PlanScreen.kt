@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Park
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -221,12 +222,15 @@ internal fun PlanScreen(
         onCheckHabit = { habitId, dayKey, allowAnyDay ->
             repository.toggleHabitCheck(habitId, dayKey, allowAnyDay = allowAnyDay)
         },
-        onAddHabit = { name, freq, weekdays, monthDays, reminderTime, strongAlert, points ->
+        onAddHabit = { name, freq, weekdays, monthDays, weeklyTarget, section, scopeKey, reminderTime, strongAlert, points ->
             repository.addHabit(
                 name = name,
                 frequencyKind = freq,
                 weekdays = weekdays,
                 monthDays = monthDays,
+                weeklyTarget = weeklyTarget,
+                section = section,
+                scopeKey = scopeKey,
                 reminderTime = reminderTime,
                 strongAlert = strongAlert,
                 rewardPoints = points,
@@ -263,10 +267,13 @@ internal fun PlanScreenContent(
         freq: HabitFrequencyKind,
         weekdays: List<Int>,
         monthDays: List<Int>,
+        weeklyTarget: Int,
+        section: String?,
+        scopeKey: String?,
         reminderTime: String?,
         strongAlert: Boolean,
         points: Int,
-    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
     onUpdateHabit: (Habit) -> Unit = {},
     onDeleteHabit: (String) -> Unit = {},
 ) {
@@ -323,9 +330,15 @@ internal fun PlanScreenContent(
     var quickDraftText by remember { mutableStateOf("") }
     var handledCreateTrigger by remember { mutableStateOf(openCreateTrigger) }
 
-    val dailyCount = remember(habits) { habits.count { it.frequencyKind == HabitFrequencyKind.DAILY } }
-    val weeklyCount = remember(habits) { habits.count { it.frequencyKind == HabitFrequencyKind.WEEKDAYS || it.frequencyKind == HabitFrequencyKind.WEEKLY_COUNT } }
-    val monthlyCount = remember(habits) { habits.count { it.frequencyKind == HabitFrequencyKind.MONTHLY } }
+    val currentWeekKey = remember(todayKey) { PlannerEngine.weekKeyOfDay(todayKey) }
+    val currentMonthKey = remember(todayKey) { todayKey.take(7) }
+    val dailyCount = remember(habits) { habits.count { habitEffectiveSection(it) == "habit" } }
+    val weeklyCount = remember(habits, currentWeekKey) {
+        habits.count { habitEffectiveSection(it) == "week" && (it.scopeKey == null || it.scopeKey == currentWeekKey) }
+    }
+    val monthlyCount = remember(habits, currentMonthKey) {
+        habits.count { habitEffectiveSection(it) == "month" && (it.scopeKey == null || it.scopeKey == currentMonthKey) }
+    }
 
     LaunchedEffect(openCreateTrigger) {
         if (openCreateTrigger > handledCreateTrigger) {
@@ -380,6 +393,26 @@ internal fun PlanScreenContent(
                             )
                         }
                     }
+                    if (activeSubTab == PlanSubTab.TREE) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = studio.surfaceSubtle,
+                            border = BorderStroke(0.5.dp, colors.outlineVariant),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable {
+                                    TodoHaptics.tick(view)
+                                    onOpenPlanEditor(Plan(id = "", title = "", parentId = null, color = "pine"))
+                                },
+                        ) {
+                            Text(
+                                text = "+ 主题",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = studio.terracotta,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
                 }
             }
 
@@ -396,111 +429,6 @@ internal fun PlanScreenContent(
                     )
                 }
             } else {
-            // 1. Compact Theme Legend + Quick Actions (Always shows ALL themes together across 现在/之后/未来!)
-            item(key = "theme_strip") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    themes.forEach { theme ->
-                        val accent = habitAccentColor(theme.color, studio.isDark, studio.terracotta)
-                        val subCount = subThemesByTheme[theme.id].orEmpty().size
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = colors.surface,
-                            border = BorderStroke(0.5.dp, colors.outlineVariant),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable {
-                                    TodoHaptics.tap(view)
-                                    onOpenPlanEditor(theme)
-                                },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(accent),
-                                )
-                                Text(
-                                    text = theme.title + if (subCount > 0) " (${subCount}子)" else "",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.onSurface,
-                                )
-                            }
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = studio.surfaceSubtle,
-                        border = BorderStroke(0.5.dp, colors.outlineVariant),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable {
-                                TodoHaptics.tick(view)
-                                onOpenPlanEditor(Plan(id = "", title = "", parentId = null, color = "pine"))
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = null,
-                                tint = studio.terracotta,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = "主题",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = colors.onSurface,
-                            )
-                        }
-                    }
-
-                    if (themes.isNotEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = studio.surfaceSubtle,
-                            border = BorderStroke(0.5.dp, colors.outlineVariant),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable {
-                                    TodoHaptics.tick(view)
-                                    onOpenPlanEditor(
-                                        Plan(
-                                            id = "",
-                                            title = "",
-                                            parentId = themes.first().id,
-                                            pinned = true,
-                                            stage = null,
-                                        ),
-                                    )
-                                },
-                        ) {
-                            Text(
-                                text = "+ 子主题",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
             if (themes.isEmpty()) {
                 item(key = "plans_empty_root") {
                     Surface(
@@ -754,10 +682,11 @@ internal fun PlanScreenContent(
                         .filter { it.stage == stage.key }
                         .sortedWith(
                             compareBy<Plan> { it.isCompleted() }
-                                .thenBy { weightOrder(it.weight) }
                                 .thenBy { it.sortOrder ?: Int.MAX_VALUE }
                                 .thenByDescending { it.createdAt },
                         )
+                    val activeUndoneCount = stageLeaves.count { !it.isCompleted() }
+                    val isNowOverloaded = stage.key == "now" && activeUndoneCount > 5
                     val focusText = periodFocusForStage(stageFocus, stage.key)
                     val stageDotColor = when (stage.key) {
                         "now" -> studio.terracotta
@@ -806,9 +735,22 @@ internal fun PlanScreenContent(
                                         color = colors.onSurfaceVariant,
                                         modifier = Modifier.weight(1f),
                                     )
-                                    if (stageLeaves.isNotEmpty()) {
+                                    if (isNowOverloaded) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = studio.warning.copy(alpha = if (studio.isDark) 0.20f else 0.12f),
+                                            border = BorderStroke(0.5.dp, studio.warning.copy(alpha = 0.4f)),
+                                        ) {
+                                            Text(
+                                                text = "较满 · 建议聚焦 3–5 项",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = studio.warning,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    } else if (stageLeaves.isNotEmpty()) {
                                         Text(
-                                            text = "${stageLeaves.count { !it.isCompleted() }} 项",
+                                            text = "$activeUndoneCount 项",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = colors.onSurfaceVariant,
                                         )
@@ -827,7 +769,6 @@ internal fun PlanScreenContent(
                                                         title = "",
                                                         parentId = defaultParentForNewPlan,
                                                         stage = stage.key,
-                                                        weight = if (stage.key == "now") "primary" else "secondary",
                                                     ),
                                                 )
                                             },
@@ -893,7 +834,7 @@ internal fun PlanScreenContent(
                                     }
                                 }
 
-                                // Tree Branches Grouped by Theme
+                                // Clear Layered Theme Containers (Elevated Card per Theme, Nested Box per Sub-theme)
                                 if (stageLeaves.isEmpty()) {
                                     Text(
                                         text = "暂未挂入规划，可点右上角 + 新建或从下方草稿池挂上树。",
@@ -904,31 +845,24 @@ internal fun PlanScreenContent(
                                 } else {
                                     val groupedByTheme = stageLeaves.groupBy { themeOf(it) }
                                     val orderedThemes = themes.filter { it in groupedByTheme.keys }
+                                    val themeOrderIds = themes.map { it.id }
                                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        orderedThemes.forEach { theme ->
+                                        orderedThemes.forEachIndexed { themeIdx, theme ->
                                             val itemsInTheme = groupedByTheme[theme].orEmpty()
-                                            val accent = habitAccentColor(theme.color, studio.isDark, studio.terracotta)
-                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                if (activeTheme == null) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                        modifier = Modifier.padding(start = 2.dp),
-                                                    ) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(7.dp)
-                                                                .clip(CircleShape)
-                                                                .background(accent),
-                                                        )
-                                                        Text(
-                                                            text = theme.title,
-                                                            style = MaterialTheme.typography.labelMedium,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = colors.onSurfaceVariant,
-                                                        )
-                                                    }
-                                                }
+                                            val themeAccent = habitAccentColor(theme.color, studio.isDark, studio.terracotta)
+                                            val directItems = itemsInTheme.filter { subThemeOf(it) == null }
+                                            val groupedSubs = itemsInTheme.mapNotNull { p -> subThemeOf(p)?.let { it to p } }
+                                                .groupBy({ it.first }, { it.second })
+                                            val allThemeSubs = subThemesByTheme[theme.id].orEmpty()
+                                            val orderedSubs = allThemeSubs.filter { it in groupedSubs.keys }
+                                            val subOrderIds = allThemeSubs.map { it.id }
+
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = themeAccent.copy(alpha = if (studio.isDark) 0.08f else 0.05f),
+                                                border = BorderStroke(0.75.dp, themeAccent.copy(alpha = if (studio.isDark) 0.34f else 0.24f)),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
                                                 Row(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
@@ -936,100 +870,169 @@ internal fun PlanScreenContent(
                                                 ) {
                                                     Box(
                                                         modifier = Modifier
-                                                            .padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
-                                                            .width(2.dp)
+                                                            .width(4.dp)
                                                             .fillMaxHeight()
-                                                            .clip(RoundedCornerShape(1.dp))
-                                                            .background(accent.copy(alpha = 0.45f)),
+                                                            .background(themeAccent),
                                                     )
-                                                    val directItems = itemsInTheme.filter { subThemeOf(it) == null }
-                                                    val groupedSubs = itemsInTheme.mapNotNull { p -> subThemeOf(p)?.let { it to p } }
-                                                        .groupBy({ it.first }, { it.second })
-                                                    val orderedSubs = subThemesByTheme[theme.id].orEmpty().filter { it in groupedSubs.keys }
                                                     Column(
-                                                        modifier = Modifier.weight(1f),
-                                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(8.dp),
                                                     ) {
-                                                        directItems.forEach { plan ->
-                                                            TreePlanItemCard(
-                                                                plan = plan,
-                                                                accent = accent,
-                                                                subThemeTitle = null,
-                                                                onToggleDone = { onToggleDone(plan.id) },
-                                                                onEdit = {
-                                                                    TodoHaptics.tap(view)
-                                                                    onOpenPlanEditor(plan)
-                                                                },
-                                                                onSendToToday = { onSendToToday(plan) },
-                                                                onCycleWeight = {
-                                                                    TodoHaptics.tick(view)
-                                                                    onMountPlan(plan.id, plan.stage, nextWeight(plan.weight))
-                                                                },
-                                                                onOpenMountPicker = {
-                                                                    TodoHaptics.tap(view)
-                                                                    mountingPlan = plan
-                                                                },
+                                                        // Theme Container Header
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(8.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(themeAccent),
                                                             )
-                                                        }
-                                                        orderedSubs.forEach { sub ->
-                                                            val subItems = groupedSubs[sub].orEmpty()
-                                                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                                                Row(
-                                                                    verticalAlignment = Alignment.CenterVertically,
-                                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                                    modifier = Modifier
-                                                                        .clip(RoundedCornerShape(6.dp))
-                                                                        .clickable {
-                                                                            TodoHaptics.tap(view)
-                                                                            onOpenPlanEditor(sub)
-                                                                        }
-                                                                        .padding(vertical = 2.dp),
+                                                            Text(
+                                                                text = theme.title,
+                                                                style = MaterialTheme.typography.labelLarge,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = colors.onSurface,
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    .clip(RoundedCornerShape(6.dp))
+                                                                    .clickable {
+                                                                        TodoHaptics.tap(view)
+                                                                        onOpenPlanEditor(theme)
+                                                                    },
+                                                            )
+                                                            if (themeIdx > 0) {
+                                                                IconButton(
+                                                                    onClick = {
+                                                                        TodoHaptics.tick(view)
+                                                                        onMoveUp(theme.id, themeOrderIds)
+                                                                    },
+                                                                    modifier = Modifier.size(24.dp),
                                                                 ) {
-                                                                    Text(
-                                                                        text = "↳ ${sub.title}",
-                                                                        style = MaterialTheme.typography.labelSmall,
-                                                                        fontWeight = FontWeight.SemiBold,
-                                                                        color = colors.onSurfaceVariant,
+                                                                    Icon(
+                                                                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                                                                        contentDescription = "上移主题",
+                                                                        tint = colors.onSurfaceVariant,
+                                                                        modifier = Modifier.size(16.dp),
                                                                     )
                                                                 }
-                                                                Row(
+                                                            }
+                                                        }
+
+                                                        // Direct leaf plans inside theme
+                                                        if (directItems.isNotEmpty()) {
+                                                            val directIds = directItems.map { it.id }
+                                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                                directItems.forEachIndexed { itemIdx, plan ->
+                                                                    val itemAccent = if (plan.color.isNotBlank()) {
+                                                                        habitAccentColor(plan.color, studio.isDark, themeAccent)
+                                                                    } else {
+                                                                        themeAccent
+                                                                    }
+                                                                    TreePlanItemCard(
+                                                                        plan = plan,
+                                                                        accent = itemAccent,
+                                                                        canMoveUp = itemIdx > 0,
+                                                                        onMoveUp = {
+                                                                            TodoHaptics.tick(view)
+                                                                            onMoveUp(plan.id, directIds)
+                                                                        },
+                                                                        onToggleDone = { onToggleDone(plan.id) },
+                                                                        onEdit = {
+                                                                            TodoHaptics.tap(view)
+                                                                            onOpenPlanEditor(plan)
+                                                                        },
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+
+                                                        // Nested Sub-theme containers
+                                                        orderedSubs.forEachIndexed { subIdx, sub ->
+                                                            val subItems = groupedSubs[sub].orEmpty()
+                                                            val subItemIds = subItems.map { it.id }
+                                                            val subAccent = if (sub.color.isNotBlank()) {
+                                                                habitAccentColor(sub.color, studio.isDark, themeAccent)
+                                                            } else {
+                                                                themeAccent
+                                                            }
+                                                            Surface(
+                                                                shape = RoundedCornerShape(12.dp),
+                                                                color = colors.surface.copy(alpha = if (studio.isDark) 0.72f else 0.88f),
+                                                                border = BorderStroke(0.5.dp, subAccent.copy(alpha = if (studio.isDark) 0.32f else 0.25f)),
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                            ) {
+                                                                Column(
                                                                     modifier = Modifier
                                                                         .fillMaxWidth()
-                                                                        .height(IntrinsicSize.Min),
+                                                                        .padding(horizontal = 9.dp, vertical = 8.dp),
+                                                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                                                 ) {
-                                                                    Box(
-                                                                        modifier = Modifier
-                                                                            .padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 2.dp)
-                                                                            .width(1.5.dp)
-                                                                            .fillMaxHeight()
-                                                                            .clip(RoundedCornerShape(1.dp))
-                                                                            .background(accent.copy(alpha = 0.35f)),
-                                                                    )
-                                                                    Column(
-                                                                        modifier = Modifier.weight(1f),
-                                                                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                                                                    Row(
+                                                                        modifier = Modifier.fillMaxWidth(),
+                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                                     ) {
-                                                                        subItems.forEach { plan ->
-                                                                            TreePlanItemCard(
-                                                                                plan = plan,
-                                                                                accent = accent,
-                                                                                subThemeTitle = null,
-                                                                                onToggleDone = { onToggleDone(plan.id) },
-                                                                                onEdit = {
+                                                                        Box(
+                                                                            modifier = Modifier
+                                                                                .size(6.dp)
+                                                                                .clip(CircleShape)
+                                                                                .background(subAccent),
+                                                                        )
+                                                                        Text(
+                                                                            text = sub.title,
+                                                                            style = MaterialTheme.typography.labelMedium,
+                                                                            fontWeight = FontWeight.SemiBold,
+                                                                            color = colors.onSurfaceVariant,
+                                                                            modifier = Modifier
+                                                                                .weight(1f)
+                                                                                .clip(RoundedCornerShape(6.dp))
+                                                                                .clickable {
                                                                                     TodoHaptics.tap(view)
-                                                                                    onOpenPlanEditor(plan)
+                                                                                    onOpenPlanEditor(sub)
                                                                                 },
-                                                                                onSendToToday = { onSendToToday(plan) },
-                                                                                onCycleWeight = {
+                                                                        )
+                                                                        if (subIdx > 0) {
+                                                                            IconButton(
+                                                                                onClick = {
                                                                                     TodoHaptics.tick(view)
-                                                                                    onMountPlan(plan.id, plan.stage, nextWeight(plan.weight))
+                                                                                    onMoveUp(sub.id, subOrderIds)
                                                                                 },
-                                                                                onOpenMountPicker = {
-                                                                                    TodoHaptics.tap(view)
-                                                                                    mountingPlan = plan
-                                                                                },
-                                                                            )
+                                                                                modifier = Modifier.size(22.dp),
+                                                                            ) {
+                                                                                Icon(
+                                                                                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                                                                                    contentDescription = "上移子主题",
+                                                                                    tint = colors.onSurfaceVariant,
+                                                                                    modifier = Modifier.size(15.dp),
+                                                                                )
+                                                                            }
                                                                         }
+                                                                    }
+                                                                    subItems.forEachIndexed { itemIdx, plan ->
+                                                                        val itemAccent = if (plan.color.isNotBlank()) {
+                                                                            habitAccentColor(plan.color, studio.isDark, subAccent)
+                                                                        } else {
+                                                                            subAccent
+                                                                        }
+                                                                        TreePlanItemCard(
+                                                                            plan = plan,
+                                                                            accent = itemAccent,
+                                                                            canMoveUp = itemIdx > 0,
+                                                                            onMoveUp = {
+                                                                                TodoHaptics.tick(view)
+                                                                                onMoveUp(plan.id, subItemIds)
+                                                                            },
+                                                                            onToggleDone = { onToggleDone(plan.id) },
+                                                                            onEdit = {
+                                                                                TodoHaptics.tap(view)
+                                                                                onOpenPlanEditor(plan)
+                                                                            },
+                                                                        )
                                                                     }
                                                                 }
                                                             }
@@ -1284,7 +1287,6 @@ internal fun PlanScreenContent(
     // Quick Mount / Move Period Dialog
     mountingPlan?.let { target ->
         var chosenStage by remember(target.id) { mutableStateOf(target.stage ?: "now") }
-        var chosenWeight by remember(target.id) { mutableStateOf(target.weight ?: "primary") }
         WarmStudioAlertDialog(
             onDismissRequest = { mountingPlan = null },
             title = { Text("挂上时期树", style = MaterialTheme.typography.titleMedium) },
@@ -1322,23 +1324,6 @@ internal fun PlanScreenContent(
                             }
                         }
                     }
-                    if (chosenStage.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("重点权重", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                WEIGHT_OPTIONS.forEach { (wKey, wLabel) ->
-                                    val sel = chosenWeight == wKey
-                                    FilterChip(
-                                        selected = sel,
-                                        onClick = { chosenWeight = wKey },
-                                        label = { Text(wLabel) },
-                                        colors = chipColors,
-                                        border = warmStudioFilterChipBorder(sel),
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
             },
             confirmButton = {
@@ -1348,7 +1333,7 @@ internal fun PlanScreenContent(
                         onMountPlan(
                             target.id,
                             chosenStage.takeIf { it.isNotEmpty() },
-                            chosenWeight.takeIf { chosenStage.isNotEmpty() },
+                            null,
                         )
                         mountingPlan = null
                     },
@@ -1370,45 +1355,43 @@ internal fun PlanScreenContent(
 private fun TreePlanItemCard(
     plan: Plan,
     accent: Color,
-    subThemeTitle: String?,
+    canMoveUp: Boolean,
+    onMoveUp: () -> Unit,
     onToggleDone: () -> Unit,
     onEdit: () -> Unit,
-    onSendToToday: () -> Unit,
-    onCycleWeight: () -> Unit,
-    onOpenMountPicker: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
     val done = plan.isCompleted()
-    val isPrimary = !done && plan.weight == "primary"
-    val isMaintenance = !done && plan.weight == "maintenance"
+    val hasCustomColor = plan.color.isNotBlank()
     val (boxTop, textTop) = firstLineOpticalOffsets(MaterialTheme.typography.bodyMedium.lineHeight, 36.dp, minTextTopPadding = 7.dp)
     val textBottom = maxOf(textTop, 8.dp)
 
-    val containerBg = when {
-        isPrimary -> accent.copy(alpha = if (studio.isDark) 0.14f else 0.08f)
-        isMaintenance -> studio.surfaceSubtle.copy(alpha = 0.7f)
-        else -> studio.surfaceSubtle
+    val containerBg = if (!done && hasCustomColor) {
+        accent.copy(alpha = if (studio.isDark) 0.14f else 0.08f)
+    } else {
+        colors.surface
     }
-    val borderColor = when {
-        isPrimary -> accent.copy(alpha = 0.45f)
-        else -> colors.outlineVariant
+    val borderColor = if (!done && hasCustomColor) {
+        accent.copy(alpha = if (studio.isDark) 0.45f else 0.35f)
+    } else {
+        colors.outlineVariant
     }
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(11.dp),
         color = containerBg,
         contentColor = colors.onSurface,
-        border = BorderStroke(if (isPrimary) 1.dp else 0.5.dp, borderColor),
+        border = BorderStroke(if (!done && hasCustomColor) 0.85.dp else 0.5.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(11.dp))
             .clickable(onClick = onEdit),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 6.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+                .padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.Top,
         ) {
             SubtaskCheckbox(
@@ -1420,17 +1403,13 @@ private fun TreePlanItemCard(
                 modifier = Modifier
                     .weight(1f)
                     .padding(start = 2.dp, top = textTop, bottom = textBottom),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
                     text = plan.title,
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (isPrimary) FontWeight.SemiBold else FontWeight.Medium,
-                    color = when {
-                        done -> colors.onSurfaceVariant.copy(alpha = 0.6f)
-                        isMaintenance -> colors.onSurface.copy(alpha = 0.78f)
-                        else -> colors.onSurface
-                    },
+                    fontWeight = FontWeight.Medium,
+                    color = if (done) colors.onSurfaceVariant.copy(alpha = 0.6f) else colors.onSurface,
                     textDecoration = if (done) TextDecoration.LineThrough else TextDecoration.None,
                 )
                 if (plan.note.isNotBlank()) {
@@ -1445,108 +1424,55 @@ private fun TreePlanItemCard(
 
                 val msDone = plan.milestones.count { it.done }
                 val msTotal = plan.milestones.size
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (!done) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (isPrimary) accent.copy(alpha = if (studio.isDark) 0.28f else 0.16f) else colors.surface,
-                            border = BorderStroke(0.5.dp, if (isPrimary) accent.copy(alpha = 0.5f) else colors.outlineVariant),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable(onClick = onCycleWeight),
-                        ) {
-                            Text(
-                                text = weightLabel(plan.weight),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (isPrimary) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (isPrimary) accent else colors.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            )
+                if (msTotal > 0 || plan.rewardPoints != 0) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (msTotal > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (msDone == msTotal) studio.success.copy(alpha = 0.14f) else studio.surfaceSubtle,
+                            ) {
+                                Text(
+                                    text = "里程碑 $msDone/$msTotal",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (msDone == msTotal) studio.success else colors.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                )
+                            }
                         }
-                    }
-                    if (!subThemeTitle.isNullOrBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = colors.surface,
-                            border = BorderStroke(0.5.dp, colors.outlineVariant),
-                        ) {
-                            Text(
-                                text = "↳ $subThemeTitle",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
-                    if (msTotal > 0) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (msDone == msTotal) studio.success.copy(alpha = 0.14f) else colors.surface,
-                        ) {
-                            Text(
-                                text = "里程碑 $msDone/$msTotal",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (msDone == msTotal) studio.success else colors.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
-                    if (plan.rewardPoints != 0) {
-                        val pos = plan.rewardPoints > 0
-                        val ptColor = if (pos) studio.success else studio.danger
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = ptColor.copy(alpha = if (studio.isDark) 0.18f else 0.10f),
-                        ) {
-                            Text(
-                                text = (if (pos) "+" else "") + "${plan.rewardPoints} 分",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ptColor,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            )
+                        if (plan.rewardPoints != 0) {
+                            val pos = plan.rewardPoints > 0
+                            val ptColor = if (pos) studio.success else studio.danger
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = ptColor.copy(alpha = if (studio.isDark) 0.18f else 0.10f),
+                            ) {
+                                Text(
+                                    text = (if (pos) "+" else "") + "${plan.rewardPoints} 分",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ptColor,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            Row(
-                modifier = Modifier.padding(top = (textTop - 3.dp).coerceAtLeast(2.dp)),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (!done) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = studio.terracotta.copy(alpha = if (studio.isDark) 0.18f else 0.11f),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(onClick = onSendToToday),
-                    ) {
-                        Text(
-                            text = "今日",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = studio.terracotta,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = colors.surface,
-                    border = BorderStroke(0.5.dp, colors.outlineVariant),
+            if (canMoveUp) {
+                IconButton(
+                    onClick = onMoveUp,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable(onClick = onOpenMountPicker),
+                        .padding(top = (textTop - 3.dp).coerceAtLeast(2.dp))
+                        .size(26.dp),
                 ) {
-                    Text(
-                        text = "调期",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = "上移",
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             }
@@ -1623,7 +1549,7 @@ internal fun PlanEditorSheet(
     var parentId by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(draft.parentId) }
     var stage by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(draft.stage) }
     var weight by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(draft.weight ?: "secondary") }
-    var color by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(draft.color.ifBlank { "pine" }) }
+    var color by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(if (isCategory) draft.color.ifBlank { "pine" } else draft.color) }
     var newMilestoneTitle by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf("") }
     var savedOrCancelled by remember(draft.id, draft.parentId, draft.pinned) { mutableStateOf(false) }
 
@@ -1653,7 +1579,7 @@ internal fun PlanEditorSheet(
             parentId = if (isCategory) null else parentId,
             stage = resolvedStage,
             weight = resolvedWeight,
-            color = color.ifBlank { "pine" },
+            color = if (isCategory) color.ifBlank { "pine" } else color,
             pinned = if (isSubTheme) true else draft.pinned,
         )
     }
@@ -1788,36 +1714,58 @@ internal fun PlanEditorSheet(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                if (isCategory) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("主题色", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            HABIT_COLOR_KEYS.forEach { key ->
-                                val swatch = habitAccentColor(key, studio.isDark, studio.terracotta)
-                                val selected = color == key
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .background(swatch)
-                                        .then(
-                                            if (selected) Modifier.border(2.dp, colors.onSurface, CircleShape)
-                                            else Modifier,
-                                        )
-                                        .clickable {
-                                            TodoHaptics.tick(view)
-                                            color = key
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    if (selected) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = contrastForegroundOn(swatch),
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("框颜色", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (!isCategory) {
+                            val inheritSelected = color.isBlank()
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (inheritSelected) colors.primaryContainer else studio.surfaceSubtle,
+                                border = BorderStroke(if (inheritSelected) 1.5.dp else 0.5.dp, if (inheritSelected) colors.primary else colors.outlineVariant),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        TodoHaptics.tick(view)
+                                        color = ""
+                                    },
+                            ) {
+                                Text(
+                                    text = "默认",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (inheritSelected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                        HABIT_COLOR_KEYS.forEach { key ->
+                            val swatch = habitAccentColor(key, studio.isDark, studio.terracotta)
+                            val selected = color == key
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(swatch)
+                                    .then(
+                                        if (selected) Modifier.border(2.dp, colors.onSurface, CircleShape)
+                                        else Modifier,
+                                    )
+                                    .clickable {
+                                        TodoHaptics.tick(view)
+                                        color = key
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = contrastForegroundOn(swatch),
+                                        modifier = Modifier.size(15.dp),
+                                    )
                                 }
                             }
                         }
@@ -1889,27 +1837,6 @@ internal fun PlanEditorSheet(
                                     colors = chipColors,
                                     border = warmStudioFilterChipBorder(sel),
                                 )
-                            }
-                        }
-                    }
-
-                    if (stage != null) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("重点权重", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                WEIGHT_OPTIONS.forEach { (wKey, wLabel) ->
-                                    val sel = weight == wKey
-                                    FilterChip(
-                                        selected = sel,
-                                        onClick = { weight = wKey },
-                                        label = { Text(wLabel) },
-                                        colors = chipColors,
-                                        border = warmStudioFilterChipBorder(sel),
-                                    )
-                                }
                             }
                         }
                     }

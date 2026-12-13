@@ -32,6 +32,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -86,6 +87,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.self.phonetodo.data.ArticleRepository
 import com.self.phonetodo.data.JournalRepository
 import com.self.phonetodo.data.MealImageProcessor
 import com.self.phonetodo.data.MealRepository
@@ -206,6 +208,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         validate("thoughts.json", com.self.phonetodo.model.ThoughtData.serializer())
         validate("journals.json", com.self.phonetodo.model.JournalData.serializer())
         validate("meals/meals.json", com.self.phonetodo.model.MealData.serializer())
+        validate("articles/articles.json", com.self.phonetodo.model.ArticleData.serializer())
     }
 
     private val cloud get() = (appRef as? com.self.toolbox.pluginapi.CloudOwner)?.cloud
@@ -215,6 +218,10 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         com.self.phonetodo.sync.MealCloud {
             onActivate(app)
             mealRepository
+        },
+        com.self.phonetodo.sync.ArticleCloud {
+            onActivate(app)
+            articleRepository
         },
     )
     private fun stores() = com.self.phonetodo.sync.TodoStores(requireTodoRepository(), journalRepository, thoughtRepository,
@@ -310,6 +317,8 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
     lateinit var journalRepository: JournalRepository
         private set
     lateinit var mealRepository: MealRepository
+        private set
+    lateinit var articleRepository: ArticleRepository
         private set
     lateinit var usageRepository: UsageRepository
         private set
@@ -410,6 +419,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         thoughtRepository = ThoughtRepository(app)
         journalRepository = JournalRepository(app)
         mealRepository = MealRepository(app)
+        articleRepository = ArticleRepository(app)
         usageRepository = UsageRepository(app)
         reminderScheduler = ReminderScheduler(app, todoRepository, journalRepository, settingsRepository, mealRepository) { runtime.active }
         unlockBannerController = UnlockBannerController(
@@ -453,6 +463,10 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
                 NotificationHelper.cancelMealReminderNotification(app, record.resolvedMealType())
             }
             reminderScheduler.syncAll(fireMissed = false)
+        }
+        articleRepository.onDataMutated = changed@{ triggerSync ->
+            if (!runtime.active) return@changed
+            if (triggerSync) cloud?.edited("articles")
         }
 
 
@@ -795,6 +809,7 @@ private fun TodoPluginRoot(
     val thoughtData by plugin.thoughtRepository.data.collectAsState()
     val drive = (host.application as? com.self.toolbox.pluginapi.CloudOwner)?.cloud
     val mealData by plugin.mealRepository.data.collectAsState()
+    val articleData by plugin.articleRepository.data.collectAsState()
     val recoveryNotice by plugin.todoRepository.recoveryNotice.collectAsState()
     val usageOverview by plugin.usageRepository.overview.collectAsState()
     val settings by plugin.settingsRepository.settings.collectAsState()
@@ -807,6 +822,7 @@ private fun TodoPluginRoot(
     val editorFlushRegistry = remember { EditorDraftFlushRegistry() }
     var currentTab by remember { mutableStateOf(MainTab.TODOS) }
     var todoRange by rememberSaveable { mutableIntStateOf(0) }
+    var thoughtSubTab by rememberSaveable { mutableIntStateOf(0) }
     var selectedMealDate by rememberSaveable { mutableStateOf(PlannerEngine.todayDayKey()) }
     var lastObservedMealToday by remember { mutableStateOf(PlannerEngine.todayDayKey()) }
     var pendingCaptureMealKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1136,6 +1152,7 @@ private fun TodoPluginRoot(
         activePlans.count { it.parentId == null && it.status != PlanStatus.ARCHIVED && !it.isCompleted() }
     }
     val activeThoughts = remember(thoughtData) { thoughtData.activeThoughts() }
+    val activeArticles = remember(articleData) { articleData.activeArticles() }
 
     val overlayVisible = overlayPage != OverlayPage.NONE
     val mainScale by animateFloatAsState(
@@ -1170,7 +1187,12 @@ private fun TodoPluginRoot(
                 MainTab.PLANS -> "规划" to "$activePlanCount 项进行中"
                 MainTab.MEALS -> "饮食" to todayFormatted
                 MainTab.REFLECTIONS -> "反思" to todayFormatted
-                MainTab.THOUGHTS -> "思考" to "${activeThoughts.size} 篇记录"
+                MainTab.THOUGHTS -> if (thoughtSubTab == 0) {
+                    "思考" to "${activeThoughts.size} 篇记录"
+                } else {
+                    val unread = activeArticles.count { !it.read }
+                    "文章" to if (unread > 0) "$unread 篇未读 · 共 ${activeArticles.size} 篇" else "${activeArticles.size} 篇收藏"
+                }
                 MainTab.REWARDS -> "积分" to "自律激励 · 积分兑换"
             }
             ToolboxPluginTopBar(
@@ -1316,15 +1338,59 @@ private fun TodoPluginRoot(
                             setTime = ::setReflectionTime,
                         )
 
-                        MainTab.THOUGHTS -> com.self.phonetodo.ui.thought.ThoughtScreen(
-                            thoughts = activeThoughts,
-                            nowMillis = nowMillis,
-                            expandByDefault = settings.thoughtsExpandByDefault,
-                            bottomPadding = pageBottomPadding,
-                            onEditThought = { editingThought = it; showThoughtEditor = true },
-                            onTogglePin = { plugin.thoughtRepository.togglePinned(it.id) },
-                            onCreateNew = { editingThought = null; showThoughtEditor = true },
-                        )
+                        MainTab.THOUGHTS -> Column(modifier = Modifier.fillMaxSize()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                listOf("思考" to activeThoughts.size, "文章" to activeArticles.size).forEachIndexed { idx, (label, count) ->
+                                    val selected = thoughtSubTab == idx
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.studioColors.surfaceSubtle,
+                                        border = BorderStroke(0.5.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .clickable {
+                                                TodoHaptics.tick(view)
+                                                thoughtSubTab = idx
+                                            },
+                                    ) {
+                                        Text(
+                                            text = "$label $count",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (thoughtSubTab == 0) {
+                                    com.self.phonetodo.ui.thought.ThoughtScreen(
+                                        thoughts = activeThoughts,
+                                        nowMillis = nowMillis,
+                                        expandByDefault = settings.thoughtsExpandByDefault,
+                                        bottomPadding = pageBottomPadding,
+                                        onEditThought = { editingThought = it; showThoughtEditor = true },
+                                        onTogglePin = { plugin.thoughtRepository.togglePinned(it.id) },
+                                        onCreateNew = { editingThought = null; showThoughtEditor = true },
+                                    )
+                                } else {
+                                    com.self.phonetodo.ui.article.ArticleScreen(
+                                        articles = activeArticles,
+                                        bottomPadding = pageBottomPadding,
+                                        resolveAssetFile = { plugin.articleRepository.assetFile(it) },
+                                        onToggleRead = { plugin.articleRepository.setRead(it.id, !it.read) },
+                                        onDeleteArticle = { plugin.articleRepository.deleteArticle(it.id) },
+                                    )
+                                }
+                            }
+                        }
 
                         MainTab.REWARDS -> RewardScreen(
                             rewardData = rewardData,

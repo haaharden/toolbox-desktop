@@ -378,16 +378,64 @@ fun ThoughtEditorSheet(
                 } else {
                     val studio = MaterialTheme.studioColors
                     val colors = MaterialTheme.colorScheme
+
+                    // Quick add sub-topic bar at TOP (no preset chips)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = newSectionTitle,
+                            onValueChange = { newSectionTitle = it },
+                            placeholder = { Text("输入子主题名称，添加独立子框…") },
+                            singleLine = true,
+                            colors = warmStudioTextFieldColors(),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (newSectionTitle.isNotBlank()) colors.primary else studio.surfaceSubtle,
+                            border = BorderStroke(0.5.dp, if (newSectionTitle.isNotBlank()) colors.primary else colors.outlineVariant),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(enabled = newSectionTitle.isNotBlank()) {
+                                    TodoHaptics.confirm(view)
+                                    addSubTopic(newSectionTitle)
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = null,
+                                    tint = if (newSectionTitle.isNotBlank()) colors.onPrimary else colors.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = "子主题",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (newSectionTitle.isNotBlank()) colors.onPrimary else colors.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+
                     if (structured.sections.isEmpty() || structured.intro.isNotBlank()) {
                         OutlinedTextField(
                             value = structured.intro,
                             onValueChange = { nextIntro ->
                                 commitStructured(structured.copy(intro = nextIntro))
                             },
-                            label = if (structured.sections.isNotEmpty()) ({ Text("总述 / 开头记录") }) else null,
+                            label = if (structured.sections.isNotEmpty()) ({ Text("引言 / 概览") }) else null,
                             placeholder = {
                                 Text(
-                                    text = "写下思考总述，或直接在下方点击「+ 子主题」拆分成独立子框…",
+                                    text = "自由写下想法，或点击上方「+ 子主题」新增子框…",
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                             },
@@ -465,91 +513,6 @@ fun ThoughtEditorSheet(
                                     minLines = 2,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
-                            }
-                        }
-                    }
-
-                    // Quick add sub-topic card bar
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = studio.surfaceSubtle,
-                        border = BorderStroke(0.5.dp, colors.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                listOf("核心问题", "拆解思路", "结论与行动").forEach { preset ->
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = colors.surface,
-                                        border = BorderStroke(0.5.dp, colors.outlineVariant),
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .clickable {
-                                                TodoHaptics.tick(view)
-                                                addSubTopic(preset)
-                                            },
-                                    ) {
-                                        Text(
-                                            text = "+ $preset",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = colors.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                        )
-                                    }
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                OutlinedTextField(
-                                    value = newSectionTitle,
-                                    onValueChange = { newSectionTitle = it },
-                                    placeholder = { Text("输入自定义子主题，新增独立子框…") },
-                                    singleLine = true,
-                                    colors = warmStudioTextFieldColors(),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (newSectionTitle.isNotBlank()) colors.primary else colors.surfaceVariant,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable(enabled = newSectionTitle.isNotBlank()) {
-                                            TodoHaptics.confirm(view)
-                                            addSubTopic(newSectionTitle)
-                                        },
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Add,
-                                            contentDescription = null,
-                                            tint = if (newSectionTitle.isNotBlank()) colors.onPrimary else colors.onSurfaceVariant,
-                                            modifier = Modifier.size(15.dp),
-                                        )
-                                        Text(
-                                            text = "子框",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (newSectionTitle.isNotBlank()) colors.onPrimary else colors.onSurfaceVariant,
-                                        )
-                                    }
-                                }
                             }
                         }
                     }

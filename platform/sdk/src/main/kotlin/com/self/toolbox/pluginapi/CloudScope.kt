@@ -5,15 +5,7 @@ import java.security.MessageDigest
 
 class CloudIssue(val hint: String) : Exception()
 
-interface Handoff {
-    val owner: String
-    fun sheet(key: String, name: String): String
-    fun readRows(id: String): kotlinx.serialization.json.JsonArray
-    fun append(id: String, row: kotlinx.serialization.json.JsonArray)
-    fun photoLink(hash: String): String
-}
 interface CloudFiles {
-    val handoff: Handoff? get() = null
     fun protect(name: String, bytes: ByteArray) {}
     fun recover(name: String): ByteArray? = null
     fun names(): Set<String>
@@ -28,7 +20,6 @@ interface CloudScope {
     fun details(data: JsonObject): List<CloudDetail> = emptyList()
     val id: String
     val title: String
-    fun exchange(files: CloudFiles) {}
     fun snapshot(): JsonObject
     fun describe(data: JsonObject): String
     fun reconcile(local: JsonObject, heads: List<JsonObject>, first: Boolean, files: CloudFiles, restore: JsonObject?): JsonObject
