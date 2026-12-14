@@ -1262,8 +1262,11 @@ private fun TodoPluginRoot(
             }
             val minefieldTotalCount = remember(dietGuideData) { dietGuideData.activeMinefields().size }
             val selectedDayMealCount = remember(mealData, selectedMealDate) { mealData.recordsForDate(selectedMealDate).size }
-            val rootThemesForBar = remember(activePlans) { activePlans.filter { it.parentId == null && it.status != PlanStatus.ARCHIVED } }
-            val leafPlanCount = remember(activePlans) { activePlans.count { it.parentId != null && it.status != PlanStatus.ARCHIVED } }
+            val leafPlanCount = remember(activePlans) {
+                activePlans.count {
+                    it.status != PlanStatus.ARCHIVED && (it.parentId != null || it.stage != null || it.weight != null)
+                }
+            }
             val rewardBalance = remember(rewardData) { rewardData.activeLedger().sumOf { it.pointsDelta } }
 
             TodoMainTopBar(
@@ -1274,7 +1277,7 @@ private fun TodoPluginRoot(
                     futurePendingCount = futurePendingCount,
                     todoPagerProgress = todoPagerProgress,
                     leafPlanCount = leafPlanCount,
-                    canAddPlanLeaf = rootThemesForBar.isNotEmpty(),
+                    canAddPlanLeaf = true,
                     selectedDayMealCount = selectedDayMealCount,
                     menuTotalCount = menuTotalCount,
                     minefieldTotalCount = minefieldTotalCount,
@@ -1298,12 +1301,10 @@ private fun TodoPluginRoot(
                     editingPlanDraft = Plan(id = "", title = "", parentId = null, color = "pine")
                 },
                 onAddPlan = {
-                    if (rootThemesForBar.isNotEmpty()) {
-                        val targetParent = selectedPlanCategoryId?.takeIf { id ->
-                            activePlans.any { it.id == id && it.status != PlanStatus.ARCHIVED }
-                        } ?: rootThemesForBar.first().id
-                        editingPlanDraft = Plan(id = "", title = "", parentId = targetParent, stage = "now")
+                    val targetParent = selectedPlanCategoryId?.takeIf { id ->
+                        activePlans.any { it.id == id && it.status != PlanStatus.ARCHIVED }
                     }
+                    editingPlanDraft = Plan(id = "", title = "", parentId = targetParent, stage = "now", weight = "secondary")
                 },
                 onSelectMealsTab = { mealsActiveTab = it },
                 onSelectThoughtSubTab = { thoughtSubTab = it },
@@ -2058,9 +2059,10 @@ private fun TodoPluginRoot(
             } else {
                 activePlanDraft
             }
+            val isRootThemeDraft = liveDraft.parentId == null && liveDraft.stage == null && liveDraft.weight == null
             PlanEditorSheet(
                 draft = liveDraft,
-                isCategory = liveDraft.parentId == null,
+                isCategory = isRootThemeDraft,
                 allPlans = activePlans,
                 onDismiss = { editingPlanDraft = null },
                 onSave = { result ->
@@ -2076,7 +2078,7 @@ private fun TodoPluginRoot(
                             stage = result.stage,
                             weight = result.weight,
                         )
-                        if (result.parentId == null && created != null) {
+                        if (result.parentId == null && result.stage == null && result.weight == null && created != null) {
                             selectedPlanCategoryId = created.id
                         }
                     } else {
