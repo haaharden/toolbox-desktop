@@ -69,6 +69,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -841,6 +842,7 @@ private fun TodoPluginRoot(
     val editorFlushRegistry = remember { EditorDraftFlushRegistry() }
     var currentTab by remember { mutableStateOf(MainTab.TODOS) }
     var todoRange by rememberSaveable { mutableIntStateOf(0) }
+    var todoPagerProgress by remember { mutableFloatStateOf(todoRange.toFloat()) }
     var mealsActiveTab by rememberSaveable { mutableIntStateOf(0) }
     var thoughtSubTab by rememberSaveable { mutableIntStateOf(0) }
     var selectedMealDate by rememberSaveable { mutableStateOf(PlannerEngine.todayDayKey()) }
@@ -1244,8 +1246,7 @@ private fun TodoPluginRoot(
                 activeTodosForBar.count { task ->
                     if (task.done) return@count false
                     val direct = PlannerEngine.effectiveTodoDay(task, todosByIdForBar)
-                    if (direct != null && direct in weekSet) true
-                    else task.reminder?.repeat?.kind?.let { it != com.self.phonetodo.model.RepeatKind.NONE } == true
+                    direct != null && direct in weekSet
                 }
             }
             val menuTotalCount = remember(dietGuideData) {
@@ -1257,7 +1258,6 @@ private fun TodoPluginRoot(
             val leafPlanCount = remember(activePlans) { activePlans.count { it.parentId != null && it.status != PlanStatus.ARCHIVED } }
             val rewardBalance = remember(rewardData) { rewardData.activeLedger().sumOf { it.pointsDelta } }
 
-            val todoSegProgress by animateFloatAsState(targetValue = todoRange.toFloat(), animationSpec = tween(180), label = "topTodoSeg")
             val mealsSegProgress by animateFloatAsState(targetValue = mealsActiveTab.toFloat(), animationSpec = tween(180), label = "topMealsSeg")
             val thoughtSegProgress by animateFloatAsState(targetValue = thoughtSubTab.toFloat(), animationSpec = tween(180), label = "topThoughtSeg")
 
@@ -1301,7 +1301,7 @@ private fun TodoPluginRoot(
                 when (currentTab) {
                     MainTab.TODOS -> {
                         StudioSlidingSegmentedBar(
-                            progress = todoSegProgress,
+                            progress = todoPagerProgress,
                             tabs = listOf(
                                 "今日" to todayPendingCount,
                                 "周任务" to thisWeekCount,
@@ -1523,6 +1523,7 @@ private fun TodoPluginRoot(
                             today = todayKey,
                             range = todoRange,
                             onRangeChange = { todoRange = it },
+                            onPagerProgress = { todoPagerProgress = it },
                             bottomPadding = pageBottomPadding,
                             edit = { editingTodo = it; returnToParentTodoId = null; showTodoEditor = true },
                             toggle = ::handleToggleTodo,

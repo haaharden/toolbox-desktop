@@ -119,46 +119,7 @@ private val WEEKDAY_CN = arrayOf("日", "一", "二", "三", "四", "五", "六"
 private val WEEKDAY_MON_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
 private fun todoOccursOnDay(task: Todo, dayKey: String, byId: Map<String, Todo>): Boolean {
-    val direct = PlannerEngine.effectiveTodoDay(task, byId)
-    if (direct == dayKey) return true
-    val rem = task.reminder ?: return false
-    if (rem.repeat.kind == RepeatKind.NONE) return false
-    val activeOccurrenceDate = rem.nextAt?.let {
-        java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
-    } ?: PlannerEngine.parseDayKeyOrNull(rem.date) ?: return false
-    val anchorDate = PlannerEngine.parseDayKeyOrNull(rem.date) ?: activeOccurrenceDate
-    val targetDate = PlannerEngine.parseDayKeyOrNull(dayKey) ?: return false
-    if (targetDate.isBefore(activeOccurrenceDate)) return false
-    val interval = rem.repeat.interval.coerceAtLeast(1)
-    return when (rem.repeat.kind) {
-        RepeatKind.DAILY -> {
-            val diff = ChronoUnit.DAYS.between(anchorDate, targetDate)
-            diff >= 0 && diff % interval == 0L
-        }
-        RepeatKind.WEEKLY -> {
-            val anchorMon = anchorDate.minusDays((anchorDate.dayOfWeek.value - 1).toLong())
-            val targetMon = targetDate.minusDays((targetDate.dayOfWeek.value - 1).toLong())
-            val weekDiff = ChronoUnit.DAYS.between(anchorMon, targetMon) / 7L
-            if (weekDiff < 0 || weekDiff % interval != 0L) return false
-            val targetWd = targetDate.dayOfWeek.value % 7 // 0=Sun..6=Sat
-            val anchorWd = anchorDate.dayOfWeek.value % 7
-            val allowed = rem.repeat.weekdays.ifEmpty { listOf(anchorWd) }
-            targetWd in allowed
-        }
-        RepeatKind.MONTHLY -> {
-            val monthDiff = (targetDate.year - anchorDate.year) * 12 + (targetDate.monthValue - anchorDate.monthValue)
-            if (monthDiff < 0 || monthDiff % interval != 0) return false
-            val expectedDay = minOf(anchorDate.dayOfMonth, targetDate.lengthOfMonth())
-            targetDate.dayOfMonth == expectedDay
-        }
-        RepeatKind.YEARLY -> {
-            val yearDiff = targetDate.year - anchorDate.year
-            if (yearDiff < 0 || yearDiff % interval != 0 || targetDate.monthValue != anchorDate.monthValue) return false
-            val expectedDay = minOf(anchorDate.dayOfMonth, targetDate.lengthOfMonth())
-            targetDate.dayOfMonth == expectedDay
-        }
-        RepeatKind.NONE -> false
-    }
+    return PlannerEngine.effectiveTodoDay(task, byId) == dayKey
 }
 
 private fun maskTodoPreview(text: String, keepChars: Int = 4): String {
@@ -177,6 +138,7 @@ internal fun TodoScreen(
     today: String,
     range: Int,
     onRangeChange: (Int) -> Unit,
+    onPagerProgress: (Float) -> Unit = {},
     bottomPadding: Dp = 108.dp,
     edit: (Todo) -> Unit,
     toggle: (String) -> Unit,
@@ -213,7 +175,13 @@ internal fun TodoScreen(
 
     val latestRange by rememberUpdatedState(clampedRange)
     val latestOnRangeChange by rememberUpdatedState(onRangeChange)
-    // Sync user swipe -> external range state
+    val latestOnPagerProgress by rememberUpdatedState(onPagerProgress)
+    // Report continuous finger-tracking swipe progress directly to top bar segmented pill
+    LaunchedEffect(pagerState) {
+        snapshotFlow { (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 2f) }
+            .collect { progress -> latestOnPagerProgress(progress) }
+    }
+    // Sync user swipe -> external range state (immediate currentPage tracking)
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
@@ -678,8 +646,6 @@ internal fun TodoScreen(
                                             }
                                         }
 
-                                        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.7f))
-
                                         if (tasksFolded) {
                                             Text(
                                                 text = "${dayTasks.size} 项待办（已折叠）",
@@ -699,14 +665,7 @@ internal fun TodoScreen(
                                                 privacyPeek = privacyPeek,
                                                 embedded = true,
                                                 onEdit = edit,
-                                                onToggle = { id ->
-                                                    val task = byId[id]
-                                                    val directDay = task?.let { PlannerEngine.effectiveTodoDay(it, byId) }
-                                                    val isProjectedFuture = task?.reminder != null &&
-                                                        task.reminder.repeat.kind != RepeatKind.NONE &&
-                                                        directDay != null && dk != directDay
-                                                    if (isProjectedFuture && task != null) edit(task) else toggle(id)
-                                                },
+                                                onToggle = toggle,
                                                 onReschedule = reschedule,
                                                 onDelete = deleteTodo,
                                             )
