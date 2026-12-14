@@ -146,7 +146,7 @@ internal fun TodoMainTopBar(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = "演化树",
+                        text = "规划",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = colors.onBackground,

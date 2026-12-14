@@ -36,7 +36,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Park
 import androidx.compose.material3.Button
@@ -214,6 +214,12 @@ internal fun PlanScreen(
         onOpenPlanEditor = onOpenPlanEditor,
         onRequestDeletePlan = onRequestDeletePlan,
         onSavePeriodFocus = { stage, text -> repository.updatePeriodFocus(stage, text) },
+        onPinMainline = { themeId ->
+            visiblePlans.filter { isRootThemePlan(it) && it.pinned && it.id != themeId }.forEach { old ->
+                repository.updatePlan(old.id) { it.copy(pinned = false) }
+            }
+            repository.updatePlan(themeId) { it.copy(pinned = true) }
+        },
         onMountPlan = { planId, stage, weight ->
             repository.updatePlan(planId) { current ->
                 current.copy(
@@ -270,6 +276,7 @@ internal fun PlanScreenContent(
     onOpenPlanEditor: (Plan) -> Unit,
     onRequestDeletePlan: (Plan) -> Unit,
     onSavePeriodFocus: (stage: String, text: String) -> Unit = { _, _ -> },
+    onPinMainline: (themeId: String) -> Unit = {},
     onMountPlan: (planId: String, stage: String?, weight: String?) -> Unit = { _, _, _ -> },
     onQuickAddDraft: (title: String, parentId: String?) -> Unit = { _, _ -> },
     onCheckHabit: (habitId: String, dayKey: String, allowAnyDay: Boolean) -> Unit = { _, _, _ -> },
@@ -340,7 +347,7 @@ internal fun PlanScreenContent(
 
     val scopedLeaves = remember(actionablePlans, activeTheme?.id, activeSubTheme?.id, filterFreeOnly) {
         when {
-            filterFreeOnly -> actionablePlans.filter { it.parentId == null || (it.parentId != null && themeOf(it) == null) }
+            filterFreeOnly -> actionablePlans.filter { it.parentId == null || themeOf(it) == null }
             activeSubTheme != null -> actionablePlans.filter { it.parentId == activeSubTheme.id }
             activeTheme != null -> actionablePlans.filter { themeOf(it)?.id == activeTheme.id }
             else -> actionablePlans
@@ -593,7 +600,7 @@ internal fun PlanScreenContent(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Icon(
-                                    imageVector = if (themeCollapsed) Icons.Rounded.KeyboardArrowRight else Icons.Rounded.KeyboardArrowDown,
+                                    imageVector = if (themeCollapsed) Icons.AutoMirrored.Rounded.KeyboardArrowRight else Icons.Rounded.KeyboardArrowDown,
                                     contentDescription = if (themeCollapsed) "展开主题" else "收起主题",
                                     tint = colors.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp),
@@ -720,7 +727,7 @@ internal fun PlanScreenContent(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             ) {
                                                 Icon(
-                                                    imageVector = if (subCollapsed) Icons.Rounded.KeyboardArrowRight else Icons.Rounded.KeyboardArrowDown,
+                                                    imageVector = if (subCollapsed) Icons.AutoMirrored.Rounded.KeyboardArrowRight else Icons.Rounded.KeyboardArrowDown,
                                                     contentDescription = if (subCollapsed) "展开子主题" else "收起子主题",
                                                     tint = colors.onSurfaceVariant,
                                                     modifier = Modifier.size(15.dp),
@@ -821,216 +828,438 @@ internal fun PlanScreenContent(
         }
     }
 
+    val leadTheme: Plan? = remember(themes, actionablePlans) {
+        themes.firstOrNull { it.pinned }
+            ?: themes.firstOrNull { t -> actionablePlans.any { it.stage == "now" && themeOf(it)?.id == t.id } }
+            ?: themes.firstOrNull()
+    }
+    var showDraftPool by rememberSaveable { mutableStateOf(false) }
+
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .imePadding(),
             contentPadding = TodoPageLayout.padding(bottomPadding, top = TodoPageLayout.top),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // 1. Clean Filter Strip (All | Free/不限主题 | Self-created Themes — no forced theme gate!)
-            item(key = "plan_theme_strip") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val allSelected = !filterFreeOnly && activeTheme == null
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (allSelected) colors.primaryContainer else Color.Transparent,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable {
-                                TodoHaptics.tick(view)
-                                filterFreeOnly = false
-                                onSelectCategory(null)
-                            },
-                    ) {
-                        Text(
-                            text = "全部 ${actionablePlans.size}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (allSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (allSelected) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (filterFreeOnly) colors.primaryContainer else Color.Transparent,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable {
-                                TodoHaptics.tick(view)
-                                filterFreeOnly = !filterFreeOnly
-                                if (filterFreeOnly) onSelectCategory(null)
-                            },
-                    ) {
-                        Text(
-                            text = "不限主题 ${freeRootPlans.size}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (filterFreeOnly) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (filterFreeOnly) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
-                    }
-                    themes.forEach { t ->
-                        val selected = !filterFreeOnly && activeTheme?.id == t.id
-                        val tCount = actionablePlans.count { themeOf(it)?.id == t.id }
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (selected) colors.primaryContainer else Color.Transparent,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable {
-                                    TodoHaptics.tick(view)
-                                    filterFreeOnly = false
-                                    onSelectCategory(if (selected) null else t.id)
-                                },
-                        ) {
-                            Text(
-                                text = "${t.title} $tCount",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
+            // 1. Unified Mainline Hero Card ("唯一主线" + Focus Statement + Pinned Mainline Branch)
+            item(key = "mainline_hero_card") {
+                val nowItemsAll = remember(actionablePlans) { actionablePlans.filter { it.stage == "now" } }
+                val leadItems = remember(nowItemsAll, leadTheme?.id) {
+                    if (leadTheme == null) emptyList()
+                    else nowItemsAll.filter { themeOf(it)?.id == leadTheme.id }
+                        .sortedWith(compareBy<Plan> { it.isCompleted() }.thenBy { it.sortOrder ?: Int.MAX_VALUE }.thenByDescending { it.createdAt })
                 }
-            }
+                val leadDone = leadItems.count { it.isCompleted() }
+                val focusText = periodFocusForStage(stageFocus, "now")
+                val dashIdx = focusText.indexOf(" —— ")
+                val focusHead = if (dashIdx >= 0) focusText.substring(0, dashIdx) else focusText
+                val focusSub = if (dashIdx >= 0) focusText.substring(dashIdx + 4) else ""
+                val undoneNowTotal = nowItemsAll.count { !it.isCompleted() }
 
-            // 2. Selected Theme compact control strip (only when a specific theme is filtered)
-            if (activeTheme != null) {
-                val themeSubThemes = subThemesByTheme[activeTheme.id].orEmpty()
-                val headerTarget = activeSubTheme ?: activeTheme
-                item(key = "selected_theme_card_${headerTarget.id}") {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = studio.surfaceSubtle,
-                        contentColor = colors.onSurface,
-                        modifier = Modifier.fillMaxWidth(),
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.surface,
+                    contentColor = colors.onSurface,
+                    border = BorderStroke(0.75.dp, studio.terracotta.copy(alpha = if (studio.isDark) 0.30f else 0.24f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = studio.terracotta.copy(alpha = if (studio.isDark) 0.16f else 0.10f),
                             ) {
                                 Text(
-                                    text = if (activeSubTheme != null) "${activeTheme.title} / ${activeSubTheme.title}" else activeTheme.title,
-                                    style = MaterialTheme.typography.titleSmall,
+                                    text = "唯一主线",
+                                    style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = colors.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
+                                    color = studio.terracotta,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                 )
-                                IconButton(
-                                    onClick = {
-                                        TodoHaptics.tap(view)
-                                        onOpenPlanEditor(headerTarget)
-                                    },
-                                    modifier = Modifier.size(28.dp),
-                                ) {
-                                    Icon(Icons.Rounded.Edit, contentDescription = "编辑", tint = colors.onSurfaceVariant, modifier = Modifier.size(15.dp))
-                                }
-                                IconButton(
-                                    onClick = {
-                                        TodoHaptics.tick(view)
-                                        onRequestDeletePlan(headerTarget)
-                                    },
-                                    modifier = Modifier.size(28.dp),
-                                ) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除", tint = colors.error, modifier = Modifier.size(15.dp))
-                                }
                             }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (themeSubThemes.isNotEmpty()) {
-                                    val wholeSelected = activeSubTheme == null
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = if (wholeSelected) colors.primaryContainer else colors.surface,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .clickable {
-                                                TodoHaptics.tick(view)
-                                                onSelectCategory(activeTheme.id)
-                                            },
-                                    ) {
-                                        Text(
-                                            text = "全部子项",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (wholeSelected) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        )
-                                    }
-                                    themeSubThemes.forEach { st ->
-                                        val stSel = activeSubTheme?.id == st.id
-                                        val stCount = actionablePlans.count { it.parentId == st.id }
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = if (stSel) colors.primaryContainer else colors.surface,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .clickable {
-                                                    TodoHaptics.tick(view)
-                                                    onSelectCategory(st.id)
-                                                },
-                                        ) {
-                                            Text(
-                                                text = "子主题 · ${st.title} $stCount",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (stSel) colors.onPrimaryContainer else colors.onSurface,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                            )
-                                        }
-                                    }
-                                }
+                            if (undoneNowTotal > 5) {
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = colors.surface,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .clickable {
-                                            TodoHaptics.tick(view)
-                                            onOpenPlanEditor(Plan(id = "", title = "", parentId = activeTheme.id, pinned = true, stage = null))
-                                        },
+                                    color = studio.warning.copy(alpha = if (studio.isDark) 0.18f else 0.11f),
                                 ) {
                                     Text(
-                                        text = "+ 子主题",
+                                        text = "较满 · 建议 3–5 项",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = colors.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        color = studio.warning,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                                     )
                                 }
                             }
+                            Spacer(Modifier.weight(1f))
+                            if (leadItems.isNotEmpty()) {
+                                Text(
+                                    text = "$leadDone/${leadItems.size} 完成",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    TodoHaptics.tap(view)
+                                    editingFocusStage = PERIOD_STAGES[0]
+                                }
+                                .padding(vertical = 1.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = focusHead.ifBlank { "点此写下当下最核心的主线宣言…" },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = if (focusHead.isNotBlank()) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (focusHead.isNotBlank()) colors.onSurface else colors.onSurfaceVariant,
+                            )
+                            if (focusSub.isNotBlank()) {
+                                Text(
+                                    text = focusSub,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        if (leadTheme != null) {
+                            HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
+                            val leadAccent = habitAccentColor(leadTheme.color, studio.isDark, studio.terracotta)
+                            val leadDirect = leadItems.filter { subThemeOf(it) == null }
+                            val leadDirectIds = leadDirect.map { it.id }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = leadTheme.title,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            TodoHaptics.tap(view)
+                                            onOpenPlanEditor(leadTheme)
+                                        },
+                                )
+                                Surface(shape = RoundedCornerShape(999.dp), color = studio.surfaceSubtle) {
+                                    Text(
+                                        text = "${leadItems.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                    )
+                                }
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    text = "+ 规划",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            TodoHaptics.tap(view)
+                                            onOpenPlanEditor(Plan(id = "", title = "", parentId = leadTheme.id, stage = "now", weight = "secondary"))
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                leadDirect.forEachIndexed { idx, plan ->
+                                    TreeBranchItem(isLast = idx == leadDirect.lastIndex, lineColor = treeLineColor) {
+                                        TreePlanRow(
+                                            plan = plan,
+                                            accent = if (plan.color.isNotBlank()) habitAccentColor(plan.color, studio.isDark, leadAccent) else leadAccent,
+                                            showCustomDot = plan.color.isNotBlank() && plan.color != leadTheme.color && plan.color != "pine",
+                                            canMoveUp = idx > 0,
+                                            onMoveUp = {
+                                                TodoHaptics.tick(view)
+                                                onMoveUp(plan.id, leadDirectIds)
+                                            },
+                                            onToggleDone = { onToggleDone(plan.id) },
+                                            onEdit = {
+                                                TodoHaptics.tap(view)
+                                                onOpenPlanEditor(plan)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // 3. Hero Stage ("现在") — Open airy layout on canvas (ZERO outer card box!)
-            item(key = "period_now") {
-                PeriodTreeSection(PERIOD_STAGES[0])
+            // 2. Parallel Active Flow ("同步推进" — other themes + free-standing plans in "now")
+            item(key = "period_now_parallel") {
+                val otherThemesNow = remember(themes, leadTheme?.id) { themes.filter { it.id != leadTheme?.id } }
+                val nowFree = remember(freeRootPlans) {
+                    freeRootPlans.filter { it.stage == "now" }
+                        .sortedWith(compareBy<Plan> { it.isCompleted() }.thenBy { it.sortOrder ?: Int.MAX_VALUE }.thenByDescending { it.createdAt })
+                }
+                val nowOtherItems = remember(actionablePlans, leadTheme?.id) {
+                    actionablePlans.filter { it.stage == "now" && themeOf(it)?.id != leadTheme?.id && themeOf(it) != null }
+                        .sortedWith(compareBy<Plan> { it.isCompleted() }.thenBy { it.sortOrder ?: Int.MAX_VALUE }.thenByDescending { it.createdAt })
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "同步推进",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.onSurfaceVariant,
+                        )
+                        HorizontalDivider(modifier = Modifier.weight(1f), thickness = 0.5.dp, color = colors.outlineVariant)
+                        Text(
+                            text = "+ 记一条",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    TodoHaptics.tap(view)
+                                    onOpenPlanEditor(Plan(id = "", title = "", parentId = null, stage = "now", weight = "secondary"))
+                                }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+
+                    val groupedOther = nowOtherItems.groupBy { themeOf(it) }
+                    val themeOrderIds = themes.map { it.id }
+                    otherThemesNow.forEachIndexed { themeIdx, theme ->
+                        val itemsInTheme = groupedOther[theme].orEmpty()
+                        val themeAccent = habitAccentColor(theme.color, studio.isDark, studio.terracotta)
+                        val directItems = itemsInTheme.filter { subThemeOf(it) == null }
+                        val groupedSubs = itemsInTheme.mapNotNull { p -> subThemeOf(p)?.let { it to p } }.groupBy({ it.first }, { it.second })
+                        val allThemeSubs = subThemesByTheme[theme.id].orEmpty()
+                        val orderedSubs = allThemeSubs.filter { it in groupedSubs.keys }
+                        val themeBranchKey = "now:parallel:${theme.id}"
+                        val themeCollapsed = collapsedBranches[themeBranchKey] == true
+
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        TodoHaptics.tick(view)
+                                        collapsedBranches[themeBranchKey] = !themeCollapsed
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (themeCollapsed) Icons.AutoMirrored.Rounded.KeyboardArrowRight else Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = if (themeCollapsed) "展开主题" else "收起主题",
+                                    tint = colors.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = theme.title,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            TodoHaptics.tap(view)
+                                            onOpenPlanEditor(theme)
+                                        },
+                                )
+                                Surface(shape = RoundedCornerShape(999.dp), color = studio.surfaceSubtle) {
+                                    Text(
+                                        text = "${itemsInTheme.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                    )
+                                }
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    text = "设主线",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = studio.terracotta,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            TodoHaptics.confirm(view)
+                                            onPinMainline(theme.id)
+                                        }
+                                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                                )
+                                Text(
+                                    text = "+子主题",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            TodoHaptics.tap(view)
+                                            onOpenPlanEditor(Plan(id = "", title = "", parentId = theme.id, pinned = true, stage = null))
+                                        }
+                                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                                )
+                                Text(
+                                    text = "+",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = colors.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            TodoHaptics.tap(view)
+                                            onOpenPlanEditor(Plan(id = "", title = "", parentId = theme.id, stage = "now", weight = "secondary"))
+                                        }
+                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                )
+                            }
+
+                            if (!themeCollapsed) {
+                                val totalChildren = directItems.size + orderedSubs.size
+                                val directIds = directItems.map { it.id }
+                                directItems.forEachIndexed { idx, plan ->
+                                    TreeBranchItem(isLast = idx == totalChildren - 1, lineColor = treeLineColor) {
+                                        TreePlanRow(
+                                            plan = plan,
+                                            accent = if (plan.color.isNotBlank()) habitAccentColor(plan.color, studio.isDark, themeAccent) else themeAccent,
+                                            showCustomDot = plan.color.isNotBlank() && plan.color != theme.color && plan.color != "pine",
+                                            canMoveUp = idx > 0,
+                                            onMoveUp = { TodoHaptics.tick(view); onMoveUp(plan.id, directIds) },
+                                            onToggleDone = { onToggleDone(plan.id) },
+                                            onEdit = { TodoHaptics.tap(view); onOpenPlanEditor(plan) },
+                                        )
+                                    }
+                                }
+                                orderedSubs.forEachIndexed { subIdx, sub ->
+                                    val subItems = groupedSubs[sub].orEmpty()
+                                    val subItemIds = subItems.map { it.id }
+                                    val subKey = "now:parallel:sub:${sub.id}"
+                                    val subCollapsed = collapsedBranches[subKey] == true
+                                    TreeBranchItem(isLast = directItems.size + subIdx == totalChildren - 1, lineColor = treeLineColor) {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable {
+                                                        TodoHaptics.tick(view)
+                                                        collapsedBranches[subKey] = !subCollapsed
+                                                    }
+                                                    .padding(vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (subCollapsed) Icons.AutoMirrored.Rounded.KeyboardArrowRight else Icons.Rounded.KeyboardArrowDown,
+                                                    contentDescription = null,
+                                                    tint = colors.onSurfaceVariant,
+                                                    modifier = Modifier.size(15.dp),
+                                                )
+                                                Text(
+                                                    text = sub.title,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = colors.onSurface,
+                                                    modifier = Modifier.clickable { TodoHaptics.tap(view); onOpenPlanEditor(sub) },
+                                                )
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = studio.terracotta.copy(alpha = if (studio.isDark) 0.16f else 0.10f),
+                                                ) {
+                                                    Text(
+                                                        text = "子主题 · ${subItems.size}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = studio.terracotta,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                    )
+                                                }
+                                                Spacer(Modifier.weight(1f))
+                                                Text(
+                                                    text = "+",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = colors.onSurfaceVariant,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .clickable {
+                                                            TodoHaptics.tap(view)
+                                                            onOpenPlanEditor(Plan(id = "", title = "", parentId = sub.id, stage = "now", weight = "secondary"))
+                                                        }
+                                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                                )
+                                            }
+                                            if (!subCollapsed) {
+                                                subItems.forEachIndexed { itemIdx, plan ->
+                                                    TreeBranchItem(isLast = itemIdx == subItems.lastIndex, lineColor = subTreeLineColor) {
+                                                        TreePlanRow(
+                                                            plan = plan,
+                                                            accent = if (plan.color.isNotBlank()) habitAccentColor(plan.color, studio.isDark, themeAccent) else themeAccent,
+                                                            showCustomDot = plan.color.isNotBlank() && plan.color != sub.color && plan.color != "pine",
+                                                            canMoveUp = itemIdx > 0,
+                                                            onMoveUp = { TodoHaptics.tick(view); onMoveUp(plan.id, subItemIds) },
+                                                            onToggleDone = { onToggleDone(plan.id) },
+                                                            onEdit = { TodoHaptics.tap(view); onOpenPlanEditor(plan) },
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Free-standing active plans (no theme needed)
+                    if (nowFree.isNotEmpty()) {
+                        val freeIds = nowFree.map { it.id }
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = "自由推进 · ${nowFree.size}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 3.dp),
+                            )
+                            nowFree.forEachIndexed { idx, plan ->
+                                TreePlanRow(
+                                    plan = plan,
+                                    accent = if (plan.color.isNotBlank()) habitAccentColor(plan.color, studio.isDark, studio.terracotta) else studio.terracotta,
+                                    showCustomDot = plan.color.isNotBlank() && plan.color != "pine",
+                                    canMoveUp = idx > 0,
+                                    onMoveUp = { TodoHaptics.tick(view); onMoveUp(plan.id, freeIds) },
+                                    onToggleDone = { onToggleDone(plan.id) },
+                                    onEdit = { TodoHaptics.tap(view); onOpenPlanEditor(plan) },
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
-            // 4. Quiet Queue Panel ("之后" + "未来") — Single calm container, zero nested boxes inside
+            // 3. Quiet Queue Panel ("之后" + "未来" — Grouped by Theme & Subtheme with rounded L-connectors)
             item(key = "period_queue") {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -1042,7 +1271,7 @@ internal fun PlanScreenContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         PeriodTreeSection(PERIOD_STAGES[1])
                         HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
@@ -1051,158 +1280,138 @@ internal fun PlanScreenContent(
                 }
             }
 
-            // 5. Quiet Unmounted Draft Pool ("未挂树草稿池")
+            // 4. Quiet Collapsible Draft Pool (collapsed when empty to keep vertical density high)
             item(key = "draft_pool_card") {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                TodoHaptics.tick(view)
+                                showDraftPool = !showDraftPool
+                            }
+                            .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Park,
+                            imageVector = if (showDraftPool || draftPool.isNotEmpty()) Icons.Rounded.KeyboardArrowDown else Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                             contentDescription = null,
                             tint = colors.onSurfaceVariant,
-                            modifier = Modifier.size(15.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "未挂树草稿池",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium,
+                            text = "草稿池 · ${draftPool.size}",
+                            style = MaterialTheme.typography.labelMedium,
                             color = colors.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = "${draftPool.size} 项",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.onSurfaceVariant,
                         )
                     }
 
-                    // Quick add directly into draft pool (supports free-standing parentId = null!)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = quickDraftText,
-                            onValueChange = { quickDraftText = it },
-                            placeholder = { Text("先记一条想法，稍后再挂上树…") },
-                            singleLine = true,
-                            colors = warmStudioTextFieldColors(),
-                            shape = RoundedCornerShape(12.dp),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(
-                                onDone = {
-                                    val clean = quickDraftText.trim()
-                                    if (clean.isNotEmpty()) {
-                                        TodoHaptics.confirm(view)
-                                        onQuickAddDraft(clean, defaultParentForNewPlan)
-                                        quickDraftText = ""
-                                    }
-                                },
-                            ),
-                            modifier = Modifier.weight(1f),
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (quickDraftText.isNotBlank()) colors.primary else studio.surfaceSubtle,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable(enabled = quickDraftText.isNotBlank()) {
-                                    val clean = quickDraftText.trim()
-                                    if (clean.isNotEmpty()) {
-                                        TodoHaptics.confirm(view)
-                                        onQuickAddDraft(clean, defaultParentForNewPlan)
-                                        quickDraftText = ""
-                                    }
-                                },
+                    if (showDraftPool || draftPool.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(
-                                text = "记入",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (quickDraftText.isNotBlank()) colors.onPrimary else colors.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            )
-                        }
-                    }
-
-                    if (draftPool.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            draftPool.forEach { draft ->
-                                val parentTheme = themeOf(draft)
-                                val parentSub = subThemeOf(draft)
-                                val done = draft.isCompleted()
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            TodoHaptics.tap(view)
-                                            onOpenPlanEditor(draft)
+                            OutlinedTextField(
+                                value = quickDraftText,
+                                onValueChange = { quickDraftText = it },
+                                placeholder = { Text("先记一条想法，稍后再挂上…") },
+                                singleLine = true,
+                                colors = warmStudioTextFieldColors(),
+                                shape = RoundedCornerShape(12.dp),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        val clean = quickDraftText.trim()
+                                        if (clean.isNotEmpty()) {
+                                            TodoHaptics.confirm(view)
+                                            onQuickAddDraft(clean, null)
+                                            quickDraftText = ""
                                         }
-                                        .padding(horizontal = 2.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    AnimatedTodoCheckbox(
-                                        checked = done,
-                                        checkedFillColor = studio.success,
-                                        checkmarkColor = contrastForegroundOn(studio.success),
-                                        uncheckedBorderColor = colors.outline,
-                                        onToggle = { onToggleDone(draft.id) },
-                                    )
-                                    Column(
+                                    },
+                                ),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (quickDraftText.isNotBlank()) colors.primary else studio.surfaceSubtle,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(enabled = quickDraftText.isNotBlank()) {
+                                        val clean = quickDraftText.trim()
+                                        if (clean.isNotEmpty()) {
+                                            TodoHaptics.confirm(view)
+                                            onQuickAddDraft(clean, null)
+                                            quickDraftText = ""
+                                        }
+                                    },
+                            ) {
+                                Text(
+                                    text = "记入",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (quickDraftText.isNotBlank()) colors.onPrimary else colors.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                )
+                            }
+                        }
+
+                        if (draftPool.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                draftPool.forEach { draft ->
+                                    val done = draft.isCompleted()
+                                    Row(
                                         modifier = Modifier
-                                            .weight(1f)
-                                            .padding(horizontal = 4.dp),
-                                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                TodoHaptics.tap(view)
+                                                onOpenPlanEditor(draft)
+                                            }
+                                            .padding(horizontal = 2.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
+                                        AnimatedTodoCheckbox(
+                                            checked = done,
+                                            checkedFillColor = studio.success,
+                                            checkmarkColor = contrastForegroundOn(studio.success),
+                                            uncheckedBorderColor = colors.outline,
+                                            onToggle = { onToggleDone(draft.id) },
+                                        )
                                         Text(
                                             text = draft.title,
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = if (done) colors.onSurfaceVariant.copy(alpha = 0.6f) else colors.onSurface,
                                             textDecoration = if (done) TextDecoration.LineThrough else TextDecoration.None,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(horizontal = 4.dp),
                                         )
-                                        val tagText = buildString {
-                                            if (activeTheme == null && parentTheme != null) append(parentTheme.title)
-                                            if (parentSub != null) {
-                                                if (isNotEmpty()) append(" / ")
-                                                append(parentSub.title)
-                                            }
-                                        }
-                                        if (tagText.isNotEmpty()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = studio.terracotta.copy(alpha = if (studio.isDark) 0.18f else 0.11f),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .clickable {
+                                                    TodoHaptics.tap(view)
+                                                    mountingPlan = draft
+                                                },
+                                        ) {
                                             Text(
-                                                text = tagText,
+                                                text = "挂入",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = colors.onSurfaceVariant,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = studio.terracotta,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                             )
                                         }
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = studio.terracotta.copy(alpha = if (studio.isDark) 0.18f else 0.11f),
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .clickable {
-                                                TodoHaptics.tap(view)
-                                                mountingPlan = draft
-                                            },
-                                    ) {
-                                        Text(
-                                            text = "挂树",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = studio.terracotta,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                        )
                                     }
                                 }
                             }
