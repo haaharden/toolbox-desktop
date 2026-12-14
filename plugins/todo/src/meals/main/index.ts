@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { CloudAdapter, CloudFiles, PluginHostContext } from '@toolbox/sdk'
+import { computeMealInputDigest } from '../../core/envelope'
 import { mealLabels, type Meal, type MealData, type MealType } from '../shared'
 import { data, decode, details, isHash, merge } from './model'
 
@@ -201,7 +202,9 @@ export class MealStore {
       if (old) {
         if (old.note === note && old.mealType === mealType && old.hash === hash) return current
         const a = old.analysis
-        const analysis = hash === old.hash && (note === old.note || !a?.inputVersion || a.confirmed) ? a : null
+        const nextDigest = computeMealInputDigest(hash, note)
+        const digestMatches = !a?.inputVersion || a.inputVersion === nextDigest
+        const analysis = hash === old.hash && (note === old.note || digestMatches || a?.confirmed) ? a : null
         return data(current.records.map(r => r.id === old.id ? { ...old, note, mealType, hash, analysis, updatedAt } : r))
       }
       const id = randomUUID().replaceAll('-', '')

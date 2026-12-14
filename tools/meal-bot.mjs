@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -8,6 +8,12 @@ import { setTimeout as delay } from 'node:timers/promises'
 const mealsDir = process.env.TOOLBOX_MEALS_DIR || join(process.env.APPDATA || '', 'ToolboxNext', 'plugins', 'todo', 'data', 'meals')
 const mealsFile = join(mealsDir, 'meals.json')
 const validRisks = new Set(['low', 'medium', 'high'])
+
+function computeMealInputDigest(photoHash, note) {
+  const hashPart = String(photoHash || '').trim().toLowerCase()
+  const notePart = String(note || '').replace(/\r\n?/g, '\n').trim().replace(/\s+/g, ' ')
+  return createHash('sha256').update(`${hashPart}\n${notePart}`, 'utf8').digest('hex')
+}
 
 async function loadMeals() {
   const raw = await readFile(mealsFile, 'utf8')
@@ -99,7 +105,7 @@ if (cmd === 'pending') {
     siboNotes,
     detailMarkdown,
     confirmed: rec.analysis?.confirmed === true,
-    inputVersion: null,
+    inputVersion: computeMealInputDigest(rec.hash, rec.note),
   }
   doc.records[idx] = { ...rec, analysis, updatedAt: Math.max(now, rec.updatedAt + 1) }
   doc.records.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))

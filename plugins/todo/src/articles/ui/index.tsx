@@ -39,7 +39,8 @@ function writeLocalProgress(articleId: string, progress: number) {
 
 function resolveSavedProgress(article: Article): number {
   const local = readLocalProgress(article.id)
-  if (local && local.t >= article.updatedAt) return local.p
+  const remoteTs = article.progressUpdatedAt ?? article.updatedAt
+  if (local && local.t >= remoteTs) return local.p
   return article.readProgress || local?.p || 0
 }
 

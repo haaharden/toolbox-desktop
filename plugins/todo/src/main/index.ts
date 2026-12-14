@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import type { DesktopPluginMain, PluginHostContext } from '@toolbox/sdk'
 import { ArticleStore } from '../articles/main'
+import { BotWebhookCoordinator } from '../coordinators/botWebhook'
 import { DietGuideStore } from '../diet/main'
 import { MealStore } from '../meals/main'
 import { pluginActions } from './actions'
@@ -9,9 +10,10 @@ import { TodoService } from './service'
 
 function createServices(ctx: PluginHostContext) {
   const todo = new TodoService(ctx)
+  const webhook = new BotWebhookCoordinator(ctx)
   const meals = new MealStore(ctx, join(ctx.dataDir, 'meals'))
   const diet = new DietGuideStore(ctx, join(ctx.dataDir, 'diet'))
-  const articles = new ArticleStore(ctx, join(ctx.dataDir, 'articles'))
+  const articles = new ArticleStore(ctx, join(ctx.dataDir, 'articles'), fetch, webhook)
   const rpc = {
     ...todo.rpc,
     listMeals: () => meals.list(),
@@ -35,8 +37,11 @@ function createServices(ctx: PluginHostContext) {
     listBotCommands: () => articles.listCommands(),
     submitBotCommand: (input: unknown) => articles.submitCommand(input),
     deleteBotCommand: (input: unknown) => articles.deleteCommand(input),
+    listEntityLinks: () => articles.listLinks(),
+    saveEntityLink: (input: unknown) => articles.saveLink(input),
+    deleteEntityLink: (input: unknown) => articles.deleteLink(input),
   }
-  return { todo, meals, diet, articles, rpc }
+  return { todo, meals, diet, articles, webhook, rpc }
 }
 
 let service: ReturnType<typeof createServices> | undefined
@@ -55,7 +60,10 @@ const entry: DesktopPluginMain = {
   async onDeactivate() {
     const active = service
     service = undefined
-    if (active) await Promise.all([active.todo.stop(), active.meals.stop(), active.diet.stop(), active.articles.stop()])
+    if (active) {
+      active.webhook.stop()
+      await Promise.all([active.todo.stop(), active.meals.stop(), active.diet.stop(), active.articles.stop()])
+    }
   },
   onHostActivity(activity) { service?.todo.hostActivity(activity) },
   cloud: () => {

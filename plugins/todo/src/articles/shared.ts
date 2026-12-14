@@ -1,3 +1,5 @@
+import type { EntityLink, ExtMap } from '../core/envelope'
+
 export type Article = {
   id: string
   title: string
@@ -10,9 +12,18 @@ export type Article = {
   readingMinutes: number
   read: boolean
   readProgress: number
+  progressUpdatedAt?: number
   createdAt: number
   updatedAt: number
   deletedAt: number | null
+  ext?: ExtMap
+}
+
+export type ArticleProgress = {
+  articleId: string
+  progress: number
+  anchor: string
+  updatedAt: number
 }
 
 export type BotCommandStatus = 'pending' | 'done' | 'failed'
@@ -33,6 +44,8 @@ export type ArticleData = {
   version: 1
   articles: Article[]
   commands: BotCommand[]
+  progresses: ArticleProgress[]
+  links: EntityLink[]
 }
 
 export const ARTICLE_ASSET_PREFIX = 'article-asset://'

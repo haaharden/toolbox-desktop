@@ -4,7 +4,9 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { CloudAdapter, CloudFiles, PluginHostContext } from '@toolbox/sdk'
-import { estimateReadingMinutes, type Article, type ArticleData, type BotCommand } from '../shared'
+import { normalizeExt, type EntityLink } from '../../core/envelope'
+import type { WebhookNotifier } from '../../core/ports'
+import { estimateReadingMinutes, type Article, type ArticleData, type ArticleProgress, type BotCommand } from '../shared'
 import { assetHash, assetMime, data, decode, details, isAssetName, merge } from './model'
 
 const maxBytes = 24 * 1024 * 1024
@@ -63,6 +65,7 @@ export class ArticleStore {
     private readonly ctx: PluginHostContext,
     private readonly dataDir: string,
     private readonly post: typeof fetch = fetch,
+    private readonly webhook?: WebhookNotifier,
   ) {
     this.file = join(dataDir, 'articles.json')
   }
@@ -150,23 +153,37 @@ export class ArticleStore {
   }
 
   async list(): Promise<Article[]> {
-    return (await this.load()).articles
+    const doc = await this.load()
+    const progressById = new Map(doc.progresses.map(p => [p.articleId, p]))
+    return doc.articles
       .filter(active)
+      .map(a => {
+        const p = progressById.get(a.id)
+        if (!p) return a
+        return { ...a, readProgress: p.progress, progressUpdatedAt: p.updatedAt }
+      })
       .sort((a, b) => Number(a.read) - Number(b.read) || b.createdAt - a.createdAt || a.id.localeCompare(b.id))
   }
 
   private async notifyPendingCommands(commands?: BotCommand[]) {
-    if (this.stopped || !this.ctx.secrets) return
+    if (this.stopped) return
+    const list = commands ?? (await this.load().catch(() => undefined))?.commands ?? []
+    const pending = list.filter(c => activeCmd(c) && c.status === 'pending')
+    if (!pending.length) return
+    const keys = pending.map(c => `${c.id}:${c.updatedAt}`)
+    if (this.webhook) {
+      await this.webhook.dispatch('bot_commands_pending', keys, {
+        count: pending.length,
+        commandIds: pending.map(c => c.id),
+      })
+      return
+    }
+    if (!this.ctx.secrets) return
     const url = (await this.ctx.secrets.get(webhookKey).catch(() => undefined))?.trim()
     if (!url) return
-    const list = commands ?? (await this.load().catch(() => undefined))?.commands ?? []
-    const candidates: { cmd: BotCommand; key: string }[] = []
-    for (const cmd of list) {
-      if (!activeCmd(cmd) || cmd.status !== 'pending') continue
-      const key = `${cmd.id}:${cmd.updatedAt}`
-      if (this.notifiedCommands.has(key)) continue
-      candidates.push({ cmd, key })
-    }
+    const candidates = pending
+      .map((cmd, i) => ({ cmd, key: keys[i]! }))
+      .filter(c => !this.notifiedCommands.has(c.key))
     if (!candidates.length) return
     candidates.forEach(c => this.notifiedCommands.add(c.key))
     try {
@@ -213,7 +230,7 @@ export class ArticleStore {
         completedAt: null,
         deletedAt: null,
       }
-      return data(current.articles, [saved, ...current.commands])
+      return data(current.articles, [saved, ...current.commands], current.progresses, current.links)
     })
     void this.notifyPendingCommands(nextDoc.commands)
     return saved
@@ -229,6 +246,69 @@ export class ArticleStore {
       return data(
         current.articles,
         current.commands.map(c => (c.id === id ? { ...c, updatedAt, deletedAt: updatedAt } : c)),
+        current.progresses,
+        current.links,
+      )
+    })
+  }
+
+  async listLinks(): Promise<EntityLink[]> {
+    return (await this.load()).links
+      .filter(l => l.deletedAt === null)
+      .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
+  }
+
+  async saveLink(value: unknown): Promise<EntityLink> {
+    const input = value as {
+      id?: string
+      fromKind?: unknown
+      fromId?: unknown
+      toKind?: unknown
+      toId?: unknown
+      rel?: unknown
+      note?: unknown
+      ext?: unknown
+    }
+    if (!input || typeof input !== 'object') throw Error('无效的关系参数')
+    const fromKind = typeof input.fromKind === 'string' ? input.fromKind.trim() : ''
+    const fromId = typeof input.fromId === 'string' ? input.fromId.trim() : ''
+    const toKind = typeof input.toKind === 'string' ? input.toKind.trim() : ''
+    const toId = typeof input.toId === 'string' ? input.toId.trim() : ''
+    const rel = typeof input.rel === 'string' ? input.rel.trim() : ''
+    if (!fromKind || !fromId || !toKind || !toId || !rel) throw Error('请完整填写实体关系')
+    const note = typeof input.note === 'string' ? input.note.replace(/\r\n?/g, '\n').trim() : ''
+    let saved!: EntityLink
+    await this.commit(async current => {
+      const now = Date.now()
+      const existing = input.id ? current.links.find(l => l.id === input.id) : undefined
+      if (existing) {
+        const updatedAt = Math.max(now, existing.updatedAt + 1)
+        saved = { ...existing, fromKind, fromId, toKind, toId, rel, note, updatedAt, deletedAt: null, ext: normalizeExt(input.ext ?? existing.ext) }
+        return data(current.articles, current.commands, current.progresses, current.links.map(l => l.id === existing.id ? saved : l))
+      }
+      saved = {
+        id: 'lnk_' + randomUUID().replaceAll('-', '').slice(0, 16),
+        fromKind, fromId, toKind, toId, rel, note,
+        createdAt: now, updatedAt: now, deletedAt: null,
+        ext: normalizeExt(input.ext),
+      }
+      return data(current.articles, current.commands, current.progresses, [...current.links, saved])
+    })
+    return saved
+  }
+
+  async deleteLink(value: unknown): Promise<void> {
+    const id = typeof value === 'string' ? value : (value as { id?: unknown } | null)?.id
+    if (typeof id !== 'string' || !id) throw Error('无效的关系标识')
+    await this.commit(async current => {
+      const existing = current.links.find(l => l.deletedAt === null && l.id === id)
+      if (!existing) return current
+      const stamp = Math.max(Date.now(), existing.updatedAt + 1)
+      return data(
+        current.articles,
+        current.commands,
+        current.progresses,
+        current.links.map(l => (l.id === id ? { ...l, updatedAt: stamp, deletedAt: stamp } : l)),
       )
     })
   }
@@ -268,7 +348,7 @@ export class ArticleStore {
           updatedAt,
           deletedAt: null,
         }
-        return data(current.articles.map(a => a.id === existing.id ? saved : a), current.commands)
+        return data(current.articles.map(a => a.id === existing.id ? saved : a), current.commands, current.progresses, current.links)
       }
       const id = 'art_' + randomUUID().replaceAll('-', '').slice(0, 16)
       saved = {
@@ -286,8 +366,9 @@ export class ArticleStore {
         createdAt: now,
         updatedAt: now,
         deletedAt: null,
+        ext: {},
       }
-      return data([...current.articles, saved], current.commands)
+      return data([...current.articles, saved], current.commands, current.progresses, current.links)
     })
     return saved
   }
@@ -301,24 +382,32 @@ export class ArticleStore {
       const existing = current.articles.find(a => active(a) && a.id === targetId)
       if (!existing || existing.read === nextRead) return current
       const updatedAt = Math.max(Date.now(), existing.updatedAt + 1)
-      return data(current.articles.map(a => a.id === targetId ? { ...a, read: nextRead, updatedAt } : a), current.commands)
+      return data(current.articles.map(a => a.id === targetId ? { ...a, read: nextRead, updatedAt } : a), current.commands, current.progresses, current.links)
     })
   }
 
   async setReadProgress(value: unknown): Promise<void> {
-    const input = value as { id?: unknown; progress?: unknown }
+    const input = value as { id?: unknown; progress?: unknown; anchor?: unknown }
     if (!input || typeof input.id !== 'string' || typeof input.progress !== 'number' || !Number.isFinite(input.progress)) {
       throw Error('参数无效')
     }
     const targetId = input.id
     const clamped = Math.round(Math.min(1, Math.max(0, input.progress)) * 10000) / 10000
+    const anchor = typeof input.anchor === 'string' ? input.anchor.trim() : ''
     await this.commit(async current => {
-      const existing = current.articles.find(a => active(a) && a.id === targetId)
-      if (!existing) return current
-      if (Math.abs(existing.readProgress - clamped) < 0.01 && clamped > 0 && clamped < 1) return current
-      if (existing.readProgress === clamped) return current
-      const updatedAt = Math.max(Date.now(), existing.updatedAt + 1)
-      return data(current.articles.map(a => a.id === targetId ? { ...a, readProgress: clamped, updatedAt } : a), current.commands)
+      const existingArticle = current.articles.find(a => active(a) && a.id === targetId)
+      if (!existingArticle) return current
+      const prev = current.progresses.find(p => p.articleId === targetId)
+      const prevVal = prev?.progress ?? existingArticle.readProgress
+      if (Math.abs(prevVal - clamped) < 0.01 && clamped > 0 && clamped < 1 && (prev?.anchor ?? '') === anchor) return current
+      if (prev && prev.progress === clamped && prev.anchor === anchor) return current
+      const updatedAt = Math.max(Date.now(), (prev?.updatedAt ?? 0) + 1)
+      const nextEntry: ArticleProgress = { articleId: targetId, progress: clamped, anchor, updatedAt }
+      const nextProgresses = prev
+        ? current.progresses.map(p => (p.articleId === targetId ? nextEntry : p))
+        : [...current.progresses, nextEntry]
+      // Decoupled state write: NEVER mutates Article.updatedAt so content/translation edits never collide with scroll progress!
+      return data(current.articles, current.commands, nextProgresses, current.links)
     })
   }
 
@@ -329,7 +418,7 @@ export class ArticleStore {
       const existing = current.articles.find(a => active(a) && a.id === id)
       if (!existing) return current
       const updatedAt = Math.max(Date.now(), existing.updatedAt + 1)
-      return data(current.articles.map(a => a.id === id ? { ...a, assets: [], updatedAt, deletedAt: updatedAt } : a), current.commands)
+      return data(current.articles.map(a => a.id === id ? { ...a, assets: [], updatedAt, deletedAt: updatedAt } : a), current.commands, current.progresses, current.links)
     })
   }
 

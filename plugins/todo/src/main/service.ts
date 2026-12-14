@@ -1,3 +1,4 @@
+import { watch, type FSWatcher } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import type { FocusHudHandle, HostActivity, PluginHostContext } from '@toolbox/sdk'
 import { dayKey, isClockTime, localZone, wallToEpoch } from '../dates'
@@ -27,6 +28,8 @@ export class TodoService {
   private reminderTimer?: ReturnType<typeof setTimeout>
   private backupTimer?: ReturnType<typeof setTimeout>
   private backupRun?: Promise<void>
+  private externalWatcher?: FSWatcher
+  private externalTimer?: ReturnType<typeof setTimeout>
   private ready = false
   private stopping = false
   private revision = 0
@@ -81,6 +84,15 @@ export class TodoService {
     })
     this.updateFocusHud()
     if (this.stopping) return
+    try {
+      this.externalWatcher = watch(this.ctx.dataDir, { persistent: false }, (_event, name) => {
+        if (this.stopping || !this.ready) return
+        if (name && !['todos.json', 'thoughts.json', 'journals.json', 'rewards.json'].includes(String(name))) return
+        if (this.externalTimer) clearTimeout(this.externalTimer)
+        this.externalTimer = setTimeout(() => { void this.mergeExternalDiskChanges() }, 250)
+      })
+      this.externalWatcher.on('error', () => { /* ignore Windows watcher errors */ })
+    } catch { /* ignore watcher setup failure */ }
     this.hostActivity('focus')
     this.ctx.registerHotkey('quick-add', 'Ctrl+Alt+N', () => {
       this.quickAdd++
@@ -96,6 +108,9 @@ export class TodoService {
     this.focusHud = undefined
     clearTimeout(this.reminderTimer)
     clearTimeout(this.backupTimer)
+    clearTimeout(this.externalTimer)
+    this.externalWatcher?.close()
+    this.externalWatcher = undefined
   }
 
   async stop() {
@@ -142,15 +157,44 @@ export class TodoService {
     return pending
   }
 
+  private async mergeExternalDiskChanges() {
+    if (!this.ready || this.stopping) return
+    await this.locked(async () => {
+      const now = this.clock()
+      const changes: Partial<Documents> = {}
+      const mergeKey = async <K extends DocumentKey>(key: K) => {
+        const external = await this.storage.readExternal(key)
+        if (!external) return
+        const merged = merge(key, this.docs[key], external, now)
+        if (!isDeepStrictEqual(this.docs[key], merged)) {
+          changes[key] = merged
+        } else {
+          this.storage.markSynced(key, this.docs[key])
+        }
+      }
+      for (const key of documentKeys) await mergeKey(key)
+      if (!Object.keys(changes).length) return
+      await this.storage.commit(changes)
+      this.docs = { ...this.docs, ...changes }
+      this.publish()
+      if (this.ctx.cloud?.active('todo') || this.ctx.cloud?.active('habits')) this.ctx.cloud.edited()
+    }).catch(() => { /* ignore transient external read errors */ })
+  }
+
   private async write(draft: Documents, settings: Settings, origin: ChangeOrigin, now: number) {
     const changes: Partial<Documents & { settings: Settings }> = {}
-    const writeDocument = <K extends DocumentKey>(key: K) => {
-      const previous = this.docs[key], next = draft[key]
+    const writeDocument = async <K extends DocumentKey>(key: K) => {
+      const external = origin === 'local' ? await this.storage.readExternal(key).catch(() => undefined) : undefined
+      const previous = this.docs[key]
+      let next = draft[key]
+      if (external) {
+        next = merge(key, next, external, now)
+      }
       if (isDeepStrictEqual(previous, next)) return
       const value = origin === 'local' ? merge(key, next, next, now) : next
       if (origin !== 'local' || !isDeepStrictEqual(previous, value)) changes[key] = value
     }
-    documentKeys.forEach(writeDocument)
+    for (const key of documentKeys) await writeDocument(key)
     if (!isDeepStrictEqual(this.settings, settings)) changes.settings = settings
     if (!Object.keys(changes).length) return false
     await this.storage.commit(changes)

@@ -4,7 +4,7 @@ import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { documentKeys, documents, record, settingsDecoder } from '../model'
-import type { Decoder, Documents, Settings } from '../model'
+import type { Decoder, DocumentKey, Documents, Settings } from '../model'
 import { defaultRewardData } from './rewards'
 
 const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
@@ -23,6 +23,7 @@ export class Storage {
   private readonly directoryKey: string
   private readonly backups: string
   private readonly pending: string
+  private readonly lastWritten = new Map<FileKey, string>()
 
   constructor(private readonly directory: string, private readonly onClose?: () => void) {
     this.directoryKey = process.platform === 'win32' ? resolve(directory).toLowerCase() : resolve(directory)
@@ -55,8 +56,27 @@ export class Storage {
 
   private async writeFiles(changes: Partial<Files>) {
     for (const key of fileKeys) {
-      if (changes[key] !== undefined) await this.atomic(join(this.directory, filename(key)), JSON.stringify(changes[key]) + '\n')
+      if (changes[key] !== undefined) {
+        const body = JSON.stringify(changes[key]) + '\n'
+        this.lastWritten.set(key, body)
+        await this.atomic(join(this.directory, filename(key)), body)
+      }
     }
+  }
+
+  async readExternal<K extends DocumentKey>(key: K): Promise<Files[K] | undefined> {
+    const path = join(this.directory, filename(key))
+    const raw = await readFile(path, 'utf8').catch(error => { if (missing(error)) return undefined; throw error })
+    if (raw === undefined || raw === this.lastWritten.get(key)) return undefined
+    try {
+      return decoders[key](JSON.parse(raw), key)
+    } catch {
+      return undefined
+    }
+  }
+
+  markSynced(key: FileKey, value: unknown) {
+    this.lastWritten.set(key, JSON.stringify(value) + '\n')
   }
 
   private async recoverPending() {
@@ -146,8 +166,13 @@ export class Storage {
       if (bytes !== undefined) {
         existing = true
         try {
-          const source = parseJson(bytes), decoded = decode(source)
-          return isDeepStrictEqual(source, decoded) ? decoded : changed(decoded)
+          const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+          const source = JSON.parse(text), decoded = decode(source)
+          if (isDeepStrictEqual(source, decoded)) {
+            this.lastWritten.set(key, text)
+            return decoded
+          }
+          return changed(decoded)
         } catch {
           this.assertOwner()
           renameSync(path, path + '.corrupt-' + randomUUID())

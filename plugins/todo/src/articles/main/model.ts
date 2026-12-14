@@ -1,4 +1,6 @@
-import type { Article, ArticleData, BotCommand, BotCommandStatus } from '../shared'
+import { normalizeExt, parseEntityLink, type EntityLink } from '../../core/envelope'
+import { compareAscii, mergeAllHeads, mergeAspectMap } from '../../core/syncCollection'
+import type { Article, ArticleData, ArticleProgress, BotCommand, BotCommandStatus } from '../shared'
 
 const validId = /^[a-zA-Z0-9_-]{1,48}$/
 const validAsset = /^[a-f0-9]{64}\.(jpg|jpeg|png|webp|gif)$/
@@ -22,6 +24,10 @@ export function assetMime(name: string): string {
 
 function requireValue(condition: unknown): asserts condition {
   if (!condition) throw Error('文章数据格式无效，已保留本机记录')
+}
+
+function clampProgress(value: number): number {
+  return Math.round(Math.min(1, Math.max(0, value)) * 10000) / 10000
 }
 
 function parseArticle(raw: Article): Article {
@@ -58,10 +64,11 @@ function parseArticle(raw: Article): Article {
     assets: raw.deletedAt === null ? [...new Set(raw.assets)] : [],
     readingMinutes: raw.readingMinutes,
     read: raw.read,
-    readProgress: Math.round((readProgress as number) * 10000) / 10000,
+    readProgress: clampProgress(readProgress as number),
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
     deletedAt: raw.deletedAt,
+    ext: normalizeExt((raw as { ext?: unknown }).ext),
   }
 }
 
@@ -93,13 +100,34 @@ function parseCommand(raw: unknown): BotCommand {
   }
 }
 
-const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
+function parseProgress(raw: unknown): ArticleProgress {
+  requireValue(raw && typeof raw === 'object' && !Array.isArray(raw))
+  const p = raw as Record<string, unknown>
+  requireValue(
+    typeof p.articleId === 'string' && validId.test(p.articleId) &&
+    typeof p.progress === 'number' && Number.isFinite(p.progress) && p.progress >= 0 && p.progress <= 1 &&
+    Number.isSafeInteger(p.updatedAt),
+  )
+  return {
+    articleId: p.articleId as string,
+    progress: clampProgress(p.progress as number),
+    anchor: typeof p.anchor === 'string' ? p.anchor.trim() : '',
+    updatedAt: p.updatedAt as number,
+  }
+}
 
-export function data(articles: Article[], commands: BotCommand[] = []): ArticleData {
+export function data(
+  articles: Article[],
+  commands: BotCommand[] = [],
+  progresses: ArticleProgress[] = [],
+  links: EntityLink[] = [],
+): ArticleData {
   return {
     version: 1,
-    articles: [...articles].sort((a, b) => compare(a.id, b.id)),
-    commands: [...commands].sort((a, b) => compare(a.id, b.id)),
+    articles: [...articles].sort((a, b) => compareAscii(a.id, b.id)),
+    commands: [...commands].sort((a, b) => compareAscii(a.id, b.id)),
+    progresses: [...progresses].sort((a, b) => compareAscii(a.articleId, b.articleId)),
+    links: [...links].sort((a, b) => compareAscii(a.id, b.id)),
   }
 }
 
@@ -107,7 +135,9 @@ export function decode(value: unknown): ArticleData {
   const d = value as ArticleData
   requireValue(d && d.version === 1 && Array.isArray(d.articles))
   const commands = Array.isArray(d.commands) ? d.commands.map(parseCommand) : []
-  return data(d.articles.map(parseArticle), commands)
+  const progresses = Array.isArray(d.progresses) ? d.progresses.map(parseProgress) : []
+  const links = Array.isArray(d.links) ? d.links.map(parseEntityLink) : []
+  return data(d.articles.map(parseArticle), commands, progresses, links)
 }
 
 function byArticle(a: Article, b: Article): number {
@@ -116,44 +146,43 @@ function byArticle(a: Article, b: Article): number {
     || (Number(a.read) - Number(b.read))
     || (a.readProgress - b.readProgress)
     || (a.createdAt - b.createdAt)
-    || compare(a.title, b.title)
-    || compare(a.contentMarkdown, b.contentMarkdown)
+    || compareAscii(a.title, b.title)
+    || compareAscii(a.contentMarkdown, b.contentMarkdown)
 }
 
 function byCommand(a: BotCommand, b: BotCommand): number {
   return (a.updatedAt - b.updatedAt)
     || (Number(a.deletedAt !== null) - Number(b.deletedAt !== null))
     || (Number(a.status !== 'pending') - Number(b.status !== 'pending'))
-    || compare(JSON.stringify(a), JSON.stringify(b))
+}
+
+function byProgress(a: ArticleProgress, b: ArticleProgress): number {
+  return (a.updatedAt - b.updatedAt)
+    || (a.progress - b.progress)
+    || compareAscii(a.anchor, b.anchor)
+}
+
+function byLink(a: EntityLink, b: EntityLink): number {
+  return (a.updatedAt - b.updatedAt)
+    || (Number(a.deletedAt !== null) - Number(b.deletedAt !== null))
 }
 
 export function merge(documents: ArticleData[]): ArticleData {
-  const versions = new Map<string, Article[]>()
-  const cmdVersions = new Map<string, BotCommand[]>()
-  for (const doc of documents) {
-    for (const item of doc.articles) {
-      let list = versions.get(item.id)
-      if (!list) {
-        list = []
-        versions.set(item.id, list)
-      }
-      list.push(item)
-    }
-    for (const cmd of doc.commands ?? []) {
-      let list = cmdVersions.get(cmd.id)
-      if (!list) {
-        list = []
-        cmdVersions.set(cmd.id, list)
-      }
-      list.push(cmd)
-    }
-  }
   return data(
-    Array.from(versions.values(), rows => {
-      const latest = rows.sort(byArticle).at(-1)!
-      return latest.deletedAt === null ? latest : { ...latest, assets: [] }
+    mergeAllHeads(documents.map(d => d.articles), {
+      getId: a => a.id,
+      compareWinner: byArticle,
+      normalizeWinner: latest => (latest.deletedAt === null ? latest : { ...latest, assets: [] }),
     }),
-    Array.from(cmdVersions.values(), rows => rows.sort(byCommand).at(-1)!),
+    mergeAllHeads(documents.map(d => d.commands ?? []), {
+      getId: c => c.id,
+      compareWinner: byCommand,
+    }),
+    mergeAspectMap(documents.map(d => d.progresses ?? []), p => p.articleId, byProgress),
+    mergeAllHeads(documents.map(d => d.links ?? []), {
+      getId: l => l.id,
+      compareWinner: byLink,
+    }),
   )
 }
 

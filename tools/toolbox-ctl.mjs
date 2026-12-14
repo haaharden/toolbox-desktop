@@ -6,7 +6,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -40,20 +40,49 @@ async function readJson(path, fallback) {
   return JSON.parse(raw)
 }
 
-async function writeAtomic(path, body) {
-  const temp = `${path}.${randomUUID()}.tmp`
-  try {
-    await writeFile(temp, body, { flush: true })
-    for (let i = 0; ; i++) {
-      try { await rename(temp, path); return }
-      catch (err) {
-        if (i >= 4 || !['EPERM', 'EACCES', 'EBUSY'].includes(err?.code ?? '')) throw err
-        await delay(20 * 2 ** i)
+async function withFileLock(targetPath, fn) {
+  const lockPath = `${targetPath}.lock`
+  let handle = null
+  for (let attempt = 0; attempt < 40; attempt++) {
+    try {
+      handle = await open(lockPath, 'wx')
+      await handle.writeFile(`${process.pid}:${Date.now()}`, 'utf8')
+      break
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err
+      const info = await stat(lockPath).catch(() => null)
+      if (info && Date.now() - info.mtimeMs > 30_000) {
+        await rm(lockPath, { force: true }).catch(() => {})
+        continue
       }
+      await delay(50 + Math.min(250, attempt * 20))
     }
-  } finally {
-    await rm(temp, { force: true })
   }
+  if (!handle) throw Error(`Timed out acquiring lock: ${lockPath}`)
+  try {
+    return await fn()
+  } finally {
+    await handle.close().catch(() => {})
+    await rm(lockPath, { force: true }).catch(() => {})
+  }
+}
+
+async function writeAtomic(path, body) {
+  await withFileLock(path, async () => {
+    const temp = `${path}.${randomUUID()}.tmp`
+    try {
+      await writeFile(temp, body, { flush: true })
+      for (let i = 0; ; i++) {
+        try { await rename(temp, path); return }
+        catch (err) {
+          if (i >= 4 || !['EPERM', 'EACCES', 'EBUSY'].includes(err?.code ?? '')) throw err
+          await delay(20 * 2 ** i)
+        }
+      }
+    } finally {
+      await rm(temp, { force: true })
+    }
+  })
 }
 
 async function readStdin() {
@@ -65,6 +94,12 @@ async function readStdin() {
 function getFlag(args, name) {
   const idx = args.indexOf(name)
   return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : undefined
+}
+
+function computeMealInputDigest(photoHash, note) {
+  const hashPart = String(photoHash || '').trim().toLowerCase()
+  const notePart = String(note || '').replace(/\r\n?/g, '\n').trim().replace(/\s+/g, ' ')
+  return createHash('sha256').update(`${hashPart}\n${notePart}`, 'utf8').digest('hex')
 }
 
 function estimateReadingMinutes(markdown) {
@@ -545,7 +580,7 @@ if (domain === 'summary') {
       siboNotes: String(input.siboNotes || '').trim(),
       detailMarkdown: String(input.detailMarkdown || '').trim(),
       confirmed: rec.analysis?.confirmed === true,
-      inputVersion: null,
+      inputVersion: computeMealInputDigest(rec.hash, rec.note),
     }
     doc.records[idx] = { ...rec, analysis, updatedAt: Math.max(now, rec.updatedAt + 1) }
     doc.records.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
@@ -653,9 +688,11 @@ if (domain === 'summary') {
   }
 } else if (domain === 'articles') {
   await mkdir(articlesDir, { recursive: true })
-  const doc = await readJson(articlesFile, { version: 1, articles: [], commands: [] })
+  const doc = await readJson(articlesFile, { version: 1, articles: [], commands: [], progresses: [], links: [] })
   if (!Array.isArray(doc.articles)) doc.articles = []
   if (!Array.isArray(doc.commands)) doc.commands = []
+  if (!Array.isArray(doc.progresses)) doc.progresses = []
+  if (!Array.isArray(doc.links)) doc.links = []
 
   if (subcmd === 'list') {
     let rows = doc.articles.filter(a => a.deletedAt === null)
@@ -757,9 +794,11 @@ if (domain === 'summary') {
   }
 } else if (domain === 'commands') {
   await mkdir(articlesDir, { recursive: true })
-  const doc = await readJson(articlesFile, { version: 1, articles: [], commands: [] })
+  const doc = await readJson(articlesFile, { version: 1, articles: [], commands: [], progresses: [], links: [] })
   if (!Array.isArray(doc.articles)) doc.articles = []
   if (!Array.isArray(doc.commands)) doc.commands = []
+  if (!Array.isArray(doc.progresses)) doc.progresses = []
+  if (!Array.isArray(doc.links)) doc.links = []
 
   if (subcmd === 'pending') {
     const pending = doc.commands
@@ -833,6 +872,50 @@ if (domain === 'summary') {
     console.log(JSON.stringify({ ok: true, id }))
   } else {
     throw Error('Usage: toolbox-ctl commands <pending|list|add|done|fail|delete>')
+  }
+} else if (domain === 'links') {
+  await mkdir(articlesDir, { recursive: true })
+  const doc = await readJson(articlesFile, { version: 1, articles: [], commands: [], progresses: [], links: [] })
+  if (!Array.isArray(doc.articles)) doc.articles = []
+  if (!Array.isArray(doc.commands)) doc.commands = []
+  if (!Array.isArray(doc.progresses)) doc.progresses = []
+  if (!Array.isArray(doc.links)) doc.links = []
+  if (subcmd === 'list') {
+    const rows = doc.links.filter(l => l.deletedAt === null).sort((a, b) => b.createdAt - a.createdAt)
+    console.log(JSON.stringify(rows, null, 2))
+  } else if (subcmd === 'add') {
+    const fromKind = (getFlag(rest, '--from-kind') || '').trim()
+    const fromId = (getFlag(rest, '--from-id') || '').trim()
+    const toKind = (getFlag(rest, '--to-kind') || '').trim()
+    const toId = (getFlag(rest, '--to-id') || '').trim()
+    const rel = (getFlag(rest, '--rel') || 'references').trim()
+    const note = (getFlag(rest, '--note') || '').trim()
+    if (!fromKind || !fromId || !toKind || !toId) {
+      throw Error('Usage: toolbox-ctl links add --from-kind <k> --from-id <id> --to-kind <k> --to-id <id> [--rel references] [--note "..."]')
+    }
+    const now = Date.now()
+    const created = {
+      id: `lnk_${randomUUID().replaceAll('-', '').slice(0, 16)}`,
+      fromKind, fromId, toKind, toId, rel, note,
+      createdAt: now, updatedAt: now, deletedAt: null, ext: {},
+    }
+    doc.version = 1
+    doc.links.push(created)
+    doc.links.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    await writeAtomic(articlesFile, JSON.stringify(doc))
+    console.log(JSON.stringify({ ok: true, link: created }))
+  } else if (subcmd === 'delete') {
+    const id = rest[0]
+    if (!id) throw Error('Usage: toolbox-ctl links delete <id>')
+    const idx = doc.links.findIndex(l => l.id === id && l.deletedAt === null)
+    if (idx < 0) throw Error(`Link not found: ${id}`)
+    const stamp = Math.max(Date.now(), (doc.links[idx].updatedAt || 0) + 1)
+    doc.links[idx] = { ...doc.links[idx], updatedAt: stamp, deletedAt: stamp }
+    doc.version = 1
+    await writeAtomic(articlesFile, JSON.stringify(doc))
+    console.log(JSON.stringify({ ok: true, id }))
+  } else {
+    throw Error('Usage: toolbox-ctl links <list|add|delete>')
   }
 } else if (domain === 'precheck-all') {
   const mealsDoc = await readJson(mealsFile, { version: 1, records: [] })
