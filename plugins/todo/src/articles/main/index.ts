@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { watch, type FSWatcher } from 'node:fs'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { CloudAdapter, CloudFiles, PluginHostContext } from '@toolbox/sdk'
@@ -59,6 +59,7 @@ export class ArticleStore {
   private watcher?: FSWatcher
   private watchTimer?: ReturnType<typeof setTimeout>
   private lastWrittenBody = ''
+  private cache?: { ino: number; mtimeMs: number; size: number; doc: ArticleData; body: string }
   private readonly notifiedCommands = new Set<string>()
 
   constructor(
@@ -98,13 +99,24 @@ export class ArticleStore {
 
   private async handleExternalChange() {
     if (this.stopped) return
+    const info = await stat(this.file).catch(() => undefined)
+    if (!info) return
+    if (this.cache && info.ino > 0 && info.ino === this.cache.ino
+      && info.mtimeMs === this.cache.mtimeMs && info.size === this.cache.size) {
+      return
+    }
     const raw = await read(this.file)
     if (!raw) return
     const text = raw.toString('utf8')
-    if (text === this.lastWrittenBody) return
+    if (text === this.lastWrittenBody) {
+      if (this.cache) this.cache = { ...this.cache, ino: info.ino, mtimeMs: info.mtimeMs, size: info.size }
+      return
+    }
     try {
-      decode(JSON.parse(text))
+      const doc = decode(JSON.parse(text))
+      const body = JSON.stringify(doc)
       this.lastWrittenBody = text
+      this.cache = { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, doc, body }
       this.ctx.emit('articlesChanged', null)
       if (this.ctx.cloud?.active('articles')) this.ctx.cloud.edited()
     } catch {
@@ -113,19 +125,41 @@ export class ArticleStore {
   }
 
   private async load(): Promise<ArticleData> {
+    const info = await stat(this.file).catch(error => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+      throw error
+    })
+    if (!info) {
+      this.cache = undefined
+      return data([])
+    }
+    if (this.cache && info.ino > 0 && info.ino === this.cache.ino
+      && info.mtimeMs === this.cache.mtimeMs && info.size === this.cache.size) {
+      return this.cache.doc
+    }
     const raw = await read(this.file)
-    return raw ? decode(JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(raw))) : data([])
+    if (!raw) {
+      this.cache = undefined
+      return data([])
+    }
+    const text = new TextDecoder('utf8', { fatal: true }).decode(raw)
+    const doc = decode(JSON.parse(text))
+    this.cache = { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, doc, body: JSON.stringify(doc) }
+    return doc
   }
 
   private commit(change: (current: ArticleData) => Promise<ArticleData>, check?: () => void) {
     if (this.stopped) return Promise.reject(Error('文章模块已关闭'))
     const run = this.tail.then(async () => {
       const current = await this.load()
+      const currentBody = this.cache?.doc === current ? this.cache.body : JSON.stringify(current)
       const next = await change(current)
       const body = JSON.stringify(next)
-      if (body !== JSON.stringify(current)) {
+      if (body !== currentBody) {
         this.lastWrittenBody = body
         await replace(this.file, body, check)
+        const info = await stat(this.file).catch(() => undefined)
+        this.cache = info ? { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, doc: next, body } : undefined
         if (!check && this.ctx.cloud?.active('articles')) this.ctx.cloud.edited()
         this.ctx.emit('articlesChanged', null)
       }

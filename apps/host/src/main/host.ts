@@ -135,8 +135,21 @@ export function showHostNotification(
   return notification
 }
 
+function configureLeanChromium() {
+  if (app.isReady()) return
+  // Toolbox is a flat 2D productivity app; disabling GPU compositing and folding
+  // the software compositor in-process removes the separate ~200MB Chromium GPU process.
+  app.disableHardwareAcceleration()
+  app.commandLine.appendSwitch('in-process-gpu')
+  app.commandLine.appendSwitch('disable-features', 'SpareRendererForSitePerProcess,BackForwardCache,MediaRouter')
+  app.commandLine.appendSwitch('disable-background-networking')
+  app.commandLine.appendSwitch('disable-component-update')
+  app.commandLine.appendSwitch('js-flags', '--max-old-space-size=96')
+}
+
 export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins, dist = import.meta.dirname) {
   if (!app.requestSingleInstanceLock()) { app.quit(); return }
+  configureLeanChromium()
   app.setAppUserModelId(APP_USER_MODEL_ID)
   registerSchemes()
   void registerWindowsAumid(dist)
@@ -335,7 +348,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     })
   })
 
-  installProtocols(join(dist, 'renderer'))
+  installProtocols(join(dist, 'renderer'), root)
   open = show
   const readyToShow = new Promise<void>(resolve => { win.window.once('ready-to-show', resolve) })
   const startup = cloud.load().then(() => manager.start()).then(async () => {

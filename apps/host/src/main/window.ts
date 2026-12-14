@@ -61,7 +61,14 @@ export function createWindow(dist: string, root: string, saved: SavedWindow, cha
     ...bounds, minWidth, minHeight, show: false, frame: false, thickFrame: true,
     alwaysOnTop: false, skipTaskbar: false, resizable: true, maximizable: true, fullscreenable: true,
     backgroundColor: backgroundColor(), title: 'Toolbox Next', icon: join(dist, 'icon.png'),
-    webPreferences: { preload: join(dist, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
+    webPreferences: {
+      preload: join(dist, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: false,
+      backgroundThrottling: true,
+    },
   })
   const initial = window.getNormalBounds()
   if (!isWorkAreaBounds(initial, screen.getDisplayMatching(initial).workArea)) bounds = restoreBounds(initial)
@@ -74,9 +81,36 @@ export function createWindow(dist: string, root: string, saved: SavedWindow, cha
     if (input.type === 'keyDown' && !input.isAutoRepeat) toggleFullscreen()
   })
 
+  let idleTrimTimer: ReturnType<typeof setTimeout> | undefined
+  function cancelIdleTrim() {
+    if (idleTrimTimer) {
+      clearTimeout(idleTrimTimer)
+      idleTrimTimer = undefined
+    }
+  }
+  function scheduleIdleTrim() {
+    cancelIdleTrim()
+    idleTrimTimer = setTimeout(() => {
+      idleTrimTimer = undefined
+      if (window.isDestroyed() || !window.isMinimized()) return
+      try {
+        window.webContents.navigationHistory?.clear()
+        void window.webContents.session.clearHostResolverCache().catch(() => {})
+        void window.webContents.session.clearCache().catch(() => {})
+      } catch { /* ignore trim errors */ }
+    }, 10_000)
+  }
+
   const repaint = () => window.setBackgroundColor(backgroundColor())
   nativeTheme.on('updated', repaint)
-  window.once('closed', () => nativeTheme.off('updated', repaint))
+  window.once('closed', () => {
+    cancelIdleTrim()
+    nativeTheme.off('updated', repaint)
+  })
+  window.on('minimize', scheduleIdleTrim)
+  window.on('restore', cancelIdleTrim)
+  window.on('show', cancelIdleTrim)
+  window.on('focus', cancelIdleTrim)
   window.on('move', rememberBounds)
   window.on('resize', rememberBounds)
   window.on('maximize', stateChanged)
@@ -154,6 +188,6 @@ export function createWindow(dist: string, root: string, saved: SavedWindow, cha
       if (process.platform !== 'win32' && !window.isVisible()) window.show()
       window.focus()
     },
-    async stop() { clearTimeout(saveTimer); await save() },
+    async stop() { cancelIdleTrim(); clearTimeout(saveTimer); await save() },
   }
 }

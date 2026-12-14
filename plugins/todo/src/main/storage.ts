@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { renameSync, unlinkSync } from 'node:fs'
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { documentKeys, documents, record, settingsDecoder } from '../model'
@@ -24,6 +24,7 @@ export class Storage {
   private readonly backups: string
   private readonly pending: string
   private readonly lastWritten = new Map<FileKey, string>()
+  private readonly lastStat = new Map<FileKey, { ino: number; mtimeMs: number; size: number }>()
 
   constructor(private readonly directory: string, private readonly onClose?: () => void) {
     this.directoryKey = process.platform === 'win32' ? resolve(directory).toLowerCase() : resolve(directory)
@@ -54,20 +55,36 @@ export class Storage {
     } finally { await rm(temp, { force: true }) }
   }
 
+  private async recordStat(key: FileKey, path: string) {
+    const info = await stat(path).catch(() => undefined)
+    if (info) this.lastStat.set(key, { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size })
+  }
+
   private async writeFiles(changes: Partial<Files>) {
     for (const key of fileKeys) {
       if (changes[key] !== undefined) {
         const body = JSON.stringify(changes[key]) + '\n'
+        const path = join(this.directory, filename(key))
         this.lastWritten.set(key, body)
-        await this.atomic(join(this.directory, filename(key)), body)
+        await this.atomic(path, body)
+        await this.recordStat(key, path)
       }
     }
   }
 
   async readExternal<K extends DocumentKey>(key: K): Promise<Files[K] | undefined> {
     const path = join(this.directory, filename(key))
+    const info = await stat(path).catch(error => { if (missing(error)) return undefined; throw error })
+    if (!info) return undefined
+    const prev = this.lastStat.get(key)
+    if (prev && info.ino > 0 && info.ino === prev.ino && info.mtimeMs === prev.mtimeMs && info.size === prev.size) {
+      return undefined
+    }
     const raw = await readFile(path, 'utf8').catch(error => { if (missing(error)) return undefined; throw error })
-    if (raw === undefined || raw === this.lastWritten.get(key)) return undefined
+    if (raw === undefined || raw === this.lastWritten.get(key)) {
+      this.lastStat.set(key, { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size })
+      return undefined
+    }
     try {
       return decoders[key](JSON.parse(raw), key)
     } catch {
@@ -170,6 +187,7 @@ export class Storage {
           const source = JSON.parse(text), decoded = decode(source)
           if (isDeepStrictEqual(source, decoded)) {
             this.lastWritten.set(key, text)
+            await this.recordStat(key, path)
             return decoded
           }
           return changed(decoded)

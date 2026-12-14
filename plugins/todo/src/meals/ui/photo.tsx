@@ -6,19 +6,25 @@ import type { Meal } from '../shared'
 
 type PhotoProps = Pick<PluginUIProps, 'invoke'> & { hash: Meal['hash'] }
 const jpegUrl = (jpeg: string) => 'data:image/jpeg;base64,' + jpeg
+const supportsToolboxMedia = () => typeof location !== 'undefined' && location.protocol === 'toolbox:'
+const mealHashRe = /^[a-f0-9]{64}$/
 
 function usePhoto({ hash, invoke }: PhotoProps) {
+  const directUrl = hash && mealHashRe.test(hash) && supportsToolboxMedia()
+    ? `toolbox://host/media/meals/${hash}.jpg`
+    : undefined
   const [image, setImage] = useState<{ hash: string; src: string }>()
   useEffect(() => {
-    if (!hash) return
+    if (!hash || directUrl) return
     let live = true
     void invoke('mealPhoto', hash).then(data => {
       if (live) setImage({ hash, src: jpegUrl(data as string) })
     }, () => { if (live) setImage({ hash, src: '' }) })
     return () => { live = false }
-  }, [hash, invoke])
+  }, [hash, directUrl, invoke])
+  const failedDirect = directUrl !== undefined && image?.hash === hash && image.src === ''
   return {
-    src: !hash ? '' : image?.hash === hash ? image.src : undefined,
+    src: !hash ? '' : directUrl && !failedDirect ? directUrl : image?.hash === hash ? image.src : undefined,
     fail: () => { if (hash) setImage({ hash, src: '' }) },
   }
 }

@@ -17,22 +17,50 @@ const types: Record<string, string> = {
 }
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-export function installProtocols(renderer: string) {
+const mealMediaRe = /^media\/meals\/([a-f0-9]{64})\.jpg$/
+const articleMediaRe = /^media\/articles\/(a-[a-f0-9]{64}\.(jpg|jpeg|png|webp|gif))$/
+
+export function installProtocols(renderer: string, userData?: string) {
   protocol.handle('toolbox', async request => {
     const url = new URL(request.url)
     const name = url.pathname.slice(1)
-    if (request.method === 'GET' && url.host === 'host' && !url.username && !url.password
-      && /^(?:index\.html|assets\/[a-z0-9_@+-][a-z0-9_@+.-]*)$/i.test(name)) {
-      try {
-        const bytes = await readFile(join(renderer, name))
-        const ext = name.split('.').at(-1)!.toLowerCase()
-        const immutable = name.startsWith('assets/') && /-[A-Za-z0-9_-]{8}\.[^/]+$/.test(name)
-        return new Response(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), { headers: {
-          'Content-Type': types[ext] ?? 'application/octet-stream',
-          'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': csp,
-          'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
-        } })
-      } catch { /* 404 */ }
+    if (request.method === 'GET' && url.host === 'host' && !url.username && !url.password) {
+      if (/^(?:index\.html|assets\/[a-z0-9_@+-][a-z0-9_@+.-]*)$/i.test(name)) {
+        try {
+          const bytes = await readFile(join(renderer, name))
+          const ext = name.split('.').at(-1)!.toLowerCase()
+          const immutable = name.startsWith('assets/') && /-[A-Za-z0-9_-]{8}\.[^/]+$/.test(name)
+          return new Response(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), { headers: {
+            'Content-Type': types[ext] ?? 'application/octet-stream',
+            'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': csp,
+            'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+          } })
+        } catch { /* 404 */ }
+      } else if (userData) {
+        const mealMatch = mealMediaRe.exec(name)
+        const articleMatch = mealMatch ? null : articleMediaRe.exec(name)
+        if (mealMatch) {
+          try {
+            const bytes = await readFile(join(userData, 'plugins', 'todo', 'meals', `${mealMatch[1]}.jpg`))
+            return new Response(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), { headers: {
+              'Content-Type': 'image/jpeg',
+              'X-Content-Type-Options': 'nosniff',
+              'Cache-Control': 'public, max-age=31536000, immutable',
+            } })
+          } catch { /* 404 */ }
+        } else if (articleMatch) {
+          try {
+            const filename = articleMatch[1]!
+            const ext = articleMatch[2]!.toLowerCase()
+            const bytes = await readFile(join(userData, 'plugins', 'todo', 'articles', filename))
+            return new Response(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), { headers: {
+              'Content-Type': types[ext] ?? 'application/octet-stream',
+              'X-Content-Type-Options': 'nosniff',
+              'Cache-Control': 'public, max-age=31536000, immutable',
+            } })
+          } catch { /* 404 */ }
+        }
+      }
     }
     return new Response(null, { status: 404 })
   })

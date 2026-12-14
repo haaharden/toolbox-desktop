@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { CloudAdapter, CloudFiles, PluginHostContext } from '@toolbox/sdk'
@@ -59,6 +59,7 @@ export class MealStore {
   private stopped = false
   private readonly file: string
   private readonly notified = new Set<string>()
+  private cache?: { ino: number; mtimeMs: number; size: number; doc: MealData; body: string }
   constructor(
     private readonly ctx: PluginHostContext,
     private readonly dataDir: string,
@@ -74,8 +75,27 @@ export class MealStore {
   }
 
   private async load(): Promise<MealData> {
+    const info = await stat(this.file).catch(error => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+      throw error
+    })
+    if (!info) {
+      this.cache = undefined
+      return data([])
+    }
+    if (this.cache && info.ino > 0 && info.ino === this.cache.ino
+      && info.mtimeMs === this.cache.mtimeMs && info.size === this.cache.size) {
+      return this.cache.doc
+    }
     const raw = await read(this.file)
-    return raw ? decode(JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(raw))) : data([])
+    if (!raw) {
+      this.cache = undefined
+      return data([])
+    }
+    const text = new TextDecoder('utf8', { fatal: true }).decode(raw)
+    const doc = decode(JSON.parse(text))
+    this.cache = { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, doc, body: JSON.stringify(doc) }
+    return doc
   }
   // A sync may wait on the network while edits continue. Serialize only local
   // commits and reject a stale snapshot before the atomic file replacement.
@@ -83,10 +103,13 @@ export class MealStore {
     if (this.stopped) return Promise.reject(Error('饮食记录已关闭'))
     const run = this.tail.then(async () => {
       const current = await this.load()
+      const currentBody = this.cache?.doc === current ? this.cache.body : JSON.stringify(current)
       const next = await change(current)
       const body = JSON.stringify(next)
-      if (body !== JSON.stringify(current)) {
+      if (body !== currentBody) {
         await replace(this.file, body, check)
+        const info = await stat(this.file).catch(() => undefined)
+        this.cache = info ? { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, doc: next, body } : undefined
         if (!check && this.ctx.cloud?.active('meals')) this.ctx.cloud.edited()
         this.ctx.emit('mealsChanged', null)
       }

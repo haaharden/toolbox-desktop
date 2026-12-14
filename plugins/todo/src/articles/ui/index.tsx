@@ -128,6 +128,10 @@ function ArticleImage({
       return
     }
     const filename = src.slice(ARTICLE_ASSET_PREFIX.length)
+    if (typeof location !== 'undefined' && location.protocol === 'toolbox:' && /^a-[a-f0-9]{64}\.(jpg|jpeg|png|webp|gif)$/.test(filename)) {
+      setResolvedUrl(`toolbox://host/media/articles/${filename}`)
+      return
+    }
     void invoke('articleAsset', filename)
       .then(result => {
         if (!active) return
@@ -152,6 +156,9 @@ function ArticleImage({
     <img
       src={resolvedUrl}
       alt={alt}
+      loading="lazy"
+      decoding="async"
+      onError={() => setFailed(true)}
       onClick={() => onZoom(resolvedUrl, alt)}
       className="block max-h-[540px] w-full cursor-zoom-in rounded-xl border border-solid object-contain transition-opacity hover:opacity-95"
       style={{ borderColor: border }}
