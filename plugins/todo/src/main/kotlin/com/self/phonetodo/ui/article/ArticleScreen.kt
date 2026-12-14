@@ -1,5 +1,6 @@
 package com.self.phonetodo.ui.article
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
@@ -7,6 +8,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,12 +52,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +70,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
@@ -87,8 +95,38 @@ import com.self.phonetodo.ui.components.TodoPageLayout
 import com.self.phonetodo.ui.theme.LocalStudioColors
 import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private const val ARTICLE_PROGRESS_PREFS = "toolbox_article_read_progress"
+
+private fun readLocalArticleProgress(context: Context, articleId: String): Pair<Float, Long>? {
+    val prefs = context.getSharedPreferences(ARTICLE_PROGRESS_PREFS, Context.MODE_PRIVATE)
+    if (!prefs.contains("p_$articleId")) return null
+    val p = prefs.getFloat("p_$articleId", 0f).coerceIn(0f, 1f)
+    val t = prefs.getLong("t_$articleId", 0L)
+    return p to t
+}
+
+private fun writeLocalArticleProgress(context: Context, articleId: String, progress: Float) {
+    val clamped = progress.coerceIn(0f, 1f)
+    context.getSharedPreferences(ARTICLE_PROGRESS_PREFS, Context.MODE_PRIVATE)
+        .edit()
+        .putFloat("p_$articleId", clamped)
+        .putLong("t_$articleId", System.currentTimeMillis())
+        .apply()
+}
+
+private fun resolveArticleProgress(context: Context, article: Article): Float {
+    val local = readLocalArticleProgress(context, article.id)
+    if (local != null && local.second >= article.updatedAt) return local.first
+    val synced = article.readProgress.toFloat().coerceIn(0f, 1f)
+    return if (synced > 0f) synced else (local?.first ?: 0f)
+}
 
 private enum class ArticleFilter(val label: String) {
     ALL("全部"),
@@ -151,9 +189,12 @@ fun ArticleScreen(
     bottomPadding: Dp = 108.dp,
     resolveAssetFile: (String) -> File?,
     onToggleRead: (Article) -> Unit,
+    onSaveReadProgress: (Article, Double) -> Unit = { _, _ -> },
     onDeleteArticle: (Article) -> Unit,
     onOpenBotCommandSheet: () -> Unit = {},
+    onReaderOpenChanged: (Boolean) -> Unit = {},
 ) {
+    val context = LocalContext.current
     val view = LocalView.current
     val colors = MaterialTheme.colorScheme
     val studio = LocalStudioColors.current
@@ -162,9 +203,19 @@ fun ArticleScreen(
     var paper by rememberSaveable { mutableStateOf(if (studio.isDark) ReaderPaper.DARK else ReaderPaper.WARM) }
     var useSerif by rememberSaveable { mutableStateOf(true) }
     var langMode by rememberSaveable { mutableStateOf(ArticleLangMode.ZH) }
+    var progressRevision by remember { mutableIntStateOf(0) }
 
     val selectedArticle = remember(articles, selectedArticleId) {
         selectedArticleId?.let { id -> articles.firstOrNull { it.id == id } }
+    }
+
+    val latestOnReaderOpenChanged by rememberUpdatedState(onReaderOpenChanged)
+    LaunchedEffect(selectedArticle != null) {
+        latestOnReaderOpenChanged(selectedArticle != null)
+        if (selectedArticle == null) progressRevision++
+    }
+    DisposableEffect(Unit) {
+        onDispose { latestOnReaderOpenChanged(false) }
     }
 
     if (selectedArticle != null) {
@@ -181,6 +232,7 @@ fun ArticleScreen(
             onToggleSerif = { useSerif = !useSerif },
             onSelectLangMode = { langMode = it },
             onToggleRead = { onToggleRead(selectedArticle) },
+            onSaveReadProgress = { p -> onSaveReadProgress(selectedArticle, p) },
             onDelete = {
                 onDeleteArticle(selectedArticle)
                 selectedArticleId = null
@@ -377,11 +429,22 @@ fun ArticleScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                                     ) {
+                                        val savedPct = remember(article.id, article.updatedAt, article.readProgress, progressRevision) {
+                                            (resolveArticleProgress(context, article) * 100f).roundToInt()
+                                        }
                                         Text(
                                             text = "约 ${article.readingMinutes} 分钟",
                                             fontSize = 11.5.sp,
                                             color = colors.onSurfaceVariant.copy(alpha = 0.72f),
                                         )
+                                        if (!article.read && savedPct in 3..97) {
+                                            Text(
+                                                text = "读到 $savedPct%",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = studio.terracotta.copy(alpha = 0.85f),
+                                            )
+                                        }
                                         if (hasZh) {
                                             Surface(
                                                 shape = RoundedCornerShape(5.dp),
@@ -758,17 +821,104 @@ private fun ArticleReaderView(
     onToggleSerif: () -> Unit,
     onSelectLangMode: (ArticleLangMode) -> Unit,
     onToggleRead: () -> Unit,
+    onSaveReadProgress: (Double) -> Unit,
     onDelete: () -> Unit,
 ) {
+    val context = LocalContext.current
     val view = LocalView.current
     val uriHandler = LocalUriHandler.current
     val scrollState = rememberScrollState()
     var zoomedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
 
+    val initialTargetProgress = remember(article.id) {
+        val saved = resolveArticleProgress(context, article)
+        if (article.read && saved >= 0.98f) 0f else saved
+    }
+    var hasRestored by remember(article.id) { mutableStateOf(initialTargetProgress <= 0.005f) }
+    var userInteracted by remember(article.id) { mutableStateOf(false) }
+    var latestProgress by remember(article.id) { mutableFloatStateOf(initialTargetProgress) }
+    var lastSyncedProgress by remember(article.id) { mutableFloatStateOf(article.readProgress.toFloat()) }
+    val latestOnSaveReadProgress by rememberUpdatedState(onSaveReadProgress)
+
+    // Detect genuine user scrolling so async image growth stops auto-adjusting once user scrolls
+    LaunchedEffect(article.id, scrollState) {
+        scrollState.interactionSource.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Start) {
+                userInteracted = true
+            }
+        }
+    }
+
+    // Restore saved reading position once measured, and stay aligned if async images grow height before user scrolls
+    LaunchedEffect(article.id, initialTargetProgress) {
+        if (initialTargetProgress <= 0.005f) {
+            hasRestored = true
+            return@LaunchedEffect
+        }
+        snapshotFlow { scrollState.maxValue }
+            .distinctUntilChanged()
+            .collect { maxVal ->
+                if (maxVal > 0 && !userInteracted) {
+                    scrollState.scrollTo((initialTargetProgress * maxVal).roundToInt().coerceIn(0, maxVal))
+                    hasRestored = true
+                }
+            }
+    }
+
+    // Persist local scroll position smoothly while reading
+    LaunchedEffect(article.id, hasRestored) {
+        if (!hasRestored) return@LaunchedEffect
+        var lastLocalWriteMs = 0L
+        snapshotFlow {
+            val max = scrollState.maxValue
+            if (max > 0) (scrollState.value.toFloat() / max.toFloat()).coerceIn(0f, 1f) else -1f
+        }
+            .distinctUntilChanged()
+            .collect { frac ->
+                if (frac >= 0f && userInteracted) {
+                    latestProgress = frac
+                    val now = System.currentTimeMillis()
+                    if (now - lastLocalWriteMs >= 220L) {
+                        lastLocalWriteMs = now
+                        writeLocalArticleProgress(context, article.id, frac)
+                    }
+                }
+            }
+    }
+
+    // Debounced cloud/repo persistence when user pauses scrolling
+    LaunchedEffect(article.id, latestProgress, userInteracted) {
+        if (!userInteracted) return@LaunchedEffect
+        delay(1200L)
+        writeLocalArticleProgress(context, article.id, latestProgress)
+        if (abs(latestProgress - lastSyncedProgress) >= 0.03f) {
+            lastSyncedProgress = latestProgress
+            latestOnSaveReadProgress(latestProgress.toDouble())
+        }
+    }
+
+    // Flush exact final position immediately on exiting the reader
+    DisposableEffect(article.id) {
+        onDispose {
+            if (userInteracted) {
+                val max = scrollState.maxValue
+                val finalFrac = if (max > 0) {
+                    (scrollState.value.toFloat() / max.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    latestProgress
+                }
+                writeLocalArticleProgress(context, article.id, finalFrac)
+                if (abs(finalFrac - lastSyncedProgress) >= 0.01f) {
+                    latestOnSaveReadProgress(finalFrac.toDouble())
+                }
+            }
+        }
+    }
+
     val progress = if (scrollState.maxValue > 0) {
         (scrollState.value.toFloat() / scrollState.maxValue.toFloat()).coerceIn(0f, 1f)
-    } else 0f
+    } else initialTargetProgress
 
     val hasZh = article.contentMarkdownZh.isNotBlank()
     val effectiveLang = if (hasZh) langMode else ArticleLangMode.EN

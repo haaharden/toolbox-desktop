@@ -14,6 +14,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -50,6 +52,7 @@ import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import com.self.phonetodo.ui.theme.studioColors
 import com.self.phonetodo.ui.theme.warmStudioTextFieldColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
@@ -63,6 +66,8 @@ internal fun MealsScreenContent(
     mealData: MealData,
     dietGuideData: DietGuideData = DietGuideData(),
     activeTab: Int = 0, // 0 = 记录, 1 = 菜单库, 2 = 雷区
+    onActiveTabChange: (Int) -> Unit = {},
+    onPagerProgress: (Float) -> Unit = {},
     settings: AppSettings,
     todayKey: String,
     selectedDateKey: String,
@@ -105,105 +110,136 @@ internal fun MealsScreenContent(
     var pendingDeleteRecord by remember { mutableStateOf<MealRecord?>(null) }
     var viewerFile by remember { mutableStateOf<File?>(null) }
 
+    val clampedTab = activeTab.coerceIn(0, 2)
+    val pagerState = rememberPagerState(initialPage = clampedTab, pageCount = { 3 })
+    val latestTab by rememberUpdatedState(clampedTab)
+    val latestOnTabChange by rememberUpdatedState(onActiveTabChange)
+    val latestOnPagerProgress by rememberUpdatedState(onPagerProgress)
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 2f) }
+            .collect { progress -> latestOnPagerProgress(progress) }
+    }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { page ->
+                if (page != latestTab) latestOnTabChange(page)
+            }
+    }
+    LaunchedEffect(clampedTab) {
+        if (pagerState.currentPage != clampedTab && !pagerState.isScrollInProgress) {
+            pagerState.animateScrollToPage(clampedTab)
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().imePadding(),
-            contentPadding = TodoPageLayout.padding(bottomPadding, top = TodoPageLayout.top),
-            verticalArrangement = Arrangement.spacedBy(TodoPageLayout.gap),
-        ) {
-            if (activeTab == 1) {
-                dietMenuLibraryItems(
-                    guide = dietGuideData,
-                    section = menuSection,
-                    onSectionChange = { menuSection = it },
-                    query = menuQuery,
-                    onQueryChange = { menuQuery = it },
-                    onCopyMenu = { onCopyDietMenu(buildCopyableDietMenu(dietGuideData)) },
-                    onOpenRecipeEditor = onOpenDietRecipeEditor,
-                    onOpenItemEditor = onOpenDietItemEditor,
-                )
-            } else if (activeTab == 2) {
-                dietMinefieldItems(
-                    guide = dietGuideData,
-                    severityFilter = minefieldSeverity,
-                    onSeverityFilterChange = { minefieldSeverity = it },
-                    query = minefieldQuery,
-                    onQueryChange = { minefieldQuery = it },
-                    onQuickAdd = onQuickAddMinefield,
-                    onOpenItemEditor = onOpenDietItemEditor,
-                )
-            } else {
-                item(key = "meals_day_selector") {
-                    DaySelector(
-                        day = selectedDate,
-                        onChange = { TodoHaptics.tick(view); onSelectDateKey(it.toString()) },
-                        maxDay = todayDate,
-                        today = todayDate,
+        HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = 1,
+            modifier = Modifier.fillMaxSize(),
+        ) { page ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().imePadding(),
+                contentPadding = TodoPageLayout.padding(bottomPadding, top = TodoPageLayout.top),
+                verticalArrangement = Arrangement.spacedBy(TodoPageLayout.gap),
+            ) {
+                when (page) {
+                    1 -> dietMenuLibraryItems(
+                        guide = dietGuideData,
+                        section = menuSection,
+                        onSectionChange = { menuSection = it },
+                        query = menuQuery,
+                        onQueryChange = { menuQuery = it },
+                        onCopyMenu = { onCopyDietMenu(buildCopyableDietMenu(dietGuideData)) },
+                        onOpenRecipeEditor = onOpenDietRecipeEditor,
+                        onOpenItemEditor = onOpenDietItemEditor,
                     )
-                }
 
-                item(key = "meals_action_bar") {
-                    val spinAngle = if (isSyncing) {
-                        rememberInfiniteTransition(label = "mealSyncSpin").animateFloat(
-                            initialValue = 0f,
-                            targetValue = 360f,
-                            animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
-                            label = "mealSpinAngle",
-                        ).value
-                    } else 0f
+                    2 -> dietMinefieldItems(
+                        guide = dietGuideData,
+                        severityFilter = minefieldSeverity,
+                        onSeverityFilterChange = { minefieldSeverity = it },
+                        query = minefieldQuery,
+                        onQueryChange = { minefieldQuery = it },
+                        onQuickAdd = onQuickAddMinefield,
+                        onOpenItemEditor = onOpenDietItemEditor,
+                    )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        MealChip(
-                            label = "加餐",
-                            icon = Icons.Rounded.Add,
-                            containerColor = studio.terracotta.copy(alpha = if (studio.isDark) 0.20f else 0.12f),
-                            contentColor = studio.terracotta,
-                            borderColor = studio.terracotta.copy(alpha = 0.28f),
-                            corner = 12.dp,
-                            horizontalPadding = 10.dp,
-                            verticalPadding = 7.dp,
-                            bold = true,
-                            onClick = { TodoHaptics.confirm(view); onCaptureCamera(MealType.SNACK) },
-                        )
-                        Spacer(Modifier.weight(1f))
-                        MealIconButton(
-                            icon = Icons.Rounded.Refresh,
-                            contentDescription = "饮食同步",
-                            tint = if (isSyncing) colors.primary else colors.onSurfaceVariant,
-                            enabled = !isSyncing,
-                            rotation = spinAngle,
-                            onClick = { TodoHaptics.tap(view); onSyncNow(selectedDateKey) },
-                        )
-                        MealIconButton(
-                            icon = Icons.Rounded.Tune,
-                            contentDescription = "饮食提醒与同步设置",
-                            tint = colors.onSurfaceVariant,
-                            onClick = { TodoHaptics.tap(view); onOpenSettings() },
-                        )
-                    }
-                }
+                    else -> {
+                        item(key = "meals_day_selector") {
+                            DaySelector(
+                                day = selectedDate,
+                                onChange = { TodoHaptics.tick(view); onSelectDateKey(it.toString()) },
+                                maxDay = todayDate,
+                                today = todayDate,
+                            )
+                        }
 
-                val slots = if (snacks.isNotEmpty()) MealType.MAIN_MEALS + MealType.SNACK else MealType.MAIN_MEALS
-                slots.forEach { mealType ->
-                    item(key = "meal_slot_${mealType.key}_$selectedDateKey") {
-                        MealSlotCard(
-                            mealType = mealType,
-                            records = recordsByType[mealType].orEmpty(),
-                            reminderTime = if (mealType == MealType.SNACK) null else settings.mealReminderTime(mealType),
-                            isToday = isToday,
-                            resolveImageFile = resolveImageFile,
-                            onSetReminderTime = { onSetMealReminder(mealType, it) },
-                            onCaptureCamera = { onCaptureCamera(mealType) },
-                            onPickGallery = { onPickGallery(mealType) },
-                            onRetrySync = { onSyncNow(selectedDateKey) },
-                            onEditNote = { editingNoteRecord = it },
-                            onDeleteRecord = { pendingDeleteRecord = it },
-                            onOpenPhoto = { viewerFile = it },
-                        )
+                        item(key = "meals_action_bar") {
+                            val spinAngle = if (isSyncing) {
+                                rememberInfiniteTransition(label = "mealSyncSpin").animateFloat(
+                                    initialValue = 0f,
+                                    targetValue = 360f,
+                                    animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+                                    label = "mealSpinAngle",
+                                ).value
+                            } else 0f
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                MealChip(
+                                    label = "加餐",
+                                    icon = Icons.Rounded.Add,
+                                    containerColor = studio.terracotta.copy(alpha = if (studio.isDark) 0.20f else 0.12f),
+                                    contentColor = studio.terracotta,
+                                    borderColor = studio.terracotta.copy(alpha = 0.28f),
+                                    corner = 12.dp,
+                                    horizontalPadding = 10.dp,
+                                    verticalPadding = 7.dp,
+                                    bold = true,
+                                    onClick = { TodoHaptics.confirm(view); onCaptureCamera(MealType.SNACK) },
+                                )
+                                Spacer(Modifier.weight(1f))
+                                MealIconButton(
+                                    icon = Icons.Rounded.Refresh,
+                                    contentDescription = "饮食同步",
+                                    tint = if (isSyncing) colors.primary else colors.onSurfaceVariant,
+                                    enabled = !isSyncing,
+                                    rotation = spinAngle,
+                                    onClick = { TodoHaptics.tap(view); onSyncNow(selectedDateKey) },
+                                )
+                                MealIconButton(
+                                    icon = Icons.Rounded.Tune,
+                                    contentDescription = "饮食提醒与同步设置",
+                                    tint = colors.onSurfaceVariant,
+                                    onClick = { TodoHaptics.tap(view); onOpenSettings() },
+                                )
+                            }
+                        }
+
+                        val slots = if (snacks.isNotEmpty()) MealType.MAIN_MEALS + MealType.SNACK else MealType.MAIN_MEALS
+                        slots.forEach { mealType ->
+                            item(key = "meal_slot_${mealType.key}_$selectedDateKey") {
+                                MealSlotCard(
+                                    mealType = mealType,
+                                    records = recordsByType[mealType].orEmpty(),
+                                    reminderTime = if (mealType == MealType.SNACK) null else settings.mealReminderTime(mealType),
+                                    isToday = isToday,
+                                    resolveImageFile = resolveImageFile,
+                                    onSetReminderTime = { onSetMealReminder(mealType, it) },
+                                    onCaptureCamera = { onCaptureCamera(mealType) },
+                                    onPickGallery = { onPickGallery(mealType) },
+                                    onRetrySync = { onSyncNow(selectedDateKey) },
+                                    onEditNote = { editingNoteRecord = it },
+                                    onDeleteRecord = { pendingDeleteRecord = it },
+                                    onOpenPhoto = { viewerFile = it },
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -37,6 +37,7 @@ data class Article(
     val assets: List<String> = emptyList(),
     val readingMinutes: Int = 1,
     val read: Boolean = false,
+    val readProgress: Double = 0.0,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
     val deletedAt: Long? = null,

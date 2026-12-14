@@ -30,7 +30,14 @@ private fun Article.validated(): Article {
     require(isValidArticleId(id))
     require(readingMinutes >= 1)
     require(assets.all(::isValidArticleAssetName))
-    return if (deletedAt == null) copy(assets = assets.distinct()) else copy(assets = emptyList())
+    val normalizedProgress = if (readProgress.isFinite()) {
+        kotlin.math.round(readProgress.coerceIn(0.0, 1.0) * 10000.0) / 10000.0
+    } else 0.0
+    return if (deletedAt == null) {
+        copy(assets = assets.distinct(), readProgress = normalizedProgress)
+    } else {
+        copy(assets = emptyList(), readProgress = normalizedProgress)
+    }
 }
 
 private fun BotCommand.validated(): BotCommand {
@@ -134,6 +141,7 @@ internal class ArticleCloud(store: () -> ArticleRepository) : CloudScope {
                     { it.updatedAt },
                     { it.deletedAt != null },
                     { it.read },
+                    { it.readProgress },
                     { it.createdAt },
                     { it.title },
                     { it.contentMarkdown },

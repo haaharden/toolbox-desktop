@@ -48,6 +48,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -76,8 +78,10 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -178,6 +182,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -844,7 +849,10 @@ private fun TodoPluginRoot(
     var todoRange by rememberSaveable { mutableIntStateOf(0) }
     var todoPagerProgress by remember { mutableFloatStateOf(todoRange.toFloat()) }
     var mealsActiveTab by rememberSaveable { mutableIntStateOf(0) }
+    var mealsPagerProgress by remember { mutableFloatStateOf(mealsActiveTab.toFloat()) }
     var thoughtSubTab by rememberSaveable { mutableIntStateOf(0) }
+    var thoughtPagerProgress by remember { mutableFloatStateOf(thoughtSubTab.toFloat()) }
+    var articleReaderOpen by remember { mutableStateOf(false) }
     var selectedMealDate by rememberSaveable { mutableStateOf(PlannerEngine.todayDayKey()) }
     var lastObservedMealToday by remember { mutableStateOf(PlannerEngine.todayDayKey()) }
     var pendingCaptureMealKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1262,9 +1270,6 @@ private fun TodoPluginRoot(
             val leafPlanCount = remember(activePlans) { activePlans.count { it.parentId != null && it.status != PlanStatus.ARCHIVED } }
             val rewardBalance = remember(rewardData) { rewardData.activeLedger().sumOf { it.pointsDelta } }
 
-            val mealsSegProgress by animateFloatAsState(targetValue = mealsActiveTab.toFloat(), animationSpec = tween(180), label = "topMealsSeg")
-            val thoughtSegProgress by animateFloatAsState(targetValue = thoughtSubTab.toFloat(), animationSpec = tween(180), label = "topThoughtSeg")
-
             val colors = MaterialTheme.colorScheme
             val studio = MaterialTheme.studioColors
             Row(
@@ -1406,7 +1411,7 @@ private fun TodoPluginRoot(
 
                     MainTab.MEALS -> {
                         StudioSlidingSegmentedBar(
-                            progress = mealsSegProgress,
+                            progress = mealsPagerProgress,
                             tabs = listOf(
                                 "记录" to selectedDayMealCount,
                                 "菜单" to menuTotalCount,
@@ -1423,7 +1428,7 @@ private fun TodoPluginRoot(
 
                     MainTab.THOUGHTS -> {
                         StudioSlidingSegmentedBar(
-                            progress = thoughtSegProgress,
+                            progress = thoughtPagerProgress,
                             tabs = listOf(
                                 "思考" to activeThoughts.size,
                                 "文章" to activeArticles.size,
@@ -1607,6 +1612,8 @@ private fun TodoPluginRoot(
                             mealData = mealData,
                             dietGuideData = dietGuideData,
                             activeTab = mealsActiveTab,
+                            onActiveTabChange = { mealsActiveTab = it },
+                            onPagerProgress = { mealsPagerProgress = it },
                             settings = settings,
                             todayKey = todayKey,
                             selectedDateKey = selectedMealDate,
@@ -1667,33 +1674,62 @@ private fun TodoPluginRoot(
                             setTime = ::setReflectionTime,
                         )
 
-                        MainTab.THOUGHTS -> Box(modifier = Modifier.fillMaxSize()) {
-                            if (thoughtSubTab == 0) {
-                                com.self.phonetodo.ui.thought.ThoughtScreen(
-                                    thoughts = activeThoughts,
-                                    nowMillis = nowMillis,
-                                    expandByDefault = settings.thoughtsExpandByDefault,
-                                    bottomPadding = pageBottomPadding,
-                                    onEditThought = { editingThought = it; showThoughtEditor = true },
-                                    onTogglePin = { plugin.thoughtRepository.togglePinned(it.id) },
-                                    onCreateNew = { editingThought = null; showThoughtEditor = true },
-                                    pendingQuestions = todoData.activeMemos(),
-                                    archivedQuestions = todoData.archivedMemos(),
-                                    onAddQuestion = { plugin.todoRepository.addMemo(it) },
-                                    onArchiveQuestion = { plugin.todoRepository.archiveMemo(it) },
-                                    onUnarchiveQuestion = { plugin.todoRepository.unarchiveMemo(it) },
-                                    onDeleteQuestion = { plugin.todoRepository.deleteMemo(it) },
-                                )
-                            } else {
-                                com.self.phonetodo.ui.article.ArticleScreen(
-                                    articles = activeArticles,
-                                    pendingCommandCount = pendingBotCommandCount,
-                                    bottomPadding = pageBottomPadding,
-                                    resolveAssetFile = { plugin.articleRepository.assetFile(it) },
-                                    onToggleRead = { plugin.articleRepository.setRead(it.id, !it.read) },
-                                    onDeleteArticle = { plugin.articleRepository.deleteArticle(it.id) },
-                                    onOpenBotCommandSheet = { showBotCommandSheet = true },
-                                )
+                        MainTab.THOUGHTS -> {
+                            val clampedThoughtTab = thoughtSubTab.coerceIn(0, 1)
+                            val thoughtPagerState = rememberPagerState(initialPage = clampedThoughtTab, pageCount = { 2 })
+                            val latestThoughtTab by rememberUpdatedState(clampedThoughtTab)
+                            LaunchedEffect(thoughtPagerState) {
+                                snapshotFlow {
+                                    (thoughtPagerState.currentPage + thoughtPagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+                                }.collect { p -> thoughtPagerProgress = p }
+                            }
+                            LaunchedEffect(thoughtPagerState) {
+                                snapshotFlow { thoughtPagerState.settledPage }
+                                    .distinctUntilChanged()
+                                    .collect { page ->
+                                        if (page != latestThoughtTab) thoughtSubTab = page
+                                    }
+                            }
+                            LaunchedEffect(clampedThoughtTab) {
+                                if (thoughtPagerState.currentPage != clampedThoughtTab && !thoughtPagerState.isScrollInProgress) {
+                                    thoughtPagerState.animateScrollToPage(clampedThoughtTab)
+                                }
+                            }
+                            HorizontalPager(
+                                state = thoughtPagerState,
+                                beyondViewportPageCount = 1,
+                                userScrollEnabled = !articleReaderOpen,
+                                modifier = Modifier.fillMaxSize(),
+                            ) { page ->
+                                if (page == 0) {
+                                    com.self.phonetodo.ui.thought.ThoughtScreen(
+                                        thoughts = activeThoughts,
+                                        nowMillis = nowMillis,
+                                        expandByDefault = settings.thoughtsExpandByDefault,
+                                        bottomPadding = pageBottomPadding,
+                                        onEditThought = { editingThought = it; showThoughtEditor = true },
+                                        onTogglePin = { plugin.thoughtRepository.togglePinned(it.id) },
+                                        onCreateNew = { editingThought = null; showThoughtEditor = true },
+                                        pendingQuestions = todoData.activeMemos(),
+                                        archivedQuestions = todoData.archivedMemos(),
+                                        onAddQuestion = { plugin.todoRepository.addMemo(it) },
+                                        onArchiveQuestion = { plugin.todoRepository.archiveMemo(it) },
+                                        onUnarchiveQuestion = { plugin.todoRepository.unarchiveMemo(it) },
+                                        onDeleteQuestion = { plugin.todoRepository.deleteMemo(it) },
+                                    )
+                                } else {
+                                    com.self.phonetodo.ui.article.ArticleScreen(
+                                        articles = activeArticles,
+                                        pendingCommandCount = pendingBotCommandCount,
+                                        bottomPadding = pageBottomPadding,
+                                        resolveAssetFile = { plugin.articleRepository.assetFile(it) },
+                                        onToggleRead = { plugin.articleRepository.setRead(it.id, !it.read) },
+                                        onSaveReadProgress = { art, p -> plugin.articleRepository.setReadProgress(art.id, p) },
+                                        onDeleteArticle = { plugin.articleRepository.deleteArticle(it.id) },
+                                        onOpenBotCommandSheet = { showBotCommandSheet = true },
+                                        onReaderOpenChanged = { articleReaderOpen = it },
+                                    )
+                                }
                             }
                         }
 

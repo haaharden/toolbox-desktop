@@ -62,6 +62,15 @@ class ArticleCommandsTest {
 
             assertTrue(repo.deleteCommand(created.id, now = 3000L))
             assertTrue(repo.data.value.activeCommands().isEmpty())
+
+            // Verify article readProgress persistence and cloud reconciliation
+            val art = repo.addArticle(title = "Long Read", contentMarkdown = "Paragraph 1\n\nParagraph 2", now = 4000L)
+            assertEquals(0.0, art.readProgress, 0.0001)
+            assertTrue(repo.setReadProgress(art.id, 0.6254, now = 4500L))
+            assertEquals(0.6254, repo.data.value.activeArticles().single().readProgress, 0.0001)
+            val snapAfterProgress = cloud.snapshot()
+            val mergedSelf = cloud.reconcile(snapAfterProgress, emptyList(), first = false, files = emptyFiles, restore = null)
+            assertEquals(snapAfterProgress, mergedSelf)
         } finally {
             dir.deleteRecursively()
         }

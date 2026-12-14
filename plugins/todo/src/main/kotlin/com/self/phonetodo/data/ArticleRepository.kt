@@ -75,6 +75,30 @@ class ArticleRepository internal constructor(private val articlesDir: File) {
         return changed
     }
 
+    fun setReadProgress(articleId: String, progress: Double, now: Long = System.currentTimeMillis()): Boolean {
+        if (!progress.isFinite()) return false
+        val clamped = kotlin.math.round(progress.coerceIn(0.0, 1.0) * 10000.0) / 10000.0
+        val changed = synchronized(lock) {
+            val current = _data.value.articles.firstOrNull { it.id == articleId && it.deletedAt == null }
+                ?: return false
+            if (kotlin.math.abs(current.readProgress - clamped) < 0.01 && clamped > 0.0 && clamped < 1.0) {
+                return false
+            }
+            if (current.readProgress == clamped) return false
+            val stamp = maxOf(now, current.updatedAt + 1)
+            val next = _data.value.copy(
+                articles = _data.value.articles.map {
+                    if (it.id == articleId) it.copy(readProgress = clamped, updatedAt = stamp) else it
+                },
+            )
+            store.write(next)
+            _data.value = next
+            true
+        }
+        if (changed) onDataMutated?.invoke(true)
+        return changed
+    }
+
     fun deleteArticle(articleId: String, now: Long = System.currentTimeMillis()): Boolean {
         val changed = synchronized(lock) {
             val current = _data.value.articles.firstOrNull { it.id == articleId && it.deletedAt == null }

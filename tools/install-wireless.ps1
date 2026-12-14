@@ -4,7 +4,7 @@ param([switch]$VerifyOnly)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$apk = Join-Path $root 'build\ToolboxNext-0.1.16.apk'
+$apk = Join-Path $root 'build\ToolboxNext-0.1.17.apk'
 $package = 'com.self.toolbox'
 $signerSha1 = 'FFE1FF4DCC481509F4ADABD91FC5FEA4A384A0C4'
 $signerSha256 = 'CC25853039CF371263BC76B54034B7230403AEAAFBE7881DB2D143F66EF9FBCD'
@@ -31,8 +31,8 @@ function Assert-ToolboxCertificate([string[]]$Lines) {
 }
 
 function Assert-ToolboxPackage([string]$Id, [string]$Version, [string]$Code) {
-    if ($Id -cne $package -or $Version -cne '0.1.16' -or $Code -cne '17') {
-        throw '只允许安装 com.self.toolbox 0.1.16 (17)。请勿使用旧版或导出补丁。'
+    if ($Id -cne $package -or $Version -cne '0.1.17' -or $Code -cne '18') {
+        throw '只允许安装 com.self.toolbox 0.1.17 (18)。请勿使用旧版或导出补丁。'
     }
 }
 
@@ -77,7 +77,7 @@ function Confirm-ToolboxApk([string]$Sdk) {
         $element = $metadata.elements[0]
         Assert-ToolboxPackage $metadata.applicationId $element.versionName $element.versionCode
     }
-    Write-Host '校验通过：Toolbox Next 0.1.16 (17) · com.self.toolbox · 文件摘要及正式签名一致。' -ForegroundColor Green
+    Write-Host '校验通过：Toolbox Next 0.1.17 (18) · com.self.toolbox · 文件摘要及正式签名一致。' -ForegroundColor Green
     return $expected
 }
 
