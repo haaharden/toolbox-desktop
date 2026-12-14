@@ -147,54 +147,65 @@
 
   .tb-button { border-radius: var(--tb-radius-sm); }
 
-  /* Seamless rounded L-elbow tree connectors for Evolution Tree */
+  /* Seamless rounded L-elbow tree connectors (strict min-width:0 prevents Grid overflow) */
+  .tb-branch-group {
+    min-width: 0;
+  }
   .tb-branch-children {
     --tb-line-now: var(--tb-tree-line);
     position: relative;
-    padding-left: 24px;
-    margin-top: 1px;
-    margin-bottom: 4px;
+    padding-left: 19px;
+    min-width: 0;
   }
   .tb-branch-children .tb-branch-children {
     --tb-line-now: var(--tb-tree-line-sub);
-    padding-left: 22px;
+    padding-left: 17px;
   }
   .tb-branch-group:hover > .tb-branch-children {
     --tb-line-now: var(--tb-tree-line-hi);
   }
   .tb-branch-item {
     position: relative;
+    min-width: 0;
   }
   .tb-branch-item::after {
     content: "";
     position: absolute;
-    left: -16px;
-    top: -6px;
-    width: 14px;
-    height: 23px;
-    border-left: 1.25px solid var(--tb-line-now);
-    border-bottom: 1.25px solid var(--tb-line-now);
-    border-bottom-left-radius: 9px;
+    left: -12px;
+    top: -4px;
+    width: 10px;
+    height: 18px;
+    border-left: 1.2px solid var(--tb-line-now);
+    border-bottom: 1.2px solid var(--tb-line-now);
+    border-bottom-left-radius: 7px;
     pointer-events: none;
-    transition: border-color 150ms ease;
+    transition: border-color 140ms ease;
   }
   .tb-branch-item:not(:last-child)::before {
     content: "";
     position: absolute;
-    left: -16px;
-    top: 8px;
-    bottom: -6px;
-    width: 1.25px;
+    left: -12px;
+    top: 7px;
+    bottom: -4px;
+    width: 1.2px;
     background: var(--tb-line-now);
     pointer-events: none;
-    transition: background-color 150ms ease;
+    transition: background-color 140ms ease;
   }
-  .tb-branch-children .tb-branch-children .tb-branch-item::after {
-    left: -15px;
-    width: 13px;
+  .tb-branch-rail > .tb-branch-children {
+    padding-left: 16px;
   }
-  .tb-branch-children .tb-branch-children .tb-branch-item:not(:last-child)::before {
-    left: -15px;
+  .tb-branch-rail > .tb-branch-children > .tb-branch-item::after {
+    left: -10px;
+    width: 8px;
+    height: 15px;
+    top: -3px;
+    border-bottom-left-radius: 6px;
+  }
+  .tb-branch-rail > .tb-branch-children > .tb-branch-item:not(:last-child)::before {
+    left: -10px;
+    top: 6px;
+    bottom: -3px;
   }
   .tb-branch-item:hover::after {
     border-color: var(--tb-tree-line-hi);

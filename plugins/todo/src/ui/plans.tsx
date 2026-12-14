@@ -21,29 +21,10 @@ const planColorVar: Record<string, string> = {
   rose: 'var(--tb-plan-rose)',
 }
 
-const PERIODS: { id: StageId; label: string; hint: string }[] = [
-  { id: 'now', label: '现在', hint: '当下主战' },
-  { id: 'next', label: '之后', hint: '下一阶段' },
-  { id: 'later', label: '未来', hint: '长期储备' },
-]
+const PERIOD_LABEL: Record<StageId, string> = { now: '现在', next: '之后', later: '未来' }
 
 function isRootTheme(plan: Plan): boolean {
   return plan.parentId === null && !plan.stage && !plan.weight
-}
-
-function readPeriodFocus(sf: StageFocus, period: StageId): string {
-  if (period === 'now') return sf.text.trim()
-  const prefix = period + ':'
-  const hit = sf.guardrails.find(line => line.startsWith(prefix))
-  return hit ? hit.slice(prefix.length).trim() : ''
-}
-
-function buildPeriodFocusPatch(sf: StageFocus, period: StageId, value: string): { text: string; guardrails: string[] } {
-  const trimmed = value.trim()
-  if (period === 'now') return { text: trimmed, guardrails: sf.guardrails }
-  const prefix = period + ':'
-  const others = sf.guardrails.filter(line => !line.startsWith(prefix))
-  return { text: sf.text, guardrails: trimmed ? [...others, prefix + trimmed] : others }
 }
 
 function ColorSwatchPopover({ current, onPick }: { current: string; onPick: (next: string) => void }) {
@@ -58,43 +39,6 @@ function ColorSwatchPopover({ current, onPick }: { current: string; onPick: (nex
   </div>
 }
 
-function PeriodFocusLine({ period, value, editing, onStartEdit, onSave, onCancel }: {
-  period: StageId
-  value: string
-  editing: boolean
-  onStartEdit: () => void
-  onSave: (next: string) => void
-  onCancel: () => void
-}) {
-  const [draft, setDraft] = useState(value)
-  const isNow = period === 'now'
-
-  if (!editing && !value) return null
-
-  const commit = () => {
-    onSave(draft.trim())
-  }
-
-  return <div data-period-focus={period}
-    className={'mb-4 border-0 border-l-2 border-solid pl-3 ' +
-      (isNow ? 'border-l-[var(--tb-warm)]' : 'border-l-[var(--tb-border-strong)]')}>
-    {editing ? <input autoFocus value={draft} aria-label={period + ' 本期重点'}
-      placeholder="写一句这一时期的核心重点，回车保存…"
-      onChange={e => setDraft(e.currentTarget.value)}
-      onBlur={commit}
-      onKeyDown={e => {
-        if (e.key === 'Enter') { e.preventDefault(); commit() }
-        else if (e.key === 'Escape') onCancel()
-      }}
-      className="w-full border-0 border-b border-solid border-[var(--tb-border-strong)] bg-transparent pb-0.5 font-[inherit] text-[13px] leading-[1.6] text-[var(--tb-text)] outline-none" />
-      : <button type="button" onClick={() => { setDraft(value); onStartEdit() }}
-        className={'w-full cursor-text border-0 bg-transparent p-0 text-left font-[inherit] leading-[1.6] [overflow-wrap:anywhere] transition-colors hover:text-[var(--tb-text)] ' +
-          (isNow ? 'text-[13.5px] font-medium text-[var(--tb-text)]' : 'text-[12.5px] text-[var(--tb-muted)]')}>
-        {value}
-      </button>}
-  </div>
-}
-
 function InlineQuickAdd({ placeholder, onCommit, onCancel }: {
   placeholder: string
   onCommit: (title: string) => void
@@ -106,7 +50,7 @@ function InlineQuickAdd({ placeholder, onCommit, onCancel }: {
     if (clean) onCommit(clean)
     else onCancel()
   }
-  return <div className="-mx-2 my-1 flex items-center gap-2 rounded-[8px] bg-[var(--tb-nav-hover)] px-2.5 py-1.5">
+  return <div className="my-1 flex min-w-0 items-center gap-2 rounded-[7px] bg-[var(--tb-surface-2)] px-2.5 py-1.5">
     <input autoFocus value={value} placeholder={placeholder}
       onChange={e => setValue(e.currentTarget.value)}
       onBlur={submit}
@@ -114,24 +58,22 @@ function InlineQuickAdd({ placeholder, onCommit, onCancel }: {
         if (e.key === 'Enter') { e.preventDefault(); submit() }
         else if (e.key === 'Escape') { e.preventDefault(); onCancel() }
       }}
-      className="min-w-0 flex-1 border-0 bg-transparent p-0 font-[inherit] text-[13px] text-[var(--tb-text)] placeholder:text-[var(--tb-subtle)] outline-none" />
-    <span className="shrink-0 text-[11px] text-[var(--tb-subtle)]">Enter · Esc</span>
+      className="min-w-0 flex-1 border-0 bg-transparent p-0 font-[inherit] text-[12.5px] text-[var(--tb-text)] placeholder:text-[var(--tb-subtle)] outline-none" />
+    <span className="shrink-0 text-[10.5px] text-[var(--tb-subtle)]">Enter</span>
   </div>
 }
 
-function PlanRow({ item, inheritedColor, isNow, depth, pending, hasChildren, isCollapsed, onToggleCollapse, onToggle, openDrawer, onUpdate, onStartAddChild, onDragStart, onDropBefore, colorPickerId, setColorPickerId }: {
+function LeftTaskRow({ item, inheritedColor, pending, expanded, onToggleExpand, onToggle, openDrawer, onUpdate, onMoveStage, onSendToday, onDragStart, onDropBefore, colorPickerId, setColorPickerId }: {
   item: Plan
   inheritedColor?: string
-  isNow: boolean
-  depth: number
   pending: string[]
-  hasChildren: boolean
-  isCollapsed: boolean
-  onToggleCollapse: () => void
+  expanded: boolean
+  onToggleExpand: () => void
   onToggle: (id: string, done: boolean) => void
   openDrawer: OpenDrawer
   onUpdate: (id: string, patch: Record<string, unknown>) => void
-  onStartAddChild?: () => void
+  onMoveStage: (id: string, stage: StageId) => void
+  onSendToday: (id: string) => void
   onDragStart: (id: string) => void
   onDropBefore: (targetId: string) => void
   colorPickerId: string | null
@@ -150,52 +92,53 @@ function PlanRow({ item, inheritedColor, isNow, depth, pending, hasChildren, isC
     onDragStart={e => { e.stopPropagation(); onDragStart(item.id) }}
     onDragOver={e => { e.preventDefault(); e.stopPropagation() }}
     onDrop={e => { e.preventDefault(); e.stopPropagation(); onDropBefore(item.id) }}
-    className={'group/row relative -mx-2 flex min-w-0 cursor-grab items-start gap-2.5 rounded-[8px] px-2 py-[7px] transition-colors duration-120 hover:bg-[var(--tb-nav-hover)] active:cursor-grabbing ' +
+    className={'group/row relative -mx-1.5 flex min-w-0 cursor-grab items-start gap-2 rounded-[7px] px-1.5 py-[5px] transition-colors duration-110 hover:bg-[var(--tb-nav-hover)] active:cursor-grabbing ' +
       (done ? 'opacity-45' : '')}>
-    {hasChildren ? <button type="button" aria-label={isCollapsed ? '展开子项' : '收起子项'}
-      onClick={e => { e.stopPropagation(); onToggleCollapse() }}
-      className="mt-[2px] grid size-4 shrink-0 cursor-pointer place-items-center rounded-[4px] border-0 bg-transparent p-0 text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
-      <Icon name="chevron" className={'size-3 transition-transform duration-150 ' + (isCollapsed ? '-rotate-90' : 'rotate-0')} />
-    </button>
-      : <span className="mt-[2px] flex shrink-0 items-center">
-        <Checkbox tone={done ? 'success' : 'default'} aria-label={(done ? '重开 ' : '完成 ') + item.title}
-          checked={done} disabled={pending.includes(item.id)}
-          onChange={e => onToggle(item.id, e.currentTarget.checked)} />
-      </span>}
+    <span className="mt-[2px] flex shrink-0 items-center">
+      <Checkbox tone={done ? 'success' : 'default'} aria-label={(done ? '重开 ' : '完成 ') + item.title}
+        checked={done} disabled={pending.includes(item.id)}
+        onChange={e => onToggle(item.id, e.currentTarget.checked)} />
+    </span>
 
-    <div className="min-w-0 flex-1">
-      <div className="flex min-w-0 items-baseline gap-1.5">
+    <div className="min-w-0 flex-1 overflow-hidden">
+      <div className="flex min-w-0 items-center gap-1.5">
         <button type="button" onClick={() => openDrawer({ kind: 'plan', id: item.id })}
-          className={'min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] leading-[1.45] [overflow-wrap:anywhere] ' +
-            (done
-              ? 'text-[13.5px] text-[var(--tb-muted)] line-through decoration-[var(--tb-subtle)]'
-              : depth === 0 && isNow
-                ? 'text-[14px] font-medium text-[var(--tb-text)]'
-                : depth >= 2
-                  ? 'text-[13px] font-normal text-[var(--tb-text)]/90'
-                  : 'text-[13.5px] font-medium text-[var(--tb-text)]')}>
+          className={'min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-[13.5px] leading-[1.4] [overflow-wrap:anywhere] ' +
+            (done ? 'text-[var(--tb-muted)] line-through decoration-[var(--tb-subtle)]' : 'font-medium text-[var(--tb-text)]')}>
           {item.title}
         </button>
 
         {totalMs > 0 && <span className="shrink-0 text-[11px] tabular-nums text-[var(--tb-subtle)]">{doneMs}/{totalMs}</span>}
         <PointBadge points={item.rewardPoints} />
 
-        {/* Restrained color dot: pinned softly if customized, otherwise whisper-only on hover */}
+        {/* Subtle custom color dot */}
         <button type="button" aria-label="标记颜色" title="标记颜色"
           onClick={e => { e.stopPropagation(); setColorPickerId(picking ? null : item.id) }}
           className={'grid size-4 shrink-0 cursor-pointer place-items-center rounded-full border-0 bg-transparent p-0 transition-opacity ' +
             (picking || hasCustomColor ? 'opacity-100' : 'opacity-0 group-hover/row:opacity-80')}>
-          <span className="size-[7px] rounded-full" style={{ backgroundColor: color }} />
+          <span className="size-[6.5px] rounded-full" style={{ backgroundColor: color }} />
         </button>
 
-        {onStartAddChild && <button type="button" title="在此条目下新增子规划"
-          onClick={e => { e.stopPropagation(); onStartAddChild() }}
-          className="shrink-0 cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] opacity-0 transition-opacity group-hover/row:opacity-100 hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
-          +子项
-        </button>}
+        {/* Inline hover actions on the SAME line — 0px extra vertical height */}
+        <div className="hidden shrink-0 items-center gap-0.5 group-hover/row:inline-flex group-focus-within/row:inline-flex">
+          <button type="button" onClick={e => { e.stopPropagation(); onSendToday(item.id) }}
+            className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-warm)]">
+            发今日
+          </button>
+          <button type="button" onClick={e => { e.stopPropagation(); onMoveStage(item.id, 'next') }}
+            className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
+            之后
+          </button>
+          <button type="button" onClick={e => { e.stopPropagation(); onMoveStage(item.id, 'later') }}
+            className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
+            未来
+          </button>
+        </div>
       </div>
 
-      {item.note && <p className="m-0 mt-0.5 truncate text-[12px] leading-[1.45] text-[var(--tb-subtle)]">
+      {item.note && <p onClick={e => { e.stopPropagation(); onToggleExpand() }}
+        className={'m-0 mt-0.5 cursor-pointer text-[12px] leading-[1.45] [overflow-wrap:anywhere] ' +
+          (expanded ? 'text-[var(--tb-muted)]' : 'line-clamp-1 text-[var(--tb-subtle)]')}>
         {item.note}
       </p>}
 
@@ -206,21 +149,53 @@ function PlanRow({ item, inheritedColor, isNow, depth, pending, hasChildren, isC
   </div>
 }
 
+function RailTaskRow({ item, pending, onToggle, openDrawer, onPromoteNow, onDragStart, onDropBefore }: {
+  item: Plan
+  pending: string[]
+  onToggle: (id: string, done: boolean) => void
+  openDrawer: OpenDrawer
+  onPromoteNow: (id: string) => void
+  onDragStart: (id: string) => void
+  onDropBefore: (targetId: string) => void
+}) {
+  const done = planDone(item)
+  return <div data-plan-id={item.id} draggable
+    onDragStart={e => { e.stopPropagation(); onDragStart(item.id) }}
+    onDragOver={e => { e.preventDefault(); e.stopPropagation() }}
+    onDrop={e => { e.preventDefault(); e.stopPropagation(); onDropBefore(item.id) }}
+    className={'group/rrow -mx-1 flex min-w-0 cursor-grab items-center gap-1.5 rounded-[6px] px-1 py-[3.5px] transition-colors duration-110 hover:bg-[var(--tb-nav-hover)] active:cursor-grabbing ' +
+      (done ? 'opacity-45' : '')}>
+    <span className="flex shrink-0 items-center">
+      <Checkbox tone={done ? 'success' : 'default'} aria-label={(done ? '重开 ' : '完成 ') + item.title}
+        checked={done} disabled={pending.includes(item.id)}
+        onChange={e => onToggle(item.id, e.currentTarget.checked)} />
+    </span>
+    <button type="button" title={item.note ? `${item.title} — ${item.note}` : item.title}
+      onClick={() => openDrawer({ kind: 'plan', id: item.id })}
+      className={'min-w-0 flex-1 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-[inherit] text-[12.5px] leading-[1.4] ' +
+        (done ? 'text-[var(--tb-subtle)] line-through' : 'text-[var(--tb-muted)] group-hover/rrow:text-[var(--tb-text)]')}>
+      {item.title}
+    </button>
+    <button type="button" onClick={e => { e.stopPropagation(); onPromoteNow(item.id) }}
+      className="hidden shrink-0 cursor-pointer rounded-[4px] border-0 bg-[var(--tb-warm-surface)] px-1.5 py-0.5 font-[inherit] text-[10px] font-medium text-[var(--tb-warm)] group-hover/rrow:inline-block hover:bg-[var(--tb-warm)] hover:text-white">
+      ← 现在
+    </button>
+  </div>
+}
+
 export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { selected: string; onSelect: (id: string) => void; openDrawer: OpenDrawer }) {
   const [pending, setPending] = useState<string[]>([])
-  const [quickTitle, setQuickTitle] = useState('')
-  const [quickParentId, setQuickParentId] = useState('')
-  const [adding, setAdding] = useState(false)
-  const [dragState, setDragState] = useState<{ kind: 'theme' | 'subtheme' | 'item'; id: string } | null>(null)
-  const [dragOverPeriod, setDragOverPeriod] = useState<StageId | 'pool' | null>(null)
-  const [filterMode, setFilterMode] = useState<string>('all') // 'all' | 'free' | themeId
-  const [mountingId, setMountingId] = useState<string | null>(null)
-  const [mountPeriod, setMountPeriod] = useState<StageId>('now')
+  const [quickDraft, setQuickDraft] = useState('')
+  const [addingDraft, setAddingDraft] = useState(false)
+  const [dragId, setDragId] = useState<string | null>(null)
+  const [dragOverStage, setDragOverStage] = useState<StageId | 'pool' | null>(null)
   const [colorPickerId, setColorPickerId] = useState<string | null>(null)
-  const [collapsedBranches, setCollapsedBranches] = useState<Record<string, boolean>>({})
-  const [editingFocusPeriod, setEditingFocusPeriod] = useState<StageId | null>(null)
-  const [inlineAdd, setInlineAdd] = useState<{ stage: StageId; parentId: string | null } | null>(null)
-  const [showThemeManager, setShowThemeManager] = useState(false)
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
+  const [expandedNotes, setExpandedNotes] = useState<Record<string, boolean>>({})
+  const [editingFocus, setEditingFocus] = useState(false)
+  const [focusDraft, setFocusDraft] = useState('')
+  const [inlineAdd, setInlineAdd] = useState<{ stage: StageId; parentId: string | null; isTheme?: boolean } | null>(null)
+  const [showDraftPool, setShowDraftPool] = useState(false)
 
   const plans = useMemo(
     () => state.docs.todos.plans.filter(row => live(row) && row.status !== 'archived'),
@@ -259,23 +234,25 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
     return parent && isSubTheme(parent) ? parent : undefined
   }
 
-  // Actionable plans: either under a theme/subtheme/free-plan OR a free-standing root plan (stage/weight set)
-  const actionablePlans = useMemo(
+  const actionable = useMemo(
     () => plans.filter(item => !isRootTheme(item) && !isSubTheme(item)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [plans, childrenByParent, byId],
   )
 
-  // Free-standing root plans (no parent theme required!)
-  const freeRootPlans = useMemo(
-    () => sortByOrder(actionablePlans.filter(item => item.parentId === null)),
-    [actionablePlans],
-  )
+  const sortManual = (items: Plan[]) => sortByOrder(items).sort((a, b) => Number(planDone(a)) - Number(planDone(b)))
 
-  const unmounted = useMemo(
-    () => sortByOrder(actionablePlans.filter(item => !item.stage && (item.parentId === null || !actionablePlans.some(p => p.id === item.parentId)))),
-    [actionablePlans],
-  )
+  const nowPlans = useMemo(() => actionable.filter(p => p.stage === 'now'), [actionable])
+  const nextPlans = useMemo(() => actionable.filter(p => p.stage === 'next'), [actionable])
+  const laterPlans = useMemo(() => actionable.filter(p => p.stage === 'later'), [actionable])
+  const unmounted = useMemo(() => sortByOrder(actionable.filter(p => !p.stage)), [actionable])
+
+  // Pinned mainline theme: explicit `pinned` flag on a root theme, else first theme active in `now`, else first theme
+  const leadTheme = useMemo(() => {
+    return themes.find(t => t.pinned)
+      ?? themes.find(t => nowPlans.some(p => rootThemeOf(p)?.id === t.id))
+      ?? themes[0]
+  }, [themes, nowPlans])
 
   const toggle = (id: string, done: boolean) => {
     setPending(ids => [...ids, id])
@@ -284,6 +261,33 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
 
   const updatePlan = (id: string, patch: Record<string, unknown>, message?: string) => {
     void call('savePlan', { id, ...patch }).then(() => { if (message) toast?.(message) }, () => {})
+  }
+
+  const sendToToday = (id: string) => {
+    void call('sendPlan', { id }).then(res => {
+      const r = res as { alreadyExists?: boolean; reminderSummary?: string } | undefined
+      toast?.(r?.alreadyExists ? '今日待办中已有此项' : `已发到今日待办${r?.reminderSummary ? `（${r.reminderSummary}）` : ''}`)
+    }, () => {})
+  }
+
+  const pinAsMainline = async (themeId: string) => {
+    const prevPinned = themes.filter(t => t.pinned && t.id !== themeId)
+    for (const old of prevPinned) {
+      await call('savePlan', { id: old.id, pinned: false }).catch(() => {})
+    }
+    await call('savePlan', { id: themeId, pinned: true }).catch(() => {})
+    const title = byId.get(themeId)?.title
+    toast?.(title ? `已将「${title}」设为主线` : '已切换主线')
+  }
+
+  const deleteThemeSafely = async (theme: Plan) => {
+    // Reparent all items under this theme to free-standing so user plans are NEVER lost
+    const allUnder = actionable.filter(p => rootThemeOf(p)?.id === theme.id)
+    for (const item of allUnder) {
+      await call('savePlan', { id: item.id, parentId: null, weight: item.weight ?? 'secondary' }).catch(() => {})
+    }
+    await call('deletePlan', { id: theme.id }).catch(() => {})
+    toast?.(allUnder.length ? `已删除主题「${theme.title}」（${allUnder.length} 项保留为自由推进）` : `已删除主题「${theme.title}」`)
   }
 
   const reorderIds = (ids: string[], movingId: string, beforeId: string) => {
@@ -295,612 +299,586 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
     void call('reorder', { kind: 'plan', ids: filtered }).catch(() => {})
   }
 
-  const saveFocus = (period: StageId, text: string) => {
-    const patch = buildPeriodFocusPatch(state.docs.todos.stageFocus, period, text)
-    void call('saveFocus', patch).catch(() => {})
-    setEditingFocusPeriod(null)
+  const saveFocus = (nextText: string) => {
+    const sf: StageFocus = state.docs.todos.stageFocus
+    setEditingFocus(false)
+    if (nextText.trim() !== sf.text.trim()) {
+      void call('saveFocus', { text: nextText.trim(), guardrails: sf.guardrails }).catch(() => {})
+    }
   }
 
-  const toggleCollapse = (key: string) => {
-    setCollapsedBranches(prev => ({ ...prev, [key]: !prev[key] }))
-  }
-
-  const activeFilterTheme = filterMode !== 'all' && filterMode !== 'free' && themes.some(t => t.id === filterMode) ? filterMode : ''
-  const effectiveFilter = filterMode === 'free' ? 'free' : activeFilterTheme ? activeFilterTheme : 'all'
-
-  async function commitInlineAdd(stage: StageId, parentId: string | null, title: string) {
+  async function commitInlineAdd(target: { stage: StageId; parentId: string | null; isTheme?: boolean }, title: string) {
     setInlineAdd(null)
     try {
-      await call('savePlan', {
-        title,
-        note: '',
-        parentId,
-        stage,
-        weight: 'secondary',
-        rewardPoints: 0,
-      })
-      const periodLabel = PERIODS.find(p => p.id === stage)?.label ?? ''
-      toast?.(parentId ? '已添加子规划' : `已加入「${periodLabel}」`)
+      if (target.isTheme) {
+        await call('savePlan', { title, note: '', parentId: null, stage: null, color: 'pine', rewardPoints: 0 })
+        toast?.(`已新建主题「${title}」`)
+      } else {
+        await call('savePlan', { title, note: '', parentId: target.parentId, stage: target.stage, weight: 'secondary', rewardPoints: 0 })
+        toast?.(`已加入「${PERIOD_LABEL[target.stage]}」`)
+      }
     } catch { /* RPC wrapper shows error */ }
   }
 
   async function addQuickDraft() {
-    const title = quickTitle.trim()
-    if (!title || adding) return
-    setAdding(true)
+    const title = quickDraft.trim()
+    if (!title || addingDraft) return
+    setAddingDraft(true)
     try {
-      const parentId = quickParentId && byId.has(quickParentId) ? quickParentId : null
-      await call('savePlan', { title, note: '', parentId, stage: null, weight: 'secondary', rewardPoints: 0 })
-      setQuickTitle('')
+      await call('savePlan', { title, note: '', parentId: null, stage: null, weight: 'secondary', rewardPoints: 0 })
+      setQuickDraft('')
       toast?.('已收入草稿池')
     } catch { /* RPC wrapper shows error */ }
-    finally { setAdding(false) }
+    finally { setAddingDraft(false) }
   }
 
-  const mountingItem = mountingId ? byId.get(mountingId) : undefined
-  const sortManual = (items: Plan[]) => sortByOrder(items).sort((a, b) => Number(planDone(a)) - Number(planDone(b)))
+  const toggleCollapse = (key: string) => setCollapsed(prev => ({ ...prev, [key]: !prev[key] }))
+  const toggleNote = (id: string) => setExpandedNotes(prev => ({ ...prev, [id]: !prev[id] }))
 
-  const visibleThemesInNav = themes.filter(t =>
-    effectiveFilter === t.id || actionablePlans.some(p => rootThemeOf(p)?.id === t.id),
+  // Mainline progress
+  const leadNowItems = useMemo(
+    () => (leadTheme ? nowPlans.filter(p => rootThemeOf(p)?.id === leadTheme.id) : []),
+    [leadTheme, nowPlans],
   )
-  const hiddenEmptyThemes = themes.filter(t => !visibleThemesInNav.some(v => v.id === t.id))
+  const leadDoneCount = leadNowItems.filter(planDone).length
+  const leadPct = leadNowItems.length ? Math.round((leadDoneCount / leadNowItems.length) * 100) : 0
 
-  const renderPeriod = (period: typeof PERIODS[number]) => {
-    const isNow = period.id === 'now'
-    const focusVal = readPeriodFocus(state.docs.todos.stageFocus, period.id)
-    const isEditingFocus = editingFocusPeriod === period.id
-    const isOver = dragOverPeriod === period.id
+  const focusRaw = state.docs.todos.stageFocus.text.trim()
+  const dashIdx = focusRaw.indexOf(' —— ')
+  const focusHead = dashIdx >= 0 ? focusRaw.slice(0, dashIdx) : focusRaw
+  const focusSub = dashIdx >= 0 ? focusRaw.slice(dashIdx + 4) : ''
 
-    // 1. Free-standing plans in this period (no forced theme!)
-    const periodFreeRoots = effectiveFilter === 'all' || effectiveFilter === 'free'
-      ? sortManual(freeRootPlans.filter(p => p.stage === period.id))
-      : []
-
-    // 2. Theme-grouped plans in this period
-    const periodThemeItems = effectiveFilter === 'free'
-      ? []
-      : actionablePlans.filter(item => {
-        if (item.stage !== period.id) return false
-        const root = rootThemeOf(item)
-        if (!root) return false
-        return !activeFilterTheme || root.id === activeFilterTheme
-      })
-
-    const byTheme = new Map<string, Plan[]>()
-    for (const item of periodThemeItems) {
-      const root = rootThemeOf(item)
-      if (root) appendGroup(byTheme, root.id, item)
+  const renderLeftThemeBranch = (theme: Plan, isLead: boolean) => {
+    const themeItems = nowPlans.filter(p => rootThemeOf(p)?.id === theme.id)
+    const directItems = sortManual(themeItems.filter(p => !subThemeOf(p)))
+    const bySub = new Map<string, Plan[]>()
+    for (const it of themeItems) {
+      const st = subThemeOf(it)
+      if (st) appendGroup(bySub, st.id, it)
     }
-    const activeThemes = themes.filter(t => byTheme.has(t.id) && (!activeFilterTheme || t.id === activeFilterTheme))
+    const themeSubs = (childrenByParent.get(theme.id) ?? []).filter(st =>
+      isSubTheme(st) && (bySub.has(st.id) || (inlineAdd?.stage === 'now' && inlineAdd.parentId === st.id)),
+    )
+    const key = 'now:' + theme.id
+    const isClosed = Boolean(collapsed[key])
+    const addingUnderTheme = inlineAdd?.stage === 'now' && inlineAdd.parentId === theme.id
 
-    const freeChildrenCount = periodFreeRoots.reduce((sum, r) => sum + (childrenByParent.get(r.id)?.length ?? 0), 0)
-    const totalCount = periodFreeRoots.length + freeChildrenCount + periodThemeItems.length
-    const undoneCount = periodFreeRoots.filter(p => !planDone(p)).length + periodThemeItems.filter(p => !planDone(p)).length
-    const isOverloaded = isNow && undoneCount > 5
-    const addingAtPeriodRoot = inlineAdd?.stage === period.id && inlineAdd.parentId === (activeFilterTheme || null)
-    const isEmpty = periodFreeRoots.length === 0 && activeThemes.length === 0 && !addingAtPeriodRoot
-
-    return <section key={period.id} data-plan-period={period.id}
-      onDragOver={e => { if (dragState?.kind === 'item') { e.preventDefault(); setDragOverPeriod(period.id) } }}
-      onDragLeave={() => { if (dragOverPeriod === period.id) setDragOverPeriod(null) }}
-      onDrop={e => {
-        e.preventDefault()
-        if (dragState?.kind === 'item') {
-          updatePlan(dragState.id, { stage: period.id }, `已移入「${period.label}」`)
-        }
-        setDragState(null)
-        setDragOverPeriod(null)
-      }}
-      className={'group/stage min-w-0 rounded-[10px] transition-colors ' +
-        (isOver ? 'bg-[var(--tb-warm-surface)]/35' : '')}>
-      {/* Period Header */}
-      <div className="mb-2.5 flex flex-wrap items-center gap-2">
-        <h2 className={'m-0 font-[family-name:var(--tb-display)] font-semibold tracking-[-0.015em] ' +
-          (isNow ? 'text-[15px] text-[var(--tb-warm)]' : 'text-[13.5px] text-[var(--tb-text)]')}>
-          {period.label}
-        </h2>
-        <span className="text-[12px] tabular-nums text-[var(--tb-subtle)]">
-          {period.hint} · {totalCount}
+    return <div key={theme.id} data-theme-group={theme.id} className="tb-branch-group min-w-0">
+      <div className="group/th flex min-h-[24px] min-w-0 items-center gap-1.5">
+        <button type="button" aria-label={isClosed ? '展开主题' : '收起主题'} onClick={() => toggleCollapse(key)}
+          className="grid size-4 shrink-0 cursor-pointer place-items-center rounded-[4px] border-0 bg-transparent p-0 text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
+          <Icon name="chevron" className={'size-2.5 transition-transform duration-140 ' + (isClosed ? '-rotate-90' : 'rotate-0')} />
+        </button>
+        <button type="button" onClick={() => openDrawer({ kind: 'plan', id: theme.id })}
+          className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-[inherit] text-[12.5px] font-semibold text-[var(--tb-muted)] hover:text-[var(--tb-text)]">
+          {theme.title}
+        </button>
+        <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-[var(--tb-nav-hover)] px-1.5 text-[10.5px] tabular-nums text-[var(--tb-subtle)]">
+          {themeItems.length}
         </span>
-
-        {!focusVal && !isEditingFocus && <button type="button"
-          onClick={() => setEditingFocusPeriod(period.id)}
-          className="cursor-pointer border-0 bg-transparent px-1 py-0.5 font-[inherit] text-[11.5px] text-[var(--tb-subtle)] opacity-0 transition-opacity group-hover/stage:opacity-100 hover:text-[var(--tb-muted)]">
-          + 本期重点
-        </button>}
-
-        <div className="ml-auto flex items-center gap-1.5">
-          {isOverloaded && <span data-now-overload-hint
-            className="rounded-full bg-[var(--tb-warning-surface)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--tb-warning)]">
-            较满 · 建议聚焦 3–5 项
-          </span>}
-          <button type="button"
-            onClick={() => setInlineAdd({ stage: period.id, parentId: activeFilterTheme || null })}
-            className="cursor-pointer rounded-[6px] border-0 bg-transparent px-2 py-0.5 font-[inherit] text-[12px] text-[var(--tb-subtle)] transition-colors hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
-            + 添加
+        <div className="ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/th:opacity-100 group-focus-within/th:opacity-100">
+          {!isLead && <button type="button" onClick={() => void pinAsMainline(theme.id)}
+            className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-warm)]">
+            设为主线
+          </button>}
+          <button type="button" onClick={() => { setCollapsed(p => ({ ...p, [key]: false })); setInlineAdd({ stage: 'now', parentId: theme.id }) }}
+            className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
+            +规划
+          </button>
+          <button type="button" onClick={() => open({ type: 'plan', parent: theme.id, date: 'subtheme' })}
+            className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
+            +子主题
+          </button>
+          <button type="button" onClick={() => void deleteThemeSafely(theme)}
+            className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-danger)]">
+            删
           </button>
         </div>
       </div>
 
-      {/* Period Focus Quote (hidden when empty unless hovered/editing) */}
-      <PeriodFocusLine
-        period={period.id}
-        value={focusVal}
-        editing={isEditingFocus}
-        onStartEdit={() => setEditingFocusPeriod(period.id)}
-        onSave={next => saveFocus(period.id, next)}
-        onCancel={() => setEditingFocusPeriod(null)}
-      />
+      {!isClosed && <div className="tb-branch-children">
+        {directItems.map(item => <div key={item.id} className="tb-branch-item">
+          <LeftTaskRow
+            item={item}
+            inheritedColor={theme.color}
+            pending={pending}
+            expanded={Boolean(expandedNotes[item.id])}
+            onToggleExpand={() => toggleNote(item.id)}
+            onToggle={toggle}
+            openDrawer={openDrawer}
+            onUpdate={updatePlan}
+            onMoveStage={(id, st) => updatePlan(id, { stage: st }, `已移到「${PERIOD_LABEL[st]}」`)}
+            onSendToday={sendToToday}
+            onDragStart={setDragId}
+            onDropBefore={targetId => {
+              if (!dragId) return
+              const dragged = byId.get(dragId)
+              if (dragged && dragged.stage === 'now' && dragged.parentId === theme.id) {
+                reorderIds(directItems.map(d => d.id), dragId, targetId)
+              } else if (dragged) {
+                updatePlan(dragId, { stage: 'now', parentId: theme.id })
+              }
+              setDragId(null)
+              setDragOverStage(null)
+            }}
+            colorPickerId={colorPickerId}
+            setColorPickerId={setColorPickerId}
+          />
+        </div>)}
 
-      {/* Content Tree */}
-      <div className="grid gap-1">
-        {/* 1. Free-standing plans (no forced theme) + optional child branches */}
-        {periodFreeRoots.map(freeItem => {
-          const kids = sortManual(childrenByParent.get(freeItem.id) ?? [])
-          const branchKey = `${period.id}:${freeItem.id}`
-          const collapsed = Boolean(collapsedBranches[branchKey])
-          const addingChild = inlineAdd?.stage === period.id && inlineAdd.parentId === freeItem.id
-
-          return <div key={freeItem.id} className="tb-branch-group">
-            <PlanRow
-              item={freeItem}
-              isNow={isNow}
-              depth={0}
-              pending={pending}
-              hasChildren={kids.length > 0}
-              isCollapsed={collapsed}
-              onToggleCollapse={() => toggleCollapse(branchKey)}
-              onToggle={toggle}
-              openDrawer={openDrawer}
-              onUpdate={updatePlan}
-              onStartAddChild={() => {
-                setCollapsedBranches(prev => ({ ...prev, [branchKey]: false }))
-                setInlineAdd({ stage: period.id, parentId: freeItem.id })
-              }}
-              onDragStart={id => setDragState({ kind: 'item', id })}
-              onDropBefore={targetId => {
-                if (dragState?.kind === 'item') {
-                  const dragged = byId.get(dragState.id)
-                  if (dragged && dragged.stage === period.id && dragged.parentId === null) {
-                    reorderIds(periodFreeRoots.map(d => d.id), dragState.id, targetId)
-                  } else if (dragged) {
-                    updatePlan(dragState.id, { stage: period.id, parentId: null })
-                  }
-                  setDragState(null)
-                  setDragOverPeriod(null)
-                }
-              }}
-              colorPickerId={colorPickerId}
-              setColorPickerId={setColorPickerId}
-            />
-
-            {!collapsed && (kids.length > 0 || addingChild) && <div className="tb-branch-children">
-              {kids.map(child => <div key={child.id} className="tb-branch-item">
-                <PlanRow
-                  item={child}
-                  inheritedColor={freeItem.color || undefined}
-                  isNow={isNow}
-                  depth={1}
+        {themeSubs.map(sub => {
+          const subLeaves = sortManual(bySub.get(sub.id) ?? [])
+          const sk = 'now:' + sub.id
+          const subClosed = Boolean(collapsed[sk])
+          const addingUnderSub = inlineAdd?.stage === 'now' && inlineAdd.parentId === sub.id
+          return <div key={sub.id} data-subtheme-group={sub.id} className="tb-branch-item tb-branch-group">
+            <div className="group/sub flex min-h-[24px] min-w-0 items-center gap-1.5">
+              <button type="button" aria-label={subClosed ? '展开子主题' : '收起子主题'} onClick={() => toggleCollapse(sk)}
+                className="grid size-4 shrink-0 cursor-pointer place-items-center rounded-[4px] border-0 bg-transparent p-0 text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
+                <Icon name="chevron" className={'size-2.5 transition-transform duration-140 ' + (subClosed ? '-rotate-90' : 'rotate-0')} />
+              </button>
+              <button type="button" onClick={() => openDrawer({ kind: 'plan', id: sub.id })}
+                className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-[inherit] text-[12.5px] font-medium text-[var(--tb-text)]">
+                {sub.title}
+              </button>
+              <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-[var(--tb-warm-surface)] px-1.5 text-[10px] font-medium text-[var(--tb-warm)]">
+                子主题 · {subLeaves.length}
+              </span>
+              <button type="button" onClick={() => { setCollapsed(p => ({ ...p, [sk]: false })); setInlineAdd({ stage: 'now', parentId: sub.id }) }}
+                className="ml-auto shrink-0 cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] opacity-0 transition-opacity group-hover/sub:opacity-100 hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
+                +规划
+              </button>
+            </div>
+            {!subClosed && <div className="tb-branch-children">
+              {subLeaves.map(item => <div key={item.id} className="tb-branch-item">
+                <LeftTaskRow
+                  item={item}
+                  inheritedColor={sub.color || theme.color}
                   pending={pending}
-                  hasChildren={false}
-                  isCollapsed={false}
-                  onToggleCollapse={() => {}}
+                  expanded={Boolean(expandedNotes[item.id])}
+                  onToggleExpand={() => toggleNote(item.id)}
                   onToggle={toggle}
                   openDrawer={openDrawer}
                   onUpdate={updatePlan}
-                  onDragStart={id => setDragState({ kind: 'item', id })}
+                  onMoveStage={(id, st) => updatePlan(id, { stage: st }, `已移到「${PERIOD_LABEL[st]}」`)}
+                  onSendToday={sendToToday}
+                  onDragStart={setDragId}
                   onDropBefore={targetId => {
-                    if (dragState?.kind === 'item') {
-                      const dragged = byId.get(dragState.id)
-                      if (dragged && dragged.parentId === freeItem.id) {
-                        reorderIds(kids.map(d => d.id), dragState.id, targetId)
-                      } else if (dragged) {
-                        updatePlan(dragState.id, { stage: period.id, parentId: freeItem.id })
-                      }
-                      setDragState(null)
-                      setDragOverPeriod(null)
+                    if (!dragId) return
+                    const dragged = byId.get(dragId)
+                    if (dragged && dragged.stage === 'now' && dragged.parentId === sub.id) {
+                      reorderIds(subLeaves.map(d => d.id), dragId, targetId)
+                    } else if (dragged) {
+                      updatePlan(dragId, { stage: 'now', parentId: sub.id })
                     }
+                    setDragId(null)
+                    setDragOverStage(null)
                   }}
                   colorPickerId={colorPickerId}
                   setColorPickerId={setColorPickerId}
                 />
               </div>)}
-              {addingChild && <div className="tb-branch-item">
-                <InlineQuickAdd
-                  placeholder={`在「${freeItem.title}」下新增子规划…`}
-                  onCommit={t => void commitInlineAdd(period.id, freeItem.id, t)}
-                  onCancel={() => setInlineAdd(null)}
-                />
+              {addingUnderSub && <div className="tb-branch-item">
+                <InlineQuickAdd placeholder={`子主题「${sub.title}」下的规划…`}
+                  onCommit={t => void commitInlineAdd({ stage: 'now', parentId: sub.id }, t)}
+                  onCancel={() => setInlineAdd(null)} />
               </div>}
             </div>}
           </div>
         })}
 
-        {/* 2. Self-created Theme Branches (ZERO nested boxes — sleek rounded L-connectors!) */}
-        {activeThemes.map(theme => {
-          const themeItems = byTheme.get(theme.id) ?? []
-          const directItems = sortManual(themeItems.filter(it => !subThemeOf(it)))
-          const bySubTheme = new Map<string, Plan[]>()
-          for (const it of themeItems) {
-            const st = subThemeOf(it)
-            if (st) appendGroup(bySubTheme, st.id, it)
-          }
-          const orderedSubs = (childrenByParent.get(theme.id) ?? []).filter(st => bySubTheme.has(st.id))
-          const themeBranchKey = `${period.id}:theme:${theme.id}`
-          const themeCollapsed = Boolean(collapsedBranches[themeBranchKey])
-          const addingUnderTheme = inlineAdd?.stage === period.id && inlineAdd.parentId === theme.id
+        {addingUnderTheme && <div className="tb-branch-item">
+          <InlineQuickAdd placeholder={`在「${theme.title}」下新增规划…`}
+            onCommit={t => void commitInlineAdd({ stage: 'now', parentId: theme.id }, t)}
+            onCancel={() => setInlineAdd(null)} />
+        </div>}
 
-          return <div key={theme.id} data-theme-group={theme.id} className="tb-branch-group mt-1.5 first:mt-0">
-            {/* Clean flat theme branch header */}
-            <div draggable
-              onDragStart={e => { e.stopPropagation(); setDragState({ kind: 'theme', id: theme.id }) }}
-              onDragOver={e => { if (dragState?.kind === 'theme') { e.preventDefault(); e.stopPropagation() } }}
-              onDrop={e => {
-                if (dragState?.kind === 'theme') {
-                  e.preventDefault()
-                  e.stopPropagation()
-                  reorderIds(themes.map(t => t.id), dragState.id, theme.id)
-                  setDragState(null)
-                }
-              }}
-              className="group/th -mx-2 flex min-w-0 cursor-grab items-center gap-2 rounded-[8px] px-2 py-1.5 transition-colors hover:bg-[var(--tb-nav-hover)]">
-              <button type="button" aria-label={themeCollapsed ? '展开主题' : '收起主题'}
-                onClick={() => toggleCollapse(themeBranchKey)}
-                className="grid size-4 shrink-0 cursor-pointer place-items-center rounded-[4px] border-0 bg-transparent p-0 text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
-                <Icon name="chevron" className={'size-3 transition-transform duration-150 ' + (themeCollapsed ? '-rotate-90' : 'rotate-0')} />
+        {directItems.length === 0 && themeSubs.length === 0 && !addingUnderTheme && <div className="py-1 text-[11.5px] text-[var(--tb-subtle)]">
+          空主题 · 悬停可 +规划 / +子主题 / 删
+        </div>}
+      </div>}
+    </div>
+  }
+
+  const renderRailStage = (stageId: 'next' | 'later', stagePlans: Plan[]) => {
+    const isOver = dragOverStage === stageId
+    const freeItems = sortManual(stagePlans.filter(p => !rootThemeOf(p)))
+    const activeThemes = themes.filter(t =>
+      stagePlans.some(p => rootThemeOf(p)?.id === t.id) || (inlineAdd?.stage === stageId && inlineAdd.parentId === t.id),
+    )
+    const addingFreeHere = inlineAdd?.stage === stageId && inlineAdd.parentId === null && !inlineAdd.isTheme
+
+    return <section key={stageId} data-plan-period={stageId}
+      onDragOver={e => { if (dragId) { e.preventDefault(); setDragOverStage(stageId) } }}
+      onDragLeave={() => { if (dragOverStage === stageId) setDragOverStage(null) }}
+      onDrop={e => {
+        e.preventDefault()
+        if (dragId) updatePlan(dragId, { stage: stageId }, `已移到「${PERIOD_LABEL[stageId]}」`)
+        setDragId(null)
+        setDragOverStage(null)
+      }}
+      className={'min-w-0 rounded-[8px] transition-colors ' +
+        (isOver ? 'bg-[var(--tb-warm-surface)]/45 ring-1 ring-[var(--tb-warm-border)]' : '')}>
+      <div className="mb-2 flex items-center gap-1.5">
+        <span aria-hidden="true" className={'size-[7px] shrink-0 rounded-full ' +
+          (stageId === 'next' ? 'bg-[var(--tb-muted)]' : 'border border-solid border-[var(--tb-subtle)]')} />
+        <h2 className="m-0 font-[family-name:var(--tb-display)] text-[12.5px] font-semibold text-[var(--tb-text)]">{PERIOD_LABEL[stageId]}</h2>
+        <span className="text-[11px] tabular-nums text-[var(--tb-subtle)]">{stagePlans.length}</span>
+        <button type="button" title={`在「${PERIOD_LABEL[stageId]}」新增规划`}
+          onClick={() => setInlineAdd({ stage: stageId, parentId: null })}
+          className="ml-auto cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[12px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
+          +
+        </button>
+      </div>
+
+      <div className="grid min-w-0 gap-2">
+        {activeThemes.map(theme => {
+          const tPlans = stagePlans.filter(p => rootThemeOf(p)?.id === theme.id)
+          const direct = sortManual(tPlans.filter(p => !subThemeOf(p)))
+          const bySub = new Map<string, Plan[]>()
+          for (const it of tPlans) {
+            const st = subThemeOf(it)
+            if (st) appendGroup(bySub, st.id, it)
+          }
+          const subs = (childrenByParent.get(theme.id) ?? []).filter(st =>
+            isSubTheme(st) && (bySub.has(st.id) || (inlineAdd?.stage === stageId && inlineAdd.parentId === st.id)),
+          )
+          const key = `${stageId}:${theme.id}`
+          const isClosed = Boolean(collapsed[key])
+          const addingHere = inlineAdd?.stage === stageId && inlineAdd.parentId === theme.id
+
+          return <div key={theme.id} className="tb-branch-group tb-branch-rail min-w-0">
+            <div className="group/rth flex min-h-[22px] min-w-0 items-center gap-1">
+              <button type="button" aria-label={isClosed ? '展开' : '收起'} onClick={() => toggleCollapse(key)}
+                className="grid size-3.5 shrink-0 cursor-pointer place-items-center rounded-[4px] border-0 bg-transparent p-0 text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
+                <Icon name="chevron" className={'size-2.5 transition-transform duration-140 ' + (isClosed ? '-rotate-90' : 'rotate-0')} />
               </button>
               <button type="button" onClick={() => openDrawer({ kind: 'plan', id: theme.id })}
-                className="min-w-0 truncate border-0 bg-transparent p-0 text-left font-[family-name:var(--tb-display)] text-[13px] font-semibold text-[var(--tb-muted)] transition-colors hover:text-[var(--tb-text)] cursor-pointer">
+                className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-[inherit] text-[11.5px] font-semibold text-[var(--tb-subtle)] hover:text-[var(--tb-text)]">
                 {theme.title}
               </button>
-              <span className="inline-flex h-[18px] shrink-0 items-center rounded-full bg-[var(--tb-nav-hover)] px-1.5 text-[11px] font-medium tabular-nums text-[var(--tb-subtle)]">
-                {themeItems.length}
+              <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-[var(--tb-nav-hover)] px-1.5 text-[10px] tabular-nums text-[var(--tb-subtle)]">
+                {tPlans.length}
               </span>
-              <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover/th:opacity-100">
-                <button type="button" title={'在「' + theme.title + '」下新增子规划'}
-                  onClick={e => {
-                    e.stopPropagation()
-                    setCollapsedBranches(prev => ({ ...prev, [themeBranchKey]: false }))
-                    setInlineAdd({ stage: period.id, parentId: theme.id })
-                  }}
-                  className="cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
-                  +子项
-                </button>
-                <button type="button" title={'在「' + theme.title + '」下新建子主题'}
-                  onClick={e => { e.stopPropagation(); open({ type: 'plan', parent: theme.id, date: 'subtheme' }) }}
-                  className="cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
-                  +子主题
-                </button>
-              </div>
+              <button type="button" onClick={() => { setCollapsed(p => ({ ...p, [key]: false })); setInlineAdd({ stage: stageId, parentId: theme.id }) }}
+                className="ml-auto shrink-0 cursor-pointer rounded-[4px] border-0 bg-transparent px-1 py-0 font-[inherit] text-[11px] text-[var(--tb-subtle)] opacity-0 group-hover/rth:opacity-100 hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
+                +
+              </button>
             </div>
 
-            {/* Rounded L-connector children */}
-            {!themeCollapsed && <div className="tb-branch-children">
-              {directItems.map(item => <div key={item.id} className="tb-branch-item">
-                <PlanRow
+            {!isClosed && <div className="tb-branch-children">
+              {direct.map(item => <div key={item.id} className="tb-branch-item">
+                <RailTaskRow
                   item={item}
-                  inheritedColor={theme.color}
-                  isNow={isNow}
-                  depth={1}
                   pending={pending}
-                  hasChildren={false}
-                  isCollapsed={false}
-                  onToggleCollapse={() => {}}
                   onToggle={toggle}
                   openDrawer={openDrawer}
-                  onUpdate={updatePlan}
-                  onDragStart={id => setDragState({ kind: 'item', id })}
+                  onPromoteNow={id => updatePlan(id, { stage: 'now' }, `已提入「现在」`)}
+                  onDragStart={setDragId}
                   onDropBefore={targetId => {
-                    if (dragState?.kind === 'item') {
-                      const dragged = byId.get(dragState.id)
-                      if (dragged && dragged.stage === period.id && dragged.parentId === theme.id) {
-                        reorderIds(directItems.map(d => d.id), dragState.id, targetId)
-                      } else if (dragged) {
-                        updatePlan(dragState.id, { stage: period.id, parentId: theme.id })
-                      }
-                      setDragState(null)
-                      setDragOverPeriod(null)
+                    if (!dragId) return
+                    const dragged = byId.get(dragId)
+                    if (dragged && dragged.stage === stageId && dragged.parentId === theme.id) {
+                      reorderIds(direct.map(d => d.id), dragId, targetId)
+                    } else if (dragged) {
+                      updatePlan(dragId, { stage: stageId, parentId: theme.id })
                     }
+                    setDragId(null)
+                    setDragOverStage(null)
                   }}
-                  colorPickerId={colorPickerId}
-                  setColorPickerId={setColorPickerId}
                 />
               </div>)}
 
-              {/* Subtheme branches with unmistakable "子主题 · N" cue & nested rounded tree connectors */}
-              {orderedSubs.map(sub => {
-                const subLeaves = sortManual(bySubTheme.get(sub.id) ?? [])
-                const subKey = `${period.id}:sub:${sub.id}`
-                const subCollapsed = Boolean(collapsedBranches[subKey])
-                const addingUnderSub = inlineAdd?.stage === period.id && inlineAdd.parentId === sub.id
-                const subColorKey = sub.color && planColorVar[sub.color] ? sub.color : theme.color
-
-                return <div key={sub.id} data-subtheme-group={sub.id} className="tb-branch-item tb-branch-group">
-                  <div draggable
-                    onDragStart={e => { e.stopPropagation(); setDragState({ kind: 'subtheme', id: sub.id }) }}
-                    onDragOver={e => { if (dragState?.kind === 'subtheme') { e.preventDefault(); e.stopPropagation() } }}
-                    onDrop={e => {
-                      if (dragState?.kind === 'subtheme') {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        const dragged = byId.get(dragState.id)
-                        if (dragged && dragged.parentId === theme.id) {
-                          reorderIds((childrenByParent.get(theme.id) ?? []).map(c => c.id), dragState.id, sub.id)
-                        } else if (dragged) {
-                          updatePlan(dragState.id, { parentId: theme.id }, `已移至「${theme.title}」`)
-                        }
-                        setDragState(null)
-                      }
-                    }}
-                    className="group/sub -mx-2 flex min-w-0 cursor-grab items-center gap-2 rounded-[8px] px-2 py-1.5 transition-colors hover:bg-[var(--tb-nav-hover)]">
-                    <button type="button" aria-label={subCollapsed ? '展开子主题' : '收起子主题'}
-                      onClick={() => toggleCollapse(subKey)}
-                      className="grid size-4 shrink-0 cursor-pointer place-items-center rounded-[4px] border-0 bg-transparent p-0 text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
-                      <Icon name="chevron" className={'size-3 transition-transform duration-150 ' + (subCollapsed ? '-rotate-90' : 'rotate-0')} />
+              {subs.map(sub => {
+                const subLeaves = sortManual(bySub.get(sub.id) ?? [])
+                const sk = `${stageId}:${sub.id}`
+                const subClosed = Boolean(collapsed[sk])
+                return <div key={sub.id} className="tb-branch-item tb-branch-group tb-branch-rail">
+                  <div className="flex min-h-[22px] min-w-0 items-center gap-1">
+                    <button type="button" aria-label={subClosed ? '展开' : '收起'} onClick={() => toggleCollapse(sk)}
+                      className="grid size-3.5 shrink-0 cursor-pointer place-items-center rounded-[4px] border-0 bg-transparent p-0 text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
+                      <Icon name="chevron" className={'size-2.5 transition-transform duration-140 ' + (subClosed ? '-rotate-90' : 'rotate-0')} />
                     </button>
                     <button type="button" onClick={() => openDrawer({ kind: 'plan', id: sub.id })}
-                      className="min-w-0 truncate border-0 bg-transparent p-0 text-left font-[inherit] text-[13px] font-medium text-[var(--tb-text)]/90 transition-colors hover:text-[var(--tb-text)] cursor-pointer">
+                      className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-[inherit] text-[11.5px] font-medium text-[var(--tb-muted)] hover:text-[var(--tb-text)]">
                       {sub.title}
                     </button>
-                    <span className="inline-flex h-[18px] shrink-0 items-center rounded-full bg-[var(--tb-nav-hover)] px-1.5 text-[10.5px] font-medium text-[var(--tb-muted)]">
-                      子主题 · {subLeaves.length}
+                    <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-[var(--tb-warm-surface)] px-1.5 text-[9.5px] font-medium text-[var(--tb-warm)]">
+                      子主题
                     </span>
-                    <button type="button" title={'在子主题「' + sub.title + '」下新增规划'}
-                      onClick={e => {
-                        e.stopPropagation()
-                        setCollapsedBranches(prev => ({ ...prev, [subKey]: false }))
-                        setInlineAdd({ stage: period.id, parentId: sub.id })
-                      }}
-                      className="ml-auto shrink-0 cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] opacity-0 transition-opacity group-hover/sub:opacity-100 hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
-                      +子项
-                    </button>
                   </div>
-
-                  {!subCollapsed && <div className="tb-branch-children">
+                  {!subClosed && <div className="tb-branch-children">
                     {subLeaves.map(item => <div key={item.id} className="tb-branch-item">
-                      <PlanRow
+                      <RailTaskRow
                         item={item}
-                        inheritedColor={subColorKey}
-                        isNow={isNow}
-                        depth={2}
                         pending={pending}
-                        hasChildren={false}
-                        isCollapsed={false}
-                        onToggleCollapse={() => {}}
                         onToggle={toggle}
                         openDrawer={openDrawer}
-                        onUpdate={updatePlan}
-                        onDragStart={id => setDragState({ kind: 'item', id })}
+                        onPromoteNow={id => updatePlan(id, { stage: 'now' }, `已提入「现在」`)}
+                        onDragStart={setDragId}
                         onDropBefore={targetId => {
-                          if (dragState?.kind === 'item') {
-                            const dragged = byId.get(dragState.id)
-                            if (dragged && dragged.stage === period.id && dragged.parentId === sub.id) {
-                              reorderIds(subLeaves.map(d => d.id), dragState.id, targetId)
-                            } else if (dragged) {
-                              updatePlan(dragState.id, { stage: period.id, parentId: sub.id })
-                            }
-                            setDragState(null)
-                            setDragOverPeriod(null)
+                          if (!dragId) return
+                          const dragged = byId.get(dragId)
+                          if (dragged && dragged.stage === stageId && dragged.parentId === sub.id) {
+                            reorderIds(subLeaves.map(d => d.id), dragId, targetId)
+                          } else if (dragged) {
+                            updatePlan(dragId, { stage: stageId, parentId: sub.id })
                           }
+                          setDragId(null)
+                          setDragOverStage(null)
                         }}
-                        colorPickerId={colorPickerId}
-                        setColorPickerId={setColorPickerId}
                       />
                     </div>)}
-                    {addingUnderSub && <div className="tb-branch-item">
-                      <InlineQuickAdd
-                        placeholder={`在子主题「${sub.title}」下新增规划…`}
-                        onCommit={t => void commitInlineAdd(period.id, sub.id, t)}
-                        onCancel={() => setInlineAdd(null)}
-                      />
-                    </div>}
                   </div>}
                 </div>
               })}
 
-              {addingUnderTheme && <div className="tb-branch-item">
-                <InlineQuickAdd
-                  placeholder={`在「${theme.title}」下新增规划…`}
-                  onCommit={t => void commitInlineAdd(period.id, theme.id, t)}
-                  onCancel={() => setInlineAdd(null)}
-                />
+              {addingHere && <div className="tb-branch-item">
+                <InlineQuickAdd placeholder={`添加到「${theme.title}」…`}
+                  onCommit={t => void commitInlineAdd({ stage: stageId, parentId: theme.id }, t)}
+                  onCancel={() => setInlineAdd(null)} />
               </div>}
             </div>}
           </div>
         })}
 
-        {addingAtPeriodRoot && <InlineQuickAdd
-          placeholder={activeFilterTheme ? `在当前主题下新增「${period.label}」规划…` : `直接写一条「${period.label}」规划（无需主题）…`}
-          onCommit={t => void commitInlineAdd(period.id, activeFilterTheme || null, t)}
-          onCancel={() => setInlineAdd(null)}
-        />}
+        {(freeItems.length > 0 || addingFreeHere) && <div className="min-w-0">
+          {activeThemes.length > 0 && <div className="mb-0.5 flex items-center gap-1.5 text-[11px] font-medium text-[var(--tb-subtle)]">
+            <span>自由项</span>
+            <span className="tabular-nums">{freeItems.length}</span>
+          </div>}
+          <div className="grid min-w-0 gap-0.5">
+            {freeItems.map(item => <RailTaskRow key={item.id}
+              item={item}
+              pending={pending}
+              onToggle={toggle}
+              openDrawer={openDrawer}
+              onPromoteNow={id => updatePlan(id, { stage: 'now' }, `已提入「现在」`)}
+              onDragStart={setDragId}
+              onDropBefore={targetId => {
+                if (!dragId) return
+                const dragged = byId.get(dragId)
+                if (dragged && dragged.stage === stageId && !rootThemeOf(dragged)) {
+                  reorderIds(freeItems.map(d => d.id), dragId, targetId)
+                } else if (dragged) {
+                  updatePlan(dragId, { stage: stageId, parentId: null })
+                }
+                setDragId(null)
+                setDragOverStage(null)
+              }}
+            />)}
+          </div>
+          {addingFreeHere && <InlineQuickAdd placeholder={`添加到「${PERIOD_LABEL[stageId]}」…`}
+            onCommit={t => void commitInlineAdd({ stage: stageId, parentId: null }, t)}
+            onCancel={() => setInlineAdd(null)} />}
+        </div>}
 
-        {isEmpty && <p className="m-0 py-2 text-[12.5px] text-[var(--tb-subtle)]">
-          暂无规划，点右上角「+ 添加」直接写，或拖入条目。
+        {activeThemes.length === 0 && freeItems.length === 0 && !addingFreeHere && <p className="m-0 text-[11.5px] text-[var(--tb-subtle)]">
+          空 · 可拖入或点 +
         </p>}
       </div>
     </section>
   }
 
-  return <div data-plans-view className="grid min-w-0 gap-5 pb-4">
-    {/* Quiet Single-Baseline Header + Underline Filter Nav */}
-    <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-      <div className="flex min-w-0 flex-wrap items-baseline gap-x-5 gap-y-2">
-        <h1 className="m-0 font-[family-name:var(--tb-display)] text-[17px] font-semibold tracking-[-0.02em] text-[var(--tb-text)]">
-          演化树
+  const otherThemes = themes.filter(t => t.id !== leadTheme?.id)
+  const freeNowItems = sortManual(nowPlans.filter(p => !rootThemeOf(p)))
+  const undoneNow = nowPlans.filter(p => !planDone(p)).length
+  const undoneNext = nextPlans.filter(p => !planDone(p)).length
+  const undoneLater = laterPlans.filter(p => !planDone(p)).length
+  const addingFreeNow = inlineAdd?.stage === 'now' && inlineAdd.parentId === null && !inlineAdd.isTheme
+
+  return <div data-plans-view className="grid min-w-0 gap-3.5 pb-4">
+    {/* Slim 36px Header — ONLY Title + counts + Add Theme + Add Plan */}
+    <header className="flex min-w-0 items-center justify-between gap-2 border-0 border-b border-solid border-[var(--tb-border)] pb-2.5">
+      <div className="flex min-w-0 items-baseline gap-2.5">
+        <h1 className="m-0 font-[family-name:var(--tb-display)] text-[16px] font-semibold tracking-[-0.015em] text-[var(--tb-text)]">
+          规划
         </h1>
-
-        <nav data-plan-themes-bar aria-label="规划筛选" className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
-          <button type="button" aria-pressed={effectiveFilter === 'all'} onClick={() => setFilterMode('all')}
-            className={'relative cursor-pointer border-0 bg-transparent px-0 py-1 font-[inherit] text-[13px] transition-colors ' +
-              (effectiveFilter === 'all' ? 'font-semibold text-[var(--tb-text)]' : 'text-[var(--tb-subtle)] hover:text-[var(--tb-muted)]')}>
-            全部 <span className="ml-0.5 text-[11px] tabular-nums text-[var(--tb-subtle)]">{actionablePlans.length}</span>
-            {effectiveFilter === 'all' && <span aria-hidden="true" className="absolute inset-x-0 -bottom-0.5 h-[1.5px] rounded-full bg-[var(--tb-text)]" />}
-          </button>
-
-          <button type="button" aria-pressed={effectiveFilter === 'free'} onClick={() => setFilterMode('free')}
-            className={'relative cursor-pointer border-0 bg-transparent px-0 py-1 font-[inherit] text-[13px] transition-colors ' +
-              (effectiveFilter === 'free' ? 'font-semibold text-[var(--tb-text)]' : 'text-[var(--tb-subtle)] hover:text-[var(--tb-muted)]')}>
-            不限主题 <span className="ml-0.5 text-[11px] tabular-nums text-[var(--tb-subtle)]">{freeRootPlans.length}</span>
-            {effectiveFilter === 'free' && <span aria-hidden="true" className="absolute inset-x-0 -bottom-0.5 h-[1.5px] rounded-full bg-[var(--tb-text)]" />}
-          </button>
-
-          {visibleThemesInNav.map(theme => {
-            const active = effectiveFilter === theme.id
-            const count = actionablePlans.filter(it => rootThemeOf(it)?.id === theme.id).length
-            return <button key={theme.id} type="button" aria-pressed={active}
-              onClick={() => setFilterMode(active ? 'all' : theme.id)}
-              className={'relative cursor-pointer border-0 bg-transparent px-0 py-1 font-[inherit] text-[13px] transition-colors ' +
-                (active ? 'font-semibold text-[var(--tb-text)]' : 'text-[var(--tb-subtle)] hover:text-[var(--tb-muted)]')}>
-              {theme.title} <span className="ml-0.5 text-[11px] tabular-nums text-[var(--tb-subtle)]">{count}</span>
-              {active && <span aria-hidden="true" className="absolute inset-x-0 -bottom-0.5 h-[1.5px] rounded-full bg-[var(--tb-text)]" />}
-            </button>
-          })}
-
-          {themes.length > 0 && <button type="button" onClick={() => setShowThemeManager(v => !v)}
-            className="cursor-pointer border-0 bg-transparent px-1 py-1 font-[inherit] text-[12px] text-[var(--tb-subtle)] hover:text-[var(--tb-text)]">
-            {showThemeManager ? '收起主题管理' : hiddenEmptyThemes.length > 0 ? `管理主题（+${hiddenEmptyThemes.length} 空）` : '管理主题'}
-          </button>}
-        </nav>
+        <span className="truncate text-[11.5px] tabular-nums text-[var(--tb-subtle)]">
+          现在 {undoneNow} · 之后 {undoneNext} · 未来 {undoneLater}
+        </span>
       </div>
-
       <div className="flex shrink-0 items-center gap-1.5">
-        <Button tone="quiet" className="!min-h-[28px] !rounded-[7px] !px-2.5 !py-0.5 !text-[12.5px] text-[var(--tb-muted)]"
-          onClick={() => open({ type: 'plan', date: 'theme' })}>
-          <Icon name="plus" className="size-3.5" />新建主题
+        <Button tone="quiet" className="!min-h-[26px] !rounded-[6px] !px-2.5 !py-0 !text-[12px] text-[var(--tb-muted)]"
+          onClick={() => setInlineAdd({ stage: 'now', parentId: null, isTheme: true })}>
+          <Icon name="plus" className="size-3" />主题
         </Button>
-        <Button tone="primary" className="!min-h-[28px] !rounded-[7px] !px-3 !py-0.5 !text-[12.5px]"
-          onClick={() => open({ type: 'plan', parent: activeFilterTheme || undefined, date: 'now' })}>
-          <Icon name="plus" className="size-3.5" />记一条规划
+        <Button tone="primary" className="!min-h-[26px] !rounded-[6px] !px-2.5 !py-0 !text-[12px]"
+          onClick={() => open({ type: 'plan', date: 'now' })}>
+          <Icon name="plus" className="size-3" />规划
         </Button>
       </div>
     </header>
 
-    {/* On-demand Theme & Subtheme Manager Strip (hidden by default so main view stays serene) */}
-    {showThemeManager && <div className="grid gap-2.5 rounded-[12px] bg-[var(--tb-surface-subtle)] px-4 py-3 text-[12.5px]">
-      <div className="flex flex-wrap items-center gap-2">
-        {themes.map(theme => {
-          const subs = (childrenByParent.get(theme.id) ?? []).filter(isSubTheme)
-          const count = actionablePlans.filter(it => rootThemeOf(it)?.id === theme.id).length
-          return <div key={theme.id}
-            className="inline-flex flex-wrap items-center gap-1.5 rounded-[8px] bg-[var(--tb-surface)] px-2.5 py-1">
-            <span className="size-2 rounded-full" style={{ backgroundColor: planColorVar[theme.color] ?? 'var(--tb-warm)' }} />
-            <button type="button" onClick={() => openDrawer({ kind: 'plan', id: theme.id })}
-              className="cursor-pointer border-0 bg-transparent p-0 font-[inherit] font-medium text-[var(--tb-text)] hover:text-[var(--tb-warm)]">
-              {theme.title}
-            </button>
-            <span className="text-[11px] tabular-nums text-[var(--tb-subtle)]">{count}</span>
-            <button type="button" onClick={() => open({ type: 'plan', parent: theme.id, date: 'subtheme' })}
-              className="cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
-              +子主题
-            </button>
-            <button type="button" onClick={() => open({ type: 'plan', parent: theme.id, date: 'now' })}
-              className="cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
-              +规划
-            </button>
-            {subs.length > 0 && <span className="flex flex-wrap items-center gap-1 pl-1 text-[11px] text-[var(--tb-subtle)]">
-              {subs.map(st => <button key={st.id} type="button" onClick={() => openDrawer({ kind: 'plan', id: st.id })}
-                className="cursor-pointer rounded-full border-0 bg-[var(--tb-nav-hover)] px-2 py-0.5 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:text-[var(--tb-text)]">
-                子主题 · {st.title}
-              </button>)}
+    {/* Strict 2:1 Split: Left 2/3 Now (Mainline Hero + Compact Single-Flow) | Right 1/3 Next & Later Grouped by Theme */}
+    <div data-evolution-tree className="grid min-w-0 items-start gap-5 @min-[640px]/workspace:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      {/* LEFT 2/3: NOW */}
+      <section data-plan-period="now"
+        onDragOver={e => { if (dragId) { e.preventDefault(); setDragOverStage('now') } }}
+        onDragLeave={() => { if (dragOverStage === 'now') setDragOverStage(null) }}
+        onDrop={e => {
+          e.preventDefault()
+          if (dragId) updatePlan(dragId, { stage: 'now' }, '已提入「现在」')
+          setDragId(null)
+          setDragOverStage(null)
+        }}
+        className={'grid min-w-0 gap-3.5 overflow-hidden rounded-[10px] transition-colors ' +
+          (dragOverStage === 'now' ? 'bg-[var(--tb-warm-surface)]/30 ring-1 ring-[var(--tb-warm-border)]' : '')}>
+        {/* Unified Mainline Hero Card (Focus Statement + Pinned Mainline Theme) */}
+        <div data-period-focus="now"
+          className="min-w-0 overflow-hidden rounded-[11px] border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-surface)] px-3.5 pt-3 pb-2.5">
+          <div className="mb-1.5 flex items-center gap-2">
+            <span className="inline-flex items-center rounded-full bg-[var(--tb-warm-surface)] px-2 py-0.5 text-[11px] font-semibold text-[var(--tb-warm)]">
+              唯一主线
+            </span>
+            {undoneNow > 5 && <span data-now-overload-hint
+              className="rounded-full bg-[var(--tb-warning-surface)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--tb-warning)]">
+              较满 · 建议聚焦 3–5 项
             </span>}
+            {leadNowItems.length > 0 && <div className="ml-auto flex shrink-0 items-center gap-1.5">
+              <span className="text-[11px] tabular-nums text-[var(--tb-subtle)]">{leadDoneCount}/{leadNowItems.length} 完成</span>
+              <span aria-hidden="true" className="h-1 w-11 overflow-hidden rounded-full bg-[var(--tb-border-strong)]">
+                <span className="block h-full rounded-full bg-[var(--tb-warm)] transition-[width] duration-180" style={{ width: `${leadPct}%` }} />
+              </span>
+            </div>}
           </div>
-        })}
-      </div>
-    </div>}
 
-    {/* Focus Split Layout: Left Hero ("现在") + Right Quiet Panel ("之后" + "未来") */}
-    <div data-evolution-tree className="grid min-w-0 items-start gap-7 @min-[820px]/workspace:grid-cols-[minmax(0,1.32fr)_minmax(0,1fr)]">
-      <div className="min-w-0 py-1">
-        {renderPeriod(PERIODS[0]!)}
-      </div>
+          {editingFocus ? <input autoFocus value={focusDraft} aria-label="唯一主线宣言"
+            placeholder="写下当下最核心的主线，回车保存…"
+            onChange={e => setFocusDraft(e.currentTarget.value)}
+            onBlur={() => saveFocus(focusDraft)}
+            onKeyDown={e => {
+              if (e.key === 'Enter') { e.preventDefault(); saveFocus(focusDraft) }
+              else if (e.key === 'Escape') setEditingFocus(false)
+            }}
+            className="w-full border-0 border-b border-solid border-[var(--tb-warm)] bg-transparent pb-0.5 font-[inherit] text-[14px] font-medium leading-[1.45] text-[var(--tb-text)] outline-none" />
+            : <button type="button" onClick={() => { setFocusDraft(focusRaw); setEditingFocus(true) }}
+              className="w-full cursor-text border-0 bg-transparent p-0 text-left font-[inherit] text-[14.5px] font-semibold leading-[1.45] text-[var(--tb-text)] [overflow-wrap:anywhere]">
+              {focusRaw ? <>
+                <span>{focusHead}</span>
+                {focusSub && <span className="mt-0.5 block text-[12px] font-normal text-[var(--tb-muted)]">{focusSub}</span>}
+              </> : <span className="font-normal text-[var(--tb-subtle)]">点此写下当下最核心的主线宣言…</span>}
+            </button>}
 
-      <div className="grid min-w-0 gap-6 rounded-[14px] bg-[var(--tb-surface-subtle)] px-5 py-4.5">
-        {renderPeriod(PERIODS[1]!)}
-        <div className="border-0 border-t border-solid border-[var(--tb-border)] pt-5">
-          {renderPeriod(PERIODS[2]!)}
+          {leadTheme && <div className="mt-2.5 border-0 border-t border-solid border-[var(--tb-border)] pt-2">
+            {renderLeftThemeBranch(leadTheme, true)}
+          </div>}
         </div>
-      </div>
+
+        {/* Parallel Active Items ("同步推进" — Single-Flow Compact) */}
+        <div className="grid min-w-0 gap-2.5">
+          <div className="flex items-center gap-2">
+            <span className="text-[11.5px] font-semibold tracking-[0.02em] text-[var(--tb-subtle)]">同步推进</span>
+            <span aria-hidden="true" className="h-px flex-1 bg-[var(--tb-border)]" />
+            <button type="button" onClick={() => setInlineAdd({ stage: 'now', parentId: null })}
+              className="cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11.5px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
+              + 记一条
+            </button>
+          </div>
+
+          <div className="grid min-w-0 gap-2.5">
+            {otherThemes.map(theme => renderLeftThemeBranch(theme, false))}
+
+            {(freeNowItems.length > 0 || addingFreeNow) && <div className="min-w-0">
+              <div className="mb-0.5 flex min-h-[22px] items-center gap-1.5">
+                <span className="text-[12.5px] font-semibold text-[var(--tb-muted)]">自由推进</span>
+                <span className="inline-flex h-4 items-center rounded-full bg-[var(--tb-nav-hover)] px-1.5 text-[10.5px] tabular-nums text-[var(--tb-subtle)]">
+                  {freeNowItems.length}
+                </span>
+              </div>
+              <div className="grid min-w-0">
+                {freeNowItems.map(item => <LeftTaskRow key={item.id}
+                  item={item}
+                  pending={pending}
+                  expanded={Boolean(expandedNotes[item.id])}
+                  onToggleExpand={() => toggleNote(item.id)}
+                  onToggle={toggle}
+                  openDrawer={openDrawer}
+                  onUpdate={updatePlan}
+                  onMoveStage={(id, st) => updatePlan(id, { stage: st }, `已移到「${PERIOD_LABEL[st]}」`)}
+                  onSendToday={sendToToday}
+                  onDragStart={setDragId}
+                  onDropBefore={targetId => {
+                    if (!dragId) return
+                    const dragged = byId.get(dragId)
+                    if (dragged && dragged.stage === 'now' && !rootThemeOf(dragged)) {
+                      reorderIds(freeNowItems.map(d => d.id), dragId, targetId)
+                    } else if (dragged) {
+                      updatePlan(dragId, { stage: 'now', parentId: null })
+                    }
+                    setDragId(null)
+                    setDragOverStage(null)
+                  }}
+                  colorPickerId={colorPickerId}
+                  setColorPickerId={setColorPickerId}
+                />)}
+                {addingFreeNow && <InlineQuickAdd placeholder="直接写一条不限主题的当下规划…"
+                  onCommit={t => void commitInlineAdd({ stage: 'now', parentId: null }, t)}
+                  onCancel={() => setInlineAdd(null)} />}
+              </div>
+            </div>}
+
+            {inlineAdd?.isTheme && <InlineQuickAdd placeholder="输入新主题名称，回车创建…"
+              onCommit={t => void commitInlineAdd({ stage: 'now', parentId: null, isTheme: true }, t)}
+              onCancel={() => setInlineAdd(null)} />}
+          </div>
+        </div>
+      </section>
+
+      {/* RIGHT 1/3: NEXT & LATER (Compact, Grouped by Theme & Subtheme) */}
+      <aside className="grid min-w-0 gap-4 overflow-hidden border-0 border-t border-solid border-[var(--tb-border)] pt-4 @min-[640px]/workspace:border-t-0 @min-[640px]/workspace:border-l @min-[640px]/workspace:pt-0 @min-[640px]/workspace:pl-4">
+        {renderRailStage('next', nextPlans)}
+        <div className="min-w-0 border-0 border-t border-solid border-[var(--tb-border)] pt-3.5">
+          {renderRailStage('later', laterPlans)}
+        </div>
+      </aside>
     </div>
 
-    {/* Quiet Bottom Draft Pool Shelf (zero heavy outer box) */}
+    {/* Ultra-quiet collapsible Draft Pool footer (0 visual noise when empty) */}
     <footer data-plan-draft-pool
-      onDragOver={e => { if (dragState?.kind === 'item') { e.preventDefault(); setDragOverPeriod('pool') } }}
-      onDragLeave={() => { if (dragOverPeriod === 'pool') setDragOverPeriod(null) }}
+      onDragOver={e => { if (dragId) { e.preventDefault(); setDragOverStage('pool') } }}
+      onDragLeave={() => { if (dragOverStage === 'pool') setDragOverStage(null) }}
       onDrop={e => {
         e.preventDefault()
-        if (dragState?.kind === 'item') updatePlan(dragState.id, { stage: null, weight: 'secondary' }, '已移回草稿池')
-        setDragState(null)
-        setDragOverPeriod(null)
+        if (dragId) updatePlan(dragId, { stage: null, weight: 'secondary' }, '已移回草稿池')
+        setDragId(null)
+        setDragOverStage(null)
       }}
-      className={'grid min-w-0 gap-2.5 border-0 border-t border-dashed pt-4 transition-colors ' +
-        (dragOverPeriod === 'pool' ? 'border-t-[var(--tb-warm)] bg-[var(--tb-warm-surface)]/25' : 'border-t-[var(--tb-border-strong)]')}>
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--tb-subtle)]">
-        <div className="flex items-center gap-2">
-          <span className="font-medium text-[var(--tb-muted)]">未挂树草稿池</span>
-          <span className="tabular-nums">{unmounted.length}</span>
-        </div>
-        <span>拖拽条目可跨时期移动 · 悬停主题或条目可继续拆子分支</span>
+      className={'grid min-w-0 gap-2 border-0 border-t border-solid pt-2.5 transition-colors ' +
+        (dragOverStage === 'pool' ? 'border-t-[var(--tb-warm)] bg-[var(--tb-warm-surface)]/25' : 'border-t-[var(--tb-border)]')}>
+      <div className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--tb-subtle)]">
+        <button type="button" onClick={() => setShowDraftPool(v => !v)}
+          className="inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 font-[inherit] text-[11.5px] text-[var(--tb-subtle)] hover:text-[var(--tb-text)]">
+          <span>草稿池 · {unmounted.length}</span>
+          <span>{showDraftPool || unmounted.length > 0 ? '▾' : '▸'}</span>
+        </button>
+        <span>拖拽条目可跨栏移动 · 点击备注展开全文</span>
       </div>
 
-      {mountingItem && <div className="flex flex-wrap items-center gap-2 rounded-[9px] bg-[var(--tb-warm-surface)]/45 px-3 py-2 text-[12.5px]">
-        <span className="font-medium text-[var(--tb-text)]">将「{mountingItem.title}」挂入：</span>
-        <div className="inline-flex gap-1">
-          {PERIODS.map(p => <button key={p.id} type="button" aria-pressed={mountPeriod === p.id} onClick={() => setMountPeriod(p.id)}
-            className={'cursor-pointer rounded-full border border-solid px-2.5 py-0.5 font-[inherit] text-[11.5px] ' +
-              (mountPeriod === p.id ? 'border-[var(--tb-warm)] bg-[var(--tb-warm)] font-semibold text-white' : 'border-[var(--tb-border)] bg-[var(--tb-surface)] text-[var(--tb-muted)]')}>
-            {p.label}
-          </button>)}
-        </div>
-        <Button tone="primary" className="!min-h-[26px] !px-2.5 !py-0 !text-[12px]" onClick={() => {
-          updatePlan(mountingItem.id, { stage: mountPeriod }, `已挂入「${PERIODS.find(p => p.id === mountPeriod)?.label}」`)
-          setMountingId(null)
-        }}>确认挂树</Button>
-        <Button tone="quiet" className="!min-h-[26px] !px-2 !py-0 !text-[12px]" onClick={() => setMountingId(null)}>取消</Button>
-      </div>}
-
-      {unmounted.length > 0 && <div className="flex flex-wrap gap-1.5">
-        {unmounted.map(item => {
-          const root = rootThemeOf(item)
-          const sub = subThemeOf(item)
-          return <div key={item.id} data-plan-id={item.id} draggable onDragStart={() => setDragState({ kind: 'item', id: item.id })}
-            className="inline-flex max-w-full cursor-grab items-center gap-2 rounded-full bg-[var(--tb-surface-subtle)] px-3 py-1 text-[12.5px] transition-colors hover:bg-[var(--tb-nav-active)]">
+      {(showDraftPool || unmounted.length > 0) && <div className="grid min-w-0 gap-2">
+        {unmounted.length > 0 && <div className="flex flex-wrap gap-1.5">
+          {unmounted.map(item => <div key={item.id} data-plan-id={item.id} draggable onDragStart={() => setDragId(item.id)}
+            className="inline-flex max-w-full cursor-grab items-center gap-1.5 rounded-full bg-[var(--tb-surface-subtle)] px-2.5 py-0.5 text-[12px] hover:bg-[var(--tb-nav-active)]">
             <button type="button" onClick={() => openDrawer({ kind: 'plan', id: item.id })}
-              className={'max-w-[240px] cursor-pointer truncate border-0 bg-transparent p-0 text-left font-[inherit] text-[12.5px] ' +
-                (planDone(item) ? 'text-[var(--tb-muted)] line-through' : 'text-[var(--tb-text)]')}>
+              className="max-w-[220px] cursor-pointer truncate border-0 bg-transparent p-0 font-[inherit] text-[12px] text-[var(--tb-text)]">
               {item.title}
             </button>
-            {root && <span className="text-[11px] text-[var(--tb-subtle)]">
-              {root.title}{sub ? ` / ${sub.title}` : ''}
-            </span>}
-            <button type="button" onClick={() => { setMountingId(item.id); setMountPeriod('now') }}
-              className="cursor-pointer border-0 bg-transparent px-1 py-0 font-[inherit] text-[11px] font-medium text-[var(--tb-warm)] hover:underline">
-              挂树
+            <button type="button" onClick={() => updatePlan(item.id, { stage: 'now' }, '已挂入「现在」')}
+              className="cursor-pointer border-0 bg-transparent p-0 font-[inherit] text-[11px] font-medium text-[var(--tb-warm)] hover:underline">
+              → 现在
             </button>
-          </div>
-        })}
-      </div>}
+          </div>)}
+        </div>}
 
-      <form onSubmit={e => { e.preventDefault(); void addQuickDraft() }}
-        className="flex min-w-0 flex-wrap items-center gap-2 rounded-[8px] bg-[var(--tb-surface-subtle)] px-2.5 py-1">
-        <Icon name="plus" className="size-3.5 text-[var(--tb-subtle)]" />
-        <select aria-label="草稿归属主题" value={quickParentId} onChange={e => setQuickParentId(e.currentTarget.value)}
-          className="h-6 rounded-[6px] border-0 bg-transparent px-1 font-[inherit] text-[12px] text-[var(--tb-muted)] outline-none">
-          <option value="">不限主题</option>
-          {themes.map(theme => {
-            const subs = (childrenByParent.get(theme.id) ?? []).filter(isSubTheme)
-            return [
-              <option key={theme.id} value={theme.id}>{theme.title}</option>,
-              ...subs.map(st => <option key={st.id} value={st.id}>{theme.title} / {st.title}</option>),
-            ]
-          })}
-        </select>
-        <Input aria-label="快速收入未挂树草稿池"
-          placeholder="随手记一条想法进草稿池，Enter 确认…"
-          value={quickTitle} readOnly={adding} onChange={e => setQuickTitle(e.currentTarget.value)}
-          className="min-w-[160px] flex-1 !border-0 !bg-transparent !px-1 !py-0.5 !text-[12.5px] !shadow-none !ring-0" />
-        {quickTitle.trim() && <Button type="submit" tone="primary" disabled={adding} className="!min-h-[24px] !px-2.5 !py-0 !text-[11.5px]">收入</Button>}
-      </form>
+        <form onSubmit={e => { e.preventDefault(); void addQuickDraft() }}
+          className="flex min-w-0 items-center gap-2 rounded-[7px] bg-[var(--tb-surface-subtle)] px-2.5 py-1">
+          <Icon name="plus" className="size-3 text-[var(--tb-subtle)]" />
+          <Input aria-label="快速收入草稿池" placeholder="随手记一条想法进草稿池，Enter 确认…"
+            value={quickDraft} readOnly={addingDraft} onChange={e => setQuickDraft(e.currentTarget.value)}
+            className="min-w-0 flex-1 !border-0 !bg-transparent !px-0 !py-0.5 !text-[12px] !shadow-none !ring-0" />
+          {quickDraft.trim() && <Button type="submit" tone="primary" disabled={addingDraft} className="!min-h-[22px] !px-2 !py-0 !text-[11px]">收入</Button>}
+        </form>
+      </div>}
     </footer>
   </div>
 }
