@@ -358,6 +358,7 @@ async function saveArticleRecord(doc, payload, { upsert = false } = {}) {
       assets: allAssets,
       readingMinutes,
       read: Boolean(payload.read),
+      readProgress: 0,
       createdAt: now,
       updatedAt: now,
       deletedAt: null,

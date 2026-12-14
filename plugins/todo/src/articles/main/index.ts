@@ -282,6 +282,7 @@ export class ArticleStore {
         assets,
         readingMinutes,
         read: Boolean(input.read),
+        readProgress: 0,
         createdAt: now,
         updatedAt: now,
         deletedAt: null,
@@ -301,6 +302,23 @@ export class ArticleStore {
       if (!existing || existing.read === nextRead) return current
       const updatedAt = Math.max(Date.now(), existing.updatedAt + 1)
       return data(current.articles.map(a => a.id === targetId ? { ...a, read: nextRead, updatedAt } : a), current.commands)
+    })
+  }
+
+  async setReadProgress(value: unknown): Promise<void> {
+    const input = value as { id?: unknown; progress?: unknown }
+    if (!input || typeof input.id !== 'string' || typeof input.progress !== 'number' || !Number.isFinite(input.progress)) {
+      throw Error('参数无效')
+    }
+    const targetId = input.id
+    const clamped = Math.round(Math.min(1, Math.max(0, input.progress)) * 10000) / 10000
+    await this.commit(async current => {
+      const existing = current.articles.find(a => active(a) && a.id === targetId)
+      if (!existing) return current
+      if (Math.abs(existing.readProgress - clamped) < 0.01 && clamped > 0 && clamped < 1) return current
+      if (existing.readProgress === clamped) return current
+      const updatedAt = Math.max(Date.now(), existing.updatedAt + 1)
+      return data(current.articles.map(a => a.id === targetId ? { ...a, readProgress: clamped, updatedAt } : a), current.commands)
     })
   }
 

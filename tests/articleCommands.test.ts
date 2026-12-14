@@ -93,4 +93,26 @@ describe('article bot commands', () => {
     expect(merged.commands[0]!.status).toBe('done')
     expect(merged.commands[0]!.result).toBe('已收录')
   })
+
+  it('persists and merges article reading progress while remaining compatible with legacy snapshots', async () => {
+    const legacy = decode({
+      version: 1,
+      articles: [{
+        id: 'art_old', title: 'Old', source: '', sourceUrl: '', contentMarkdown: 'Hi',
+        assets: [], readingMinutes: 1, read: false, createdAt: 10, updatedAt: 10, deletedAt: null,
+      }],
+    })
+    expect(legacy.articles[0]!.readProgress).toBe(0)
+
+    const { ctx, invoke } = await profile()
+    try {
+      await todo.onActivate(ctx)
+      const created = await invoke('saveArticle', { title: 'Long Essay', contentMarkdown: 'Body text' }) as { id: string }
+      await invoke('setArticleProgress', { id: created.id, progress: 0.4567 })
+      const listed = await invoke('listArticles') as Array<{ id: string; readProgress: number }>
+      expect(listed[0]!.readProgress).toBe(0.4567)
+    } finally {
+      await todo.onDeactivate!()
+    }
+  })
 })

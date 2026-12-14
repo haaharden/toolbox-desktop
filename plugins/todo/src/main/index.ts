@@ -30,6 +30,7 @@ function createServices(ctx: PluginHostContext) {
     articleAsset: (name: unknown) => articles.asset(name),
     saveArticle: (input: unknown) => articles.save(input),
     setArticleRead: (input: unknown) => articles.setRead(input),
+    setArticleProgress: (input: unknown) => articles.setReadProgress(input),
     deleteArticle: (input: unknown) => articles.delete(input),
     listBotCommands: () => articles.listCommands(),
     submitBotCommand: (input: unknown) => articles.submitCommand(input),

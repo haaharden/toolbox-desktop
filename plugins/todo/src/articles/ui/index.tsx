@@ -14,6 +14,34 @@ type LangMode = 'zh' | 'en' | 'bi'
 const PAPER_STORAGE_KEY = 'toolbox.articles.paper'
 const FONT_STORAGE_KEY = 'toolbox.articles.font'
 const LANG_STORAGE_KEY = 'toolbox.articles.lang'
+const PROGRESS_STORAGE_PREFIX = 'toolbox.articles.progress.'
+
+function readLocalProgress(articleId: string): { p: number; t: number } | null {
+  try {
+    const raw = localStorage.getItem(PROGRESS_STORAGE_PREFIX + articleId)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { p?: unknown; t?: unknown }
+    if (typeof parsed.p === 'number' && Number.isFinite(parsed.p) && typeof parsed.t === 'number') {
+      return { p: Math.min(1, Math.max(0, parsed.p)), t: parsed.t }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+function writeLocalProgress(articleId: string, progress: number) {
+  try {
+    const p = Math.round(Math.min(1, Math.max(0, progress)) * 10000) / 10000
+    localStorage.setItem(PROGRESS_STORAGE_PREFIX + articleId, JSON.stringify({ p, t: Date.now() }))
+  } catch { /* ignore */ }
+}
+
+function resolveSavedProgress(article: Article): number {
+  const local = readLocalProgress(article.id)
+  if (local && local.t >= article.updatedAt) return local.p
+  return article.readProgress || local?.p || 0
+}
 
 function readStored<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
   try {
@@ -407,6 +435,28 @@ export function Articles({
   const [draftContent, setDraftContent] = useState('')
   const [saving, setSaving] = useState(false)
   const readerRef = useRef<HTMLDivElement>(null)
+  const articleBodyRef = useRef<HTMLElement>(null)
+  const restoringRef = useRef(false)
+  const userScrolledRef = useRef(false)
+  const pendingProgressRef = useRef<{ id: string; value: number } | null>(null)
+  const lastSyncedRef = useRef<Record<string, number>>({})
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const localWriteAtRef = useRef(0)
+
+  const flushReadingProgress = useCallback((force = false) => {
+    if (syncTimerRef.current) {
+      clearTimeout(syncTimerRef.current)
+      syncTimerRef.current = null
+    }
+    const pending = pendingProgressRef.current
+    if (!pending) return
+    const prev = lastSyncedRef.current[pending.id] ?? -1
+    if (!force && Math.abs(pending.value - prev) < 0.03) return
+    if (Math.abs(pending.value - prev) < 0.01) return
+    lastSyncedRef.current[pending.id] = pending.value
+    pendingProgressRef.current = null
+    void invoke('setArticleProgress', { id: pending.id, progress: pending.value }).catch(() => {})
+  }, [invoke])
 
   const refresh = useCallback(async () => {
     try {
@@ -441,9 +491,54 @@ export function Articles({
   )
 
   useEffect(() => {
-    setProgress(0)
-    if (readerRef.current) readerRef.current.scrollTop = 0
-  }, [current?.id])
+    const target = current
+    if (!target) {
+      setProgress(0)
+      return
+    }
+    const saved = resolveSavedProgress(target)
+    const resumeTarget = target.read && saved >= 0.98 ? 0 : saved
+    lastSyncedRef.current[target.id] = target.readProgress
+    restoringRef.current = true
+    userScrolledRef.current = false
+    setProgress(resumeTarget)
+
+    const applyScroll = () => {
+      const el = readerRef.current
+      if (!el) return
+      const max = el.scrollHeight - el.clientHeight
+      if (max > 0) {
+        el.scrollTop = Math.round(resumeTarget * max)
+      } else {
+        el.scrollTop = 0
+      }
+    }
+
+    const raf = requestAnimationFrame(() => {
+      applyScroll()
+      requestAnimationFrame(() => {
+        restoringRef.current = false
+      })
+    })
+
+    let observer: ResizeObserver | undefined
+    if (resumeTarget > 0.01 && typeof ResizeObserver !== 'undefined' && articleBodyRef.current) {
+      observer = new ResizeObserver(() => {
+        if (!userScrolledRef.current) {
+          restoringRef.current = true
+          applyScroll()
+          requestAnimationFrame(() => { restoringRef.current = false })
+        }
+      })
+      observer.observe(articleBodyRef.current)
+    }
+
+    return () => {
+      cancelAnimationFrame(raf)
+      observer?.disconnect()
+      flushReadingProgress(true)
+    }
+  }, [current?.id, flushReadingProgress])
 
   function choosePaper(next: PaperTheme) {
     setPaper(next)
@@ -616,8 +711,20 @@ export function Articles({
               </div>
               <div className="flex items-center gap-2 pl-3.5 text-[11.5px] text-[var(--tb-muted)]">
                 <span>约 {article.readingMinutes} 分钟</span>
-                <span>·</span>
-                <span>{article.read ? '已读' : '未读'}</span>
+                {(() => {
+                  const p = resolveSavedProgress(article)
+                  const pct = Math.round(p * 100)
+                  if (!article.read && pct >= 3 && pct <= 97) {
+                    return <>
+                      <span>·</span>
+                      <span className="text-[var(--tb-warm)]">读到 {pct}%</span>
+                    </>
+                  }
+                  return <>
+                    <span>·</span>
+                    <span>{article.read ? '已读' : '未读'}</span>
+                  </>
+                })()}
               </div>
             </button>
           )
@@ -736,7 +843,21 @@ export function Articles({
         onScroll={event => {
           const el = event.currentTarget
           const max = el.scrollHeight - el.clientHeight
-          setProgress(max > 0 ? Math.min(1, Math.max(0, el.scrollTop / max)) : 0)
+          const next = max > 0 ? Math.min(1, Math.max(0, el.scrollTop / max)) : 0
+          setProgress(next)
+          if (restoringRef.current || !current) return
+          userScrolledRef.current = true
+          const now = Date.now()
+          if (now - localWriteAtRef.current >= 220) {
+            localWriteAtRef.current = now
+            writeLocalProgress(current.id, next)
+          }
+          pendingProgressRef.current = { id: current.id, value: next }
+          if (syncTimerRef.current) clearTimeout(syncTimerRef.current)
+          syncTimerRef.current = setTimeout(() => {
+            writeLocalProgress(current.id, next)
+            flushReadingProgress(false)
+          }, 1500)
         }}
         className="min-h-0 flex-1 overflow-y-auto px-6 py-10 min-[860px]:px-12"
       >
@@ -750,6 +871,7 @@ export function Articles({
           </div>
         ) : (
           <article
+            ref={articleBodyRef}
             className="mx-auto max-w-[660px]"
             style={{ fontFamily: font === 'serif' ? SERIF_STACK : SANS_STACK }}
           >

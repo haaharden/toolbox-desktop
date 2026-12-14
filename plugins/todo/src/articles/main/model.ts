@@ -27,6 +27,8 @@ function requireValue(condition: unknown): asserts condition {
 function parseArticle(raw: Article): Article {
   const titleZh = raw.titleZh === undefined ? '' : raw.titleZh
   const contentMarkdownZh = raw.contentMarkdownZh === undefined ? '' : raw.contentMarkdownZh
+  const rawProgress = (raw as { readProgress?: unknown }).readProgress
+  const readProgress = rawProgress === undefined ? 0 : rawProgress
   requireValue(
     raw &&
     typeof raw === 'object' &&
@@ -40,6 +42,7 @@ function parseArticle(raw: Article): Article {
     Array.isArray(raw.assets) && raw.assets.every(isAssetName) &&
     Number.isSafeInteger(raw.readingMinutes) && raw.readingMinutes >= 1 &&
     typeof raw.read === 'boolean' &&
+    typeof readProgress === 'number' && Number.isFinite(readProgress) && readProgress >= 0 && readProgress <= 1 &&
     Number.isSafeInteger(raw.createdAt) &&
     Number.isSafeInteger(raw.updatedAt) &&
     (raw.deletedAt === null || Number.isSafeInteger(raw.deletedAt)),
@@ -55,6 +58,7 @@ function parseArticle(raw: Article): Article {
     assets: raw.deletedAt === null ? [...new Set(raw.assets)] : [],
     readingMinutes: raw.readingMinutes,
     read: raw.read,
+    readProgress: Math.round((readProgress as number) * 10000) / 10000,
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
     deletedAt: raw.deletedAt,
@@ -110,6 +114,7 @@ function byArticle(a: Article, b: Article): number {
   return (a.updatedAt - b.updatedAt)
     || (Number(a.deletedAt !== null) - Number(b.deletedAt !== null))
     || (Number(a.read) - Number(b.read))
+    || (a.readProgress - b.readProgress)
     || (a.createdAt - b.createdAt)
     || compare(a.title, b.title)
     || compare(a.contentMarkdown, b.contentMarkdown)

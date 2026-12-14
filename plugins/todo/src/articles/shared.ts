@@ -9,6 +9,7 @@ export type Article = {
   assets: string[]
   readingMinutes: number
   read: boolean
+  readProgress: number
   createdAt: number
   updatedAt: number
   deletedAt: number | null
