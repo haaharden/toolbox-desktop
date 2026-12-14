@@ -63,11 +63,17 @@ class ArticleCommandsTest {
             assertTrue(repo.deleteCommand(created.id, now = 3000L))
             assertTrue(repo.data.value.activeCommands().isEmpty())
 
-            // Verify article readProgress persistence and cloud reconciliation
+            // Verify decoupled article progress & entity links persistence and cloud reconciliation
             val art = repo.addArticle(title = "Long Read", contentMarkdown = "Paragraph 1\n\nParagraph 2", now = 4000L)
-            assertEquals(0.0, art.readProgress, 0.0001)
-            assertTrue(repo.setReadProgress(art.id, 0.6254, now = 4500L))
-            assertEquals(0.6254, repo.data.value.activeArticles().single().readProgress, 0.0001)
+            assertEquals(0.0, repo.data.value.effectiveProgress(art).first, 0.0001)
+            assertTrue(repo.setReadProgress(art.id, 0.6254, anchor = "p2", now = 4500L))
+            val updatedArt = repo.data.value.activeArticles().single()
+            assertEquals(4000L, updatedArt.updatedAt) // Decoupled: Article.updatedAt untouched!
+            assertEquals(0.6254, repo.data.value.effectiveProgress(updatedArt).first, 0.0001)
+            val link = repo.saveLink("article", art.id, "thought", "th_1", "references", note = "要点", now = 4600L)
+            assertEquals(1, repo.data.value.activeLinks().size)
+            assertTrue(repo.deleteLink(link.id, now = 4700L))
+            assertTrue(repo.data.value.activeLinks().isEmpty())
             val snapAfterProgress = cloud.snapshot()
             val mergedSelf = cloud.reconcile(snapAfterProgress, emptyList(), first = false, files = emptyFiles, restore = null)
             assertEquals(snapAfterProgress, mergedSelf)

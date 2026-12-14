@@ -95,6 +95,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.self.phonetodo.coordinators.TodoCoordinator
 import com.self.phonetodo.data.ArticleRepository
 import com.self.phonetodo.data.DietGuideRepository
 import com.self.phonetodo.data.JournalRepository
@@ -110,6 +111,7 @@ import com.self.phonetodo.domain.editedField
 import com.self.phonetodo.domain.ReminderCalculator
 import com.self.phonetodo.model.DietItem
 import com.self.phonetodo.model.DietRecipe
+import com.self.phonetodo.model.MainTab
 import com.self.phonetodo.model.RewardRule
 import com.self.phonetodo.model.MealType
 import com.self.phonetodo.model.PhoneTodoComponentNames
@@ -153,6 +155,9 @@ import com.self.phonetodo.ui.reward.RewardScreen
 import com.self.phonetodo.ui.settings.SettingsActions
 import com.self.phonetodo.ui.settings.SettingsScreen
 import com.self.phonetodo.ui.settings.SettingsUiState
+import com.self.phonetodo.ui.shell.AppleFloatingDock
+import com.self.phonetodo.ui.shell.TodoMainTopBar
+import com.self.phonetodo.ui.shell.TopBarState
 import com.self.phonetodo.ui.stats.StatsScreen
 import com.self.phonetodo.ui.theme.PhoneToDoTheme
 import com.self.phonetodo.ui.theme.studioColors
@@ -190,7 +195,6 @@ import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneId
 
-internal enum class MainTab { TODOS, PLANS, MEALS, REFLECTIONS, THOUGHTS, REWARDS }
 private enum class OverlayPage { NONE, STATS, IMPORT, SETTINGS, HABITS, REWARD_RULES, REWARD_LEDGER }
 
 private data class ActionBannerState(
@@ -899,19 +903,18 @@ private fun TodoPluginRoot(
     val todayKey = remember(nowMillis) { PlannerEngine.todayDayKey(nowMillis) }
     val yesterdayKey = remember(todayKey) { PlannerEngine.shiftDayKey(todayKey, -1L) }
 
-    fun handleSendPlanToToday(plan: Plan) {
-        val now = System.currentTimeMillis()
-        val res = plugin.todoRepository.sendPlanToTodayTodo(
-            planId = plan.id,
-            todayKey = PlannerEngine.todayDayKey(now),
-            timeZone = settings.defaultTimeZone, nowMs = now,
+    val coordinator = remember(plugin) {
+        TodoCoordinator(
+            todoRepository = plugin.todoRepository,
+            journalRepository = plugin.journalRepository,
+            rewardRepository = plugin.rewardRepository,
+            settingsRepository = plugin.settingsRepository,
+            reminderScheduler = plugin.reminderScheduler,
         )
-        val msg = when {
-            res.alreadyExists -> "今日待办中已有此项"
-            res.todo != null -> "已发到今日待办（普通提醒 · ${res.reminderSummary ?: "19:00"}）"
-            else -> "操作失败"
-        }
-        Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    fun handleSendPlanToToday(plan: Plan) {
+        Toast.makeText(activity, coordinator.sendPlanToToday(plan), Toast.LENGTH_SHORT).show()
     }
 
     fun openStatsOverlay() {
@@ -920,21 +923,26 @@ private fun TodoPluginRoot(
     }
 
     fun handleToggleTodo(id: String) {
-        val result = plugin.todoRepository.toggleTodoDone(id) ?: return
-        if (!result.previous.done) actionBanner = ActionBannerState(
-            id = System.nanoTime(), message = "已完成「${result.previous.text.take(20)}」", actionLabel = "撤销",
-            onAction = { plugin.todoRepository.undoTodoToggle(result) },
+        val outcome = coordinator.toggleTodo(id) ?: return
+        actionBanner = ActionBannerState(
+            id = System.nanoTime(),
+            message = outcome.message,
+            actionLabel = outcome.actionLabel,
+            onAction = outcome.onAction,
         )
     }
-    fun handleToggleHabit(id: String, day: String) { plugin.todoRepository.toggleHabitCheck(id, day) }
+
+    fun handleToggleHabit(id: String, day: String) {
+        coordinator.toggleHabit(id, day)
+    }
+
     fun addCustomEntry(title: String, pts: Int, detail: String) {
-        plugin.rewardRepository.addCustomBonus(title, pts, detail, todayKey).onSuccess { entry ->
-            val sign = if (pts > 0) "+" else ""
+        coordinator.addCustomBonus(title, pts, detail, todayKey).onSuccess { outcome ->
             actionBanner = ActionBannerState(
                 id = System.nanoTime(),
-                message = "已记录「$title」$sign$pts 分",
-                actionLabel = "撤销",
-                onAction = { plugin.rewardRepository.revokeEntry(entry.id) },
+                message = outcome.message,
+                actionLabel = outcome.actionLabel,
+                onAction = outcome.onAction,
             )
         }.onFailure { err ->
             Toast.makeText(activity, err.message ?: "记录失败", Toast.LENGTH_SHORT).show()
@@ -942,13 +950,12 @@ private fun TodoPluginRoot(
     }
 
     fun triggerManualRule(rule: RewardRule) {
-        plugin.rewardRepository.triggerManualRule(rule.id, todayKey).onSuccess { entry ->
-            val sign = if (entry.pointsDelta > 0) "+" else ""
+        coordinator.triggerManualRule(rule, todayKey).onSuccess { outcome ->
             actionBanner = ActionBannerState(
                 id = System.nanoTime(),
-                message = "「${rule.name}」$sign${entry.pointsDelta} 分",
-                actionLabel = "撤销",
-                onAction = { plugin.rewardRepository.revokeEntry(entry.id) },
+                message = outcome.message,
+                actionLabel = outcome.actionLabel,
+                onAction = outcome.onAction,
             )
         }.onFailure { err ->
             Toast.makeText(activity, err.message ?: "暂时无法记分", Toast.LENGTH_SHORT).show()
@@ -956,26 +963,15 @@ private fun TodoPluginRoot(
     }
 
     fun setReflectionTime(time: String?) {
-        val previous = plugin.journalRepository.data.value.reflectionReminderTime
-        plugin.journalRepository.setReflectionReminder(time)
-        plugin.settingsRepository.rearmReflectionIfFuture(previous, plugin.journalRepository.data.value.reflectionReminderTime)
-        plugin.reminderScheduler.syncAll(fireMissed = true)
+        coordinator.setReflectionTime(time)
     }
 
     fun setMealReminderTime(mealType: MealType, time: String?) {
-        plugin.settingsRepository.setMealReminder(mealType, time)
-        plugin.reminderScheduler.syncAll(fireMissed = false)
+        coordinator.setMealReminderTime(mealType, time)
     }
 
-    fun resolveMealCapturedAt(targetDateKey: String): Long {
-        val now = System.currentTimeMillis()
-        val today = PlannerEngine.todayDayKey(now)
-        if (targetDateKey == today) return now
-        val parsed = runCatching { java.time.LocalDate.parse(targetDateKey) }.getOrNull() ?: return now
-        val zone = ZoneId.systemDefault()
-        val nowTime = Instant.ofEpochMilli(now).atZone(zone).toLocalTime()
-        return parsed.atTime(nowTime).atZone(zone).toInstant().toEpochMilli()
-    }
+    fun resolveMealCapturedAt(targetDateKey: String): Long =
+        coordinator.resolveMealCapturedAt(targetDateKey)
 
     fun saveMealCapture(
         type: MealType,
@@ -1270,252 +1266,50 @@ private fun TodoPluginRoot(
             val leafPlanCount = remember(activePlans) { activePlans.count { it.parentId != null && it.status != PlanStatus.ARCHIVED } }
             val rewardBalance = remember(rewardData) { rewardData.activeLedger().sumOf { it.pointsDelta } }
 
-            val colors = MaterialTheme.colorScheme
-            val studio = MaterialTheme.studioColors
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                // Left: compact plugin switcher trigger
-                Box {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = studio.surfaceSubtle,
-                        border = BorderStroke(0.5.dp, colors.outlineVariant),
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(role = Role.Button) {
-                                TodoHaptics.tap(view)
-                                host.openPluginSwitcher()
-                            },
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Menu,
-                                contentDescription = "切换插件",
-                                tint = colors.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
+            TodoMainTopBar(
+                state = TopBarState(
+                    currentTab = currentTab,
+                    todayPendingCount = todayPendingCount,
+                    thisWeekCount = thisWeekCount,
+                    futurePendingCount = futurePendingCount,
+                    todoPagerProgress = todoPagerProgress,
+                    leafPlanCount = leafPlanCount,
+                    canAddPlanLeaf = rootThemesForBar.isNotEmpty(),
+                    selectedDayMealCount = selectedDayMealCount,
+                    menuTotalCount = menuTotalCount,
+                    minefieldTotalCount = minefieldTotalCount,
+                    mealsPagerProgress = mealsPagerProgress,
+                    activeThoughtCount = activeThoughts.size,
+                    activeArticleCount = activeArticles.size,
+                    thoughtPagerProgress = thoughtPagerProgress,
+                    todayFormatted = todayFormatted,
+                    rewardBalance = rewardBalance,
+                ),
+                pluginMenu = { LocalToolboxPluginMenu.current.invoke() },
+                onOpenPluginSwitcher = { host.openPluginSwitcher() },
+                onSelectTodoRange = { todoRange = it },
+                onAddTodo = {
+                    returnToParentTodoId = null
+                    editingTodo = null
+                    todoEditorDefaultPlanId = null
+                    showTodoEditor = true
+                },
+                onAddTheme = {
+                    editingPlanDraft = Plan(id = "", title = "", parentId = null, color = "pine")
+                },
+                onAddPlan = {
+                    if (rootThemesForBar.isNotEmpty()) {
+                        val targetParent = selectedPlanCategoryId?.takeIf { id ->
+                            activePlans.any { it.id == id && it.status != PlanStatus.ARCHIVED }
+                        } ?: rootThemesForBar.first().id
+                        editingPlanDraft = Plan(id = "", title = "", parentId = targetParent, stage = "now")
                     }
-                    LocalToolboxPluginMenu.current.invoke()
-                }
-
-                // Center: merged per-tab segmented bar or compact title + quick actions (Plan B)
-                when (currentTab) {
-                    MainTab.TODOS -> {
-                        StudioSlidingSegmentedBar(
-                            progress = todoPagerProgress,
-                            tabs = listOf(
-                                "今日" to todayPendingCount,
-                                "周任务" to thisWeekCount,
-                                "未来" to futurePendingCount,
-                            ),
-                            onSelectTab = { idx ->
-                                TodoHaptics.tick(view)
-                                todoRange = idx
-                            },
-                            compact = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = colors.primary,
-                            contentColor = colors.onPrimary,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    TodoHaptics.confirm(view)
-                                    returnToParentTodoId = null
-                                    editingTodo = null
-                                    todoEditorDefaultPlanId = null
-                                    showTodoEditor = true
-                                },
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.Add, contentDescription = "新建待办", modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-
-                    MainTab.PLANS -> {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = "演化树",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.onBackground,
-                                maxLines = 1,
-                            )
-                            Text(
-                                text = "${leafPlanCount}项",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                            Spacer(Modifier.weight(1f))
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = studio.surfaceSubtle,
-                                border = BorderStroke(0.5.dp, colors.outlineVariant),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable {
-                                        TodoHaptics.tick(view)
-                                        editingPlanDraft = Plan(id = "", title = "", parentId = null, color = "pine")
-                                    },
-                            ) {
-                                Text(
-                                    text = "+主题",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = studio.terracotta,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                )
-                            }
-                            if (rootThemesForBar.isNotEmpty()) {
-                                val targetParent = selectedPlanCategoryId?.takeIf { id ->
-                                    activePlans.any { it.id == id && it.status != PlanStatus.ARCHIVED }
-                                } ?: rootThemesForBar.first().id
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = colors.primary,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .clickable {
-                                            TodoHaptics.confirm(view)
-                                            editingPlanDraft = Plan(id = "", title = "", parentId = targetParent, stage = "now")
-                                        },
-                                ) {
-                                    Text(
-                                        text = "+规划",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = colors.onPrimary,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    MainTab.MEALS -> {
-                        StudioSlidingSegmentedBar(
-                            progress = mealsPagerProgress,
-                            tabs = listOf(
-                                "记录" to selectedDayMealCount,
-                                "菜单" to menuTotalCount,
-                                "雷区" to minefieldTotalCount,
-                            ),
-                            onSelectTab = { idx ->
-                                TodoHaptics.tick(view)
-                                mealsActiveTab = idx
-                            },
-                            compact = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-
-                    MainTab.THOUGHTS -> {
-                        StudioSlidingSegmentedBar(
-                            progress = thoughtPagerProgress,
-                            tabs = listOf(
-                                "思考" to activeThoughts.size,
-                                "文章" to activeArticles.size,
-                            ),
-                            onSelectTab = { idx ->
-                                TodoHaptics.tick(view)
-                                thoughtSubTab = idx
-                            },
-                            compact = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-
-                    MainTab.REFLECTIONS -> {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = "反思",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.onBackground,
-                                maxLines = 1,
-                            )
-                            Text(
-                                text = todayFormatted,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        IconButton(
-                            onClick = { TodoHaptics.tap(view); openStatsOverlay() },
-                            modifier = Modifier.size(34.dp),
-                        ) {
-                            Icon(Icons.Rounded.BarChart, contentDescription = "用机节律统计", tint = colors.onSurfaceVariant, modifier = Modifier.size(19.dp))
-                        }
-                    }
-
-                    MainTab.REWARDS -> {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = "积分",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.onBackground,
-                                maxLines = 1,
-                            )
-                            Text(
-                                text = "余额 $rewardBalance 分",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                        }
-                        IconButton(
-                            onClick = { TodoHaptics.tap(view); openStatsOverlay() },
-                            modifier = Modifier.size(34.dp),
-                        ) {
-                            Icon(Icons.Rounded.BarChart, contentDescription = "用机节律统计", tint = colors.onSurfaceVariant, modifier = Modifier.size(19.dp))
-                        }
-                    }
-                }
-
-                // Right: compact settings button
-                IconButton(
-                    onClick = {
-                        TodoHaptics.tap(view)
-                        overlayPage = OverlayPage.SETTINGS
-                    },
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = "插件设置",
-                        tint = colors.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-            }
+                },
+                onSelectMealsTab = { mealsActiveTab = it },
+                onSelectThoughtSubTab = { thoughtSubTab = it },
+                onOpenStats = ::openStatsOverlay,
+                onOpenSettings = { overlayPage = OverlayPage.SETTINGS },
+            )
 
             val pageBottomPadding = measuredDockHeightDp + 16.dp
             Box(modifier = Modifier.weight(1f)) {
@@ -1718,8 +1512,12 @@ private fun TodoPluginRoot(
                                         onDeleteQuestion = { plugin.todoRepository.deleteMemo(it) },
                                     )
                                 } else {
+                                    val articleProgressMap = remember(articleData.progresses) {
+                                        articleData.progresses.associateBy { it.articleId }
+                                    }
                                     com.self.phonetodo.ui.article.ArticleScreen(
                                         articles = activeArticles,
+                                        progresses = articleProgressMap,
                                         pendingCommandCount = pendingBotCommandCount,
                                         bottomPadding = pageBottomPadding,
                                         resolveAssetFile = { plugin.articleRepository.assetFile(it) },
@@ -2407,100 +2205,5 @@ private fun TodoPluginRoot(
         }
     }
     }
-    }
-}
-
-@Composable
-internal fun AppleFloatingDock(
-    currentTab: MainTab,
-    onSelectTab: (MainTab) -> Unit,
-    dockWidth: Dp = 360.dp,
-    modifier: Modifier = Modifier,
-) {
-    val studio = MaterialTheme.studioColors
-    val density = LocalDensity.current
-    val tabs = remember {
-        listOf(
-            MainTab.TODOS to "待办",
-            MainTab.PLANS to "规划",
-            MainTab.MEALS to "饮食",
-            MainTab.REFLECTIONS to "反思",
-            MainTab.THOUGHTS to "思考",
-            MainTab.REWARDS to "积分",
-        )
-    }
-    val selectedIdx = tabs.indexOfFirst { it.first == currentTab }.coerceAtLeast(0)
-
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.5.dp, studio.hairlineStrong),
-        shadowElevation = if (studio.isDark) 0.dp else 6.dp,
-    ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .padding(4.dp)
-                .width((dockWidth - 8.dp).coerceAtLeast(264.dp))
-                .height(44.dp),
-        ) {
-            val segmentWidth = maxWidth / tabs.size
-            val segmentWidthPx = with(density) { segmentWidth.toPx() }
-            val thumbTranslationX by animateFloatAsState(
-                targetValue = segmentWidthPx * selectedIdx,
-                animationSpec = TodoMotion.SpringSnappy,
-                label = "dockThumbTranslationX",
-            )
-
-            Box(
-                modifier = Modifier
-                    .width(segmentWidth)
-                    .fillMaxHeight()
-                    .graphicsLayer {
-                        translationX = thumbTranslationX
-                    }
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(MaterialTheme.colorScheme.primary),
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .selectableGroup(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                tabs.forEach { (tab, label) ->
-                    val selected = currentTab == tab
-                    val textColor by animateColorAsState(
-                        targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        animationSpec = tween(180),
-                        label = "dockLabelColor",
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(24.dp))
-                            .selectable(
-                                selected = selected,
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                role = Role.Tab,
-                                onClick = { onSelectTab(tab) },
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = textColor,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
-            }
-        }
     }
 }

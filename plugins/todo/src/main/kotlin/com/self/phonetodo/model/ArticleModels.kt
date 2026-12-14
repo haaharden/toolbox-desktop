@@ -1,6 +1,8 @@
 package com.self.phonetodo.model
 
+import com.self.phonetodo.core.EntityLink
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 const val ARTICLE_DATA_VERSION = 1
 const val ARTICLE_ASSET_PREFIX = "article-asset://"
@@ -41,6 +43,15 @@ data class Article(
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
     val deletedAt: Long? = null,
+    val ext: JsonObject = JsonObject(emptyMap()),
+)
+
+@Serializable
+data class ArticleProgress(
+    val articleId: String,
+    val progress: Double = 0.0,
+    val anchor: String = "",
+    val updatedAt: Long = 0L,
 )
 
 private val VALID_BOT_COMMAND_STATUSES = setOf("pending", "done", "failed")
@@ -66,6 +77,8 @@ data class ArticleData(
     val version: Int = ARTICLE_DATA_VERSION,
     val articles: List<Article> = emptyList(),
     val commands: List<BotCommand> = emptyList(),
+    val progresses: List<ArticleProgress> = emptyList(),
+    val links: List<EntityLink> = emptyList(),
 ) {
     fun activeArticles(): List<Article> = articles
         .filter { it.deletedAt == null }
@@ -81,4 +94,19 @@ data class ArticleData(
             compareByDescending<BotCommand> { it.createdAt }
                 .thenBy { it.id },
         )
+
+    fun activeLinks(): List<EntityLink> = links
+        .filter { it.deletedAt == null }
+        .sortedWith(
+            compareByDescending<EntityLink> { it.createdAt }
+                .thenBy { it.id },
+        )
+
+    fun progressEntryFor(articleId: String): ArticleProgress? =
+        progresses.firstOrNull { it.articleId == articleId }
+
+    fun effectiveProgress(article: Article): Pair<Double, Long> {
+        val entry = progressEntryFor(article.id)
+        return if (entry != null) entry.progress to entry.updatedAt else article.readProgress to article.updatedAt
+    }
 }

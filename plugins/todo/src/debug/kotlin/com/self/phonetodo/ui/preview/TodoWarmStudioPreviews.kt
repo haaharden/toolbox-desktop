@@ -14,9 +14,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import com.self.phonetodo.AppleFloatingDock
-import com.self.phonetodo.MainTab
 import com.self.phonetodo.model.AppSettings
+import com.self.phonetodo.model.MainTab
+import com.self.phonetodo.ui.shell.AppleFloatingDock
 import com.self.phonetodo.model.FocusTracker
 import com.self.phonetodo.model.Habit
 import com.self.phonetodo.model.HabitFrequencyKind

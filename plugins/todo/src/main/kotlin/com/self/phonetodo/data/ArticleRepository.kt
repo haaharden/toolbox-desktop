@@ -1,8 +1,10 @@
 package com.self.phonetodo.data
 
 import android.content.Context
+import com.self.phonetodo.core.EntityLink
 import com.self.phonetodo.model.Article
 import com.self.phonetodo.model.ArticleData
+import com.self.phonetodo.model.ArticleProgress
 import com.self.phonetodo.model.BotCommand
 import com.self.phonetodo.model.estimateArticleReadingMinutes
 import com.self.phonetodo.model.isValidArticleAssetName
@@ -75,21 +77,104 @@ class ArticleRepository internal constructor(private val articlesDir: File) {
         return changed
     }
 
-    fun setReadProgress(articleId: String, progress: Double, now: Long = System.currentTimeMillis()): Boolean {
+    fun setReadProgress(
+        articleId: String,
+        progress: Double,
+        anchor: String = "",
+        now: Long = System.currentTimeMillis(),
+    ): Boolean {
         if (!progress.isFinite()) return false
         val clamped = kotlin.math.round(progress.coerceIn(0.0, 1.0) * 10000.0) / 10000.0
+        val cleanAnchor = anchor.trim()
         val changed = synchronized(lock) {
-            val current = _data.value.articles.firstOrNull { it.id == articleId && it.deletedAt == null }
+            val currentArticle = _data.value.articles.firstOrNull { it.id == articleId && it.deletedAt == null }
                 ?: return false
-            if (kotlin.math.abs(current.readProgress - clamped) < 0.01 && clamped > 0.0 && clamped < 1.0) {
+            val existing = _data.value.progresses.firstOrNull { it.articleId == articleId }
+            val prevProgress = existing?.progress ?: currentArticle.readProgress
+            if (kotlin.math.abs(prevProgress - clamped) < 0.01 && clamped > 0.0 && clamped < 1.0 && (existing?.anchor ?: "") == cleanAnchor) {
                 return false
             }
-            if (current.readProgress == clamped) return false
+            if (existing != null && existing.progress == clamped && existing.anchor == cleanAnchor) return false
+            val stamp = maxOf(now, (existing?.updatedAt ?: 0L) + 1)
+            val entry = ArticleProgress(
+                articleId = articleId,
+                progress = clamped,
+                anchor = cleanAnchor,
+                updatedAt = stamp,
+            )
+            val nextProgresses = if (existing != null) {
+                _data.value.progresses.map { if (it.articleId == articleId) entry else it }
+            } else {
+                _data.value.progresses + entry
+            }
+            // Decoupled state write: never mutates Article.updatedAt so content/translation edits never collide
+            val next = _data.value.copy(progresses = nextProgresses)
+            store.write(next)
+            _data.value = next
+            true
+        }
+        if (changed) onDataMutated?.invoke(true)
+        return changed
+    }
+
+    fun saveLink(
+        fromKind: String,
+        fromId: String,
+        toKind: String,
+        toId: String,
+        rel: String,
+        note: String = "",
+        id: String? = null,
+        now: Long = System.currentTimeMillis(),
+    ): EntityLink {
+        val saved = synchronized(lock) {
+            val existing = id?.let { targetId -> _data.value.links.firstOrNull { it.id == targetId } }
+            val link = if (existing != null) {
+                existing.copy(
+                    fromKind = fromKind.trim(),
+                    fromId = fromId.trim(),
+                    toKind = toKind.trim(),
+                    toId = toId.trim(),
+                    rel = rel.trim(),
+                    note = note.trim(),
+                    updatedAt = maxOf(now, existing.updatedAt + 1),
+                    deletedAt = null,
+                ).validated()
+            } else {
+                EntityLink(
+                    id = "lnk_" + UUID.randomUUID().toString().replace("-", "").take(16),
+                    fromKind = fromKind.trim(),
+                    fromId = fromId.trim(),
+                    toKind = toKind.trim(),
+                    toId = toId.trim(),
+                    rel = rel.trim(),
+                    note = note.trim(),
+                    createdAt = now,
+                    updatedAt = now,
+                    deletedAt = null,
+                ).validated()
+            }
+            val nextLinks = if (existing != null) {
+                _data.value.links.map { if (it.id == existing.id) link else it }
+            } else {
+                _data.value.links + link
+            }
+            val next = _data.value.copy(links = nextLinks)
+            store.write(next)
+            _data.value = next
+            link
+        }
+        onDataMutated?.invoke(true)
+        return saved
+    }
+
+    fun deleteLink(linkId: String, now: Long = System.currentTimeMillis()): Boolean {
+        val changed = synchronized(lock) {
+            val current = _data.value.links.firstOrNull { it.id == linkId && it.deletedAt == null }
+                ?: return false
             val stamp = maxOf(now, current.updatedAt + 1)
             val next = _data.value.copy(
-                articles = _data.value.articles.map {
-                    if (it.id == articleId) it.copy(readProgress = clamped, updatedAt = stamp) else it
-                },
+                links = _data.value.links.map { if (it.id == linkId) it.copy(updatedAt = stamp, deletedAt = stamp) else it },
             )
             store.write(next)
             _data.value = next

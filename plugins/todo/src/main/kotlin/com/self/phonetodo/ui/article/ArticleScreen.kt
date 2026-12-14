@@ -88,6 +88,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.self.phonetodo.model.ARTICLE_ASSET_PREFIX
 import com.self.phonetodo.model.Article
+import com.self.phonetodo.model.ArticleProgress
 import com.self.phonetodo.model.BotCommand
 import com.self.phonetodo.ui.components.EditorSheetContainer
 import com.self.phonetodo.ui.components.TodoHaptics
@@ -121,11 +122,12 @@ private fun writeLocalArticleProgress(context: Context, articleId: String, progr
         .apply()
 }
 
-private fun resolveArticleProgress(context: Context, article: Article): Float {
+private fun resolveArticleProgress(context: Context, article: Article, progressEntry: ArticleProgress?): Float {
     val local = readLocalArticleProgress(context, article.id)
-    if (local != null && local.second >= article.updatedAt) return local.first
-    val synced = article.readProgress.toFloat().coerceIn(0f, 1f)
-    return if (synced > 0f) synced else (local?.first ?: 0f)
+    val remoteProgress = (progressEntry?.progress ?: article.readProgress).toFloat().coerceIn(0f, 1f)
+    val remoteUpdatedAt = progressEntry?.updatedAt ?: article.updatedAt
+    if (local != null && local.second >= remoteUpdatedAt) return local.first
+    return if (remoteProgress > 0f) remoteProgress else (local?.first ?: 0f)
 }
 
 private enum class ArticleFilter(val label: String) {
@@ -185,6 +187,7 @@ private enum class ReaderPaper(
 @Composable
 fun ArticleScreen(
     articles: List<Article>,
+    progresses: Map<String, ArticleProgress> = emptyMap(),
     pendingCommandCount: Int = 0,
     bottomPadding: Dp = 108.dp,
     resolveAssetFile: (String) -> File?,
@@ -222,6 +225,7 @@ fun ArticleScreen(
         BackHandler { selectedArticleId = null }
         ArticleReaderView(
             article = selectedArticle,
+            progressEntry = progresses[selectedArticle.id],
             paper = paper,
             useSerif = useSerif,
             langMode = langMode,
@@ -429,8 +433,9 @@ fun ArticleScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                                     ) {
-                                        val savedPct = remember(article.id, article.updatedAt, article.readProgress, progressRevision) {
-                                            (resolveArticleProgress(context, article) * 100f).roundToInt()
+                                        val entry = progresses[article.id]
+                                        val savedPct = remember(article.id, article.updatedAt, article.readProgress, entry?.updatedAt, entry?.progress, progressRevision) {
+                                            (resolveArticleProgress(context, article, entry) * 100f).roundToInt()
                                         }
                                         Text(
                                             text = "约 ${article.readingMinutes} 分钟",
@@ -811,6 +816,7 @@ internal fun BotCommandSheet(
 @Composable
 private fun ArticleReaderView(
     article: Article,
+    progressEntry: ArticleProgress? = null,
     paper: ReaderPaper,
     useSerif: Boolean,
     langMode: ArticleLangMode,
@@ -832,13 +838,13 @@ private fun ArticleReaderView(
     var confirmDelete by remember { mutableStateOf(false) }
 
     val initialTargetProgress = remember(article.id) {
-        val saved = resolveArticleProgress(context, article)
+        val saved = resolveArticleProgress(context, article, progressEntry)
         if (article.read && saved >= 0.98f) 0f else saved
     }
     var hasRestored by remember(article.id) { mutableStateOf(initialTargetProgress <= 0.005f) }
     var userInteracted by remember(article.id) { mutableStateOf(false) }
     var latestProgress by remember(article.id) { mutableFloatStateOf(initialTargetProgress) }
-    var lastSyncedProgress by remember(article.id) { mutableFloatStateOf(article.readProgress.toFloat()) }
+    var lastSyncedProgress by remember(article.id) { mutableFloatStateOf((progressEntry?.progress ?: article.readProgress).toFloat()) }
     val latestOnSaveReadProgress by rememberUpdatedState(onSaveReadProgress)
 
     // Detect genuine user scrolling so async image growth stops auto-adjusting once user scrolls

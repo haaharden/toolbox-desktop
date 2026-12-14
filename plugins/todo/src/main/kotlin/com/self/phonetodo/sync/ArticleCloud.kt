@@ -1,9 +1,12 @@
 package com.self.phonetodo.sync
 
+import com.self.phonetodo.core.EntityLink
+import com.self.phonetodo.core.mergeAllHeads
 import com.self.phonetodo.data.ArticleRepository
 import com.self.phonetodo.model.ARTICLE_DATA_VERSION
 import com.self.phonetodo.model.Article
 import com.self.phonetodo.model.ArticleData
+import com.self.phonetodo.model.ArticleProgress
 import com.self.phonetodo.model.BotCommand
 import com.self.phonetodo.model.articleAssetHash
 import com.self.phonetodo.model.isValidArticleAssetName
@@ -26,13 +29,14 @@ import kotlinx.serialization.json.put
 private const val MAX_ARTICLE_ASSET_BYTES = 24 * 1024 * 1024
 private val articleCodec = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
+private fun normalizeProgress(value: Double): Double =
+    if (value.isFinite()) kotlin.math.round(value.coerceIn(0.0, 1.0) * 10000.0) / 10000.0 else 0.0
+
 private fun Article.validated(): Article {
     require(isValidArticleId(id))
     require(readingMinutes >= 1)
     require(assets.all(::isValidArticleAssetName))
-    val normalizedProgress = if (readProgress.isFinite()) {
-        kotlin.math.round(readProgress.coerceIn(0.0, 1.0) * 10000.0) / 10000.0
-    } else 0.0
+    val normalizedProgress = normalizeProgress(readProgress)
     return if (deletedAt == null) {
         copy(assets = assets.distinct(), readProgress = normalizedProgress)
     } else {
@@ -50,6 +54,14 @@ private fun BotCommand.validated(): BotCommand {
     )
 }
 
+private fun ArticleProgress.validated(): ArticleProgress {
+    require(isValidArticleId(articleId))
+    return copy(
+        progress = normalizeProgress(progress),
+        anchor = anchor.trim(),
+    )
+}
+
 internal class ArticleCloud(store: () -> ArticleRepository) : CloudScope {
     private val repo by lazy(store)
     override val id = "articles"
@@ -59,16 +71,22 @@ internal class ArticleCloud(store: () -> ArticleRepository) : CloudScope {
         put("version", ARTICLE_DATA_VERSION)
         put("articles", articleCodec.encodeToJsonElement(data.articles.sortedBy { it.id }))
         put("commands", articleCodec.encodeToJsonElement(data.commands.sortedBy { it.id }))
+        put("progresses", articleCodec.encodeToJsonElement(data.progresses.sortedBy { it.articleId }))
+        put("links", articleCodec.encodeToJsonElement(data.links.sortedBy { it.id }))
     }
 
     private fun decode(doc: JsonObject): ArticleData {
         require(doc.getValue("version").jsonPrimitive.int == ARTICLE_DATA_VERSION)
         val rows: List<Article> = articleCodec.decodeFromJsonElement(doc.getValue("articles"))
         val cmds: List<BotCommand> = doc["commands"]?.let { articleCodec.decodeFromJsonElement(it) } ?: emptyList()
+        val progs: List<ArticleProgress> = doc["progresses"]?.let { articleCodec.decodeFromJsonElement(it) } ?: emptyList()
+        val links: List<EntityLink> = doc["links"]?.let { articleCodec.decodeFromJsonElement(it) } ?: emptyList()
         return ArticleData(
             version = ARTICLE_DATA_VERSION,
             articles = rows.map { it.validated() },
             commands = cmds.map { it.validated() },
+            progresses = progs.map { it.validated() },
+            links = links.map { it.validated() },
         )
     }
 
@@ -79,6 +97,8 @@ internal class ArticleCloud(store: () -> ArticleRepository) : CloudScope {
                 version = ARTICLE_DATA_VERSION,
                 articles = current.articles.map { it.validated() },
                 commands = current.commands.map { it.validated() },
+                progresses = current.progresses.map { it.validated() },
+                links = current.links.map { it.validated() },
             ),
         )
     }
@@ -135,34 +155,65 @@ internal class ArticleCloud(store: () -> ArticleRepository) : CloudScope {
     ): JsonObject {
         val localDoc = decode(local)
         val docs = if (restore != null) listOf(decode(restore)) else listOf(localDoc) + heads.map(::decode)
-        val mergedArticles = docs.flatMap { it.articles }.groupBy { it.id }.values.map { versions ->
-            versions.maxWith(
-                compareBy<Article>(
-                    { it.updatedAt },
-                    { it.deletedAt != null },
-                    { it.read },
-                    { it.readProgress },
-                    { it.createdAt },
-                    { it.title },
-                    { it.contentMarkdown },
-                ),
-            ).validated()
-        }
-        val mergedCommands = docs.flatMap { it.commands }.groupBy { it.id }.values.map { versions ->
-            versions.maxWith(
-                compareBy<BotCommand>(
-                    { it.updatedAt },
-                    { it.deletedAt != null },
-                    { it.status != "pending" },
-                    { it.completedAt ?: -1L },
-                    { it.result },
-                    { it.instruction },
-                    { it.url },
-                ),
-            ).validated()
-        }
+        val mergedArticles = mergeAllHeads(
+            lists = docs.map { it.articles },
+            keyOf = { it.id },
+            comparator = compareBy<Article>(
+                { it.updatedAt },
+                { it.deletedAt != null },
+                { it.read },
+                { it.readProgress },
+                { it.createdAt },
+                { it.title },
+                { it.contentMarkdown },
+            ),
+            normalizeWinner = { it.validated() },
+        )
+        val mergedCommands = mergeAllHeads(
+            lists = docs.map { it.commands },
+            keyOf = { it.id },
+            comparator = compareBy<BotCommand>(
+                { it.updatedAt },
+                { it.deletedAt != null },
+                { it.status != "pending" },
+                { it.completedAt ?: -1L },
+                { it.result },
+                { it.instruction },
+                { it.url },
+            ),
+            normalizeWinner = { it.validated() },
+        )
+        val mergedProgresses = mergeAllHeads(
+            lists = docs.map { it.progresses },
+            keyOf = { it.articleId },
+            comparator = compareBy<ArticleProgress>(
+                { it.updatedAt },
+                { it.progress },
+                { it.anchor },
+            ),
+            normalizeWinner = { it.validated() },
+        )
+        val mergedLinks = mergeAllHeads(
+            lists = docs.map { it.links },
+            keyOf = { it.id },
+            comparator = compareBy<EntityLink>(
+                { it.updatedAt },
+                { it.deletedAt != null },
+                { it.createdAt },
+                { it.note },
+            ),
+            normalizeWinner = { it.validated() },
+        )
         transfer(localDoc.articles, mergedArticles, first || restore != null, files)
-        return encode(ArticleData(version = ARTICLE_DATA_VERSION, articles = mergedArticles, commands = mergedCommands))
+        return encode(
+            ArticleData(
+                version = ARTICLE_DATA_VERSION,
+                articles = mergedArticles,
+                commands = mergedCommands,
+                progresses = mergedProgresses,
+                links = mergedLinks,
+            ),
+        )
     }
 
     override fun apply(before: JsonObject, result: JsonObject, checkActive: () -> Unit): JsonObject {

@@ -1,6 +1,7 @@
 package com.self.phonetodo.data
 
 import android.content.Context
+import com.self.phonetodo.core.computeMealInputDigest
 import com.self.phonetodo.domain.MealEngine
 import com.self.phonetodo.model.MealData
 import com.self.phonetodo.model.MealRecord
@@ -103,10 +104,13 @@ class MealRepository internal constructor(private val mealsDir: File) {
             val current = _data.value.records.firstOrNull { it.id == mealId && it.deletedAt == null }
                 ?: return null
             if (current.note == trimmed) return current
+            val expectedDigest = computeMealInputDigest(current.localImageName.removeSuffix(".jpg"), trimmed)
             val nextRecord = current.copy(
                 note = trimmed,
                 uploaded = false,
-                analysis = current.analysis?.takeIf { it.inputVersion == null || it.confirmed },
+                analysis = current.analysis?.takeIf {
+                    it.inputVersion == null || it.inputVersion == expectedDigest || it.confirmed
+                },
                 updatedAt = maxOf(now, current.updatedAt + 1),
             )
             val next = _data.value.copy(
