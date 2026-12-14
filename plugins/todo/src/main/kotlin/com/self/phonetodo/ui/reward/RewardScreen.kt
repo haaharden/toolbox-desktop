@@ -125,7 +125,7 @@ fun RewardScreen(
         modifier = Modifier
             .fillMaxSize()
             .imePadding(),
-        contentPadding = TodoPageLayout.padding(bottomPadding),
+        contentPadding = TodoPageLayout.padding(bottomPadding, top = TodoPageLayout.top),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         // 1. Hero Balance Card

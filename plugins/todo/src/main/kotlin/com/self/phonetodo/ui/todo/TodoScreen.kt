@@ -265,7 +265,7 @@ internal fun TodoScreen(
     val weekTasksByDay = remember(activeTodos, viewedWeekDays, byId) {
         viewedWeekDays.mapIndexed { idx, dk ->
             val tasks = PlannerEngine.sortPendingTodosForView(
-                activeTodos.filter { !it.done && it.parentId == null && todoOccursOnDay(it, dk, byId) },
+                activeTodos.filter { !it.done && todoOccursOnDay(it, dk, byId) },
                 byId,
             )
             Triple(dk, WEEKDAY_MON_NAMES[idx], tasks)
@@ -307,43 +307,19 @@ internal fun TodoScreen(
         map.entries.map { it.key to it.value.toList() }
     }
 
-    val liveSegmentProgress = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 2f)
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding(),
-    ) {
+    @Composable
+    fun CompactUtilityButtons() {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp).padding(top = TodoPageLayout.top)
-                .height(TodoPageLayout.toolbarHeight),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            StudioSlidingSegmentedBar(
-                progress = liveSegmentProgress,
-                tabs = listOf(
-                    "今日" to todayPending.size,
-                    "周任务" to viewedWeekCount,
-                    "未来" to futurePending.size,
-                ),
-                onSelectTab = { idx ->
-                    TodoHaptics.tick(view)
-                    onRangeChange(idx)
-                    scope.launch { pagerState.animateScrollToPage(idx) }
-                },
-                modifier = Modifier.weight(1f),
-            )
-
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(9.dp),
                 color = if (privacyPeek) studio.terracotta.copy(alpha = if (studio.isDark) 0.22f else 0.14f) else studio.surfaceSubtle,
                 contentColor = if (privacyPeek) studio.terracotta else colors.onSurfaceVariant,
                 border = BorderStroke(0.5.dp, if (privacyPeek) studio.terracotta.copy(alpha = 0.5f) else colors.outlineVariant),
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(28.dp)
                     .applePress(
                         scaleDown = 0.92f,
                         hapticTick = false,
@@ -358,18 +334,17 @@ internal fun TodoScreen(
                         imageVector = if (privacyPeek) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                         contentDescription = if (privacyPeek) "恢复完整显示" else "防窥简显（只看前4字）",
                         tint = if (privacyPeek) studio.terracotta else colors.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(15.dp),
                     )
                 }
             }
-
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(9.dp),
                 color = if (tasksFolded) colors.primaryContainer else studio.surfaceSubtle,
                 contentColor = if (tasksFolded) colors.onPrimaryContainer else colors.onSurfaceVariant,
                 border = BorderStroke(0.5.dp, if (tasksFolded) colors.primary.copy(alpha = 0.45f) else colors.outlineVariant),
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(28.dp)
                     .applePress(
                         scaleDown = 0.92f,
                         hapticTick = false,
@@ -384,38 +359,18 @@ internal fun TodoScreen(
                         imageVector = if (tasksFolded) Icons.Rounded.UnfoldMore else Icons.Rounded.UnfoldLess,
                         contentDescription = if (tasksFolded) "展开待办" else "一键折叠待办",
                         tint = if (tasksFolded) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = colors.primary,
-                contentColor = colors.onPrimary,
-                shadowElevation = 0.dp,
-                modifier = Modifier
-                    .size(40.dp)
-                    .applePress(
-                        scaleDown = 0.92f,
-                        hapticTick = false,
-                        onClick = {
-                            TodoHaptics.confirm(view)
-                            onAddTodo()
-                        },
-                    ),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = "新建待办",
-                        tint = colors.onPrimary,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(15.dp),
                     )
                 }
             }
         }
+    }
 
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
+    ) {
         HorizontalPager(
             state = pagerState,
             beyondViewportPageCount = 1,
@@ -429,10 +384,27 @@ internal fun TodoScreen(
             LazyColumn(
                 state = pageListState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = TodoPageLayout.padding(bottomPadding, top = TodoPageLayout.gap),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = TodoPageLayout.padding(bottomPadding, top = TodoPageLayout.top),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (page == 0) {
+                    item(key = "today_compact_bar") {
+                        val wd = WEEKDAY_CN[todayDate.dayOfWeek.value % 7]
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${todayDate.monthValue}月${todayDate.dayOfMonth}日 周$wd",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            CompactUtilityButtons()
+                        }
+                    }
+
                     item(key = "focus_card") {
                         FocusControlCard(
                             tracker = settings.focusTracker,
@@ -532,7 +504,7 @@ internal fun TodoScreen(
                             else -> "${-weekOffset}周前"
                         }
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(12.dp),
                             color = colors.surface,
                             border = BorderStroke(0.5.dp, colors.outlineVariant),
                             modifier = Modifier.fillMaxWidth(),
@@ -540,49 +512,59 @@ internal fun TodoScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 IconButton(
                                     onClick = { TodoHaptics.tick(view); weekOffset -= 1 },
-                                    modifier = Modifier.size(32.dp),
+                                    modifier = Modifier.size(28.dp),
                                 ) {
-                                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "上一周", tint = colors.onSurfaceVariant)
+                                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "上一周", tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
                                 }
-                                Column(
+                                Row(
                                     modifier = Modifier.weight(1f),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
                                         text = "$weekTitle · ${monDate.monthValue}/${monDate.dayOfMonth}–${sunDate.monthValue}/${sunDate.dayOfMonth}",
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.SemiBold,
                                         color = colors.onSurface,
                                     )
-                                }
-                                if (weekOffset != 0) {
-                                    TextButton(onClick = { TodoHaptics.tick(view); weekOffset = 0 }) {
-                                        Text("本周", style = MaterialTheme.typography.labelMedium, color = studio.terracotta)
+                                    if (weekOffset != 0) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "回本周",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = studio.terracotta,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable { TodoHaptics.tick(view); weekOffset = 0 }
+                                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                                        )
                                     }
                                 }
                                 IconButton(
                                     onClick = { TodoHaptics.tick(view); weekOffset += 1 },
-                                    modifier = Modifier.size(32.dp),
+                                    modifier = Modifier.size(28.dp),
                                 ) {
-                                    Icon(Icons.Rounded.ChevronRight, contentDescription = "下一周", tint = colors.onSurfaceVariant)
+                                    Icon(Icons.Rounded.ChevronRight, contentDescription = "下一周", tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
                                 }
+                                CompactUtilityButtons()
                             }
                         }
                     }
 
-                    // Monday -> Sunday 7 Day Sections
+                    // Monday -> Sunday 7 Day Sections (single-layer rounded card, zero nested borders!)
                     weekTasksByDay.forEach { (dk, wdName, dayTasks) ->
                         item(key = "week_day_$dk") {
                             val d = PlannerEngine.parseDayKey(dk)
                             val isTodayDay = dk == today
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = colors.surface,
                                 contentColor = colors.onSurface,
                                 border = BorderStroke(
@@ -591,105 +573,165 @@ internal fun TodoScreen(
                                 ),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Column(modifier = Modifier.fillMaxWidth()) {
+                                if (dayTasks.isEmpty()) {
+                                    // Compact single-line row for empty days
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .background(if (isTodayDay) studio.terracotta.copy(alpha = if (studio.isDark) 0.14f else 0.08f) else studio.surfaceSubtle)
-                                            .padding(start = 14.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                                            .background(if (isTodayDay) studio.terracotta.copy(alpha = if (studio.isDark) 0.12f else 0.06f) else androidx.compose.ui.graphics.Color.Transparent)
+                                            .padding(start = 13.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                                     ) {
                                         Text(
                                             text = wdName,
-                                            style = MaterialTheme.typography.titleSmall,
+                                            style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.SemiBold,
                                             color = if (isTodayDay) studio.terracotta else colors.onSurface,
                                         )
                                         Text(
-                                            text = "${d.monthValue}月${d.dayOfMonth}日",
-                                            style = MaterialTheme.typography.labelMedium,
+                                            text = "${d.monthValue}/${d.dayOfMonth}",
+                                            style = MaterialTheme.typography.labelSmall,
                                             color = colors.onSurfaceVariant,
                                         )
                                         if (isTodayDay) {
-                                            Surface(
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = studio.terracotta,
-                                            ) {
+                                            Surface(shape = RoundedCornerShape(999.dp), color = studio.terracotta) {
                                                 Text(
                                                     text = "今天",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = colors.onPrimary,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                                                 )
                                             }
                                         }
-                                        Spacer(Modifier.weight(1f))
-                                        if (dayTasks.isNotEmpty()) {
-                                            Text(
-                                                text = "${dayTasks.size} 项",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = colors.onSurfaceVariant,
-                                            )
-                                        }
+                                        Text(
+                                            text = "暂无安排",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.onSurfaceVariant.copy(alpha = 0.6f),
+                                            modifier = Modifier.weight(1f),
+                                        )
                                         IconButton(
                                             onClick = {
                                                 TodoHaptics.tap(view)
                                                 onAddTodoForDay(dk)
                                             },
-                                            modifier = Modifier.size(30.dp),
+                                            modifier = Modifier.size(28.dp),
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Add,
                                                 contentDescription = "在${wdName}添加待办",
                                                 tint = colors.onSurfaceVariant,
-                                                modifier = Modifier.size(17.dp),
+                                                modifier = Modifier.size(16.dp),
                                             )
                                         }
                                     }
+                                } else {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(if (isTodayDay) studio.terracotta.copy(alpha = if (studio.isDark) 0.14f else 0.08f) else studio.surfaceSubtle)
+                                                .padding(start = 13.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        ) {
+                                            Text(
+                                                text = wdName,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (isTodayDay) studio.terracotta else colors.onSurface,
+                                            )
+                                            Text(
+                                                text = "${d.monthValue}/${d.dayOfMonth}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.onSurfaceVariant,
+                                            )
+                                            if (isTodayDay) {
+                                                Surface(shape = RoundedCornerShape(999.dp), color = studio.terracotta) {
+                                                    Text(
+                                                        text = "今天",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = colors.onPrimary,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.weight(1f))
+                                            Text(
+                                                text = "${dayTasks.size} 项",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.onSurfaceVariant,
+                                            )
+                                            IconButton(
+                                                onClick = {
+                                                    TodoHaptics.tap(view)
+                                                    onAddTodoForDay(dk)
+                                                },
+                                                modifier = Modifier.size(28.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Add,
+                                                    contentDescription = "在${wdName}添加待办",
+                                                    tint = colors.onSurfaceVariant,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        }
 
-                                    if (dayTasks.isEmpty()) {
-                                        Text(
-                                            text = "暂无安排",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colors.onSurfaceVariant.copy(alpha = 0.65f),
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                        )
-                                    } else if (tasksFolded) {
-                                        Text(
-                                            text = "${dayTasks.size} 项待办（已折叠）",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colors.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                        )
-                                    } else {
-                                        TodoGroupPaperCard(
-                                            tasks = dayTasks,
-                                            sectionLabel = null,
-                                            byId = byId,
-                                            planTitles = planTitles,
-                                            todayKey = today,
-                                            todayDate = todayDate,
-                                            range = 1,
-                                            privacyPeek = privacyPeek,
-                                            onEdit = edit,
-                                            onToggle = { id ->
-                                                val task = byId[id]
-                                                val directDay = task?.let { PlannerEngine.effectiveTodoDay(it, byId) }
-                                                val isProjectedFuture = task?.reminder != null &&
-                                                    task.reminder.repeat.kind != RepeatKind.NONE &&
-                                                    directDay != null && dk != directDay
-                                                if (isProjectedFuture && task != null) edit(task) else toggle(id)
-                                            },
-                                            onReschedule = reschedule,
-                                            onDelete = deleteTodo,
-                                        )
+                                        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.7f))
+
+                                        if (tasksFolded) {
+                                            Text(
+                                                text = "${dayTasks.size} 项待办（已折叠）",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                                            )
+                                        } else {
+                                            TodoGroupPaperCard(
+                                                tasks = dayTasks,
+                                                sectionLabel = null,
+                                                byId = byId,
+                                                planTitles = planTitles,
+                                                todayKey = today,
+                                                todayDate = todayDate,
+                                                range = 1,
+                                                privacyPeek = privacyPeek,
+                                                embedded = true,
+                                                onEdit = edit,
+                                                onToggle = { id ->
+                                                    val task = byId[id]
+                                                    val directDay = task?.let { PlannerEngine.effectiveTodoDay(it, byId) }
+                                                    val isProjectedFuture = task?.reminder != null &&
+                                                        task.reminder.repeat.kind != RepeatKind.NONE &&
+                                                        directDay != null && dk != directDay
+                                                    if (isProjectedFuture && task != null) edit(task) else toggle(id)
+                                                },
+                                                onReschedule = reschedule,
+                                                onDelete = deleteTodo,
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 } else {
+                    item(key = "future_compact_bar") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "未来安排 · ${futurePending.size} 项",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            CompactUtilityButtons()
+                        }
+                    }
                     if (futureSections.isEmpty()) {
                         item(key = "range_empty_future") {
                             Surface(
@@ -954,6 +996,7 @@ private fun TodoGroupPaperCard(
     todayDate: LocalDate,
     range: Int,
     privacyPeek: Boolean = false,
+    embedded: Boolean = false,
     onEdit: (Todo) -> Unit,
     onToggle: (String) -> Unit,
     onReschedule: (Todo) -> Unit,
@@ -975,13 +1018,8 @@ private fun TodoGroupPaperCard(
         tasks.filter { t -> t.parentId == null || t.parentId !in inScopeIds }
     }
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = colors.surface,
-        contentColor = colors.onSurface,
-        border = BorderStroke(0.5.dp, colors.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
+    @Composable
+    fun RowsContent() {
         Column(modifier = Modifier.fillMaxWidth()) {
             if (sectionLabel != null) {
                 Text(
@@ -1039,6 +1077,20 @@ private fun TodoGroupPaperCard(
                     )
                 }
             }
+        }
+    }
+
+    if (embedded) {
+        RowsContent()
+    } else {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = colors.surface,
+            contentColor = colors.onSurface,
+            border = BorderStroke(0.5.dp, colors.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            RowsContent()
         }
     }
 }

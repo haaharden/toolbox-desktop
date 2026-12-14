@@ -52,9 +52,12 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.CheckCircleOutline
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -127,6 +130,7 @@ import com.self.phonetodo.service.TodoBackgroundServiceController
 import com.self.phonetodo.service.TodoBootBroadcastDelegate
 import com.self.phonetodo.ui.components.EditorDraftFlushRegistry
 import com.self.phonetodo.ui.components.LocalEditorDraftFlushRegistry
+import com.self.phonetodo.ui.components.StudioSlidingSegmentedBar
 import com.self.phonetodo.ui.components.TodoHaptics
 import com.self.phonetodo.ui.components.TodoMotion
 import com.self.phonetodo.ui.importer.ImportScreen
@@ -153,8 +157,7 @@ import com.self.phonetodo.ui.todo.QuickPlanDialog
 import com.self.phonetodo.ui.todo.TodoEditorSheet
 import com.self.phonetodo.ui.todo.TodoScreen
 import com.self.phonetodo.widget.TodoWidgetDataProvider
-import com.self.toolbox.coreui.ToolboxPluginAction
-import com.self.toolbox.coreui.ToolboxPluginTopBar
+import com.self.toolbox.coreui.LocalToolboxPluginMenu
 import com.self.toolbox.pluginapi.HostComponentBridge
 import com.self.toolbox.pluginapi.PluginAction
 import com.self.toolbox.pluginapi.PluginActivityDelegate
@@ -838,6 +841,7 @@ private fun TodoPluginRoot(
     val editorFlushRegistry = remember { EditorDraftFlushRegistry() }
     var currentTab by remember { mutableStateOf(MainTab.TODOS) }
     var todoRange by rememberSaveable { mutableIntStateOf(0) }
+    var mealsActiveTab by rememberSaveable { mutableIntStateOf(0) }
     var thoughtSubTab by rememberSaveable { mutableIntStateOf(0) }
     var selectedMealDate by rememberSaveable { mutableStateOf(PlannerEngine.todayDayKey()) }
     var lastObservedMealToday by remember { mutableStateOf(PlannerEngine.todayDayKey()) }
@@ -1226,39 +1230,282 @@ private fun TodoPluginRoot(
                 }
                 .statusBarsPadding(),
         ) {
-            val (topTitle, topSub) = when (currentTab) {
-                MainTab.TODOS -> "待办" to todayFormatted
-                MainTab.PLANS -> "规划" to "$activePlanCount 项进行中"
-                MainTab.MEALS -> "饮食" to todayFormatted
-                MainTab.REFLECTIONS -> "反思" to todayFormatted
-                MainTab.THOUGHTS -> if (thoughtSubTab == 0) {
-                    "思考" to "${activeThoughts.size} 篇记录"
-                } else {
-                    val unread = activeArticles.count { !it.read }
-                    "文章" to if (unread > 0) "$unread 篇未读 · 共 ${activeArticles.size} 篇" else "${activeArticles.size} 篇收藏"
-                }
-                MainTab.REWARDS -> "积分" to "自律激励 · 积分兑换"
+            val activeTodosForBar = remember(todoData) { todoData.activeTodos() }
+            val todosByIdForBar = remember(activeTodosForBar) { activeTodosForBar.associateBy { it.id } }
+            val todayPendingCount = remember(activeTodosForBar, todayKey, todosByIdForBar) {
+                activeTodosForBar.count { !it.done && PlannerEngine.todoRangeIndex(it, todayKey, todosByIdForBar) == 0 }
             }
-            ToolboxPluginTopBar(
-                title = topTitle,
-                subtitle = topSub,
-                onOpenSwitcher = {
-                    TodoHaptics.tap(view)
-                    host.openPluginSwitcher()
-                },
-                onOpenSettings = {
-                    TodoHaptics.tap(view)
-                    overlayPage = OverlayPage.SETTINGS
-                },
+            val futurePendingCount = remember(activeTodosForBar, todayKey, todosByIdForBar) {
+                activeTodosForBar.count { !it.done && PlannerEngine.todoRangeIndex(it, todayKey, todosByIdForBar) != 0 }
+            }
+            val thisWeekDays = remember(todayKey) { PlannerEngine.daysOfWeek(PlannerEngine.weekKeyOfDay(todayKey)) }
+            val thisWeekCount = remember(activeTodosForBar, thisWeekDays, todosByIdForBar) {
+                val weekSet = thisWeekDays.toSet()
+                activeTodosForBar.count { task ->
+                    if (task.done) return@count false
+                    val direct = PlannerEngine.effectiveTodoDay(task, todosByIdForBar)
+                    if (direct != null && direct in weekSet) true
+                    else task.reminder?.repeat?.kind?.let { it != com.self.phonetodo.model.RepeatKind.NONE } == true
+                }
+            }
+            val menuTotalCount = remember(dietGuideData) {
+                dietGuideData.activeRecipes().size + dietGuideData.activeIngredients().size + dietGuideData.activeSeasonings().size
+            }
+            val minefieldTotalCount = remember(dietGuideData) { dietGuideData.activeMinefields().size }
+            val selectedDayMealCount = remember(mealData, selectedMealDate) { mealData.recordsForDate(selectedMealDate).size }
+            val rootThemesForBar = remember(activePlans) { activePlans.filter { it.parentId == null && it.status != PlanStatus.ARCHIVED } }
+            val leafPlanCount = remember(activePlans) { activePlans.count { it.parentId != null && it.status != PlanStatus.ARCHIVED } }
+            val rewardBalance = remember(rewardData) { rewardData.activeLedger().sumOf { it.pointsDelta } }
+
+            val todoSegProgress by animateFloatAsState(targetValue = todoRange.toFloat(), animationSpec = tween(180), label = "topTodoSeg")
+            val mealsSegProgress by animateFloatAsState(targetValue = mealsActiveTab.toFloat(), animationSpec = tween(180), label = "topMealsSeg")
+            val thoughtSegProgress by animateFloatAsState(targetValue = thoughtSubTab.toFloat(), animationSpec = tween(180), label = "topThoughtSeg")
+
+            val colors = MaterialTheme.colorScheme
+            val studio = MaterialTheme.studioColors
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                ToolboxPluginAction(
-                    icon = Icons.Rounded.BarChart,
-                    contentDescription = "用机节律统计",
+                // Left: compact plugin switcher trigger
+                Box {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = studio.surfaceSubtle,
+                        border = BorderStroke(0.5.dp, colors.outlineVariant),
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(role = Role.Button) {
+                                TodoHaptics.tap(view)
+                                host.openPluginSwitcher()
+                            },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Menu,
+                                contentDescription = "切换插件",
+                                tint = colors.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    LocalToolboxPluginMenu.current.invoke()
+                }
+
+                // Center: merged per-tab segmented bar or compact title + quick actions (Plan B)
+                when (currentTab) {
+                    MainTab.TODOS -> {
+                        StudioSlidingSegmentedBar(
+                            progress = todoSegProgress,
+                            tabs = listOf(
+                                "今日" to todayPendingCount,
+                                "周任务" to thisWeekCount,
+                                "未来" to futurePendingCount,
+                            ),
+                            onSelectTab = { idx ->
+                                TodoHaptics.tick(view)
+                                todoRange = idx
+                            },
+                            compact = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = colors.primary,
+                            contentColor = colors.onPrimary,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    TodoHaptics.confirm(view)
+                                    returnToParentTodoId = null
+                                    editingTodo = null
+                                    todoEditorDefaultPlanId = null
+                                    showTodoEditor = true
+                                },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Add, contentDescription = "新建待办", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+
+                    MainTab.PLANS -> {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "演化树",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.onBackground,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "${leafPlanCount}项",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = studio.surfaceSubtle,
+                                border = BorderStroke(0.5.dp, colors.outlineVariant),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        TodoHaptics.tick(view)
+                                        editingPlanDraft = Plan(id = "", title = "", parentId = null, color = "pine")
+                                    },
+                            ) {
+                                Text(
+                                    text = "+主题",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = studio.terracotta,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                )
+                            }
+                            if (rootThemesForBar.isNotEmpty()) {
+                                val targetParent = selectedPlanCategoryId?.takeIf { id ->
+                                    activePlans.any { it.id == id && it.status != PlanStatus.ARCHIVED }
+                                } ?: rootThemesForBar.first().id
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = colors.primary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable {
+                                            TodoHaptics.confirm(view)
+                                            editingPlanDraft = Plan(id = "", title = "", parentId = targetParent, stage = "now")
+                                        },
+                                ) {
+                                    Text(
+                                        text = "+规划",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.onPrimary,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    MainTab.MEALS -> {
+                        StudioSlidingSegmentedBar(
+                            progress = mealsSegProgress,
+                            tabs = listOf(
+                                "记录" to selectedDayMealCount,
+                                "菜单" to menuTotalCount,
+                                "雷区" to minefieldTotalCount,
+                            ),
+                            onSelectTab = { idx ->
+                                TodoHaptics.tick(view)
+                                mealsActiveTab = idx
+                            },
+                            compact = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    MainTab.THOUGHTS -> {
+                        StudioSlidingSegmentedBar(
+                            progress = thoughtSegProgress,
+                            tabs = listOf(
+                                "思考" to activeThoughts.size,
+                                "文章" to activeArticles.size,
+                            ),
+                            onSelectTab = { idx ->
+                                TodoHaptics.tick(view)
+                                thoughtSubTab = idx
+                            },
+                            compact = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    MainTab.REFLECTIONS -> {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "反思",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.onBackground,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = todayFormatted,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = { TodoHaptics.tap(view); openStatsOverlay() },
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(Icons.Rounded.BarChart, contentDescription = "用机节律统计", tint = colors.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                        }
+                    }
+
+                    MainTab.REWARDS -> {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "积分",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.onBackground,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "余额 $rewardBalance 分",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                        IconButton(
+                            onClick = { TodoHaptics.tap(view); openStatsOverlay() },
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(Icons.Rounded.BarChart, contentDescription = "用机节律统计", tint = colors.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                        }
+                    }
+                }
+
+                // Right: compact settings button
+                IconButton(
                     onClick = {
                         TodoHaptics.tap(view)
-                        openStatsOverlay()
+                        overlayPage = OverlayPage.SETTINGS
                     },
-                )
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = "插件设置",
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
             }
 
             val pageBottomPadding = measuredDockHeightDp + 16.dp
@@ -1354,6 +1601,7 @@ private fun TodoPluginRoot(
                         MainTab.MEALS -> MealsScreenContent(
                             mealData = mealData,
                             dietGuideData = dietGuideData,
+                            activeTab = mealsActiveTab,
                             settings = settings,
                             todayKey = todayKey,
                             selectedDateKey = selectedMealDate,
@@ -1414,63 +1662,31 @@ private fun TodoPluginRoot(
                             setTime = ::setReflectionTime,
                         )
 
-                        MainTab.THOUGHTS -> Column(modifier = Modifier.fillMaxSize()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                listOf("思考" to activeThoughts.size, "文章" to activeArticles.size).forEachIndexed { idx, (label, count) ->
-                                    val selected = thoughtSubTab == idx
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.studioColors.surfaceSubtle,
-                                        border = BorderStroke(0.5.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .clickable {
-                                                TodoHaptics.tick(view)
-                                                thoughtSubTab = idx
-                                            },
-                                    ) {
-                                        Text(
-                                            text = "$label $count",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                                        )
-                                    }
-                                }
-                            }
-                            Box(modifier = Modifier.weight(1f)) {
-                                if (thoughtSubTab == 0) {
-                                    com.self.phonetodo.ui.thought.ThoughtScreen(
-                                        thoughts = activeThoughts,
-                                        nowMillis = nowMillis,
-                                        expandByDefault = settings.thoughtsExpandByDefault,
-                                        bottomPadding = pageBottomPadding,
-                                        onEditThought = { editingThought = it; showThoughtEditor = true },
-                                        onTogglePin = { plugin.thoughtRepository.togglePinned(it.id) },
-                                        onCreateNew = { editingThought = null; showThoughtEditor = true },
-                                        pendingQuestions = todoData.activeMemos(),
-                                        archivedQuestions = todoData.archivedMemos(),
-                                        onAddQuestion = { plugin.todoRepository.addMemo(it) },
-                                        onArchiveQuestion = { plugin.todoRepository.archiveMemo(it) },
-                                        onUnarchiveQuestion = { plugin.todoRepository.unarchiveMemo(it) },
-                                        onDeleteQuestion = { plugin.todoRepository.deleteMemo(it) },
-                                    )
-                                } else {
-                                    com.self.phonetodo.ui.article.ArticleScreen(
-                                        articles = activeArticles,
-                                        bottomPadding = pageBottomPadding,
-                                        resolveAssetFile = { plugin.articleRepository.assetFile(it) },
-                                        onToggleRead = { plugin.articleRepository.setRead(it.id, !it.read) },
-                                        onDeleteArticle = { plugin.articleRepository.deleteArticle(it.id) },
-                                    )
-                                }
+                        MainTab.THOUGHTS -> Box(modifier = Modifier.fillMaxSize()) {
+                            if (thoughtSubTab == 0) {
+                                com.self.phonetodo.ui.thought.ThoughtScreen(
+                                    thoughts = activeThoughts,
+                                    nowMillis = nowMillis,
+                                    expandByDefault = settings.thoughtsExpandByDefault,
+                                    bottomPadding = pageBottomPadding,
+                                    onEditThought = { editingThought = it; showThoughtEditor = true },
+                                    onTogglePin = { plugin.thoughtRepository.togglePinned(it.id) },
+                                    onCreateNew = { editingThought = null; showThoughtEditor = true },
+                                    pendingQuestions = todoData.activeMemos(),
+                                    archivedQuestions = todoData.archivedMemos(),
+                                    onAddQuestion = { plugin.todoRepository.addMemo(it) },
+                                    onArchiveQuestion = { plugin.todoRepository.archiveMemo(it) },
+                                    onUnarchiveQuestion = { plugin.todoRepository.unarchiveMemo(it) },
+                                    onDeleteQuestion = { plugin.todoRepository.deleteMemo(it) },
+                                )
+                            } else {
+                                com.self.phonetodo.ui.article.ArticleScreen(
+                                    articles = activeArticles,
+                                    bottomPadding = pageBottomPadding,
+                                    resolveAssetFile = { plugin.articleRepository.assetFile(it) },
+                                    onToggleRead = { plugin.articleRepository.setRead(it.id, !it.read) },
+                                    onDeleteArticle = { plugin.articleRepository.deleteArticle(it.id) },
+                                )
                             }
                         }
 

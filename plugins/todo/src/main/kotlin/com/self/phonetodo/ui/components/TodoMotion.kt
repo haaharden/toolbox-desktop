@@ -183,14 +183,19 @@ fun StudioSlidingSegmentedBar(
     tabs: List<Pair<String, Int>>,
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val studio = MaterialTheme.studioColors
     val density = LocalDensity.current
     val tabCount = tabs.size.coerceAtLeast(1)
     val clampedProgress = progress.coerceIn(0f, (tabCount - 1).toFloat())
+    val outerCorner = if (compact) 11.dp else 14.dp
+    val innerCorner = if (compact) 9.dp else 11.dp
+    val trackPad = if (compact) 2.dp else 3.dp
+    val barHeight = if (compact) 30.dp else 36.dp
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(outerCorner),
         color = studio.segmentTrack,
         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
         shadowElevation = 0.dp,
@@ -199,15 +204,15 @@ fun StudioSlidingSegmentedBar(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(3.dp)
-                .height(36.dp),
+                .padding(trackPad)
+                .height(barHeight),
         ) {
             val slotWidth = maxWidth / tabCount
             val slotWidthPx = with(density) { slotWidth.toPx() }
 
             // Single continuous GPU-translated active pill thumb
             Surface(
-                shape = RoundedCornerShape(11.dp),
+                shape = RoundedCornerShape(innerCorner),
                 color = studio.segmentActive,
                 border = BorderStroke(0.5.dp, studio.hairlineStrong),
                 shadowElevation = 0.dp,
@@ -239,7 +244,7 @@ fun StudioSlidingSegmentedBar(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(11.dp))
+                            .clip(RoundedCornerShape(innerCorner))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -251,12 +256,12 @@ fun StudioSlidingSegmentedBar(
                     ) {
                         Text(
                             text = label,
-                            style = MaterialTheme.typography.labelLarge,
+                            style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                             fontWeight = if (activeWeight >= 0.5f) FontWeight.SemiBold else FontWeight.Normal,
                             color = labelColor,
                             maxLines = 1,
                         )
-                        Spacer(Modifier.width(5.dp))
+                        Spacer(Modifier.width(if (compact) 3.dp else 5.dp))
                         Text(
                             text = "$count",
                             style = MaterialTheme.typography.labelSmall,

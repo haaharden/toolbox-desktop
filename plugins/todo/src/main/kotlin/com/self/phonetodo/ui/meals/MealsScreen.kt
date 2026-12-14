@@ -62,6 +62,7 @@ import java.util.Locale
 internal fun MealsScreenContent(
     mealData: MealData,
     dietGuideData: DietGuideData = DietGuideData(),
+    activeTab: Int = 0, // 0 = 记录, 1 = 菜单库, 2 = 雷区
     settings: AppSettings,
     todayKey: String,
     selectedDateKey: String,
@@ -85,7 +86,6 @@ internal fun MealsScreenContent(
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
 
-    var activeTab by rememberSaveable { mutableIntStateOf(0) } // 0 = 记录, 1 = 菜单库, 2 = 雷区
     var menuSection by rememberSaveable { mutableStateOf("all") }
     var menuQuery by rememberSaveable { mutableStateOf("") }
     var minefieldSeverity by rememberSaveable { mutableStateOf("all") }
@@ -100,10 +100,6 @@ internal fun MealsScreenContent(
         mealData.recordsForDate(selectedDateKey).groupBy { it.resolvedMealType() }
     }
     val snacks = recordsByType[MealType.SNACK].orEmpty()
-    val menuTotalCount = remember(dietGuideData) {
-        dietGuideData.activeRecipes().size + dietGuideData.activeIngredients().size + dietGuideData.activeSeasonings().size
-    }
-    val minefieldTotalCount = remember(dietGuideData) { dietGuideData.activeMinefields().size }
 
     var editingNoteRecord by remember { mutableStateOf<MealRecord?>(null) }
     var pendingDeleteRecord by remember { mutableStateOf<MealRecord?>(null) }
@@ -115,22 +111,6 @@ internal fun MealsScreenContent(
             contentPadding = TodoPageLayout.padding(bottomPadding, top = TodoPageLayout.top),
             verticalArrangement = Arrangement.spacedBy(TodoPageLayout.gap),
         ) {
-            item(key = "meals_mode_tabs") {
-                StudioSlidingSegmentedBar(
-                    progress = activeTab.toFloat(),
-                    tabs = listOf(
-                        "记录" to mealData.recordsForDate(selectedDateKey).size,
-                        "菜单库" to menuTotalCount,
-                        "雷区" to minefieldTotalCount,
-                    ),
-                    onSelectTab = { idx ->
-                        TodoHaptics.tick(view)
-                        activeTab = idx
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
             if (activeTab == 1) {
                 dietMenuLibraryItems(
                     guide = dietGuideData,
