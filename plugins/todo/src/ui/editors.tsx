@@ -166,10 +166,11 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
     const item = row(state.docs.todos.plans)
     const allPlans = state.docs.todos.plans.filter(p => live(p) && p.status !== 'archived')
     const byId = new Map(allPlans.map(p => [p.id, p]))
-    const rootThemes = allPlans.filter(p => p.parentId === null)
+    const isRootTheme = (p: typeof allPlans[number]) => p.parentId === null && !p.stage && !p.weight
+    const rootThemes = allPlans.filter(isRootTheme)
     const isSubTheme = (p: typeof allPlans[number]) =>
-      p.parentId !== null && byId.get(p.parentId)?.parentId === null &&
-      (p.pinned || allPlans.some(c => c.parentId === p.id))
+      p.parentId !== null && Boolean(byId.get(p.parentId)) && isRootTheme(byId.get(p.parentId)!) &&
+      (p.pinned || (!p.stage && allPlans.some(c => c.parentId === p.id)))
     const parentChoices = rootThemes.flatMap(t => {
       const subs = allPlans.filter(p => p.parentId === t.id && isSubTheme(p))
       return [
@@ -178,19 +179,20 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
       ]
     })
     const isSubThemeCreate = !item && Boolean(parent) && date === 'subtheme'
-    const isRootCreate = !item && !parent
+    const isRootThemeCreate = !item && !parent && date === 'theme'
     const defaultStage = item ? (item.stage ?? '') : (date === 'now' || date === 'next' || date === 'later' ? date : 'now')
-    const defaultParent = item?.parentId ?? parent ?? rootThemes[0]?.id ?? ''
-    const titleLabel = item ? '编辑规划' : isSubThemeCreate ? '新建子主题' : parent ? '添加规划' : '新建主题'
+    const defaultParent = item?.parentId ?? parent ?? ''
+    const titleLabel = item ? '编辑规划' : isRootThemeCreate ? '新建主题' : isSubThemeCreate ? '新建子主题' : '添加规划'
     return dialog(titleLabel, <>
       <TextField label="标题" name="title" value={item?.title} required autoFocus />
-      {!isRootCreate && !isSubThemeCreate && <div className="grid grid-cols-1 gap-3 min-[410px]:grid-cols-2">
-        {parentChoices.length > 0 && <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">归属主题 / 子主题
+      {!isRootThemeCreate && !isSubThemeCreate && <div className="grid grid-cols-1 gap-3 min-[410px]:grid-cols-2">
+        <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">归属主题 / 子主题
           <select name="parentId" defaultValue={defaultParent}
             className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
+            <option value="">不限主题（自由规划）</option>
             {parentChoices.map(opt => <option key={opt.id} value={opt.id}>{opt.label}</option>)}
           </select>
-        </label>}
+        </label>
         <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">所属时期
           <select name="stage" defaultValue={defaultStage}
             className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
@@ -202,12 +204,12 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
         </label>
       </div>}
       {isSubThemeCreate && rootThemes.length > 0 && <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">归属主题
-        <select name="parentId" defaultValue={defaultParent}
+        <select name="parentId" defaultValue={defaultParent || rootThemes[0]?.id || ''}
           className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
           {rootThemes.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}
         </select>
       </label>}
-      {(isRootCreate || isSubThemeCreate) && <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">框颜色
+      {(isRootThemeCreate || isSubThemeCreate) && <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">标记颜色
         <select name="color" defaultValue="pine"
           className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
           <option value="terracotta">陶土红</option>
@@ -219,19 +221,20 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
         </select>
       </label>}
       <TextField label="备注" name="note" value={item?.note} rows={3} area autoGrow />
-      {!isRootCreate && !isSubThemeCreate && <TextField label="完成加分 (默认 0)" name="rewardPoints" value={item?.rewardPoints ?? 0} type="number" />}
+      {!isRootThemeCreate && !isSubThemeCreate && <TextField label="完成加分 (默认 0)" name="rewardPoints" value={item?.rewardPoints ?? 0} type="number" />}
     </>, form => {
       const stageRaw = formText(form, 'stage')
       const colorRaw = formText(form, 'color')
-      const chosenParent = formOptional(form, 'parentId') ?? parent ?? null
+      const chosenParent = formOptional(form, 'parentId') ?? null
       return send('savePlan', {
         title: formText(form, 'title'),
         note: formText(form, 'note'),
-        ...(!isRootCreate && chosenParent ? { parentId: chosenParent } : {}),
+        parentId: isRootThemeCreate ? null : chosenParent,
         ...(isSubThemeCreate ? { pinned: true, stage: null } : {}),
-        ...(!isRootCreate && !isSubThemeCreate ? { stage: stageRaw || null, weight: item?.weight ?? 'secondary' } : {}),
-        ...((isRootCreate || isSubThemeCreate) && colorRaw ? { color: colorRaw } : {}),
-        rewardPoints: isRootCreate || isSubThemeCreate ? 0 : (formNumber(form, 'rewardPoints') ?? 0),
+        ...(isRootThemeCreate ? { stage: null } : {}),
+        ...(!isRootThemeCreate && !isSubThemeCreate ? { stage: stageRaw || null, weight: item?.weight ?? 'secondary' } : {}),
+        ...((isRootThemeCreate || isSubThemeCreate) && colorRaw ? { color: colorRaw } : {}),
+        rewardPoints: isRootThemeCreate || isSubThemeCreate ? 0 : (formNumber(form, 'rewardPoints') ?? 0),
       })
     })
   }

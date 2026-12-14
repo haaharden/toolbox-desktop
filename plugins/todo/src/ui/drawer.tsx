@@ -86,11 +86,12 @@ function PlanDetail({ plan, allPlans, call, onClose }: { plan: Plan; allPlans: P
   const change = (id: string, patch: Partial<Plan['milestones'][number]>) => setMilestones(rows => rows.map(row => row.id === id ? { ...row, ...patch } : row))
   const byId = new Map(allPlans.map(p => [p.id, p]))
   const hasChildren = allPlans.some(p => p.parentId === plan.id)
-  const isRoot = initial.parentId === null
-  const isSubTheme = initial.parentId !== null && byId.get(initial.parentId)?.parentId === null && (initial.pinned || hasChildren)
+  const isRootTheme = (p: Plan) => p.parentId === null && !p.stage && !p.weight
+  const isRoot = isRootTheme(initial)
+  const isSubTheme = initial.parentId !== null && Boolean(byId.get(initial.parentId)) && isRootTheme(byId.get(initial.parentId)!) && (initial.pinned || (!initial.stage && hasChildren))
   const parentOptions = allPlans.filter(p => {
     if (p.id === plan.id) return false
-    // Root themes or level-2 sub-themes can be parents (max depth 3)
+    // Root themes, level-2 sub-themes, or root free plans can be parents (max depth 3)
     const isLevel1 = p.parentId === null
     const isLevel2 = p.parentId !== null && byId.get(p.parentId)?.parentId === null
     if (hasChildren) return isLevel1 && !isRoot
@@ -101,7 +102,7 @@ function PlanDetail({ plan, allPlans, call, onClose }: { plan: Plan; allPlans: P
       const title = formText(form, 'title').trim(), note = formText(form, 'note'), rewardPoints = formNumber(form, 'rewardPoints') ?? 0
       const items = milestones.map(row => ({ ...row, title: row.title.trim() })).filter(row => row.title)
       const nextStage = stage ? stage : null
-      const nextWeight = weight ? weight : null
+      const nextWeight = weight ? weight : 'secondary'
       const nextParent = parentId ? parentId : null
       return call('savePlan', {
         id: plan.id,
@@ -128,19 +129,20 @@ function PlanDetail({ plan, allPlans, call, onClose }: { plan: Plan; allPlans: P
             </button>)}
         </div>
       </div>
-      {parentOptions.length > 0 && <label className="grid gap-1.5">
+      <label className="grid gap-1.5">
         <span className="text-[12px] font-medium text-[var(--tb-muted)]">归属主题 / 子主题</span>
         <select value={parentId} onChange={e => setParentId(e.currentTarget.value)}
           className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
+          <option value="">不限主题（自由规划）</option>
           {parentOptions.map(opt => {
             const p = opt.parentId ? byId.get(opt.parentId) : undefined
             return <option key={opt.id} value={opt.id}>{p ? `${p.title} / ${opt.title}` : opt.title}</option>
           })}
         </select>
-      </label>}
+      </label>
     </div>}
     <div className="grid gap-1.5">
-      <span className="text-[12px] font-medium text-[var(--tb-muted)]">框颜色</span>
+      <span className="text-[12px] font-medium text-[var(--tb-muted)]">标记颜色</span>
       <div className="flex flex-wrap gap-2">
         {(['terracotta', 'amber', 'indigo', 'pine', 'slate', 'rose'] as const).map(c =>
           <button key={c} type="button" aria-label={'颜色 ' + c} onClick={() => setColor(c)}

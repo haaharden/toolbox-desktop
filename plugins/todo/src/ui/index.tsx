@@ -104,7 +104,7 @@ function WorkspaceNav({
   const docs = state?.docs
   const counts = useMemo<Partial<Record<Domain, number>>>(() => !docs ? {} : ({
     tasks: docs.todos.todos.filter(item => live(item) && !item.done).length,
-    plans: docs.todos.plans.filter(item => live(item) && !planDone(item) && item.parentId !== null && item.status !== 'archived').length,
+    plans: docs.todos.plans.filter(item => live(item) && !planDone(item) && item.status !== 'archived' && (item.parentId !== null || Boolean(item.stage) || Boolean(item.weight))).length,
     reflections: docs.journals.reflectionTopics.filter(item => live(item) && !item.archived).length,
     thinking: docs.thoughts.thoughts.filter(live).length,
   }), [docs])
