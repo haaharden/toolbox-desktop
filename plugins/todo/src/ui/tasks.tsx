@@ -23,47 +23,8 @@ function weekMondayOf(date: string): string {
   return addDays(date, -((wd + 6) % 7))
 }
 
-function diffDaysUtc(from: string, to: string): number {
-  return Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86_400_000)
-}
-
 function todoOccursOnDay(task: Todo, day: string, byId: ReadonlyMap<string, Todo>): boolean {
-  const direct = taskDay(task, byId)
-  if (direct === day) return true
-  const rem = task.reminder
-  if (!rem || rem.repeat.kind === 'none') return false
-  const activeStart = rem.nextAt != null ? dayKey(rem.nextAt, localZone) : rem.date
-  const anchor = rem.date || activeStart
-  if (!anchor || !activeStart || day < activeStart) return false
-  const interval = Math.max(1, rem.repeat.interval || 1)
-  const kind = rem.repeat.kind
-  if (kind === 'daily') {
-    const diff = diffDaysUtc(anchor, day)
-    return diff >= 0 && diff % interval === 0
-  }
-  if (kind === 'weekly') {
-    const weekDiff = Math.floor(diffDaysUtc(weekMondayOf(anchor), weekMondayOf(day)) / 7)
-    if (weekDiff < 0 || weekDiff % interval !== 0) return false
-    const wd = new Date(day + 'T00:00:00Z').getUTCDay()
-    const anchorWd = new Date(anchor + 'T00:00:00Z').getUTCDay()
-    const allowed = rem.repeat.weekdays.length > 0 ? rem.repeat.weekdays : [anchorWd]
-    return allowed.includes(wd)
-  }
-  const [ay = 2026, am = 1, ad = 1] = anchor.split('-').map(Number)
-  const [ty = 2026, tm = 1, td = 1] = day.split('-').map(Number)
-  if (kind === 'monthly') {
-    const monthDiff = (ty - ay) * 12 + (tm - am)
-    if (monthDiff < 0 || monthDiff % interval !== 0) return false
-    const lastDay = new Date(Date.UTC(ty, tm, 0)).getUTCDate()
-    return td === Math.min(ad, lastDay)
-  }
-  if (kind === 'yearly') {
-    const yearDiff = ty - ay
-    if (yearDiff < 0 || yearDiff % interval !== 0 || tm !== am) return false
-    const lastDay = new Date(Date.UTC(ty, tm, 0)).getUTCDate()
-    return td === Math.min(ad, lastDay)
-  }
-  return false
+  return taskDay(task, byId) === day
 }
 
 export function taskDay(task: Todo, all?: ReadonlyMap<string, Todo>, zone = localZone): string | null {
