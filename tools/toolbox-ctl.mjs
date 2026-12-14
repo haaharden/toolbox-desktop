@@ -381,7 +381,7 @@ if (domain === 'summary') {
   const rewardsDoc = await readJson(rewardsFile, { ledger: [] })
   const mealsDoc = await readJson(mealsFile, { version: 1, records: [] })
   const dietDoc = await readJson(dietFile, { version: 1, recipes: [], items: [] })
-  const articlesDoc = await readJson(articlesFile, { version: 1, articles: [] })
+  const articlesDoc = await readJson(articlesFile, { version: 1, articles: [], commands: [] })
 
   const activeTodos = (todosDoc.todos || []).filter(t => !t.deletedAt)
   const openTodos = activeTodos.filter(t => !t.done)
@@ -652,8 +652,9 @@ if (domain === 'summary') {
   }
 } else if (domain === 'articles') {
   await mkdir(articlesDir, { recursive: true })
-  const doc = await readJson(articlesFile, { version: 1, articles: [] })
+  const doc = await readJson(articlesFile, { version: 1, articles: [], commands: [] })
   if (!Array.isArray(doc.articles)) doc.articles = []
+  if (!Array.isArray(doc.commands)) doc.commands = []
 
   if (subcmd === 'list') {
     let rows = doc.articles.filter(a => a.deletedAt === null)
@@ -751,18 +752,116 @@ if (domain === 'summary') {
     await writeAtomic(articlesFile, JSON.stringify(doc))
     console.log(JSON.stringify({ ok: true, id }))
   } else {
-    throw Error('Usage: toolbox-ctl articles <list|add|read|delete>')
+    throw Error('Usage: toolbox-ctl articles <list|add|import-x|set-zh|read|delete>')
   }
+} else if (domain === 'commands') {
+  await mkdir(articlesDir, { recursive: true })
+  const doc = await readJson(articlesFile, { version: 1, articles: [], commands: [] })
+  if (!Array.isArray(doc.articles)) doc.articles = []
+  if (!Array.isArray(doc.commands)) doc.commands = []
+
+  if (subcmd === 'pending') {
+    const pending = doc.commands
+      .filter(c => c.deletedAt === null && c.status === 'pending')
+      .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1))
+    if (rest.includes('--precheck')) {
+      if (pending.length === 0) process.exit(1)
+      console.log(JSON.stringify({ pending: pending.length, ids: pending.map(c => c.id) }))
+    } else {
+      console.log(JSON.stringify(pending, null, 2))
+    }
+  } else if (subcmd === 'list') {
+    const limit = Number(getFlag(rest, '--limit') || 20)
+    const rows = doc.commands
+      .filter(c => c.deletedAt === null)
+      .sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : 1))
+      .slice(0, limit)
+    console.log(JSON.stringify(rows, null, 2))
+  } else if (subcmd === 'add') {
+    const url = (getFlag(rest, '--url') || '').trim()
+    let instruction = (getFlag(rest, '--instruction') || '').replace(/\r\n?/g, '\n').trim()
+    if (!instruction && url) instruction = '收录这个链接的内容到文章，英文请附带中文译文'
+    if (!instruction) throw Error('Usage: toolbox-ctl commands add --instruction "..." [--url "..."]')
+    const now = Date.now()
+    const created = {
+      id: `cmd_${randomUUID().replaceAll('-', '').slice(0, 16)}`,
+      instruction,
+      url,
+      status: 'pending',
+      result: '',
+      createdAt: now,
+      updatedAt: now,
+      completedAt: null,
+      deletedAt: null,
+    }
+    doc.version = 1
+    doc.commands.push(created)
+    doc.commands.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    await writeAtomic(articlesFile, JSON.stringify(doc))
+    console.log(JSON.stringify({ ok: true, command: created }))
+  } else if (subcmd === 'done' || subcmd === 'fail') {
+    const id = rest[0]
+    if (!id) throw Error(`Usage: toolbox-ctl commands ${subcmd} <id> [--result "..."]`)
+    const idx = doc.commands.findIndex(c => c.id === id && c.deletedAt === null)
+    if (idx < 0) throw Error(`Command not found: ${id}`)
+    const prev = doc.commands[idx]
+    const resultText = (getFlag(rest, '--result') ?? '').replace(/\r\n?/g, '\n').trim()
+    const now = Date.now()
+    const stamp = Math.max(now, (prev.updatedAt || 0) + 1)
+    doc.commands[idx] = {
+      ...prev,
+      status: subcmd === 'done' ? 'done' : 'failed',
+      result: resultText || (subcmd === 'done' ? '已完成' : '执行失败'),
+      updatedAt: stamp,
+      completedAt: stamp,
+    }
+    doc.version = 1
+    doc.commands.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    await writeAtomic(articlesFile, JSON.stringify(doc))
+    console.log(JSON.stringify({ ok: true, id, status: doc.commands[idx].status }))
+  } else if (subcmd === 'delete') {
+    const id = rest[0]
+    if (!id) throw Error('Usage: toolbox-ctl commands delete <id>')
+    const idx = doc.commands.findIndex(c => c.id === id && c.deletedAt === null)
+    if (idx < 0) throw Error(`Command not found: ${id}`)
+    const now = Date.now()
+    const stamp = Math.max(now, (doc.commands[idx].updatedAt || 0) + 1)
+    doc.commands[idx] = { ...doc.commands[idx], updatedAt: stamp, deletedAt: stamp }
+    doc.version = 1
+    await writeAtomic(articlesFile, JSON.stringify(doc))
+    console.log(JSON.stringify({ ok: true, id }))
+  } else {
+    throw Error('Usage: toolbox-ctl commands <pending|list|add|done|fail|delete>')
+  }
+} else if (domain === 'precheck-all') {
+  const mealsDoc = await readJson(mealsFile, { version: 1, records: [] })
+  const articlesDoc = await readJson(articlesFile, { version: 1, articles: [], commands: [] })
+  const pendingMeals = (mealsDoc.records || [])
+    .filter(r => r.deletedAt === null && r.hash && existsSync(join(mealsDir, `${r.hash}.jpg`)) && !r.analysis)
+  const pendingCommands = (articlesDoc.commands || [])
+    .filter(c => c.deletedAt === null && c.status === 'pending')
+  if (pendingMeals.length === 0 && pendingCommands.length === 0) {
+    process.exit(1)
+  }
+  console.log(JSON.stringify({
+    pendingMeals: pendingMeals.length,
+    pendingCommands: pendingCommands.length,
+    mealIds: pendingMeals.map(m => m.id),
+    commandIds: pendingCommands.map(c => c.id),
+  }))
 } else {
   console.error([
     'Usage: node toolbox-ctl.mjs <command> [args]',
     '  summary',
+    '  precheck-all',
     '  todos <list|add|done>',
     '  plans <list|stage>',
     '  meals <pending|list|save>',
+    '  diet <list|add-recipe|add-item|add-minefield>',
     '  reflections [--days 7]',
     '  thoughts <list|get|append>',
-    '  articles <list|add|read|delete>',
+    '  articles <list|add|import-x|set-zh|read|delete>',
+    '  commands <pending|list|add|done|fail|delete>',
   ].join('\n'))
   process.exit(2)
 }

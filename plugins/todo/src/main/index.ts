@@ -31,6 +31,9 @@ function createServices(ctx: PluginHostContext) {
     saveArticle: (input: unknown) => articles.save(input),
     setArticleRead: (input: unknown) => articles.setRead(input),
     deleteArticle: (input: unknown) => articles.delete(input),
+    listBotCommands: () => articles.listCommands(),
+    submitBotCommand: (input: unknown) => articles.submitCommand(input),
+    deleteBotCommand: (input: unknown) => articles.deleteCommand(input),
   }
   return { todo, meals, diet, articles, rpc }
 }

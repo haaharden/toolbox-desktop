@@ -4,12 +4,14 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { CloudAdapter, CloudFiles, PluginHostContext } from '@toolbox/sdk'
-import { estimateReadingMinutes, type Article, type ArticleData } from '../shared'
+import { estimateReadingMinutes, type Article, type ArticleData, type BotCommand } from '../shared'
 import { assetHash, assetMime, data, decode, details, isAssetName, merge } from './model'
 
 const maxBytes = 24 * 1024 * 1024
+const webhookKey = 'mealWebhookUrl'
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const active = (a: Article) => a.deletedAt === null
+const activeCmd = (c: BotCommand) => c.deletedAt === null
 
 async function read(path: string) {
   try { return await readFile(path) }
@@ -55,10 +57,12 @@ export class ArticleStore {
   private watcher?: FSWatcher
   private watchTimer?: ReturnType<typeof setTimeout>
   private lastWrittenBody = ''
+  private readonly notifiedCommands = new Set<string>()
 
   constructor(
     private readonly ctx: PluginHostContext,
     private readonly dataDir: string,
+    private readonly post: typeof fetch = fetch,
   ) {
     this.file = join(dataDir, 'articles.json')
   }
@@ -78,6 +82,7 @@ export class ArticleStore {
     } catch {
       /* ignore watch setup failure */
     }
+    void this.notifyPendingCommands()
   }
 
   stop() {
@@ -150,6 +155,84 @@ export class ArticleStore {
       .sort((a, b) => Number(a.read) - Number(b.read) || b.createdAt - a.createdAt || a.id.localeCompare(b.id))
   }
 
+  private async notifyPendingCommands(commands?: BotCommand[]) {
+    if (this.stopped || !this.ctx.secrets) return
+    const url = (await this.ctx.secrets.get(webhookKey).catch(() => undefined))?.trim()
+    if (!url) return
+    const list = commands ?? (await this.load().catch(() => undefined))?.commands ?? []
+    const candidates: { cmd: BotCommand; key: string }[] = []
+    for (const cmd of list) {
+      if (!activeCmd(cmd) || cmd.status !== 'pending') continue
+      const key = `${cmd.id}:${cmd.updatedAt}`
+      if (this.notifiedCommands.has(key)) continue
+      candidates.push({ cmd, key })
+    }
+    if (!candidates.length) return
+    candidates.forEach(c => this.notifiedCommands.add(c.key))
+    try {
+      const response = await this.post(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          event: 'bot_commands_pending',
+          count: candidates.length,
+          commandIds: candidates.map(c => c.cmd.id),
+        }),
+        signal: AbortSignal.timeout(10_000),
+      })
+      if (!response.ok) candidates.forEach(c => this.notifiedCommands.delete(c.key))
+    } catch {
+      candidates.forEach(c => this.notifiedCommands.delete(c.key))
+    }
+  }
+
+  async listCommands(): Promise<BotCommand[]> {
+    return (await this.load()).commands
+      .filter(activeCmd)
+      .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
+  }
+
+  async submitCommand(value: unknown): Promise<BotCommand> {
+    const input = value as { instruction?: unknown; url?: unknown }
+    if (!input || typeof input !== 'object') throw Error('请填写指令内容')
+    const url = typeof input.url === 'string' ? input.url.trim() : ''
+    let instruction = typeof input.instruction === 'string' ? input.instruction.replace(/\r\n?/g, '\n').trim() : ''
+    if (!instruction && url) instruction = '收录这个链接的内容到文章，英文请附带中文译文'
+    if (!instruction) throw Error('请填写要交给 AI 管家的指令或粘贴链接')
+    let saved!: BotCommand
+    const nextDoc = await this.commit(async current => {
+      const now = Date.now()
+      saved = {
+        id: 'cmd_' + randomUUID().replaceAll('-', '').slice(0, 16),
+        instruction,
+        url,
+        status: 'pending',
+        result: '',
+        createdAt: now,
+        updatedAt: now,
+        completedAt: null,
+        deletedAt: null,
+      }
+      return data(current.articles, [saved, ...current.commands])
+    })
+    void this.notifyPendingCommands(nextDoc.commands)
+    return saved
+  }
+
+  async deleteCommand(value: unknown): Promise<void> {
+    const id = typeof value === 'string' ? value : (value as { id?: unknown } | null)?.id
+    if (typeof id !== 'string' || !id) throw Error('无效的指令标识')
+    await this.commit(async current => {
+      const existing = current.commands.find(c => activeCmd(c) && c.id === id)
+      if (!existing) return current
+      const updatedAt = Math.max(Date.now(), existing.updatedAt + 1)
+      return data(
+        current.articles,
+        current.commands.map(c => (c.id === id ? { ...c, updatedAt, deletedAt: updatedAt } : c)),
+      )
+    })
+  }
+
   async save(value: unknown): Promise<Article> {
     const input = value as SaveArticleInput
     if (!input || typeof input !== 'object') throw Error('请检查文章内容')
@@ -185,7 +268,7 @@ export class ArticleStore {
           updatedAt,
           deletedAt: null,
         }
-        return data(current.articles.map(a => a.id === existing.id ? saved : a))
+        return data(current.articles.map(a => a.id === existing.id ? saved : a), current.commands)
       }
       const id = 'art_' + randomUUID().replaceAll('-', '').slice(0, 16)
       saved = {
@@ -203,7 +286,7 @@ export class ArticleStore {
         updatedAt: now,
         deletedAt: null,
       }
-      return data([...current.articles, saved])
+      return data([...current.articles, saved], current.commands)
     })
     return saved
   }
@@ -217,7 +300,7 @@ export class ArticleStore {
       const existing = current.articles.find(a => active(a) && a.id === targetId)
       if (!existing || existing.read === nextRead) return current
       const updatedAt = Math.max(Date.now(), existing.updatedAt + 1)
-      return data(current.articles.map(a => a.id === targetId ? { ...a, read: nextRead, updatedAt } : a))
+      return data(current.articles.map(a => a.id === targetId ? { ...a, read: nextRead, updatedAt } : a), current.commands)
     })
   }
 
@@ -228,7 +311,7 @@ export class ArticleStore {
       const existing = current.articles.find(a => active(a) && a.id === id)
       if (!existing) return current
       const updatedAt = Math.max(Date.now(), existing.updatedAt + 1)
-      return data(current.articles.map(a => a.id === id ? { ...a, assets: [], updatedAt, deletedAt: updatedAt } : a))
+      return data(current.articles.map(a => a.id === id ? { ...a, assets: [], updatedAt, deletedAt: updatedAt } : a), current.commands)
     })
   }
 
@@ -272,13 +355,15 @@ export class ArticleStore {
         return next
       },
       apply: async (before, result, check) => {
-        return this.commit(async current => {
+        const saved = await this.commit(async current => {
           check()
           if (JSON.stringify(current) !== JSON.stringify(decode(before))) {
             throw Error('同步期间文章数据已更改，请重试')
           }
           return decode(result)
         }, check)
+        void this.notifyPendingCommands(saved.commands)
+        return saved
       },
     }
   }

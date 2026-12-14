@@ -14,9 +14,24 @@ export type Article = {
   deletedAt: number | null
 }
 
+export type BotCommandStatus = 'pending' | 'done' | 'failed'
+
+export type BotCommand = {
+  id: string
+  instruction: string
+  url: string
+  status: BotCommandStatus
+  result: string
+  createdAt: number
+  updatedAt: number
+  completedAt: number | null
+  deletedAt: number | null
+}
+
 export type ArticleData = {
   version: 1
   articles: Article[]
+  commands: BotCommand[]
 }
 
 export const ARTICLE_ASSET_PREFIX = 'article-asset://'
