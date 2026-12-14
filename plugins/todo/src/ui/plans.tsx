@@ -111,29 +111,8 @@ function LeftTaskRow({ item, inheritedColor, pending, expanded, onToggleExpand, 
         {totalMs > 0 && <span className="shrink-0 text-[11px] tabular-nums text-[var(--tb-subtle)]">{doneMs}/{totalMs}</span>}
         <PointBadge points={item.rewardPoints} />
 
-        {/* Subtle custom color dot */}
-        <button type="button" aria-label="标记颜色" title="标记颜色"
-          onClick={e => { e.stopPropagation(); setColorPickerId(picking ? null : item.id) }}
-          className={'grid size-4 shrink-0 cursor-pointer place-items-center rounded-full border-0 bg-transparent p-0 transition-opacity ' +
-            (picking || hasCustomColor ? 'opacity-100' : 'opacity-0 group-hover/row:opacity-80')}>
-          <span className="size-[6.5px] rounded-full" style={{ backgroundColor: color }} />
-        </button>
-
-        {/* Inline hover actions on the SAME line — 0px extra vertical height */}
-        <div className="hidden shrink-0 items-center gap-0.5 group-hover/row:inline-flex group-focus-within/row:inline-flex">
-          <button type="button" onClick={e => { e.stopPropagation(); onSendToday(item.id) }}
-            className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-warm)]">
-            发今日
-          </button>
-          <button type="button" onClick={e => { e.stopPropagation(); onMoveStage(item.id, 'next') }}
-            className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
-            之后
-          </button>
-          <button type="button" onClick={e => { e.stopPropagation(); onMoveStage(item.id, 'later') }}
-            className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
-            未来
-          </button>
-        </div>
+        {/* Passive custom color dot when not hovered */}
+        {hasCustomColor && <span aria-hidden="true" className="size-[6.5px] shrink-0 rounded-full" style={{ backgroundColor: color }} />}
       </div>
 
       {item.note && <p onClick={e => { e.stopPropagation(); onToggleExpand() }}
@@ -145,6 +124,28 @@ function LeftTaskRow({ item, inheritedColor, pending, expanded, onToggleExpand, 
       {picking && <div className="mt-1.5">
         <ColorSwatchPopover current={effectiveKey} onPick={c => { onUpdate(item.id, { color: c }); setColorPickerId(null) }} />
       </div>}
+    </div>
+
+    {/* Floating hover action pill — 0px horizontal or vertical layout shift */}
+    <div className={'pointer-events-none absolute top-[3px] right-1.5 z-10 inline-flex h-[22px] items-center gap-0.5 rounded-[6px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-elevated)] px-1 shadow-[var(--tb-shadow-sm)] opacity-0 transition-opacity duration-120 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 ' +
+      (picking ? '!pointer-events-auto !opacity-100' : '')}>
+      <button type="button" aria-label="标记颜色" title="标记颜色"
+        onClick={e => { e.stopPropagation(); setColorPickerId(picking ? null : item.id) }}
+        className="grid size-[18px] shrink-0 cursor-pointer place-items-center rounded-[4px] border-0 bg-transparent p-0 hover:bg-[var(--tb-nav-active)]">
+        <span className="size-[6.5px] rounded-full" style={{ backgroundColor: color }} />
+      </button>
+      <button type="button" onClick={e => { e.stopPropagation(); onSendToday(item.id) }}
+        className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] leading-none text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-warm)]">
+        发今日
+      </button>
+      <button type="button" onClick={e => { e.stopPropagation(); onMoveStage(item.id, 'next') }}
+        className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] leading-none text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
+        之后
+      </button>
+      <button type="button" onClick={e => { e.stopPropagation(); onMoveStage(item.id, 'later') }}
+        className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] leading-none text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
+        未来
+      </button>
     </div>
   </div>
 }
@@ -163,7 +164,7 @@ function RailTaskRow({ item, pending, onToggle, openDrawer, onPromoteNow, onDrag
     onDragStart={e => { e.stopPropagation(); onDragStart(item.id) }}
     onDragOver={e => { e.preventDefault(); e.stopPropagation() }}
     onDrop={e => { e.preventDefault(); e.stopPropagation(); onDropBefore(item.id) }}
-    className={'group/rrow -mx-1 flex min-w-0 cursor-grab items-center gap-1.5 rounded-[6px] px-1 py-[3.5px] transition-colors duration-110 hover:bg-[var(--tb-nav-hover)] active:cursor-grabbing ' +
+    className={'group/rrow relative -mx-1 flex min-w-0 cursor-grab items-center gap-1.5 rounded-[6px] px-1 py-[3.5px] transition-colors duration-110 hover:bg-[var(--tb-nav-hover)] active:cursor-grabbing ' +
       (done ? 'opacity-45' : '')}>
     <span className="flex shrink-0 items-center">
       <Checkbox tone={done ? 'success' : 'default'} aria-label={(done ? '重开 ' : '完成 ') + item.title}
@@ -177,7 +178,7 @@ function RailTaskRow({ item, pending, onToggle, openDrawer, onPromoteNow, onDrag
       {item.title}
     </button>
     <button type="button" onClick={e => { e.stopPropagation(); onPromoteNow(item.id) }}
-      className="hidden shrink-0 cursor-pointer rounded-[4px] border-0 bg-[var(--tb-warm-surface)] px-1.5 py-0.5 font-[inherit] text-[10px] font-medium text-[var(--tb-warm)] group-hover/rrow:inline-block hover:bg-[var(--tb-warm)] hover:text-white">
+      className="pointer-events-none absolute top-1/2 right-1 z-10 -translate-y-1/2 cursor-pointer rounded-[5px] border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-surface-elevated)] px-1.5 py-[2px] font-[inherit] text-[10px] leading-none font-medium text-[var(--tb-warm)] shadow-[var(--tb-shadow-sm)] opacity-0 transition-opacity duration-120 group-hover/rrow:pointer-events-auto group-hover/rrow:opacity-100 group-focus-within/rrow:pointer-events-auto group-focus-within/rrow:opacity-100 hover:bg-[var(--tb-warm)] hover:text-white">
       ← 现在
     </button>
   </div>
@@ -376,7 +377,7 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
         <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-[var(--tb-nav-hover)] px-1.5 text-[10.5px] tabular-nums text-[var(--tb-subtle)]">
           {themeItems.length}
         </span>
-        <div className="ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/th:opacity-100 group-focus-within/th:opacity-100">
+        <div className="pointer-events-none ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/th:pointer-events-auto group-hover/th:opacity-100 group-focus-within/th:pointer-events-auto group-focus-within/th:opacity-100">
           {!isLead && <button type="button" onClick={() => void pinAsMainline(theme.id)}
             className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-warm)]">
             设为主线
@@ -445,7 +446,7 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
                 子主题 · {subLeaves.length}
               </span>
               <button type="button" onClick={() => { setCollapsed(p => ({ ...p, [sk]: false })); setInlineAdd({ stage: 'now', parentId: sub.id }) }}
-                className="ml-auto shrink-0 cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] opacity-0 transition-opacity group-hover/sub:opacity-100 hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
+                className="pointer-events-none ml-auto shrink-0 cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] opacity-0 transition-opacity group-hover/sub:pointer-events-auto group-hover/sub:opacity-100 group-focus-within/sub:pointer-events-auto group-focus-within/sub:opacity-100 hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
                 +规划
               </button>
             </div>
@@ -561,7 +562,7 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
                 {tPlans.length}
               </span>
               <button type="button" onClick={() => { setCollapsed(p => ({ ...p, [key]: false })); setInlineAdd({ stage: stageId, parentId: theme.id }) }}
-                className="ml-auto shrink-0 cursor-pointer rounded-[4px] border-0 bg-transparent px-1 py-0 font-[inherit] text-[11px] text-[var(--tb-subtle)] opacity-0 group-hover/rth:opacity-100 hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
+                className="pointer-events-none ml-auto shrink-0 cursor-pointer rounded-[4px] border-0 bg-transparent px-1 py-0 font-[inherit] text-[11px] text-[var(--tb-subtle)] opacity-0 transition-opacity group-hover/rth:pointer-events-auto group-hover/rth:opacity-100 group-focus-within/rth:pointer-events-auto group-focus-within/rth:opacity-100 hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
                 +
               </button>
             </div>

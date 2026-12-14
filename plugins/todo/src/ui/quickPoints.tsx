@@ -6,7 +6,7 @@ import { pointFeedback, signedNumber } from './shared'
 import type { ViewProps } from './shared'
 
 const ruleTile =
-  'flex h-9 min-w-0 w-full cursor-pointer items-center justify-between gap-2 rounded-[9px] border border-solid px-2.5 text-left font-[inherit] text-[12.5px] leading-none font-medium text-[var(--tb-text)] transition duration-150 motion-safe:enabled:hover:-translate-y-px motion-safe:enabled:active:scale-[0.98] motion-reduce:transition-none'
+  'flex h-9 min-w-0 w-full cursor-pointer items-center justify-between gap-2 rounded-[9px] border border-solid px-2.5 text-left font-[inherit] text-[12.5px] leading-none font-medium text-[var(--tb-text)] transition-colors duration-150 motion-safe:enabled:active:scale-[0.98] motion-reduce:transition-none'
 
 function RuleButton({ rule, call, toast }: Pick<ViewProps, 'call' | 'toast'> & { rule: RewardRule }) {
   const locked = useRef(false)
