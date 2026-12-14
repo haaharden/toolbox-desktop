@@ -4,9 +4,11 @@ import com.self.phonetodo.data.ArticleRepository
 import com.self.phonetodo.model.ARTICLE_DATA_VERSION
 import com.self.phonetodo.model.Article
 import com.self.phonetodo.model.ArticleData
+import com.self.phonetodo.model.BotCommand
 import com.self.phonetodo.model.articleAssetHash
 import com.self.phonetodo.model.isValidArticleAssetName
 import com.self.phonetodo.model.isValidArticleId
+import com.self.phonetodo.model.normalizeBotCommandStatus
 import com.self.toolbox.pluginapi.CloudDetail
 import com.self.toolbox.pluginapi.CloudFiles
 import com.self.toolbox.pluginapi.CloudIssue
@@ -31,26 +33,51 @@ private fun Article.validated(): Article {
     return if (deletedAt == null) copy(assets = assets.distinct()) else copy(assets = emptyList())
 }
 
+private fun BotCommand.validated(): BotCommand {
+    require(isValidArticleId(id))
+    return copy(
+        instruction = instruction.replace("\r\n", "\n").replace("\r", "\n").trim(),
+        url = url.trim(),
+        status = normalizeBotCommandStatus(status),
+        result = result.replace("\r\n", "\n").replace("\r", "\n").trim(),
+    )
+}
+
 internal class ArticleCloud(store: () -> ArticleRepository) : CloudScope {
     private val repo by lazy(store)
     override val id = "articles"
     override val title = "文章收藏"
 
-    private fun encode(rows: List<Article>): JsonObject = buildJsonObject {
+    private fun encode(data: ArticleData): JsonObject = buildJsonObject {
         put("version", ARTICLE_DATA_VERSION)
-        put("articles", articleCodec.encodeToJsonElement(rows.sortedBy { it.id }))
+        put("articles", articleCodec.encodeToJsonElement(data.articles.sortedBy { it.id }))
+        put("commands", articleCodec.encodeToJsonElement(data.commands.sortedBy { it.id }))
     }
 
-    private fun decode(doc: JsonObject): List<Article> {
+    private fun decode(doc: JsonObject): ArticleData {
         require(doc.getValue("version").jsonPrimitive.int == ARTICLE_DATA_VERSION)
         val rows: List<Article> = articleCodec.decodeFromJsonElement(doc.getValue("articles"))
-        return rows.map { it.validated() }
+        val cmds: List<BotCommand> = doc["commands"]?.let { articleCodec.decodeFromJsonElement(it) } ?: emptyList()
+        return ArticleData(
+            version = ARTICLE_DATA_VERSION,
+            articles = rows.map { it.validated() },
+            commands = cmds.map { it.validated() },
+        )
     }
 
-    override fun snapshot(): JsonObject = encode(repo.data.value.articles.map { it.validated() })
+    override fun snapshot(): JsonObject {
+        val current = repo.data.value
+        return encode(
+            ArticleData(
+                version = ARTICLE_DATA_VERSION,
+                articles = current.articles.map { it.validated() },
+                commands = current.commands.map { it.validated() },
+            ),
+        )
+    }
 
     override fun details(data: JsonObject): List<CloudDetail> {
-        val active = decode(data).filter { it.deletedAt == null }
+        val active = decode(data).articles.filter { it.deletedAt == null }
         val text = active.joinToString("\n") { a ->
             val flag = if (a.read) "[已读]" else "[未读]"
             val src = a.source.ifBlank { "未标注来源" }
@@ -59,7 +86,7 @@ internal class ArticleCloud(store: () -> ArticleRepository) : CloudScope {
         return listOf(CloudDetail(listOf("文章"), "articles.index", "articles.txt", text))
     }
 
-    override fun describe(data: JsonObject): String = "${decode(data).count { it.deletedAt == null }} 篇文章"
+    override fun describe(data: JsonObject): String = "${decode(data).articles.count { it.deletedAt == null }} 篇文章"
 
     private fun transfer(local: List<Article>, merged: List<Article>, protect: Boolean, files: CloudFiles) {
         val names = files.names()
@@ -99,10 +126,10 @@ internal class ArticleCloud(store: () -> ArticleRepository) : CloudScope {
         files: CloudFiles,
         restore: JsonObject?,
     ): JsonObject {
-        val localRows = decode(local)
-        val rows = if (restore != null) decode(restore) else localRows + heads.flatMap(::decode)
-        val merged = rows.groupBy { it.id }.values.map { versions ->
-            val latest = versions.maxWith(
+        val localDoc = decode(local)
+        val docs = if (restore != null) listOf(decode(restore)) else listOf(localDoc) + heads.map(::decode)
+        val mergedArticles = docs.flatMap { it.articles }.groupBy { it.id }.values.map { versions ->
+            versions.maxWith(
                 compareBy<Article>(
                     { it.updatedAt },
                     { it.deletedAt != null },
@@ -111,17 +138,29 @@ internal class ArticleCloud(store: () -> ArticleRepository) : CloudScope {
                     { it.title },
                     { it.contentMarkdown },
                 ),
-            )
-            latest.validated()
+            ).validated()
         }
-        transfer(localRows, merged, first || restore != null, files)
-        return encode(merged)
+        val mergedCommands = docs.flatMap { it.commands }.groupBy { it.id }.values.map { versions ->
+            versions.maxWith(
+                compareBy<BotCommand>(
+                    { it.updatedAt },
+                    { it.deletedAt != null },
+                    { it.status != "pending" },
+                    { it.completedAt ?: -1L },
+                    { it.result },
+                    { it.instruction },
+                    { it.url },
+                ),
+            ).validated()
+        }
+        transfer(localDoc.articles, mergedArticles, first || restore != null, files)
+        return encode(ArticleData(version = ARTICLE_DATA_VERSION, articles = mergedArticles, commands = mergedCommands))
     }
 
     override fun apply(before: JsonObject, result: JsonObject, checkActive: () -> Unit): JsonObject {
         val current = repo.data.value
         check(before == snapshot())
-        val next = ArticleData(version = ARTICLE_DATA_VERSION, articles = decode(result))
+        val next = decode(result)
         checkActive()
         repo.driveReplace(current, next)
         return result

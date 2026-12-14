@@ -884,6 +884,7 @@ private fun TodoPluginRoot(
     var showDietItemSheet by remember { mutableStateOf(false) }
     var editingDietItem by remember { mutableStateOf<DietItem?>(null) }
     var defaultDietItemKind by remember { mutableStateOf("ingredient") }
+    var showBotCommandSheet by remember { mutableStateOf(false) }
 
     var activeViewedDay by remember { mutableStateOf(PlannerEngine.todayDayKey()) }
 
@@ -1107,6 +1108,7 @@ private fun TodoPluginRoot(
         showMealSettingsSheet = false
         showDietRecipeSheet = false
         showDietItemSheet = false
+        showBotCommandSheet = false
         reschedulingTodo = null
         if (!keepActiveTodo) {
             showTodoEditor = false
@@ -1176,7 +1178,7 @@ private fun TodoPluginRoot(
         }
     }
 
-    val anyEditorOpen = showTodoEditor || showThoughtEditor || showRewardEditor || showMealSettingsSheet || showDietRecipeSheet || showDietItemSheet || editingPlanDraft != null
+    val anyEditorOpen = showTodoEditor || showThoughtEditor || showRewardEditor || showMealSettingsSheet || showDietRecipeSheet || showDietItemSheet || showBotCommandSheet || editingPlanDraft != null
     BackHandler(enabled = overlayPage == OverlayPage.NONE && !anyEditorOpen && currentTab != MainTab.TODOS) {
         currentTab = MainTab.TODOS
     }
@@ -1203,6 +1205,8 @@ private fun TodoPluginRoot(
     }
     val activeThoughts = remember(thoughtData) { thoughtData.activeThoughts() }
     val activeArticles = remember(articleData) { articleData.activeArticles() }
+    val activeBotCommands = remember(articleData) { articleData.activeCommands() }
+    val pendingBotCommandCount = remember(activeBotCommands) { activeBotCommands.count { it.status == "pending" } }
 
     val overlayVisible = overlayPage != OverlayPage.NONE
     val mainScale by animateFloatAsState(
@@ -1683,10 +1687,12 @@ private fun TodoPluginRoot(
                             } else {
                                 com.self.phonetodo.ui.article.ArticleScreen(
                                     articles = activeArticles,
+                                    pendingCommandCount = pendingBotCommandCount,
                                     bottomPadding = pageBottomPadding,
                                     resolveAssetFile = { plugin.articleRepository.assetFile(it) },
                                     onToggleRead = { plugin.articleRepository.setRead(it.id, !it.read) },
                                     onDeleteArticle = { plugin.articleRepository.deleteArticle(it.id) },
+                                    onOpenBotCommandSheet = { showBotCommandSheet = true },
                                 )
                             }
                         }
@@ -2317,6 +2323,23 @@ private fun TodoPluginRoot(
                     )
                 },
                 onDelete = { plugin.dietGuideRepository.deleteItem(it) },
+            )
+        }
+
+        if (showBotCommandSheet) {
+            com.self.phonetodo.ui.article.BotCommandSheet(
+                commands = activeBotCommands,
+                onSubmit = { instruction, url ->
+                    runCatching {
+                        plugin.articleRepository.submitCommand(instruction = instruction, url = url)
+                    }.onSuccess {
+                        Toast.makeText(activity, "已发给 AI 管家，同步后自动执行", Toast.LENGTH_SHORT).show()
+                    }.onFailure { err ->
+                        Toast.makeText(activity, err.message ?: "发送失败", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onDelete = { plugin.articleRepository.deleteCommand(it) },
+                onDismiss = { showBotCommandSheet = false },
             )
         }
 

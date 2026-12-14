@@ -3,6 +3,7 @@ package com.self.phonetodo.data
 import android.content.Context
 import com.self.phonetodo.model.Article
 import com.self.phonetodo.model.ArticleData
+import com.self.phonetodo.model.BotCommand
 import com.self.phonetodo.model.estimateArticleReadingMinutes
 import com.self.phonetodo.model.isValidArticleAssetName
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -122,5 +123,56 @@ class ArticleRepository internal constructor(private val articlesDir: File) {
         }
         onDataMutated?.invoke(true)
         return created
+    }
+
+    fun submitCommand(
+        instruction: String,
+        url: String = "",
+        now: Long = System.currentTimeMillis(),
+    ): BotCommand {
+        val cleanUrl = url.trim()
+        val rawInstruction = instruction.replace("\r\n", "\n").replace("\r", "\n").trim()
+        val cleanInstruction = if (rawInstruction.isEmpty() && cleanUrl.isNotEmpty()) {
+            "收录这个链接的内容到文章，英文请附带中文译文"
+        } else {
+            rawInstruction
+        }
+        require(cleanInstruction.isNotEmpty()) { "请输入指令或粘贴链接" }
+        val created = BotCommand(
+            id = "cmd_" + UUID.randomUUID().toString().replace("-", "").take(16),
+            instruction = cleanInstruction,
+            url = cleanUrl,
+            status = "pending",
+            result = "",
+            createdAt = now,
+            updatedAt = now,
+            completedAt = null,
+            deletedAt = null,
+        )
+        synchronized(lock) {
+            val next = _data.value.copy(commands = listOf(created) + _data.value.commands)
+            store.write(next)
+            _data.value = next
+        }
+        onDataMutated?.invoke(true)
+        return created
+    }
+
+    fun deleteCommand(commandId: String, now: Long = System.currentTimeMillis()): Boolean {
+        val changed = synchronized(lock) {
+            val current = _data.value.commands.firstOrNull { it.id == commandId && it.deletedAt == null }
+                ?: return false
+            val stamp = maxOf(now, current.updatedAt + 1)
+            val next = _data.value.copy(
+                commands = _data.value.commands.map {
+                    if (it.id == commandId) it.copy(updatedAt = stamp, deletedAt = stamp) else it
+                },
+            )
+            store.write(next)
+            _data.value = next
+            true
+        }
+        if (changed) onDataMutated?.invoke(true)
+        return changed
     }
 }

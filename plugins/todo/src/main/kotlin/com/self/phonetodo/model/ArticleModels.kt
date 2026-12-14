@@ -42,16 +42,42 @@ data class Article(
     val deletedAt: Long? = null,
 )
 
+private val VALID_BOT_COMMAND_STATUSES = setOf("pending", "done", "failed")
+
+fun normalizeBotCommandStatus(status: String): String =
+    if (status in VALID_BOT_COMMAND_STATUSES) status else "pending"
+
+@Serializable
+data class BotCommand(
+    val id: String,
+    val instruction: String,
+    val url: String = "",
+    val status: String = "pending",
+    val result: String = "",
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
+    val completedAt: Long? = null,
+    val deletedAt: Long? = null,
+)
+
 @Serializable
 data class ArticleData(
     val version: Int = ARTICLE_DATA_VERSION,
     val articles: List<Article> = emptyList(),
+    val commands: List<BotCommand> = emptyList(),
 ) {
     fun activeArticles(): List<Article> = articles
         .filter { it.deletedAt == null }
         .sortedWith(
             compareBy<Article> { it.read }
                 .thenByDescending { it.createdAt }
+                .thenBy { it.id },
+        )
+
+    fun activeCommands(): List<BotCommand> = commands
+        .filter { it.deletedAt == null }
+        .sortedWith(
+            compareByDescending<BotCommand> { it.createdAt }
                 .thenBy { it.id },
         )
 }

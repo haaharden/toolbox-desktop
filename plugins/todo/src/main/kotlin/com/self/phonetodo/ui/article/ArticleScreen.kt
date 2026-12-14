@@ -16,11 +16,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,14 +28,24 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,6 +62,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
@@ -69,6 +80,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.self.phonetodo.model.ARTICLE_ASSET_PREFIX
 import com.self.phonetodo.model.Article
+import com.self.phonetodo.model.BotCommand
+import com.self.phonetodo.ui.components.EditorSheetContainer
 import com.self.phonetodo.ui.components.TodoHaptics
 import com.self.phonetodo.ui.components.TodoPageLayout
 import com.self.phonetodo.ui.theme.LocalStudioColors
@@ -134,10 +147,12 @@ private enum class ReaderPaper(
 @Composable
 fun ArticleScreen(
     articles: List<Article>,
+    pendingCommandCount: Int = 0,
     bottomPadding: Dp = 108.dp,
     resolveAssetFile: (String) -> File?,
     onToggleRead: (Article) -> Unit,
     onDeleteArticle: (Article) -> Unit,
+    onOpenBotCommandSheet: () -> Unit = {},
 ) {
     val view = LocalView.current
     val colors = MaterialTheme.colorScheme
@@ -184,8 +199,8 @@ fun ArticleScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = TodoPageLayout.padding(bottomPadding, top = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(TodoPageLayout.gap),
+        contentPadding = TodoPageLayout.padding(bottomPadding, top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "article_filter_bar") {
             Row(
@@ -202,8 +217,11 @@ fun ArticleScreen(
                     }
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = if (selected) colors.primary else studio.surfaceSubtle,
-                        border = BorderStroke(0.5.dp, if (selected) colors.primary else colors.outlineVariant),
+                        color = if (selected) colors.primary else Color.Transparent,
+                        border = BorderStroke(
+                            0.5.dp,
+                            if (selected) colors.primary else colors.outlineVariant.copy(alpha = 0.72f),
+                        ),
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .clickable {
@@ -214,9 +232,44 @@ fun ArticleScreen(
                         Text(
                             text = "${f.label} $count",
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (selected) colors.onPrimary else colors.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+
+                Spacer(Modifier.weight(1f))
+
+                // Discreet, low-profile AI bot command trigger (click to pop up)
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            TodoHaptics.tap(view)
+                            onOpenBotCommandSheet()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = "交代给 AI 管家",
+                        tint = if (pendingCommandCount > 0) {
+                            studio.terracotta.copy(alpha = 0.88f)
+                        } else {
+                            colors.onSurfaceVariant.copy(alpha = 0.56f)
+                        },
+                        modifier = Modifier.size(17.dp),
+                    )
+                    if (pendingCommandCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 5.dp, end = 5.dp)
+                                .size(5.5.dp)
+                                .clip(CircleShape)
+                                .background(studio.terracotta),
                         )
                     }
                 }
@@ -226,28 +279,28 @@ fun ArticleScreen(
         if (filtered.isEmpty()) {
             item(key = "article_empty") {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = colors.surface,
-                    border = BorderStroke(0.5.dp, colors.outlineVariant),
+                    border = BorderStroke(0.5.dp, studio.hairlineStrong),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 32.dp),
+                            .padding(horizontal = 24.dp, vertical = 34.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = colors.primaryContainer,
-                            modifier = Modifier.size(44.dp),
+                            modifier = Modifier.size(42.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.AutoStories,
                                     contentDescription = null,
                                     tint = colors.onPrimaryContainer,
-                                    modifier = Modifier.size(22.dp),
+                                    modifier = Modifier.size(21.dp),
                                 )
                             }
                         }
@@ -259,7 +312,7 @@ fun ArticleScreen(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "发给 AI 管家的文章链接会自动保留原文与配图同步到这里，随时安静阅读。",
+                            text = "点右上角小星标交代 AI 管家收录链接，原文与配图会自动同步到这里。",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                         )
@@ -267,81 +320,429 @@ fun ArticleScreen(
                 }
             }
         } else {
-            items(filtered, key = { it.id }) { article ->
+            // Single serene editorial paper surface with hairline inset dividers (no source clutter on list)
+            item(key = "article_editorial_list") {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = colors.surface,
-                    border = BorderStroke(0.5.dp, colors.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable {
-                            TodoHaptics.tap(view)
-                            selectedArticleId = article.id
-                        },
+                    border = BorderStroke(0.5.dp, studio.hairlineStrong),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (article.source.isNotBlank()) {
-                            Text(
-                                text = article.source,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = studio.terracotta,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Box(
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        filtered.forEachIndexed { index, article ->
+                            val displayTitle = if (langMode == ArticleLangMode.ZH && article.titleZh.isNotBlank()) {
+                                article.titleZh
+                            } else {
+                                article.title
+                            }
+                            val hasZh = article.contentMarkdownZh.isNotBlank()
+                            Row(
                                 modifier = Modifier
-                                    .padding(top = 7.dp)
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(if (article.read) colors.outlineVariant else studio.terracotta),
-                            )
-                            Text(
-                                text = if (langMode == ArticleLangMode.ZH && article.titleZh.isNotBlank()) article.titleZh else article.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = if (article.read) FontWeight.Normal else FontWeight.SemiBold,
-                                color = if (article.read) colors.onSurfaceVariant else colors.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(start = 15.dp),
-                        ) {
-                            Text(
-                                text = "约 ${article.readingMinutes} 分钟",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onSurfaceVariant,
-                            )
-                            Text(
-                                text = "·",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onSurfaceVariant,
-                            )
-                            Text(
-                                text = if (article.read) "已读" else "未读",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (article.read) colors.onSurfaceVariant else studio.terracotta,
-                            )
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        TodoHaptics.tap(view)
+                                        selectedArticleId = article.id
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(11.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (article.read) Color.Transparent else studio.terracotta,
+                                        ),
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Text(
+                                        text = displayTitle,
+                                        fontSize = 15.5.sp,
+                                        lineHeight = 22.sp,
+                                        letterSpacing = (-0.15).sp,
+                                        fontWeight = if (article.read) FontWeight.Normal else FontWeight.Medium,
+                                        color = if (article.read) {
+                                            colors.onSurfaceVariant.copy(alpha = 0.78f)
+                                        } else {
+                                            colors.onSurface
+                                        },
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    ) {
+                                        Text(
+                                            text = "约 ${article.readingMinutes} 分钟",
+                                            fontSize = 11.5.sp,
+                                            color = colors.onSurfaceVariant.copy(alpha = 0.72f),
+                                        )
+                                        if (hasZh) {
+                                            Surface(
+                                                shape = RoundedCornerShape(5.dp),
+                                                color = studio.surfaceSubtle,
+                                            ) {
+                                                Text(
+                                                    text = "双语",
+                                                    fontSize = 10.sp,
+                                                    lineHeight = 12.sp,
+                                                    color = colors.onSurfaceVariant.copy(alpha = 0.85f),
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
+                                                )
+                                            }
+                                        }
+                                        if (article.read) {
+                                            Text(
+                                                text = "已读",
+                                                fontSize = 11.sp,
+                                                color = colors.onSurfaceVariant.copy(alpha = 0.56f),
+                                            )
+                                        }
+                                    }
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = colors.outlineVariant.copy(alpha = 0.75f),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            if (index < filtered.lastIndex) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 33.dp, end = 16.dp),
+                                    thickness = 0.5.dp,
+                                    color = colors.outlineVariant.copy(alpha = 0.36f),
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+internal fun BotCommandSheet(
+    commands: List<BotCommand>,
+    onSubmit: (instruction: String, url: String) -> Unit,
+    onDelete: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val view = LocalView.current
+    val colors = MaterialTheme.colorScheme
+    val studio = LocalStudioColors.current
+    val clipboard = LocalClipboardManager.current
+    var instruction by rememberSaveable { mutableStateOf("") }
+    var url by rememberSaveable { mutableStateOf("") }
+    val canSubmit = instruction.isNotBlank() || url.isNotBlank()
+
+    EditorSheetContainer(
+        topInsetPadding = 48.dp,
+        initialHeightDp = 520.dp,
+        surfaceModifier = Modifier.imePadding(),
+        onAutoSaveAndClose = { it.closeWithAnimation(onDismiss) },
+        headerContent = { ctrl ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = studio.surfaceSubtle,
+                    modifier = Modifier.size(30.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = studio.terracotta,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "交代给 AI 管家",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface,
+                    )
+                    Text(
+                        text = "同步后自动唤醒 toolbox manager 执行",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        TodoHaptics.tap(view)
+                        ctrl.closeWithAnimation(onDismiss)
+                    },
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "关闭",
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        },
+        bodyContent = { ctrl ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedTextField(
+                    value = instruction,
+                    onValueChange = { instruction = it },
+                    placeholder = {
+                        Text(
+                            text = "写一段话，比如：收录这篇并翻译成中文，或帮我整理待办、规划、菜单…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.onSurfaceVariant.copy(alpha = 0.65f),
+                        )
+                    },
+                    minLines = 3,
+                    maxLines = 6,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = studio.terracotta,
+                        unfocusedBorderColor = colors.outlineVariant,
+                        focusedContainerColor = studio.surfaceSubtle.copy(alpha = 0.45f),
+                        unfocusedContainerColor = studio.surfaceSubtle.copy(alpha = 0.35f),
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = url,
+                        onValueChange = { url = it },
+                        singleLine = true,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Link,
+                                contentDescription = null,
+                                tint = colors.onSurfaceVariant.copy(alpha = 0.72f),
+                                modifier = Modifier.size(17.dp),
+                            )
+                        },
+                        placeholder = {
+                            Text(
+                                text = "可选：粘贴链接",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant.copy(alpha = 0.65f),
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = studio.terracotta,
+                            unfocusedBorderColor = colors.outlineVariant,
+                            focusedContainerColor = studio.surfaceSubtle.copy(alpha = 0.45f),
+                            unfocusedContainerColor = studio.surfaceSubtle.copy(alpha = 0.35f),
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = studio.surfaceSubtle,
+                        border = BorderStroke(0.5.dp, colors.outlineVariant),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                                if (pasted.isNotEmpty()) {
+                                    TodoHaptics.tick(view)
+                                    url = pasted
+                                }
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPaste,
+                                contentDescription = "粘贴链接",
+                                tint = colors.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = "粘贴",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurface,
+                            )
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        if (!canSubmit) return@Button
+                        TodoHaptics.confirm(view)
+                        onSubmit(instruction.trim(), url.trim())
+                        instruction = ""
+                        url = ""
+                        ctrl.closeWithAnimation(onDismiss)
+                    },
+                    enabled = canSubmit,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primary,
+                        contentColor = colors.onPrimary,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Send,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "发送执行",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+
+                if (commands.isNotEmpty()) {
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = colors.outlineVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                    Text(
+                        text = "最近指令",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = studio.surfaceSubtle.copy(alpha = 0.45f),
+                        border = BorderStroke(0.5.dp, colors.outlineVariant.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            val recent = commands.take(8)
+                            recent.forEachIndexed { idx, cmd ->
+                                val statusColor = when (cmd.status) {
+                                    "done" -> studio.success
+                                    "failed" -> colors.error
+                                    else -> studio.terracotta
+                                }
+                                val statusLabel = when (cmd.status) {
+                                    "done" -> "已执行"
+                                    "failed" -> "失败"
+                                    else -> "等待执行…"
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(5.5.dp)
+                                                    .clip(CircleShape)
+                                                    .background(statusColor),
+                                            )
+                                            Text(
+                                                text = statusLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = statusColor,
+                                            )
+                                        }
+                                        Text(
+                                            text = cmd.instruction,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (cmd.url.isNotBlank()) {
+                                            Text(
+                                                text = cmd.url,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.onSurfaceVariant.copy(alpha = 0.72f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        if (cmd.result.isNotBlank()) {
+                                            Text(
+                                                text = "回复：${cmd.result}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.onSurfaceVariant,
+                                                maxLines = 3,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            TodoHaptics.tick(view)
+                                            onDelete(cmd.id)
+                                        },
+                                        modifier = Modifier.size(28.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "删除记录",
+                                            tint = colors.onSurfaceVariant.copy(alpha = 0.65f),
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                    }
+                                }
+                                if (idx < recent.lastIndex) {
+                                    HorizontalDivider(
+                                        thickness = 0.5.dp,
+                                        color = colors.outlineVariant.copy(alpha = 0.35f),
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+        },
+        footerContent = {},
+    )
 }
 
 @Composable
