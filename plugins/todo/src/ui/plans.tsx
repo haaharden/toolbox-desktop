@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Button, Checkbox, Input } from '@toolbox/ui'
+import { Button, Checkbox, Dialog, Input } from '@toolbox/ui'
 import { live, planDone } from '../model'
 import type { Plan, Snapshot } from '../model'
 import { sortByOrder } from './dnd'
@@ -197,6 +197,8 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
   const [focusDraft, setFocusDraft] = useState('')
   const [inlineAdd, setInlineAdd] = useState<{ stage: StageId; parentId: string | null; isTheme?: boolean } | null>(null)
   const [showDraftPool, setShowDraftPool] = useState(false)
+  const [manageThemesOpen, setManageThemesOpen] = useState(false)
+  const [managerThemeName, setManagerThemeName] = useState('')
 
   const plans = useMemo(
     () => state.docs.todos.plans.filter(row => live(row) && row.status !== 'archived'),
@@ -282,13 +284,26 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
   }
 
   const deleteThemeSafely = async (theme: Plan) => {
-    // Reparent all items under this theme to free-standing so user plans are NEVER lost
-    const allUnder = actionable.filter(p => rootThemeOf(p)?.id === theme.id)
-    for (const item of allUnder) {
-      await call('savePlan', { id: item.id, parentId: null, weight: item.weight ?? 'secondary' }).catch(() => {})
-    }
-    await call('deletePlan', { id: theme.id }).catch(() => {})
-    toast?.(allUnder.length ? `已删除主题「${theme.title}」（${allUnder.length} 项保留为自由推进）` : `已删除主题「${theme.title}」`)
+    try {
+      // Reparent all actionable items under this theme to free-standing so user plans are NEVER lost
+      const allUnder = actionable.filter(p => rootThemeOf(p)?.id === theme.id)
+      for (const item of allUnder) {
+        await call('savePlan', { id: item.id, parentId: null, weight: item.weight ?? 'secondary' })
+      }
+      await call('deletePlan', { id: theme.id })
+      toast?.(allUnder.length ? `已删除主题「${theme.title}」（${allUnder.length} 项保留为自由推进）` : `已删除主题「${theme.title}」`)
+    } catch { /* RPC wrapper shows error */ }
+  }
+
+  const deleteSubThemeSafely = async (sub: Plan) => {
+    try {
+      const children = actionable.filter(p => p.parentId === sub.id)
+      for (const item of children) {
+        await call('savePlan', { id: item.id, parentId: sub.parentId ?? null, weight: item.weight ?? 'secondary' })
+      }
+      await call('deletePlan', { id: sub.id })
+      toast?.(children.length ? `已删除子主题「${sub.title}」（${children.length} 项已回收到所属主题）` : `已删除子主题「${sub.title}」`)
+    } catch { /* RPC wrapper shows error */ }
   }
 
   const reorderIds = (ids: string[], movingId: string, beforeId: string) => {
@@ -357,9 +372,7 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
       const st = subThemeOf(it)
       if (st) appendGroup(bySub, st.id, it)
     }
-    const themeSubs = (childrenByParent.get(theme.id) ?? []).filter(st =>
-      isSubTheme(st) && (bySub.has(st.id) || (inlineAdd?.stage === 'now' && inlineAdd.parentId === st.id)),
-    )
+    const themeSubs = (childrenByParent.get(theme.id) ?? []).filter(st => isSubTheme(st))
     const key = 'now:' + theme.id
     const isClosed = Boolean(collapsed[key])
     const addingUnderTheme = inlineAdd?.stage === 'now' && inlineAdd.parentId === theme.id
@@ -445,10 +458,16 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
               <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-[var(--tb-warm-surface)] px-1.5 text-[10px] font-medium text-[var(--tb-warm)]">
                 子主题 · {subLeaves.length}
               </span>
-              <button type="button" onClick={() => { setCollapsed(p => ({ ...p, [sk]: false })); setInlineAdd({ stage: 'now', parentId: sub.id }) }}
-                className="pointer-events-none ml-auto shrink-0 cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] opacity-0 transition-opacity group-hover/sub:pointer-events-auto group-hover/sub:opacity-100 group-focus-within/sub:pointer-events-auto group-focus-within/sub:opacity-100 hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
-                +规划
-              </button>
+              <div className="pointer-events-none ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/sub:pointer-events-auto group-hover/sub:opacity-100 group-focus-within/sub:pointer-events-auto group-focus-within/sub:opacity-100">
+                <button type="button" onClick={() => { setCollapsed(p => ({ ...p, [sk]: false })); setInlineAdd({ stage: 'now', parentId: sub.id }) }}
+                  className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
+                  +规划
+                </button>
+                <button type="button" onClick={() => void deleteSubThemeSafely(sub)}
+                  className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-danger)]">
+                  删
+                </button>
+              </div>
             </div>
             {!subClosed && <div className="tb-branch-children">
               {subLeaves.map(item => <div key={item.id} className="tb-branch-item">
@@ -561,10 +580,16 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
               <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-[var(--tb-nav-hover)] px-1.5 text-[10px] tabular-nums text-[var(--tb-subtle)]">
                 {tPlans.length}
               </span>
-              <button type="button" onClick={() => { setCollapsed(p => ({ ...p, [key]: false })); setInlineAdd({ stage: stageId, parentId: theme.id }) }}
-                className="pointer-events-none ml-auto shrink-0 cursor-pointer rounded-[4px] border-0 bg-transparent px-1 py-0 font-[inherit] text-[11px] text-[var(--tb-subtle)] opacity-0 transition-opacity group-hover/rth:pointer-events-auto group-hover/rth:opacity-100 group-focus-within/rth:pointer-events-auto group-focus-within/rth:opacity-100 hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
-                +
-              </button>
+              <div className="pointer-events-none ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/rth:pointer-events-auto group-hover/rth:opacity-100 group-focus-within/rth:pointer-events-auto group-focus-within/rth:opacity-100">
+                <button type="button" title={`在「${theme.title}」下新增`} onClick={() => { setCollapsed(p => ({ ...p, [key]: false })); setInlineAdd({ stage: stageId, parentId: theme.id }) }}
+                  className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1 py-0 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
+                  +
+                </button>
+                <button type="button" title={`删除主题「${theme.title}」`} onClick={() => void deleteThemeSafely(theme)}
+                  className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1 py-0 font-[inherit] text-[10.5px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-danger)]">
+                  删
+                </button>
+              </div>
             </div>
 
             {!isClosed && <div className="tb-branch-children">
@@ -701,6 +726,10 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         <Button tone="quiet" className="!min-h-[26px] !rounded-[6px] !px-2.5 !py-0 !text-[12px] text-[var(--tb-muted)]"
+          onClick={() => setManageThemesOpen(true)}>
+          管理主题
+        </Button>
+        <Button tone="quiet" className="!min-h-[26px] !rounded-[6px] !px-2.5 !py-0 !text-[12px] text-[var(--tb-muted)]"
           onClick={() => setInlineAdd({ stage: 'now', parentId: null, isTheme: true })}>
           <Icon name="plus" className="size-3" />主题
         </Button>
@@ -710,6 +739,10 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
         </Button>
       </div>
     </header>
+
+    {inlineAdd?.isTheme && <InlineQuickAdd placeholder="输入新主题名称，回车创建…"
+      onCommit={t => void commitInlineAdd({ stage: 'now', parentId: null, isTheme: true }, t)}
+      onCancel={() => setInlineAdd(null)} />}
 
     {/* Strict 2:1 Split: Left 2/3 Now (Mainline Hero + Compact Single-Flow) | Right 1/3 Next & Later Grouped by Theme */}
     <div data-evolution-tree className="grid min-w-0 items-start gap-5 @min-[640px]/workspace:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
@@ -818,10 +851,6 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
                   onCancel={() => setInlineAdd(null)} />}
               </div>
             </div>}
-
-            {inlineAdd?.isTheme && <InlineQuickAdd placeholder="输入新主题名称，回车创建…"
-              onCommit={t => void commitInlineAdd({ stage: 'now', parentId: null, isTheme: true }, t)}
-              onCancel={() => setInlineAdd(null)} />}
           </div>
         </div>
       </section>
@@ -881,5 +910,80 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
         </form>
       </div>}
     </footer>
+
+    <Dialog open={manageThemesOpen} size="sm" title="管理主题" onClose={() => { setManageThemesOpen(false); setManagerThemeName('') }}>
+      <div className="grid gap-3">
+        <form onSubmit={e => {
+          e.preventDefault()
+          const clean = managerThemeName.trim()
+          if (!clean) return
+          setManagerThemeName('')
+          void commitInlineAdd({ stage: 'now', parentId: null, isTheme: true }, clean)
+        }} className="flex items-center gap-2">
+          <Input value={managerThemeName} placeholder="输入新主题名称…" aria-label="新建主题名称"
+            onChange={e => setManagerThemeName(e.currentTarget.value)}
+            className="min-w-0 flex-1 !py-1.5 !text-[13px]" />
+          <Button type="submit" tone="primary" disabled={!managerThemeName.trim()} className="!min-h-[34px] !px-3 !text-[12.5px]">
+            新建
+          </Button>
+        </form>
+
+        {themes.length === 0 ? <p className="m-0 py-3 text-center text-[12.5px] text-[var(--tb-subtle)]">还没有主题，可在上方新建。</p>
+          : <div className="grid gap-1.5">
+            {themes.map(theme => {
+              const isLead = theme.id === leadTheme?.id
+              const totalCount = actionable.filter(p => rootThemeOf(p)?.id === theme.id).length
+              const subs = (childrenByParent.get(theme.id) ?? []).filter(isSubTheme)
+              const dot = planColorVar[theme.color] ?? 'var(--tb-warm)'
+              return <div key={theme.id} className="grid gap-1 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2.5 py-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: dot }} />
+                  <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[var(--tb-text)]">{theme.title}</span>
+                  <span className="shrink-0 text-[11px] tabular-nums text-[var(--tb-subtle)]">{totalCount} 项</span>
+                  {isLead ? <span className="shrink-0 rounded-full bg-[var(--tb-warm-surface)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--tb-warm)]">主线</span>
+                    : <button type="button" onClick={() => void pinAsMainline(theme.id)}
+                      className="shrink-0 cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-warm)]">
+                      设主线
+                    </button>}
+                  <button type="button" onClick={() => { setManageThemesOpen(false); open({ type: 'plan', parent: theme.id, date: 'subtheme' }) }}
+                    className="shrink-0 cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
+                    +子主题
+                  </button>
+                  <button type="button" onClick={() => { setManageThemesOpen(false); openDrawer({ kind: 'plan', id: theme.id }) }}
+                    className="shrink-0 cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
+                    编辑
+                  </button>
+                  <button type="button" onClick={() => void deleteThemeSafely(theme)}
+                    className="shrink-0 cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] font-medium text-[var(--tb-danger)] hover:bg-[var(--tb-danger-surface)]">
+                    删除
+                  </button>
+                </div>
+
+                {subs.length > 0 && <div className="mt-1 grid gap-1 border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-1.5 pl-4">
+                  {subs.map(sub => {
+                    const subCount = actionable.filter(p => p.parentId === sub.id).length
+                    return <div key={sub.id} className="flex min-w-0 items-center gap-1.5">
+                      <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--tb-muted)]">{sub.title}</span>
+                      <span className="shrink-0 rounded-full bg-[var(--tb-warm-surface)] px-1.5 py-[1px] text-[10px] text-[var(--tb-warm)]">子主题 · {subCount}</span>
+                      <button type="button" onClick={() => { setManageThemesOpen(false); openDrawer({ kind: 'plan', id: sub.id }) }}
+                        className="shrink-0 cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
+                        编辑
+                      </button>
+                      <button type="button" onClick={() => void deleteSubThemeSafely(sub)}
+                        className="shrink-0 cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] font-medium text-[var(--tb-danger)] hover:bg-[var(--tb-danger-surface)]">
+                        删除
+                      </button>
+                    </div>
+                  })}
+                </div>}
+              </div>
+            })}
+          </div>}
+
+        <p className="m-0 text-[11.5px] leading-[1.5] text-[var(--tb-subtle)]">
+          删除主题时，下属规划会自动保留为「自由推进」，不会丢失；删除子主题时，下属规划会回到所属主题下。
+        </p>
+      </div>
+    </Dialog>
   </div>
 }

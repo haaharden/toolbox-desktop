@@ -9,8 +9,8 @@ import { Icon } from './icons'
 import { dividers, errorText, formNumber, formText, PointBadge, quiet, Section, TextField } from './shared'
 import type { Call, Open, OpenDrawer } from './shared'
 
-function Detail({ title, onClose, save, remove, children }: {
-  title: string; onClose: () => void; save: (form: FormData) => Promise<unknown>; remove: () => Promise<unknown>; children: ReactNode
+function Detail({ title, onClose, save, remove, removeDescription = '此记录将从列表中移除。', children }: {
+  title: string; onClose: () => void; save: (form: FormData) => Promise<unknown>; remove: () => Promise<unknown>; removeDescription?: string; children: ReactNode
 }) {
   const id = useId()
   const [pending, setPending] = useState(false)
@@ -38,7 +38,7 @@ function Detail({ title, onClose, save, remove, children }: {
         {error && <p role="alert" className="m-0 rounded-[8px] border border-solid border-[var(--tb-danger-border)] bg-[var(--tb-danger-surface)] px-3 py-2 text-[12.5px] text-[var(--tb-danger)] [overflow-wrap:anywhere]">{error}</p>}
       </form>
     </Drawer>
-    <ConfirmDialog open={confirm} title="删除这条记录？" confirmLabel="删除" cancelLabel="取消" description="此记录将从列表中移除。" onClose={() => setConfirm(false)} onConfirm={() => { void run(remove) }} />
+    <ConfirmDialog open={confirm} title="删除这条记录？" confirmLabel="删除" cancelLabel="取消" description={removeDescription} onClose={() => setConfirm(false)} onConfirm={() => { void run(remove) }} />
   </>
 }
 
@@ -97,7 +97,23 @@ function PlanDetail({ plan, allPlans, call, onClose }: { plan: Plan; allPlans: P
     if (hasChildren) return isLevel1 && !isRoot
     return isLevel1 || isLevel2
   })
-  return <Detail title={isRoot ? '主题详情' : isSubTheme ? '子主题详情' : '规划详情'} onClose={onClose} remove={() => call('deletePlan', { id: plan.id })}
+  const removeSafely = async () => {
+    if (isRoot) {
+      const subIds = new Set(allPlans.filter(p => p.parentId === plan.id && (p.pinned || (!p.stage && allPlans.some(c => c.parentId === p.id)))).map(p => p.id))
+      const descendants = allPlans.filter(p => (p.parentId === plan.id && !subIds.has(p.id)) || (p.parentId !== null && subIds.has(p.parentId)))
+      for (const item of descendants) {
+        await call('savePlan', { id: item.id, parentId: null, weight: item.weight ?? 'secondary' })
+      }
+    } else if (isSubTheme) {
+      const directKids = allPlans.filter(p => p.parentId === plan.id)
+      for (const item of directKids) {
+        await call('savePlan', { id: item.id, parentId: initial.parentId ?? null, weight: item.weight ?? 'secondary' })
+      }
+    }
+    return call('deletePlan', { id: plan.id })
+  }
+  return <Detail title={isRoot ? '主题详情' : isSubTheme ? '子主题详情' : '规划详情'} onClose={onClose} remove={removeSafely}
+    removeDescription={isRoot ? '删除此主题后，下属规划会自动保留为自由推进，不会丢失。' : isSubTheme ? '删除此子主题后，下属规划会自动回到所属主题下。' : '此记录将从列表中移除。'}
     save={async form => {
       const title = formText(form, 'title').trim(), note = formText(form, 'note'), rewardPoints = formNumber(form, 'rewardPoints') ?? 0
       const items = milestones.map(row => ({ ...row, title: row.title.trim() })).filter(row => row.title)
