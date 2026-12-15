@@ -14,6 +14,7 @@ import { decodeDocument, reminder, todo as decodeTodo } from '../plugins/todo/sr
 import { TodoService } from '../plugins/todo/src/main/service'
 import { Storage } from '../plugins/todo/src/main/storage'
 import { taskForm } from '../plugins/todo/src/ui/editors'
+import { buildPlanTree } from '../plugins/todo/src/ui/planTree'
 import { formText } from '../plugins/todo/src/ui/shared'
 import { sortTasks } from '../plugins/todo/src/ui/tasks'
 import { builtinPlugins } from '../apps/host/src/main/registry'
@@ -1370,4 +1371,38 @@ it('sorts same-day todos by reminder time ascending with reminded items before u
     expect(merged.todos.find(row => row.id === b.id)?.sortOrder).toBeUndefined()
     expect(forCloud('todos', merged, beforeRemote).todos.find(row => row.id === b.id)?.sortOrder).toBeUndefined()
   }, () => tick, 'UTC')
+})
+
+it('supports arbitrarily nested plan sub-themes while blocking cycles and builds recursive tree helpers cleanly', async () => {
+  let tick = Date.parse('2026-12-15T10:00:00Z')
+  await withService(async (svc, rpc) => {
+    const theme = await rpc.savePlan({ title: '产品进化', parentId: null, stage: null })
+    const sub1 = await rpc.savePlan({ title: '规划模块', parentId: theme.id, pinned: true, stage: null })
+    const sub2 = await rpc.savePlan({ title: '圆角折线视觉', parentId: sub1.id, pinned: true, stage: null })
+    const sub3 = await rpc.savePlan({ title: '移动端适配', parentId: sub2.id, pinned: true, stage: null })
+    const leafNow = await rpc.savePlan({ title: '递归渲染子主题', parentId: sub3.id, stage: 'now', weight: 'secondary' })
+    const leafNext = await rpc.savePlan({ title: '拖拽改挂分支', parentId: sub2.id, stage: 'next', weight: 'secondary' })
+
+    // Cycle protection still blocks reparenting an ancestor under its own descendant
+    await expect(rpc.savePlan({ id: sub1.id, parentId: sub3.id })).rejects.toThrow('不能把规划挂到自己或子项下面')
+
+    const plans = svc.snapshot().docs.todos.plans
+    const tree = buildPlanTree(plans)
+    expect(tree.isRootTheme(theme)).toBe(true)
+    expect(tree.isSubTheme(sub1)).toBe(true)
+    expect(tree.isSubTheme(sub2)).toBe(true)
+    expect(tree.isSubTheme(sub3)).toBe(true)
+    expect(tree.isSubTheme(leafNow)).toBe(false)
+    expect(tree.rootThemeOf(leafNow)?.id).toBe(theme.id)
+    expect(tree.subtreeTasks(theme.id, 'now').map(p => p.id)).toEqual([leafNow.id])
+    expect(tree.subtreeTasks(sub1.id).map(p => p.id).sort()).toEqual([leafNow.id, leafNext.id].sort())
+    expect(tree.containerChoices().map(c => c.label)).toEqual([
+      '产品进化',
+      '产品进化 / 规划模块',
+      '产品进化 / 规划模块 / 圆角折线视觉',
+      '产品进化 / 规划模块 / 圆角折线视觉 / 移动端适配',
+    ])
+    // Excluding sub2 removes sub2 and its descendant sub3 from valid parent choices
+    expect(tree.containerChoices(sub2.id).map(c => c.id)).toEqual([theme.id, sub1.id])
+  }, () => tick++, 'UTC')
 })

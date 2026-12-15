@@ -68,7 +68,7 @@ function removeTodoBranch(items: Todo[], todoId: string, now: number) {
   removeBranch(items, todoId, now, todoEffectiveTs)
 }
 
-function requireParent<T extends TreeItem>(items: T[], parentId: string, previous: T | undefined, label: string, maxDepth = 2) {
+function requireParent<T extends TreeItem>(items: T[], parentId: string, previous: T | undefined, label: string, maxDepth: number | null = 2) {
   const byId = new Map(items.filter(live).map(item => [item.id, item]))
   const parent = byId.get(parentId)
   if (!parent) throw new Error('找不到父级' + label)
@@ -83,19 +83,21 @@ function requireParent<T extends TreeItem>(items: T[], parentId: string, previou
     parentDepth++
     cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined
   }
-  // Compute subtree height of previous (leaf = 1)
-  const subtreeHeight = (nodeId: string, guard = new Set<string>()): number => {
-    if (guard.has(nodeId)) return 1
-    guard.add(nodeId)
-    let best = 1
-    for (const item of byId.values()) {
-      if (item.parentId === nodeId) best = Math.max(best, 1 + subtreeHeight(item.id, guard))
+  if (maxDepth !== null) {
+    // Compute subtree height of previous (leaf = 1)
+    const subtreeHeight = (nodeId: string, guard = new Set<string>()): number => {
+      if (guard.has(nodeId)) return 1
+      guard.add(nodeId)
+      let best = 1
+      for (const item of byId.values()) {
+        if (item.parentId === nodeId) best = Math.max(best, 1 + subtreeHeight(item.id, guard))
+      }
+      return best
     }
-    return best
-  }
-  const height = previous ? subtreeHeight(previous.id) : 1
-  if (parentDepth + height > maxDepth) {
-    throw new Error(label + `最多支持${maxDepth === 3 ? '三' : '两'}层`)
+    const height = previous ? subtreeHeight(previous.id) : 1
+    if (parentDepth + height > maxDepth) {
+      throw new Error(label + (maxDepth === 2 ? '最多支持两层' : maxDepth === 3 ? '最多支持三层' : `最多支持${maxDepth}层`))
+    }
   }
   return parent
 }
@@ -217,7 +219,7 @@ export function handlers(service: TodoService) {
           ...(time !== undefined ? { reminder: { date, time } } : {}), ...fields(patch, [...todoPatchFields, 'parentId']),
           ...(target === 'radar' ? { bucket: 'radar' } : {}) }, now)
       } else if (target === 'plan') {
-        if (typeof patch.parentId === 'string') requireParent(docs.todos.plans, patch.parentId, undefined, '规划')
+        if (typeof patch.parentId === 'string') requireParent(docs.todos.plans, patch.parentId, undefined, '规划', null)
         result = save(docs.todos.plans, { title: required(patch.title ?? row.content.split('\n')[0], '规划标题'),
           note: row.content, ...fields(patch, ['note', 'parentId', 'stage', 'weight', 'color', 'manualProgress', 'milestones', 'horizonType', 'periodKey', 'rewardPoints']) }, plan, now)
       } else {
@@ -372,7 +374,7 @@ export function handlers(service: TodoService) {
       patch.title = required(p.title ?? previous?.title, '规划标题')
       if (Object.hasOwn(patch, 'note')) patch.note = optional(patch.note, '备注')
       const parentId = Object.hasOwn(patch, 'parentId') ? patch.parentId : previous?.parentId
-      if (typeof parentId === 'string') requireParent(data.plans, parentId, previous, '规划', 3)
+      if (typeof parentId === 'string') requireParent(data.plans, parentId, previous, '规划', null)
       const period = patch.periodKey
       if (period !== undefined && period !== null) {
         const horizon = patch.horizonType ?? previous?.horizonType ?? 'open'

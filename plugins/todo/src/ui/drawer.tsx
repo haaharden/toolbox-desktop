@@ -6,6 +6,7 @@ import type { Plan, Snapshot, Todo } from '../model'
 import { sortByOrder } from './dnd'
 import { taskForm, TodoFields } from './editors'
 import { Icon } from './icons'
+import { buildPlanTree } from './planTree'
 import { dividers, errorText, formNumber, formText, PointBadge, quiet, Section, TextField } from './shared'
 import type { Call, Open, OpenDrawer } from './shared'
 
@@ -84,36 +85,30 @@ function PlanDetail({ plan, allPlans, call, onClose }: { plan: Plan; allPlans: P
   const [parentId, setParentId] = useState<string>(plan.parentId ?? '')
   const [color, setColor] = useState<string>(plan.color || 'pine')
   const change = (id: string, patch: Partial<Plan['milestones'][number]>) => setMilestones(rows => rows.map(row => row.id === id ? { ...row, ...patch } : row))
-  const byId = new Map(allPlans.map(p => [p.id, p]))
-  const hasChildren = allPlans.some(p => p.parentId === plan.id)
-  const isRootTheme = (p: Plan) => p.parentId === null && !p.stage && !p.weight
-  const isRoot = isRootTheme(initial)
-  const isSubTheme = initial.parentId !== null && Boolean(byId.get(initial.parentId)) && isRootTheme(byId.get(initial.parentId)!) && (initial.pinned || (!initial.stage && hasChildren))
-  const parentOptions = allPlans.filter(p => {
-    if (p.id === plan.id) return false
-    // Root themes, level-2 sub-themes, or root free plans can be parents (max depth 3)
-    const isLevel1 = p.parentId === null
-    const isLevel2 = p.parentId !== null && byId.get(p.parentId)?.parentId === null
-    if (hasChildren) return isLevel1 && !isRoot
-    return isLevel1 || isLevel2
-  })
+  const tree = buildPlanTree(allPlans)
+  const isRoot = tree.isRootTheme(initial)
+  const isSubTheme = tree.isSubTheme(initial)
+  const containerChoices = tree.containerChoices(initial.id)
   const removeSafely = async () => {
     if (isRoot) {
-      const subIds = new Set(allPlans.filter(p => p.parentId === plan.id && (p.pinned || (!p.stage && allPlans.some(c => c.parentId === p.id)))).map(p => p.id))
-      const descendants = allPlans.filter(p => (p.parentId === plan.id && !subIds.has(p.id)) || (p.parentId !== null && subIds.has(p.parentId)))
+      const descendants = tree.subtreeTasks(plan.id)
       for (const item of descendants) {
         await call('savePlan', { id: item.id, parentId: null, weight: item.weight ?? 'secondary' })
       }
     } else if (isSubTheme) {
-      const directKids = allPlans.filter(p => p.parentId === plan.id)
+      const directKids = tree.childrenByParent.get(plan.id) ?? []
       for (const item of directKids) {
-        await call('savePlan', { id: item.id, parentId: initial.parentId ?? null, weight: item.weight ?? 'secondary' })
+        if (tree.isSubTheme(item)) {
+          await call('savePlan', { id: item.id, parentId: initial.parentId ?? null })
+        } else {
+          await call('savePlan', { id: item.id, parentId: initial.parentId ?? null, weight: item.weight ?? 'secondary' })
+        }
       }
     }
     return call('deletePlan', { id: plan.id })
   }
   return <Detail title={isRoot ? '主题详情' : isSubTheme ? '子主题详情' : '规划详情'} onClose={onClose} remove={removeSafely}
-    removeDescription={isRoot ? '删除此主题后，下属规划会自动保留为自由推进，不会丢失。' : isSubTheme ? '删除此子主题后，下属规划会自动回到所属主题下。' : '此记录将从列表中移除。'}
+    removeDescription={isRoot ? '删除此主题后，下属规划会自动保留为自由推进，不会丢失。' : isSubTheme ? '删除此子主题后，其下级子主题和规划会自动归入父节点，不会丢失。' : '此记录将从列表中移除。'}
     save={async form => {
       const title = formText(form, 'title').trim(), note = formText(form, 'note'), rewardPoints = formNumber(form, 'rewardPoints') ?? 0
       const items = milestones.map(row => ({ ...row, title: row.title.trim() })).filter(row => row.title)
@@ -133,6 +128,15 @@ function PlanDetail({ plan, allPlans, call, onClose }: { plan: Plan; allPlans: P
       })
     }}>
     <TextField label="标题" name="title" value={initial.title} required />
+    {isSubTheme && containerChoices.length > 0 && <div className="grid gap-3 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3">
+      <label className="grid gap-1.5">
+        <span className="text-[12px] font-medium text-[var(--tb-muted)]">归属主题 / 上级子主题</span>
+        <select value={parentId} onChange={e => setParentId(e.currentTarget.value)}
+          className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
+          {containerChoices.map(opt => <option key={opt.id} value={opt.id}>{opt.label}</option>)}
+        </select>
+      </label>
+    </div>}
     {!isRoot && !isSubTheme && <div className="grid gap-3 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3">
       <div className="grid gap-1.5">
         <span className="text-[12px] font-medium text-[var(--tb-muted)]">所属时期</span>
@@ -150,10 +154,7 @@ function PlanDetail({ plan, allPlans, call, onClose }: { plan: Plan; allPlans: P
         <select value={parentId} onChange={e => setParentId(e.currentTarget.value)}
           className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
           <option value="">不限主题（自由规划）</option>
-          {parentOptions.map(opt => {
-            const p = opt.parentId ? byId.get(opt.parentId) : undefined
-            return <option key={opt.id} value={opt.id}>{p ? `${p.title} / ${opt.title}` : opt.title}</option>
-          })}
+          {containerChoices.map(opt => <option key={opt.id} value={opt.id}>{opt.label}</option>)}
         </select>
       </label>
     </div>}

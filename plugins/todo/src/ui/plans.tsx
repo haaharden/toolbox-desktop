@@ -4,11 +4,12 @@ import { live, planDone } from '../model'
 import type { Plan, Snapshot } from '../model'
 import { sortByOrder } from './dnd'
 import { Icon } from './icons'
-import { appendGroup, PointBadge } from './shared'
+import { buildPlanTree, sortManualPlans } from './planTree'
+import type { StageId } from './planTree'
+import { PointBadge } from './shared'
 import type { OpenDrawer, ViewProps } from './shared'
 
 type StageFocus = Snapshot['docs']['todos']['stageFocus']
-type StageId = 'now' | 'next' | 'later'
 
 const PLAN_COLORS = ['terracotta', 'amber', 'indigo', 'pine', 'rose', 'slate'] as const
 
@@ -23,10 +24,6 @@ const planColorVar: Record<string, string> = {
 
 const PERIOD_LABEL: Record<StageId, string> = { now: '现在', next: '之后', later: '未来' }
 
-function isRootTheme(plan: Plan): boolean {
-  return plan.parentId === null && !plan.stage && !plan.weight
-}
-
 function ColorSwatchPopover({ current, onPick }: { current: string; onPick: (next: string) => void }) {
   return <div
     className="inline-flex items-center gap-1.5 rounded-full border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface-elevated)] px-2 py-1 shadow-[var(--tb-shadow-sm)]"
@@ -39,8 +36,9 @@ function ColorSwatchPopover({ current, onPick }: { current: string; onPick: (nex
   </div>
 }
 
-function InlineQuickAdd({ placeholder, onCommit, onCancel }: {
+function InlineQuickAdd({ placeholder, badge, onCommit, onCancel }: {
   placeholder: string
+  badge?: string
   onCommit: (title: string) => void
   onCancel: () => void
 }) {
@@ -50,7 +48,8 @@ function InlineQuickAdd({ placeholder, onCommit, onCancel }: {
     if (clean) onCommit(clean)
     else onCancel()
   }
-  return <div className="my-1 flex min-w-0 items-center gap-2 rounded-[7px] bg-[var(--tb-surface-2)] px-2.5 py-1.5">
+  return <div className="my-1 flex min-w-0 items-center gap-2 rounded-[7px] border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-surface-2)] px-2.5 py-1.5">
+    {badge && <span className="shrink-0 rounded-full bg-[var(--tb-warm-surface)] px-1.5 py-[1px] text-[10px] font-semibold text-[var(--tb-warm)]">{badge}</span>}
     <input autoFocus value={value} placeholder={placeholder}
       onChange={e => setValue(e.currentTarget.value)}
       onBlur={submit}
@@ -190,60 +189,24 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
   const [addingDraft, setAddingDraft] = useState(false)
   const [dragId, setDragId] = useState<string | null>(null)
   const [dragOverStage, setDragOverStage] = useState<StageId | 'pool' | null>(null)
+  const [dragOverNodeKey, setDragOverNodeKey] = useState<string | null>(null)
   const [colorPickerId, setColorPickerId] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [expandedNotes, setExpandedNotes] = useState<Record<string, boolean>>({})
   const [editingFocus, setEditingFocus] = useState(false)
   const [focusDraft, setFocusDraft] = useState('')
-  const [inlineAdd, setInlineAdd] = useState<{ stage: StageId; parentId: string | null; isTheme?: boolean } | null>(null)
+  const [inlineAdd, setInlineAdd] = useState<{ mode: 'plan' | 'subtheme' | 'theme'; stage: StageId; parentId: string | null } | null>(null)
   const [showDraftPool, setShowDraftPool] = useState(false)
   const [manageThemesOpen, setManageThemesOpen] = useState(false)
   const [managerThemeName, setManagerThemeName] = useState('')
+  const [managerInlineSubFor, setManagerInlineSubFor] = useState<string | null>(null)
 
   const plans = useMemo(
     () => state.docs.todos.plans.filter(row => live(row) && row.status !== 'archived'),
     [state.docs.todos.plans],
   )
-  const byId = useMemo(() => new Map(plans.map(row => [row.id, row])), [plans])
-  const childrenByParent = useMemo(() => {
-    const map = new Map<string, Plan[]>()
-    for (const row of plans) {
-      if (row.parentId) appendGroup(map, row.parentId, row)
-    }
-    for (const [parentId, items] of map) map.set(parentId, sortByOrder(items))
-    return map
-  }, [plans])
-
-  const themes = useMemo(() => sortByOrder(plans.filter(isRootTheme)), [plans])
-
-  const isSubTheme = (item: Plan) => {
-    const parent = item.parentId ? byId.get(item.parentId) : undefined
-    if (!parent || !isRootTheme(parent)) return false
-    return item.pinned || (!item.stage && (childrenByParent.get(item.id)?.length ?? 0) > 0)
-  }
-
-  const rootThemeOf = (item: Plan): Plan | undefined => {
-    let cursor: Plan | undefined = item
-    const seen = new Set<string>()
-    while (cursor?.parentId && !seen.has(cursor.id)) {
-      seen.add(cursor.id)
-      cursor = byId.get(cursor.parentId)
-    }
-    return cursor && isRootTheme(cursor) ? cursor : undefined
-  }
-
-  const subThemeOf = (item: Plan): Plan | undefined => {
-    const parent = item.parentId ? byId.get(item.parentId) : undefined
-    return parent && isSubTheme(parent) ? parent : undefined
-  }
-
-  const actionable = useMemo(
-    () => plans.filter(item => !isRootTheme(item) && !isSubTheme(item)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [plans, childrenByParent, byId],
-  )
-
-  const sortManual = (items: Plan[]) => sortByOrder(items).sort((a, b) => Number(planDone(a)) - Number(planDone(b)))
+  const tree = useMemo(() => buildPlanTree(plans), [plans])
+  const { byId, childrenByParent, themes, actionable, isSubTheme, rootThemeOf, directSubThemes, directTasks, subtreeTasks, hasAncestor } = tree
 
   const nowPlans = useMemo(() => actionable.filter(p => p.stage === 'now'), [actionable])
   const nextPlans = useMemo(() => actionable.filter(p => p.stage === 'next'), [actionable])
@@ -255,7 +218,7 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
     return themes.find(t => t.pinned)
       ?? themes.find(t => nowPlans.some(p => rootThemeOf(p)?.id === t.id))
       ?? themes[0]
-  }, [themes, nowPlans])
+  }, [themes, nowPlans, rootThemeOf])
 
   const toggle = (id: string, done: boolean) => {
     setPending(ids => [...ids, id])
@@ -285,8 +248,8 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
 
   const deleteThemeSafely = async (theme: Plan) => {
     try {
-      // Reparent all actionable items under this theme to free-standing so user plans are NEVER lost
-      const allUnder = actionable.filter(p => rootThemeOf(p)?.id === theme.id)
+      // Reparent all actionable descendants under this theme to free-standing so user plans are NEVER lost
+      const allUnder = subtreeTasks(theme.id)
       for (const item of allUnder) {
         await call('savePlan', { id: item.id, parentId: null, weight: item.weight ?? 'secondary' })
       }
@@ -297,12 +260,18 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
 
   const deleteSubThemeSafely = async (sub: Plan) => {
     try {
-      const children = actionable.filter(p => p.parentId === sub.id)
-      for (const item of children) {
-        await call('savePlan', { id: item.id, parentId: sub.parentId ?? null, weight: item.weight ?? 'secondary' })
+      // Hoist all immediate children (tasks AND deeper sub-themes) up to sub's parent so nothing is ever lost
+      const immediateChildren = childrenByParent.get(sub.id) ?? []
+      const parentTitle = (sub.parentId ? byId.get(sub.parentId)?.title : undefined) ?? '上级主题'
+      for (const child of immediateChildren) {
+        if (isSubTheme(child)) {
+          await call('savePlan', { id: child.id, parentId: sub.parentId ?? null })
+        } else {
+          await call('savePlan', { id: child.id, parentId: sub.parentId ?? null, weight: child.weight ?? 'secondary' })
+        }
       }
       await call('deletePlan', { id: sub.id })
-      toast?.(children.length ? `已删除子主题「${sub.title}」（${children.length} 项已回收到所属主题）` : `已删除子主题「${sub.title}」`)
+      toast?.(immediateChildren.length ? `已删除子主题「${sub.title}」（${immediateChildren.length} 个下级已归入「${parentTitle}」）` : `已删除子主题「${sub.title}」`)
     } catch { /* RPC wrapper shows error */ }
   }
 
@@ -323,12 +292,17 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
     }
   }
 
-  async function commitInlineAdd(target: { stage: StageId; parentId: string | null; isTheme?: boolean }, title: string) {
+  async function commitInlineAdd(target: { mode: 'plan' | 'subtheme' | 'theme'; stage: StageId; parentId: string | null }, title: string) {
     setInlineAdd(null)
     try {
-      if (target.isTheme) {
+      if (target.mode === 'theme') {
         await call('savePlan', { title, note: '', parentId: null, stage: null, color: 'pine', rewardPoints: 0 })
         toast?.(`已新建主题「${title}」`)
+      } else if (target.mode === 'subtheme') {
+        const parent = target.parentId ? byId.get(target.parentId) : undefined
+        await call('savePlan', { title, note: '', parentId: target.parentId, pinned: true, stage: null, color: parent?.color || 'terracotta', rewardPoints: 0 })
+        if (target.parentId) setCollapsed(p => ({ ...p, [`${target.stage}:${target.parentId}`]: false }))
+        toast?.(`已在「${parent?.title ?? '主题'}」下新建子主题「${title}」`)
       } else {
         await call('savePlan', { title, note: '', parentId: target.parentId, stage: target.stage, weight: 'secondary', rewardPoints: 0 })
         toast?.(`已加入「${PERIOD_LABEL[target.stage]}」`)
@@ -353,8 +327,8 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
 
   // Mainline progress
   const leadNowItems = useMemo(
-    () => (leadTheme ? nowPlans.filter(p => rootThemeOf(p)?.id === leadTheme.id) : []),
-    [leadTheme, nowPlans],
+    () => (leadTheme ? subtreeTasks(leadTheme.id, 'now') : []),
+    [leadTheme, subtreeTasks],
   )
   const leadDoneCount = leadNowItems.filter(planDone).length
   const leadPct = leadNowItems.length ? Math.round((leadDoneCount / leadNowItems.length) * 100) : 0
@@ -364,46 +338,78 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
   const focusHead = dashIdx >= 0 ? focusRaw.slice(0, dashIdx) : focusRaw
   const focusSub = dashIdx >= 0 ? focusRaw.slice(dashIdx + 4) : ''
 
-  const renderLeftThemeBranch = (theme: Plan, isLead: boolean) => {
-    const themeItems = nowPlans.filter(p => rootThemeOf(p)?.id === theme.id)
-    const directItems = sortManual(themeItems.filter(p => !subThemeOf(p)))
-    const bySub = new Map<string, Plan[]>()
-    for (const it of themeItems) {
-      const st = subThemeOf(it)
-      if (st) appendGroup(bySub, st.id, it)
-    }
-    const themeSubs = (childrenByParent.get(theme.id) ?? []).filter(st => isSubTheme(st))
-    const key = 'now:' + theme.id
+  const renderLeftBranch = (node: Plan, depth: number, inheritedColor: string | undefined, isLead: boolean) => {
+    const totalCount = subtreeTasks(node.id, 'now').length
+    const directItems = directTasks(node.id, 'now')
+    const childSubs = directSubThemes(node.id)
+    const branchColor = node.color || inheritedColor || 'terracotta'
+    const key = 'now:' + node.id
     const isClosed = Boolean(collapsed[key])
-    const addingUnderTheme = inlineAdd?.stage === 'now' && inlineAdd.parentId === theme.id
+    const addingPlanHere = inlineAdd?.mode === 'plan' && inlineAdd.stage === 'now' && inlineAdd.parentId === node.id
+    const addingSubHere = inlineAdd?.mode === 'subtheme' && inlineAdd.stage === 'now' && inlineAdd.parentId === node.id
+    const isDropHere = dragOverNodeKey === key
 
-    return <div key={theme.id} data-theme-group={theme.id} className="tb-branch-group min-w-0">
-      <div className="group/th flex min-h-[24px] min-w-0 items-center gap-1.5">
-        <button type="button" aria-label={isClosed ? '展开主题' : '收起主题'} onClick={() => toggleCollapse(key)}
-          className="grid size-4 shrink-0 cursor-pointer place-items-center rounded-[4px] border-0 bg-transparent p-0 text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
+    const titleClass = depth === 0
+      ? 'text-[12.5px] font-semibold text-[var(--tb-muted)] hover:text-[var(--tb-text)]'
+      : depth === 1
+        ? 'text-[12.5px] font-medium text-[var(--tb-text)]'
+        : 'text-[12px] font-medium text-[var(--tb-text)]/92'
+
+    return <div key={node.id}
+      {...(depth === 0 ? { 'data-theme-group': node.id } : { 'data-subtheme-group': node.id })}
+      data-branch-depth={depth}
+      className={(depth > 0 ? 'tb-branch-item ' : '') + 'tb-branch-group min-w-0'}>
+      <div
+        onDragOver={e => {
+          if (!dragId) return
+          e.preventDefault()
+          e.stopPropagation()
+          setDragOverNodeKey(key)
+          setDragOverStage(null)
+        }}
+        onDragLeave={() => { if (dragOverNodeKey === key) setDragOverNodeKey(null) }}
+        onDrop={e => {
+          e.preventDefault()
+          e.stopPropagation()
+          if (dragId && dragId !== node.id) {
+            updatePlan(dragId, { stage: 'now', parentId: node.id }, `已移入「${node.title}」`)
+            setCollapsed(p => ({ ...p, [key]: false }))
+          }
+          setDragId(null)
+          setDragOverStage(null)
+          setDragOverNodeKey(null)
+        }}
+        className={'group/br flex min-h-[25px] min-w-0 items-center gap-1.5 rounded-[6px] px-0.5 transition-colors ' +
+          (isDropHere ? 'bg-[var(--tb-warm-surface)]' : 'hover:bg-[var(--tb-nav-hover)]')}>
+        <button type="button" aria-label={isClosed ? (depth === 0 ? '展开主题' : '展开子主题') : (depth === 0 ? '收起主题' : '收起子主题')} onClick={() => toggleCollapse(key)}
+          className="grid size-4 shrink-0 cursor-pointer place-items-center rounded-[4px] border-0 bg-transparent p-0 text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
           <Icon name="chevron" className={'size-2.5 transition-transform duration-140 ' + (isClosed ? '-rotate-90' : 'rotate-0')} />
         </button>
-        <button type="button" onClick={() => openDrawer({ kind: 'plan', id: theme.id })}
-          className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-[inherit] text-[12.5px] font-semibold text-[var(--tb-muted)] hover:text-[var(--tb-text)]">
-          {theme.title}
+        <button type="button" onClick={() => openDrawer({ kind: 'plan', id: node.id })}
+          className={'min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-[inherit] ' + titleClass}>
+          {node.title}
         </button>
-        <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-[var(--tb-nav-hover)] px-1.5 text-[10.5px] tabular-nums text-[var(--tb-subtle)]">
-          {themeItems.length}
-        </span>
-        <div className="pointer-events-none ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/th:pointer-events-auto group-hover/th:opacity-100 group-focus-within/th:pointer-events-auto group-focus-within/th:opacity-100">
-          {!isLead && <button type="button" onClick={() => void pinAsMainline(theme.id)}
+        {depth === 0 ? <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-[var(--tb-nav-hover)] px-1.5 text-[10.5px] tabular-nums text-[var(--tb-subtle)]">
+          {totalCount}
+        </span> : depth === 1 ? <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-[var(--tb-warm-surface)] px-1.5 text-[10px] font-medium tabular-nums text-[var(--tb-warm)]">
+          子主题 · {totalCount}
+        </span> : <span title={`第 ${depth} 级子主题`} className="inline-flex h-4 shrink-0 items-center rounded-full border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)]/55 px-1.5 text-[9.5px] font-medium tabular-nums text-[var(--tb-warm)]">
+          子主题 · {totalCount}
+        </span>}
+        <div className="pointer-events-none ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/br:pointer-events-auto group-hover/br:opacity-100 group-focus-within/br:pointer-events-auto group-focus-within/br:opacity-100">
+          {depth === 0 && !isLead && <button type="button" onClick={() => void pinAsMainline(node.id)}
             className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-warm)]">
             设为主线
           </button>}
-          <button type="button" onClick={() => { setCollapsed(p => ({ ...p, [key]: false })); setInlineAdd({ stage: 'now', parentId: theme.id }) }}
+          <button type="button" onClick={() => { setCollapsed(p => ({ ...p, [key]: false })); setInlineAdd({ mode: 'plan', stage: 'now', parentId: node.id }) }}
             className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
             +规划
           </button>
-          <button type="button" onClick={() => open({ type: 'plan', parent: theme.id, date: 'subtheme' })}
-            className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
+          <button type="button" onClick={() => { setCollapsed(p => ({ ...p, [key]: false })); setInlineAdd({ mode: 'subtheme', stage: 'now', parentId: node.id }) }}
+            className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-warm)]">
             +子主题
           </button>
-          <button type="button" onClick={() => void deleteThemeSafely(theme)}
+          <button type="button" onClick={() => void (depth === 0 ? deleteThemeSafely(node) : deleteSubThemeSafely(node))}
             className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-danger)]">
             删
           </button>
@@ -414,7 +420,7 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
         {directItems.map(item => <div key={item.id} className="tb-branch-item">
           <LeftTaskRow
             item={item}
-            inheritedColor={theme.color}
+            inheritedColor={branchColor}
             pending={pending}
             expanded={Boolean(expandedNotes[item.id])}
             onToggleExpand={() => toggleNote(item.id)}
@@ -427,94 +433,147 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
             onDropBefore={targetId => {
               if (!dragId) return
               const dragged = byId.get(dragId)
-              if (dragged && dragged.stage === 'now' && dragged.parentId === theme.id) {
+              if (dragged && dragged.stage === 'now' && dragged.parentId === node.id) {
                 reorderIds(directItems.map(d => d.id), dragId, targetId)
               } else if (dragged) {
-                updatePlan(dragId, { stage: 'now', parentId: theme.id })
+                updatePlan(dragId, { stage: 'now', parentId: node.id })
               }
               setDragId(null)
               setDragOverStage(null)
+              setDragOverNodeKey(null)
             }}
             colorPickerId={colorPickerId}
             setColorPickerId={setColorPickerId}
           />
         </div>)}
 
-        {themeSubs.map(sub => {
-          const subLeaves = sortManual(bySub.get(sub.id) ?? [])
-          const sk = 'now:' + sub.id
-          const subClosed = Boolean(collapsed[sk])
-          const addingUnderSub = inlineAdd?.stage === 'now' && inlineAdd.parentId === sub.id
-          return <div key={sub.id} data-subtheme-group={sub.id} className="tb-branch-item tb-branch-group">
-            <div className="group/sub flex min-h-[24px] min-w-0 items-center gap-1.5">
-              <button type="button" aria-label={subClosed ? '展开子主题' : '收起子主题'} onClick={() => toggleCollapse(sk)}
-                className="grid size-4 shrink-0 cursor-pointer place-items-center rounded-[4px] border-0 bg-transparent p-0 text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
-                <Icon name="chevron" className={'size-2.5 transition-transform duration-140 ' + (subClosed ? '-rotate-90' : 'rotate-0')} />
-              </button>
-              <button type="button" onClick={() => openDrawer({ kind: 'plan', id: sub.id })}
-                className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-[inherit] text-[12.5px] font-medium text-[var(--tb-text)]">
-                {sub.title}
-              </button>
-              <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-[var(--tb-warm-surface)] px-1.5 text-[10px] font-medium text-[var(--tb-warm)]">
-                子主题 · {subLeaves.length}
-              </span>
-              <div className="pointer-events-none ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/sub:pointer-events-auto group-hover/sub:opacity-100 group-focus-within/sub:pointer-events-auto group-focus-within/sub:opacity-100">
-                <button type="button" onClick={() => { setCollapsed(p => ({ ...p, [sk]: false })); setInlineAdd({ stage: 'now', parentId: sub.id }) }}
-                  className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
-                  +规划
-                </button>
-                <button type="button" onClick={() => void deleteSubThemeSafely(sub)}
-                  className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-danger)]">
-                  删
-                </button>
-              </div>
-            </div>
-            {!subClosed && <div className="tb-branch-children">
-              {subLeaves.map(item => <div key={item.id} className="tb-branch-item">
-                <LeftTaskRow
-                  item={item}
-                  inheritedColor={sub.color || theme.color}
-                  pending={pending}
-                  expanded={Boolean(expandedNotes[item.id])}
-                  onToggleExpand={() => toggleNote(item.id)}
-                  onToggle={toggle}
-                  openDrawer={openDrawer}
-                  onUpdate={updatePlan}
-                  onMoveStage={(id, st) => updatePlan(id, { stage: st }, `已移到「${PERIOD_LABEL[st]}」`)}
-                  onSendToday={sendToToday}
-                  onDragStart={setDragId}
-                  onDropBefore={targetId => {
-                    if (!dragId) return
-                    const dragged = byId.get(dragId)
-                    if (dragged && dragged.stage === 'now' && dragged.parentId === sub.id) {
-                      reorderIds(subLeaves.map(d => d.id), dragId, targetId)
-                    } else if (dragged) {
-                      updatePlan(dragId, { stage: 'now', parentId: sub.id })
-                    }
-                    setDragId(null)
-                    setDragOverStage(null)
-                  }}
-                  colorPickerId={colorPickerId}
-                  setColorPickerId={setColorPickerId}
-                />
-              </div>)}
-              {addingUnderSub && <div className="tb-branch-item">
-                <InlineQuickAdd placeholder={`子主题「${sub.title}」下的规划…`}
-                  onCommit={t => void commitInlineAdd({ stage: 'now', parentId: sub.id }, t)}
-                  onCancel={() => setInlineAdd(null)} />
-              </div>}
-            </div>}
-          </div>
-        })}
+        {childSubs.map(sub => renderLeftBranch(sub, depth + 1, branchColor, false))}
 
-        {addingUnderTheme && <div className="tb-branch-item">
-          <InlineQuickAdd placeholder={`在「${theme.title}」下新增规划…`}
-            onCommit={t => void commitInlineAdd({ stage: 'now', parentId: theme.id }, t)}
+        {addingPlanHere && <div className="tb-branch-item">
+          <InlineQuickAdd placeholder={`在「${node.title}」下新增规划…`}
+            onCommit={t => void commitInlineAdd({ mode: 'plan', stage: 'now', parentId: node.id }, t)}
             onCancel={() => setInlineAdd(null)} />
         </div>}
 
-        {directItems.length === 0 && themeSubs.length === 0 && !addingUnderTheme && <div className="py-1 text-[11.5px] text-[var(--tb-subtle)]">
-          空主题 · 悬停可 +规划 / +子主题 / 删
+        {addingSubHere && <div className="tb-branch-item">
+          <InlineQuickAdd placeholder={`在「${node.title}」下新建子主题…`}
+            badge={depth >= 1 ? `L${depth + 1} 子主题` : '子主题'}
+            onCommit={t => void commitInlineAdd({ mode: 'subtheme', stage: 'now', parentId: node.id }, t)}
+            onCancel={() => setInlineAdd(null)} />
+        </div>}
+
+        {directItems.length === 0 && childSubs.length === 0 && !addingPlanHere && !addingSubHere && <div className="py-1 text-[11.5px] text-[var(--tb-subtle)]">
+          {depth === 0 ? '空主题 · 悬停可 +规划 / +子主题 / 删' : '空子主题 · 悬停可 +规划 / +子主题 / 删'}
+        </div>}
+      </div>}
+    </div>
+  }
+
+  const renderRailBranch = (node: Plan, stageId: 'next' | 'later', depth: number) => {
+    const totalCount = subtreeTasks(node.id, stageId).length
+    const direct = directTasks(node.id, stageId)
+    const activeSubs = directSubThemes(node.id).filter(sub =>
+      subtreeTasks(sub.id, stageId).length > 0 ||
+      (inlineAdd?.stage === stageId && hasAncestor(inlineAdd.parentId, sub.id)),
+    )
+    const key = `${stageId}:${node.id}`
+    const isClosed = Boolean(collapsed[key])
+    const addingPlanHere = inlineAdd?.mode === 'plan' && inlineAdd.stage === stageId && inlineAdd.parentId === node.id
+    const addingSubHere = inlineAdd?.mode === 'subtheme' && inlineAdd.stage === stageId && inlineAdd.parentId === node.id
+    const isDropHere = dragOverNodeKey === key
+
+    return <div key={node.id} className={(depth > 0 ? 'tb-branch-item ' : '') + 'tb-branch-group tb-branch-rail min-w-0'}>
+      <div
+        onDragOver={e => {
+          if (!dragId) return
+          e.preventDefault()
+          e.stopPropagation()
+          setDragOverNodeKey(key)
+          setDragOverStage(null)
+        }}
+        onDragLeave={() => { if (dragOverNodeKey === key) setDragOverNodeKey(null) }}
+        onDrop={e => {
+          e.preventDefault()
+          e.stopPropagation()
+          if (dragId && dragId !== node.id) {
+            updatePlan(dragId, { stage: stageId, parentId: node.id }, `已移入「${node.title}」（${PERIOD_LABEL[stageId]}）`)
+            setCollapsed(p => ({ ...p, [key]: false }))
+          }
+          setDragId(null)
+          setDragOverStage(null)
+          setDragOverNodeKey(null)
+        }}
+        className={'group/rbr flex min-h-[22px] min-w-0 items-center gap-1 rounded-[5px] px-0.5 transition-colors ' +
+          (isDropHere ? 'bg-[var(--tb-warm-surface)]' : 'hover:bg-[var(--tb-nav-hover)]')}>
+        <button type="button" aria-label={isClosed ? '展开' : '收起'} onClick={() => toggleCollapse(key)}
+          className="grid size-3.5 shrink-0 cursor-pointer place-items-center rounded-[4px] border-0 bg-transparent p-0 text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
+          <Icon name="chevron" className={'size-2.5 transition-transform duration-140 ' + (isClosed ? '-rotate-90' : 'rotate-0')} />
+        </button>
+        <button type="button" onClick={() => openDrawer({ kind: 'plan', id: node.id })}
+          className={'min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-[inherit] text-[11.5px] ' +
+            (depth === 0 ? 'font-semibold text-[var(--tb-subtle)] hover:text-[var(--tb-text)]' : 'font-medium text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
+          {node.title}
+        </button>
+        {depth === 0 ? <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-[var(--tb-nav-hover)] px-1.5 text-[10px] tabular-nums text-[var(--tb-subtle)]">
+          {totalCount}
+        </span> : depth === 1 ? <span className="inline-flex h-[15px] shrink-0 items-center rounded-full bg-[var(--tb-warm-surface)] px-1.5 text-[9.5px] font-medium text-[var(--tb-warm)]">
+          子主题
+        </span> : <span className="inline-flex h-[15px] shrink-0 items-center rounded-full border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)]/55 px-1.5 text-[9px] font-medium text-[var(--tb-warm)]">
+          子主题
+        </span>}
+        <div className="pointer-events-none ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/rbr:pointer-events-auto group-hover/rbr:opacity-100 group-focus-within/rbr:pointer-events-auto group-focus-within/rbr:opacity-100">
+          <button type="button" title={`在「${node.title}」下新增规划`} onClick={() => { setCollapsed(p => ({ ...p, [key]: false })); setInlineAdd({ mode: 'plan', stage: stageId, parentId: node.id }) }}
+            className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1 py-0 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
+            +
+          </button>
+          <button type="button" title={`在「${node.title}」下新建子主题`} onClick={() => { setCollapsed(p => ({ ...p, [key]: false })); setInlineAdd({ mode: 'subtheme', stage: stageId, parentId: node.id }) }}
+            className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1 py-0 font-[inherit] text-[10px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-warm)]">
+            +子
+          </button>
+          <button type="button" title={`删除「${node.title}」`} onClick={() => void (depth === 0 ? deleteThemeSafely(node) : deleteSubThemeSafely(node))}
+            className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1 py-0 font-[inherit] text-[10.5px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-danger)]">
+            删
+          </button>
+        </div>
+      </div>
+
+      {!isClosed && <div className="tb-branch-children">
+        {direct.map(item => <div key={item.id} className="tb-branch-item">
+          <RailTaskRow
+            item={item}
+            pending={pending}
+            onToggle={toggle}
+            openDrawer={openDrawer}
+            onPromoteNow={id => updatePlan(id, { stage: 'now' }, '已提入「现在」')}
+            onDragStart={setDragId}
+            onDropBefore={targetId => {
+              if (!dragId) return
+              const dragged = byId.get(dragId)
+              if (dragged && dragged.stage === stageId && dragged.parentId === node.id) {
+                reorderIds(direct.map(d => d.id), dragId, targetId)
+              } else if (dragged) {
+                updatePlan(dragId, { stage: stageId, parentId: node.id })
+              }
+              setDragId(null)
+              setDragOverStage(null)
+              setDragOverNodeKey(null)
+            }}
+          />
+        </div>)}
+
+        {activeSubs.map(sub => renderRailBranch(sub, stageId, depth + 1))}
+
+        {addingPlanHere && <div className="tb-branch-item">
+          <InlineQuickAdd placeholder={`添加到「${node.title}」…`}
+            onCommit={t => void commitInlineAdd({ mode: 'plan', stage: stageId, parentId: node.id }, t)}
+            onCancel={() => setInlineAdd(null)} />
+        </div>}
+
+        {addingSubHere && <div className="tb-branch-item">
+          <InlineQuickAdd placeholder={`在「${node.title}」下建子主题…`}
+            badge="子主题"
+            onCommit={t => void commitInlineAdd({ mode: 'subtheme', stage: stageId, parentId: node.id }, t)}
+            onCancel={() => setInlineAdd(null)} />
         </div>}
       </div>}
     </div>
@@ -522,11 +581,12 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
 
   const renderRailStage = (stageId: 'next' | 'later', stagePlans: Plan[]) => {
     const isOver = dragOverStage === stageId
-    const freeItems = sortManual(stagePlans.filter(p => !rootThemeOf(p)))
+    const freeItems = sortManualPlans(stagePlans.filter(p => !rootThemeOf(p)))
     const activeThemes = themes.filter(t =>
-      stagePlans.some(p => rootThemeOf(p)?.id === t.id) || (inlineAdd?.stage === stageId && inlineAdd.parentId === t.id),
+      subtreeTasks(t.id, stageId).length > 0 ||
+      (inlineAdd?.stage === stageId && hasAncestor(inlineAdd.parentId, t.id)),
     )
-    const addingFreeHere = inlineAdd?.stage === stageId && inlineAdd.parentId === null && !inlineAdd.isTheme
+    const addingFreeHere = inlineAdd?.mode === 'plan' && inlineAdd.stage === stageId && inlineAdd.parentId === null
 
     return <section key={stageId} data-plan-period={stageId}
       onDragOver={e => { if (dragId) { e.preventDefault(); setDragOverStage(stageId) } }}
@@ -536,6 +596,7 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
         if (dragId) updatePlan(dragId, { stage: stageId }, `已移到「${PERIOD_LABEL[stageId]}」`)
         setDragId(null)
         setDragOverStage(null)
+        setDragOverNodeKey(null)
       }}
       className={'min-w-0 rounded-[8px] transition-colors ' +
         (isOver ? 'bg-[var(--tb-warm-surface)]/45 ring-1 ring-[var(--tb-warm-border)]' : '')}>
@@ -545,128 +606,14 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
         <h2 className="m-0 font-[family-name:var(--tb-display)] text-[12.5px] font-semibold text-[var(--tb-text)]">{PERIOD_LABEL[stageId]}</h2>
         <span className="text-[11px] tabular-nums text-[var(--tb-subtle)]">{stagePlans.length}</span>
         <button type="button" title={`在「${PERIOD_LABEL[stageId]}」新增规划`}
-          onClick={() => setInlineAdd({ stage: stageId, parentId: null })}
+          onClick={() => setInlineAdd({ mode: 'plan', stage: stageId, parentId: null })}
           className="ml-auto cursor-pointer rounded-[4px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[12px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
           +
         </button>
       </div>
 
       <div className="grid min-w-0 gap-2">
-        {activeThemes.map(theme => {
-          const tPlans = stagePlans.filter(p => rootThemeOf(p)?.id === theme.id)
-          const direct = sortManual(tPlans.filter(p => !subThemeOf(p)))
-          const bySub = new Map<string, Plan[]>()
-          for (const it of tPlans) {
-            const st = subThemeOf(it)
-            if (st) appendGroup(bySub, st.id, it)
-          }
-          const subs = (childrenByParent.get(theme.id) ?? []).filter(st =>
-            isSubTheme(st) && (bySub.has(st.id) || (inlineAdd?.stage === stageId && inlineAdd.parentId === st.id)),
-          )
-          const key = `${stageId}:${theme.id}`
-          const isClosed = Boolean(collapsed[key])
-          const addingHere = inlineAdd?.stage === stageId && inlineAdd.parentId === theme.id
-
-          return <div key={theme.id} className="tb-branch-group tb-branch-rail min-w-0">
-            <div className="group/rth flex min-h-[22px] min-w-0 items-center gap-1">
-              <button type="button" aria-label={isClosed ? '展开' : '收起'} onClick={() => toggleCollapse(key)}
-                className="grid size-3.5 shrink-0 cursor-pointer place-items-center rounded-[4px] border-0 bg-transparent p-0 text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
-                <Icon name="chevron" className={'size-2.5 transition-transform duration-140 ' + (isClosed ? '-rotate-90' : 'rotate-0')} />
-              </button>
-              <button type="button" onClick={() => openDrawer({ kind: 'plan', id: theme.id })}
-                className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-[inherit] text-[11.5px] font-semibold text-[var(--tb-subtle)] hover:text-[var(--tb-text)]">
-                {theme.title}
-              </button>
-              <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-[var(--tb-nav-hover)] px-1.5 text-[10px] tabular-nums text-[var(--tb-subtle)]">
-                {tPlans.length}
-              </span>
-              <div className="pointer-events-none ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/rth:pointer-events-auto group-hover/rth:opacity-100 group-focus-within/rth:pointer-events-auto group-focus-within/rth:opacity-100">
-                <button type="button" title={`在「${theme.title}」下新增`} onClick={() => { setCollapsed(p => ({ ...p, [key]: false })); setInlineAdd({ stage: stageId, parentId: theme.id }) }}
-                  className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1 py-0 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-text)]">
-                  +
-                </button>
-                <button type="button" title={`删除主题「${theme.title}」`} onClick={() => void deleteThemeSafely(theme)}
-                  className="cursor-pointer rounded-[4px] border-0 bg-transparent px-1 py-0 font-[inherit] text-[10.5px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-active)] hover:text-[var(--tb-danger)]">
-                  删
-                </button>
-              </div>
-            </div>
-
-            {!isClosed && <div className="tb-branch-children">
-              {direct.map(item => <div key={item.id} className="tb-branch-item">
-                <RailTaskRow
-                  item={item}
-                  pending={pending}
-                  onToggle={toggle}
-                  openDrawer={openDrawer}
-                  onPromoteNow={id => updatePlan(id, { stage: 'now' }, `已提入「现在」`)}
-                  onDragStart={setDragId}
-                  onDropBefore={targetId => {
-                    if (!dragId) return
-                    const dragged = byId.get(dragId)
-                    if (dragged && dragged.stage === stageId && dragged.parentId === theme.id) {
-                      reorderIds(direct.map(d => d.id), dragId, targetId)
-                    } else if (dragged) {
-                      updatePlan(dragId, { stage: stageId, parentId: theme.id })
-                    }
-                    setDragId(null)
-                    setDragOverStage(null)
-                  }}
-                />
-              </div>)}
-
-              {subs.map(sub => {
-                const subLeaves = sortManual(bySub.get(sub.id) ?? [])
-                const sk = `${stageId}:${sub.id}`
-                const subClosed = Boolean(collapsed[sk])
-                return <div key={sub.id} className="tb-branch-item tb-branch-group tb-branch-rail">
-                  <div className="flex min-h-[22px] min-w-0 items-center gap-1">
-                    <button type="button" aria-label={subClosed ? '展开' : '收起'} onClick={() => toggleCollapse(sk)}
-                      className="grid size-3.5 shrink-0 cursor-pointer place-items-center rounded-[4px] border-0 bg-transparent p-0 text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
-                      <Icon name="chevron" className={'size-2.5 transition-transform duration-140 ' + (subClosed ? '-rotate-90' : 'rotate-0')} />
-                    </button>
-                    <button type="button" onClick={() => openDrawer({ kind: 'plan', id: sub.id })}
-                      className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-[inherit] text-[11.5px] font-medium text-[var(--tb-muted)] hover:text-[var(--tb-text)]">
-                      {sub.title}
-                    </button>
-                    <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-[var(--tb-warm-surface)] px-1.5 text-[9.5px] font-medium text-[var(--tb-warm)]">
-                      子主题
-                    </span>
-                  </div>
-                  {!subClosed && <div className="tb-branch-children">
-                    {subLeaves.map(item => <div key={item.id} className="tb-branch-item">
-                      <RailTaskRow
-                        item={item}
-                        pending={pending}
-                        onToggle={toggle}
-                        openDrawer={openDrawer}
-                        onPromoteNow={id => updatePlan(id, { stage: 'now' }, `已提入「现在」`)}
-                        onDragStart={setDragId}
-                        onDropBefore={targetId => {
-                          if (!dragId) return
-                          const dragged = byId.get(dragId)
-                          if (dragged && dragged.stage === stageId && dragged.parentId === sub.id) {
-                            reorderIds(subLeaves.map(d => d.id), dragId, targetId)
-                          } else if (dragged) {
-                            updatePlan(dragId, { stage: stageId, parentId: sub.id })
-                          }
-                          setDragId(null)
-                          setDragOverStage(null)
-                        }}
-                      />
-                    </div>)}
-                  </div>}
-                </div>
-              })}
-
-              {addingHere && <div className="tb-branch-item">
-                <InlineQuickAdd placeholder={`添加到「${theme.title}」…`}
-                  onCommit={t => void commitInlineAdd({ stage: stageId, parentId: theme.id }, t)}
-                  onCancel={() => setInlineAdd(null)} />
-              </div>}
-            </div>}
-          </div>
-        })}
+        {activeThemes.map(theme => renderRailBranch(theme, stageId, 0))}
 
         {(freeItems.length > 0 || addingFreeHere) && <div className="min-w-0">
           {activeThemes.length > 0 && <div className="mb-0.5 flex items-center gap-1.5 text-[11px] font-medium text-[var(--tb-subtle)]">
@@ -679,7 +626,7 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
               pending={pending}
               onToggle={toggle}
               openDrawer={openDrawer}
-              onPromoteNow={id => updatePlan(id, { stage: 'now' }, `已提入「现在」`)}
+              onPromoteNow={id => updatePlan(id, { stage: 'now' }, '已提入「现在」')}
               onDragStart={setDragId}
               onDropBefore={targetId => {
                 if (!dragId) return
@@ -691,11 +638,12 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
                 }
                 setDragId(null)
                 setDragOverStage(null)
+                setDragOverNodeKey(null)
               }}
             />)}
           </div>
           {addingFreeHere && <InlineQuickAdd placeholder={`添加到「${PERIOD_LABEL[stageId]}」…`}
-            onCommit={t => void commitInlineAdd({ stage: stageId, parentId: null }, t)}
+            onCommit={t => void commitInlineAdd({ mode: 'plan', stage: stageId, parentId: null }, t)}
             onCancel={() => setInlineAdd(null)} />}
         </div>}
 
@@ -706,12 +654,53 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
     </section>
   }
 
+  const renderManagerSubtree = (parentId: string, depth: number) => {
+    const subs = directSubThemes(parentId)
+    if (subs.length === 0 && managerInlineSubFor !== parentId) return null
+    return <div className="tb-branch-children mt-1">
+      {subs.map(sub => {
+        const subCount = subtreeTasks(sub.id).length
+        return <div key={sub.id} className="tb-branch-item">
+          <div className="flex min-h-[24px] min-w-0 items-center gap-1.5">
+            <span className={'min-w-0 flex-1 truncate text-[12px] ' + (depth === 1 ? 'text-[var(--tb-text)]' : 'text-[var(--tb-muted)]')}>{sub.title}</span>
+            <span className={'shrink-0 rounded-full px-1.5 py-[1px] text-[10px] tabular-nums text-[var(--tb-warm)] ' +
+              (depth === 1 ? 'bg-[var(--tb-warm-surface)]' : 'border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)]/55')}>
+              L{depth} 子主题 · {subCount}
+            </span>
+            <button type="button" onClick={() => setManagerInlineSubFor(sub.id)}
+              className="shrink-0 cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-warm)]">
+              +子主题
+            </button>
+            <button type="button" onClick={() => { setManageThemesOpen(false); openDrawer({ kind: 'plan', id: sub.id }) }}
+              className="shrink-0 cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
+              编辑
+            </button>
+            <button type="button" onClick={() => void deleteSubThemeSafely(sub)}
+              className="shrink-0 cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] font-medium text-[var(--tb-danger)] hover:bg-[var(--tb-danger-surface)]">
+              删除
+            </button>
+          </div>
+          {renderManagerSubtree(sub.id, depth + 1)}
+        </div>
+      })}
+      {managerInlineSubFor === parentId && <div className="tb-branch-item">
+        <InlineQuickAdd placeholder="输入子主题名称，回车创建…" badge={`L${depth} 子主题`}
+          onCommit={title => {
+            setManagerInlineSubFor(null)
+            void commitInlineAdd({ mode: 'subtheme', stage: 'now', parentId }, title)
+          }}
+          onCancel={() => setManagerInlineSubFor(null)} />
+      </div>}
+    </div>
+  }
+
   const otherThemes = themes.filter(t => t.id !== leadTheme?.id)
-  const freeNowItems = sortManual(nowPlans.filter(p => !rootThemeOf(p)))
+  const freeNowItems = sortManualPlans(nowPlans.filter(p => !rootThemeOf(p)))
   const undoneNow = nowPlans.filter(p => !planDone(p)).length
   const undoneNext = nextPlans.filter(p => !planDone(p)).length
   const undoneLater = laterPlans.filter(p => !planDone(p)).length
-  const addingFreeNow = inlineAdd?.stage === 'now' && inlineAdd.parentId === null && !inlineAdd.isTheme
+  const addingFreeNow = inlineAdd?.mode === 'plan' && inlineAdd.stage === 'now' && inlineAdd.parentId === null
+  const addingRootTheme = inlineAdd?.mode === 'theme'
 
   return <div data-plans-view className="grid min-w-0 gap-3.5 pb-4">
     {/* Slim 36px Header — ONLY Title + counts + Add Theme + Add Plan */}
@@ -730,7 +719,7 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
           管理主题
         </Button>
         <Button tone="quiet" className="!min-h-[26px] !rounded-[6px] !px-2.5 !py-0 !text-[12px] text-[var(--tb-muted)]"
-          onClick={() => setInlineAdd({ stage: 'now', parentId: null, isTheme: true })}>
+          onClick={() => setInlineAdd({ mode: 'theme', stage: 'now', parentId: null })}>
           <Icon name="plus" className="size-3" />主题
         </Button>
         <Button tone="primary" className="!min-h-[26px] !rounded-[6px] !px-2.5 !py-0 !text-[12px]"
@@ -740,8 +729,8 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
       </div>
     </header>
 
-    {inlineAdd?.isTheme && <InlineQuickAdd placeholder="输入新主题名称，回车创建…"
-      onCommit={t => void commitInlineAdd({ stage: 'now', parentId: null, isTheme: true }, t)}
+    {addingRootTheme && <InlineQuickAdd placeholder="输入新主题名称，回车创建…" badge="新主题"
+      onCommit={t => void commitInlineAdd({ mode: 'theme', stage: 'now', parentId: null }, t)}
       onCancel={() => setInlineAdd(null)} />}
 
     {/* Strict 2:1 Split: Left 2/3 Now (Mainline Hero + Compact Single-Flow) | Right 1/3 Next & Later Grouped by Theme */}
@@ -795,7 +784,7 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
             </button>}
 
           {leadTheme && <div className="mt-2.5 border-0 border-t border-solid border-[var(--tb-border)] pt-2">
-            {renderLeftThemeBranch(leadTheme, true)}
+            {renderLeftBranch(leadTheme, 0, leadTheme.color, true)}
           </div>}
         </div>
 
@@ -804,14 +793,14 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
           <div className="flex items-center gap-2">
             <span className="text-[11.5px] font-semibold tracking-[0.02em] text-[var(--tb-subtle)]">同步推进</span>
             <span aria-hidden="true" className="h-px flex-1 bg-[var(--tb-border)]" />
-            <button type="button" onClick={() => setInlineAdd({ stage: 'now', parentId: null })}
+            <button type="button" onClick={() => setInlineAdd({ mode: 'plan', stage: 'now', parentId: null })}
               className="cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11.5px] text-[var(--tb-subtle)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
               + 记一条
             </button>
           </div>
 
           <div className="grid min-w-0 gap-2.5">
-            {otherThemes.map(theme => renderLeftThemeBranch(theme, false))}
+            {otherThemes.map(theme => renderLeftBranch(theme, 0, theme.color, false))}
 
             {(freeNowItems.length > 0 || addingFreeNow) && <div className="min-w-0">
               <div className="mb-0.5 flex min-h-[22px] items-center gap-1.5">
@@ -847,7 +836,7 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
                   setColorPickerId={setColorPickerId}
                 />)}
                 {addingFreeNow && <InlineQuickAdd placeholder="直接写一条不限主题的当下规划…"
-                  onCommit={t => void commitInlineAdd({ stage: 'now', parentId: null }, t)}
+                  onCommit={t => void commitInlineAdd({ mode: 'plan', stage: 'now', parentId: null }, t)}
                   onCancel={() => setInlineAdd(null)} />}
               </div>
             </div>}
@@ -911,14 +900,14 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
       </div>}
     </footer>
 
-    <Dialog open={manageThemesOpen} size="sm" title="管理主题" onClose={() => { setManageThemesOpen(false); setManagerThemeName('') }}>
+    <Dialog open={manageThemesOpen} size="sm" title="管理主题" onClose={() => { setManageThemesOpen(false); setManagerThemeName(''); setManagerInlineSubFor(null) }}>
       <div className="grid gap-3">
         <form onSubmit={e => {
           e.preventDefault()
           const clean = managerThemeName.trim()
           if (!clean) return
           setManagerThemeName('')
-          void commitInlineAdd({ stage: 'now', parentId: null, isTheme: true }, clean)
+          void commitInlineAdd({ mode: 'theme', stage: 'now', parentId: null }, clean)
         }} className="flex items-center gap-2">
           <Input value={managerThemeName} placeholder="输入新主题名称…" aria-label="新建主题名称"
             onChange={e => setManagerThemeName(e.currentTarget.value)}
@@ -932,10 +921,9 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
           : <div className="grid gap-1.5">
             {themes.map(theme => {
               const isLead = theme.id === leadTheme?.id
-              const totalCount = actionable.filter(p => rootThemeOf(p)?.id === theme.id).length
-              const subs = (childrenByParent.get(theme.id) ?? []).filter(isSubTheme)
+              const totalCount = subtreeTasks(theme.id).length
               const dot = planColorVar[theme.color] ?? 'var(--tb-warm)'
-              return <div key={theme.id} className="grid gap-1 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2.5 py-2">
+              return <div key={theme.id} className="tb-branch-group grid gap-1 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2.5 py-2">
                 <div className="flex min-w-0 items-center gap-2">
                   <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: dot }} />
                   <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[var(--tb-text)]">{theme.title}</span>
@@ -945,7 +933,7 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
                       className="shrink-0 cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-warm)]">
                       设主线
                     </button>}
-                  <button type="button" onClick={() => { setManageThemesOpen(false); open({ type: 'plan', parent: theme.id, date: 'subtheme' }) }}
+                  <button type="button" onClick={() => setManagerInlineSubFor(theme.id)}
                     className="shrink-0 cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
                     +子主题
                   </button>
@@ -959,29 +947,13 @@ export function Plans({ state, call, open, toast, openDrawer }: ViewProps & { se
                   </button>
                 </div>
 
-                {subs.length > 0 && <div className="mt-1 grid gap-1 border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-1.5 pl-4">
-                  {subs.map(sub => {
-                    const subCount = actionable.filter(p => p.parentId === sub.id).length
-                    return <div key={sub.id} className="flex min-w-0 items-center gap-1.5">
-                      <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--tb-muted)]">{sub.title}</span>
-                      <span className="shrink-0 rounded-full bg-[var(--tb-warm-surface)] px-1.5 py-[1px] text-[10px] text-[var(--tb-warm)]">子主题 · {subCount}</span>
-                      <button type="button" onClick={() => { setManageThemesOpen(false); openDrawer({ kind: 'plan', id: sub.id }) }}
-                        className="shrink-0 cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
-                        编辑
-                      </button>
-                      <button type="button" onClick={() => void deleteSubThemeSafely(sub)}
-                        className="shrink-0 cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11px] font-medium text-[var(--tb-danger)] hover:bg-[var(--tb-danger-surface)]">
-                        删除
-                      </button>
-                    </div>
-                  })}
-                </div>}
+                {renderManagerSubtree(theme.id, 1)}
               </div>
             })}
           </div>}
 
         <p className="m-0 text-[11.5px] leading-[1.5] text-[var(--tb-subtle)]">
-          删除主题时，下属规划会自动保留为「自由推进」，不会丢失；删除子主题时，下属规划会回到所属主题下。
+          删除主题时，下属规划会自动保留为「自由推进」；删除中间层子主题时，其下级子主题和规划会自动向上归入父节点，不会丢失。
         </p>
       </div>
     </Dialog>

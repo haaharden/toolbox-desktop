@@ -3,6 +3,7 @@ import { Button, Checkbox, DatePicker, Input, Select, TimePicker } from '@toolbo
 import { dayKey, defaultTodoReminder, reminderDisplay } from '../dates'
 import { live } from '../model'
 import type { Habit, Snapshot, Todo } from '../model'
+import { buildPlanTree } from './planTree'
 import { EditorDialog, Field, FieldGroup, formCheck, formNumber, formOptional, formText, errorText,
   muted, Options, pointFeedback, recurrenceLabels, signedNumber, TextField, weekdayLabels } from './shared'
 import type { Call, Editor } from './shared'
@@ -165,19 +166,8 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
   if (type === 'plan') {
     const item = row(state.docs.todos.plans)
     const allPlans = state.docs.todos.plans.filter(p => live(p) && p.status !== 'archived')
-    const byId = new Map(allPlans.map(p => [p.id, p]))
-    const isRootTheme = (p: typeof allPlans[number]) => p.parentId === null && !p.stage && !p.weight
-    const rootThemes = allPlans.filter(isRootTheme)
-    const isSubTheme = (p: typeof allPlans[number]) =>
-      p.parentId !== null && Boolean(byId.get(p.parentId)) && isRootTheme(byId.get(p.parentId)!) &&
-      (p.pinned || (!p.stage && allPlans.some(c => c.parentId === p.id)))
-    const parentChoices = rootThemes.flatMap(t => {
-      const subs = allPlans.filter(p => p.parentId === t.id && isSubTheme(p))
-      return [
-        { id: t.id, label: t.title },
-        ...subs.map(st => ({ id: st.id, label: `${t.title} / ${st.title}` })),
-      ]
-    })
+    const tree = buildPlanTree(allPlans)
+    const parentChoices = tree.containerChoices(item?.id)
     const isSubThemeCreate = !item && Boolean(parent) && date === 'subtheme'
     const isRootThemeCreate = !item && !parent && date === 'theme'
     const defaultStage = item ? (item.stage ?? '') : (date === 'now' || date === 'next' || date === 'later' ? date : 'now')
@@ -203,10 +193,10 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
           </select>
         </label>
       </div>}
-      {isSubThemeCreate && rootThemes.length > 0 && <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">归属主题
-        <select name="parentId" defaultValue={defaultParent || rootThemes[0]?.id || ''}
+      {isSubThemeCreate && parentChoices.length > 0 && <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">归属主题 / 子主题
+        <select name="parentId" defaultValue={defaultParent || parentChoices[0]?.id || ''}
           className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
-          {rootThemes.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}
+          {parentChoices.map(opt => <option key={opt.id} value={opt.id}>{opt.label}</option>)}
         </select>
       </label>}
       {(isRootThemeCreate || isSubThemeCreate) && <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">标记颜色
