@@ -1073,12 +1073,8 @@ class TodoRepository internal constructor(private val dataDir: File, private val
         updateData { current ->
             val active = current.activePlans()
             val byId = active.associateBy { it.id }
-            // Allow up to 3 levels: Theme (1) -> Sub-theme (2) -> Plan (3).
-            val resolvedParentId = parentId?.let { pid ->
-                val p = byId[pid] ?: return@let null
-                val grand = p.parentId?.let { byId[it] }
-                if (grand?.parentId != null) grand.id else p.id
-            }
+            // Support arbitrary theme -> sub-theme -> ... -> plan nesting as long as parent exists.
+            val resolvedParentId = parentId?.takeIf { byId.containsKey(it) }
             val plan = Plan(
                 id = "pl_${UUID.randomUUID()}",
                 title = trimmed,
@@ -1303,10 +1299,23 @@ class TodoRepository internal constructor(private val dataDir: File, private val
     internal fun updatePlan(planId: String, edit: (Plan) -> Plan) {
         val now = System.currentTimeMillis()
         updateData { current ->
+            val byId = current.activePlans().associateBy { it.id }
+            fun createsCycle(targetId: String, candidateParentId: String?): Boolean {
+                var cur = candidateParentId
+                val seen = mutableSetOf<String>()
+                while (cur != null && seen.add(cur)) {
+                    if (cur == targetId) return true
+                    cur = byId[cur]?.parentId
+                }
+                return false
+            }
             current.copy(
                 plans = current.plans.map { existing ->
                     if (existing.id == planId && existing.deletedAt == null) {
-                        val normalized = edit(existing).copy(
+                        val edited = edit(existing)
+                        val safeParentId = if (createsCycle(existing.id, edited.parentId)) existing.parentId else edited.parentId
+                        val normalized = edited.copy(
+                            parentId = safeParentId,
                             createdAt = existing.createdAt, updatedAt = existing.updatedAt, deletedAt = null,
                         )
                         if (normalized == existing) existing

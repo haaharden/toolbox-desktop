@@ -1386,4 +1386,29 @@ class PhoneTodoUnitTests {
         assertFalse(isPointInsideAnyRect(Offset(120f, 200f), mainRect, subtaskRect))
         assertFalse(isPointInsideAnyRect(Offset(10f, 10f), null, Rect.Zero))
     }
+
+    @Test
+    fun plans_supportArbitraryNestedSubThemesAndRejectCycles() {
+        val tempDir = Files.createTempDirectory("phonetodo_nested_subthemes").toFile()
+        try {
+            val repo = TodoRepository(tempDir)
+            val theme = repo.addPlan(title = "产品进化", parentId = null, stage = null, weight = null)!!
+            val sub1 = repo.addPlan(title = "规划模块", parentId = theme.id, pinned = true, stage = null, weight = null)!!
+            val sub2 = repo.addPlan(title = "圆角折线树", parentId = sub1.id, pinned = true, stage = null, weight = null)!!
+            val sub3 = repo.addPlan(title = "移动端适配", parentId = sub2.id, pinned = true, stage = null, weight = null)!!
+            val leaf = repo.addPlan(title = "递归渲染子主题", parentId = sub3.id, stage = "now", weight = "secondary")!!
+
+            assertEquals(theme.id, sub1.parentId)
+            assertEquals(sub1.id, sub2.parentId)
+            assertEquals(sub2.id, sub3.parentId)
+            assertEquals(sub3.id, leaf.parentId)
+
+            // Attempting to reparent an ancestor under its own descendant is ignored safely
+            repo.updatePlan(sub1.id) { it.copy(parentId = sub3.id) }
+            val reloadedSub1 = repo.data.value.activePlans().first { it.id == sub1.id }
+            assertEquals(theme.id, reloadedSub1.parentId)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }
