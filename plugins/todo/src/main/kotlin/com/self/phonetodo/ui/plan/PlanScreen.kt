@@ -220,6 +220,26 @@ internal fun PlanScreen(
             }
             repository.updatePlan(themeId) { it.copy(pinned = true) }
         },
+        onDeleteThemeSafely = { theme, isRoot ->
+            if (isRoot) {
+                val subIds = visiblePlans
+                    .filter { it.parentId == theme.id && (it.pinned || (it.stage == null && visiblePlans.any { c -> c.parentId == it.id })) }
+                    .map { it.id }
+                    .toSet()
+                visiblePlans
+                    .filter { (it.parentId == theme.id && it.id !in subIds) || (it.parentId != null && it.parentId in subIds) }
+                    .forEach { child ->
+                        repository.updatePlan(child.id) { it.copy(parentId = null, weight = it.weight ?: "secondary") }
+                    }
+            } else {
+                visiblePlans
+                    .filter { it.parentId == theme.id }
+                    .forEach { child ->
+                        repository.updatePlan(child.id) { it.copy(parentId = theme.parentId, weight = it.weight ?: "secondary") }
+                    }
+            }
+            repository.deletePlan(theme.id)
+        },
         onMountPlan = { planId, stage, weight ->
             repository.updatePlan(planId) { current ->
                 current.copy(
@@ -277,6 +297,7 @@ internal fun PlanScreenContent(
     onRequestDeletePlan: (Plan) -> Unit,
     onSavePeriodFocus: (stage: String, text: String) -> Unit = { _, _ -> },
     onPinMainline: (themeId: String) -> Unit = {},
+    onDeleteThemeSafely: (theme: Plan, isRoot: Boolean) -> Unit = { _, _ -> },
     onMountPlan: (planId: String, stage: String?, weight: String?) -> Unit = { _, _, _ -> },
     onQuickAddDraft: (title: String, parentId: String?) -> Unit = { _, _ -> },
     onCheckHabit: (habitId: String, dayKey: String, allowAnyDay: Boolean) -> Unit = { _, _, _ -> },
@@ -361,6 +382,8 @@ internal fun PlanScreenContent(
 
     var editingFocusStage by remember { mutableStateOf<PeriodStageMeta?>(null) }
     var mountingPlan by remember { mutableStateOf<Plan?>(null) }
+    var showThemeManager by remember { mutableStateOf(false) }
+    var pendingSafeDeleteTheme by remember { mutableStateOf<Pair<Plan, Boolean>?>(null) }
     var quickDraftText by remember { mutableStateOf("") }
     var handledCreateTrigger by remember { mutableStateOf(openCreateTrigger) }
     val collapsedBranches = remember { mutableStateMapOf<String, Boolean>() }
@@ -969,6 +992,18 @@ internal fun PlanScreenContent(
                                 }
                                 Spacer(Modifier.weight(1f))
                                 Text(
+                                    text = "+子主题",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            TodoHaptics.tap(view)
+                                            onOpenPlanEditor(Plan(id = "", title = "", parentId = leadTheme.id, pinned = true, stage = null))
+                                        }
+                                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                                )
+                                Text(
                                     text = "+ 规划",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colors.onSurfaceVariant,
@@ -978,12 +1013,29 @@ internal fun PlanScreenContent(
                                             TodoHaptics.tap(view)
                                             onOpenPlanEditor(Plan(id = "", title = "", parentId = leadTheme.id, stage = "now", weight = "secondary"))
                                         }
-                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        .padding(horizontal = 5.dp, vertical = 2.dp),
                                 )
+                                IconButton(
+                                    onClick = {
+                                        TodoHaptics.tap(view)
+                                        pendingSafeDeleteTheme = leadTheme to true
+                                    },
+                                    modifier = Modifier.size(24.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "删除主题",
+                                        tint = colors.onSurfaceVariant.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                }
                             }
+                            val leadSubs = subThemesByTheme[leadTheme.id].orEmpty()
+                            val leadGroupedSubs = leadItems.mapNotNull { p -> subThemeOf(p)?.let { it to p } }.groupBy({ it.first }, { it.second })
+                            val leadTotalChildren = leadDirect.size + leadSubs.size
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 leadDirect.forEachIndexed { idx, plan ->
-                                    TreeBranchItem(isLast = idx == leadDirect.lastIndex, lineColor = treeLineColor) {
+                                    TreeBranchItem(isLast = idx == leadTotalChildren - 1, lineColor = treeLineColor) {
                                         TreePlanRow(
                                             plan = plan,
                                             accent = if (plan.color.isNotBlank()) habitAccentColor(plan.color, studio.isDark, leadAccent) else leadAccent,
@@ -999,6 +1051,95 @@ internal fun PlanScreenContent(
                                                 onOpenPlanEditor(plan)
                                             },
                                         )
+                                    }
+                                }
+                                leadSubs.forEachIndexed { subIdx, sub ->
+                                    val subItems = leadGroupedSubs[sub].orEmpty()
+                                    val subItemIds = subItems.map { it.id }
+                                    val subKey = "now:lead:sub:${sub.id}"
+                                    val subCollapsed = collapsedBranches[subKey] == true
+                                    TreeBranchItem(isLast = leadDirect.size + subIdx == leadTotalChildren - 1, lineColor = treeLineColor) {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable {
+                                                        TodoHaptics.tick(view)
+                                                        collapsedBranches[subKey] = !subCollapsed
+                                                    }
+                                                    .padding(vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (subCollapsed) Icons.AutoMirrored.Rounded.KeyboardArrowRight else Icons.Rounded.KeyboardArrowDown,
+                                                    contentDescription = null,
+                                                    tint = colors.onSurfaceVariant,
+                                                    modifier = Modifier.size(15.dp),
+                                                )
+                                                Text(
+                                                    text = sub.title,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = colors.onSurface,
+                                                    modifier = Modifier.clickable { TodoHaptics.tap(view); onOpenPlanEditor(sub) },
+                                                )
+                                                Surface(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    color = studio.terracotta.copy(alpha = if (studio.isDark) 0.16f else 0.10f),
+                                                ) {
+                                                    Text(
+                                                        text = "子主题 · ${subItems.size}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = studio.terracotta,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                    )
+                                                }
+                                                Spacer(Modifier.weight(1f))
+                                                Text(
+                                                    text = "+",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = colors.onSurfaceVariant,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .clickable {
+                                                            TodoHaptics.tap(view)
+                                                            onOpenPlanEditor(Plan(id = "", title = "", parentId = sub.id, stage = "now", weight = "secondary"))
+                                                        }
+                                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                                )
+                                                IconButton(
+                                                    onClick = {
+                                                        TodoHaptics.tap(view)
+                                                        pendingSafeDeleteTheme = sub to false
+                                                    },
+                                                    modifier = Modifier.size(22.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.DeleteOutline,
+                                                        contentDescription = "删除子主题",
+                                                        tint = colors.onSurfaceVariant.copy(alpha = 0.72f),
+                                                        modifier = Modifier.size(14.dp),
+                                                    )
+                                                }
+                                            }
+                                            if (!subCollapsed) {
+                                                subItems.forEachIndexed { itemIdx, plan ->
+                                                    TreeBranchItem(isLast = itemIdx == subItems.lastIndex, lineColor = subTreeLineColor) {
+                                                        TreePlanRow(
+                                                            plan = plan,
+                                                            accent = if (plan.color.isNotBlank()) habitAccentColor(plan.color, studio.isDark, leadAccent) else leadAccent,
+                                                            showCustomDot = plan.color.isNotBlank() && plan.color != sub.color && plan.color != "pine",
+                                                            canMoveUp = itemIdx > 0,
+                                                            onMoveUp = { TodoHaptics.tick(view); onMoveUp(plan.id, subItemIds) },
+                                                            onToggleDone = { onToggleDone(plan.id) },
+                                                            onEdit = { TodoHaptics.tap(view); onOpenPlanEditor(plan) },
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1035,6 +1176,18 @@ internal fun PlanScreenContent(
                         )
                         HorizontalDivider(modifier = Modifier.weight(1f), thickness = 0.5.dp, color = colors.outlineVariant)
                         Text(
+                            text = "管理主题",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    TodoHaptics.tap(view)
+                                    showThemeManager = true
+                                }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                        Text(
                             text = "+ 记一条",
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.onSurfaceVariant,
@@ -1056,7 +1209,7 @@ internal fun PlanScreenContent(
                         val directItems = itemsInTheme.filter { subThemeOf(it) == null }
                         val groupedSubs = itemsInTheme.mapNotNull { p -> subThemeOf(p)?.let { it to p } }.groupBy({ it.first }, { it.second })
                         val allThemeSubs = subThemesByTheme[theme.id].orEmpty()
-                        val orderedSubs = allThemeSubs.filter { it in groupedSubs.keys }
+                        val orderedSubs = allThemeSubs
                         val themeBranchKey = "now:parallel:${theme.id}"
                         val themeCollapsed = collapsedBranches[themeBranchKey] == true
 
@@ -1136,6 +1289,20 @@ internal fun PlanScreenContent(
                                         }
                                         .padding(horizontal = 5.dp, vertical = 1.dp),
                                 )
+                                IconButton(
+                                    onClick = {
+                                        TodoHaptics.tap(view)
+                                        pendingSafeDeleteTheme = theme to true
+                                    },
+                                    modifier = Modifier.size(24.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "删除主题",
+                                        tint = colors.onSurfaceVariant.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                }
                             }
 
                             if (!themeCollapsed) {
@@ -1210,6 +1377,20 @@ internal fun PlanScreenContent(
                                                         }
                                                         .padding(horizontal = 5.dp, vertical = 1.dp),
                                                 )
+                                                IconButton(
+                                                    onClick = {
+                                                        TodoHaptics.tap(view)
+                                                        pendingSafeDeleteTheme = sub to false
+                                                    },
+                                                    modifier = Modifier.size(22.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.DeleteOutline,
+                                                        contentDescription = "删除子主题",
+                                                        tint = colors.onSurfaceVariant.copy(alpha = 0.72f),
+                                                        modifier = Modifier.size(14.dp),
+                                                    )
+                                                }
                                             }
                                             if (!subCollapsed) {
                                                 subItems.forEachIndexed { itemIdx, plan ->
@@ -1518,6 +1699,218 @@ internal fun PlanScreenContent(
             },
             dismissButton = {
                 TextButton(onClick = { mountingPlan = null }) {
+                    Text("取消", color = colors.onSurfaceVariant)
+                }
+            },
+        )
+    }
+
+    if (showThemeManager) {
+        WarmStudioAlertDialog(
+            onDismissRequest = { showThemeManager = false },
+            title = { Text("管理主题") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (themes.isEmpty()) {
+                        Text(
+                            text = "还没有主题，可点击下方「+ 新建主题」。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    } else {
+                        themes.forEach { theme ->
+                            val isLead = theme.id == leadTheme?.id
+                            val count = actionablePlans.count { themeOf(it)?.id == theme.id }
+                            val subs = subThemesByTheme[theme.id].orEmpty()
+                            val dot = habitAccentColor(theme.color, studio.isDark, studio.terracotta)
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = studio.surfaceSubtle,
+                                border = BorderStroke(0.5.dp, colors.outlineVariant),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(dot),
+                                        )
+                                        Text(
+                                            text = theme.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clickable {
+                                                    showThemeManager = false
+                                                    onOpenPlanEditor(theme)
+                                                },
+                                        )
+                                        Text(
+                                            text = "${count}项",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.onSurfaceVariant,
+                                        )
+                                        if (isLead) {
+                                            Text(
+                                                text = "主线",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = studio.terracotta,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        } else {
+                                            Text(
+                                                text = "设主线",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = studio.terracotta,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .clickable {
+                                                        TodoHaptics.confirm(view)
+                                                        onPinMainline(theme.id)
+                                                    }
+                                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                TodoHaptics.tap(view)
+                                                pendingSafeDeleteTheme = theme to true
+                                            },
+                                            modifier = Modifier.size(26.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = "删除主题",
+                                                tint = colors.error,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    }
+                                    if (subs.isNotEmpty()) {
+                                        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
+                                        subs.forEach { sub ->
+                                            val subCount = actionablePlans.count { it.parentId == sub.id }
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Text(
+                                                    text = sub.title,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = colors.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clickable {
+                                                            showThemeManager = false
+                                                            onOpenPlanEditor(sub)
+                                                        },
+                                                )
+                                                Text(
+                                                    text = "子主题 · $subCount",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = studio.terracotta,
+                                                )
+                                                IconButton(
+                                                    onClick = {
+                                                        TodoHaptics.tap(view)
+                                                        pendingSafeDeleteTheme = sub to false
+                                                    },
+                                                    modifier = Modifier.size(24.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.DeleteOutline,
+                                                        contentDescription = "删除子主题",
+                                                        tint = colors.error,
+                                                        modifier = Modifier.size(15.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        text = "删除主题时，下属规划会自动保留为自由推进，不会丢失。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant.copy(alpha = 0.8f),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        TodoHaptics.tap(view)
+                        showThemeManager = false
+                        onOpenPlanEditor(Plan(id = "", title = "", parentId = null, stage = null, weight = null, color = "pine"))
+                    },
+                ) {
+                    Text("+ 新建主题", fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showThemeManager = false }) {
+                    Text("关闭", color = colors.onSurfaceVariant)
+                }
+            },
+        )
+    }
+
+    pendingSafeDeleteTheme?.let { (target, isRoot) ->
+        val affectedCount = if (isRoot) {
+            actionablePlans.count { themeOf(it)?.id == target.id }
+        } else {
+            actionablePlans.count { it.parentId == target.id }
+        }
+        val titleText = if (isRoot) "删除主题" else "删除子主题"
+        val bodyText = when {
+            isRoot && affectedCount > 0 -> "确定删除主题「${target.title}」吗？下属 $affectedCount 项规划将自动保留为「自由推进」，不会丢失。"
+            !isRoot && affectedCount > 0 -> "确定删除子主题「${target.title}」吗？下属 $affectedCount 项规划将自动回到所属主题下，不会丢失。"
+            else -> "确定删除「${target.title}」吗？"
+        }
+        WarmStudioAlertDialog(
+            onDismissRequest = { pendingSafeDeleteTheme = null },
+            title = { Text(titleText) },
+            text = { Text(bodyText) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        TodoHaptics.confirm(view)
+                        onDeleteThemeSafely(target, isRoot)
+                        pendingSafeDeleteTheme = null
+                    },
+                ) {
+                    Text("删除", color = colors.error, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingSafeDeleteTheme = null }) {
                     Text("取消", color = colors.onSurfaceVariant)
                 }
             },
