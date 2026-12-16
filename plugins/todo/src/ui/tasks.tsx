@@ -145,7 +145,6 @@ function FocusWidget({ tracker, hudHidden, call, open }: { hudHidden: boolean; t
   </section>
 }
 
-const TASKS_FOLDED_KEY = 'tb:tasks:folded'
 const TASKS_PRIVACY_KEY = 'tb:tasks:privacy'
 function readFlag(key: string) {
   try { return localStorage.getItem(key) === '1' } catch { return false }
@@ -226,6 +225,20 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, sortab
           </span>}
           {plan && !privacyPeek && <span className="max-w-[12rem] truncate rounded-full bg-[var(--tb-surface-2)] px-2 py-[2px] text-[11px] leading-tight text-[var(--tb-muted)]" title={plan}>{plan}</span>}
           <PointBadge points={task.rewardPoints} />
+          <IconButton label={task.hideable ? '取消可隐藏标记' : '标记为可隐藏'} title=""
+            data-todo-hideable aria-pressed={Boolean(task.hideable)} disabled={pending}
+            className={'!size-[22px] !rounded-md ' + (task.hideable
+              ? '!bg-[var(--tb-warm-surface)] !text-[var(--tb-warm)]'
+              : '!text-[var(--tb-subtle)] hover:!text-[var(--tb-text)]')}
+            onClick={event => {
+              event.stopPropagation()
+              clearTimeout(timer.current)
+              setPending(true)
+              void call('quickPatchTodo', { id: task.id, patch: { hideable: !task.hideable } })
+                .catch(() => {}).finally(() => setPending(false))
+            }}>
+            <Icon name="eyeOff" className="size-3.5" />
+          </IconButton>
         </div>
       </div>
     </div>
@@ -376,7 +389,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
 }) {
   const [moving, setMoving] = useState(false)
   const [composerOpen, setComposerOpen] = useState(() => Boolean(draft.trim()))
-  const [tasksFolded, setTasksFolded] = useState(() => readFlag(TASKS_FOLDED_KEY))
+  const tasksFolded = state.settings.tasksFolded
   const [privacyPeek, setPrivacyPeek] = useState(() => readFlag(TASKS_PRIVACY_KEY))
   const [weekOffset, setWeekOffset] = useState(0)
   const [weekAddDay, setWeekAddDay] = useState<string | null>(null)
@@ -384,13 +397,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
   const [weekAdding, setWeekAdding] = useState(false)
   const handledFocus = useRef(0)
 
-  const toggleFolded = () => {
-    setTasksFolded(prev => {
-      const next = !prev
-      try { localStorage.setItem(TASKS_FOLDED_KEY, next ? '1' : '0') } catch { /* ignore */ }
-      return next
-    })
-  }
+
   const togglePrivacy = () => {
     setPrivacyPeek(prev => {
       const next = !prev
@@ -516,15 +523,6 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
         onClick={togglePrivacy}>
         <Icon name="eye" className="size-3.5" />
       </IconButton>
-      <IconButton label={tasksFolded ? '展开待办列表' : '一键折叠待办'}
-        title={tasksFolded ? '点击展开待办列表' : '一键折叠待办列表'}
-        data-tasks-fold-toggle aria-pressed={tasksFolded}
-        className={'!size-[30px] !border ' + (tasksFolded
-          ? '!border-[var(--tb-warm-border)] !bg-[var(--tb-warm-surface)] !text-[var(--tb-warm)]'
-          : '!border-[var(--tb-border)] !bg-[var(--tb-surface)] hover:!border-[var(--tb-border-strong)]')}
-        onClick={toggleFolded}>
-        <Icon name="chevron" className={'size-3.5 transition-transform duration-150 ' + (tasksFolded ? '' : 'rotate-90')} />
-      </IconButton>
       <Button tone="primary" data-quick-add-trigger title="添加待办 (N / Ctrl+N)"
         className="!min-h-[30px] !rounded-[8px] !px-2.5 !py-1 !text-[12.5px]"
         onClick={openComposer}>
@@ -558,16 +556,9 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
           }}>顺延今日</Button>
         </div>}
 
-        {grouped.today.length ? (tasksFolded ? <button type="button" data-tasks-folded-bar onClick={toggleFolded}
-          className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-2.5 text-left font-[inherit] text-[13px] text-[var(--tb-muted)] shadow-[var(--tb-shadow-sm)] transition-colors hover:border-[var(--tb-border-strong)] hover:text-[var(--tb-text)]">
-          <span className="inline-flex items-center gap-2 font-medium text-[var(--tb-text)]">
-            <Icon name="chevron" className="size-3.5 text-[var(--tb-subtle)]" />
-            今日待办已折叠
-          </span>
-          <span className="text-[12px] tabular-nums">{grouped.today.length} 项 · 点击展开</span>
-        </button> : <div className={listCard}>
+        {grouped.today.length ? <div className={listCard}>
           <TaskGroupList groupKey="todo:today" items={grouped.today} {...{ byId, call, openDrawer, planName, toast, privacyPeek }} />
-        </div>) : <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-3.5 shadow-[var(--tb-shadow-sm)]">
+        </div> : <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-3.5 shadow-[var(--tb-shadow-sm)]">
           <div className="flex min-w-0 items-center gap-3">
             <span className={'grid size-8 shrink-0 place-items-center rounded-[9px] border border-solid ' +
               (todayDoneCount > 0
@@ -608,10 +599,10 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
 
       <aside className="grid min-w-0 gap-3.5">
         <FocusWidget tracker={state.settings.focusTracker} hudHidden={state.focusHudHidden} {...{ call, open }} />
-        <QuickPoints {...{ state, call, open, toast, manageRules }} />
-        <div className="grid min-w-0 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-3.5 shadow-[var(--tb-shadow-sm)]">
+        {!tasksFolded && <QuickPoints {...{ state, call, open, toast, manageRules }} />}
+        {!tasksFolded && <div className="grid min-w-0 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-3.5 shadow-[var(--tb-shadow-sm)]">
           <TodayReflections {...{ state, call, open, toast }} manage={manageReflections} />
-        </div>
+        </div>}
       </aside>
     </div> : range === 'week' ? <div data-week-schedule className="grid min-w-0 gap-3.5">
       {rangeHeader}
@@ -682,8 +673,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
             </form>}
 
             {tasks.length === 0 ? (!addingHere && <div className="px-4 py-2 text-[12px] text-[var(--tb-subtle)]">暂无安排</div>)
-              : tasksFolded ? <div className="px-4 py-2 text-[12px] text-[var(--tb-muted)]">{tasks.length} 项待办（已折叠）</div>
-                : <TaskGroupList groupKey={'todo:week:' + day} items={tasks} allowReorder={false} occurrenceDay={day} {...{ byId, call, openDrawer, planName, toast, privacyPeek }} />}
+              : <TaskGroupList groupKey={'todo:week:' + day} items={tasks} allowReorder={false} occurrenceDay={day} {...{ byId, call, openDrawer, planName, toast, privacyPeek }} />}
           </div>
         })}
       </div>
@@ -698,13 +688,11 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
         <Button tone="neutral" className="!min-h-7 !px-2.5 !text-[12px]" onClick={openComposer}><Icon name="plus" className="size-3.5" />添加待办</Button>
       </div> : <div data-task-sections className="grid min-w-0 gap-3.5">
         {[...sections].map(([label, tasks]) => <div key={label} className={listCard}>
-          <button type="button" onClick={tasksFolded ? toggleFolded : undefined}
-            className={'flex w-full items-center justify-between gap-2 border-0 bg-[var(--tb-surface-subtle)]/70 px-4 py-2.5 text-left font-[inherit] ' +
-              (tasksFolded ? 'cursor-pointer hover:bg-[var(--tb-surface-subtle)]' : 'border-b border-solid border-[var(--tb-border-subtle)]')}>
+          <div className="flex w-full items-center justify-between gap-2 border-b border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/70 px-4 py-2.5 text-left font-[inherit]">
             <h3 className="m-0 font-[family-name:var(--tb-display)] text-[13px] font-semibold tracking-[-0.005em] text-[var(--tb-text)]">{label}</h3>
             <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[2px] text-[11px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{tasks.length}</span>
-          </button>
-          {!tasksFolded && <TaskGroupList groupKey={'todo:sec:' + range + ':' + label} items={tasks} {...{ byId, call, openDrawer, planName, toast, privacyPeek }} />}
+          </div>
+          <TaskGroupList groupKey={'todo:sec:' + range + ':' + label} items={tasks} {...{ byId, call, openDrawer, planName, toast, privacyPeek }} />
         </div>)}
       </div>}
     </div>}

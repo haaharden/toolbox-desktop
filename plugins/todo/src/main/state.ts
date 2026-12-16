@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { hiddenIds } from '../contracts/visibility'
 import { addDays, dayKey, defaultPlanReminder, isoWeekKey, nextOccurrence, onLocalDay, scheduledTodoDay } from '../dates'
 import { effectiveHabitSection, live, plan, planDone, todo } from '../model'
 import type { Documents, Habit, Plan, Todo } from '../model'
@@ -123,8 +124,11 @@ export function sendPlanToTodayTodo(data: Documents['todos'], id: string, now: n
   const reminder = defaultPlanReminder(reminderZone, now)
   const title = item.title.trim()
   if (!title) throw new Error('规划标题为空')
+  // Matching titles must not move a regular task into a private branch or reveal a hidden match.
+  const hidden = hiddenIds(data)
+  const personal = hidden.plans.has(id)
   const existing = data.todos.find(value => {
-    if (!live(value) || value.done || value.text.trim().toLowerCase() !== title.toLowerCase()) return false
+    if (!live(value) || value.done || hidden.todos.has(value.id) !== personal || value.text.trim().toLowerCase() !== title.toLowerCase()) return false
     const scheduled = scheduledTodoDay(value, zone)
     return scheduled !== null && scheduled <= today
   })

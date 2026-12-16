@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { DesktopPluginMain } from '@toolbox/sdk'
+import { hiddenIds, personalPlans } from '../contracts/visibility'
 import { parseQuickCapture } from '../capture'
 import { addDays, dayKey, isCarryoverTodo, isClockTime, isDateKey, nextOccurrence, wallParts, wallToEpoch } from '../dates'
 import { boolean, category, enumOf, habit, integer, journal, live, memo, plan, planDone, record, reflectionTopic, reminder, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
@@ -102,7 +103,7 @@ function requireParent<T extends TreeItem>(items: T[], parentId: string, previou
   return parent
 }
 
-const todoPatchFields = ['text', 'categoryId', 'planId', 'strongAlert', 'pinned', 'planScope', 'planTarget',
+const todoPatchFields = ['hideable', 'text', 'categoryId', 'planId', 'strongAlert', 'pinned', 'planScope', 'planTarget',
   'reminder', 'priority', 'energy', 'timeSlot', 'nextStep', 'focusOrder', 'bucket', 'rewardPoints']
 
 function archiveMemo(docs: Documents, id: string, archived: boolean, now: number) {
@@ -141,6 +142,7 @@ function saveTask(service: TodoService, docs: Documents, p: Extensions, now: num
   const data = docs.todos
   const previous = typeof p.id === 'string' ? active(data.todos, p.id) : undefined
   const patch = fields(p, ['id', 'parentId', ...todoPatchFields])
+  if (!previous && service.lifeOnly && !Object.hasOwn(patch, 'hideable')) patch.hideable = true
   if (!previous || Object.hasOwn(patch, 'text')) patch.text = required(patch.text, '待办内容')
   if (Object.hasOwn(patch, 'nextStep')) patch.nextStep = normalizeText(string(patch.nextStep, '第一步'))
   const parentId = patch.parentId
@@ -191,7 +193,7 @@ function saveTask(service: TodoService, docs: Documents, p: Extensions, now: num
 
 export function handlers(service: TodoService) {
   return {
-    state: () => service.snapshot(),
+    state: () => structuredClone(service.view()),
     openCloud: () => service.openCloud(),
     saveTodo: (value: unknown) => service.change((docs, _settings, now) => saveTask(service, docs, args(value), now)),
     saveMemo: (value: unknown) => service.change((docs, _settings, now) => {
@@ -321,8 +323,16 @@ export function handlers(service: TodoService) {
       const { todoId } = args(value)
       return service.undoTodo(todoId === undefined ? undefined : string(todoId, '待办 ID'))
     },
-    deleteTodo: (value: unknown) => service.change((docs, _settings, now) => {
-      removeTodoBranch(docs.todos.todos, id(args(value)), now)
+    deleteTodo: (value: unknown) => service.change((docs, settings, now) => {
+      const root = active(docs.todos.todos, id(args(value)))
+      if (settings.tasksFolded) {
+        const hidden = hiddenIds(docs.todos)
+        for (const child of docs.todos.todos) if (isChild(child, root) && hidden.todos.has(child.id)) {
+          child.parentId = null
+          child.updatedAt = monotonicTs(now, todoEffectiveTs(child))
+        }
+      }
+      removeTodoBranch(docs.todos.todos, root.id, now)
     }),
     postpone: (value: unknown) => service.change((docs, _settings, now) => postpone(docs.todos, stringArray(args(value).ids), now, service.zone)),
     migrate: (value: unknown) => service.change((docs, _settings, now) => migrateLegacy(docs.todos, args(value).destination === 'plan' ? 'plan' : 'backlog', now)),
@@ -370,11 +380,15 @@ export function handlers(service: TodoService) {
     savePlan: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value), data = docs.todos
       const previous = typeof p.id === 'string' ? active(data.plans, p.id) : undefined
-      const patch = fields(p, ['id', 'parentId', 'title', 'note', 'status', 'horizonType', 'periodKey', 'pinned', 'color', 'manualProgress', 'milestones', 'stage', 'weight', 'rewardPoints'])
+      const patch = fields(p, ['id', 'planGroup', 'parentId', 'title', 'note', 'status', 'horizonType', 'periodKey', 'pinned', 'color', 'manualProgress', 'milestones', 'stage', 'weight', 'rewardPoints'])
+      if (!previous && service.lifeOnly && !patch.planGroup) patch.planGroup = 'personal'
       patch.title = required(p.title ?? previous?.title, '规划标题')
       if (Object.hasOwn(patch, 'note')) patch.note = optional(patch.note, '备注')
       const parentId = Object.hasOwn(patch, 'parentId') ? patch.parentId : previous?.parentId
       if (typeof parentId === 'string') requireParent(data.plans, parentId, previous, '规划', null)
+      if (previous && parentId !== previous.parentId && !patch.planGroup && personalPlans(data.plans).has(previous.id)) {
+        patch.planGroup = 'personal'
+      }
       const period = patch.periodKey
       if (period !== undefined && period !== null) {
         const horizon = patch.horizonType ?? previous?.horizonType ?? 'open'
@@ -404,8 +418,18 @@ export function handlers(service: TodoService) {
       const p = args(value), item = active(docs.todos.plans, id(p))
       return setPlanDone(docs, item.id, typeof p.done === 'boolean' ? p.done : !planDone(item), now, service.zone)
     }),
-    deletePlan: (value: unknown) => service.change((docs, _settings, now) => {
-      removeBranch(docs.todos.plans, id(args(value)), now)
+    deletePlan: (value: unknown) => service.change((docs, settings, now) => {
+      const plans = docs.todos.plans
+      const root = active(plans, id(args(value)))
+      if (settings.tasksFolded) {
+        // Hidden branches are absent from the renderer's normal reparenting pass.
+        const personal = personalPlans(plans)
+        for (const child of plans) if (isChild(child, root) && personal.has(child.id)) {
+          child.parentId = root.parentId
+          child.updatedAt = monotonicTs(now, effectiveTs(child))
+        }
+      }
+      removeBranch(plans, root.id, now)
     }),
     reorder: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
@@ -452,10 +476,11 @@ export function handlers(service: TodoService) {
       return uniqueIds
     }),
     sendPlan: (value: unknown) => service.change((docs, _settings, now) => sendPlanToTodayTodo(docs.todos, id(args(value)), now, service.zone, service.zone)),
-    saveFocus: (value: unknown) => service.change((docs, _settings, now) => {
+    saveFocus: (value: unknown) => service.change((docs, settings, now) => {
+      if (settings.tasksFolded) throw Error('此视图不可编辑')
       const previous = docs.todos.stageFocus
       const p = args(value)
-      const patch = fields(p, ['guardrails'])
+      const patch = fields(p, settings.lifeOnly ? [] : ['guardrails'])
       if (Array.isArray(patch.guardrails)) patch.guardrails = patch.guardrails.map(line => normalizeText(string(line, '原则')))
       docs.todos.stageFocus = stageFocus({ ...previous, ...patch, text: normalizeText(string(p.text)), updatedAt: monotonicTs(now, previous.updatedAt) })
     }),
@@ -535,7 +560,7 @@ export function handlers(service: TodoService) {
     revoke: (value: unknown) => service.change((docs, _settings, now) => revoke(docs.rewards, row => row.id === id(args(value)), now)),
     configure: (value: unknown) => {
       const p = args(value)
-      return service.configure(fields(p, ['showDone', 'reflectionReminderTime']) as Partial<Settings>)
+      return service.configure(fields(p, ['showDone', 'tasksFolded', 'lifeOnly', 'reflectionReminderTime']) as Partial<Settings>)
     },
     sync: () => service.syncNow(),
   } satisfies DesktopPluginMain['rpc']

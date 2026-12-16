@@ -13,6 +13,7 @@ import { Replica } from '../apps/host/src/main/replica'
 import { TodoService } from '../plugins/todo/src/main/service'
 import { todoScope } from '../plugins/todo/src/main/cloud'
 import { scratch } from './support'
+import { SymptomStore } from '../plugins/todo/src/symptoms/main'
 import { MealStore } from '../plugins/todo/src/meals/main'
 import { Storage } from '../plugins/todo/src/main/storage'
 
@@ -449,7 +450,7 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
   let a = await windows(join(root, 'desktop'))
   const android = async (step: string) => {
     const args = ['--offline', '--max-workers=4', ':app:testDebugUnitTest', '--tests', '*DriveInteropTest', '--rerun']
-    const options = { cwd: resolve(mobile!), env: { ...process.env, TOOLBOX_TEST_DRIVE: cloud.target,
+    const options = { cwd: resolve(mobile!), windowsHide: true, env: { ...process.env, TOOLBOX_TEST_DRIVE: cloud.target,
       TOOLBOX_TEST_STEP: step, TOOLBOX_TEST_PROFILE: join(root, 'phone') }, maxBuffer: 2 ** 24 }
     if (classpath) await androidPipe(classpath, options.cwd, options.env, cloud.dispatch)
     else {
@@ -460,29 +461,54 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     console.log('Android ' + step + ' passed, immutable files = ' + cloud.records.length)
   }
   try {
-    await a.service.rpc.saveTodo({ text: '桌面发起', rewardPoints: 8, strongAlert: true,
+    await a.service.rpc.savePlan({ title: '跨端规划', stage: 'next', planGroup: 'personal' })
+    await a.service.rpc.saveTodo({ text: '桌面发起', hideable: true, rewardPoints: 8, strongAlert: true,
       reminder: { date: '2031-01-02', time: '08:30', timeZone: 'UTC' } })
     await a.service.rpc.saveHabit({ name: '晨读' })
     await a.todo.run(cloud.drive)
     await a.habits.run(cloud.drive)
+    const symptoms = new SymptomStore({ emit: vi.fn() } as unknown as PluginHostContext, join(root, 'symptoms'))
+    await symptoms.start()
+    const replica = new Replica(join(root, 'cloud'), symptoms.adapter())
+    const create = (note: string) => symptoms.edit({ id: crypto.randomUUID(), labels: ['腹胀'], note,
+      severity: '轻', occurredAt: '2026-10-09T23:59', updatedAt: 0 })
+    const first = await create('desk A')
+    await create('desk B')
+    await replica.run(cloud.drive)
     await android('edit')
     const privateFiles = cloud.records.filter(r => /^Toolbox-v1-meals-/.test(r.name))
     expect(privateFiles).toHaveLength(2)
-    const pending=cloud.sheets.get(cloud.catalog.find(f=>f.name==='待分析')!.id)!
-    const results=cloud.sheets.get(cloud.catalog.find(f=>f.name==='分析结果')!.id)!
-    expect(pending).toHaveLength(1)
-    expect(pending[0]![5]).toMatch(/^https:\/\/drive.google.com\/file\/d\//)
-    const good=[...pending[0]!.slice(0,4),'已看图','样例餐','100–140g','中','合成标记','份量','按需核实','A7',String(Date.now())]
-    results.push([...good.slice(0,3),'错号',...good.slice(4)], [...good.slice(0,4),'未取得图片',...good.slice(5)],good,good)
+    // Android exports one daily text file per meal date in the current Drive protocol.
+    const mealDetails = () => cloud.catalog.filter(file => /^meal\.\d{4}-\d{2}-\d{2}$/.test(file.appProperties.tb ?? ''))
+    expect(mealDetails()).toHaveLength(1)
+    const daily = mealDetails()[0]!
+    expect(JSON.parse(daily.bytes.toString().trim().split('\n')[1]!)).toMatchObject({
+      note: '换机晚餐', hash: hash(privateFiles.find(file => file.name.startsWith('Toolbox-v1-meals-b-'))!.bytes),
+    })
     await android('reconnect')
-    expect(pending).toHaveLength(1)
+    await replica.run(cloud.drive)
+    const active = await symptoms.list()
+    expect(active).toHaveLength(2)
+    expect(active.find(r => r.id === first.id)).toMatchObject({
+      occurredAt: first.occurredAt, createdAt: first.createdAt, note: 'phone edit',
+    })
+    await symptoms.edit(active.find(r => r.id === first.id), true)
+    await symptoms.edit({ ...active.find(r => r.id !== first.id), occurredAt: '2026-10-11T07:30' })
+    await replica.run(cloud.drive)
+    expect(cloud.catalog.some(row => row.bytes.toString().includes('phone edit'))).toBe(false)
+    expect(mealDetails().map(file => file.id)).toEqual([daily.id])
     cloud.requests.length = 0
     await a.service.stop()
     a = await windows(join(root, 'desktop'))
     await a.todo.run(cloud.drive)
     await a.habits.run(cloud.drive)
     const docs = a.service.snapshot().docs
-    expect(docs.todos.todos.find(t => t.text === '桌面发起')).toMatchObject({ done: true, strongAlert: true })
+    const marked = docs.todos.todos.find(t => t.text === '桌面发起')!
+    expect(marked).toMatchObject({ done: true, strongAlert: true, hideable: true })
+    const moved = docs.todos.plans.find(p => p.title === '跨端规划')!
+    expect(moved).toMatchObject({ stage: 'now', planGroup: 'personal' })
+    await a.service.rpc.quickPatchTodo({ id: marked.id, patch: { hideable: false } })
+    await a.service.rpc.savePlan({ id: moved.id, planGroup: 'company' })
     expect(docs.todos.completions.filter(c=>!c.revokedAt)).toHaveLength(1)
     expect(docs.todos.habits[0]?.completedDates).toContain('2026-12-01')
     const fromPhone = docs.thoughts.thoughts.find(t => t.title === '手机发起')!
@@ -516,3 +542,29 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
       JSON.stringify({ requests: cloud.requests, files: cloud.records.map(r => r.name) }, null, 2))
   } finally { cloud.close(); await a.service.stop() }
 }, 360000)
+
+it('restores an isolated symptom backup to a new Drive epoch without resurrecting stale heads', async () => {
+  const cloud = await mockDrive()
+  try {
+    const open = async () => {
+      const root = await scratch()
+      const store = new SymptomStore({ emit: vi.fn() } as unknown as PluginHostContext, join(root, 'symptoms'))
+      await store.start()
+      return { store, replica: new Replica(join(root, 'cloud'), store.adapter()) }
+    }
+    const left = await open(), right = await open()
+    const row = await left.store.edit({ id: crypto.randomUUID(), labels: ['腹胀'], note: 'demo',
+      severity: '', occurredAt: '2026-12-10T17:41', updatedAt: 0 })
+    await left.replica.run(cloud.drive)
+    const version = (await left.replica.status()).history[0]!
+    expect(version.detail).not.toContain('腹胀')
+    await right.replica.run(cloud.drive)
+    await right.store.edit(row, true)
+    await right.replica.run(cloud.drive)
+    await left.replica.run(cloud.drive)
+    expect(await left.store.list()).toEqual([])
+    await left.replica.run(cloud.drive, version.digest)
+    await right.replica.run(cloud.drive)
+    expect(await right.store.list()).toEqual([row])
+  } finally { cloud.close() }
+})

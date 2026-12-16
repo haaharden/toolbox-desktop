@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 const projectDir = fileURLToPath(new URL('../', import.meta.url))
 const require = createRequire(import.meta.url)
-const options = { cwd: projectDir, stdio: 'inherit', env: { ...process.env } }
+const options = { cwd: projectDir, windowsHide: true, stdio: 'inherit', env: { ...process.env } }
 const portable = process.argv.includes('--portable')
 
 console.log('Running typecheck and unit tests before packaging the Windows release')

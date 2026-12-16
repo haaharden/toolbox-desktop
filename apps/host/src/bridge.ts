@@ -46,6 +46,7 @@ export interface CloudRow {
   history: { time: number; digest: string; detail: string }[]
 }
 export interface CloudState {
+  restricted?: boolean
   connected: boolean; authorizing: boolean; running?: string; pending: boolean
   accountTag?: string; accountEmail?: string; needsLogin?: boolean
   consent?: boolean; switching?: boolean; error?: string; rows: CloudRow[]

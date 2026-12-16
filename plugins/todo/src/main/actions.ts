@@ -31,7 +31,7 @@ export function pluginActions(getService: () => TodoService): PluginAction[] {
   const content = prop('string', '日记正文')
   return [
     action('todo_list_today', '查看今日待办', '列出今日待办、遗留待办、习惯及进行中的规划和积分余额', { include_done: includeDone }, (p, svc) => {
-      const { docs } = svc.snapshot()
+      const { docs } = svc.view()
       const now = svc.clock(), today = dayKey(now, svc.zone)
       const plans = docs.todos.plans.filter(live)
       const activePlans = plans.filter(value => value.status === 'active' && !planDone(value))
@@ -47,10 +47,11 @@ export function pluginActions(getService: () => TodoService): PluginAction[] {
       return { today, pending_count: todos.filter(value => !value.done).length,
         todos: todos.map(value => ({ id: value.id, text: value.text, done: value.done, pinned: value.pinned,
           priority: value.priority, energy: value.energy, time_slot: value.timeSlot, next_step: value.nextStep, focus_order: value.focusOrder,
-          ...(value.planId ? { plan_id: value.planId, plan_title: planTitles.get(value.planId) } : {}) })),
+          ...(value.planId && planTitles.has(value.planId) ? { plan_id: value.planId, plan_title: planTitles.get(value.planId) } : {}) })),
         active_plans_count: activePlans.length, active_plans: activePlans.map(value => ({ id: value.id, title: value.title, ...progress(value, docs.todos.todos) })),
-        habits_done: habitsDone.length, habits_total: habits.length, reward_balance: rewardBalance(docs.rewards),
-        reward_today_earned: earned.reduce((sum, value) => sum + value.pointsDelta, 0) }
+        habits_done: habitsDone.length, habits_total: habits.length,
+        ...(!svc.workOnly && !svc.lifeOnly ? { reward_balance: rewardBalance(docs.rewards),
+          reward_today_earned: earned.reduce((sum, value) => sum + value.pointsDelta, 0) } : {}) }
     }),
     action('todo_add_task', '添加待办', '新建待办并安排日期或关联规划', {
       text: prop('string', '待办内容'), scope: { ...prop('string', '安排日期或待办池'), enum: ['day', 'backlog'] },
@@ -60,7 +61,7 @@ export function pluginActions(getService: () => TodoService): PluginAction[] {
       energy: { ...prop('string', '脑力需求'), enum: ['deep', 'steady', 'quick'] },
       next_step: prop('string', '最小第一步'),
     }, async (p, svc) => {
-      const { docs } = svc.snapshot()
+      const { docs } = svc.view()
       const today = dayKey(svc.clock(), svc.zone)
       const match = typeof p.plan_title === 'string' ? p.plan_title.toLowerCase().trim() : ''
       const planId = typeof p.plan_id === 'string' ? p.plan_id.trim() : ''
@@ -76,7 +77,7 @@ export function pluginActions(getService: () => TodoService): PluginAction[] {
       return svc.change((docs, _settings, now) => {
         const keyword = typeof p.keyword === 'string' ? p.keyword.trim().toLowerCase() : ''
         const taskId = typeof p.todo_id === 'string' ? p.todo_id.trim() : ''
-        const task = docs.todos.todos.find(value => live(value) && !value.done && (taskId ? value.id === taskId : keyword && value.text.toLowerCase().includes(keyword)))
+        const task = svc.view().docs.todos.todos.find(value => live(value) && !value.done && (taskId ? value.id === taskId : keyword && value.text.toLowerCase().includes(keyword)))
         if (!task) throw new Error('没有找到未完成的待办')
         const ids = new Set(docs.rewards.ledger.map(row => row.id))
         const result = toggleTodo(docs, task.id, now, svc.zone)
@@ -85,19 +86,19 @@ export function pluginActions(getService: () => TodoService): PluginAction[] {
       }, item => item.id)
     }),
     action('plan_list', '查看个人规划', '列出独立规划及子规划', { include_done: includeDone }, (p, svc) => {
-      const rows = svc.snapshot().docs.todos.plans.filter(value => live(value) && value.status !== 'archived')
+      const rows = svc.view().docs.todos.plans.filter(value => live(value) && value.status !== 'archived')
       const plans = rows.filter(value => value.parentId === null && (p.include_done === true || !planDone(value)))
         .map(value => ({ id: value.id, title: value.title, done: planDone(value), period: value.periodKey ?? '', note: value.note,
           sub_plans: rows.filter(child => child.parentId === value.id).map(child => ({ id: child.id, title: child.title, done: planDone(child) })) }))
       return { total: plans.length, plans }
     }),
     action('thought_list', '查看思考主题', '返回思考主题及正文或摘要', { include_content: includeContent }, (p, svc) => {
-      const thoughts = svc.snapshot().docs.thoughts.thoughts.filter(live).map(value => ({ id: value.id, title: value.title,
+      const thoughts = svc.view().docs.thoughts.thoughts.filter(live).map(value => ({ id: value.id, title: value.title,
         pinned: value.pinned, preview: preview(value.content), updated_at: value.updatedAt, ...(p.include_content === false ? {} : { content: value.content }) }))
       return { total: thoughts.length, thoughts }
     }),
     action('journal_list', '查看日记', '按日期倒序查看最近日记', { include_content: includeContent, limit: prop('integer', '返回条数，默认 20') }, (p, svc) => {
-      const entries = svc.snapshot().docs.journals.entries.filter(live).slice(0, Math.max(1, Math.min(100, integer(p.limit ?? 20))))
+      const entries = svc.view().docs.journals.entries.filter(live).slice(0, Math.max(1, Math.min(100, integer(p.limit ?? 20))))
         .map(value => ({ id: value.id, date: value.dateKey, title: value.title, mood: value.mood ? moodLabels[value.mood] : '',
           energy_level: value.energyLevel, tomorrow_one_thing: value.tomorrowOneThing,
           preview: preview(value.content), ...(p.include_content === false ? {} : { content: value.content }) }))
@@ -109,6 +110,7 @@ export function pluginActions(getService: () => TodoService): PluginAction[] {
       energy_level: { ...prop('integer', '精力（1–5）'), minimum: 1, maximum: 5 },
       tomorrow_one_thing: prop('string', '明天最重要的一件事'),
     }, async (p, svc) => {
+      if (svc.workOnly) throw Error('当前视图不可用')
       const translatedMood = Object.entries(moodLabels).find(([, label]) => label === p.mood)?.[0]
       const journal = await svc.rpc.saveJournal(Object.fromEntries(Object.entries({ id: p.entry_id, dateKey: p.date, title: p.title,
         content: p.content, mood: translatedMood ?? p.mood, energyLevel: p.energy_level, tomorrowOneThing: p.tomorrow_one_thing }).filter(([, value]) => value !== undefined)))

@@ -104,6 +104,13 @@ function protectLinks<T extends Identified & { planId: string | null }>(old: T[]
   return old.map(item => ({ ...item, planId: item.planId ?? links.get(item.id) ?? null }))
 }
 
+// An old writer cannot clear a field it never encoded. Explicit false/company can.
+function withMarker<T extends Identified, K extends keyof T>(rows: T[], other: T[], key: K) {
+  const marked = new Map(other.filter(row => row[key] !== undefined).map(row => [row.id, row[key]]))
+  return marked.size ? rows.map(row => row[key] === undefined && marked.has(row.id)
+    ? { ...row, [key]: marked.get(row.id) } : row) : rows
+}
+
 function mergeTodos(a: Documents['todos'], b: Documents['todos'], now: number): Documents['todos'] {
   const mergeCategory = (l: typeof a.categories[number], r: typeof l) => ({ ...pickCategory(l, r), collapsed: l.collapsed || r.collapsed })
   const stage = choose(a.stageFocus, b.stageFocus, a.stageFocus.updatedAt - b.stageFocus.updatedAt, item => stageFocus(item, undefined, true))
@@ -118,10 +125,10 @@ function mergeTodos(a: Documents['todos'], b: Documents['todos'], now: number): 
       for (const k of ['revokedAt','time','zone','text'] as const) if (a[k] !== b[k]) return (a[k] ?? 0) > (b[k] ?? 0) ? a : b
       return a
     }).sort((a,b)=>a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-    todos: recent(union(left.todos, right.todos, pickTodo), now).sort(newest),
+    todos: recent(union(withMarker(left.todos, right.todos, 'hideable'), withMarker(right.todos, left.todos, 'hideable'), pickTodo), now).sort(newest),
     habits: recent(habits, now).map(value => common.has(value.id) ? value : { ...value, ...mergeHabitCheckins(value, value, now) }).sort(newest),
     memos: recent(union(a.memos, b.memos, pickMemo), now).sort(newest),
-    plans: recent(union(a.plans, b.plans, pickPlan), now).sort(newest), stageFocus: stage,
+    plans: recent(union(withMarker(a.plans, b.plans, 'planGroup'), withMarker(b.plans, a.plans, 'planGroup'), pickPlan), now).sort(newest), stageFocus: stage,
     inboxCollapsed: a.inboxCollapsed || b.inboxCollapsed, memoLastTidiedAt: maxTimestamp(a.memoLastTidiedAt, b.memoLastTidiedAt),
   }
 }

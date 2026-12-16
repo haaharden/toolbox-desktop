@@ -20,7 +20,7 @@ const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 's
 const mealMediaRe = /^media\/meals\/([a-f0-9]{64})\.jpg$/
 const articleMediaRe = /^media\/articles\/(a-[a-f0-9]{64}\.(jpg|jpeg|png|webp|gif))$/
 
-export function installProtocols(renderer: string, userData?: string) {
+export function installProtocols(renderer: string, userData: string, canRead: (scope: 'meals' | 'articles') => boolean) {
   protocol.handle('toolbox', async request => {
     const url = new URL(request.url)
     const name = url.pathname.slice(1)
@@ -39,24 +39,24 @@ export function installProtocols(renderer: string, userData?: string) {
       } else if (userData) {
         const mealMatch = mealMediaRe.exec(name)
         const articleMatch = mealMatch ? null : articleMediaRe.exec(name)
-        if (mealMatch) {
+        if (mealMatch && canRead('meals')) {
           try {
-            const bytes = await readFile(join(userData, 'plugins', 'todo', 'meals', `${mealMatch[1]}.jpg`))
+            const bytes = await readFile(join(userData, 'plugins', 'todo', 'data', 'meals', `${mealMatch[1]}.jpg`))
             return new Response(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), { headers: {
               'Content-Type': 'image/jpeg',
               'X-Content-Type-Options': 'nosniff',
-              'Cache-Control': 'public, max-age=31536000, immutable',
+              'Cache-Control': 'no-store',
             } })
           } catch { /* 404 */ }
-        } else if (articleMatch) {
+        } else if (articleMatch && canRead('articles')) {
           try {
             const filename = articleMatch[1]!
             const ext = articleMatch[2]!.toLowerCase()
-            const bytes = await readFile(join(userData, 'plugins', 'todo', 'articles', filename))
+            const bytes = await readFile(join(userData, 'plugins', 'todo', 'data', 'articles', filename))
             return new Response(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), { headers: {
               'Content-Type': types[ext] ?? 'application/octet-stream',
               'X-Content-Type-Options': 'nosniff',
-              'Cache-Control': 'public, max-age=31536000, immutable',
+              'Cache-Control': 'no-store',
             } })
           } catch { /* 404 */ }
         }

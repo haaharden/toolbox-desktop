@@ -77,10 +77,8 @@
     --tb-plan-rose: #B85D6E;
 
     /* Opaque rounded tree-branch connectors (zero alpha-overlap seam) */
-    --tb-tree-line: light-dark(#DEDBD4, #2D2C28);
-    --tb-tree-line-hi: light-dark(#B5B0A5, #524F48);
-    --tb-tree-line-sub: light-dark(#E5E2DA, #272622);
-    --tb-tree-line-deep: light-dark(#ECE9E2, #22211E);
+    --tb-tree-line: light-dark(#CCC8BF, #47453F);
+    --tb-tree-line-hi: light-dark(#B7664B, #BE785E);
 
     /* Reserve crimson for urgent text, not a tinted surface. */
     --tb-p0: light-dark(#B83232, #DC6B6B);
@@ -148,97 +146,77 @@
 
   .tb-button { border-radius: var(--tb-radius-sm); }
 
-  /* Seamless rounded L-elbow tree connectors (arbitrary depth, strict min-width:0 prevents Grid overflow) */
-  .tb-branch-group {
-    min-width: 0;
-  }
+  /* Align every stem with its parent's 20px disclosure, after 2px of inset.
+     The elbow meets the first line, independent of notes and wrapped titles. */
+  .tb-branch-group { min-width: 0; }
   .tb-branch-children {
-    --tb-line-now: var(--tb-tree-line);
-    --tb-indent: 19px;
-    --tb-elbow-left: -12px;
-    --tb-elbow-w: 10px;
-    --tb-elbow-h: 18px;
-    --tb-elbow-top: -4px;
-    --tb-elbow-r: 7px;
-    --tb-stem-top: 7px;
+    --tb-indent: 26px;
     position: relative;
-    padding-left: var(--tb-indent);
+    padding-inline-start: var(--tb-indent);
     min-width: 0;
   }
-  .tb-branch-children .tb-branch-children {
-    --tb-line-now: var(--tb-tree-line-sub);
-    --tb-indent: 17px;
-    --tb-elbow-left: -10px;
-    --tb-elbow-w: 8.5px;
-    --tb-elbow-r: 6.5px;
-  }
-  .tb-branch-children .tb-branch-children .tb-branch-children {
-    --tb-line-now: var(--tb-tree-line-deep);
-    --tb-indent: 16px;
-    --tb-elbow-left: -9px;
-    --tb-elbow-w: 7.5px;
-    --tb-elbow-r: 6px;
-  }
-  .tb-branch-children .tb-branch-children .tb-branch-children .tb-branch-children {
-    --tb-indent: 15px;
-    --tb-elbow-left: -8px;
-    --tb-elbow-w: 6.5px;
-    --tb-elbow-r: 5.5px;
-  }
-  .tb-branch-group:hover > .tb-branch-children {
-    --tb-line-now: var(--tb-tree-line-hi);
-  }
+  .tb-branch-rail .tb-branch-children { --tb-indent: 21px; }
   .tb-branch-item {
     position: relative;
     min-width: 0;
+    --tb-joint: 15px;
+  }
+  .tb-branch-rail .tb-branch-item { --tb-joint: 13px; }
+  .tb-branch-item::after, .tb-branch-item:not(:last-child)::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: calc(12px - var(--tb-indent));
+    top: 0;
+    pointer-events: none;
+    border-inline-start: 1px solid var(--tb-tree-line);
+    transition: border-color 150ms ease;
   }
   .tb-branch-item::after {
-    content: "";
-    position: absolute;
-    left: var(--tb-elbow-left);
-    top: var(--tb-elbow-top);
-    width: var(--tb-elbow-w);
-    height: var(--tb-elbow-h);
-    border-left: 1.2px solid var(--tb-line-now);
-    border-bottom: 1.2px solid var(--tb-line-now);
-    border-bottom-left-radius: var(--tb-elbow-r);
-    pointer-events: none;
-    transition: border-color 140ms ease;
+    width: calc(var(--tb-indent) - 15px);
+    height: var(--tb-joint);
+    border-bottom: 1px solid var(--tb-tree-line);
+    border-end-start-radius: 6px;
   }
   .tb-branch-item:not(:last-child)::before {
-    content: "";
-    position: absolute;
-    left: var(--tb-elbow-left);
-    top: var(--tb-stem-top);
-    bottom: -4px;
-    width: 1.2px;
-    background: var(--tb-line-now);
-    pointer-events: none;
-    transition: background-color 140ms ease;
+    top: calc(var(--tb-joint) - 6px);
+    bottom: 0;
   }
-  .tb-branch-rail .tb-branch-children {
-    --tb-indent: 15px;
-    --tb-elbow-left: -9px;
-    --tb-elbow-w: 7.5px;
-    --tb-elbow-h: 15px;
-    --tb-elbow-top: -3px;
-    --tb-elbow-r: 6px;
-    --tb-stem-top: 6px;
+  /* Only highlight the incoming path. A preceding sibling carries the stem
+     to the next junction but its own elbow stays neutral. */
+  .tb-branch-item:has(~ .tb-branch-item:is(:hover, :focus-within))::before {
+    top: 0;
   }
-  .tb-branch-rail .tb-branch-children .tb-branch-children {
-    --tb-indent: 13px;
-    --tb-elbow-left: -7.5px;
-    --tb-elbow-w: 6px;
-    --tb-elbow-r: 5px;
-  }
-  .tb-branch-rail .tb-branch-children .tb-branch-children .tb-branch-children {
-    --tb-indent: 12px;
-    --tb-elbow-left: -6.5px;
-    --tb-elbow-w: 5.5px;
-    --tb-elbow-r: 4.5px;
-  }
-  .tb-branch-item:hover::after {
+  .tb-branch-item:is(:hover, :has(:focus-visible))::after,
+  .tb-branch-item:has(~ .tb-branch-item:is(:hover, :focus-within))::before {
     border-color: var(--tb-tree-line-hi);
+  }
+  .tb-branch-heading { container-type: inline-size; }
+  .tb-branch-tools > button { min-height: 22px; }
+  [data-plans-view] button:focus-visible {
+    outline: 2px solid var(--tb-warm);
+    outline-offset: -1px;
+  }
+  [data-plans-view] button:active > svg { scale: .93; }
+  [data-plans-view] button > svg { transition-duration: 150ms; }
+  @container (max-width: 330px) {
+    .tb-branch-heading > .tb-branch-tools {
+      position: absolute;
+      right: 0;
+      z-index: 2;
+      background: var(--tb-surface-elevated);
+      border-radius: 6px;
+      box-shadow: var(--tb-shadow-sm);
+    }
+  }
+  @media (max-width: 600px) {
+    .tb-branch-children { --tb-indent: 21px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [data-plans-view] *, [data-plans-view] ::before, [data-plans-view] ::after {
+      transition: none !important;
+      animation: none !important;
+    }
+    [data-plans-view] button:active > svg { scale: 1; }
   }
 
   @keyframes tb-pulse-ember {

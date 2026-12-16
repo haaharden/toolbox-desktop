@@ -1,5 +1,6 @@
+import { createTestPlans, testFocus } from './testPlans'
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
@@ -15,7 +16,16 @@ export async function todoSmoke() {
   const pluginData = join(data, 'plugins', 'todo', 'data')
   mkdirSync(pluginData, { recursive: true })
   writeFileSync(join(data, 'settings.json'), JSON.stringify({ accelerator: 'Ctrl+Alt+Shift+F9', theme: 'dark' }))
+  const relaunch = process.argv.find(arg => arg.startsWith('--relaunch='))?.split('=')[1]
+  if (relaunch === 'legacy') {
+    const file = join(pluginData, 'settings.json')
+    const settings = JSON.parse(readFileSync(file, 'utf8'))
+    delete settings.lifeOnly
+    settings.tasksFolded = true
+    writeFileSync(file, JSON.stringify(settings))
+  }
   app.setPath('userData', data)
+  app.setPath('sessionData', data)
   assert.equal(app.getPath('userData'), data)
 
   const host = await launch()
@@ -35,6 +45,7 @@ export async function todoSmoke() {
   assert((await stat(join(pluginData, 'todos.json'))).isFile())
 
   const contents = window.webContents
+  contents.setBackgroundThrottling(false)
   const errors: string[] = []
   contents.on('console-message', ({ level, message }) => { if (level === 'error') errors.push(message) })
   const evaluate = <T>(script: string) => (contents.executeJavaScript(script) as Promise<T>).catch(err => {
@@ -74,7 +85,60 @@ export async function todoSmoke() {
   await wait('[data-desk-todo]')
   await painted()
 
-  // 1. All 6 domain tabs render cleanly with zero horizontal overflow.
+  const focus = '[data-period-focus=now]'
+  const editor = '[data-focus-editor]'
+  const savedFocus = '每周安排两次散步 —— 日落前出门'
+  async function noMainline() {
+    const forbidden = /主线|最重要的一件事|检查主线隔离|两次散步|日落前出门|编辑中草稿|未来备注/
+    assert(!forbidden.test(await evaluate<string>('document.body.innerHTML')))
+    assert(await evaluate('!document.querySelector("[data-period-focus], [data-focus-editor]")'))
+    assert.deepEqual((await snapshot()).docs.todos.stageFocus, { text: '', guardrails: [], updatedAt: 0 })
+    contents.debugger.attach('1.3')
+    try {
+      const { nodes } = await contents.debugger.sendCommand('Accessibility.getFullAXTree')
+      assert(!forbidden.test(JSON.stringify(nodes)), 'work accessibility tree contains mainline')
+    } finally { contents.debugger.detach() }
+    await assert.rejects(todoRpc('saveFocus', { text: '不可覆盖' }))
+  }
+  async function checkFocus(text: string) {
+    await wait(focus + ' button')
+    await until(query(focus) + '.innerText.includes(' + JSON.stringify(text.split(' —— ')[0]) + ')')
+    assert.equal(await evaluate('document.querySelectorAll("[data-period-focus]").length'), 1)
+    assert(await evaluate('document.querySelector("[data-plan-period=now] > [data-period-focus] + [data-plan-group]") !== null'))
+    assert.equal((await snapshot()).docs.todos.stageFocus.text, text)
+  }
+
+  if (relaunch) {
+    const mode = relaunch === 'legacy' ? 'work' : relaunch
+    await wait('[data-mode=' + mode + '][aria-checked=true]')
+    await click('[data-domain=plans]')
+    await wait('[data-plans-view]')
+    if (mode === 'work') await noMainline()
+    else await checkFocus(savedFocus)
+    await click('[data-domain=tasks]')
+    if (mode === 'work') {
+      assert.deepEqual(await evaluate('document.body.innerHTML.match(/.{0,30}(相机测试项|旅行|SIBO|反思|腹部咕噜声|快速记分|计分测试项|当前余额).{0,30}/g)'), null)
+      await assert.rejects(todoRpc('listSymptoms'))
+      await assert.rejects(todoRpc('listMeals'))
+      await click('[data-mode=life]')
+      await wait('[data-mode=life][aria-checked=true]')
+    } else if (mode === 'life') {
+      assert.equal(await evaluate('document.body.innerText.includes("工作评审测试项")'), false)
+      await click('[data-domain=meals]')
+      await wait('[data-symptom]')
+      assert.equal(await evaluate('document.querySelectorAll("[data-symptom]").length'), 1)
+      await click('[data-mode=both]')
+      await wait('[data-mode=both][aria-checked=true]')
+    } else {
+      await until('document.body.innerText.includes("工作评审测试项") && document.body.innerText.includes("旅行关联测试项")')
+    }
+    assert.deepEqual(errors, [])
+    console.log('Reopened ' + relaunch + ' profile with mode ' + mode)
+    app.quit()
+    return
+  }
+
+  // All domain tabs render cleanly with zero horizontal overflow.
   for (const domain of domains) {
     await click('[data-domain="' + domain + '"]')
     await wait('[data-todo-workspace="' + domain + '"]')
@@ -83,6 +147,332 @@ export async function todoSmoke() {
   }
   await click('[data-domain="tasks"]')
   await wait('[data-todo-workspace="tasks"]')
+
+  await click('[data-domain=plans]')
+  await checkFocus('')
+  assert(await evaluate(query(focus) + '.innerText.includes("写下现在最重要的一件事")'))
+  await click('[data-mode=work]')
+  await wait('[data-mode=work][aria-checked=true]')
+  await noMainline()
+  await click('[data-mode=both]')
+  await checkFocus('')
+  await click('[data-domain=tasks]')
+  await todoRpc('saveFocus', { text: '', guardrails: ['later:未来备注'] })
+
+  // Use the real plugin and renderer with disposable data, including v6 stages.
+  const screenshot = async (filename: string) => {
+    console.log('Capturing', filename)
+    const out = process.env.TOOLBOX_SMOKE_SCREENSHOT_DIR
+    if (!out) return
+    mkdirSync(out, { recursive: true })
+    await painted()
+    await setTimeout(240)
+    writeFileSync(join(out, filename + '.png'), (await contents.capturePage()).toPNG())
+  }
+  const task = (text: string, fields: Record<string, unknown> = {}) =>
+    todoRpc<{ id: string }>('saveTodo', { text, ...fields })
+  const { work, privatePlan, research, invitation, feedback } = await createTestPlans(todoRpc)
+  await task('工作关联测试项', { planId: work.id })
+  const marked = await task('相机测试项')
+  await task('相机测试子项', { parentId: marked.id })
+  await task('旅行关联测试项', { planId: privatePlan.id })
+  await task('工作评审测试项')
+  const hiddenDone = await task('相机已完成测试项', { hideable: true, rewardPoints: 3 })
+  await todoRpc('toggleTodo', { id: hiddenDone.id })
+  const marker = '[data-todo-id="' + marked.id + '"] [data-todo-hideable]'
+  await click(marker)
+  await until(query(marker) + '?.matches("[aria-pressed=true]:enabled")')
+  const rule = await todoRpc<{ id: string }>('saveRule', { name: '计分测试项', points: 7, triggerKind: 'manual_action' })
+  await todoRpc('earn', { id: rule.id })
+  const scoring = async () => {
+    await wait('[data-quick-rule="' + rule.id + '"]')
+    await wait('[data-quick-custom]')
+    await wait('[data-quick-points] a[href="#points"]')
+    await until(query('[data-quick-balance]') + '.textContent.includes("10 分")')
+  }
+  const noScoring = async () => {
+    await wait('[data-standalone-focus]')
+    await painted()
+    assert.equal(await evaluate(query('[data-quick-points],[data-quick-balance],[data-quick-rule],[data-quick-custom],[href="#points"],[data-domain=points],[aria-label="快捷分值"]') + ' === null'), true)
+    assert.equal(await evaluate('/快速记分|当前余额|计分测试项|自定义加分|测试积分事由/.test(document.body.innerHTML)'), false)
+    const { docs: { rewards } } = await snapshot()
+    assert.deepEqual(rewards.rules, [])
+    assert.deepEqual(rewards.ledger, [])
+    contents.debugger.attach('1.3')
+    try {
+      const { nodes } = await contents.debugger.sendCommand('Accessibility.getFullAXTree')
+      assert(!nodes.some((n: { name?: { value?: string } }) => /快速记分|当前余额|计分测试项|自定义加分|测试积分事由/.test(n.name?.value ?? '')))
+    } finally { contents.debugger.detach() }
+    console.log('Quick scoring absent from work DOM, accessibility tree and snapshot. Focus retained.')
+  }
+  await scoring()
+  await screenshot('01-todos-open')
+  await click('[data-quick-custom]')
+  await fill('input[name=title]', '测试积分事由')
+  await todoRpc('configure', { tasksFolded: true, lifeOnly: false })
+  await wait('[data-mode=work][aria-checked=true]')
+  await noScoring()
+  await click('[data-mode=both]')
+  await scoring()
+  await click('[data-domain="plans"]')
+  await wait('[data-plan-group="personal"] [data-plan-id="' + privatePlan.id + '"]')
+  assert.equal(await evaluate('document.querySelectorAll("[data-plan-period]").length'), 2)
+  assert.equal(await evaluate('document.querySelectorAll("[data-plan-period=later] [data-plan-id]").length'), 3)
+  assert(await evaluate('document.querySelector("[data-plan-period=now]").offsetWidth > 1.8 * document.querySelector("[data-plan-period=later]").offsetWidth'))
+  await wait('[data-plan-draft-pool]')
+  await assertNoOverflow()
+  await click(focus + ' button')
+  await fill(editor, testFocus)
+  await evaluate(query(editor) + '.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true}))')
+  await checkFocus(testFocus)
+  await click(focus + ' button')
+  await fill(editor, '编辑中草稿')
+  await evaluate(query(editor) + '.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",isComposing:true,bubbles:true}))')
+  await painted()
+  await wait(editor)
+  await evaluate(query(editor) + '.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))')
+  await checkFocus(testFocus)
+  const deep = '[data-plan-group=company] [data-subtheme-group="' + research.id + '"]'
+  const branchButton = deep + ' > .tb-branch-heading button[aria-expanded]'
+  const row = (id: string) => '[data-plan-id="' + id + '"]'
+  await click(branchButton)
+  await until('!' + query(row(feedback.id)))
+  await click(branchButton)
+  await wait(row(feedback.id))
+  const toggle = row(invitation.id) + ' input[type=checkbox]'
+  await click(toggle)
+  await until(query(toggle) + '.checked')
+  await click(toggle + ':enabled')
+  await until('!' + query(toggle) + '.checked')
+  const order = () => evaluate<string[]>('Array.from(document.querySelectorAll(' + JSON.stringify(deep + ' [data-plan-id]') + '), el=>el.dataset.planId)')
+  const before = await order()
+  assert.equal(before.length, 2)
+  await evaluate(query(row(before[1]!)) + '.dispatchEvent(new DragEvent("dragstart",{bubbles:true}))')
+  await painted()
+  await evaluate(query(row(before[0]!)) + '.dispatchEvent(new DragEvent("drop",{bubbles:true,cancelable:true}))')
+  await until(query(deep + ' [data-plan-id]') + '.dataset.planId===' + JSON.stringify(before[1]))
+  assert.deepEqual(await order(), before.reverse())
+  await screenshot('02-plans-open')
+  await evaluate('window.toolboxHost.updateSettings({theme:"light"})')
+  await until('getComputedStyle(document.documentElement).colorScheme==="light"')
+  await screenshot('09-plans-light')
+  await evaluate('window.toolboxHost.updateSettings({theme:"dark"})')
+  window.setSize(440, 760)
+  await until('innerWidth <= 442')
+  await painted()
+  await assertNoOverflow()
+  assert(await evaluate('document.querySelector("[data-plan-period=later]").getBoundingClientRect().top >= document.querySelector("[data-plan-period=now]").getBoundingClientRect().bottom'))
+  await screenshot('10-plans-narrow')
+  const longTitle = '评审测试项二' + '与跨部门检查清单'.repeat(7)
+  await todoRpc('savePlan', { id: invitation.id, title: longTitle })
+  await until(query(row(invitation.id)) + '.innerText.includes("跨部门")')
+  await painted()
+  assert(await evaluate(query(row(invitation.id)) + '.getBoundingClientRect().height > 40'))
+  await assertNoOverflow()
+  await todoRpc('savePlan', { id: invitation.id, title: '评审测试项二' })
+  window.setSize(1280, 760)
+  await until('innerWidth > 1200')
+  await click(focus + ' button')
+  await fill(editor, '编辑中草稿')
+  await todoRpc('configure', { tasksFolded: true })
+  await wait('[data-mode=work][aria-checked=true]')
+  await noMainline()
+  await click('[data-mode=both]')
+  await checkFocus(testFocus)
+  assert(!await evaluate('!!document.querySelector("[data-focus-editor]")'))
+  await click('[data-domain="tasks"]')
+  const fold = '[data-mode=work]'
+  const all = '[data-mode=both]'
+  const life = '[data-mode=life]'
+  await evaluate(query(all) + '.dispatchEvent(new KeyboardEvent("keydown", {key:"ArrowRight", bubbles:true}))')
+  await wait(life + '[aria-checked="true"]')
+  await until('document.body.innerText.includes("相机测试项")')
+  assert.equal(await evaluate('/评审|工作关联测试项/.test(document.body.innerHTML)'), false)
+  await scoring()
+  await screenshot('05-life')
+  await click('[data-domain=plans]')
+  await wait('[data-plan-group=personal]')
+  assert.equal(await evaluate('/交付|评审|指南/.test(document.body.innerHTML)'), false)
+  await checkFocus(testFocus)
+  assert.deepEqual((await snapshot()).docs.todos.stageFocus.guardrails, [])
+  await screenshot('06-life-plans')
+  await click(focus + ' button')
+  await fill(editor, savedFocus)
+  await evaluate(`(() => {
+    window.unmaskedFrames = []
+    const root = document.querySelector('[data-desk-todo]')
+    window.privacyWatch = new MutationObserver(() => {
+      if (root.querySelector('[data-period-focus],[data-plan-group=personal],[data-focus-editor]') ||
+          !root.querySelector('[data-plan-period=now]')) window.unmaskedFrames.push(root.innerText)
+    })
+    window.privacyWatch.observe(root,{childList:true,subtree:true})
+    document.querySelector('[data-mode=work]').click()
+  })()`)
+  await wait(fold + '[aria-checked=true]')
+  await noMainline()
+  assert.deepEqual(await evaluate('window.privacyWatch.disconnect(); window.unmaskedFrames'), [])
+  await click(all)
+  await checkFocus(savedFocus)
+  assert.deepEqual((await snapshot()).docs.todos.stageFocus.guardrails, ['later:未来备注'])
+  await click(life)
+  await checkFocus(savedFocus)
+  console.log('Mainline | empty, edit, work DOM/AX, life restore, guardrails, collapse, completion, drag, narrow and light passed')
+  await click('[data-domain=meals]')
+  await wait('[data-add-symptom]')
+  assert(await evaluate('document.querySelector("[aria-label=前一天]").offsetTop === document.querySelector("[aria-label=后一天]").offsetTop'))
+  const day = (await snapshot()).today
+  const chooseButton = async (text: string) => {
+    const button = '[...document.querySelectorAll("dialog button")].find(b=>b.textContent.trim()===' + JSON.stringify(text) + ')'
+    await until('!!' + button)
+    await evaluate(button + '.click()')
+  }
+  await click('[data-add-meal]')
+  const photo = 'dialog input[type=file]'
+  await wait(photo)
+  await evaluate(`(async () => {
+    const canvas = document.createElement('canvas'); canvas.width=320;canvas.height=240
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = '#a9885a'; ctx.fillRect(0,0,320,240)
+    ctx.fillStyle = '#fffdf5'; ctx.font='bold 48px sans-serif'; ctx.fillText('示例餐照',64,140)
+    const blob = await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg'))
+    const files = new DataTransfer()
+    files.items.add(new File([blob], 'fixture.jpg', { type: 'image/jpeg' }))
+    const el = document.querySelector('dialog input[type=file]')
+    el.files = files.files; el.dispatchEvent(new Event('change',{bubbles:true}))
+  })()`)
+  await fill('dialog input[type=datetime-local]', day + 'T08:15')
+  await fill('dialog textarea', '小米粥、鸡蛋')
+  await chooseButton('早餐')
+  await until('[...document.querySelectorAll("dialog button")].some(b => b.textContent==="保存" && !b.disabled)')
+  await chooseButton('保存')
+  await wait('[data-meal]')
+  await until('document.querySelector("[data-meal-thumb] img")?.naturalWidth > 0')
+  const mealUrl = await evaluate<string>('document.querySelector("[data-meal-thumb] img").src')
+  await click('[data-meal]')
+  await click('[aria-label="查看大图"]')
+  await wait('[aria-label="查看餐照"]')
+  await click('[aria-label="关闭大图"]')
+  await chooseButton('编辑')
+  await fill('dialog textarea', '小米粥、鸡蛋和青菜')
+  await chooseButton('保存')
+  await until('document.querySelector("[data-meal]").innerText.includes("青菜")')
+  const time = 'dialog input[type=time]'
+  await click('[data-add-symptom]')
+  await wait(time)
+  assert.match(await evaluate<string>(query(time) + '.value'), /^\d\d:\d\d$/)
+  assert(await evaluate('Math.abs(document.querySelector("[aria-label=发生日期]").getBoundingClientRect().top - document.querySelector("[aria-label=发生时刻]").getBoundingClientRect().top) < 8'))
+  await fill(time, '09:40')
+  await chooseButton('腹胀')
+  await chooseButton('排气')
+  await chooseButton('轻')
+  await fill('dialog textarea','散步时记录')
+  await screenshot('08-editor')
+  await click('[data-save-symptom]')
+  await wait('[data-symptom]')
+  await click('[data-add-symptom]')
+  await fill(time, '09:40')
+  await fill('dialog input[aria-label=自定义症状]', '腹部咕噜声')
+  await click('[data-save-symptom]')
+  await until('document.querySelectorAll("[data-symptom]").length===2')
+  await click('[data-symptom]')
+  await fill('dialog textarea', '散步时记录，持续约十分钟')
+  await click('[data-save-symptom]')
+  await until('document.body.innerText.includes("十分钟")')
+  assert.equal(await evaluate('document.body.innerText.split("09:40").length'), 3)
+  await screenshot('07-sibo')
+  await click('[aria-label=记录类型] button:last-child')
+  await until('!document.querySelector("[data-meal]")')
+  await click('[aria-label=前一天]')
+  await until('!document.querySelector("[data-symptom]")')
+  await click('[data-add-symptom]')
+  await wait(time)
+  const yesterday = new Date(day + 'T00:00:00Z')
+  yesterday.setUTCDate(yesterday.getUTCDate() - 1)
+  await until(query('[aria-label=发生日期]') + '.textContent.includes("' + yesterday.toISOString().slice(0, 10) + '")')
+  await fill(time, '23:59')
+  await chooseButton('腹痛')
+  await evaluate('const saveSymptomButton = document.querySelector("[data-save-symptom]"); saveSymptomButton.click(); saveSymptomButton.click()')
+  await wait('[data-symptom]')
+  assert.equal(await evaluate('document.querySelectorAll("[data-symptom]").length'), 1)
+  await click('[data-meal-all]')
+  await until('document.querySelectorAll("[data-symptom]").length === 3')
+  assert(await evaluate('document.querySelectorAll("[data-symptom]")[2].innerText.includes("腹痛")'))
+  await click('[data-meal-today]')
+  await wait('[data-symptom]')
+  await click('[data-symptom]')
+  await chooseButton('删除')
+  await chooseButton('确认删除')
+  await until('document.querySelectorAll("[data-symptom]").length===1')
+  const [x, y, end] = await evaluate<[number, number, number]>(`(() => {
+    const box = document.querySelector('[data-mode=life]').parentElement.getBoundingClientRect()
+    return [box.right - 12, box.top + 12, box.left + 12].map(Math.round)
+  })()`)
+  contents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, x, y })
+  contents.sendInputEvent({ type: 'mouseMove', modifiers: ['leftbuttondown'], x: end, y })
+  contents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, x: end, y })
+  await wait(fold + '[aria-checked="true"]')
+  const noPrivate = async () => {
+    await painted()
+    assert.equal(await evaluate('/相机|旅行|SIBO|腹胀|反思|小米粥/.test(document.body.innerHTML)'), false)
+  }
+  await noPrivate()
+  await until('document.body.innerText.includes("工作评审测试项")')
+  assert.equal(await evaluate('fetch(' + JSON.stringify(mealUrl) + ').then(r => r.status)'), 404)
+  await noScoring()
+  await screenshot('03-todos-folded')
+  for (const range of ['week', 'future', 'today']) {
+    await click('[data-task-range="' + range + '"]')
+    await wait('[data-tasks-view="' + range + '"]')
+    await noPrivate()
+  }
+  await click('[data-domain="plans"]')
+  await wait('[data-plan-group="company"]')
+  await noPrivate()
+  assert.equal(await evaluate('document.querySelector("[data-plan-group=personal]")'), null)
+  await noMainline()
+  await screenshot('04-plans-folded')
+  await click('[data-palette-trigger]')
+  await noMainline()
+  await fill('[data-command-palette] input', '两次散步')
+  await painted()
+  assert.equal(await evaluate('document.querySelectorAll("[data-command-palette] [role=option]").length'), 0)
+  await fill('[data-command-palette] input', '旅行')
+  await painted()
+  assert.equal(await evaluate('document.querySelectorAll("[data-command-palette] [role=option]").length'), 0)
+  await click('[aria-label="关闭命令搜索"]')
+  assert.equal(await evaluate('!!document.querySelector("[data-domain=points]")'), false)
+  await noPrivate()
+  await click('[data-domain="tasks"]')
+  const instant = await task('立即收起')
+  const instantRow = '[data-todo-id="' + instant.id + '"]'
+  await click(instantRow + ' [data-todo-hideable]')
+  await until('!' + query(instantRow))
+  const openTask = await task('临时详情')
+  await click('[data-todo-id="' + openTask.id + '"] [data-task-title]')
+  await wait('[data-ui-drawer]')
+  await todoRpc('quickPatchTodo', { id: openTask.id, patch: { hideable: true } })
+  await until('!' + query('[data-ui-drawer]'))
+  assert.equal(await evaluate('document.body.innerHTML.includes("临时详情")'), false)
+  await click(all)
+  await until(query(marker) + '?.matches("[aria-pressed=true]:enabled")')
+  assert.equal(await evaluate('!!' + query('[data-ui-drawer]')), false)
+  await click(marker)
+  await until(query(marker) + '?.matches("[aria-pressed=false]:enabled")')
+  // Restore the personal marker before the restart checks reuse this profile.
+  await click(marker)
+  await until(query(marker) + '?.matches("[aria-pressed=true]:enabled")')
+  await click('[data-domain="plans"]')
+  await click('[data-plan-id="' + work.id + '"] button')
+  await wait('[data-plan-group-option=personal]')
+  await click('[data-plan-group-option=personal]')
+  await click('button[form][type=submit]')
+  await wait('[data-plan-group=personal] [data-plan-id="' + work.id + '"]')
+  await click('[data-domain="tasks"]')
+  await click(fold)
+  await wait(fold + '[aria-checked="true"]')
+  assert.equal(await evaluate('document.body.innerText.includes("工作关联测试项")'), false)
+  await click(all)
+  await wait(all + '[aria-checked="true"]')
 
   // 2. Quick-add a task through UI, toggle it done, and confirm disk persistence.
   await click('[data-quick-add-trigger]')
@@ -99,6 +489,7 @@ export async function todoSmoke() {
   }
   const stored = JSON.parse(await readFile(join(pluginData, 'todos.json'), 'utf8')) as { todos: { id: string; done: boolean }[] }
   assert.equal(stored.todos.find(row => row.id === created.id)?.done, true)
+  assert.equal((await snapshot()).docs.todos.todos.find(row => row.id === marked.id)?.hideable, true)
 
   // 3. Command palette opens via trigger and closes via Escape/button.
   await click('[data-palette-trigger]')

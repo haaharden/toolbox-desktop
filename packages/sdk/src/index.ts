@@ -153,6 +153,8 @@ export interface CloudAdapter {
   apply(before: unknown, result: unknown, check: () => void): Promise<unknown>
 }
 export interface CloudControl {
+  /** Mask local backup descriptions without altering the backup or cloud data. */
+  setHistoryDetailHidden?(scopes: string[], hidden: boolean): void
   owns(scope: string): boolean
   active(scope: string): boolean
   edited(): void
@@ -165,7 +167,8 @@ export interface PluginHostContext {
   hostApiLevel: number
   dataDir: string
   secrets: SecretAccess
-  notify(options: { title: string; body: string; silent?: boolean; onClick?: () => void }): void
+  notify(options: { title: string; body: string; silent?: boolean; onClick?: () => void; key?: string }): void
+  dismissNotifications?(keys: Set<string>): void
   registerHotkey(key: string, accelerator: string, handler: () => void): boolean
   unregisterHotkeys(): void
   actions: PluginActions

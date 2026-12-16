@@ -3,7 +3,7 @@ import { live } from '../model'
 import type { Snapshot } from '../model'
 import { Icon } from './icons'
 import type { IconName } from './icons'
-import { domains, type Domain } from './navigation'
+import { available, domains, type Domain } from './navigation'
 import { quietControl, signedPoints } from './shared'
 import { taskDay } from './tasks'
 
@@ -41,7 +41,7 @@ function collectItems(state: Snapshot, actions: PaletteProps['actions']): Palett
   const items: PaletteItem[] = [
     { id: 'act:new-todo', group: commands, title: '新建待办', subtitle: '打开添加待办输入框', icon: 'plus', run: actions.newTodo },
     { id: 'act:focus', group: commands, title: '开始专注', subtitle: '启动独立计时器', icon: 'play', run: actions.startFocus },
-    ...domains.map(({ id, title }): PaletteItem => ({ id: `nav:${id}`, group: commands, title: `切换到：${title}`, icon: id, run: () => actions.navigate(id) })),
+    ...domains.filter(item => available(item.id, state.settings)).map(({ id, title }): PaletteItem => ({ id: `nav:${id}`, group: commands, title: `切换到：${title}`, icon: id, run: () => actions.navigate(id) })),
     { id: 'act:new-plan', group: commands, title: '新建规划', icon: 'plans', run: actions.newPlan },
     { id: 'act:new-thought', group: commands, title: '新建思考', icon: 'thinking', run: actions.newThought },
     { id: 'act:new-topic', group: commands, title: '新建反思主题', icon: 'reflections', run: actions.newTopic },
@@ -61,7 +61,8 @@ function collectItems(state: Snapshot, actions: PaletteProps['actions']): Palett
     items.push({ id: 'thought:' + row.id, group: '思考', title: row.title, subtitle: row.content.slice(0, 60).replace(/\s+/g, ' ') || undefined,
       icon: 'thinking', run: () => actions.openThought(row.id) })
   }
-  return items
+  return items.filter(item => (item.id !== 'act:new-thought' || available('thinking', state.settings))
+    && (item.id !== 'act:new-topic' || available('reflections', state.settings)))
 }
 
 const normalize = (value: string) => value.trim().normalize('NFKC').toLowerCase()

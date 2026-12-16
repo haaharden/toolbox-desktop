@@ -53,6 +53,11 @@ function App() {
     timers.current.delete(id)
     setMessages(old => old.filter(item => item.id !== id))
   }, [])
+  useEffect(() => {
+    const clear = () => { for (const id of timers.current.keys()) dismiss(id) }
+    window.addEventListener('toolbox:clear-feedback', clear)
+    return () => window.removeEventListener('toolbox:clear-feedback', clear)
+  }, [dismiss])
   const toast = useCallback((input: ToastInput) => {
     const { text, action, durationMs } = typeof input === 'string' ? { text: input } : input
     const id = ++serial.current

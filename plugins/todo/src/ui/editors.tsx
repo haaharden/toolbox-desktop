@@ -184,15 +184,21 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
           </select>
         </label>
         <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">所属时期
-          <select name="stage" defaultValue={defaultStage}
+          <select name="stage" defaultValue={defaultStage === 'next' ? 'later' : defaultStage}
             className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
-            <option value="now">现在（当下主战）</option>
-            <option value="next">之后（下一阶段）</option>
-            <option value="later">未来（长期储备）</option>
+            <option value="now">当前</option>
+            <option value="later">未来</option>
             <option value="">未挂树（草稿池）</option>
           </select>
         </label>
       </div>}
+      {!state.settings.tasksFolded && <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">规划分组
+        <select name="planGroup" defaultValue={item?.planGroup ?? (state.settings.lifeOnly ? 'personal' : 'company')}
+          className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
+          <option value="company">公司</option>
+          <option value="personal">个人</option>
+        </select>
+      </label>}
       {isSubThemeCreate && parentChoices.length > 0 && <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">归属主题 / 子主题
         <select name="parentId" defaultValue={defaultParent || parentChoices[0]?.id || ''}
           className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
@@ -220,9 +226,11 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
         title: formText(form, 'title'),
         note: formText(form, 'note'),
         parentId: isRootThemeCreate ? null : chosenParent,
+        ...(formText(form, 'planGroup') === 'personal' ? { planGroup: 'personal' }
+          : item?.planGroup && formText(form, 'planGroup') === 'company' ? { planGroup: 'company' } : {}),
         ...(isSubThemeCreate ? { pinned: true, stage: null } : {}),
         ...(isRootThemeCreate ? { stage: null } : {}),
-        ...(!isRootThemeCreate && !isSubThemeCreate ? { stage: stageRaw || null, weight: item?.weight ?? 'secondary' } : {}),
+        ...(!isRootThemeCreate && !isSubThemeCreate ? { stage: stageRaw === 'later' && item?.stage === 'next' ? 'next' : stageRaw || null, weight: item?.weight ?? 'secondary' } : {}),
         ...((isRootThemeCreate || isSubThemeCreate) && colorRaw ? { color: colorRaw } : {}),
         rewardPoints: isRootThemeCreate || isSubThemeCreate ? 0 : (formNumber(form, 'rewardPoints') ?? 0),
       })

@@ -13,7 +13,7 @@ const quiet = 'm-0 text-[12px] leading-relaxed text-[var(--tb-muted)]'
 const row = 'flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2'
 const compact = '!min-h-7 !px-2.5 !py-1 !text-[12px]'
 const separator = 'border-0 border-t border-solid border-[var(--tb-border)]'
-const hint: Record<string, string> = { todo: '任务、规划、思考与积分流水', habits: '习惯打卡、反思内容与提醒时间', meals: '餐次、原图和饮食分析' }
+const hint: Record<string, string> = { todo: '任务、规划、思考与积分流水', habits: '习惯打卡、反思内容与提醒时间', meals: '餐次、原图和饮食分析', symptoms: '独立记录，仅同步数据，不导出可读明细' }
 const icons: Record<string, HostIconName> = { todo: 'check-square', habits: 'calendar', meals: 'utensils' }
 
 function History({ groups, disabled, restore }: {
@@ -34,7 +34,7 @@ function History({ groups, disabled, restore }: {
         <span className="flex flex-wrap gap-x-2">{group.title}<time className={quiet}>{when(item.time)}</time></span>
         <Button className={compact} disabled={disabled} onClick={() => setPreview(key)}>预览恢复</Button>
         {preview === key && <div className="w-full rounded-lg bg-[var(--tb-surface-subtle)] p-3">
-          <p className="m-0 mb-2 leading-relaxed [overflow-wrap:anywhere]">{item.detail}。恢复前会再次备份，并将这个版本同步到已连接设备。</p>
+          <p className="m-0 mb-2 leading-relaxed [overflow-wrap:anywhere]">{item.detail && item.detail + '。'}恢复前会再次备份，并将这个版本同步到已连接设备。</p>
           <Button className={compact} onClick={() => setPreview(undefined)}>取消</Button>{' '}
           <Button className={compact} disabled={disabled} onClick={() => { restore(group.id, item.digest); setPreview(undefined) }}>确认恢复</Button>
         </div>}
@@ -68,6 +68,10 @@ export function CloudSettings({ state }: { state: CloudState }) {
     setReview(!!state.consent && !needsLogin)
     setChosen(!state.switching && selectionKey ? selectionKey.split(',') : [])
   }, [accountTag, state.consent, state.switching, needsLogin, selectionKey])
+  if (state.restricted) return <section className="flex items-center gap-3 p-4 text-sm">
+    <span>切换至全部后可管理同步分组与备份</span>
+    {connected && <Button disabled={saving || !!running} onClick={() => command('sync')}>立即同步</Button>}
+  </section>
   const busy = saving || authorizing || !!running
   const unlocked = connected && !needsLogin && !authorizing
   const failures = ready.filter(r => r.error)

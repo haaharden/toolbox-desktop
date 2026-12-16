@@ -1,3 +1,5 @@
+import { silent } from '../../apps/host/src/main/runMode'
+import { assertSilent, verifySilentWindows } from './silentWindows'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
@@ -23,13 +25,15 @@ async function run() {
   writeFileSync(join(data, 'plugins-state.json'), '{"sample":false}')
   copyFileSync(resolve('apps/host/dist/icon.png'), join(import.meta.dirname, 'icon.png'))
   app.setPath('userData', data)
+  app.setPath('sessionData', data)
   const host = await launch([{ manifest: sampleManifest, load: () => import('./sample/main') }])
   assert(host)
   const { manager, win: { window } } = host
   const contents = window.webContents
   const rendererErrors: string[] = []
   contents.on('console-message', ({ level, message }) => { if (level === 'error') rendererErrors.push(message) })
-  assert.equal(window.isVisible(), true)
+  if (silent) assertSilent(window)
+  else assert.equal(window.isVisible(), true)
   assert.equal(window.isAlwaysOnTop(), false)
   assert.equal(window.getBackgroundColor().toLowerCase(), '#151513')
   const bounds = window.getNormalBounds()
@@ -39,12 +43,15 @@ async function run() {
   assert(Math.abs(bounds.x - centeredX) <= 1 && Math.abs(bounds.y - centeredY) <= 1, 'restore bounds should be centered within one DIP of rounding')
   const savedBounds = () => JSON.parse(readFileSync(windowFile, 'utf8'))
   if (process.platform === 'win32') {
-    const handle = window.getNativeWindowHandle()
-    const hwnd = handle.length === 8 ? handle.readBigUInt64LE() : handle.readUInt32LE()
-    const script = `Add-Type -Name ToolboxSmoke -Namespace Native -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern int GetWindowLong(System.IntPtr hwnd, int index);'; [Native.ToolboxSmoke]::GetWindowLong([IntPtr] ${hwnd}, -20)`
-    const extendedStyle = Number(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true }).trim())
-    assert(Number.isInteger(extendedStyle))
-    assert.equal(extendedStyle & 0x80, 0, 'the taskbar window must not have WS_EX_TOOLWINDOW')
+    if (!silent) {
+      const handle = window.getNativeWindowHandle()
+      const hwnd = handle.length === 8 ? handle.readBigUInt64LE() : handle.readUInt32LE()
+      const script = `Add-Type -Name ToolboxSmoke -Namespace Native -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern int GetWindowLong(System.IntPtr hwnd, int index);'; [Native.ToolboxSmoke]::GetWindowLong([IntPtr] ${hwnd}, -20)`
+      const extendedStyle = Number(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true }).trim())
+      assert(Number.isInteger(extendedStyle))
+      assert.equal(extendedStyle & 0x80, 0, 'the taskbar window must not have WS_EX_TOOLWINDOW')
+    }
+
     assert.equal(await desktopCipher.isEncryptionAvailable(), true)
     const secrets = new SecretStore(join(data, 'secrets'), desktopCipher).forPlugin('sample')
     await secrets.set('fixture', 'smoke-only')
@@ -83,25 +90,35 @@ async function run() {
     && topbarGeometry.hasNav && topbarGeometry.hasPluginsBtn && topbarGeometry.hasSettingsBtn, JSON.stringify(topbarGeometry))
   assert.equal(await runJS('typeof window.require === "undefined" && typeof window.toolboxHost.ipcRenderer === "undefined"'), true)
   assert.equal(window.isMinimized(), false)
-  await Promise.all([next('minimize'), click('最小化')])
-  assert.equal(window.isMinimized(), true)
-  const restored = next('restore')
-  app.emit('second-instance', {}, [], process.cwd(), {})
-  await restored
-  assert.equal(window.isVisible(), true)
-  assert.equal(window.isMinimized(), false)
-  window.emit('blur')
-  assert.equal(window.isVisible(), true)
+  if (!silent) {
+    await Promise.all([next('minimize'), click('最小化')])
+    assert.equal(window.isMinimized(), true)
+    const restored = next('restore')
+    app.emit('second-instance', {}, [], process.cwd(), {})
+    await restored
+    assert.equal(window.isVisible(), true)
+    assert.equal(window.isMinimized(), false)
+    window.emit('blur')
+    assert.equal(window.isVisible(), true)
 
-  await Promise.all([next('maximize'), click('最大化')])
-  await until(button('还原') + ' !== null')
-  assert.deepEqual(await state(), { maximized: true, fullscreen: false })
-  await setTimeout(300)
-  assert.deepEqual(savedBounds(), { ...bounds, maximized: true })
-  await Promise.all([next('unmaximize'), click('还原')])
-  await until(button('最大化') + ' !== null')
-  assert.deepEqual(window.getNormalBounds(), bounds)
-  assert.deepEqual(await state(), { maximized: false, fullscreen: false })
+    await Promise.all([next('maximize'), click('最大化')])
+    await until(button('还原') + ' !== null')
+    assert.deepEqual(await state(), { maximized: true, fullscreen: false })
+    await setTimeout(300)
+    assert.deepEqual(savedBounds(), { ...bounds, maximized: true })
+    await Promise.all([next('unmaximize'), click('还原')])
+    await until(button('最大化') + ' !== null')
+    assert.deepEqual(window.getNormalBounds(), bounds)
+    assert.deepEqual(await state(), { maximized: false, fullscreen: false })
+  } else {
+    await click('最小化')
+    app.emit('second-instance', {}, [], process.cwd(), {})
+    await click('最大化')
+    await click('全屏 (F11)')
+    await runJS('Promise.all([window.toolboxHost.show(), window.toolboxHost.toggle()])')
+    assertSilent(window)
+    assert.deepEqual(await state(), { maximized: false, fullscreen: false })
+  }
 
   const activate = manager.activate.bind(manager)
   let allowActivation!: () => void
@@ -128,35 +145,37 @@ async function run() {
   assert.equal(await runJS('getComputedStyle(document.querySelector("main")).overflowY'), 'auto')
   await until(button('Sample Plugin 3') + ' !== null')
 
-  await Promise.all([next('enter-full-screen'), click('全屏 (F11)')])
-  await until(button('退出全屏 (F11)') + ' !== null')
-  assert.equal(window.isFullScreen(), true)
-  assert.deepEqual(await state(), { maximized: false, fullscreen: true })
-  await setTimeout(300)
-  assert.deepEqual(savedBounds(), { ...bounds, maximized: false })
-  await runJS(sample + '.querySelector("button").focus()')
-  contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
-  contents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' })
-  assert.equal(window.isDestroyed(), false)
-  const leftFullscreen = next('leave-full-screen')
-  contents.sendInputEvent({ type: 'keyDown', keyCode: 'F11' })
-  contents.sendInputEvent({ type: 'keyUp', keyCode: 'F11' })
-  await leftFullscreen
-  await until(button('全屏 (F11)') + ' !== null')
-  assert.equal(window.isFullScreen(), false)
-  assert.deepEqual(window.getNormalBounds(), bounds)
-  assert.deepEqual(await state(), { maximized: false, fullscreen: false })
+  if (!silent) {
+    await Promise.all([next('enter-full-screen'), click('全屏 (F11)')])
+    await until(button('退出全屏 (F11)') + ' !== null')
+    assert.equal(window.isFullScreen(), true)
+    assert.deepEqual(await state(), { maximized: false, fullscreen: true })
+    await setTimeout(300)
+    assert.deepEqual(savedBounds(), { ...bounds, maximized: false })
+    await runJS(sample + '.querySelector("button").focus()')
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' })
+    assert.equal(window.isDestroyed(), false)
+    const leftFullscreen = next('leave-full-screen')
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'F11' })
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'F11' })
+    await leftFullscreen
+    await until(button('全屏 (F11)') + ' !== null')
+    assert.equal(window.isFullScreen(), false)
+    assert.deepEqual(window.getNormalBounds(), bounds)
+    assert.deepEqual(await state(), { maximized: false, fullscreen: false })
 
-  await Promise.all([next('maximize'), click('最大化')])
-  await Promise.all([next('enter-full-screen'), click('全屏 (F11)')])
-  await until(button('退出全屏 (F11)') + ' !== null')
-  await setTimeout(300)
-  assert.deepEqual(savedBounds(), { ...bounds, maximized: true })
-  await Promise.all([next('leave-full-screen'), click('退出全屏 (F11)')])
-  await until(button('还原') + ' !== null && !' + button('还原') + '.disabled')
-  assert.deepEqual(await state(), { maximized: true, fullscreen: false })
-  await Promise.all([next('unmaximize'), click('还原')])
-  assert.deepEqual(window.getNormalBounds(), bounds)
+    await Promise.all([next('maximize'), click('最大化')])
+    await Promise.all([next('enter-full-screen'), click('全屏 (F11)')])
+    await until(button('退出全屏 (F11)') + ' !== null')
+    await setTimeout(300)
+    assert.deepEqual(savedBounds(), { ...bounds, maximized: true })
+    await Promise.all([next('leave-full-screen'), click('退出全屏 (F11)')])
+    await until(button('还原') + ' !== null && !' + button('还原') + '.disabled')
+    assert.deepEqual(await state(), { maximized: true, fullscreen: false })
+    await Promise.all([next('unmaximize'), click('还原')])
+    assert.deepEqual(window.getNormalBounds(), bounds)
+  }
 
   await runJS(sample + '?.querySelector("button").click()')
   await until(sample + '?.textContent.includes(' + JSON.stringify('Count 1{"activations":1,"api":1}replyAPI 1') + ')')
@@ -199,7 +218,7 @@ async function run() {
   for (const path of ['/main.mjs', '/preload.cjs', '/assets/%2e%2e%2fsettings.json']) {
     assert.equal(await runJS('fetch(' + JSON.stringify('toolbox://host' + path) + ').then(response => response.status)'), 404)
   }
-  console.log('Electron ' + process.versions.electron + ' | taskbar window, minimize and restore, maximize, F11 fullscreen, bounds, theme, plugin keep-alive, compiled UI/RPC, one stylesheet and protocol isolation passed')
+  console.log('Electron ' + process.versions.electron + (silent ? ' | offscreen window' : ' | taskbar window, minimize and restore, maximize, F11 fullscreen') + ', bounds, theme, plugin keep-alive, compiled UI/RPC, one stylesheet and protocol isolation passed')
   const stop = manager.stop.bind(manager)
   let stopped = false
   manager.stop = async () => { await stop(); stopped = true }
@@ -214,5 +233,7 @@ async function run() {
   await Promise.all([next('closed'), click('关闭并退出')])
 }
 
+assert(process.argv.includes('--toolbox-smoke'))
+verifySilentWindows()
 const smoke = process.argv.includes('--focus-hud-smoke') ? focusHudSmoke : process.argv.includes('--todo-smoke') ? todoSmoke : run
 void smoke().catch(error => { console.error(error); app.exit(1) })

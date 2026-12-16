@@ -12,8 +12,10 @@ import { Points, Thinking } from './domains'
 import { PlanDrawer, TodoDrawer } from './drawer'
 import { Edit } from './editors'
 import { Icon } from './icons'
-import { domains, type Domain } from './navigation'
+import { ModeSwitch, type Mode } from './ModeSwitch'
+import { available, domains, type Domain } from './navigation'
 import { Plans } from './plans'
+import { hiddenIds, visibleState } from '../contracts/visibility'
 import { Reflections } from './reflections'
 import { errorText } from './shared'
 import type { Call, DrawerTarget, Editor } from './shared'
@@ -85,9 +87,11 @@ function isEditableTarget(target: EventTarget | null) {
 const railControl = 'flex min-h-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent p-0 font-[inherit] text-[13px] text-[var(--tb-muted)] transition-colors hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] disabled:cursor-default disabled:opacity-45'
 
 function WorkspaceNav({
-  state, domain, choose, onManualSync, onOpenPalette,
+  state, domain, choose, onManualSync, onOpenPalette, mode, onMode,
   sidebarWidth, collapsed, onToggleCollapsed, dragging, onResizeStart, onResizeReset, onResizeStep,
 }: {
+  mode: Mode
+  onMode: (mode: Mode) => void
   state?: Snapshot
   domain: Domain
   choose: (id: Domain) => void
@@ -126,7 +130,7 @@ function WorkspaceNav({
     (collapsed ? 'min-[840px]:w-9 min-[840px]:px-0' : 'min-[840px]:w-full min-[840px]:justify-start min-[840px]:px-3')
 
   return <aside data-todo-sidebar data-sidebar-collapsed={collapsed} style={sidebarStyle}
-    className={'relative grid min-w-0 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 gap-y-1.5 border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-rail)] px-3 py-2 min-[840px]:flex min-[840px]:min-h-0 min-[840px]:w-[var(--todo-sidebar-w)] min-[840px]:flex-col min-[840px]:gap-4 min-[840px]:border-r min-[840px]:border-b-0 min-[840px]:py-4 ' +
+    className={'relative grid min-w-0 shrink-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-1 gap-y-1.5 border-0 border-b border-solid border-[var(--tb-border)] bg-[var(--tb-rail)] px-3 py-2 min-[840px]:flex min-[840px]:min-h-0 min-[840px]:w-[var(--todo-sidebar-w)] min-[840px]:flex-col min-[840px]:gap-4 min-[840px]:border-r min-[840px]:border-b-0 min-[840px]:py-4 ' +
       (collapsed ? 'min-[840px]:px-1.5' : 'min-[840px]:items-stretch')}>
     <div className={'group/search flex min-w-0 shrink-0 items-center rounded-[9px] bg-[var(--tb-nav-hover)] [-webkit-app-region:no-drag] ' +
       (collapsed ? 'min-[840px]:flex-col min-[840px]:gap-1 min-[840px]:bg-transparent' : '')}>
@@ -145,8 +149,9 @@ function WorkspaceNav({
       </button>
     </div>
 
+    {state && <ModeSwitch mode={mode} collapsed={collapsed} change={onMode} />}
     <nav aria-label="待办主导航" className="order-last col-span-full grid w-full min-w-0 grid-cols-7 gap-1 min-[840px]:order-none min-[840px]:min-h-0 min-[840px]:grid-cols-1 min-[840px]:overflow-y-auto min-[840px]:[scrollbar-width:none]">
-      {orderedDomains.map(({ id, title }) => {
+      {orderedDomains.filter(item => available(item.id, state?.settings)).map(({ id, title }) => {
         const active = id === domain
         const isDraggingNav = navSortable.isDragging(id)
         return <div key={id} className={'relative min-w-0 ' + (isDraggingNav ? 'opacity-45' : '')} {...navSortable.itemProps(id)}>
@@ -186,9 +191,28 @@ function WorkspaceNav({
   </aside>
 }
 
-export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
-  const [state, setState] = useState<Snapshot>()
-  const [domain, setDomain] = useState<Domain>('tasks')
+export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIProps) {
+  const [snapshot, setState] = useState<Snapshot>()
+  const [requested, setDomain] = useState<Domain>('tasks')
+  const [switching, setSwitching] = useState<Mode>()
+  const confirmed: Mode = snapshot?.settings.tasksFolded ? 'work' : snapshot?.settings.lifeOnly ? 'life' : 'both'
+  // Redact synchronously before the preferences write. Never blank the entire
+  // workspace or reveal more than the service's most recent projection.
+  const mode = switching && switching !== 'both' ? switching : confirmed
+  const state = useMemo(() => {
+    if (!snapshot || mode === confirmed) return snapshot
+    const settings = { ...snapshot.settings, tasksFolded: mode === 'work', lifeOnly: mode === 'life' }
+    return visibleState({ ...snapshot, settings, canUndo: false }, hiddenIds(snapshot.docs.todos, settings.lifeOnly))
+  }, [snapshot, mode, confirmed])
+  useLayoutEffect(() => {
+    if (switching === confirmed) setSwitching(undefined)
+  }, [confirmed, switching])
+  const activeMode = useRef(mode)
+  const toast = useCallback<PluginUIProps['toast']>((...args) => {
+    if (activeMode.current === mode) notify(...args)
+  }, [mode, notify])
+  const domain = available(requested, state?.settings) ? requested : 'tasks'
+  const drafts = useRef(new Map<Mode, { text: string; reminder?: QuickReminder }>())
   const [range, setRange] = useState<TaskRange>('today')
   const [planSelected, setPlanSelected] = useState('')
   const [thoughtSelected, setThoughtSelected] = useState('')
@@ -269,7 +293,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
       writeSidebarWidth(next)
       return next
     })
-  }, [])
+  }, [state?.settings])
 
   const receive = useCallback((value: unknown) => {
     const next = value as Snapshot
@@ -289,12 +313,38 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
     return () => { mounted = false; unsubscribe() }
   }, [invoke, onEvent, receive])
 
+  useLayoutEffect(() => {
+    activeMode.current = mode
+    closeEditor()
+    closeDrawer()
+    setPaletteOpen(false)
+    setPlanSelected('')
+    setThoughtSelected('')
+    setDomain(current => available(current, state?.settings) ? current : 'tasks')
+    setDraft(drafts.current.get(mode)?.text ?? '')
+    setQuickReminder(drafts.current.get(mode)?.reminder)
+    window.dispatchEvent(new Event('toolbox:clear-feedback'))
+  }, [mode, closeDrawer, closeEditor])
+
+  // An item may become hidden while editing, including through a sync event.
+  // Unmount stale forms before paint and never reopen them on restore.
+  useLayoutEffect(() => {
+    if (!state || mode === 'both') return
+    const { todos, plans, habits } = state.docs.todos
+    const has = (kind: 'todo' | 'plan' | 'habit', id: string) =>
+      (kind === 'todo' ? todos : kind === 'plan' ? plans : habits).some(item => live(item) && item.id === id)
+    if (drawer && !has(drawer.kind, drawer.id)) closeDrawer()
+    if (editor && (editor.type === 'todo' || editor.type === 'plan' || editor.type === 'habit') &&
+      ((editor.id && !has(editor.type, editor.id)) || (editor.parent && !has(editor.type, editor.parent)))) closeEditor()
+  }, [state, editor, drawer, closeEditor, closeDrawer])
+
   const choose = useCallback((next: Domain) => {
+    if (!available(next, state?.settings)) return
     setDomain(current => {
       if (workspace.current) scrollByDomain.current[current] = workspace.current.scrollTop
       return next
     })
-  }, [])
+  }, [state?.settings])
 
   useEffect(() => onEvent('navigate', payload => {
     if (!payload || typeof payload !== 'object') return
@@ -416,13 +466,30 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
     openThought: (id: string) => { closeDrawer(); choose('thinking'); setThoughtSelected(id) },
   }), [state, choose, closeDrawer, call, focusQuickCapture, onManualSync])
 
+  function onMode(next: Mode) {
+    if (!state || mode === next || switching) return
+    // Assistive activation may invoke click without moving focus first.
+    rootRef.current?.querySelector<HTMLFormElement>('[data-focus-form]')?.requestSubmit()
+    const dirty = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input,textarea') ?? [])
+      .some(el => !el.hasAttribute('data-focus-editor') && el.type !== 'checkbox' && el.type !== 'hidden' && el.getAttribute('aria-label') !== '添加待办' &&
+        (el.value !== el.defaultValue || (el.value && (el.type === 'textarea' || el.type === 'text'))))
+    if (dirty && !window.confirm('切换会关闭当前编辑。放弃未保存的输入并切换？')) return
+    drafts.current.set(mode, { text: draft, reminder: quickReminder })
+    setSwitching(next)
+    closeDrawer()
+    closeEditor()
+    setPaletteOpen(false)
+    window.dispatchEvent(new Event('toolbox:clear-feedback'))
+    void call('configure', { tasksFolded: next === 'work', lifeOnly: next === 'life' }).catch(() => setSwitching(undefined))
+  }
+
   return <div ref={rootRef} className={'flex h-full min-h-full min-w-0 flex-col overflow-hidden bg-[var(--tb-bg)] font-[family-name:var(--tb-font)] min-[840px]:flex-row' + (dragging ? ' select-none cursor-col-resize' : '')} data-desk-todo>
     <WorkspaceNav {...{
-      state, domain, choose, onManualSync, sidebarWidth, collapsed, onToggleCollapsed, dragging,
+      state, domain, choose, mode: confirmed, onMode, onManualSync, sidebarWidth, collapsed, onToggleCollapsed, dragging,
       onResizeStart, onResizeReset, onResizeStep,
     }} onOpenPalette={() => setPaletteOpen(true)} />
 
-    <section ref={workspace} data-todo-workspace={domain}
+    <section key={mode} ref={workspace} data-todo-workspace={domain}
       onScroll={event => { scrollByDomain.current[domain] = event.currentTarget.scrollTop }}
       className="@container/workspace min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto scroll-smooth bg-[var(--tb-bg)] px-4 py-3.5 motion-reduce:scroll-auto min-[840px]:px-6 min-[840px]:py-4.5 min-[1200px]:px-8">
       <div className="mx-auto min-w-0 max-w-[1180px]">
@@ -439,7 +506,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
       {!error && !state && <p role="status" className="text-sm text-[var(--tb-muted)]">正在读取待办…</p>}
       {state && domain === 'tasks' && <Tasks {...{ state, call, input, toast, draft, range, focusRequest }} open={setEditor} openDrawer={setDrawer}
         onRange={setRange} onDraft={setDraft} selection={quickReminder} onReminder={setQuickReminder} manageReflections={() => choose('reflections')} manageRules={() => choose('points')} />}
-      {state && domain === 'plans' && <Plans {...{ state, call, toast }} selected={planSelected} onSelect={setPlanSelected} open={setEditor} openDrawer={setDrawer} />}
+      {state && domain === 'plans' && <Plans {...{ state, call, toast }} hideFocus={confirmed === 'work'} selected={planSelected} onSelect={setPlanSelected} open={setEditor} openDrawer={setDrawer} />}
       {state && domain === 'meals' && <Meals invoke={invoke} onEvent={onEvent} toast={toast} />}
       {state && domain === 'reflections' && <Reflections {...{ state, call, toast }} open={setEditor} />}
       {state && domain === 'thinking' && <Thinking {...{ state, call, toast }} open={setEditor} selected={thoughtSelected} onSelect={setThoughtSelected} />}
@@ -456,7 +523,7 @@ export default function DeskTodo({ invoke, onEvent, toast }: PluginUIProps) {
     {state && <CommandPalette open={paletteOpen} state={state} onClose={() => setPaletteOpen(false)} actions={paletteActions} />}
 
     {/* Modal Dialogs for Creation & Settings */}
-    {editor && state && <Edit key={[editor.type, editor.id, editor.parent, editor.date].join(':')}
+    {editor && state && !(mode === 'work' && ['adjustPoints', 'rule', 'reward'].includes(editor.type)) && <Edit key={[editor.type, editor.id, editor.parent, editor.date].join(':')}
       {...{ editor, state, call, toast }} close={closeEditor} />}
   </div>
 }

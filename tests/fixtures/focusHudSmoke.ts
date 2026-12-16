@@ -1,3 +1,5 @@
+import { silent } from '../../apps/host/src/main/runMode'
+import { assertSilent } from './silentWindows'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
@@ -50,6 +52,7 @@ export async function focusHudSmoke() {
   const pluginData = join(data, 'plugins', 'todo', 'data')
   mkdirSync(pluginData, { recursive: true })
   app.setPath('userData', data)
+  app.setPath('sessionData', data)
   const startedAt = Date.now() - 4345_000
   writeFileSync(join(data, 'settings.json'), JSON.stringify({ theme: 'dark', accelerator: 'Ctrl+Alt+Shift+F9' }))
   writeFileSync(join(pluginData, 'settings.json'), JSON.stringify({
@@ -68,16 +71,20 @@ export async function focusHudSmoke() {
       return true
     })()`), 'enabled ' + label)
   }
-  const getHud = () => BrowserWindow.getAllWindows().find(w => w !== main && w.isVisible())
-  async function visibleHud() {
-    await until(() => !!getHud(), 'visible window')
+  const getHud = () => BrowserWindow.getAllWindows().find(w => w !== main && (silent ? !w.webContents.isLoading() : w.isVisible()))
+  async function renderedHud() {
+    await until(async () => {
+      const candidate = getHud()
+      return candidate && await candidate.webContents.executeJavaScript('!!document.querySelector("[role=timer]")')
+    }, 'rendered HUD')
+    if (silent) assertSilent(getHud()!)
     return getHud()!
   }
-  let hud = await visibleHud()
+  let hud = await renderedHud()
   const js = (script: string) => hud.webContents.executeJavaScript(script)
   const tap = async (selector: string) => {
     // Use the button location to exercise DOM hit testing and the real preload.
-    hud.focus()
+    if (!silent) hud.focus()
     const rect = await js('document.querySelector(' + JSON.stringify(selector) + ').getBoundingClientRect().toJSON()')
     const point = { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) }
     hud.webContents.sendInputEvent({ type: 'mouseMove', ...point })
@@ -116,13 +123,13 @@ export async function focusHudSmoke() {
     assert(!image.isEmpty())
     await writeFile(join(resolve(shotDir), name + '.png'), image.toPNG())
   }
-  assert(hud.isAlwaysOnTop() && hud.isResizable())
+  assert(hud.isAlwaysOnTop() === !silent && hud.isResizable())
   assert(!hud.isFocused(), 'automatically showing the HUD must preserve focus')
   assert.equal(await js('typeof window.toolboxHost + "/" + typeof window.require'), 'undefined/undefined')
   assert.match(await js('document.querySelector("[role=timer]").textContent'), /^1:12:\d\d$/)
   await assert.rejects(js('window.focusHud.setPresetSize("XL")'), /无效/)
   await hover(false)
-  await checkNativeFrame(hud)
+  if (!silent) await checkNativeFrame(hud)
   for (const theme of ['dark', 'light']) {
     await mainJS(`window.toolboxHost.updateSettings({theme: '${theme}'})`)
     await until(() => js(`getComputedStyle(document.documentElement).colorScheme === '${theme}'`), theme)
@@ -148,9 +155,15 @@ export async function focusHudSmoke() {
     await hover(true)
     await checkLayout(true)
   }
-  main.minimize()
+  if (!silent) main.minimize()
+  const show = host.win.show
+  let recalled = false
+  host.win.show = () => { recalled = true; show() }
   await tap('[aria-label="回到主窗口"]')
-  await until(() => main.isVisible() && !main.isMinimized(), 'restore main')
+  await until(() => recalled, 'return to main IPC')
+  host.win.show = show
+  if (silent) assertSilent(main)
+  else await until(() => main.isVisible() && !main.isMinimized(), 'restore main')
   await hover(true)
   const previous = hud.getBounds()
   await tap('[aria-label="隐藏浮窗"]')
@@ -162,7 +175,7 @@ export async function focusHudSmoke() {
   }, 'saved geometry')
   await until(() => mainJS(`!![...document.querySelectorAll('[data-standalone-focus] button')].find(b => b.textContent.includes('显示浮窗'))`), 'recall button')
   await mainJS(`[...document.querySelectorAll('[data-standalone-focus] button')].find(b => b.textContent.includes('显示浮窗')).click()`)
-  hud = await visibleHud()
+  hud = await renderedHud()
   const restored = hud.getBounds()
   const { workArea } = screen.getDisplayMatching(previous)
   assert.equal(restored.width, previous.width)
@@ -174,15 +187,15 @@ export async function focusHudSmoke() {
   await until(() => hud.isDestroyed(), 'stop in HUD')
   assert.equal((await snapshot()).settings.focusTracker.runningStartedAt, null)
   await clickFocus('开始专注')
-  hud = await visibleHud()
+  hud = await renderedHud()
   assert.match(await js('document.querySelector("[role=timer]").textContent'), /^00:\d\d$/)
   await clickFocus('停止专注')
   await until(() => hud.isDestroyed(), 'stop in main')
   await clickFocus('开始专注')
-  hud = await visibleHud()
+  hud = await renderedHud()
   const closed = once(main, 'closed', { signal: AbortSignal.timeout(5000) })
   main.close()
   await closed
   assert(hud.isDestroyed(), 'closing the main window must synchronously destroy the HUD')
-  console.log('Focus HUD | native window, live themes, six preset views, free sizing, hover controls, recall, session stop and main-window teardown passed')
+  console.log('Focus HUD | ' + (silent ? 'offscreen' : 'native window') + ', live themes, six preset views, free sizing, hover controls, recall, session stop and main-window teardown passed')
 }

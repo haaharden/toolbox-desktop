@@ -3,7 +3,23 @@ import type { Plan } from '../model'
 import { sortByOrder } from './dnd'
 import { appendGroup } from './shared'
 
-export type StageId = 'now' | 'next' | 'later'
+export type StageId = 'now' | 'later'
+export const planPeriod = (stage: Plan['stage']) => stage === 'next' ? 'later' : stage
+
+// A shared theme may contain work and personal plans. Include just the paths
+// needed by this group, without changing the stored parent links.
+export function currentBranches(tree: PlanTreeIndex, belongs: (row: Plan) => boolean) {
+  const paths = new Set<string>()
+  for (const row of tree.byId.values()) {
+    if (!belongs(row) || (!tree.isContainer(row) && row.stage !== 'now')) continue
+    let cursor: Plan | undefined = row
+    while (cursor && !paths.has(cursor.id)) {
+      paths.add(cursor.id)
+      cursor = cursor.parentId ? tree.byId.get(cursor.parentId) : undefined
+    }
+  }
+  return paths
+}
 
 export function isRootTheme(plan: Plan): boolean {
   return plan.parentId === null && !plan.stage && !plan.weight
@@ -28,7 +44,9 @@ export interface PlanTreeIndex {
 }
 
 export function sortManualPlans(items: Plan[]): Plan[] {
-  return sortByOrder(items).sort((a, b) => Number(planDone(a)) - Number(planDone(b)))
+  return sortByOrder(items).sort((a, b) =>
+    Number(planDone(a)) - Number(planDone(b)) ||
+    (a.sortOrder === b.sortOrder ? Number(b.stage === 'next') - Number(a.stage === 'next') : 0))
 }
 
 export function buildPlanTree(plans: Plan[]): PlanTreeIndex {
@@ -77,7 +95,7 @@ export function buildPlanTree(plans: Plan[]): PlanTreeIndex {
 
   const directTasks = (parentId: string, stage?: StageId) => {
     const items = (childrenByParent.get(parentId) ?? []).filter(
-      item => !isSubTheme(item) && (stage === undefined || item.stage === stage),
+      item => !isSubTheme(item) && (stage === undefined || planPeriod(item.stage) === stage),
     )
     return sortManualPlans(items)
   }
@@ -91,7 +109,7 @@ export function buildPlanTree(plans: Plan[]): PlanTreeIndex {
       for (const child of childrenByParent.get(id) ?? []) {
         if (isSubTheme(child)) {
           walk(child.id)
-        } else if (stage === undefined || child.stage === stage) {
+        } else if (stage === undefined || planPeriod(child.stage) === stage) {
           out.push(child)
         }
       }

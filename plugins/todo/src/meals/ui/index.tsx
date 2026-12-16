@@ -7,7 +7,9 @@ import { Icon } from '../../ui/icons'
 import { errorText, muted } from '../../ui/shared'
 import { mealLabels, type Meal } from '../shared'
 import { MealDialog, type Entry } from './dialog'
-import { dateLabel, journal, localDay, mealTime } from './format'
+import { dateLabel, localDay } from './format'
+import { newSymptom, SymptomDialog, timeline } from './Symptoms'
+import type { Symptom } from '../../symptoms/shared'
 import { Thumbnail } from './photo'
 
 const daysPerPage = 5
@@ -20,7 +22,7 @@ function DayHeading({ day, today, count }: { day: string; today: string; count: 
       {prefix && <span className={'text-[13px] ' + (day === today ? 'text-[var(--tb-warm)]' : 'font-medium text-[var(--tb-muted)]')}>{prefix}</span>}
       <time dateTime={day}>{label}</time>
     </h2>
-    <span className="text-[12.5px] text-[var(--tb-muted)]">{weekday} · {count} 餐</span>
+    <span className="text-[12.5px] text-[var(--tb-muted)]">{weekday} · {count} 条</span>
     <span aria-hidden="true" className="ml-1 h-px min-w-4 flex-1 bg-[var(--tb-border)]" />
   </header>
 }
@@ -34,7 +36,6 @@ function MealTile({ meal, invoke, open }: Pick<PluginUIProps, 'invoke'> & { meal
     <span className="grid min-w-0 flex-1 gap-1">
       <span className="flex flex-wrap items-baseline gap-x-2">
         <strong className="text-[14px] font-semibold leading-5">{mealLabels[meal.mealType]}</strong>
-        <time className="text-[12px] text-[var(--tb-muted)] tabular-nums">{mealTime(meal)}</time>
       </span>
       {(note || summary) && <span title={note || summary || undefined} className="line-clamp-2 text-[12.5px] leading-[18px] text-[var(--tb-muted)] [overflow-wrap:anywhere]">{note || summary}</span>}
       {analysis && <span className="flex min-w-0 items-center gap-1 text-[11.5px] text-[var(--tb-warm)]">
@@ -99,13 +100,25 @@ export function Meals({ invoke, onEvent, toast }: Pick<PluginUIProps, 'invoke' |
   const [guide, setGuide] = useState<DietGuideData>({ version: 1, recipes: [], items: [] })
   const [dietRev, refreshDiet] = useState(0)
   const [error, setError] = useState('')
-  const [day, setDay] = useState('')
+  const [selectedDay, setDay] = useState<string>()
+  const [today, setToday] = useState(() => localDay(new Date()))
+  const day = selectedDay ?? today
+  useEffect(() => {
+    const update = () => setToday(localDay(new Date()))
+    const timer = window.setInterval(update, 30_000)
+    window.addEventListener('focus', update)
+    return () => { clearInterval(timer); window.removeEventListener('focus', update) }
+  }, [])
+  const [symptoms, setSymptoms] = useState<Symptom[]>([])
+  const [symptom, setSymptom] = useState<Symptom>()
+  const [kind, setKind] = useState('全部')
   const [page, setPage] = useState(0)
   const [entry, setEntry] = useState<Entry>()
   const [webhookOpen, setWebhookOpen] = useState(false)
   const [revision, refresh] = useState(0)
   const top = useRef<HTMLDivElement>(null)
   useEffect(() => onEvent('mealsChanged', () => refresh(n => n + 1)), [onEvent])
+  useEffect(() => onEvent('symptomsChanged', () => refresh(n => n + 1)), [onEvent])
   useEffect(() => onEvent('dietChanged', () => refreshDiet(n => n + 1)), [onEvent])
   useEffect(() => {
     let live = true
@@ -116,10 +129,11 @@ export function Meals({ invoke, onEvent, toast }: Pick<PluginUIProps, 'invoke' |
   }, [invoke, dietRev])
   useEffect(() => {
     let live = true
-    void invoke('listMeals').then(data => {
+    void Promise.all([invoke('listMeals'), invoke('listSymptoms')]).then(([data, rows]) => {
       if (!live) return
       const next = data as Meal[]
       setItems(next)
+      setSymptoms(rows as Symptom[])
       setError('')
       // Live details follow sync. Keep the edit/delete revision frozen so conflicts preserve drafts.
       setEntry(current => {
@@ -131,26 +145,27 @@ export function Meals({ invoke, onEvent, toast }: Pick<PluginUIProps, 'invoke' |
     return () => { live = false }
   }, [invoke, revision])
 
-  const today = localDay(new Date())
-  const days = useMemo(() => journal(items ?? [], day), [items, day])
+  const days = useMemo(() => timeline(items ?? [], symptoms, day, kind), [items, symptoms, day, kind])
   const pages = Math.ceil(days.length / daysPerPage)
   const current = Math.min(page, Math.max(0, pages - 1))
   const visible = days.slice(current * daysPerPage, (current + 1) * daysPerPage)
-  // Align each day's meals to the same columns, retaining compact widths even on a single-meal day.
-  const columns = Math.min(5, Math.max(3, ...visible.map(group => group.meals.length)))
-  const tileWidth = 'max(184px, calc((100% - ' + (columns - 1) * 12 + 'px) / ' + columns + '))'
+  function step(offset: number) {
+    const date = new Date((day || today) + 'T12:00')
+    date.setDate(date.getDate() + offset)
+    filter(localDay(date))
+  }
   function changePage(next: number) {
     setPage(next)
     top.current?.scrollIntoView({ block: 'start', behavior: 'instant' })
   }
-  function filter(date: string) { setDay(date); changePage(0) }
+  function filter(date: string) { setDay(date === localDay(new Date()) ? undefined : date); changePage(0) }
   const menuCount = guide.recipes.length + guide.items.filter(i => i.kind !== 'minefield').length
   const minefieldCount = guide.items.filter(i => i.kind === 'minefield').length
   return <div data-meals-view ref={top} className="mx-auto w-full min-w-0 max-w-[1100px] text-[var(--tb-text)]">
     <header className="sticky top-0 z-10 mb-3 flex flex-wrap items-center gap-x-3 gap-y-2.5 bg-[var(--tb-bg)] pt-1 pb-3">
       <div className="mr-auto flex flex-wrap items-center gap-3">
-        <h1 className="m-0 font-[family-name:var(--tb-display)] text-[19px] font-semibold tracking-[-0.015em]">饮食</h1>
-        <div role="tablist" aria-label="饮食视图" className="inline-flex gap-0.5 rounded-[9px] bg-[var(--tb-surface-2)] p-0.5">
+        <h1 className="m-0 font-[family-name:var(--tb-display)] text-[19px] font-semibold tracking-[-0.015em]">SIBO</h1>
+        <div role="tablist" aria-label="SIBO 视图" className="inline-flex gap-0.5 rounded-[9px] bg-[var(--tb-surface-2)] p-0.5">
           {([
             ['log', '记录'],
             ['menu', menuCount > 0 ? `菜单库 ${menuCount}` : '菜单库'],
@@ -163,16 +178,21 @@ export function Meals({ invoke, onEvent, toast }: Pick<PluginUIProps, 'invoke' |
       </div>
 
       {tab === 'log' && <>
-        <div className="order-last flex max-w-full basis-full flex-wrap items-center gap-2 min-[600px]:order-none min-[600px]:basis-auto">
-          <div role="group" aria-label="日期范围" className="flex gap-0.5 rounded-[9px] bg-[var(--tb-surface-2)] p-0.5">
-            <button type="button" data-meal-all className={filterButton} aria-pressed={!day} onClick={() => filter('')}>全部</button>
-            <button type="button" data-meal-today className={filterButton} aria-pressed={day === today} onClick={() => filter(localDay(new Date()))}>今天</button>
+        <Button tone="quiet" data-meal-webhook title="饮食分析 Webhook" aria-label="饮食分析 Webhook" onClick={() => setWebhookOpen(true)}><Icon name="spark" /></Button>
+        <Button data-add-meal disabled={day > today} onClick={() => setEntry({ day: selectedDay ?? '', mode: 'edit' })}><Icon name="meals" />记饮食</Button>
+        <Button tone="warm" data-add-symptom onClick={() => setSymptom(newSymptom(selectedDay ?? ''))}><Icon name="pulse" />记症状</Button>
+        <div className="flex basis-full flex-wrap items-center gap-2">
+          <Button tone="quiet" aria-label="前一天" onClick={() => step(-1)}><Icon name="back" /></Button>
+          <DatePicker clearable aria-label="按日期筛选" value={day} onChange={filter}
+            placeholder="全部日期" className="!w-[210px] !bg-[var(--tb-surface)]" />
+          <Button tone="quiet" aria-label="后一天" disabled={!day || day >= today} onClick={() => step(1)}><Icon name="chevron" /></Button>
+          <button type="button" data-meal-today className={filterButton} aria-pressed={day === today} onClick={() => filter(localDay(new Date()))}>今天</button>
+          <button type="button" data-meal-all className={filterButton} aria-pressed={!day} onClick={() => filter('')}>全部日期</button>
+          <div role="group" aria-label="记录类型" className="ml-auto flex gap-0.5 rounded-[9px] bg-[var(--tb-surface-2)] p-0.5">
+            {['全部','饮食','症状'].map(v => <button key={v} className={filterButton} aria-pressed={kind === v}
+              onClick={() => { setKind(v); changePage(0) }}>{v}</button>)}
           </div>
-          <DatePicker compact clearable aria-label="按日期筛选" value={day} onChange={filter}
-            placeholder="选择日期" className="w-[126px] !bg-[var(--tb-surface)]" />
         </div>
-        <Button tone="quiet" data-meal-webhook title="饮食分析 Webhook" onClick={() => setWebhookOpen(true)}><Icon name="spark" />Webhook</Button>
-        <Button tone="warm" data-add-meal onClick={() => setEntry({ day, mode: 'edit' })}><Icon name="plus" />记录一餐</Button>
       </>}
     </header>
 
@@ -181,17 +201,32 @@ export function Meals({ invoke, onEvent, toast }: Pick<PluginUIProps, 'invoke' |
       : <>
         {error ? <div role="alert" className="flex items-center gap-2 text-sm text-[var(--tb-danger)]">
           {error}<Button onClick={() => refresh(n => n + 1)}>重试</Button></div>
-          : !items ? <div role="status" className={muted}>正在读取饮食记录…</div>
-          : !days.length ? <EmptyState title={day ? '当天还没有记录' : '还没有饮食记录'} icon={<Icon name="meals" className="size-5 text-[var(--tb-warm)]" />}
+          : !items ? <div role="status" className={muted}>正在读取记录…</div>
+          : !days.length ? <EmptyState title={day ? '当天还没有记录' : '还没有记录'} icon={<Icon name="meals" className="size-5 text-[var(--tb-warm)]" />}
             action={day ? <Button onClick={() => filter('')}>查看全部日期</Button>
               : <Button tone="quiet" onClick={() => invoke('openCloud').catch(err => setError(errorText(err)))}><Icon name="sync" />云同步设置</Button>} />
           : <div className="grid min-w-0 gap-5">
             {visible.map(group =>
               <section key={group.day} data-meal-day={group.day} className="grid min-w-0 gap-3">
-                <DayHeading day={group.day} today={today} count={group.meals.length} />
-                <div className="grid min-w-0 gap-[12px]" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, ' + tileWidth + '), 1fr))' }}>
-                  {group.meals.map(meal => <MealTile key={meal.id} meal={meal} invoke={invoke}
-                    open={() => setEntry({ meal, day, mode: 'view' })} />)}
+                <DayHeading day={group.day} today={today} count={group.rows.length} />
+                <div className="grid min-w-0">
+                  {group.rows.map(row =>
+                    <div key={'meal' in row ? row.meal.id : row.symptom.id}
+                      className="grid min-w-0 grid-cols-[46px_28px_minmax(0,1fr)] items-center gap-3">
+                      <time className="text-[14px] font-semibold tabular-nums">{row.time}</time>
+                      <span className="relative flex h-full items-center justify-center before:absolute before:inset-y-0 before:w-px before:bg-[var(--tb-border)]">
+                        <Icon name={'symptom' in row ? 'pulse' : 'meals'} className={'relative size-7 bg-[var(--tb-bg)] p-1 ' + ('symptom' in row ? 'text-[var(--tb-success)]' : 'text-[var(--tb-warm)]')} />
+                      </span>
+                      {'meal' in row ? <div className="grid py-1.5"><MealTile meal={row.meal} invoke={invoke}
+                        open={() => setEntry({ meal: row.meal, day, mode: 'view' })} /></div> :
+                      <button data-symptom={row.symptom.id} onClick={() => setSymptom(row.symptom)}
+                        className="my-1.5 grid min-w-0 cursor-pointer gap-1 rounded-[13px] border border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-3.5 text-left font-[inherit] text-[14px] hover:border-[var(--tb-warm-border)] [overflow-wrap:anywhere]">
+                        <span className="flex flex-wrap items-center gap-2"><strong>{row.symptom.labels.join('、')}</strong>
+                          {row.symptom.severity && <span className="rounded-md bg-[var(--tb-surface-2)] px-2 py-0.5 text-xs">{row.symptom.severity}度</span>}
+                        </span>
+                        {row.symptom.note && <span className="line-clamp-2 text-[13px] text-[var(--tb-muted)]">{row.symptom.note}</span>}
+                      </button>}
+                    </div>)}
                 </div>
               </section>)}
           </div>}
@@ -201,9 +236,12 @@ export function Meals({ invoke, onEvent, toast }: Pick<PluginUIProps, 'invoke' |
           <Button disabled={current + 1 >= pages} onClick={() => changePage(current + 1)}>下一页</Button>
         </div>}
       </>}
+    {symptom && <SymptomDialog initial={symptom} invoke={invoke} close={() => setSymptom(undefined)}
+      saved={date => { setSymptom(undefined); filter(date); setKind('全部'); refresh(n => n + 1) }} />}
     {entry && <MealDialog key={entry.mode} {...entry} setMode={mode => setEntry({ ...entry, mode })} invoke={invoke} close={() => setEntry(undefined)}
       saved={date => {
         setEntry(undefined)
+        setKind('全部')
         if (!entry.meal) filter(day || date !== today ? date : '')
         refresh(n => n + 1)
       }} />}

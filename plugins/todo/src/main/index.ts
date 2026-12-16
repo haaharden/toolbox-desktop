@@ -3,6 +3,7 @@ import type { DesktopPluginMain, PluginHostContext } from '@toolbox/sdk'
 import { ArticleStore } from '../articles/main'
 import { BotWebhookCoordinator } from '../coordinators/botWebhook'
 import { DietGuideStore } from '../diet/main'
+import { SymptomStore } from '../symptoms/main'
 import { MealStore } from '../meals/main'
 import { pluginActions } from './actions'
 import { todoScope } from './cloud'
@@ -11,37 +12,45 @@ import { TodoService } from './service'
 function createServices(ctx: PluginHostContext) {
   const todo = new TodoService(ctx)
   const webhook = new BotWebhookCoordinator(ctx)
+  const symptoms = new SymptomStore(ctx, join(ctx.dataDir, 'symptoms'))
   const meals = new MealStore(ctx, join(ctx.dataDir, 'meals'))
   const diet = new DietGuideStore(ctx, join(ctx.dataDir, 'diet'))
   const articles = new ArticleStore(ctx, join(ctx.dataDir, 'articles'), fetch, webhook)
+  function privateRead<T>(run: () => T, all = false) {
+    if (todo.workOnly || (all && todo.lifeOnly)) throw Error('当前视图不可用')
+    return run()
+  }
   const rpc = {
     ...todo.rpc,
-    listMeals: () => meals.list(),
-    mealPhoto: (hash: unknown) => meals.photo(hash),
-    saveMeal: (input: unknown) => meals.save(input),
-    deleteMeal: (input: unknown) => meals.delete(input),
-    mealWebhookStatus: () => meals.webhookStatus(),
-    saveMealWebhook: (url: unknown) => meals.saveWebhook(url),
-    testMealWebhook: () => meals.triggerWebhook(),
-    getDietGuide: () => diet.get(),
-    saveDietRecipe: (input: unknown) => diet.saveRecipe(input),
-    deleteDietRecipe: (input: unknown) => diet.deleteRecipe(input),
-    saveDietItem: (input: unknown) => diet.saveItem(input),
-    deleteDietItem: (input: unknown) => diet.deleteItem(input),
-    listArticles: () => articles.list(),
-    articleAsset: (name: unknown) => articles.asset(name),
-    saveArticle: (input: unknown) => articles.save(input),
-    setArticleRead: (input: unknown) => articles.setRead(input),
-    setArticleProgress: (input: unknown) => articles.setReadProgress(input),
-    deleteArticle: (input: unknown) => articles.delete(input),
-    listBotCommands: () => articles.listCommands(),
-    submitBotCommand: (input: unknown) => articles.submitCommand(input),
-    deleteBotCommand: (input: unknown) => articles.deleteCommand(input),
-    listEntityLinks: () => articles.listLinks(),
-    saveEntityLink: (input: unknown) => articles.saveLink(input),
-    deleteEntityLink: (input: unknown) => articles.deleteLink(input),
+    listSymptoms: () => privateRead(() => symptoms.list()),
+    saveSymptom: (input: unknown) => privateRead(() => symptoms.edit(input)),
+    deleteSymptom: (input: unknown) => privateRead(() => symptoms.edit(input, true)),
+    listMeals: () => privateRead(() => meals.list()),
+    mealPhoto: (hash: unknown) => privateRead(() => meals.photo(hash)),
+    saveMeal: (input: unknown) => privateRead(() => meals.save(input)),
+    deleteMeal: (input: unknown) => privateRead(() => meals.delete(input)),
+    mealWebhookStatus: () => privateRead(() => meals.webhookStatus()),
+    saveMealWebhook: (url: unknown) => privateRead(() => meals.saveWebhook(url)),
+    testMealWebhook: () => privateRead(() => meals.triggerWebhook()),
+    getDietGuide: () => privateRead(() => diet.get()),
+    saveDietRecipe: (input: unknown) => privateRead(() => diet.saveRecipe(input)),
+    deleteDietRecipe: (input: unknown) => privateRead(() => diet.deleteRecipe(input)),
+    saveDietItem: (input: unknown) => privateRead(() => diet.saveItem(input)),
+    deleteDietItem: (input: unknown) => privateRead(() => diet.deleteItem(input)),
+    listArticles: () => privateRead(() => articles.list(), true),
+    articleAsset: (name: unknown) => privateRead(() => articles.asset(name), true),
+    saveArticle: (input: unknown) => privateRead(() => articles.save(input), true),
+    setArticleRead: (input: unknown) => privateRead(() => articles.setRead(input), true),
+    setArticleProgress: (input: unknown) => privateRead(() => articles.setReadProgress(input), true),
+    deleteArticle: (input: unknown) => privateRead(() => articles.delete(input), true),
+    listBotCommands: () => privateRead(() => articles.listCommands(), true),
+    submitBotCommand: (input: unknown) => privateRead(() => articles.submitCommand(input), true),
+    deleteBotCommand: (input: unknown) => privateRead(() => articles.deleteCommand(input), true),
+    listEntityLinks: () => privateRead(() => articles.listLinks(), true),
+    saveEntityLink: (input: unknown) => privateRead(() => articles.saveLink(input), true),
+    deleteEntityLink: (input: unknown) => privateRead(() => articles.deleteLink(input), true),
   }
-  return { todo, meals, diet, articles, webhook, rpc }
+  return { todo, symptoms, meals, diet, articles, webhook, rpc }
 }
 
 let service: ReturnType<typeof createServices> | undefined
@@ -53,7 +62,7 @@ const current = () => {
 const entry: DesktopPluginMain = {
   async onActivate(ctx) {
     const services = createServices(ctx)
-    await Promise.all([services.meals.start(), services.diet.start(), services.articles.start()])
+    await Promise.all([services.symptoms.start(), services.meals.start(), services.diet.start(), services.articles.start()])
     service = services
     await services.todo.start()
   },
@@ -62,13 +71,13 @@ const entry: DesktopPluginMain = {
     service = undefined
     if (active) {
       active.webhook.stop()
-      await Promise.all([active.todo.stop(), active.meals.stop(), active.diet.stop(), active.articles.stop()])
+      await Promise.all([active.todo.stop(), active.symptoms.stop(), active.meals.stop(), active.diet.stop(), active.articles.stop()])
     }
   },
   onHostActivity(activity) { service?.todo.hostActivity(activity) },
   cloud: () => {
-    const { todo, meals, diet, articles } = current()
-    return [todoScope('todo', todo), todoScope('habits', todo), meals.adapter(), diet.adapter(), articles.adapter()]
+    const { todo, symptoms, meals, diet, articles } = current()
+    return [todoScope('todo', todo), todoScope('habits', todo), meals.adapter(), diet.adapter(), articles.adapter(), symptoms.adapter()]
   },
   actions: pluginActions(() => current().todo),
   get rpc() { return current().rpc },

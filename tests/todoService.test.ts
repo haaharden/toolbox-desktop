@@ -14,7 +14,7 @@ import { decodeDocument, reminder, todo as decodeTodo } from '../plugins/todo/sr
 import { TodoService } from '../plugins/todo/src/main/service'
 import { Storage } from '../plugins/todo/src/main/storage'
 import { taskForm } from '../plugins/todo/src/ui/editors'
-import { buildPlanTree } from '../plugins/todo/src/ui/planTree'
+import { buildPlanTree, currentBranches, planPeriod, sortManualPlans } from '../plugins/todo/src/ui/planTree'
 import { formText } from '../plugins/todo/src/ui/shared'
 import { sortTasks } from '../plugins/todo/src/ui/tasks'
 import { builtinPlugins } from '../apps/host/src/main/registry'
@@ -39,7 +39,7 @@ function context(dataDir: string) {
       delete: async (key: string) => { secrets.delete(key) } },
     window: { show: vi.fn(), hide: vi.fn(), toggle: vi.fn(), focusPlugin: vi.fn() },
     registerHotkey: vi.fn<PluginHostContext['registerHotkey']>(() => true), unregisterHotkeys: vi.fn(),
-    emit: vi.fn<PluginHostContext['emit']>(), notify: vi.fn<PluginHostContext['notify']>(),
+    emit: vi.fn<PluginHostContext['emit']>(), notify: vi.fn<PluginHostContext['notify']>(), dismissNotifications: vi.fn(),
   } satisfies PluginHostContext
   return { ctx, secrets }
 }
@@ -1020,6 +1020,7 @@ it('decodes legacy settings.json without reflection reminder fields while preser
   const { lastSyncAt: _retiredTime, vaultEnabled: _ve, vaultPath: _vp, ...preserved } = legacy
   expect(loaded.settings).toEqual({
     ...preserved,
+    tasksFolded: false,
     reflectionReminderTime: null,
     reflectionRemindedOn: null,
   })
@@ -1405,4 +1406,125 @@ it('supports arbitrarily nested plan sub-themes while blocking cycles and builds
     // Excluding sub2 removes sub2 and its descendant sub3 from valid parent choices
     expect(tree.containerChoices(sub2.id).map(c => c.id)).toEqual([theme.id, sub1.id])
   }, () => tick++, 'UTC')
+})
+
+it('folds linked branches and completion history before publishing, restores them, and syncs complete data only', async () => {
+  const dir = await scratch()
+  const { ctx } = context(dir)
+  const service = new TodoService(ctx, () => now, 'UTC')
+  await service.start()
+  const { rpc } = service
+  try {
+    const work = await rpc.savePlan({ title: 'Work', stage: 'now' })
+    const root = await rpc.savePlan({ title: 'Private theme', planGroup: 'personal' })
+    const sub = await rpc.savePlan({ title: 'Private sub', parentId: root.id, pinned: true })
+    const leaf = await rpc.savePlan({ title: 'Private leaf', parentId: sub.id, stage: 'now' })
+    await rpc.savePlan({ id: leaf.id, stage: 'later' })
+    const linked = await rpc.saveTodo({ text: 'Private linked', planId: leaf.id })
+    await rpc.saveTodo({ text: 'Private child', parentId: linked.id, planId: null })
+    await rpc.saveHabit({ name: 'Private habit', planId: sub.id })
+    const marked = await rpc.saveTodo({ text: 'Private done', hideable: true, rewardPoints: 4 })
+    await rpc.toggleTodo({ id: marked.id })
+    const normal = await rpc.saveTodo({ text: 'Work', planId: work.id })
+    const other = await rpc.saveTodo({ text: 'Other' })
+    expect(normal.hideable).toBeUndefined()
+    const full = service.snapshot().docs
+    expect(full.rewards.ledger.some(item => item.title === marked.text)).toBe(true)
+    await rpc.configure({ tasksFolded: true })
+    expect(JSON.stringify(ctx.emit.mock.calls.at(-1))).not.toContain('Private')
+    expect(JSON.stringify(rpc.state())).not.toContain('Private')
+    expect(rpc.state().docs.todos.plans).toEqual([work])
+    expect(service.snapshot().docs).toEqual(full)
+    const cloud = await todoScope('todo', service).snapshot()
+    expect(JSON.stringify(cloud)).toContain('Private leaf')
+    expect(JSON.stringify(cloud)).not.toContain('tasksFolded')
+    await rpc.quickPatchTodo({ id: other.id, patch: { hideable: true } })
+    expect(rpc.state().docs.todos.todos).toEqual([normal])
+  } finally { await service.stop() }
+  const second = new TodoService(context(dir).ctx, () => now, 'UTC')
+  await second.start()
+  try {
+    expect(second.rpc.state().settings.tasksFolded).toBe(true)
+    expect(second.rpc.state().docs.todos.todos.map(t => t.text)).toEqual(['Work'])
+    await second.rpc.configure({ tasksFolded: false })
+    const restored = second.rpc.state().docs
+    expect(restored.todos.todos).toHaveLength(5)
+    expect(restored.todos.plans.find(p => p.title === 'Private leaf')?.stage).toBe('later')
+    expect(restored.todos.habits[0]?.name).toBe('Private habit')
+    expect(restored.rewards.ledger.some(item => item.title === 'Private done')).toBe(true)
+  } finally { await second.stop() }
+})
+
+it('merges both future stages into a single ordered tree and keeps mixed theme paths', () => {
+  const data = decodeDocument('todos', { plans: [
+    { id: 'a', title: 'Work theme' },
+    { id: 'b', title: 'Sub', parentId: 'a', pinned: true },
+    { id: 'c', title: 'Work', parentId: 'b', stage: 'now' },
+    { id: 'd', title: 'Private', parentId: 'b', stage: 'now', planGroup: 'personal' },
+    { id: 'e', title: 'Later', parentId: 'b', stage: 'later', createdAt: 3 },
+    { id: 'f', title: 'Next', parentId: 'b', stage: 'next', createdAt: 2 },
+    { id: 'g', title: 'Draft', weight: 'secondary' },
+  ] })
+  const tree = buildPlanTree(data.plans)
+  expect(currentBranches(tree, p => p.planGroup === 'personal')).toEqual(new Set(['a', 'b', 'd']))
+  expect(currentBranches(tree, p => !p.planGroup)).toEqual(new Set(['a', 'b', 'c']))
+  expect(tree.directTasks('b', 'later').map(p => p.id)).toEqual(['f', 'e'])
+  const future = sortManualPlans(tree.actionable.filter(p => planPeriod(p.stage) === 'later'))
+  expect(future.map(p => p.stage)).toEqual(['next', 'later'])
+  expect(tree.actionable.filter(p => !p.stage).map(p => p.id)).toEqual(['g'])
+})
+
+it('protects optional fields from legacy writers, including explicit unmark and regroup', () => {
+  const legacy = { todos: [{ id: 't', text: 'newer', updatedAt: 4 }], plans: [{ id: 'p', title: 'newer', stage: 'next', updatedAt: 4 }] }
+  const saved = { todos: [{ id: 't', text: 'old', hideable: true }], plans: [{ id: 'p', title: 'old', planGroup: 'personal' }] }
+  const combined = merge('todos', legacy, saved, now)
+  expect(merge('todos', saved, legacy, now)).toEqual(combined)
+  expect(combined.todos[0]).toMatchObject({ text: 'newer', hideable: true })
+  expect(combined.plans[0]).toMatchObject({ stage: 'next', planGroup: 'personal' })
+  const next = merge('todos', combined, {
+    todos: [{ ...combined.todos[0], hideable: false, updatedAt: 5 }],
+    plans: [{ ...combined.plans[0], planGroup: 'company', updatedAt: 5 }],
+  }, now)
+  expect(next.todos[0]?.hideable).toBe(false)
+  expect(next.plans[0]?.planGroup).toBe('company')
+})
+
+it('dismisses existing notifications when folding and suppresses new private reminders without losing history', async () => {
+  let tick = Date.parse('2026-12-05T10:00:00Z')
+  await withService(async (svc, rpc, { ctx }) => {
+    const reminder = { date: '2026-12-05', time: '10:02' }
+    const existing = await rpc.saveTodo({ text: 'First', hideable: true, reminder })
+    await rpc.saveTodo({ text: 'Second', hideable: true, reminder: { ...reminder, time: '10:03' } })
+    await rpc.saveTodo({ text: 'Public', reminder: { ...reminder, time: '10:03' } })
+    tick += 120_000
+    await svc.reminderTick()
+    await rpc.configure({ tasksFolded: true })
+    expect(ctx.dismissNotifications.mock.calls.at(-1)?.[0].has('todo:' + existing.id)).toBe(true)
+    tick += 60_000
+    await svc.reminderTick()
+    expect(ctx.notify.mock.calls.map(([n]) => n.body)).toEqual(['First', 'Public'])
+    expect(rpc.state().dueAlerts.todos.map(item => item.text)).toEqual(['Public'])
+    await rpc.configure({ tasksFolded: false })
+    expect(rpc.state().dueAlerts.todos).toHaveLength(3)
+  }, () => tick)
+})
+
+it('keeps matching plan titles and hidden subitems separate while folded', async () => {
+  await withService(async (svc, rpc) => {
+    const work = await rpc.savePlan({ title: 'Shared title', stage: 'now' })
+    const personal = await rpc.savePlan({ title: 'Shared title', stage: 'now', planGroup: 'personal' })
+    const hidden = (await rpc.sendPlan({ id: personal.id })).task
+    await rpc.configure({ tasksFolded: true })
+    const sent = await rpc.sendPlan({ id: work.id })
+    expect(sent.reused).toBe(false)
+    expect(sent.task.id).not.toBe(hidden.id)
+    expect((await rpc.sendPlan({ id: work.id })).task.id).toBe(sent.task.id)
+    const child = await rpc.saveTodo({ text: 'Hidden child', parentId: sent.task.id, hideable: true })
+    await rpc.deleteTodo({ id: sent.task.id })
+    await rpc.configure({ tasksFolded: false })
+    const active = svc.snapshot().docs.todos.todos.filter(row => !row.deletedAt)
+    expect(active).toHaveLength(2)
+    expect(active.find(row => row.id === child.id)).toMatchObject({ hideable: true, parentId: null })
+    expect(active.find(row => row.id === hidden.id)?.planId).toBe(personal.id)
+  }, () => now, 'UTC')
 })

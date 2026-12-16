@@ -1,3 +1,4 @@
+import { silent } from './runMode'
 import { BrowserWindow, nativeTheme, screen } from 'electron'
 import type { Rectangle } from 'electron'
 import { join } from 'node:path'
@@ -59,7 +60,7 @@ export function createWindow(dist: string, root: string, saved: SavedWindow, cha
   let writing = Promise.resolve()
   const window = new BrowserWindow({
     ...bounds, minWidth, minHeight, show: false, frame: false, thickFrame: true,
-    alwaysOnTop: false, skipTaskbar: false, resizable: true, maximizable: true, fullscreenable: true,
+    alwaysOnTop: false, skipTaskbar: silent, focusable: !silent, resizable: true, maximizable: !silent, fullscreenable: !silent,
     backgroundColor: backgroundColor(), title: 'Toolbox Next', icon: join(dist, 'icon.png'),
     webPreferences: {
       preload: join(dist, 'preload.cjs'),
@@ -67,7 +68,7 @@ export function createWindow(dist: string, root: string, saved: SavedWindow, cha
       nodeIntegration: false,
       sandbox: true,
       spellcheck: false,
-      backgroundThrottling: true,
+      offscreen: silent, backgroundThrottling: !silent, disableDialogs: silent,
     },
   })
   const initial = window.getNormalBounds()
@@ -121,7 +122,7 @@ export function createWindow(dist: string, root: string, saved: SavedWindow, cha
     changed()
   })
   window.on('leave-full-screen', () => {
-    if (restoreMaximized && !window.isMaximized()) window.maximize()
+    if (!silent && restoreMaximized && !window.isMaximized()) window.maximize()
     fullscreenTransition = false
     stateChanged()
   })
@@ -150,6 +151,7 @@ export function createWindow(dist: string, root: string, saved: SavedWindow, cha
     changed()
   }
   function show() {
+    if (silent) return
     if (window.isDestroyed()) return
     if (window.isMinimized()) window.restore()
     window.show()
@@ -157,18 +159,20 @@ export function createWindow(dist: string, root: string, saved: SavedWindow, cha
     if (process.platform === 'win32' && !window.isVisible()) window.show()
     window.focus()
   }
-  function minimize() { if (!window.isDestroyed()) window.minimize() }
+  function minimize() { if (!silent && !window.isDestroyed()) window.minimize() }
   function toggle() {
     if (window.isDestroyed()) return
     if (window.isVisible() && window.isFocused() && !window.isMinimized()) minimize()
     else show()
   }
   function toggleMaximize() {
+    if (silent) return
     if (window.isFullScreen() || fullscreenTransition) return
     if (window.isMaximized()) window.unmaximize()
     else window.maximize()
   }
   function toggleFullscreen() {
+    if (silent) return
     if (fullscreenTransition) return
     const fullscreen = window.isFullScreen()
     fullscreenTransition = true
@@ -181,6 +185,7 @@ export function createWindow(dist: string, root: string, saved: SavedWindow, cha
     state: (): WindowState => ({ maximized, fullscreen: window.isFullScreen() }),
     load: () => window.loadURL(HOST_PAGE),
     launch() {
+      if (silent) return
       if (!maximized) { show(); return }
       // On Windows maximize already shows the hidden window. A separate show
       // can paint its normal bounds before snapping to the maximized frame.

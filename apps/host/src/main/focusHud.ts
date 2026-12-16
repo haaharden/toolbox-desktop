@@ -1,3 +1,4 @@
+import { silent } from './runMode'
 import { join } from 'node:path'
 import { BrowserWindow, ipcMain, nativeTheme, screen } from 'electron'
 import type { Rectangle } from 'electron'
@@ -45,7 +46,7 @@ export class FocusHud {
       snapshot: () => this.snapshot(),
       ready: () => {
         if (!this.timer || !this.window) return
-        this.window.showInactive()
+        if (!silent) this.window.showInactive()
         // Windows routes pointer movement over a draggable caption outside Chromium.
         clearInterval(this.pointerTimer)
         this.pointerTimer = setInterval(() => this.trackPointer(), 100)
@@ -148,18 +149,18 @@ export class FocusHud {
     const bounds = restoreHudBounds(this.bounds)
     const win = new BrowserWindow({
       ...bounds, ...limits, frame: false, thickFrame: true, roundedCorners: true,
-      show: false, alwaysOnTop: true, skipTaskbar: true, resizable: true, focusable: true,
+      show: false, alwaysOnTop: !silent, skipTaskbar: true, resizable: true, focusable: !silent,
       minimizable: false, maximizable: false, fullscreenable: false,
       backgroundColor: this.background(), title: '专注计时',
       webPreferences: { preload: join(this.dist, 'focusHudPreload.cjs'), contextIsolation: true,
-        nodeIntegration: false, sandbox: true, spellcheck: false },
+        nodeIntegration: false, sandbox: true, spellcheck: false, offscreen: silent, disableDialogs: silent, backgroundThrottling: !silent },
     })
     // On fractional Windows scaling the native resize frame can enlarge the
     // initial window by a few DIPs. Correct it before showing or saving it again.
     const actual = win.getBounds()
     if (actual.width !== bounds.width || actual.height !== bounds.height) win.setBounds(bounds)
     this.window = win
-    win.setAlwaysOnTop(true, 'floating')
+    if (!silent) win.setAlwaysOnTop(true, 'floating')
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     win.webContents.on('will-navigate', event => event.preventDefault())
     win.webContents.on('will-attach-webview', event => event.preventDefault())

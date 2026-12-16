@@ -2,6 +2,7 @@ import { watch, type FSWatcher } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import type { FocusHudHandle, HostActivity, PluginHostContext } from '@toolbox/sdk'
 import { dayKey, isClockTime, localZone, wallToEpoch } from '../dates'
+import { hiddenIds, visibleState } from '../contracts/visibility'
 import { documentKeys, live, settingsDecoder, validZone } from '../model'
 import type { DocumentKey, Documents, Settings, Snapshot, Todo } from '../model'
 import { canonical, merge } from './merge'
@@ -62,6 +63,7 @@ export class TodoService {
     const { settings, ...docs } = state
     this.docs = docs
     this.settings = settings
+    this.updatePrivacy(settings)
     const now = this.clock()
     this.today = dayKey(now, this.zone)
     if (this.docs.journals.reflectionReminderUpdatedAt === 0 && this.settings.reflectionReminderTime !== null) {
@@ -142,9 +144,29 @@ export class TodoService {
 
   snapshot(): Snapshot { return structuredClone(this.state()) }
 
+  private updatePrivacy(settings: Settings) {
+    this.ctx.cloud?.setHistoryDetailHidden?.(['todo', 'habits', 'articles'], settings.tasksFolded || !!settings.lifeOnly)
+    this.ctx.cloud?.setHistoryDetailHidden?.(['meals', 'diet', 'symptoms'], settings.tasksFolded)
+  }
+
+  get lifeOnly() { return !this.settings.tasksFolded && !!this.settings.lifeOnly }
+  get workOnly() { return this.settings.tasksFolded }
+  private hidden() { return this.workOnly || this.lifeOnly ? hiddenIds(this.docs.todos, this.lifeOnly) : undefined }
+
+  view() { return visibleState(this.state(), this.hidden(), this.undo?.todoId) }
+
   private publish() {
     this.revision++
-    if (this.ready && !this.stopping) this.ctx.emit('state', this.state())
+    if (!this.ready || this.stopping) return
+    const hidden = this.hidden()
+    this.ctx.emit('state', visibleState(this.state(), hidden, this.undo?.todoId))
+    if (hidden && this.ctx.dismissNotifications) {
+      this.ctx.dismissNotifications(new Set([
+        ...(this.workOnly ? ['reflection'] : []),
+        ...Array.from(hidden.todos, id => 'todo:' + id),
+        ...Array.from(hidden.habits, id => 'habit:' + id),
+      ]))
+    }
   }
 
   private locked<T>(job: () => Promise<T>, syncing = false) {
@@ -205,6 +227,9 @@ export class TodoService {
       this.settings.reflectionRemindedOn !== savedSettings.reflectionRemindedOn
     )
     if (savedSettings) {
+      if (savedSettings.tasksFolded !== this.settings.tasksFolded || savedSettings.lifeOnly !== this.settings.lifeOnly) {
+        this.updatePrivacy(savedSettings)
+      }
       this.settings = savedSettings
       this.updateFocusHud()
     }
@@ -287,6 +312,8 @@ export class TodoService {
       const now = this.clock()
       const today = dayKey(now, this.zone)
       const nextPatch: Partial<Settings> = { ...patch }
+      if (patch.lifeOnly === true) nextPatch.tasksFolded = false
+      else if (patch.tasksFolded !== undefined) nextPatch.lifeOnly = false
       let draftDocs = this.docs
       let reflectionReminderChanged = false
       if (Object.hasOwn(nextPatch, 'reflectionReminderTime')) {
@@ -319,7 +346,7 @@ export class TodoService {
       await this.write(draftDocs, settings, reflectionReminderChanged ? 'local' : 'preferences', now)
       this.publish()
     })
-    return this.snapshot()
+    return structuredClone(this.view())
   }
 
   dismissAlert(kind: 'todo' | 'habit' | 'reflection', id?: string) {
@@ -415,13 +442,14 @@ export class TodoService {
         return due
       })
       if (due && this.ready && !this.stopping) {
-        for (const task of due.todos) this.notify('待办提醒', task.text, { domain: 'tasks' })
-        for (const habit of due.habits) this.notify('习惯提醒', habit.name, { domain: 'tasks', range: 'today' })
-        if (due.reflection) {
+        const hidden = this.hidden()
+        for (const task of due.todos) if (!hidden?.todos.has(task.id)) this.notify('待办提醒', task.text, { domain: 'tasks' }, 'todo:' + task.id)
+        for (const habit of due.habits) if (!hidden?.habits.has(habit.id)) this.notify('习惯提醒', habit.name, { domain: 'tasks', range: 'today' }, 'habit:' + habit.id)
+        if (due.reflection && !this.workOnly) {
           const body = due.reflection.totalCount > 0
             ? `还有 ${due.reflection.pendingCount} 个反思主题待记录，花几分钟复盘今天`
             : '花几分钟记录今天的反思吧'
-          this.notify('今晚反思提醒', body, { domain: 'reflections' })
+          this.notify('今晚反思提醒', body, { domain: 'reflections' }, 'reflection')
         }
       }
     } catch (error) {
@@ -433,8 +461,9 @@ export class TodoService {
     }
   }
 
-  private notify(title: string, body: string, target: { domain: 'tasks' | 'reflections'; range?: 'today' }) {
+  private notify(title: string, body: string, target: { domain: 'tasks' | 'reflections'; range?: 'today' }, key?: string) {
     this.ctx.notify({
+      key,
       title,
       body,
       silent: false,
@@ -447,7 +476,7 @@ export class TodoService {
 
   async syncNow(): Promise<Snapshot> {
     if (this.managed) await this.ctx.cloud?.sync()
-    return this.snapshot()
+    return structuredClone(this.view())
   }
 
 }

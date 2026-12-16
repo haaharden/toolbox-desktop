@@ -6,6 +6,7 @@ import type { Plan, Snapshot, Todo } from '../model'
 import { sortByOrder } from './dnd'
 import { taskForm, TodoFields } from './editors'
 import { Icon } from './icons'
+import { personalPlans } from '../contracts/visibility'
 import { buildPlanTree } from './planTree'
 import { dividers, errorText, formNumber, formText, PointBadge, quiet, Section, TextField } from './shared'
 import type { Call, Open, OpenDrawer } from './shared'
@@ -79,6 +80,9 @@ export function PlanDrawer({ planId, state, call, onClose }: { planId: string; s
 
 function PlanDetail({ plan, allPlans, call, onClose }: { plan: Plan; allPlans: Plan[]; call: Call; onClose: () => void }) {
   const initial = useRef(plan).current
+  const personal = personalPlans(allPlans)
+  const initialGroup = personal.has(initial.id) ? 'personal' : 'company'
+  const [group, setGroup] = useState<'company' | 'personal'>(initialGroup)
   const [milestones, setMilestones] = useState(plan.milestones)
   const [stage, setStage] = useState<string>(plan.stage ?? '')
   const [weight, setWeight] = useState<string>(plan.weight ?? 'secondary')
@@ -89,6 +93,7 @@ function PlanDetail({ plan, allPlans, call, onClose }: { plan: Plan; allPlans: P
   const isRoot = tree.isRootTheme(initial)
   const isSubTheme = tree.isSubTheme(initial)
   const containerChoices = tree.containerChoices(initial.id)
+  const inheritsPersonal = personal.has(parentId)
   const removeSafely = async () => {
     if (isRoot) {
       const descendants = tree.subtreeTasks(plan.id)
@@ -117,6 +122,7 @@ function PlanDetail({ plan, allPlans, call, onClose }: { plan: Plan; allPlans: P
       const nextParent = parentId ? parentId : null
       return call('savePlan', {
         id: plan.id,
+        ...(!inheritsPersonal && group !== initialGroup ? { planGroup: group } : {}),
         ...(title === initial.title ? {} : { title }),
         ...(note === initial.note ? {} : { note }),
         ...(rewardPoints === initial.rewardPoints ? {} : { rewardPoints }),
@@ -128,6 +134,13 @@ function PlanDetail({ plan, allPlans, call, onClose }: { plan: Plan; allPlans: P
       })
     }}>
     <TextField label="标题" name="title" value={initial.title} required />
+    {!inheritsPersonal && <div className="flex gap-1.5" role="group" aria-label="规划分组">
+      {(['company', 'personal'] as const).map(value =>
+        <Button key={value} tone={group === value ? 'primary' : 'neutral'} aria-pressed={group === value}
+          data-plan-group-option={value} className="!min-h-7 !px-3 !py-1 !text-[12px]" onClick={() => setGroup(value)}>
+          {value === 'personal' ? '个人' : '公司'}
+        </Button>)}
+    </div>}
     {isSubTheme && containerChoices.length > 0 && <div className="grid gap-3 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3">
       <label className="grid gap-1.5">
         <span className="text-[12px] font-medium text-[var(--tb-muted)]">归属主题 / 上级子主题</span>
@@ -141,10 +154,10 @@ function PlanDetail({ plan, allPlans, call, onClose }: { plan: Plan; allPlans: P
       <div className="grid gap-1.5">
         <span className="text-[12px] font-medium text-[var(--tb-muted)]">所属时期</span>
         <div className="flex flex-wrap gap-1.5">
-          {([['', '未挂树'], ['now', '现在'], ['next', '之后'], ['later', '未来']] as const).map(([val, label]) =>
-            <button key={val} type="button" onClick={() => setStage(val)}
+          {([['', '未挂树'], ['now', '当前'], ['later', '未来']] as const).map(([val, label]) =>
+            <button key={val} type="button" onClick={() => setStage(val === 'later' && initial.stage === 'next' ? 'next' : val)}
               className={'cursor-pointer rounded-[7px] border border-solid px-2.5 py-1 font-[inherit] text-[12px] ' +
-                (stage === val ? 'border-[var(--tb-warm)] bg-[var(--tb-warm)] font-semibold text-white' : 'border-[var(--tb-border)] bg-[var(--tb-surface)] text-[var(--tb-text)]')}>
+                ((stage === 'next' ? 'later' : stage) === val ? 'border-[var(--tb-warm)] bg-[var(--tb-warm)] font-semibold text-white' : 'border-[var(--tb-border)] bg-[var(--tb-surface)] text-[var(--tb-text)]')}>
               {label}
             </button>)}
         </div>

@@ -16,7 +16,8 @@ npm start
 ```
 
 - `npm run build`：编译主进程、沙箱 Preload 和 React 界面到 `apps/host/dist/`。
-- `npm run test:electron`：使用临时 `userData` 在真实 Electron 中验证宿主、待办核心交互与专注 HUD。
+- `npm run test:electron` 使用临时配置和离屏渲染验证宿主、待办、规划和专注浮窗。截图目录只影响文件输出。测试监测建窗、显示、激活和退出，禁用系统通知、全局快捷键、系统弹窗、外部打开、云端和更新。
+- 仅在明确需要可见窗口时手动运行 `npm run test:electron:native`。它会显示并聚焦试验窗口，额外覆盖任务栏、原生最小化与还原、最大化、全屏切换、置顶和浮窗拖动边框命中测试。
 
 ## 目录结构
 

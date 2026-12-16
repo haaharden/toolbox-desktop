@@ -1,3 +1,4 @@
+import { isolated } from './runMode'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
@@ -150,9 +151,9 @@ function configureLeanChromium() {
 export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins, dist = import.meta.dirname) {
   if (!app.requestSingleInstanceLock()) { app.quit(); return }
   configureLeanChromium()
-  app.setAppUserModelId(APP_USER_MODEL_ID)
+  if (!isolated) app.setAppUserModelId(APP_USER_MODEL_ID)
   registerSchemes()
-  void registerWindowsAumid(dist)
+  if (!isolated) void registerWindowsAumid(dist)
   let open: (() => void) | undefined
   app.on('second-instance', () => open?.())
   app.on('activate', () => open?.())
@@ -160,6 +161,10 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   session.defaultSession.setPermissionRequestHandler((_sender, _permission, callback) => callback(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
 
+  if (isolated) {
+    session.defaultSession.webRequest.onBeforeRequest({ urls: ['https://*/*', 'http://*/*'] }, (_, cb) => cb({ cancel: true }))
+    globalThis.fetch = async () => { throw Error('Offline profile') }
+  }
   const root = app.getPath('userData')
   const file = join(root, 'settings.json')
   const [savedSettings, savedWindow, savedHud] = await Promise.all([
@@ -178,7 +183,9 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   const hud = new FocusHud(dist, root, savedHud, win.window, show)
   const secrets = new SecretStore(join(root, 'secrets'), desktopCipher)
   const notifications = new Set<Notification>()
-  const hotkeys = new Hotkeys(globalShortcut)
+  const notificationKeys = new WeakMap<Notification, { plugin: string; key: string }>()
+  const maskedHistory = new Set<string>()
+  const hotkeys = new Hotkeys(isolated ? { register: () => true, unregister: () => {} } : globalShortcut)
   const select = (target: Destination) => {
     destination = target
     destinationId++
@@ -189,23 +196,41 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     if (manager.list().some(item => item.id === pluginId && item.enabled)) select({ pluginId })
   }
   const cloud: Cloud = new Cloud(join(root, 'drive'), secrets.forPlugin('cloud'),
-    () => manager.adapters(), changed, () => select({ panel: 'settings' }), url => shell.openExternal(url))
+    () => manager.adapters(), changed, () => select({ panel: 'settings' }), async url => { if (!isolated) await shell.openExternal(url) })
   const manager: PluginManager = new PluginManager({
     root, plugins, changed,
     services: id => ({
       secrets: secrets.forPlugin(id),
-      cloud: { owns: cloud.owns, active: cloud.active, edited: cloud.edited, sync: () => cloud.sync(), open: cloud.open },
+      cloud: {
+        owns: cloud.owns, active: cloud.active, edited: cloud.edited, sync: () => cloud.sync(), open: cloud.open,
+        setHistoryDetailHidden(scopes, hidden) {
+          for (const scope of scopes) {
+            if (hidden) maskedHistory.add(scope)
+            else maskedHistory.delete(scope)
+          }
+          changed()
+        },
+      },
       openPath: async directory => {
+        if (isolated) throw Error('Offline profile')
         if (!isAbsolute(directory) || !(await stat(directory)).isDirectory()) throw new Error('目录无效')
         const error = await shell.openPath(directory)
         if (error) throw new Error(error)
       },
       notify: options => {
+        if (isolated) return
         const revision = manager.list().find(plugin => plugin.id === id)?.revision
-        showHostNotification(options, {
+        const notification = showHostNotification(options, {
           notifications,
           canInvokeClick: () => manager.list().some(plugin => plugin.id === id && plugin.enabled && plugin.revision === revision),
         })
+        if (notification && options.key) notificationKeys.set(notification, { plugin: id, key: options.key })
+      },
+      dismissNotifications: keys => {
+        for (const notification of notifications) {
+          const owner = notificationKeys.get(notification)
+          if (owner?.plugin === id && keys.has(owner.key)) notification.close()
+        }
       },
       registerHotkey: (key, accelerator, callback) => hotkeys.register(id, key, accelerator, () => {
         void Promise.resolve().then(callback).catch(console.warn)
@@ -230,14 +255,19 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   })
 
   function snapshot(): HostSnapshot {
-    return { plugins: manager.list(), settings, cloud: cloud.view, updates: updater.snapshot(), dataDir: root, windowState: win.state(), destination, destinationId }
+    const view = maskedHistory.size ? {
+      ...cloud.view,
+      rows: [], restricted: true,
+      running: cloud.view.running ? '同步中' : undefined, error: cloud.view.error ? '同步暂停' : undefined,
+    } : cloud.view
+    return { plugins: manager.list(), settings, cloud: view, updates: updater.snapshot(), dataDir: root, windowState: win.state(), destination, destinationId }
   }
   function changed() {
     if (startupComplete && !win.window.isDestroyed()) win.window.webContents.send('tb:snapshot', snapshot())
   }
   const useShortcut = (accelerator: string) => hotkeys.register('$host', 'toggle', accelerator, toggle)
   if (!useShortcut(settings.accelerator)) console.warn('Unable to register the Toolbox global shortcut:', settings.accelerator)
-  const login = (enabled: boolean) => app.setLoginItemSettings({
+  const login = (enabled: boolean) => !isolated && app.setLoginItemSettings({
     openAtLogin: enabled,
     args: app.isPackaged ? [] : [app.getAppPath()],
   })
@@ -312,6 +342,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     ipcMain.handle('tb:' + method, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
       if (event.sender !== win.window.webContents || event.senderFrame !== win.window.webContents.mainFrame
         || event.senderFrame?.url !== HOST_PAGE) throw new Error('Unauthorized Toolbox IPC sender')
+      if (isolated && ['cloud', 'checkUpdates', 'installHostUpdate', 'openDataDir'].includes(method)) throw Error('Offline profile')
       return (handler as (...payload: unknown[]) => unknown)(...args)
     })
   }
@@ -338,7 +369,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     powerMonitor.off('suspend', suspendPlugins)
     powerMonitor.off('resume', resumePlugins)
     clearTimeout(updateTimer)
-    globalShortcut.unregisterAll()
+    if (!isolated) globalShortcut.unregisterAll()
     const timeout = setTimeout(() => app.exit(0), 4_000)
     const stopPlugins = startup.catch(() => {}).then(() => manager.stop())
     void Promise.allSettled([stopPlugins, updater.stop(), win.stop(), hud.flushed(), updating]).then(() => {
@@ -348,7 +379,8 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     })
   })
 
-  installProtocols(join(dist, 'renderer'), root)
+  installProtocols(join(dist, 'renderer'), root, scope => !maskedHistory.has(scope)
+    && manager.list().some(plugin => plugin.id === 'todo' && plugin.status === 'active'))
   open = show
   const readyToShow = new Promise<void>(resolve => { win.window.once('ready-to-show', resolve) })
   const startup = cloud.load().then(() => manager.start()).then(async () => {
@@ -367,7 +399,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   })
   try { await Promise.all([win.load(), startup, shown]) }
   finally { clearTimeout(fallbackTimer) }
-  if (!exiting && !process.argv.includes('--toolbox-smoke')) {
+  if (!exiting && !isolated) {
     updateTimer = setTimeout(() => { void updater.checkUpdates().catch(() => {}) }, 4_000)
   }
   return { manager, win, focus }

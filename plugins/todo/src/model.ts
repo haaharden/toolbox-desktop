@@ -81,7 +81,7 @@ export const priorities = ['p0', 'p1', 'p2', 'p3'] as const
 export const energies = ['deep', 'steady', 'quick'] as const
 export const timeSlots = ['morning', 'afternoon', 'evening', 'any'] as const
 const focusSlot: Decoder<1 | 2 | 3> = (v, p) => v === 1 || v === 2 || v === 3 ? v : invalid(p)
-export const todo = timestamped({ text: string, done: flag, doneAt: nullableInt, categoryId: nullableString, reminder: optional(reminder),
+export const todo = timestamped({ hideable: omitUndefined(boolean), text: string, done: flag, doneAt: nullableInt, categoryId: nullableString, reminder: optional(reminder),
   strongAlert: flag, pinned: flag, parentId: nullableString, planScope: optional(enumOf('day', 'backlog', 'week', 'month')),
   planTarget: nullableString, planId: nullableString, priority: defaultTo(enumOf(...priorities), 'p2'),
   energy: optional(enumOf(...energies)), timeSlot: optional(enumOf(...timeSlots)), nextStep: text, focusOrder: optional(focusSlot),
@@ -102,7 +102,7 @@ export function effectiveHabitSection(item: { section?: HabitSection | null; fre
 export const memo = timestamped({ content: string, archived: flag, archivedAt: nullableInt })
 export const planStatuses = ['idea', 'active', 'completed', 'archived'] as const
 export const horizonTypes = ['open', 'month', 'quarter', 'year', 'custom'] as const
-export const plan = timestamped({ title: string, note: text, done: flag, doneAt: nullableInt, parentId: nullableString,
+export const plan = timestamped({ planGroup: omitUndefined(enumOf('company', 'personal')), title: string, note: text, done: flag, doneAt: nullableInt, parentId: nullableString,
   status: defaultTo(enumOf(...planStatuses), 'active'), horizonType: defaultTo(enumOf(...horizonTypes), 'open'), periodKey: nullableString,
   color: paint, pinned: flag, manualProgress: nullableInt, milestones: unique(object({ id: string, title: string, done: flag })),
   stage: optional(enumOf('now', 'next', 'later')), weight: optional(enumOf('primary', 'secondary', 'maintenance')), rewardPoints: zero, sortOrder: omitUndefined(integer) })
@@ -158,6 +158,8 @@ export const live = <T extends { deletedAt: number | null }>(value: T) => value.
 export const planDone = (value: Plan) => value.done || value.status === 'completed'
 
 export interface Settings {
+  tasksFolded: boolean
+  lifeOnly?: boolean
   showDone: boolean
   collapsedTasks: string[]
   habitRemindedOn: Record<string, string>
@@ -172,7 +174,7 @@ const nonnegative: Decoder<number> = (v, p) => {
 }
 const focusTracker = object({ dayKey: text, todaySeconds: zero, monthKey: text, monthSeconds: zero,
   sessionStartedAt: omitUndefined(integer), runningStartedAt: nullableInt, pointsPerMinute: defaultTo(nonnegative, 1), settledDays: dates })
-export const settingsDecoder: Decoder<Settings> = (v, p) => object({ showDone: yes,
+export const settingsDecoder: Decoder<Settings> = (v, p) => object({ tasksFolded: flag, lifeOnly: omitUndefined(boolean), showDone: yes,
   collapsedTasks: dates, habitRemindedOn: defaultTo((value, path) => Object.fromEntries(
     Object.entries(record(value, path)).map(([id, day]) => [id, string(day, path)])), () => ({})),
   reflectionReminderTime: nullableString, reflectionRemindedOn: nullableString,
