@@ -3,7 +3,8 @@ import { Button, Checkbox, DatePicker, Input, Select, TimePicker } from '@toolbo
 import { dayKey, defaultTodoReminder, reminderDisplay } from '../dates'
 import { live } from '../model'
 import type { Habit, Snapshot, Todo } from '../model'
-import { buildPlanTree } from './planTree'
+import { PlanParentPicker } from './PlanParentPicker'
+import { personalPlans, type PlanGroup } from '../contracts/visibility'
 import { EditorDialog, Field, FieldGroup, formCheck, formNumber, formOptional, formText, errorText,
   muted, Options, pointFeedback, recurrenceLabels, signedNumber, TextField, weekdayLabels } from './shared'
 import type { Call, Editor } from './shared'
@@ -152,6 +153,37 @@ function AdjustPointsDialog({ call, close, toast }: { call: Call; close: () => v
   </EditorDialog>
 }
 
+function PlanPlacementFields({ state, itemId, parent, stage, theme }: {
+  state: Snapshot; itemId?: string; parent: string; stage: string; theme: boolean
+}) {
+  const plans = state.docs.todos.plans
+  const personal = personalPlans(plans)
+  const [group, setGroup] = useState<PlanGroup>(state.settings.lifeOnly || personal.has(itemId ?? parent) ? 'personal' : 'company')
+  const [parentId, setParentId] = useState(parent)
+  const [period, setPeriod] = useState(stage === 'next' ? 'later' : stage)
+  return <>
+    <div className="flex min-w-0 flex-wrap items-center gap-3">
+      {!theme && <label className="grid min-w-0 flex-1 gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">所属时期
+        <select name="stage" value={period} onChange={e => setPeriod(e.currentTarget.value)}
+          className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
+          <option value="now">当前</option>
+          <option value="later">未来</option>
+          <option value="">未挂树（草稿池）</option>
+        </select>
+      </label>}
+      {!state.settings.tasksFolded && !state.settings.lifeOnly ? <label className="grid min-w-0 flex-1 gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">规划分组
+        <select name="planGroup" value={group} onChange={e => { setGroup(e.currentTarget.value as PlanGroup); setParentId('') }}
+          className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
+          <option value="company">公司</option>
+          <option value="personal">个人</option>
+        </select>
+      </label> : <input type="hidden" name="planGroup" value={group} />}
+    </div>
+    {(!theme || parent) && <PlanParentPicker key={group} {...{ plans, group, theme }} stage={period === 'later' ? 'later' : 'now'}
+      excludeId={itemId} value={parentId} onChange={setParentId} />}
+  </>
+}
+
 export function Edit({ editor, state, call, close, toast }: { editor: Editor; state: Snapshot; call: Call; close: () => void; toast: (text: string) => void }) {
   const { type, id, parent, date } = editor
   const row = <T extends { id: string; deletedAt: number | null }>(items: T[]) => items.find(item => live(item) && item.id === id)
@@ -165,9 +197,6 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
   }
   if (type === 'plan') {
     const item = row(state.docs.todos.plans)
-    const allPlans = state.docs.todos.plans.filter(p => live(p) && p.status !== 'archived')
-    const tree = buildPlanTree(allPlans)
-    const parentChoices = tree.containerChoices(item?.id)
     const isSubThemeCreate = !item && Boolean(parent) && date === 'subtheme'
     const isRootThemeCreate = !item && !parent && date === 'theme'
     const defaultStage = item ? (item.stage ?? '') : (date === 'now' || date === 'next' || date === 'later' ? date : 'now')
@@ -175,36 +204,7 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
     const titleLabel = item ? '编辑规划' : isRootThemeCreate ? '新建主题' : isSubThemeCreate ? '新建子主题' : '添加规划'
     return dialog(titleLabel, <>
       <TextField label="标题" name="title" value={item?.title} required autoFocus />
-      {!isRootThemeCreate && !isSubThemeCreate && <div className="grid grid-cols-1 gap-3 min-[410px]:grid-cols-2">
-        <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">归属主题 / 子主题
-          <select name="parentId" defaultValue={defaultParent}
-            className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
-            <option value="">不限主题（自由规划）</option>
-            {parentChoices.map(opt => <option key={opt.id} value={opt.id}>{opt.label}</option>)}
-          </select>
-        </label>
-        <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">所属时期
-          <select name="stage" defaultValue={defaultStage === 'next' ? 'later' : defaultStage}
-            className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
-            <option value="now">当前</option>
-            <option value="later">未来</option>
-            <option value="">未挂树（草稿池）</option>
-          </select>
-        </label>
-      </div>}
-      {!state.settings.tasksFolded && <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">规划分组
-        <select name="planGroup" defaultValue={item?.planGroup ?? (state.settings.lifeOnly ? 'personal' : 'company')}
-          className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
-          <option value="company">公司</option>
-          <option value="personal">个人</option>
-        </select>
-      </label>}
-      {isSubThemeCreate && parentChoices.length > 0 && <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">归属主题 / 子主题
-        <select name="parentId" defaultValue={defaultParent || parentChoices[0]?.id || ''}
-          className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
-          {parentChoices.map(opt => <option key={opt.id} value={opt.id}>{opt.label}</option>)}
-        </select>
-      </label>}
+      <PlanPlacementFields state={state} itemId={item?.id} parent={defaultParent} stage={defaultStage} theme={isRootThemeCreate || isSubThemeCreate} />
       {(isRootThemeCreate || isSubThemeCreate) && <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">标记颜色
         <select name="color" defaultValue="pine"
           className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
@@ -226,10 +226,8 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
         title: formText(form, 'title'),
         note: formText(form, 'note'),
         parentId: isRootThemeCreate ? null : chosenParent,
-        ...(formText(form, 'planGroup') === 'personal' ? { planGroup: 'personal' }
-          : item?.planGroup && formText(form, 'planGroup') === 'company' ? { planGroup: 'company' } : {}),
-        ...(isSubThemeCreate ? { pinned: true, stage: null } : {}),
-        ...(isRootThemeCreate ? { stage: null } : {}),
+        planGroup: formText(form, 'planGroup'),
+        ...(isSubThemeCreate || isRootThemeCreate ? { themeStage: 'now', stage: null } : {}),
         ...(!isRootThemeCreate && !isSubThemeCreate ? { stage: stageRaw === 'later' && item?.stage === 'next' ? 'next' : stageRaw || null, weight: item?.weight ?? 'secondary' } : {}),
         ...((isRootThemeCreate || isSubThemeCreate) && colorRaw ? { color: colorRaw } : {}),
         rewardPoints: isRootThemeCreate || isSubThemeCreate ? 0 : (formNumber(form, 'rewardPoints') ?? 0),

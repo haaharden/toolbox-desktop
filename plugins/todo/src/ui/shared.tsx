@@ -12,7 +12,7 @@ export type Editor = {
   date?: string
 }
 export type Open = (editor: Editor) => void
-export type DrawerTarget = { kind: 'todo'; id: string } | { kind: 'plan'; id: string }
+export type DrawerTarget = { kind: 'todo'; id: string } | { kind: 'plan'; id: string; stage?: 'now' | 'later' }
 export type OpenDrawer = (target: DrawerTarget) => void
 export type EditorActions = { saveAndThen: (next: () => void) => void }
 export interface ViewProps {

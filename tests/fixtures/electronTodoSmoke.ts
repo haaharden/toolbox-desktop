@@ -1,4 +1,6 @@
 import { createTestPlans, testFocus } from './testPlans'
+import { planGestures } from './planGestures'
+import { assertSilent } from './silentWindows'
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
@@ -12,7 +14,9 @@ const domains = ['tasks', 'plans', 'meals', 'reflections', 'thinking', 'articles
 
 export async function todoSmoke() {
   process.env.TOOLBOX_DISABLE_OS_NOTIFICATIONS = '1'
-  const data = join(import.meta.dirname, 'todo-userdata')
+  const gestures = process.argv.includes('--plan-gestures')
+  if (gestures) assert(!process.argv.includes('--native-windows'))
+  const data = join(import.meta.dirname, gestures ? 'plan-userdata' : 'todo-userdata')
   const pluginData = join(data, 'plugins', 'todo', 'data')
   mkdirSync(pluginData, { recursive: true })
   writeFileSync(join(data, 'settings.json'), JSON.stringify({ accelerator: 'Ctrl+Alt+Shift+F9', theme: 'dark' }))
@@ -84,6 +88,27 @@ export async function todoSmoke() {
   window.setSize(1280, 760)
   await wait('[data-desk-todo]')
   await painted()
+
+  const screenshot = async (filename: string) => {
+    const out = process.env.TOOLBOX_SMOKE_SCREENSHOT_DIR
+    if (!out) return
+    mkdirSync(out, { recursive: true })
+    await painted()
+    await setTimeout(240)
+    const image = await contents.capturePage()
+    assert(!image.isEmpty(), filename)
+    writeFileSync(join(out, filename + '.png'), image.toPNG())
+    console.log('Captured', filename, image.getSize())
+  }
+  if (gestures) {
+    assertSilent(window)
+    await planGestures({ window, todoRpc, evaluate, wait, until, painted, screenshot, assertNoOverflow })
+    assertSilent(window)
+    assert.deepEqual(errors, [])
+    console.log('Offscreen plan gesture, search, scrolling and privacy checks passed')
+    app.quit()
+    return
+  }
 
   const focus = '[data-period-focus=now]'
   const editor = '[data-focus-editor]'
@@ -160,15 +185,6 @@ export async function todoSmoke() {
   await todoRpc('saveFocus', { text: '', guardrails: ['later:未来备注'] })
 
   // Use the real plugin and renderer with disposable data, including v6 stages.
-  const screenshot = async (filename: string) => {
-    console.log('Capturing', filename)
-    const out = process.env.TOOLBOX_SMOKE_SCREENSHOT_DIR
-    if (!out) return
-    mkdirSync(out, { recursive: true })
-    await painted()
-    await setTimeout(240)
-    writeFileSync(join(out, filename + '.png'), (await contents.capturePage()).toPNG())
-  }
   const task = (text: string, fields: Record<string, unknown> = {}) =>
     todoRpc<{ id: string }>('saveTodo', { text, ...fields })
   const { work, privatePlan, research, invitation, feedback } = await createTestPlans(todoRpc)
@@ -217,7 +233,7 @@ export async function todoSmoke() {
   await click('[data-domain="plans"]')
   await wait('[data-plan-group="personal"] [data-plan-id="' + privatePlan.id + '"]')
   assert.equal(await evaluate('document.querySelectorAll("[data-plan-period]").length'), 2)
-  assert.equal(await evaluate('document.querySelectorAll("[data-plan-period=later] [data-plan-id]").length'), 3)
+  assert.equal(await evaluate('document.querySelectorAll("[data-plan-stage=later][data-plan-id] input[type=checkbox]").length'), 3)
   assert(await evaluate('document.querySelector("[data-plan-period=now]").offsetWidth > 1.8 * document.querySelector("[data-plan-period=later]").offsetWidth'))
   await wait('[data-plan-draft-pool]')
   await assertNoOverflow()
@@ -232,9 +248,8 @@ export async function todoSmoke() {
   await wait(editor)
   await evaluate(query(editor) + '.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))')
   await checkFocus(testFocus)
-  const deep = '[data-plan-group=company] [data-subtheme-group="' + research.id + '"]'
-  const branchButton = deep + ' > .tb-branch-heading button[aria-expanded]'
-  const row = (id: string) => '[data-plan-id="' + id + '"]'
+  const row = (id: string) => '[data-plan-stage=now][data-plan-id="' + id + '"]'
+  const branchButton = row(research.id) + ' button[aria-expanded]'
   await click(branchButton)
   await until('!' + query(row(feedback.id)))
   await click(branchButton)
@@ -244,14 +259,7 @@ export async function todoSmoke() {
   await until(query(toggle) + '.checked')
   await click(toggle + ':enabled')
   await until('!' + query(toggle) + '.checked')
-  const order = () => evaluate<string[]>('Array.from(document.querySelectorAll(' + JSON.stringify(deep + ' [data-plan-id]') + '), el=>el.dataset.planId)')
-  const before = await order()
-  assert.equal(before.length, 2)
-  await evaluate(query(row(before[1]!)) + '.dispatchEvent(new DragEvent("dragstart",{bubbles:true}))')
-  await painted()
-  await evaluate(query(row(before[0]!)) + '.dispatchEvent(new DragEvent("drop",{bubbles:true,cancelable:true}))')
-  await until(query(deep + ' [data-plan-id]') + '.dataset.planId===' + JSON.stringify(before[1]))
-  assert.deepEqual(await order(), before.reverse())
+  // Coordinate-based sibling insertion is covered in the isolated gesture profile.
   await screenshot('02-plans-open')
   await evaluate('window.toolboxHost.updateSettings({theme:"light"})')
   await until('getComputedStyle(document.documentElement).colorScheme==="light"')
@@ -316,7 +324,7 @@ export async function todoSmoke() {
   assert.deepEqual((await snapshot()).docs.todos.stageFocus.guardrails, ['later:未来备注'])
   await click(life)
   await checkFocus(savedFocus)
-  console.log('Mainline | empty, edit, work DOM/AX, life restore, guardrails, collapse, completion, drag, narrow and light passed')
+  console.log('Mainline | empty, edit, work DOM/AX, life restore, guardrails, collapse, completion, narrow and light passed')
   await click('[data-domain=meals]')
   await wait('[data-add-symptom]')
   assert(await evaluate('document.querySelector("[aria-label=前一天]").offsetTop === document.querySelector("[aria-label=后一天]").offsetTop'))

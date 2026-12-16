@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DesktopPluginMain } from '@toolbox/sdk'
 import { hiddenIds, personalPlans } from '../contracts/visibility'
+import { movePlan, planColumn, planContentTime, promotePlanChildren, undoPlanMove, type PlanMoveUndo } from '../contracts/planMoves'
 import { parseQuickCapture } from '../capture'
 import { addDays, dayKey, isCarryoverTodo, isClockTime, isDateKey, nextOccurrence, wallParts, wallToEpoch } from '../dates'
 import { boolean, category, enumOf, habit, integer, journal, live, memo, plan, planDone, record, reflectionTopic, reminder, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
@@ -192,6 +193,8 @@ function saveTask(service: TodoService, docs: Documents, p: Extensions, now: num
 }
 
 export function handlers(service: TodoService) {
+  let lastMove: { token: string; undo: PlanMoveUndo; mode: string } | undefined
+  const mode = () => service.workOnly ? 'company' : service.lifeOnly ? 'personal' : 'all'
   return {
     state: () => structuredClone(service.view()),
     openCloud: () => service.openCloud(),
@@ -377,6 +380,28 @@ export function handlers(service: TodoService) {
       const p = args(value)
       checkHabit(docs, id(p), dateKey(p.day ?? dayKey(now, service.zone)), now)
     }),
+    movePlan: (value: unknown) => service.change((docs, _settings, now) => {
+      const p = args(value)
+      const group = enumOf('company', 'personal')(p.group)
+      if (mode() !== 'all' && mode() !== group) return null
+      const period = enumOf('now', 'later')
+      const undo = movePlan(docs.todos.plans, {
+        id: id(p), from: period(p.from), to: period(p.to), group,
+        keepPath: p.keepPath === undefined ? false : boolean(p.keepPath),
+        parentId: p.parentId == null ? null : string(p.parentId),
+        beforeId: p.beforeId == null ? null : string(p.beforeId),
+      }, now)
+      if (!undo) return null
+      const token = randomUUID()
+      lastMove = { token, undo, mode: mode() }
+      return { token, count: undo.count }
+    }),
+    undoPlanMove: (value: unknown) => service.change((docs, _settings, now) => {
+      if (!lastMove || lastMove.token !== args(value).token || lastMove.mode !== mode()) return false
+      const { undo } = lastMove
+      lastMove = undefined
+      return undoPlanMove(docs.todos.plans, undo, now)
+    }),
     savePlan: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value), data = docs.todos
       const previous = typeof p.id === 'string' ? active(data.plans, p.id) : undefined
@@ -403,10 +428,25 @@ export function handlers(service: TodoService) {
       else if (previous && planDone(previous) && desired !== undefined) patch.status = previous.status
       if (!previous && !Object.hasOwn(patch, 'sortOrder')) {
         const targetParent = typeof parentId === 'string' ? parentId : null
-        const leading = nextLeadingOrder(data.plans.filter(row => live(row) && row.status !== 'archived' && row.parentId === targetParent))
-        if (leading !== undefined) patch.sortOrder = leading
+        const group = patch.planGroup === 'personal' || targetParent && personalPlans(data.plans).has(targetParent) ? 'personal' : 'company'
+        const period = patch.stage === 'later' || patch.stage === 'next' || p.themeStage === 'later' ? 'later' : 'now'
+        const leading = nextLeadingOrder(planColumn(data.plans, period, group).filter(row => row.parentId === targetParent))
+        if (leading !== undefined) patch.sortOrder = Math.max(-2147483648, leading)
+        if (!patch.stage && p.themeStage === 'later') {
+          const base = { parentId: targetParent, sortOrder: patch.sortOrder ?? null, updatedAt: now }
+          patch.nowPlacement = { ...base, active: false }
+          patch.laterPlacement = { ...base, active: true }
+          patch.contentAt = now
+        }
       }
       const item = save(data.plans, patch, plan, now)
+      if (previous && (previous.stage !== item.stage || previous.parentId !== item.parentId)) {
+        const contentChanged = Object.keys(patch).some(key =>
+          key !== 'parentId' && key !== 'stage' && (key !== 'planGroup' || Object.hasOwn(p, key)) &&
+          canonical(item[key]) !== canonical(previous[key]))
+        item.contentAt = contentChanged ? item.updatedAt : planContentTime(previous)
+        item.movedAt = item.updatedAt
+      }
       if (desired === 'completed' && !planDone(item)) setPlanDone(docs, item.id, true, now, service.zone, item.updatedAt)
       else if (typeof desired === 'string' && desired !== 'completed' && planDone(item)) {
         setPlanDone(docs, item.id, false, now, service.zone, item.updatedAt)
@@ -421,6 +461,12 @@ export function handlers(service: TodoService) {
     deletePlan: (value: unknown) => service.change((docs, settings, now) => {
       const plans = docs.todos.plans
       const root = active(plans, id(args(value)))
+      if ((settings.tasksFolded || service.lifeOnly) && hiddenIds(docs.todos, service.lifeOnly).plans.has(root.id)) return
+      if (args(value).preserveChildren === true) {
+        promotePlanChildren(plans, root, now)
+        remove(root, now)
+        return
+      }
       if (settings.tasksFolded) {
         // Hidden branches are absent from the renderer's normal reparenting pass.
         const personal = personalPlans(plans)
@@ -461,8 +507,10 @@ export function handlers(service: TodoService) {
         uniqueIds.forEach((itemId, index) => {
           const row = byId.get(itemId)
           if (!row || row.sortOrder === index) return
+          row.contentAt = planContentTime(row)
           row.sortOrder = index
           row.updatedAt = monotonicTs(now, effectiveTs(row))
+          row.movedAt = row.updatedAt
         })
         return uniqueIds
       }

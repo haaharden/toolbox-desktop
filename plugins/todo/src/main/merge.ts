@@ -1,5 +1,6 @@
 import { category, decodeDocument, habit, journal, ledgerEntry, memo, plan, reflectionTopic, rewardItem, rewardRule, stageFocus, thought, todo } from '../model'
-import type { Decoder, DocumentKey, Documents, Extensions, Habit, LedgerEntry, Todo } from '../model'
+import type { Decoder, DocumentKey, Documents, Extensions, Habit, LedgerEntry, Plan, Todo } from '../model'
+import { planContentTime } from '../contracts/planMoves'
 import { categoryEffectiveTs, effectiveTs, memoEffectiveTs, todoEffectiveTs } from './timestamps'
 
 const dayMs = 86_400_000
@@ -64,7 +65,34 @@ const recent = <T extends Stamped>(items: T[], now: number) => items.filter(item
 const pickCategory = lww(category, value => ({ ...value, collapsed: false }), categoryEffectiveTs)
 const pickHabit = lww(habit, value => ({ ...value, completedDates: [], checkUpdatedAt: {} }))
 const pickMemo = lww(memo, undefined, memoEffectiveTs)
-const pickPlan = lww(plan)
+const legacyPlan = lww(plan)
+const contentTime = (row: Plan) => Math.max(row.createdAt, row.deletedAt ?? 0, planContentTime(row))
+const taskOrderKey = (row: Plan) => canonical({ parentId: row.parentId, stage: row.stage, sortOrder: row.sortOrder ?? null })
+
+// Independent location clocks keep an unrelated edit (e.g. checking a task)
+// from rolling back a drag on another device.
+function pickPlan(a: Plan, b: Plan) {
+  if (![a, b].some(p => p.nowPlacement || p.laterPlacement || p.movedAt !== undefined)) return legacyPlan(a, b)
+  const winner = choose(a, b, contentTime(a) - contentTime(b) || tombstoneOrder(a, b),
+    p => plan(p, undefined, true))
+  const result = { ...winner, updatedAt: Math.max(a.updatedAt, b.updatedAt), contentAt: planContentTime(winner) }
+  for (const key of ['nowPlacement', 'laterPlacement'] as const) {
+    const left = a[key], right = b[key]
+    if (!left && !right) continue
+    result[key] = left && right
+      ? (left.updatedAt - right.updatedAt || compare(canonical(left), canonical(right))) >= 0 ? left : right
+      : left ?? right
+  }
+  if (a.movedAt !== undefined || b.movedAt !== undefined) {
+    const moved = ((a.movedAt ?? -1) - (b.movedAt ?? -1) || compare(taskOrderKey(a), taskOrderKey(b))) >= 0 ? a : b
+    result.movedAt = moved.movedAt
+    result.stage = moved.stage
+    result.parentId = moved.parentId
+    if (moved.sortOrder === undefined) delete result.sortOrder
+    else result.sortOrder = moved.sortOrder
+  }
+  return result
+}
 
 function reminderOrder(a: Todo, b: Todo) {
   const left = a.reminder, right = b.reminder

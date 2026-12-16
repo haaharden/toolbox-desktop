@@ -15,6 +15,7 @@ import { TodoService } from '../plugins/todo/src/main/service'
 import { Storage } from '../plugins/todo/src/main/storage'
 import { taskForm } from '../plugins/todo/src/ui/editors'
 import { buildPlanTree, currentBranches, planPeriod, sortManualPlans } from '../plugins/todo/src/ui/planTree'
+import { planColumn } from '../plugins/todo/src/contracts/planMoves'
 import { formText } from '../plugins/todo/src/ui/shared'
 import { sortTasks } from '../plugins/todo/src/ui/tasks'
 import { builtinPlugins } from '../apps/host/src/main/registry'
@@ -50,6 +51,81 @@ async function withService(run: (service: TodoService, rpc: TodoService['rpc'], 
   try { await run(service, service.rpc, host) }
   finally { await service.stop() }
 }
+
+it('persists scoped branch moves alongside a command-line JSON edit, and guards undo by visibility', async () => {
+  const dir = await scratch()
+  let tick = now
+  const start = async () => {
+    const svc = new TodoService(context(dir).ctx, () => tick++, 'UTC')
+    await svc.start()
+    return svc
+  }
+  let svc = await start()
+  try {
+    const rpc = svc.rpc
+    const theme = await rpc.savePlan({ title: 'A' })
+    const target = await rpc.savePlan({ title: 'B', themeStage: 'later' })
+    const task = await rpc.savePlan({ title: 'Task', parentId: theme.id, stage: 'now' })
+    const hidden = await rpc.savePlan({ title: 'Hidden', parentId: theme.id, stage: 'now', planGroup: 'personal' })
+    const request = { id: theme.id, group: 'company', from: 'now', to: 'later', parentId: target.id }
+    await rpc.configure({ tasksFolded: true })
+    expect(await rpc.movePlan({ ...request, group: 'personal', id: hidden.id, parentId: null })).toBeNull()
+    const undo = await rpc.movePlan(request)
+    expect(undo?.count).toBe(1)
+    expect(JSON.stringify(await rpc.state())).not.toContain('"Hidden"')
+    await rpc.savePlan({ id: task.id, note: 'Edited after dragging' })
+    expect(await rpc.undoPlanMove(undo)).toBe(true)
+    expect(svc.snapshot().docs.todos.plans.find(p => p.id === task.id)).toMatchObject({
+      stage: 'now', parentId: theme.id, note: 'Edited after dragging',
+    })
+    const path = join(dir, 'todos.json')
+    const external = JSON.parse(await readFile(path, 'utf8'))
+    const second = await rpc.movePlan(request)
+    const item = external.plans.find((p: { id: string }) => p.id === task.id)
+    Object.assign(item, { title: 'CLI edit', updatedAt: tick + 20, extension: { test: true } })
+    await writeFile(path, JSON.stringify(external))
+    await rpc.savePlan({ id: theme.id, note: 'Other edit' })
+    await rpc.configure({ lifeOnly: true })
+    expect(await rpc.undoPlanMove(second)).toBe(false)
+    expect(JSON.stringify(await rpc.state())).not.toContain('CLI edit')
+    await svc.stop()
+    svc = await start()
+    const plans = svc.snapshot().docs.todos.plans
+    expect(plans).toHaveLength(4)
+    expect(plans.find(p => p.id === hidden.id)).toEqual(hidden)
+    const later = planColumn(plans, 'later', 'company')
+    expect(later.find(p => p.id === theme.id)?.parentId).toBe(target.id)
+    expect(later.find(p => p.id === task.id)).toMatchObject({
+      title: 'CLI edit', extension: { test: true }, stage: 'later', parentId: theme.id,
+    })
+  } finally { await svc.stop() }
+})
+
+it('uses the moved hierarchy for completion and lifts children through each period when removing a theme', async () => {
+  await withService(async (svc, rpc) => {
+    const a = await rpc.savePlan({ title: 'A' })
+    const b = await rpc.savePlan({ title: 'B' })
+    const branch = await rpc.savePlan({ title: 'Branch', parentId: a.id })
+    const nowTask = await rpc.savePlan({ title: 'Now', parentId: branch.id, stage: 'now' })
+    const hidden = await rpc.savePlan({ title: 'Personal', parentId: b.id, stage: 'now', planGroup: 'personal' })
+    const rows = () => svc.snapshot().docs.todos.plans
+    const find = (id: string) => rows().find(p => p.id === id)!
+    await rpc.movePlan({ id: branch.id, group: 'company', from: 'now', to: 'now', parentId: b.id })
+    await rpc.togglePlan({ id: nowTask.id })
+    expect(find(b.id).done).toBe(true)
+    expect(find(a.id).done).toBe(false)
+    expect(find(hidden.id).done).toBe(false)
+    const oldTask = await rpc.savePlan({ title: 'Next', parentId: branch.id, stage: 'next' })
+    const child = await rpc.savePlan({ title: 'Subtheme', parentId: branch.id })
+    await rpc.deletePlan({ id: branch.id, preserveChildren: true })
+    expect(find(branch.id).deletedAt).not.toBeNull()
+    expect(find(nowTask.id).parentId).toBe(b.id)
+    expect(find(oldTask.id).parentId).toBe(a.id)
+    expect(find(child.id).nowPlacement?.parentId).toBe(b.id)
+    expect(find(child.id).laterPlacement?.parentId).toBe(a.id)
+    expect(rows().filter(p => p.deletedAt)).toHaveLength(1)
+  })
+})
 
 it('links Plan completion, reopens only affected rows, deduplicates promotion and preserves dangling plan links', async () => {
   await withService(async (svc, rpc) => {

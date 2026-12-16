@@ -102,7 +102,10 @@ export function effectiveHabitSection(item: { section?: HabitSection | null; fre
 export const memo = timestamped({ content: string, archived: flag, archivedAt: nullableInt })
 export const planStatuses = ['idea', 'active', 'completed', 'archived'] as const
 export const horizonTypes = ['open', 'month', 'quarter', 'year', 'custom'] as const
+const placement = object({ parentId: nullableString, sortOrder: optional(int32), active: yes, updatedAt: integer })
 export const plan = timestamped({ planGroup: omitUndefined(enumOf('company', 'personal')), title: string, note: text, done: flag, doneAt: nullableInt, parentId: nullableString,
+  nowPlacement: omitUndefined(placement), laterPlacement: omitUndefined(placement),
+  movedAt: omitUndefined(integer), contentAt: omitUndefined(integer),
   status: defaultTo(enumOf(...planStatuses), 'active'), horizonType: defaultTo(enumOf(...horizonTypes), 'open'), periodKey: nullableString,
   color: paint, pinned: flag, manualProgress: nullableInt, milestones: unique(object({ id: string, title: string, done: flag })),
   stage: optional(enumOf('now', 'next', 'later')), weight: optional(enumOf('primary', 'secondary', 'maintenance')), rewardPoints: zero, sortOrder: omitUndefined(integer) })

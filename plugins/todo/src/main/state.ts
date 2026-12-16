@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { hiddenIds } from '../contracts/visibility'
+import { hiddenIds, personalPlans } from '../contracts/visibility'
+import { planColumn } from '../contracts/planMoves'
 import { addDays, dayKey, defaultPlanReminder, isoWeekKey, nextOccurrence, onLocalDay, scheduledTodoDay } from '../dates'
 import { effectiveHabitSection, live, plan, planDone, todo } from '../model'
 import type { Documents, Habit, Plan, Todo } from '../model'
@@ -80,8 +81,13 @@ export function toggleTodo(docs: Documents, id: string, now: number, zone: strin
 }
 
 export function setPlanDone(docs: Documents, id: string, done: boolean, now: number, zone: string, savedAt?: number) {
-  const values = docs.todos.plans.filter(live)
+  const personal = personalPlans(docs.todos.plans)
+  const values = docs.todos.plans.filter(row => live(row) && personal.has(row.id) === personal.has(id))
   const item = active(values, id)
+  const stage = !item.stage || item.stage === 'now' ? 'now' : 'later'
+  const column = planColumn(docs.todos.plans, stage, personal.has(id) ? 'personal' : 'company')
+  const parents = new Map(column.map(row => [row.id, row.parentId]))
+  const parentOf = (row: Plan) => parents.has(row.id) ? parents.get(row.id) : row.parentId
   const day = dayKey(now, zone)
   const markPlan = (value: Plan, done: boolean) => {
     const updatedAt = value === item && savedAt !== undefined ? savedAt : monotonicTs(now, effectiveTs(value))
@@ -98,21 +104,21 @@ export function setPlanDone(docs: Documents, id: string, done: boolean, now: num
   const byId = new Map(values.map(value => [value.id, value]))
   const completeTree = (root: Plan) => {
     complete(root)
-    for (const child of values) if (child.parentId === root.id && !planDone(child)) completeTree(child)
+    for (const child of values) if (parentOf(child) === root.id && !planDone(child)) completeTree(child)
   }
   if (done) {
     completeTree(item)
-    let ancestor = item.parentId ? byId.get(item.parentId) : undefined
-    while (ancestor && !planDone(ancestor) && values.every(value => value.parentId !== ancestor!.id || planDone(value))) {
+    let ancestor = byId.get(parentOf(item) ?? '')
+    while (ancestor && !planDone(ancestor) && values.every(value => parentOf(value) !== ancestor!.id || planDone(value))) {
       complete(ancestor)
-      ancestor = ancestor.parentId ? byId.get(ancestor.parentId) : undefined
+      ancestor = byId.get(parentOf(ancestor) ?? '')
     }
   } else {
     reopen(item)
-    let ancestor = item.parentId ? byId.get(item.parentId) : undefined
+    let ancestor = byId.get(parentOf(item) ?? '')
     while (ancestor && planDone(ancestor)) {
       reopen(ancestor)
-      ancestor = ancestor.parentId ? byId.get(ancestor.parentId) : undefined
+      ancestor = byId.get(parentOf(ancestor) ?? '')
     }
   }
   return item

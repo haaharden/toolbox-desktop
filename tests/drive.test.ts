@@ -11,6 +11,7 @@ import { Cloud } from '../apps/host/src/main/cloud'
 import { Drive, DriveIssue, hash, InvalidData, NeedsLogin } from '../apps/host/src/main/drive'
 import { Replica } from '../apps/host/src/main/replica'
 import { TodoService } from '../plugins/todo/src/main/service'
+import { planColumn } from '../plugins/todo/src/contracts/planMoves'
 import { todoScope } from '../plugins/todo/src/main/cloud'
 import { scratch } from './support'
 import { SymptomStore } from '../plugins/todo/src/symptoms/main'
@@ -462,6 +463,13 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
   }
   try {
     await a.service.rpc.savePlan({ title: '跨端规划', stage: 'next', planGroup: 'personal' })
+    const rootTheme = await a.service.rpc.savePlan({ title: '联合测试' })
+    const sub = await a.service.rpc.savePlan({ title: '跨栏主题', parentId: rootTheme.id })
+    const future = await a.service.rpc.savePlan({ title: '未来目标', themeStage: 'later' })
+    const leaf = await a.service.rpc.savePlan({ title: '桌面节点', stage: 'now', parentId: sub.id })
+    expect(await a.service.rpc.movePlan({
+      id: sub.id, from: 'now', to: 'later', group: 'company', keepPath: true,
+    })).toMatchObject({ count: 1 })
     await a.service.rpc.saveTodo({ text: '桌面发起', hideable: true, rewardPoints: 8, strongAlert: true,
       reminder: { date: '2031-01-02', time: '08:30', timeZone: 'UTC' } })
     await a.service.rpc.saveHabit({ name: '晨读' })
@@ -476,6 +484,8 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     await create('desk B')
     await replica.run(cloud.drive)
     await android('edit')
+    // Offline phone moved this item. Edit its text on desktop before reconnecting.
+    await a.service.rpc.savePlan({ id: leaf.id, note: '并发备注' })
     const privateFiles = cloud.records.filter(r => /^Toolbox-v1-meals-/.test(r.name))
     expect(privateFiles).toHaveLength(2)
     // Android exports one daily text file per meal date in the current Drive protocol.
@@ -503,6 +513,18 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     await a.todo.run(cloud.drive)
     await a.habits.run(cloud.drive)
     const docs = a.service.snapshot().docs
+    const plans = docs.todos.plans
+    expect(plans).toHaveLength(6)
+    const phoneLeaf = plans.find(p => p.title === '手机节点')!
+    expect(phoneLeaf).toMatchObject({ parentId: sub.id, stage: 'later' })
+    expect(plans.find(p => p.id === leaf.id)).toMatchObject({ parentId: future.id, note: '并发备注', stage: 'later' })
+    const later = planColumn(plans, 'later', 'company')
+    expect(later.find(p => p.id === sub.id)?.parentId).toBe(future.id)
+    const siblings = later.filter(p => p.parentId === future.id)
+    expect(siblings.map(p => p.id)).toEqual([sub.id, leaf.id])
+    expect(await a.service.rpc.movePlan({
+      id: leaf.id, from: 'later', to: 'later', group: 'company', parentId: future.id, beforeId: sub.id,
+    })).toBeTruthy()
     const marked = docs.todos.todos.find(t => t.text === '桌面发起')!
     expect(marked).toMatchObject({ done: true, strongAlert: true, hideable: true })
     const moved = docs.todos.plans.find(p => p.title === '跨端规划')!

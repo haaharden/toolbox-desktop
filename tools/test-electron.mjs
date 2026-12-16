@@ -6,18 +6,28 @@ import electron from 'electron'
 import { build } from 'esbuild'
 import { build as buildRenderer } from 'vite'
 
+// Focused runs use current sources without replacing host/dist.
+const plansOnly = process.argv.includes('--plans-only')
+const todoOnly = process.argv.includes('--todo-only')
+const focused = plansOnly || todoOnly
+const native = process.argv.includes('--native-windows')
+if (focused && native) throw Error('Focused smoke checks require an offscreen window')
 const parent = resolve('apps/host/build')
 await mkdir(parent, { recursive: true })
 const work = await mkdtemp(join(parent, 'electron-smoke-'))
 const renderer = join(work, 'renderer')
+const preload = name => focused
+  ? build({ bundle: true, entryPoints: [`apps/host/src/${name}.ts`], outfile: join(work, name + '.cjs'),
+    platform: 'node', format: 'cjs', target: 'node24', external: ['electron'] })
+  : cp(`apps/host/dist/${name}.cjs`, join(work, name + '.cjs'))
 try {
   await Promise.all([
-    cp('apps/host/dist/focusHudPreload.cjs', join(work, 'focusHudPreload.cjs')),
-    cp('apps/host/dist/preload.cjs', join(work, 'preload.cjs')),
+    preload('focusHudPreload'),
+    preload('preload'),
     writeFile(join(work, 'package.json'), JSON.stringify({ name: 'toolbox-electron-smoke', version: '0.3.0', main: 'main.mjs' })),
     build({ bundle: true, entryPoints: ['tests/fixtures/electronSmoke.ts'], outfile: join(work, 'main.mjs'),
       platform: 'node', format: 'esm', target: 'node24', external: ['electron'] }),
-    buildRenderer({ configFile: resolve('apps/host/vite.config.ts'), logLevel: 'warn', build: { outDir: renderer }, plugins: [{
+    buildRenderer({ configFile: resolve('apps/host/vite.config.ts'), logLevel: 'warn', build: { outDir: renderer }, plugins: focused ? [] : [{
       name: 'sample-smoke-registry', enforce: 'pre',
       async load(id) {
         if (id.endsWith('/renderer/styles.css')) return (await readFile(id, 'utf8')) + '\n@source "../../../../tests/fixtures/sample";\n'
@@ -29,12 +39,12 @@ try {
   ])
   const profile = join(work, 'profile')
   await mkdir(join(profile, 'Desktop', 'Self'), { recursive: true })
-  const native = process.argv.includes('--native-windows')
   async function smoke(...args) {
     const env = { ...process.env, USERPROFILE: profile, APPDATA: join(profile, 'Roaming'), LOCALAPPDATA: join(profile, 'Local'),
+      HOME: profile, TEMP: profile, TMP: profile,
       NODE_ENV: 'test', TOOLBOX_DISABLE_OS_NOTIFICATIONS: '1' }
     delete env.ELECTRON_RUN_AS_NODE
-    const timeout = env.TOOLBOX_SMOKE_SCREENSHOT_DIR ? 120_000 : 45_000
+    const timeout = env.TOOLBOX_SMOKE_SCREENSHOT_DIR || args.includes('--plan-gestures') ? 120_000 : 45_000
     const { stdout, stderr } = await promisify(execFile)(electron, ['--noerrdialogs', '--disable-breakpad', '--user-data-dir=' + profile,
       ...(native ? [] : ['--force-device-scale-factor=1']), work, '--toolbox-smoke',
       ...(native ? ['--native-windows'] : []), ...args], { timeout, windowsHide: true, env })
@@ -42,12 +52,17 @@ try {
     if (!native && !stdout.includes('Silent windows verified')) throw Error('Missing silent window verification')
     if (stderr) process.stderr.write(stderr)
   }
-  await smoke()
-  await rm(renderer, { recursive: true, force: true })
-  await cp('apps/host/dist/renderer', renderer, { recursive: true })
-  await smoke('--todo-smoke')
-  for (const mode of ['legacy', 'life', 'both']) await smoke('--todo-smoke', '--relaunch=' + mode)
-  await smoke('--focus-hud-smoke')
+  if (!focused) {
+    await smoke()
+    await rm(renderer, { recursive: true, force: true })
+    await cp('apps/host/dist/renderer', renderer, { recursive: true })
+  }
+  if (!plansOnly) {
+    await smoke('--todo-smoke')
+    for (const mode of ['legacy', 'life', 'both']) await smoke('--todo-smoke', '--relaunch=' + mode)
+  }
+  if (!focused) await smoke('--focus-hud-smoke')
+  if (!native) await smoke('--todo-smoke', '--plan-gestures')
 } catch (error) {
   if (error.stdout) process.stdout.write(error.stdout)
   if (error.stderr) process.stderr.write(error.stderr)

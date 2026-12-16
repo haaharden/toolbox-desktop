@@ -108,7 +108,7 @@ function WorkspaceNav({
   const docs = state?.docs
   const counts = useMemo<Partial<Record<Domain, number>>>(() => !docs ? {} : ({
     tasks: docs.todos.todos.filter(item => live(item) && !item.done).length,
-    plans: docs.todos.plans.filter(item => live(item) && !planDone(item) && item.status !== 'archived' && (item.parentId !== null || Boolean(item.stage) || Boolean(item.weight))).length,
+    plans: docs.todos.plans.filter(item => live(item) && !planDone(item) && item.status !== 'archived' && item.stage).length,
     reflections: docs.journals.reflectionTopics.filter(item => live(item) && !item.archived).length,
     thinking: docs.thoughts.thoughts.filter(live).length,
   }), [docs])
@@ -208,6 +208,13 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
     if (switching === confirmed) setSwitching(undefined)
   }, [confirmed, switching])
   const activeMode = useRef(mode)
+  const planUndo = useRef({ token: '' })
+  const [moveNotice, setMoveNotice] = useState<{ message: string }>()
+  useEffect(() => {
+    if (!moveNotice) return
+    const timeout = window.setTimeout(() => setMoveNotice(undefined), 2100)
+    return () => clearTimeout(timeout)
+  }, [moveNotice])
   const toast = useCallback<PluginUIProps['toast']>((...args) => {
     if (activeMode.current === mode) notify(...args)
   }, [mode, notify])
@@ -315,6 +322,8 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
 
   useLayoutEffect(() => {
     activeMode.current = mode
+    planUndo.current = { token: '' }
+    setMoveNotice(undefined)
     closeEditor()
     closeDrawer()
     setPaletteOpen(false)
@@ -386,6 +395,19 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
 
   const call = useCallback<Call>((method, payload) => {
     const request = invoke(method, payload)
+    if (method === 'movePlan' || method === 'undoPlanMove') {
+      // Keep the token in this mode's session, even for a late RPC response.
+      const history = planUndo.current
+      void request.then(result => {
+        if (history !== planUndo.current) return
+        if (method === 'undoPlanMove') {
+          setMoveNotice({ message: result ? '已撤销移动' : '位置已变化，无法撤销' })
+        } else if (result && typeof result === 'object' && 'token' in result && typeof result.token === 'string') {
+          history.token = result.token
+          setMoveNotice({ message: '已移动 · Ctrl+Z 撤销' })
+        }
+      }, () => {})
+    }
     void request.catch(reason => toast(errorText(reason)))
     return request
   }, [invoke, toast])
@@ -426,7 +448,14 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
       }
       if (editor || paletteOpen) return
       if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return
-      if (key === 'z' && state.canUndo) {
+      if (key === 'z' && domain === 'plans') {
+        const { token } = planUndo.current
+        if (!token || drawer || event.repeat) return
+        event.preventDefault()
+        planUndo.current.token = ''
+        setPlanSelected('')
+        void call('undoPlanMove', { token }).catch(() => {})
+      } else if (key === 'z' && state.canUndo) {
         event.preventDefault()
         void call('undoTodo')
       }
@@ -459,7 +488,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
     openPlan: (id: string) => {
       const row = state?.docs.todos.plans.find(item => item.id === id && live(item))
       if (!row) return
-      setPlanSelected(row.parentId ?? row.id)
+      setPlanSelected(row.id)
       choose('plans')
       setDrawer({ kind: 'plan', id })
     },
@@ -507,6 +536,10 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
       {state && domain === 'tasks' && <Tasks {...{ state, call, input, toast, draft, range, focusRequest }} open={setEditor} openDrawer={setDrawer}
         onRange={setRange} onDraft={setDraft} selection={quickReminder} onReminder={setQuickReminder} manageReflections={() => choose('reflections')} manageRules={() => choose('points')} />}
       {state && domain === 'plans' && <Plans {...{ state, call, toast }} hideFocus={confirmed === 'work'} selected={planSelected} onSelect={setPlanSelected} open={setEditor} openDrawer={setDrawer} />}
+      {domain === 'plans' && moveNotice && !drawer && !editor && !paletteOpen &&
+        <div role="status" className="pointer-events-none fixed bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-elevated)] px-3 py-1.5 text-[12px] text-[var(--tb-muted)] shadow-[var(--tb-shadow-sm)]">
+          {moveNotice.message}
+        </div>}
       {state && domain === 'meals' && <Meals invoke={invoke} onEvent={onEvent} toast={toast} />}
       {state && domain === 'reflections' && <Reflections {...{ state, call, toast }} open={setEditor} />}
       {state && domain === 'thinking' && <Thinking {...{ state, call, toast }} open={setEditor} selected={thoughtSelected} onSelect={setThoughtSelected} />}
@@ -517,7 +550,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
 
     {state && drawer?.kind === 'todo' && <TodoDrawer key={'todo:' + drawer.id} todoId={drawer.id} state={state} call={call}
       onClose={closeDrawer} open={setEditor} openDrawer={setDrawer} />}
-    {state && drawer?.kind === 'plan' && <PlanDrawer key={'plan:' + drawer.id} planId={drawer.id} state={state} call={call} onClose={closeDrawer} />}
+    {state && drawer?.kind === 'plan' && <PlanDrawer key={'plan:' + drawer.id} planId={drawer.id} stage={drawer.stage} state={state} call={call} onClose={closeDrawer} />}
 
     {/* Global Ctrl+K Command Palette */}
     {state && <CommandPalette open={paletteOpen} state={state} onClose={() => setPaletteOpen(false)} actions={paletteActions} />}
