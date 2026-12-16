@@ -29,6 +29,7 @@ interface ToolboxServiceRegistry {
  * Host Application never imports or implements any concrete plugin interface.
  */
 interface ToolboxHostApp {
+    fun refreshShortcuts() {}
     val services: ToolboxServiceRegistry
     val actionBus: PluginActionBus
     fun storageFor(pluginId: String): PluginStorageSandbox

@@ -14,11 +14,11 @@
 | 记录 | 已知字段与缺省值 |
 | --- | --- |
 | Category | `id`、`name`、`updatedAt`、`deletedAt`、`collapsed=false` |
-| Todo | `id`、`text`、`createdAt`、`updatedAt`、`deletedAt`、`done=false`、`doneAt`、`categoryId`、`reminder=null`、`strongAlert=false`、`pinned=false`、`parentId`、`planScope=null`、`planTarget=null`、`planId`、`priority="p2"`（`p0/p1/p2/p3`）、`energy=null`（`deep/steady/quick`）、`timeSlot=null`（`morning/afternoon/evening/any`）、`nextStep=""`、`focusOrder=null`（`1/2/3`）、`bucket=null`（`active/radar`）、`rewardPoints=0`（有符号整数，同样适用于子任务） |
+| Todo | `id`、`text`、可选 `hideable`（布尔，缺省可见）、`createdAt`、`updatedAt`、`deletedAt`、`done=false`、`doneAt`、`categoryId`、`reminder=null`、`strongAlert=false`、`pinned=false`、`parentId`、`planScope=null`、`planTarget=null`、`planId`、`priority="p2"`（`p0/p1/p2/p3`）、`energy=null`（`deep/steady/quick`）、`timeSlot=null`（`morning/afternoon/evening/any`）、`nextStep=""`、`focusOrder=null`（`1/2/3`）、`bucket=null`（`active/radar`）、`rewardPoints=0`（有符号整数，同样适用于子任务） |
 | Reminder | `date`、`time`、`timeZone="Asia/Shanghai"`、`repeat`、`nextAt`、`lastFiredAt`。`repeat` 包含 `kind="none"`、`interval=1`、`weekdays=[]`。`kind` 取 `none/daily/weekly/monthly/yearly`，星期编码为周日 `0` 至周六 `6` |
 | Habit | `id`、`name`、`frequencyKind="daily"`（`daily/weekdays/weeklyCount`）、`weekdays=[]`、`weeklyTarget=3`、`reminderTime=null`、`color="pine"`、`completedDates=[]`、`checkUpdatedAt={}`、`archived=false`、`planId`、`rewardPoints=0`（有符号整数）、`createdAt`、`updatedAt`、`deletedAt` |
 | Memo | `id`、`content`、`archived=false`、`archivedAt`、`createdAt`、`updatedAt`、`deletedAt` |
-| Plan | `id`、`title`、`note=""`、`done=false`、`doneAt`、`parentId`、`status="active"`（`idea/active/completed/archived`）、`horizonType="open"`（`open/month/quarter/year/custom`）、`periodKey=null`、`color="pine"`、`pinned=false`、`manualProgress=null`、`milestones=[]`、`stage=null`（`now/next/later`）、`weight=null`（`primary/secondary/maintenance`）、`rewardPoints=0`（有符号整数，同样适用于子规划）、`createdAt`、`updatedAt`、`deletedAt`。里程碑含 `id`、`title`、`done=false` |
+| Plan | `id`、`title`、可选 `planGroup`（`company/personal`，缺省跟随上级，根默认 company）、`note=""`、`done=false`、`doneAt`、`parentId`、`status="active"`（`idea/active/completed/archived`）、`horizonType="open"`（`open/month/quarter/year/custom`）、`periodKey=null`、`color="pine"`、`pinned=false`、`manualProgress=null`、`milestones=[]`、`stage=null`（`now/next/later`）、`weight=null`（`primary/secondary/maintenance`）、`rewardPoints=0`（有符号整数，同样适用于子规划）、`createdAt`、`updatedAt`、`deletedAt`。里程碑含 `id`、`title`、`done=false` |
 | StageFocus | `text=""`、`updatedAt=0`、`guardrails=[]`（字符串数组，保留输入顺序） |
 | Thought | `id`、`title`、`content=""`、`pinned=false`、`createdAt`、`updatedAt`、`deletedAt` |
 | Journal | `id`、`dateKey`、`title=""`、`content=""`、`mood=null`（`fulfilled/calm/happy/tired/lost`）、`energyLevel=null`（非空整数限制在 `1..5`）、`tomorrowOneThing=""`、`topicId=null`、`createdAt`、`updatedAt`、`deletedAt` |
@@ -26,6 +26,8 @@
 | RewardRule | `id`、`name`、`points`、`triggerKind`（`manual_action/todo_complete/habit_checkin/plan_complete/phone_usage`）、`enabled=true`、`dailyLimit=null`、`iconKey="bolt"`、`todoScope="any"`（`any/top_level/subtask/pinned`）、`categoryId`、`planId`、`keyword=""`、`habitId`、`planScope="any"`（`any/top_level/subplan`）、`usageMetric="unlocks_under"`（`unlocks_under/screen_minutes_under/both_under`）、`maxUnlocks=25`、`maxScreenMinutes=120`、`tierGroup=true`、`createdAt`、`updatedAt`、`deletedAt` |
 | RewardItem | `id`、`name`、`cost`、`note=""`、`iconKey="gift"`、`enabled=true`、`createdAt`、`updatedAt`、`deletedAt` |
 | LedgerEntry | `id`、`kind`（`earn/redeem/adjust`）、`pointsDelta`、`title`、`detail=""`、`ruleId`、`rewardItemId`、`dayKey`、`sourceKey=null`、`createdAt`、`revokedAt=null` |
+
+本机 `tasksFolded` 不同步。收纳只影响展示，隐藏标记待办、个人规划及其关联待办和下级。阶段 `next` 与 `later` 合并展示为未来，原值保留。合并时为缺字段的旧记录补齐另一端同 ID 的 `hideable`、`planGroup`，主动取消标记用 `false`，改回公司用 `company`。
 
 Todo 的 `planScope` 取 `day/backlog/week/month` 或 `null`。DAY 的 `planTarget` 为日期键，BACKLOG 为 `null`，旧 WEEK/MONTH 读入 `YYYY-Www`/`YYYY-MM`。Plan 的 `periodKey` 按 `horizonType` 为 `null`、`YYYY-MM`、`YYYY-Q1` 至 `YYYY-Q4`、`YYYY` 或 `YYYY-MM-DD`。
 
@@ -106,3 +108,10 @@ v6 的可选扩展 completions 默认为空数组。每项含 id、todoId、text
 ## Golden Fixtures
 
 合并用例提供 `nowMs` 及 `left`、`right`、`expected` 云文档。`thought-journal-merge.json` 在 `thoughts`、`journals` 下各含一组。比较两个输入方向与 `expected`，再检查 `expected` 与自身合并结果相等。省略字段按上文缺省值补齐。`reward-ledger-cap.json` 的 `ledgerSeries` 为紧凑数据表，按各输入的闭区间升序生成 ID，将数字补零至 `idDigits` 位后接在 `idPrefix` 后，把 `id` 写入 `entry` 并附到该文档的 `ledger`。`ergonomic-fields-merge.json` 在 `todos`、`journals` 下各含一组，验证新增字段的默认值、合并和日记能量值限制。`custom-points-reflections.json` 在 `todos`、`journals` 下验证有符号自定义积分、旧内容缺省、主题与反思合并、主题排序及墓碑清理，并在 `reflectionReminderCases` 下验证 `journals.reflectionReminderTime` 的 LWW 合并（修改、清除、同时间戳非空优先与字典序破平及旧文档缺省兼容）。积分夹具的 `deliveryOrder` 用 `earlier`、`later`、`undo` 验证不同抵达顺序均得到 `expected` 和 `expectedBalance`。状态机用例提供设备时区、初始文档及两种触发入口，各自从同一初始状态得到同一预期文档。
+
+## SIBO 症状和设备视图
+
+- Drive 独立可选分组 `symptoms`，私有文档 `{version: 1, records: [...]}`。旧端不识别该组，不需要改写 meals、diet、todo 或 habits。不导出症状明细，不传给分析和消息接口。
+- 每次打开新记录分配一个随机 UUID，独立于餐次和分钟。字段顺序为 id、occurredAt、labels、severity、note、createdAt、updatedAt、deletedAt。occurredAt 是发生地本地时间 YYYY-MM-DDTHH:mm，跨时区查看不转换。labels 为非空字符串数组，severity 为空串或轻、中、重，note 可为空串。创建、修改和删除时间使用 Unix 毫秒。存续记录 deletedAt 为 null。
+- 按 ID 合并，较大 updatedAt 胜出，相同时删除优先，仍相同时以上述字段顺序紧凑 JSON 的 UTF-16 字典序较大者为准。按 ID 排序。保留删除标记，显式恢复沿用 Drive 版本代次。编辑提交须匹配原 updatedAt，新增提交用 0。
+- tasksFolded 为真时只显示工作，否则 lifeOnly 为真时只显示生活，其余显示全部。两个偏好仅属于本机设置，不进入同步投影。个人规划的后代和关联项、可隐藏待办及其后代归生活，未关联习惯归生活。未分组规划和未标记普通待办归工作。

@@ -138,6 +138,9 @@ internal fun TodoScreen(
     today: String,
     range: Int,
     onRangeChange: (Int) -> Unit,
+    privacyPeek: Boolean = false,
+    onPrivacy: () -> Unit = {},
+    onMark: (String) -> Unit = {},
     onPagerProgress: (Float) -> Unit = {},
     bottomPadding: Dp = 108.dp,
     edit: (Todo) -> Unit,
@@ -163,8 +166,7 @@ internal fun TodoScreen(
     val studio = MaterialTheme.studioColors
     var showManualEntry by rememberSaveable { mutableStateOf(false) }
     var doneExpanded by rememberSaveable { mutableStateOf(false) }
-    var tasksFolded by rememberSaveable { mutableStateOf(false) }
-    var privacyPeek by rememberSaveable { mutableStateOf(false) }
+
     var weekOffset by rememberSaveable { mutableStateOf(0) }
 
     val clampedRange = range.coerceIn(0, 2)
@@ -293,7 +295,7 @@ internal fun TodoScreen(
                         hapticTick = false,
                         onClick = {
                             TodoHaptics.tick(view)
-                            privacyPeek = !privacyPeek
+                            onPrivacy()
                         },
                     ),
             ) {
@@ -302,31 +304,6 @@ internal fun TodoScreen(
                         imageVector = if (privacyPeek) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                         contentDescription = if (privacyPeek) "恢复完整显示" else "防窥简显（只看前4字）",
                         tint = if (privacyPeek) studio.terracotta else colors.onSurfaceVariant,
-                        modifier = Modifier.size(15.dp),
-                    )
-                }
-            }
-            Surface(
-                shape = RoundedCornerShape(9.dp),
-                color = if (tasksFolded) colors.primaryContainer else studio.surfaceSubtle,
-                contentColor = if (tasksFolded) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                border = BorderStroke(0.5.dp, if (tasksFolded) colors.primary.copy(alpha = 0.45f) else colors.outlineVariant),
-                modifier = Modifier
-                    .size(28.dp)
-                    .applePress(
-                        scaleDown = 0.92f,
-                        hapticTick = false,
-                        onClick = {
-                            TodoHaptics.tick(view)
-                            tasksFolded = !tasksFolded
-                        },
-                    ),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (tasksFolded) Icons.Rounded.UnfoldMore else Icons.Rounded.UnfoldLess,
-                        contentDescription = if (tasksFolded) "展开待办" else "一键折叠待办",
-                        tint = if (tasksFolded) colors.onPrimaryContainer else colors.onSurfaceVariant,
                         modifier = Modifier.size(15.dp),
                     )
                 }
@@ -403,15 +380,6 @@ internal fun TodoScreen(
                                     scope.launch { pagerState.animateScrollToPage(2) }
                                 },
                             )
-                        } else if (tasksFolded) {
-                            FoldedTodoSummaryCard(
-                                label = "待办已折叠",
-                                count = todayPending.size,
-                                onExpand = {
-                                    TodoHaptics.tick(view)
-                                    tasksFolded = false
-                                },
-                            )
                         } else {
                             TodoGroupPaperCard(
                                 tasks = todayPending,
@@ -420,6 +388,7 @@ internal fun TodoScreen(
                                 todayKey = today,
                                 todayDate = todayDate,
                                 range = 0,
+                                onMark = onMark,
                                 privacyPeek = privacyPeek,
                                 onEdit = edit,
                                 onToggle = toggle,
@@ -429,7 +398,7 @@ internal fun TodoScreen(
                         }
                     }
 
-                    if (todayCompleted.isNotEmpty() && !tasksFolded) {
+                    if (todayCompleted.isNotEmpty()) {
                         item(key = "today_completed") {
                             CollapsibleCompletedCard(
                                 completed = todayCompleted,
@@ -442,6 +411,7 @@ internal fun TodoScreen(
                                 planTitles = planTitles,
                                 todayKey = today,
                                 todayDate = todayDate,
+                                onMark = onMark,
                                 privacyPeek = privacyPeek,
                                 onEdit = edit,
                                 onToggle = toggle,
@@ -450,7 +420,7 @@ internal fun TodoScreen(
                         }
                     }
 
-                    item(key = "quick_score") {
+                    if (!settings.tasksFolded) item(key = "quick_score") {
                         QuickScoreSection(
                             data = rewardData,
                             today = today,
@@ -646,30 +616,22 @@ internal fun TodoScreen(
                                             }
                                         }
 
-                                        if (tasksFolded) {
-                                            Text(
-                                                text = "${dayTasks.size} 项待办（已折叠）",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = colors.onSurfaceVariant,
-                                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-                                            )
-                                        } else {
-                                            TodoGroupPaperCard(
-                                                tasks = dayTasks,
-                                                sectionLabel = null,
-                                                byId = byId,
-                                                planTitles = planTitles,
-                                                todayKey = today,
-                                                todayDate = todayDate,
-                                                range = 1,
-                                                privacyPeek = privacyPeek,
-                                                embedded = true,
-                                                onEdit = edit,
-                                                onToggle = toggle,
-                                                onReschedule = reschedule,
-                                                onDelete = deleteTodo,
-                                            )
-                                        }
+                                        TodoGroupPaperCard(
+                                            tasks = dayTasks,
+                                            sectionLabel = null,
+                                            byId = byId,
+                                            planTitles = planTitles,
+                                            todayKey = today,
+                                            todayDate = todayDate,
+                                            range = 1,
+                                            onMark = onMark,
+                                            privacyPeek = privacyPeek,
+                                            embedded = true,
+                                            onEdit = edit,
+                                            onToggle = toggle,
+                                            onReschedule = reschedule,
+                                            onDelete = deleteTodo,
+                                        )
                                     }
                                 }
                             }
@@ -720,17 +682,6 @@ internal fun TodoScreen(
                                 }
                             }
                         }
-                    } else if (tasksFolded) {
-                        item(key = "range_folded_future") {
-                            FoldedTodoSummaryCard(
-                                label = "未来待办已折叠",
-                                count = futurePending.size,
-                                onExpand = {
-                                    TodoHaptics.tick(view)
-                                    tasksFolded = false
-                                },
-                            )
-                        }
                     } else {
                         futureSections.forEach { (sectionLabel, sectionTasks) ->
                             item(key = "sec_future_$sectionLabel") {
@@ -742,6 +693,7 @@ internal fun TodoScreen(
                                     todayKey = today,
                                     todayDate = todayDate,
                                     range = 1,
+                                    onMark = onMark,
                                     privacyPeek = privacyPeek,
                                     onEdit = edit,
                                     onToggle = toggle,
@@ -755,7 +707,7 @@ internal fun TodoScreen(
             }
         }
     }
-    if (showManualEntry) {
+    if (showManualEntry && !settings.tasksFolded) {
         ManualRewardDialog(onAddCustomEntry, onDismiss = { showManualEntry = false })
     }
 }
@@ -892,60 +844,6 @@ private fun EmptyTodoCard(
 }
 
 @Composable
-private fun FoldedTodoSummaryCard(
-    label: String,
-    count: Int,
-    onExpand: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val studio = MaterialTheme.studioColors
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = colors.surface,
-        contentColor = colors.onSurface,
-        border = BorderStroke(0.5.dp, colors.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onExpand),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.UnfoldMore,
-                contentDescription = null,
-                tint = colors.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = "$label · $count 项进行中",
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = studio.surfaceSubtle,
-                border = BorderStroke(0.5.dp, colors.outlineVariant),
-            ) {
-                Text(
-                    text = "展开",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.onSurface,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun TodoGroupPaperCard(
     tasks: List<Todo>,
     sectionLabel: String? = null,
@@ -954,6 +852,7 @@ private fun TodoGroupPaperCard(
     todayKey: String,
     todayDate: LocalDate,
     range: Int,
+    onMark: (String) -> Unit,
     privacyPeek: Boolean = false,
     embedded: Boolean = false,
     onEdit: (Todo) -> Unit,
@@ -1007,6 +906,7 @@ private fun TodoGroupPaperCard(
                     todayKey = todayKey,
                     todayDate = todayDate,
                     range = range,
+                    onMark = onMark,
                     privacyPeek = privacyPeek,
                     onEdit = { onEdit(task) },
                     onToggle = { onToggle(task.id) },
@@ -1028,6 +928,7 @@ private fun TodoGroupPaperCard(
                         todayKey = todayKey,
                         todayDate = todayDate,
                         range = range,
+                        onMark = onMark,
                         privacyPeek = privacyPeek,
                         onEdit = { onEdit(child) },
                         onToggle = { onToggle(child.id) },
@@ -1065,6 +966,7 @@ private fun TodoPaperRow(
     todayKey: String,
     todayDate: LocalDate,
     range: Int,
+    onMark: (String) -> Unit,
     privacyPeek: Boolean = false,
     onEdit: () -> Unit,
     onToggle: () -> Unit,
@@ -1194,7 +1096,17 @@ private fun TodoPaperRow(
             }
         }
 
-        // Compact trailing controls aligned cleanly with first line
+        IconButton(
+            onClick = { onMark(task.id) },
+            modifier = Modifier.padding(top = (textTop - 4.dp).coerceAtLeast(2.dp)).size(30.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.VisibilityOff,
+                contentDescription = if (task.hideable == true) "取消可隐藏标记" else "标记为可隐藏",
+                tint = if (task.hideable == true) studio.terracotta else colors.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.size(16.dp),
+            )
+        }
         if (!task.done) {
             Row(
                 modifier = Modifier.padding(top = (textTop - 4.dp).coerceAtLeast(2.dp)),
@@ -1286,6 +1198,7 @@ private fun CollapsibleCompletedCard(
     planTitles: Map<String, String>,
     todayKey: String,
     todayDate: LocalDate,
+    onMark: (String) -> Unit,
     privacyPeek: Boolean = false,
     onEdit: (Todo) -> Unit,
     onToggle: (String) -> Unit,
@@ -1367,6 +1280,7 @@ private fun CollapsibleCompletedCard(
                             todayKey = todayKey,
                             todayDate = todayDate,
                             range = 0,
+                            onMark = onMark,
                             privacyPeek = privacyPeek,
                             onEdit = { onEdit(task) },
                             onToggle = { onToggle(task.id) },

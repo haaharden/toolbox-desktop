@@ -32,6 +32,10 @@ class ReminderScheduler(
     private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
     private val scheduleLock = Any()
 
+    private fun visible() = com.self.phonetodo.domain.TodoVisibility(
+        todoRepository.data.value, settings.settings.value,
+    ).visible
+
     fun syncAll(fireMissed: Boolean = false) {
         val now = System.currentTimeMillis()
         val missed = synchronized(scheduleLock) {
@@ -69,13 +73,21 @@ class ReminderScheduler(
         }
 
         // Dismiss already-posted notifications for completed, recurring-advanced, deleted, snoozed, or rescheduled todos
-        NotificationHelper.cancelStaleReminderNotifications(context, todoRepository.data.value)
+        val current = todoRepository.data.value
+        val hidden = com.self.phonetodo.domain.TodoVisibility(current, settings.settings.value)
+        NotificationHelper.cancelStaleReminderNotifications(context, current, hidden.todos)
+        for (id in hidden.habits) NotificationHelper.cancelReminderNotification(context, requestCodeFor("habit:$id"))
+        if (settings.settings.value.tasksFolded) {
+            NotificationHelper.cancelReminderNotification(context, DAILY_REQ_CODE)
+            for (meal in com.self.phonetodo.model.MealType.MAIN_MEALS) NotificationHelper.cancelMealReminderNotification(context, meal)
+        }
 
         // Fire missed reminders and write back strictly OUTSIDE scheduleLock
         for ((todo, nextAt) in missed) {
             if (!isActive()) return
             val fired = todoRepository.advanceReminderAfterFired(todo.id, nextAt, now) ?: continue
             if (!isActive()) return
+            if (visible().todos.none { it.id == todo.id }) continue
             val delayMs = (now - nextAt).coerceAtLeast(0L)
             NotificationHelper.showTodoReminder(
                 context = context,
@@ -89,7 +101,7 @@ class ReminderScheduler(
         val zone = java.time.ZoneId.systemDefault()
         val date = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val state = settings.settings.value
-        val habitAndReflection = com.self.phonetodo.domain.dailyReminders(todoRepository.data.value, journals.data.value, state, date, zone)
+        val habitAndReflection = com.self.phonetodo.domain.dailyReminders(visible(), journals.data.value, state, date, zone)
         val mealItems = com.self.phonetodo.domain.mealDailyReminders(meals?.data?.value ?: com.self.phonetodo.model.MealData(), state, date, zone)
         return (habitAndReflection + mealItems).any { it.at <= now }
     }
@@ -103,7 +115,7 @@ class ReminderScheduler(
             com.self.phonetodo.domain.rearmMeals(afterHabits, zdt)
         }
         val mealData = meals?.data?.value ?: com.self.phonetodo.model.MealData()
-        val habitAndReflectionDue = com.self.phonetodo.domain.dailyReminders(todoRepository.data.value, journals.data.value, state, day, zone)
+        val habitAndReflectionDue = com.self.phonetodo.domain.dailyReminders(visible(), journals.data.value, state, day, zone)
         val mealDue = com.self.phonetodo.domain.mealDailyReminders(mealData, state, day, zone)
         val due = habitAndReflectionDue + mealDue
         val bridge = HostComponentBridge.getOrNull() ?: return

@@ -81,8 +81,11 @@ data class Plan(
     val rewardPoints: Int = 0,
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val sortOrder: Int? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val planGroup: String? = null,
 ) {
     init {
+        require(planGroup == null || planGroup == "company" || planGroup == "personal")
         require(stage == null || stage == "now" || stage == "next" || stage == "later")
         require(weight == null || weight == "primary" || weight == "secondary" || weight == "maintenance")
     }
@@ -214,6 +217,8 @@ data class Todo(
     val rewardPoints: Int = 0,
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val sortOrder: Int? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val hideable: Boolean? = null,
 ) {
     init {
         require(priority in TODO_PRIORITIES)

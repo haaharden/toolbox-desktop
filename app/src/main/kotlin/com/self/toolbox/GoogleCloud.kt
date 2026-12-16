@@ -40,7 +40,7 @@ private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine {
     fun validated(): Selection {
         verify(!connected || account != null)
         verify(account?.matches(Regex("[a-f0-9]{64}")) != false)
-        return copy(enabled = if (connected) enabled.intersect(setOf("todo", "habits", "meals", "diet", "articles")) else emptySet())
+        return copy(enabled = if (connected) enabled.intersect(setOf("todo", "habits", "meals", "diet", "symptoms", "articles")) else emptySet())
     }
 }
 internal data class CloudRow(val id: String, val title: String, val enabled: Boolean,
@@ -123,6 +123,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
     val state = MutableStateFlow(CloudState())
     var result: CompletableDeferred<Intent?>? = null
     private fun adapters() = app.enabledPlugins().flatMap { it.cloudScopes(app, app.storageFor(it.id)) }
+    fun showHistoryDetail(id: String) = adapters().firstOrNull { it.id == id }?.showHistoryDetail() == true
     private fun save(next: Selection) {
         prefs.atomic(wire.encodeToString(next))
         selection = next

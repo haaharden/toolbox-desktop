@@ -35,11 +35,18 @@ import java.util.Date
     val account = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { reply ->
         reply.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)?.let { name -> cloud.login(name) { authorization.launch(it) } }
     }
+    if (state.rows.any { it.id == "todo" } && !cloud.showHistoryDetail("todo")) {
+        SettingsBlock {
+            Text("切换至全部后可管理同步分组与备份", Modifier.padding(16.dp))
+            if (state.connected) TextButton(onClick = { cloud.retry() }, enabled = state.busy == null) { Text("立即同步") }
+        }
+        return
+    }
     CloudPanel(state, login = { switch ->
         if (switch) account.launch(AccountManager.newChooseAccountIntent(null, null, arrayOf("com.google"), null, null, null, null))
         else cloud.login(null) { authorization.launch(it) }
     }, cancel = cloud::cancel, choose = cloud::choose, disconnect = { cloud.choose(null) },
-        retry = cloud::retry, retryDetails = cloud::retryDetails, refreshIdentity = cloud::refreshIdentity)
+        retry = cloud::retry, retryDetails = cloud::retryDetails, refreshIdentity = cloud::refreshIdentity, showHistoryDetail = cloud::showHistoryDetail)
 }
 
 private fun date(at: Long) = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(at))
@@ -139,6 +146,7 @@ internal fun CloudPanel(
     state: CloudState, login: (Boolean) -> Unit, cancel: () -> Unit, choose: (Set<String>) -> Unit,
     disconnect: () -> Unit, retry: (String?, String?) -> Unit, retryDetails: (String) -> Unit,
     refreshIdentity: () -> Unit,
+    showHistoryDetail: (String) -> Boolean = { true },
 ) {
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
@@ -200,6 +208,7 @@ internal fun CloudPanel(
                         review -> when (row.id) {
                             "todo" -> "含分类、备忘、规划、思考和流水"
                             "habits" -> "含打卡、日记、主题与提醒"
+                            "symptoms" -> "独立记录，仅同步数据，不导出可读明细"
                             "meals" -> "含餐照和已有分析"
                             else -> null
                         }
@@ -250,8 +259,9 @@ internal fun CloudPanel(
         }
     }
     preview?.let { (row, version) ->
+        val detail = if (showHistoryDetail(row.id)) "${version.detail}\n" else ""
         AlertDialog(onDismissRequest = { preview = null }, title = { Text("恢复${row.title}") },
-            text = { Text("${date(version.time)}\n${version.detail}\n恢复前会再次备份，并更新已连接设备上这一项的内容。") },
+            text = { Text("${date(version.time)}\n${detail}恢复前会再次备份，并更新已连接设备上这一项的内容。") },
             confirmButton = { TextButton(enabled = canEdit, onClick = { retry(row.id, version.digest); preview = null }) { Text("确认恢复") } },
             dismissButton = { TextButton(onClick = { preview = null }) { Text("取消") } })
     }

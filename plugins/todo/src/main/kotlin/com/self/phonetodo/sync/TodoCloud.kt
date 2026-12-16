@@ -40,7 +40,12 @@ internal fun mergeProjection(habits: Boolean, local: JsonObject, heads: List<Jso
 class TodoStores(val todoRepository: TodoRepository, val journalRepository: JournalRepository,
     val thoughtRepository: ThoughtRepository, val rewardRepository: RewardRepository)
 
-class TodoCloud(stores: () -> TodoStores, private val habits: Boolean) : CloudScope {
+class TodoCloud(
+    stores: () -> TodoStores,
+    private val habits: Boolean,
+    private val historyVisible: () -> Boolean = { true },
+) : CloudScope {
+    override fun showHistoryDetail() = historyVisible()
     private val plugin by lazy(stores)
     override val id = if (habits) "habits" else "todo"
     override val title = if (habits) "习惯与反思" else "待办与积分"

@@ -91,7 +91,8 @@ class DriveInteropTest {
         val drive = Drive("synthetic", client) {}
         val owner = drive.identify()
         fun Replica.syncAndExport() {
-            assertNull(run(drive))
+            run(drive)
+            assertTrue(status().success > 0L)
             exportDetails(drive)
             assertFalse(status().detailsPending)
         }
@@ -101,6 +102,23 @@ class DriveInteropTest {
         val thoughts = store(ThoughtRepository::class.java)
         val data = TodoStores(tasks, store(JournalRepository::class.java), thoughts, reward)
         val step = requireNotNull(System.getenv("TOOLBOX_TEST_STEP"))
+        val symptoms = com.self.phonetodo.data.SymptomRepository(File(root, "symptoms"))
+        val symptomReplica = Replica(File(root, "cloud"), com.self.phonetodo.sync.SymptomCloud { symptoms })
+        symptomReplica.syncAndExport()
+        val records = symptoms.data.value.records
+        if (step == "edit") {
+            assertEquals(2, records.size)
+            val first = records.single { it.note == "desk A" }
+            val other = records.single { it.note == "desk B" }
+            assertEquals(first.occurredAt, other.occurredAt)
+            symptoms.edit(first.copy(note = "phone edit"))
+            symptoms.edit(other, remove = true)
+            symptoms.edit(com.self.phonetodo.model.Symptom.draft("2026-10-10").copy(labels = listOf("自定义")))
+        } else if (step == "verify") {
+            assertEquals(3, records.size)
+            assertTrue(records.single { it.note == "phone edit" }.deletedAt != null)
+            assertEquals("2026-10-11T07:30", records.single { it.deletedAt == null }.occurredAt)
+        }
         if (step in listOf("edit", "reconnect", "verify")) {
             val phone = File(root, if (step != "verify") "source" else "replacement").apply { mkdirs() }
             fun <T> open(type: Class<T>, dir: String): T = type.getDeclaredConstructor(File::class.java)
@@ -148,6 +166,11 @@ class DriveInteropTest {
             assertTrue(tasks.data.value.habits.isEmpty())
             val item = tasks.data.value.todos.single { it.text == "桌面发起" }
             assertTrue(item.strongAlert)
+            assertEquals(true, item.hideable)
+            val plan = tasks.data.value.plans.single { it.title == "跨端规划" }
+            assertEquals("personal", plan.planGroup)
+            assertEquals("next", plan.stage)
+            tasks.updatePlan(plan.copy(stage = "now"))
             assertEquals("08:30", item.reminder?.time)
             tasks.toggleTodoDone(item.id)
             thoughts.addThought("手机发起")
@@ -159,7 +182,10 @@ class DriveInteropTest {
             habits.syncAndExport()
         } else {
             assertEquals("桌面回写", thoughts.data.value.thoughts.single().title)
-            assertTrue(tasks.data.value.todos.single { it.text == "桌面发起" }.done)
+            val cleared = tasks.data.value.todos.single { it.text == "桌面发起" }
+            assertTrue(cleared.done)
+            assertEquals(false, cleared.hideable)
+            assertEquals("company", tasks.data.value.plans.single { it.title == "跨端规划" }.planGroup)
             assertTrue(tasks.data.value.habits.single().completedDates.contains("2026-12-01"))
             habits.syncAndExport()
         }

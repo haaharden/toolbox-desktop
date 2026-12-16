@@ -40,6 +40,7 @@ internal fun mealDailyReminders(
     zone: ZoneId,
 ): List<DailyReminder> = buildList {
     val key = day.toString()
+    if (settings.tasksFolded) return@buildList
     for (mealType in MealType.MAIN_MEALS) {
         val rawTime = settings.mealReminderTime(mealType)?.trim()?.takeIf { it.isNotEmpty() } ?: continue
         val clock = runCatching { LocalTime.parse(rawTime) }.getOrNull() ?: continue
@@ -151,7 +152,7 @@ internal fun dailyReminders(
         val completed = todayEntries.mapNotNull { it.topicId }.toSet()
         activeTopics.any { it.id !in completed }
     }
-    if (settings.reflectionRemindedOn != key && reflectionPending) {
+    if (!settings.tasksFolded && settings.reflectionRemindedOn != key && reflectionPending) {
         reminder(null, "今晚反思", effectiveReflectionReminderTime(journals, settings))
     }
 }

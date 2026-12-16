@@ -22,6 +22,7 @@ interface CloudScope {
     val title: String
     fun snapshot(): JsonObject
     fun describe(data: JsonObject): String
+    fun showHistoryDetail(): Boolean = true
     fun reconcile(local: JsonObject, heads: List<JsonObject>, first: Boolean, files: CloudFiles, restore: JsonObject?): JsonObject
     fun apply(before: JsonObject, result: JsonObject, checkActive: () -> Unit): JsonObject
 }

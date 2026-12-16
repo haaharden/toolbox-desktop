@@ -362,16 +362,16 @@ object NotificationHelper {
      * whose todo has been completed (including recurring "complete this cycle"), finished permanently,
      * deleted, snoozed, rescheduled, or cleared — whether locally or via cross-device Drive sync.
      */
-    fun cancelStaleReminderNotifications(context: Context, data: TodoData) {
+    fun cancelStaleReminderNotifications(context: Context, data: TodoData, hidden: Set<String> = emptySet()) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val activeIds = runCatching { nm.activeNotifications.map { it.id }.toSet() }.getOrNull()
-        val idsToCancel = computeNotificationIdsToCancel(data.todos, activeIds)
+        val idsToCancel = computeNotificationIdsToCancel(data.todos, activeIds, hidden)
         for (id in idsToCancel) {
             runCatching { nm.cancel(id) }
         }
         val activeAlarmTodoId = StrongAlertAudioController.activeTodoIdOrNull()
         if (activeAlarmTodoId != null) {
-            val matched = data.todos.firstOrNull { it.id == activeAlarmTodoId }
+            val matched = data.todos.firstOrNull { it.id == activeAlarmTodoId && it.id !in hidden }
             if (!activeAlarmTodoId.startsWith("test_reminder_") &&
                 (matched == null || !matched.strongAlert || shouldClearTodoNotification(matched))
             ) {
@@ -391,16 +391,17 @@ object NotificationHelper {
     internal fun computeNotificationIdsToCancel(
         todos: List<Todo>,
         activeNotificationIds: Set<Int>?,
+        hidden: Set<String> = emptySet(),
     ): Set<Int> {
         if (activeNotificationIds != null && activeNotificationIds.isEmpty()) return emptySet()
         val keepIds = todos
             .asSequence()
-            .filter { !shouldClearTodoNotification(it) }
+            .filter { it.id !in hidden && !shouldClearTodoNotification(it) }
             .map { notificationIdFor(it.id) }
             .toSet()
         val staleIds = todos
             .asSequence()
-            .filter { shouldClearTodoNotification(it) }
+            .filter { it.id in hidden || shouldClearTodoNotification(it) }
             .map { notificationIdFor(it.id) }
             .filter { it !in keepIds }
             .toSet()

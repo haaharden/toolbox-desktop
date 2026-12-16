@@ -61,8 +61,12 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+private data class TimelineItem(val clock: String, val stamp: Long, val meal: MealRecord? = null, val symptom: Symptom? = null)
+
 @Composable
 internal fun MealsScreenContent(
+    symptomData: SymptomData = SymptomData(1, emptyList()),
+    onSaveSymptom: (Symptom, Boolean) -> Unit = { _, _ -> },
     mealData: MealData,
     dietGuideData: DietGuideData = DietGuideData(),
     activeTab: Int = 0, // 0 = 记录, 1 = 菜单库, 2 = 雷区
@@ -101,10 +105,19 @@ internal fun MealsScreenContent(
         runCatching { LocalDate.parse(selectedDateKey) }.getOrDefault(todayDate)
     }
     val isToday = selectedDate == todayDate
-    val recordsByType = remember(mealData, selectedDateKey) {
-        mealData.recordsForDate(selectedDateKey).groupBy { it.resolvedMealType() }
+    var kind by rememberSaveable { mutableStateOf("全部") }
+    var choosingMeal by rememberSaveable { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    val timeline = remember(mealData, symptomData, selectedDateKey, kind) {
+        val meals = if (kind == "症状") emptyList() else mealData.recordsForDate(selectedDateKey)
+        val symptoms = if (kind == "饮食") emptyList() else symptomData.records.filter {
+            it.deletedAt == null && it.occurredAt.take(10) == selectedDateKey
+        }
+        (meals.map { TimelineItem(formatCaptureClock(it), it.capturedAt, meal = it) } +
+            symptoms.map { TimelineItem(it.occurredAt.takeLast(5), it.createdAt, symptom = it) })
+            .sortedWith(compareBy({ it.clock }, { it.stamp }))
     }
-    val snacks = recordsByType[MealType.SNACK].orEmpty()
+    fun edit(row: Symptom) { editing = kotlinx.serialization.json.Json.encodeToString(Symptom.serializer(), row) }
 
     var editingNoteRecord by remember { mutableStateOf<MealRecord?>(null) }
     var pendingDeleteRecord by remember { mutableStateOf<MealRecord?>(null) }
@@ -192,7 +205,7 @@ internal fun MealsScreenContent(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 MealChip(
-                                    label = "加餐",
+                                    label = "记饮食",
                                     icon = Icons.Rounded.Add,
                                     containerColor = studio.terracotta.copy(alpha = if (studio.isDark) 0.20f else 0.12f),
                                     contentColor = studio.terracotta,
@@ -201,12 +214,24 @@ internal fun MealsScreenContent(
                                     horizontalPadding = 10.dp,
                                     verticalPadding = 7.dp,
                                     bold = true,
-                                    onClick = { TodoHaptics.confirm(view); onCaptureCamera(MealType.SNACK) },
+                                    onClick = { TodoHaptics.confirm(view); choosingMeal = true },
+                                )
+                                MealChip(
+                                    label = "记症状",
+                                    icon = Icons.Rounded.MonitorHeart,
+                                    containerColor = colors.primary,
+                                    contentColor = colors.onPrimary,
+                                    borderColor = null,
+                                    corner = 12.dp,
+                                    horizontalPadding = 10.dp,
+                                    verticalPadding = 7.dp,
+                                    bold = true,
+                                    onClick = { TodoHaptics.confirm(view); edit(Symptom.draft(if (isToday) LocalDate.now().toString() else selectedDateKey)) },
                                 )
                                 Spacer(Modifier.weight(1f))
                                 MealIconButton(
                                     icon = Icons.Rounded.Refresh,
-                                    contentDescription = "饮食同步",
+                                    contentDescription = "同步已开启的分组",
                                     tint = if (isSyncing) colors.primary else colors.onSurfaceVariant,
                                     enabled = !isSyncing,
                                     rotation = spinAngle,
@@ -221,12 +246,27 @@ internal fun MealsScreenContent(
                             }
                         }
 
-                        val slots = if (snacks.isNotEmpty()) MealType.MAIN_MEALS + MealType.SNACK else MealType.MAIN_MEALS
-                        slots.forEach { mealType ->
-                            item(key = "meal_slot_${mealType.key}_$selectedDateKey") {
+                        item {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                listOf("全部", "饮食", "症状").forEach { v ->
+                                    FilterChip(kind == v, { kind = v }, { Text(v) })
+                                }
+                                if (!isToday) TextButton(onClick = { onSelectDateKey(todayKey) }) { Text("今天") }
+                            }
+                        }
+                        if (timeline.isEmpty()) item { Text("当天还没有记录", color = colors.onSurfaceVariant) }
+                        timeline.forEach { event ->
+                            val row = event.symptom
+                            if (row != null) {
+                                item(key = "symptom_" + row.id) { SymptomRow(row) { edit(row) } }
+                                return@forEach
+                            }
+                            val record = requireNotNull(event.meal)
+                            val mealType = record.resolvedMealType()
+                            item(key = "meal_" + record.id) {
                                 MealSlotCard(
                                     mealType = mealType,
-                                    records = recordsByType[mealType].orEmpty(),
+                                    records = listOf(record),
                                     reminderTime = if (mealType == MealType.SNACK) null else settings.mealReminderTime(mealType),
                                     isToday = isToday,
                                     resolveImageFile = resolveImageFile,
@@ -245,6 +285,32 @@ internal fun MealsScreenContent(
             }
         }
     }
+
+    editing?.let { encoded ->
+        val draft = remember(encoded) { kotlinx.serialization.json.Json.decodeFromString(Symptom.serializer(), encoded) }
+        SymptomEditor(draft, save = { row, remove ->
+            onSaveSymptom(row, remove)
+            onSelectDateKey((if (remove) draft else row).occurredAt.take(10))
+            kind = "全部"
+            editing = null
+        }, close = { editing = null })
+    }
+    if (choosingMeal) AlertDialog(
+        onDismissRequest = { choosingMeal = false },
+        title = { Text("记饮食 · $selectedDateKey") },
+        text = {
+            Column {
+                (MealType.MAIN_MEALS + MealType.SNACK).forEach { type ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(type.label, Modifier.weight(1f))
+                        TextButton(onClick = { choosingMeal = false; kind = "全部"; onCaptureCamera(type) }) { Text("拍照") }
+                        TextButton(onClick = { choosingMeal = false; kind = "全部"; onPickGallery(type) }) { Text("相册") }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { choosingMeal = false }) { Text("取消") } },
+    )
 
     editingNoteRecord?.let { target ->
         var noteText by remember(target.id) { mutableStateOf(target.note) }

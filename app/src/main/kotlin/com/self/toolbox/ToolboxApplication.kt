@@ -49,6 +49,8 @@ class ToolboxApplication : Application(), ToolboxHostApp, com.self.toolbox.plugi
         drive.start()
     }
 
+    override fun refreshShortcuts() = DynamicShortcutSync.publish(this, enabledPlugins())
+
     fun enabledPlugins(): List<ToolboxPlugin> {
         val settings = settingsStore.settings.value
         return plugins.filter { settings.isPluginEnabled(it.id) }

@@ -77,6 +77,7 @@ fun SettingsScreen(
     val studio = MaterialTheme.studioColors
     val settings = state.settings
     val todoData = state.todoData
+    val exportCount = if (settings.tasksFolded) "" else "（${todoData.activeTodos().size} 条待办）"
 
     val exportJsonLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json"),
@@ -88,7 +89,7 @@ fun SettingsScreen(
                     out.write(payload.toByteArray(Charsets.UTF_8))
                 } ?: error("无法写入所选文件")
             }.onSuccess {
-                Toast.makeText(context, "已导出 JSON 备份（${todoData.activeTodos().size} 条待办）", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "已导出 JSON 备份$exportCount", Toast.LENGTH_SHORT).show()
             }.onFailure { err ->
                 Toast.makeText(context, "导出失败：${err.message}", Toast.LENGTH_LONG).show()
             }
@@ -105,7 +106,7 @@ fun SettingsScreen(
                     out.write(payload.toByteArray(Charsets.UTF_8))
                 } ?: error("无法写入所选文件")
             }.onSuccess {
-                Toast.makeText(context, "已导出 CSV 表格（${todoData.activeTodos().size} 条待办）", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "已导出 CSV 表格$exportCount", Toast.LENGTH_SHORT).show()
             }.onFailure { err ->
                 Toast.makeText(context, "导出失败：${err.message}", Toast.LENGTH_LONG).show()
             }
@@ -289,7 +290,7 @@ fun SettingsScreen(
             }
 
             // 2. Top Unlock Banner settings
-            SettingsGroup(title = "解锁顶部悬浮胶囊") {
+            if (!settings.tasksFolded) SettingsGroup(title = "解锁顶部悬浮胶囊") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -364,7 +365,7 @@ fun SettingsScreen(
             Button(onClick = openCloud) { Text("全局云同步 · Google Drive") }
 
             // 4. Universal Data Import & Export
-            SettingsGroup(title = "数据导入与导出") {
+            if (!settings.tasksFolded && !settings.lifeOnly) SettingsGroup(title = "数据导入与导出") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),

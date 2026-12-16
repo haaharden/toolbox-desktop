@@ -61,8 +61,8 @@ object SyncMerger {
     fun merge(local: TodoData, remote: TodoData, nowMs: Long = System.currentTimeMillis()): TodoData {
         val cutoff = nowMs - TOMBSTONE_TTL_MS
         val logCutoff = nowMs - HABIT_LOG_TTL_MS
-        val left = withLegacyPlanLinks(local, remote)
-        val right = withLegacyPlanLinks(remote, local)
+        val left = withLegacyFields(local, remote)
+        val right = withLegacyFields(remote, local)
         val collapsed = (left.categories.asSequence() + right.categories.asSequence())
             .filter { it.collapsed }.map { it.id }.toSet()
         val categories = mergeSyncRecords(
@@ -94,13 +94,21 @@ object SyncMerger {
         )
     }
 
-    private fun withLegacyPlanLinks(data: TodoData, other: TodoData): TodoData {
-        if (data.version >= PLAN_SCHEMA_MIN_VERSION || other.version < PLAN_SCHEMA_MIN_VERSION) return data
+    private fun withLegacyFields(data: TodoData, other: TodoData): TodoData {
+        val legacyLinks = data.version < PLAN_SCHEMA_MIN_VERSION && other.version >= PLAN_SCHEMA_MIN_VERSION
         val todos = other.todos.associateBy { it.id }
-        val habits = other.habits.associateBy { it.id }
+        val plans = other.plans.associateBy { it.id }
+        val habits = if (legacyLinks) other.habits.associateBy { it.id } else emptyMap()
         return data.copy(
-            todos = data.todos.map { it.copy(planId = it.planId ?: todos[it.id]?.planId) },
-            habits = data.habits.map { it.copy(planId = it.planId ?: habits[it.id]?.planId) },
+            todos = data.todos.map { row ->
+                val peer = todos[row.id] ?: return@map row
+                row.copy(
+                    planId = if (legacyLinks && row.planId == null) peer.planId else row.planId,
+                    hideable = row.hideable ?: peer.hideable,
+                )
+            },
+            plans = data.plans.map { it.copy(planGroup = it.planGroup ?: plans[it.id]?.planGroup) },
+            habits = if (!legacyLinks) data.habits else data.habits.map { it.copy(planId = it.planId ?: habits[it.id]?.planId) },
         )
     }
 

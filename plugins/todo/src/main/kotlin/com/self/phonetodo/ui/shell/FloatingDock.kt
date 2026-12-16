@@ -39,21 +39,22 @@ import com.self.phonetodo.ui.theme.studioColors
 @Composable
 internal fun AppleFloatingDock(
     currentTab: MainTab,
+    mode: com.self.phonetodo.model.ViewMode = com.self.phonetodo.model.ViewMode.ALL,
     onSelectTab: (MainTab) -> Unit,
     dockWidth: Dp = 360.dp,
     modifier: Modifier = Modifier,
 ) {
     val studio = MaterialTheme.studioColors
     val density = LocalDensity.current
-    val tabs = remember {
+    val tabs = remember(mode) {
         listOf(
             MainTab.TODOS to "待办",
             MainTab.PLANS to "规划",
-            MainTab.MEALS to "饮食",
+            MainTab.MEALS to "SIBO",
             MainTab.REFLECTIONS to "反思",
             MainTab.THOUGHTS to "思考",
             MainTab.REWARDS to "积分",
-        )
+        ).filter { mode.allows(it.first) }
     }
     val selectedIdx = tabs.indexOfFirst { it.first == currentTab }.coerceAtLeast(0)
 

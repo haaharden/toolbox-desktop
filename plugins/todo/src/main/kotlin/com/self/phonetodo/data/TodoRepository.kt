@@ -19,6 +19,8 @@ import com.self.phonetodo.model.TodoData
 import com.self.phonetodo.domain.PlannerEngine
 import com.self.phonetodo.domain.ReminderCalculator
 import com.self.phonetodo.domain.SyncMerger
+import com.self.phonetodo.domain.TodoVisibility
+import com.self.phonetodo.domain.personalPlanIds
 import com.self.phonetodo.domain.effectiveTs
 import com.self.phonetodo.domain.monotonicTs
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -242,6 +244,7 @@ class TodoRepository internal constructor(private val dataDir: File, private val
         priority: String = DEFAULT_TODO_PRIORITY,
         nextStep: String = "",
         rewardPoints: Int = 0,
+        hideable: Boolean? = null,
     ): Todo? {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return null
@@ -259,6 +262,7 @@ class TodoRepository internal constructor(private val dataDir: File, private val
             val todo = Todo(
                 id = UUID.randomUUID().toString(),
                 text = trimmed,
+                hideable = hideable,
                 done = false,
                 createdAt = now,
                 doneAt = null,
@@ -584,9 +588,11 @@ class TodoRepository internal constructor(private val dataDir: File, private val
             TodoChangeResult(result.previous, result.changes, result.award.entries.map { it.id }.toSet())
         }
 
-    internal fun deleteTodo(todoId: String, now: Long = System.currentTimeMillis()): TodoChangeResult? =
+    internal fun deleteTodo(todoId: String, now: Long = System.currentTimeMillis(), protectedIds: Set<String> = emptySet()): TodoChangeResult? =
         changeTodoWithUndo(todoId) { todo ->
-            if (todo.deletedAt == null && (todo.id == todoId || todo.parentId == todoId)) {
+            if (todo.deletedAt == null && todo.parentId == todoId && todo.id in protectedIds) {
+                todo.copy(parentId = null, updatedAt = monotonicTs(now, todo.effectiveTs()))
+            } else if (todo.deletedAt == null && (todo.id == todoId || todo.parentId == todoId)) {
                 val at = monotonicTs(now, todo.effectiveTs())
                 todo.copy(deletedAt = at, updatedAt = at)
             } else {
@@ -1065,6 +1071,7 @@ class TodoRepository internal constructor(private val dataDir: File, private val
         parentId: String? = null,
         stage: String? = null,
         weight: String? = null,
+        planGroup: String? = null,
     ): Plan? {
         val trimmed = title.trim()
         if (trimmed.isEmpty()) return null
@@ -1090,6 +1097,7 @@ class TodoRepository internal constructor(private val dataDir: File, private val
                 manualProgress = null,
                 milestones = milestones,
                 stage = stage,
+                planGroup = planGroup,
                 weight = weight,
                 rewardPoints = rewardPoints,
                 sortOrder = leadingOrder(active.filter { it.status != PlanStatus.ARCHIVED && it.parentId == resolvedParentId }.mapNotNull { it.sortOrder }),
@@ -1266,8 +1274,12 @@ class TodoRepository internal constructor(private val dataDir: File, private val
                 ?: return SendPlanToTodoResult(todo = null)
             val title = plan.title.trim()
             if (title.isEmpty()) return SendPlanToTodoResult(todo = null)
+            // Matching titles can only reuse a task with the same visibility.
+            val hidden = TodoVisibility(current, true)
+            val personal = planId in hidden.plans
             val existing = current.todos.firstOrNull { todo ->
-                todo.deletedAt == null && !todo.done && todo.text.trim().equals(title, ignoreCase = true) &&
+                todo.deletedAt == null && !todo.done && (todo.id in hidden.todos) == personal &&
+                    todo.text.trim().equals(title, ignoreCase = true) &&
                     PlannerEngine.scheduledDay(todo)?.let { it <= todayKey } == true
             }
             reused = existing != null
@@ -1316,6 +1328,9 @@ class TodoRepository internal constructor(private val dataDir: File, private val
                         val safeParentId = if (createsCycle(existing.id, edited.parentId)) existing.parentId else edited.parentId
                         val normalized = edited.copy(
                             parentId = safeParentId,
+                            planGroup = if (safeParentId != existing.parentId && edited.planGroup == null &&
+                                existing.id in personalPlanIds(current.plans)
+                            ) "personal" else edited.planGroup,
                             createdAt = existing.createdAt, updatedAt = existing.updatedAt, deletedAt = null,
                         )
                         if (normalized == existing) existing
@@ -1446,7 +1461,7 @@ class TodoRepository internal constructor(private val dataDir: File, private val
         }
     }
 
-    fun deletePlan(planId: String): Plan? {
+    fun deletePlan(planId: String, protectedIds: Set<String> = emptySet()): Plan? {
         var previous: Plan? = null
         val now = System.currentTimeMillis()
         updateData { current ->
@@ -1457,7 +1472,7 @@ class TodoRepository internal constructor(private val dataDir: File, private val
             while (grew) {
                 grew = false
                 for (p in current.plans) {
-                    if (p.deletedAt == null && p.parentId in toDelete && p.id !in toDelete) {
+                    if (p.deletedAt == null && p.parentId in toDelete && p.id !in toDelete && p.id !in protectedIds) {
                         toDelete.add(p.id)
                         grew = true
                     }
@@ -1465,7 +1480,9 @@ class TodoRepository internal constructor(private val dataDir: File, private val
             }
             current.copy(
                 plans = current.plans.map { p ->
-                    if (p.id in toDelete) {
+                    if (p.id in protectedIds && p.parentId in toDelete) {
+                        p.copy(parentId = target.parentId, updatedAt = monotonicTs(now, p.effectiveTs()))
+                    } else if (p.id in toDelete) {
                         val at = monotonicTs(now, p.effectiveTs())
                         p.copy(deletedAt = at, updatedAt = at)
                     } else {
