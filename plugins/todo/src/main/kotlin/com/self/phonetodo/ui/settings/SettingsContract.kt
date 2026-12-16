@@ -24,12 +24,15 @@ data class SettingsUiState(
     val settings: AppSettings,
     val todoData: TodoData,
     val isMonitorRunning: Boolean,
+    val reflectionReminderTime: String?,
 )
 
 /** Explicit action contract for [SettingsScreen] — keeps `ui` completely decoupled from `reminder`. */
 data class SettingsActions(
     val onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     val onToggleKeepAlive: (Boolean) -> Unit,
+    val onSetReflectionTime: (String?) -> Unit,
+    val onManageHabits: () -> Unit,
     val onPreviewUnlockBanner: () -> Unit,
     val onSendTestNotification: (strong: Boolean) -> Unit,
     val onScheduleDelayedStrongTest: () -> Unit,

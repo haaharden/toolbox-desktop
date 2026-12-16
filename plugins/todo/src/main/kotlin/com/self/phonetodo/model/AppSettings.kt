@@ -26,8 +26,6 @@ data class AppSettings(
     val version: Int = 2,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val defaultTimeZone: String = "Asia/Shanghai",
-    val tasksFolded: Boolean = false,
-    val lifeOnly: Boolean = false,
     val showDone: Boolean = false,
     val plansExpandSubplansByDefault: Boolean = false,
     val thoughtsExpandByDefault: Boolean = false,

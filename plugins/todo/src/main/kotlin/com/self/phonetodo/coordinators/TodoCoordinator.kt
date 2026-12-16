@@ -80,10 +80,9 @@ class TodoCoordinator(
         }
 
     fun setReflectionTime(time: String?) {
-        val previous = journalRepository.data.value.reflectionReminderTime
+        // The journal mutation callback rearms locally edited and synced times alike.
         journalRepository.setReflectionReminder(time)
-        settingsRepository.rearmReflectionIfFuture(previous, journalRepository.data.value.reflectionReminderTime)
-        reminderScheduler.syncAll(fireMissed = true)
+        reminderScheduler.refreshDaily()
     }
 
     fun setMealReminderTime(mealType: MealType, time: String?) {

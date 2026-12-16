@@ -47,7 +47,6 @@ class UnlockBannerController(
 
     fun onPhoneUnlocked(forcePreview: Boolean = false) {
         val settings = settingsRepository.settings.value
-        if (settings.tasksFolded) return
         if (!forcePreview) {
             if (!settings.unlockBannerEnabled || isInQuietHours(settings) || isInPhoneCall()) return
             val cooldownMs = settings.unlockBannerCooldownSeconds * 1000L
@@ -61,7 +60,6 @@ class UnlockBannerController(
     }
 
     private fun showCapsuleInternal(settings: AppSettings, forcePreview: Boolean) {
-        if (settingsRepository.settings.value.tasksFolded) return
         removeCurrentViewImmediate()
 
         val overview = usageRepository.refresh()

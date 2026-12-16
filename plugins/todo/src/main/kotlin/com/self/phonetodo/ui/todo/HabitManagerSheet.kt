@@ -335,9 +335,9 @@ fun HabitManagerScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier.weight(1f),
                                 ) {
                                     HABIT_COLOR_KEYS.forEach { key ->
@@ -467,9 +467,9 @@ fun HabitManagerScreen(
                                             }
                                         }
                                         val sub = buildString {
-                                            append(PlannerEngine.describeHabitFrequency(habit))
-                                            append("  ·  ")
-                                            append(chip.text)
+                                            val frequency = PlannerEngine.describeHabitFrequency(habit)
+                                            append(frequency)
+                                            if (chip.text != frequency) append("  ·  ${chip.text}")
                                             habit.reminderTime?.let { append("  ·  $it") }
                                         }
                                         Text(

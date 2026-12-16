@@ -516,7 +516,7 @@ private fun RenderPlanEditorSheetPreview(mode: ThemeMode) {
                 isCategory = false,
                 allPlans = plans,
                 onDismiss = {},
-                onSave = {},
+                onSave = { true },
                 onRequestDelete = {},
             )
         },
@@ -573,7 +573,6 @@ private fun RenderReflectionsPreview(mode: ThemeMode, day: String = SAMPLE_TODAY
             data = remember { sampleJournalData() },
             todayKey = SAMPLE_TODAY,
             initialDayKey = day,
-            resetTodayTick = 0,
             bottomPadding = 92.dp,
             drafts = remember { mutableStateMapOf() },
             setTime = {},

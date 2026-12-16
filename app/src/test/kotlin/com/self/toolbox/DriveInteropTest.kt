@@ -174,15 +174,15 @@ class DriveInteropTest {
             assertEquals("next", plan.stage)
             tasks.updatePlan(plan.copy(stage = "now"))
             val initial = tasks.data.value.plans
-            val later = planColumn(initial, "later", "company")
+            val later = planColumn(initial, "later")
             val sub = later.single { it.title == "跨栏主题" }
             val future = later.single { it.title == "未来目标" }
             val leaf = later.single { it.title == "桌面节点" }
             assertEquals(later.single { it.title == "联合测试" }.id, sub.parentId)
             assertEquals(sub.id, leaf.parentId)
-            assertEquals(listOf("联合测试"), planColumn(initial, "now", "company").map { it.title })
-            assertNotNull(tasks.movePlan(PlanMove(sub.id, "later", "later", "company", parentId = future.id)))
-            assertNotNull(tasks.movePlan(PlanMove(leaf.id, "later", "later", "company", parentId = future.id)))
+            assertEquals(setOf("联合测试", "跨端规划"), planColumn(initial, "now").map { it.title }.toSet())
+            assertNotNull(tasks.movePlan(PlanMove(sub.id, "later", "later", parentId = future.id)))
+            assertNotNull(tasks.movePlan(PlanMove(leaf.id, "later", "later", parentId = future.id)))
             assertNotNull(tasks.addPlan("手机节点", parentId = sub.id, stage = "later"))
             assertEquals("08:30", item.reminder?.time)
             tasks.toggleTodoDone(item.id)
@@ -201,7 +201,7 @@ class DriveInteropTest {
             assertEquals("company", tasks.data.value.plans.single { it.title == "跨端规划" }.planGroup)
             val saved = tasks.data.value.plans
             assertEquals(6, saved.size)
-            val later = planColumn(saved, "later", "company")
+            val later = planColumn(saved, "later")
             val future = later.single { it.title == "未来目标" }
             assertEquals(listOf("桌面节点", "跨栏主题"), later.filter { it.parentId == future.id }.map { it.title })
             assertEquals("并发备注", later.single { it.title == "桌面节点" }.note)

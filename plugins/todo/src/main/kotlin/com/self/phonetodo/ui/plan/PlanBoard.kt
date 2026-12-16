@@ -15,8 +15,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,7 +25,9 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -42,7 +42,7 @@ import com.self.phonetodo.ui.components.TodoHaptics
 import com.self.phonetodo.ui.theme.habitAccentColor
 import com.self.phonetodo.ui.theme.studioColors
 import kotlinx.coroutines.delay
-import kotlin.math.roundToInt
+
 
 internal class PlanActions(
     val edit: (Plan, String) -> Unit,
@@ -64,8 +64,8 @@ internal fun PlanBoard(
     footer: @Composable () -> Unit,
 ) {
     val view = LocalView.current
-    val scroll = rememberScrollState()
-    val drag = remember { PlanDrag() }
+    val scroll = rememberLazyListState()
+    val drag = remember(scroll) { PlanDrag(scroll) }
     val originals = remember(plans) { plans.associateBy(Plan::id) }
     val collapse = remember(expandSubplans) { mutableStateMapOf<PlanRowId, Boolean>() }
     val visible by remember(lanes, collapse) {
@@ -75,6 +75,7 @@ internal fun PlanBoard(
             }
         }
     }
+    val board = remember(visible) { BoardList(visible) }
     var menu by remember { mutableStateOf<PlanRowId?>(null) }
     var manager by remember { mutableStateOf<LaneId?>(null) }
     var reveal by remember { mutableStateOf<PlanRowId?>(null) }
@@ -84,9 +85,14 @@ internal fun PlanBoard(
 
     fun move(request: PlanMove) {
         val count = planMoveCount(plans, request)
-        if (count == 0) return
-        val result = actions.move(request) ?: return
-        val target = LaneId(request.to, request.group)
+        val result = if (count == 0) null else actions.move(request)
+        if (result == null) {
+            undo = null
+            feedback = "位置已变化，请重新选择"
+            menu = null
+            return
+        }
+        val target = LaneId(request.to)
         menu = null
         undo = result
         feedback = "已移至${target.label} · $count 项"
@@ -105,18 +111,18 @@ internal fun PlanBoard(
         val row = menu ?: return@LaunchedEffect
         if (lanes[row.lane]?.byId?.containsKey(row.id) != true) menu = null
     }
-    LaunchedEffect(reveal, lanes) {
+    LaunchedEffect(reveal, lanes, board) {
         val row = reveal ?: return@LaunchedEffect
         val lane = lanes.getValue(row.lane)
         if (row.id !in lane.byId) return@LaunchedEffect
         for (parent in lane.ancestors(row.id)) collapse[PlanRowId(row.lane, parent.id)] = false
         collapse[row] = false
-        withFrameNanos { }
-        withFrameNanos { }
-        drag.bounds(drag.rows[row])?.let { bounds ->
-            if (bounds.top < 0 || bounds.bottom > drag.viewport.size.height - bounds.height) {
-                scroll.scrollTo((scroll.value + bounds.top - bounds.height).roundToInt().coerceAtLeast(0))
-            }
+        val index = board.indexOf(row)
+        if (index < 0) return@LaunchedEffect // Expansion will supply the next list.
+        val info = scroll.layoutInfo
+        val item = info.visibleItemsInfo.firstOrNull { it.key == board.cells[index].key }
+        if (item == null || item.offset < 0 || item.offset + item.size > info.viewportEndOffset - item.size) {
+            scroll.scrollToItem(index)
         }
         highlight = row
         reveal = null
@@ -125,43 +131,33 @@ internal fun PlanBoard(
         if (highlight != null) { delay(1250); highlight = null }
     }
 
-    val groups = lanes.keys.map { it.group }.distinct()
     Box(Modifier.fillMaxSize()) {
-        DragViewport(drag, scroll, plans, lanes, visible, { collapse[it] = false }, ::move) {
-            Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                header()
-                groups.forEach { group ->
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(if (group == "company") "公司" else "个人", style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        HorizontalDivider(Modifier.weight(1f), thickness = .5.dp)
-                    }
-                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (stage in listOf("now", "later")) {
-                            val key = LaneId(stage, group)
+        DragViewport(drag, scroll, plans, lanes, board, { collapse[it] = false }, ::move, onInvalid = {
+            undo = null
+            feedback = "此处无法移动，请换个位置"
+        }) {
+            LazyColumn(Modifier.fillMaxSize(), state = scroll, userScrollEnabled = drag.source == null) {
+                items(board.cells, key = { it.key }, contentType = { it.part }) { cell ->
+                    val key = cell.lane
+                    when {
+                        cell.part == BoardPart.FOCUS -> Box(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) { header() }
+                        cell.part == BoardPart.DRAFTS -> Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 56.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) { footer() }
+                        key != null -> {
                             val lane = lanes.getValue(key)
-                            key(key) {
-                                PlanColumn(
-                                    modifier = Modifier.weight(if (stage == "now") .67f else .33f).fillMaxHeight(),
-                                    lane = lane, other = lanes.getValue(key.opposite()), rows = visible.getValue(key),
-                                    originals = originals, drag = drag, highlight = highlight, actions = actions,
-                                    isCollapsed = { collapse[it] ?: (lane.byId[it.id]?.isTheme == false && !expandSubplans) },
-                                    toggle = { id, next -> collapse[id] = next },
-                                    moveMenu = { menu = it },
-                                    manage = { manager = key },
-                                    jump = { reveal = it },
-                                    add = { parent, theme ->
-                                        parent?.let { collapse[PlanRowId(key, it.id)] = false }
-                                        actions.edit(newChild(key, parent, theme), stage)
-                                    },
-                                )
-                            }
+                            PeriodCell(
+                                cell, lane, lanes.getValue(key.opposite()), originals, drag, highlight, actions,
+                                isCollapsed = { collapse[it] ?: (lane.byId[it.id]?.isTheme == false && !expandSubplans) },
+                                toggle = { id, next -> collapse[id] = next },
+                                moveMenu = { menu = it }, manage = { manager = key }, jump = { reveal = it },
+                                add = { parent, theme ->
+                                    parent?.let { collapse[PlanRowId(key, it.id)] = false }
+                                    actions.edit(newChild(key, parent, theme), key.stage)
+                                },
+                            )
                         }
                     }
                 }
-                footer()
-                Spacer(Modifier.height(36.dp))
             }
         }
         if (feedback.isNotEmpty() && drag.source == null) {
@@ -188,7 +184,7 @@ internal fun PlanBoard(
                         Text("管理主题 · ${key.label}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                         TextButton(onClick = {
                             manager = null
-                            actions.edit(Plan(id = "", title = "", planGroup = key.group), key.stage)
+                            actions.edit(Plan(id = "", title = ""), key.stage)
                         }) { Text("新建主题") }
                         TextButton(onClick = { manager = null }) { Text("关闭") }
                     }
@@ -222,11 +218,10 @@ internal fun PlanBoard(
 }
 
 @Composable
-private fun PlanColumn(
-    modifier: Modifier,
+private fun PeriodCell(
+    cell: BoardCell,
     lane: PlanLane,
     other: PlanLane,
-    rows: List<PlanRow>,
     originals: Map<String, Plan>,
     drag: PlanDrag,
     highlight: PlanRowId?,
@@ -242,21 +237,34 @@ private fun PlanColumn(
     val compact = key.stage == "later"
     val studio = MaterialTheme.studioColors
     val colors = MaterialTheme.colorScheme
-    val drop = drag.target?.drop?.takeIf { it.move.to == key.stage && it.move.group == key.group }
-    val active = drag.source?.lane?.group == key.group
+    val drop = drag.target?.drop?.takeIf { it.move.to == key.stage }
+    val active = drag.source != null
     val quiet = colors.onSurfaceVariant
     val tint = studio.terracotta.copy(alpha = .13f)
-    val count = remember(lane) { lane.plans.count { !it.isTheme } }
-    Column(modifier.background(if (compact) studio.surfaceSubtle else Color.Transparent, RoundedCornerShape(12.dp))
-        .onGloballyPositioned { drag.columns[key] = it }.padding(horizontal = 2.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
+    val shape = when (cell.part) {
+        BoardPart.PERIOD -> RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
+        BoardPart.ROOT -> RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
+        else -> RoundedCornerShape(0.dp)
+    }
+    val modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
+        .background(if (compact) studio.surfaceSubtle else Color.Transparent, shape).padding(horizontal = 2.dp)
+    when (cell.part) {
+        BoardPart.PERIOD -> Row(modifier.heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
+            val count = remember(lane) { lane.plans.count { !it.isTheme } }
             Text(key.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
                 color = if (compact && drop?.kind != DropKind.PERIOD) quiet else studio.terracotta,
                 modifier = Modifier.background(if (drop?.kind == DropKind.PERIOD) tint else Color.Transparent,
                     RoundedCornerShape(6.dp)).padding(horizontal = 4.dp, vertical = 3.dp))
             Text("$count", style = MaterialTheme.typography.labelSmall, maxLines = 1,
                 color = quiet, modifier = Modifier.weight(1f))
-            Box {
+            if (active) {
+                if (drag.source?.lane != key) Text("保留路径", style = MaterialTheme.typography.labelSmall, color = quiet)
+                Box(Modifier.width(72.dp).padding(start = 4.dp).background(
+                    if (drop?.kind == DropKind.ROOT) tint else Color.Transparent, RoundedCornerShape(6.dp)),
+                    contentAlignment = Alignment.Center) {
+                    Text("↳ 顶层", style = MaterialTheme.typography.labelSmall, color = studio.terracotta)
+                }
+            } else Box {
                 var show by remember { mutableStateOf(false) }
                 SmallAction(Icons.Rounded.Add, "添加${key.label}主题或规划") { show = true }
                 DropdownMenu(expanded = show, onDismissRequest = { show = false }) {
@@ -266,45 +274,39 @@ private fun PlanColumn(
                 }
             }
         }
-        rows.forEach { row ->
+        BoardPart.ROW -> {
+            val row = requireNotNull(cell.row)
             val plan = row.plan
             val id = PlanRowId(key, plan.id)
-            val original = originals[plan.id] ?: return@forEach
-            key(id) {
-                DisposableEffect(id) { onDispose { drag.rows.remove(id) } }
-                val children = lane.children[plan.id].orEmpty()
-                BoardRow(
-                    row = row, lane = key, modifier = Modifier.onGloballyPositioned { drag.rows[id] = it },
-                    shared = plan.isTheme && other.byId[plan.id]?.isTheme == true,
-                    selected = highlight == id || drag.source == id ||
-                        (drop?.kind == DropKind.INTO && drop.move.parentId == plan.id),
-                    collapsed = isCollapsed(id), childCount = children.size,
-                    onToggle = { toggle(id, !isCollapsed(id)) },
-                    onEdit = { actions.edit(original, key.stage) },
-                    onDone = { actions.toggle(original.id) },
-                    onMove = { moveMenu(id) },
-                    onJump = { jump(PlanRowId(other.key, id.id)) },
-                    onPin = { actions.pin(original, key) },
-                    onDelete = { actions.delete(original) },
-                    onSend = { actions.send(original) },
-                    onAdd = { add(plan, it) },
-                )
-            }
+            val original = originals.getValue(plan.id)
+            val children = lane.children[plan.id].orEmpty()
+            BoardRow(
+                row = row, lane = key, modifier = modifier,
+                shared = plan.isTheme && other.byId[plan.id]?.isTheme == true,
+                selected = highlight == id || drag.source == id ||
+                    (drop?.kind == DropKind.INTO && drop.move.parentId == plan.id),
+                collapsed = isCollapsed(id), childCount = children.size,
+                onToggle = { toggle(id, !isCollapsed(id)) },
+                onEdit = { actions.edit(original, key.stage) },
+                onDone = { actions.toggle(original.id) },
+                onMove = { moveMenu(id) },
+                onJump = { jump(PlanRowId(other.key, id.id)) },
+                onPin = { actions.pin(original, key) },
+                onDelete = { actions.delete(original) },
+                onSend = { actions.send(original) },
+                onAdd = { add(plan, it) },
+            )
         }
-        Box(Modifier.fillMaxWidth().height(30.dp).onGloballyPositioned { drag.roots[key] = it },
+        BoardPart.ROOT -> Box(modifier.height(if (lane.plans.isEmpty()) 34.dp else 8.dp),
             contentAlignment = Alignment.CenterStart) {
-            if (active) Text("↳ 顶层", style = MaterialTheme.typography.labelSmall,
+            if (active && lane.plans.isEmpty()) Text("↳ 顶层", style = MaterialTheme.typography.labelSmall,
                 color = if (drop?.kind == DropKind.ROOT) studio.terracotta else quiet,
                 modifier = Modifier.background(if (drop?.kind == DropKind.ROOT) tint else Color.Transparent,
                     RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 2.dp))
-            else if (rows.isEmpty()) Text("暂无规划", style = MaterialTheme.typography.labelSmall,
+            else if (lane.plans.isEmpty()) Text("暂无规划", style = MaterialTheme.typography.labelSmall,
                 color = quiet, modifier = Modifier.padding(start = 4.dp))
         }
-        Box(Modifier.fillMaxWidth().heightIn(min = 32.dp).weight(1f), contentAlignment = Alignment.TopStart) {
-            if (active && drag.source?.lane != key) Text("保留路径",
-                color = if (drop?.kind == DropKind.PERIOD) studio.terracotta else quiet,
-                style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 4.dp))
-        }
+        else -> Unit
     }
 }
 
@@ -355,7 +357,7 @@ private fun BoardRow(
             val x = shift.dp.toPx() - step / 2f
             val stroke = .8.dp.toPx()
             row.guides.forEachIndexed { i, through ->
-                val guide = x - (row.depth - i - 1) * step
+                val guide = x - (row.guides.size - i) * step
                 if (through && guide > 0) drawLine(line, Offset(guide, 0f), Offset(guide, size.height), stroke)
             }
             val mid = size.height / 2f
@@ -384,26 +386,24 @@ private fun BoardRow(
             if (pinned) Text("已置顶", style = MaterialTheme.typography.labelSmall, color = studio.terracotta)
         }
         if (!theme && childCount > 0) Text("$childCount", Modifier.clickable(onClick = onToggle).padding(4.dp))
-        if (shared && !compact) SmallAction(Icons.AutoMirrored.Rounded.ArrowForward, "定位未来同一主题", onClick = onJump)
-        if (theme && !compact) SmallAction(Icons.Rounded.Add, "新增下级规划") { onAdd(false) }
-        Column {
-            if (shared && compact) SmallAction(Icons.AutoMirrored.Rounded.ArrowBack, "定位当前同一主题", onClick = onJump)
-            Box {
-                var menu by remember { mutableStateOf(false) }
-                SmallAction(Icons.Rounded.MoreHoriz, "更多操作") { menu = true }
-                DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                    @Composable fun action(label: String, click: () -> Unit) {
-                        DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; click() })
-                    }
-                    action("移动到…", onMove)
-                    if (theme) {
-                        action("新增规划") { onAdd(false) }
-                        action("新增子主题") { onAdd(true) }
-                        if (row.depth == 0) action(if (pinned) "取消置顶" else "置顶", onPin)
-                    } else action("发送到今天", onSend)
-                    action("编辑", onEdit)
-                    action(if (theme) "删除主题，保留下级" else "删除", onDelete)
+        if (shared) SmallAction(if (compact) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,
+            if (compact) "定位当前同一主题" else "定位未来同一主题", onClick = onJump)
+        if (theme) SmallAction(Icons.Rounded.Add, "新增下级规划") { onAdd(false) }
+        Box {
+            var menu by remember { mutableStateOf(false) }
+            SmallAction(Icons.Rounded.MoreHoriz, "更多操作") { menu = true }
+            DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                @Composable fun action(label: String, click: () -> Unit) {
+                    DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; click() })
                 }
+                action("移动到…", onMove)
+                if (theme) {
+                    action("新增规划") { onAdd(false) }
+                    action("新增子主题") { onAdd(true) }
+                    if (row.depth == 0) action(if (pinned) "取消置顶" else "置顶", onPin)
+                } else action("发送到今天", onSend)
+                action("编辑", onEdit)
+                action(if (theme) "删除主题，保留下级" else "删除", onDelete)
             }
         }
     }

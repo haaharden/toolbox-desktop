@@ -61,6 +61,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.self.phonetodo.importer.TodoDataPort
 import com.self.phonetodo.model.ThemeMode
 import com.self.phonetodo.permission.XiaomiPermissionHelper
+import com.self.phonetodo.ui.journal.ReflectionReminderRow
 import com.self.phonetodo.ui.theme.studioColors
 import java.time.LocalDate
 import kotlin.math.roundToInt
@@ -77,7 +78,7 @@ fun SettingsScreen(
     val studio = MaterialTheme.studioColors
     val settings = state.settings
     val todoData = state.todoData
-    val exportCount = if (settings.tasksFolded) "" else "（${todoData.activeTodos().size} 条待办）"
+    val exportCount = "（${todoData.activeTodos().size} 条待办）"
 
     val exportJsonLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json"),
@@ -150,6 +151,22 @@ fun SettingsScreen(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
+            SettingsGroup(title = "每日提醒") {
+                ReflectionReminderRow(state.reflectionReminderTime, actions.onSetReflectionTime)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "习惯打卡提醒",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = actions.onManageHabits) { Text("管理习惯") }
+                }
+            }
+
             // 0. Plan Display Preference
             SettingsGroup(title = "规划显示") {
                 Row(
@@ -290,7 +307,7 @@ fun SettingsScreen(
             }
 
             // 2. Top Unlock Banner settings
-            if (!settings.tasksFolded) SettingsGroup(title = "解锁顶部悬浮胶囊") {
+            SettingsGroup(title = "解锁顶部悬浮胶囊") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -365,7 +382,7 @@ fun SettingsScreen(
             Button(onClick = openCloud) { Text("全局云同步 · Google Drive") }
 
             // 4. Universal Data Import & Export
-            if (!settings.tasksFolded && !settings.lifeOnly) SettingsGroup(title = "数据导入与导出") {
+            SettingsGroup(title = "数据导入与导出") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),

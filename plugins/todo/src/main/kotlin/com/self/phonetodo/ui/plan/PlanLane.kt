@@ -4,7 +4,7 @@ import com.self.phonetodo.domain.PlanMove
 import com.self.phonetodo.domain.planColumn
 import com.self.phonetodo.model.Plan
 
-internal data class LaneId(val stage: String, val group: String) {
+internal data class LaneId(val stage: String) {
     val label get() = if (stage == "now") "当前" else "未来"
     fun opposite() = copy(stage = if (stage == "now") "later" else "now")
 }
@@ -12,7 +12,7 @@ internal data class LaneId(val stage: String, val group: String) {
 internal data class PlanRowId(val lane: LaneId, val id: String)
 
 internal fun newChild(lane: LaneId, parent: Plan?, theme: Boolean) = Plan(
-    id = "", title = "", parentId = parent?.id, planGroup = lane.group,
+    id = "", title = "", parentId = parent?.id, planGroup = parent?.planGroup,
     stage = lane.stage.takeUnless { theme }, weight = "secondary".takeUnless { theme },
     color = parent?.color ?: "pine",
 )
@@ -46,18 +46,20 @@ internal class PlanLane(val key: LaneId, val plans: List<Plan>) {
 
     fun rows(collapsed: (Plan) -> Boolean): List<PlanRow> = buildList {
         val seen = mutableSetOf<String>()
-        fun visit(parent: String?, depth: Int, guides: List<Boolean>) {
-            val items = children[parent].orEmpty()
-            items.forEachIndexed { i, item ->
-                if (!seen.add(item.id)) return@forEachIndexed
-                val last = i == items.lastIndex
-                add(PlanRow(item, depth, last, guides))
-                if (!collapsed(item) && item.id in children) {
-                    visit(item.id, depth + 1, if (depth == 0) emptyList() else guides + !last)
-                }
+        val pending = ArrayDeque<PlanRow>()
+        fun enqueue(items: List<Plan>, depth: Int, guides: List<Boolean>) {
+            for (i in items.indices.reversed()) pending.addLast(PlanRow(items[i], depth, i == items.lastIndex, guides))
+        }
+        enqueue(roots, 0, emptyList())
+        while (pending.isNotEmpty()) {
+            val row = pending.removeLast()
+            if (!seen.add(row.plan.id)) continue
+            add(row)
+            if (!collapsed(row.plan)) children[row.plan.id]?.let {
+                val guides = if (row.depth == 0) emptyList() else (row.guides + !row.last).takeLast(8)
+                enqueue(it, row.depth + 1, guides)
             }
         }
-        visit(null, 0, emptyList())
     }
 
     fun branch(id: String): Set<String> {
@@ -82,7 +84,7 @@ internal class PlanLane(val key: LaneId, val plans: List<Plan>) {
 }
 
 internal fun laneOf(plans: List<Plan>, lane: LaneId) =
-    PlanLane(lane, planColumn(plans, lane.stage, lane.group))
+    PlanLane(lane, planColumn(plans, lane.stage))
 
 internal fun PlanLane.themeChoices(exclude: Set<String>): PlanLane {
     val ids = plans.filter { it.isTheme && it.id !in exclude }.mapTo(hashSetOf(), Plan::id)
@@ -91,14 +93,46 @@ internal fun PlanLane.themeChoices(exclude: Set<String>): PlanLane {
     })
 }
 
+internal enum class BoardPart { FOCUS, PERIOD, ROW, ROOT, DRAFTS }
+
+internal data class BoardCell(
+    val part: BoardPart,
+    val lane: LaneId? = null,
+    val index: Int = -1,
+    val row: PlanRow? = null,
+) {
+    val rowId = if (row != null && lane != null) PlanRowId(lane, row.plan.id) else null
+    val key = "${part.name}/${lane?.stage}/${row?.plan?.id.orEmpty()}"
+}
+
+/** Layout, jump targets and hit testing share one stable order, including off-screen rows. */
+internal class BoardList(val visible: Map<LaneId, List<PlanRow>>) {
+    val cells = buildList {
+        add(BoardCell(BoardPart.FOCUS))
+        for (lane in listOf(LaneId("now"), LaneId("later"))) {
+            add(BoardCell(BoardPart.PERIOD, lane))
+            visible.getValue(lane).forEachIndexed { index, row ->
+                add(BoardCell(BoardPart.ROW, lane, index, row))
+            }
+            add(BoardCell(BoardPart.ROOT, lane))
+        }
+        add(BoardCell(BoardPart.DRAFTS))
+    }
+
+    fun indexOf(id: PlanRowId) = cells.indexOfFirst { it.rowId == id }
+
+    // After expansion or a sync, ignore any previous frame still measured at this index.
+    fun measured(index: Int, key: Any) = cells.getOrNull(index)?.takeIf { it.key == key }
+}
+
 internal enum class DropKind { GAP, INTO, ROOT, PERIOD }
 internal data class PlanDrop(val move: PlanMove, val kind: DropKind, val depth: Int = 0)
 
 /** Header/blank preserves the path. The separate end strip is always an explicit root. */
 internal fun PlanRowId.backgroundDrop(target: LaneId, root: Boolean): PlanDrop? {
-    if (target.group != lane.group || (!root && target == lane)) return null
+    if (!root && target == lane) return null
     return PlanDrop(
-        PlanMove(id, lane.stage, target.stage, lane.group, keepPath = !root),
+        PlanMove(id, lane.stage, target.stage, keepPath = !root),
         if (root) DropKind.ROOT else DropKind.PERIOD,
     )
 }
@@ -114,9 +148,8 @@ internal fun PlanLane.rowDrop(
     fraction: Float,
     desiredDepth: Int,
 ): PlanDrop? {
-    if (source.lane.group != key.group) return null
     val row = rows.getOrNull(index) ?: return null
-    val move = PlanMove(source.id, source.lane.stage, key.stage, key.group)
+    val move = PlanMove(source.id, source.lane.stage, key.stage)
     if (row.plan.isTheme && fraction in 0.25f..0.75f) {
         if (source.id == row.plan.id) return null
         return PlanDrop(move.copy(parentId = row.plan.id), DropKind.INTO, row.depth)

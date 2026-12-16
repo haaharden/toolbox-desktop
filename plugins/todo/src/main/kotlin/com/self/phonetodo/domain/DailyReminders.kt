@@ -14,6 +14,19 @@ internal data class DailyReminder(
     val strongAlert: Boolean = false,
 )
 
+/** A refresh can race a delayed alarm. Keep its wake-up due until a delivery pass runs. */
+internal fun nextDailyTrigger(
+    reminders: List<DailyReminder>,
+    now: Long,
+    midnight: Long,
+    fireMissed: Boolean,
+): Long {
+    val next = reminders.asSequence()
+        .filter { !fireMissed || it.at > now }
+        .minOfOrNull { it.at } ?: midnight
+    return next.coerceAtLeast(now).coerceAtMost(midnight)
+}
+
 /** Prunes stale day markers and rearms a meal reminder if shifted to a later still-future time today. */
 internal fun rearmMeals(
     settings: AppSettings,
@@ -40,7 +53,6 @@ internal fun mealDailyReminders(
     zone: ZoneId,
 ): List<DailyReminder> = buildList {
     val key = day.toString()
-    if (settings.tasksFolded) return@buildList
     for (mealType in MealType.MAIN_MEALS) {
         val rawTime = settings.mealReminderTime(mealType)?.trim()?.takeIf { it.isNotEmpty() } ?: continue
         val clock = runCatching { LocalTime.parse(rawTime) }.getOrNull() ?: continue
@@ -80,14 +92,17 @@ internal fun rearmHabits(
     else settings.copy(habitRemindedOn = retained)
 }
 
+// A default is a local scheduling decision. Never write it into the synced LWW register.
+internal const val DEFAULT_REFLECTION_TIME = "21:00"
+
 internal fun effectiveReflectionReminderTime(
     journals: JournalData,
-    settings: AppSettings,
+    settings: AppSettings = AppSettings(),
 ): String? =
     if (journals.reflectionReminderUpdatedAt > 0L || journals.reflectionReminderTime != null) {
         journals.reflectionReminderTime
     } else {
-        settings.reflectionReminderTime
+        settings.reflectionReminderTime ?: DEFAULT_REFLECTION_TIME
     }
 
 internal fun dailyReminders(
@@ -144,15 +159,18 @@ internal fun dailyReminders(
             }
         if (due) reminder(habit.id, habit.name, habit.reminderTime, habit.strongAlert)
     }
+    if (settings.reflectionRemindedOn != key && reflectionPending(journals, key)) {
+        reminder(null, "今晚反思", effectiveReflectionReminderTime(journals, settings))
+    }
+}
+
+internal fun reflectionPending(journals: JournalData, key: String): Boolean {
     val activeTopics = journals.reflectionTopics.filter { !it.archived && it.deletedAt == null }
     val todayEntries = journals.activeEntries().filter { it.dateKey == key && it.content.isNotBlank() }
-    val reflectionPending = if (activeTopics.isEmpty()) {
+    return if (activeTopics.isEmpty()) {
         todayEntries.isEmpty()
     } else {
         val completed = todayEntries.mapNotNull { it.topicId }.toSet()
         activeTopics.any { it.id !in completed }
-    }
-    if (!settings.tasksFolded && settings.reflectionRemindedOn != key && reflectionPending) {
-        reminder(null, "今晚反思", effectiveReflectionReminderTime(journals, settings))
     }
 }

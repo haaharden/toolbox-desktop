@@ -17,20 +17,17 @@ import org.junit.rules.TemporaryFolder
 class TodoVisibilityTests {
     @get:Rule val temp = TemporaryFolder()
 
-    @Test fun mainlineIsSharedAcrossPersonalAndAllViewsAndHiddenAtWorkAfterRestart() {
+    @Test fun mainlineAndFutureNotesSurviveUpgradeAndRemainSeparate() {
         val dir = temp.newFolder()
         val repo = TodoRepository(dir)
         assertEquals("", TodoVisibility(repo.data.value, false, true).visible.stageFocus.text)
         repo.updatePeriodFocus("later", "Shared planning note")
         repo.updatePeriodFocus("now", "Read more —— One chapter")
         val stored = repo.data.value.stageFocus
-        val settings = SettingsRepository(dir)
-        settings.update { it.copy(tasksFolded = true, lifeOnly = false) }
         val reopened = TodoRepository(dir)
-        assertEquals(StageFocus(), TodoVisibility(reopened.data.value, SettingsRepository(dir).settings.value).visible.stageFocus)
-        settings.update { it.copy(tasksFolded = false, lifeOnly = true) }
-        val life = TodoVisibility(reopened.data.value, settings.settings.value).visible
-        assertEquals(stored.copy(guardrails = emptyList()), life.stageFocus)
+        assertEquals(stored, reopened.data.value.stageFocus)
+        assertEquals(StageFocus(), TodoVisibility(reopened.data.value, true).visible.stageFocus)
+        assertEquals(stored.copy(guardrails = emptyList()), TodoVisibility(reopened.data.value, false, true).visible.stageFocus)
         reopened.updatePeriodFocus("now", "Write a chapter")
         val all = TodoVisibility(TodoRepository(dir).data.value, false).visible
         assertEquals("Write a chapter", all.stageFocus.text)
@@ -54,7 +51,7 @@ class TodoVisibilityTests {
         val stored = TodoRepository(dir).data.value
         assertEquals(before, stored.plans)
         val tree = com.self.phonetodo.ui.plan.PlanTreeHelper(stored.activePlans())
-        val group = tree.currentGroup(emptySet(), false)
+        val group = tree.currentPeriod()
         assertEquals(branch.id, group.directSubThemes(root.id).single().id)
         assertEquals(deep.id, group.directSubThemes(branch.id).single().id)
         assertEquals(listOf(second.id, first.id), group.directTasks(deep.id, "now").map { it.id })
@@ -62,7 +59,7 @@ class TodoVisibilityTests {
         assertTrue(group.subtreeTasks(root.id, "now").single { it.id == first.id }.isCompleted())
     }
 
-    @Test fun scoringIsRemovedAtWorkAndRestoredAtHomeWithoutCompanyDetails() {
+    @Test fun desktopScoringRespectsPrivacyWhileMobileKeepsAllDetails() {
         val repo = TodoRepository(temp.newFolder())
         val plan = repo.addPlan("company", planGroup = "company")!!
         val work = repo.addTodo("Office", planId = plan.id)!!
@@ -75,15 +72,13 @@ class TodoVisibilityTests {
             ledger = listOf(manual, manual.copy(id = "b", sourceKey = "todo:${work.id}:day:rule"),
                 manual.copy(id = "c", sourceKey = "todo:${personal.id}:day:rule")))
         assertEquals(RewardData(), TodoVisibility(data, true).rewards(rewards))
-        assertFalse(ViewMode.WORK.allows(MainTab.REWARDS))
         assertEquals(rewards, TodoVisibility(data, false).rewards(rewards))
-        assertTrue(ViewMode.LIFE.allows(MainTab.REWARDS))
         val home = TodoVisibility(data, false, true).rewards(rewards)
         assertEquals(listOf(rule), home.enabledManualRules())
         assertEquals(listOf("a", "c"), home.ledger.map { it.id })
     }
 
-    @Test fun deviceFoldSurvivesRestartWithoutChangingPortableData() {
+    @Test fun desktopPrivacySurvivesRestartWithoutChangingPortableData() {
         val dir = temp.newFolder()
         val repo = TodoRepository(dir)
         val root = repo.addPlan("Personal", planGroup = "personal")!!
@@ -95,26 +90,36 @@ class TodoVisibilityTests {
         val secret = repo.addTodo("Marked")!!
         repo.updateTodo(secret.id) { it.copy(hideable = true) }
         repo.addTodo("Old")
-        val settings = SettingsRepository(dir)
-        assertFalse(settings.settings.value.tasksFolded)
-        settings.update { it.copy(tasksFolded = true) }
         val reopened = TodoRepository(dir).data.value
-        val folded = SettingsRepository(dir).settings.value.tasksFolded
-        val view = TodoVisibility(reopened, folded)
+        val view = TodoVisibility(reopened, true)
         assertEquals(listOf("Old"), view.visible.todos.map { it.text })
         assertTrue(view.visible.plans.isEmpty())
         assertTrue(view.visible.todos.single().hideable == null)
         assertEquals(repo.data.value, TodoVisibility(reopened, false).visible)
         assertEquals("later", reopened.plans.single { it.id == plan.id }.stage)
         assertFalse(splitTodos(reopened, false).toString().contains("tasksFolded"))
-        assertFalse(SettingsRepository(temp.newFolder()).settings.value.tasksFolded)
     }
 
-    @Test fun upgradeAndLifeModeUseComplementWithoutChangingRows() {
+    @Test fun bothLegacyModesAreIgnoredFromColdStartThroughBackgroundWrites() {
+        for (old in listOf("tasksFolded", "lifeOnly", "both")) {
+            val dir = temp.newFolder()
+            java.io.File(dir, "settings.json").writeText(
+                """{"tasksFolded":${old != "lifeOnly"},"lifeOnly":${old != "tasksFolded"},"themeMode":"DARK",
+                   "showDone":true,"quietHoursEnabled":true,"unlockBannerEnabled":false,"mealLunchTime":null}"""
+            )
+            val settings = SettingsRepository(dir)
+            val expected = AppSettings(themeMode = ThemeMode.DARK, showDone = true, quietHoursEnabled = true,
+                unlockBannerEnabled = false, mealLunchTime = null)
+            assertEquals(expected, settings.settings.value)
+            settings.update { it.copy(habitRemindedOn = mapOf("h" to "2026-12-16")) }
+            assertEquals(expected.copy(habitRemindedOn = mapOf("h" to "2026-12-16")), SettingsRepository(dir).settings.value)
+            assertEquals(setOf(MainTab.TODOS, MainTab.PLANS, MainTab.MEALS, MainTab.REWARDS,
+                MainTab.REFLECTIONS, MainTab.THOUGHTS), MainTab.entries.toSet())
+        }
+    }
+
+    @Test fun desktopModesRemainComplementsOfUnfilteredMobileData() {
         val dir = temp.newFolder()
-        java.io.File(dir, "settings.json").writeText("""{"tasksFolded":true}""")
-        val settings = SettingsRepository(dir)
-        assertEquals(ViewMode.WORK, settings.settings.value.viewMode)
         val repo = TodoRepository(dir)
         val company = repo.addPlan("W")!!
         val private = repo.addPlan("P", planGroup = "personal")!!
@@ -123,16 +128,12 @@ class TodoVisibilityTests {
         repo.addTodo("other", hideable = true)
         repo.addTodo("ordinary", planId = company.id)
         val data = repo.data.value
-        val work = TodoVisibility(data, settings.settings.value).visible
+        val work = TodoVisibility(data, true).visible
         assertEquals(listOf("ordinary"), work.todos.map { it.text })
-        assertFalse(ViewMode.WORK.allows(MainTab.MEALS))
-        settings.update { it.copy(tasksFolded = false, lifeOnly = true) }
-        val reopened = SettingsRepository(dir).settings.value
-        assertEquals(ViewMode.LIFE, reopened.viewMode)
-        val life = TodoVisibility(data, reopened).visible
+        val life = TodoVisibility(data, false, true).visible
         assertEquals(setOf("P","child","other"), life.todos.map { it.text }.toSet())
         assertEquals(listOf(private.id), life.plans.map { it.id })
-        assertEquals(data, TodoVisibility(data, AppSettings()).visible)
+        assertEquals(data, TodoRepository(dir).data.value)
     }
 
     @Test fun symptomsKeepOccurrenceAcrossEditRestartAndDelete() {

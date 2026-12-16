@@ -24,6 +24,17 @@ data class PermissionCheckItem(
     val isXiaomiSpecific: Boolean = false,
 )
 
+enum class ReminderAccess(val message: String, val settingsId: String? = null) {
+    PERMISSION("未获通知权限", "notification"),
+    APP("应用通知已关闭", "notification"),
+    CHANNEL("普通提醒已关闭", XiaomiPermissionHelper.CHANNEL_REMINDER),
+    QUIET("普通提醒为静默通知", XiaomiPermissionHelper.CHANNEL_REMINDER),
+    READY("普通通知"),
+    ;
+
+    val allowed get() = this == READY || this == QUIET
+}
+
 object XiaomiPermissionHelper {
     const val CHANNEL_REMINDER = "phone_todo_reminder_v2"
     const val CHANNEL_STRONG_ALERT = "phone_todo_strong_alert_v3"
@@ -37,7 +48,19 @@ object XiaomiPermissionHelper {
             manufacturer.contains("xiaomi")
     }
 
-    fun hasNotificationPermission(context: Context): Boolean {
+    fun reminderAccess(context: Context): ReminderAccess {
+        if (!hasPostPermission(context)) return ReminderAccess.PERMISSION
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (!manager.areNotificationsEnabled()) return ReminderAccess.APP
+        val channel = manager.getNotificationChannel(CHANNEL_REMINDER)
+        return when {
+            channel == null || channel.importance == NotificationManager.IMPORTANCE_NONE -> ReminderAccess.CHANNEL
+            channel.importance < NotificationManager.IMPORTANCE_DEFAULT -> ReminderAccess.QUIET
+            else -> ReminderAccess.READY
+        }
+    }
+
+    private fun hasPostPermission(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -45,8 +68,12 @@ object XiaomiPermissionHelper {
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) return false
         }
+        return true
+    }
+
+    fun hasNotificationPermission(context: Context): Boolean {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        return nm.areNotificationsEnabled()
+        return hasPostPermission(context) && nm.areNotificationsEnabled()
     }
 
     fun hasExactAlarmPermission(context: Context): Boolean {

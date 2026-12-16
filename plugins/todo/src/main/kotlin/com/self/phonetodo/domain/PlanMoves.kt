@@ -8,7 +8,8 @@ data class PlanMove(
     val id: String,
     val from: String,
     val to: String,
-    val group: String,
+    // Scoped requests are kept for v0.1.25 parity checks. Mobile always uses the whole period.
+    val group: String? = null,
     val keepPath: Boolean = false,
     val parentId: String? = null,
     val beforeId: String? = null,
@@ -25,7 +26,8 @@ internal data class PlanPosition(
 
 /** Intentionally holds no titles, notes, or other editable fields. */
 class PlanMoveUndo internal constructor(
-    internal val group: String,
+    internal val group: String?,
+    internal val personal: Set<String>,
     internal val previous: Map<PlanSlot, PlanPosition>,
     internal val applied: Map<PlanSlot, PlanPosition>,
     internal val count: Int,
@@ -46,11 +48,11 @@ private val columnOrder = compareBy<Plan, Int?>(nullsLast()) { it.sortOrder }
     .thenByDescending(Plan::createdAt).thenBy(Plan::id)
 
 /** Visibility and inheritance always come from the original records, before any column projection. */
-private class PlanColumns(plans: List<Plan>, val group: String) {
-    private val personal = personalPlanIds(plans)
+private class PlanColumns(plans: List<Plan>, val group: String?) {
+    val personal = personalPlanIds(plans)
     val rows = plans.filter {
         it.deletedAt == null && it.status != PlanStatus.ARCHIVED &&
-            (if (it.id in personal) "personal" else "company") == group
+            (group == null || (if (it.id in personal) "personal" else "company") == group)
     }.associateBy(Plan::id)
     private val parentIds = rows.values.mapNotNullTo(mutableSetOf(), Plan::parentId)
     // Older editors also emitted pinned or populated subthemes with a residual weight.
@@ -101,6 +103,10 @@ private class PlanColumns(plans: List<Plan>, val group: String) {
             if (slot.id !in rows || (slot.id in themes) != (slot.column != null)) return false
             val column = slot.column ?: place.stage?.planPeriod() ?: return false
             var parent = place.parentId
+            // A theme moves in its period slot. An item moves its actual parentId, which
+            // also controls desktop privacy. No v6 field can opt out of a private parent.
+            if (slot.column == null && parent != rows.getValue(slot.id).parentId &&
+                parent in personal && slot.id !in personal) return false
             if (parent != null && parent !in themes && parent != rows.getValue(slot.id).position(slot.column).parentId) {
                 return false
             }
@@ -186,7 +192,8 @@ private class PlanColumns(plans: List<Plan>, val group: String) {
         }
         if (changes.isEmpty() || !valid(changes)) return null
         return PlanMoveUndo(
-            group, changes.keys.associateWith { rows.getValue(it.id).position(it.column) }, changes,
+            group, changes.keys.mapNotNullTo(mutableSetOf()) { it.id.takeIf(personal::contains) },
+            changes.keys.associateWith { rows.getValue(it.id).position(it.column) }, changes,
             branch.count { it.stage != null }.coerceAtLeast(1),
         )
     }
@@ -199,7 +206,7 @@ private fun insertionOrder(siblings: List<Plan>, index: Int): Int? {
     return if (high - low > 1) ((low + high) shr 1).toInt() else null
 }
 
-fun planColumn(plans: List<Plan>, stage: String, group: String): List<Plan> = PlanColumns(plans, group).project(stage)
+fun planColumn(plans: List<Plan>, stage: String, group: String? = null): List<Plan> = PlanColumns(plans, group).project(stage)
 
 fun planMoveCount(plans: List<Plan>, move: PlanMove): Int = preparePlanMove(plans, move)?.count ?: 0
 
@@ -212,7 +219,8 @@ internal fun applyPlanMove(
     if (reverse) {
         val columns = PlanColumns(plans, undo.group)
         if (!columns.valid(positions) || undo.applied.any { (key, value) ->
-                columns.rows[key.id]?.position(key.column) != value
+                (key.id in columns.personal) != (key.id in undo.personal) ||
+                    columns.rows[key.id]?.position(key.column) != value
             }) return null
     }
     val byId = positions.entries.groupBy { it.key.id }
@@ -225,10 +233,16 @@ internal fun applyPlanMove(
             edited = when (key.column) {
                 "now" -> edited.copy(nowPlacement = placement)
                 "later" -> edited.copy(laterPlacement = placement)
-                else -> edited.copy(
-                    parentId = place.parentId, stage = place.stage, sortOrder = place.sortOrder, movedAt = stamp,
-                    planGroup = if (undo.group == "personal" && place.parentId != plan.parentId) "personal" else plan.planGroup,
-                )
+                else -> {
+                    // Only the actual item being detached may need an explicit marker. The
+                    // other rows can include unrelated siblings with either privacy identity.
+                    val detach = plan.id in undo.personal && place.parentId != plan.parentId
+                    edited.copy(
+                        parentId = place.parentId, stage = place.stage, sortOrder = place.sortOrder, movedAt = stamp,
+                        planGroup = if (detach) "personal" else plan.planGroup,
+                        contentAt = if (detach && plan.planGroup == "company") stamp else edited.contentAt,
+                    )
+                }
             }
         }
         edited

@@ -6,6 +6,7 @@ package com.self.phonetodo.model
  */
 object PhoneTodoComponentNames {
     const val MAIN_ACTIVITY = "com.self.toolbox.ToolboxActivity"
+    const val EXTRA_REFLECTION_DAY = "reflection_day"
     const val EXTRA_OPEN_TAB = "open_tab"
     const val EXTRA_TODO_ID = "todo_id"
     const val EXTRA_MEAL_CAPTURE_TYPE = "meal_capture_type"
@@ -26,6 +27,7 @@ interface PhoneTodoRuntimeHost {
     fun onScreenOff()
     fun onPhoneUnlocked(nowMs: Long)
     fun ensureUsageActiveIfInteractive(interactiveAndUnlocked: Boolean)
+    fun refreshDailyReminders()
     fun onDailyAlarm()
     fun onPeriodicTick()
     fun refreshUsageOverview(nowMs: Long): UsageOverview

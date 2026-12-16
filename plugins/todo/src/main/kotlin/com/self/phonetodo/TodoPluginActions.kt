@@ -1,7 +1,5 @@
 package com.self.phonetodo
 
-import com.self.phonetodo.model.viewMode
-import com.self.phonetodo.model.ViewMode
 
 import com.self.phonetodo.domain.actionReminder
 import com.self.phonetodo.domain.ReminderMode
@@ -31,21 +29,19 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
     object : PluginAction {
         override val id: String = "todo_list_today"
         override val title: String = "查看今日待办、规划与积分概览"
-        override val description: String = "获取今天的未完成待办、进行中的个人规划、每日习惯打卡进度、手机使用统计与当前积分状态。"
+        override val description: String = "获取今天的未完成待办、进行中的规划、每日习惯打卡进度、手机使用统计与当前积分状态。"
         override val paramsSchemaJson: String = """{"type":"object","properties":{"include_done":{"type":"boolean","description":"是否包含今日已完成待办，默认 false"}}}"""
 
         override suspend fun execute(argsJson: String): PluginActionResult {
             val repo = plugin.requireTodoRepository()
             val rewardRepo = plugin.requireRewardRepository()
-            val mode = plugin.requireSettingsRepository().settings.value.viewMode
             val usageOverview = plugin.refreshUsageOverview(System.currentTimeMillis())
             val args = runCatching { JSONObject(argsJson.ifBlank { "{}" }) }.getOrDefault(JSONObject())
             val includeDone = args.optBoolean("include_done", false)
             val nowMs = System.currentTimeMillis()
             val todayKey = PlannerEngine.todayDayKey(nowMs)
-            val view = plugin.visibility()
-            val data = view.visible
-            val rewardData = view.rewards(rewardRepo.data.value)
+            val data = repo.data.value
+            val rewardData = rewardRepo.data.value
             val activePlans = data.activePlans().filter { it.status == PlanStatus.ACTIVE }
             val planTitleById = data.activePlans().associate { it.id to it.title }
             val todayTodos = data.activeTodos()
@@ -94,8 +90,8 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
                 .put("active_plans", plansArr)
                 .put("habits_done", habitsSummary.completedCount)
                 .put("habits_total", habitsSummary.totalCount)
-            if (mode == ViewMode.ALL) payload.put("reward_balance", balance).put("reward_today_earned", todayEarned)
-            if (mode != ViewMode.WORK) payload.put("today_unlocks", usageOverview.todayUnlocks).put("today_screen_minutes", screenMinutes)
+            payload.put("reward_balance", balance).put("reward_today_earned", todayEarned)
+            payload.put("today_unlocks", usageOverview.todayUnlocks).put("today_screen_minutes", screenMinutes)
 
             val summary = buildString {
                 append("今日（$todayKey）有 ${todayTodos.count { !it.done }} 项未完成待办")
@@ -105,8 +101,8 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
                 if (habitsSummary.totalCount > 0) {
                     append("，习惯已完成 ${habitsSummary.completedCount}/${habitsSummary.totalCount}")
                 }
-                if (mode == ViewMode.ALL) append("，可用积分 $balance（今日 +$todayEarned）")
-                if (mode != ViewMode.WORK) append("，今日解锁 ${usageOverview.todayUnlocks} 次 / 屏幕 ${screenMinutes} 分钟")
+                append("，可用积分 $balance（今日 +$todayEarned）")
+                append("，今日解锁 ${usageOverview.todayUnlocks} 次 / 屏幕 ${screenMinutes} 分钟")
             }
             return PluginActionResult(ok = true, summary = summary, payloadJson = payload.toString())
         }
@@ -115,7 +111,7 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
     object : PluginAction {
         override val id: String = "todo_add_task"
         override val title: String = "添加待办"
-        override val description: String = "新建一条待办事项，可安排到今天/明天/指定日期或放入所有待办（不限日期），可选普通提醒或闹钟强提醒，并可关联到个人规划。"
+        override val description: String = "新建一条待办事项，可安排到今天/明天/指定日期或放入所有待办（不限日期），可选普通提醒或闹钟强提醒，并可关联到规划。"
         override val paramsSchemaJson: String =
             """{"type":"object","properties":{"text":{"type":"string","description":"待办内容"},"reward_points":{"type":"integer","description":"可选：完成积分，默认 0"},"scope":{"type":"string","enum":["day","backlog"],"description":"是否安排执行日期：day=安排日期（默认），backlog=不限日期仅放所有待办"},"reminder_time":{"type":"string","description":"可选，设备本地时间 HH:mm，未指定时不提醒"},"strong_alert":{"type":"boolean","description":"仅在用户要求闹钟或强提醒时为 true，必须同时指定提醒时间。默认 false"},"day_offset":{"type":"integer","description":"当 scope 为 day 时的日期偏移：0=今天，1=明天，2=后天，默认 0"},"pinned":{"type":"boolean","description":"是否置顶，默认 false"},"plan_id":{"type":"string","description":"可选：关联的规划 ID"},"plan_title":{"type":"string","description":"可选：按名称模糊匹配关联的规划"}},"required":["text"]}"""
 
@@ -135,11 +131,16 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
             val rawPlanId = args.optString("plan_id", "").trim()
             val rawPlanTitle = args.optString("plan_title", "").trim()
 
-            val activePlans = plugin.visibility().visible.activePlans()
-            val matchedPlan = when {
-                rawPlanId.isNotBlank() -> activePlans.firstOrNull { it.id == rawPlanId }
-                rawPlanTitle.isNotBlank() -> activePlans.firstOrNull { it.title.contains(rawPlanTitle, ignoreCase = true) }
-                else -> null
+            val activePlans = repo.data.value.activePlans()
+            val matches = when {
+                rawPlanId.isNotBlank() -> activePlans.filter { it.id == rawPlanId }
+                rawPlanTitle.isNotBlank() -> activePlans.filter { it.title.contains(rawPlanTitle, ignoreCase = true) }
+                else -> emptyList()
+            }
+            if (matches.size > 1) return PluginActionResult(ok = false, summary = "匹配到多个规划，请指定规划 ID")
+            val matchedPlan = matches.singleOrNull()
+            if (matchedPlan == null && (rawPlanId.isNotBlank() || rawPlanTitle.isNotBlank())) {
+                return PluginActionResult(ok = false, summary = "未找到要关联的规划，请重新选择")
             }
 
             val (planScope, planTarget, label) = when (scopeStr) {
@@ -162,7 +163,6 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
                 return PluginActionResult(ok = false, summary = e.message.orEmpty())
             }
             val created = repo.addTodo(
-                hideable = true.takeIf { plugin.requireSettingsRepository().settings.value.viewMode == ViewMode.LIFE },
                 text = text,
                 categoryId = null,
                 reminder = reminder,
@@ -206,7 +206,7 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
                 ?: return PluginActionResult(ok = false, summary = "参数 JSON 无效")
             val todoId = args.optString("todo_id", "").trim()
             val keyword = args.optString("keyword", "").trim()
-            val pending = plugin.visibility().visible.activeTodos().filter { !it.done }
+            val pending = plugin.requireTodoRepository().data.value.activeTodos().filter { !it.done }
             val target = when {
                 todoId.isNotBlank() -> pending.firstOrNull { it.id == todoId }
                 keyword.isNotBlank() -> pending.firstOrNull { it.text.contains(keyword, ignoreCase = true) }
@@ -231,8 +231,8 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
 
     object : PluginAction {
         override val id: String = "plan_list"
-        override val title: String = "查看个人规划"
-        override val description: String = "列出当前个人规划及其子规划。"
+        override val title: String = "查看规划"
+        override val description: String = "列出当前规划及其子规划。"
         override val paramsSchemaJson: String =
             """{"type":"object","properties":{"include_done":{"type":"boolean","description":"是否包含已完成规划，默认 false"}}}"""
 
@@ -241,7 +241,7 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
             val args = runCatching { JSONObject(argsJson.ifBlank { "{}" }) }.getOrDefault(JSONObject())
             val includeDone = args.optBoolean("include_done", false)
             val todayKey = PlannerEngine.todayDayKey()
-            val rows = PlannerEngine.buildPlanViewRows(plugin.visibility().visible.activePlans())
+            val rows = PlannerEngine.buildPlanViewRows(plugin.requireTodoRepository().data.value.activePlans())
             val list = if (includeDone) rows.pendingTop + rows.doneTop else rows.pendingTop
             val arr = JSONArray()
             list.forEach { p ->
@@ -272,8 +272,8 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
 
     object : PluginAction {
         override val id: String = "plan_create"
-        override val title: String = "新建个人规划"
-        override val description: String = "创建一条独立的个人规划（目标/项目/方向），与日常待办解耦，可附带思路说明和目标周期。"
+        override val title: String = "新建规划"
+        override val description: String = "创建一条独立的规划（目标/项目/方向），与日常待办解耦，可附带思路说明和目标周期。"
         override val paramsSchemaJson: String =
             """{"type":"object","properties":{"title":{"type":"string","description":"规划标题"},"reward_points":{"type":"integer","description":"可选：完成积分，默认 0"},"note":{"type":"string","description":"规划思路、达成标准或备注（可选）"},"status":{"type":"string","enum":["active","idea"],"description":"状态，默认 active"},"horizon":{"type":"string","enum":["open","month","quarter","year"],"description":"目标周期类型，默认 open（长期不限）"}},"required":["title"]}"""
 
@@ -300,7 +300,6 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
             val todayKey = PlannerEngine.todayDayKey()
             val periodKey = PlannerEngine.defaultPeriodKeyForHorizon(horizon, todayKey)
             val created = repo.addPlan(
-                planGroup = "personal".takeIf { plugin.requireSettingsRepository().settings.value.viewMode == ViewMode.LIFE },
                 title = title,
                 note = note,
                 status = status,
@@ -329,11 +328,10 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
         override val paramsSchemaJson: String = """{"type":"object","properties":{}}"""
 
         override suspend fun execute(argsJson: String): PluginActionResult {
-            if (plugin.requireSettingsRepository().settings.value.viewMode != ViewMode.ALL) return PluginActionResult(ok = false, summary = "当前视图不可用")
             val rewardRepo = plugin.requireRewardRepository()
             val usageOverview = plugin.requireUsageRepository().refresh()
             val todayKey = PlannerEngine.todayDayKey()
-            val data = plugin.visibility().rewards(rewardRepo.data.value)
+            val data = rewardRepo.data.value
             val balance = data.availableBalance()
             val todayEarned = data.todayEarned(todayKey)
             val todaySpent = data.todaySpent(todayKey)
@@ -390,7 +388,6 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
             """{"type":"object","properties":{"rule_id":{"type":"string","description":"可选：快捷动作规则 ID"},"keyword":{"type":"string","description":"可选：快捷动作名称关键词"},"title":{"type":"string","description":"自定义临时加分标题（当不走已有规则时使用）"},"points":{"type":"integer","description":"本次记分（非零，可为负数）"},"detail":{"type":"string","description":"可选备注"}}}"""
 
         override suspend fun execute(argsJson: String): PluginActionResult {
-            if (plugin.requireSettingsRepository().settings.value.viewMode != ViewMode.ALL) return PluginActionResult(ok = false, summary = "当前视图不可用")
             val rewardRepo = plugin.requireRewardRepository()
             val args = runCatching { JSONObject(argsJson) }.getOrNull()
                 ?: return PluginActionResult(ok = false, summary = "参数 JSON 无效")
@@ -445,7 +442,6 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
             """{"type":"object","properties":{"reward_id":{"type":"string","description":"可选：奖励项 ID"},"keyword":{"type":"string","description":"可选：奖励名称关键词"}}}"""
 
         override suspend fun execute(argsJson: String): PluginActionResult {
-            if (plugin.requireSettingsRepository().settings.value.viewMode != ViewMode.ALL) return PluginActionResult(ok = false, summary = "当前视图不可用")
             val rewardRepo = plugin.requireRewardRepository()
             val args = runCatching { JSONObject(argsJson) }.getOrNull()
                 ?: return PluginActionResult(ok = false, summary = "参数 JSON 无效")
@@ -487,7 +483,6 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
             """{"type":"object","properties":{"name":{"type":"string","description":"规则名称"},"points":{"type":"integer","description":"记分数值（非零）"},"trigger":{"type":"string","enum":["manual_action","phone_usage"],"description":"规则类型"},"daily_limit":{"type":"integer","description":"可选：每日上限次数"},"keyword":{"type":"string","description":"可选：待办/规划标题关键词（逗号分隔）"},"todo_scope":{"type":"string","enum":["any","top_level","subtask","pinned"],"description":"待办范围"},"usage_metric":{"type":"string","enum":["unlocks_under","screen_minutes_under","both_under"],"description":"手机克制指标"},"max_unlocks":{"type":"integer","description":"解锁次数上限"},"max_screen_minutes":{"type":"integer","description":"屏幕时长上限（分钟）"}},"required":["name","points","trigger"]}"""
 
         override suspend fun execute(argsJson: String): PluginActionResult {
-            if (plugin.requireSettingsRepository().settings.value.viewMode != ViewMode.ALL) return PluginActionResult(ok = false, summary = "当前视图不可用")
             val rewardRepo = plugin.requireRewardRepository()
             val args = runCatching { JSONObject(argsJson) }.getOrNull()
                 ?: return PluginActionResult(ok = false, summary = "参数 JSON 无效")
@@ -549,7 +544,6 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
             """{"type":"object","properties":{"include_content":{"type":"boolean","description":"是否返回完整思考正文，默认 true"}}}"""
 
         override suspend fun execute(argsJson: String): PluginActionResult {
-            if (plugin.requireSettingsRepository().settings.value.viewMode != ViewMode.ALL) return PluginActionResult(ok = false, summary = "当前视图不可用")
             val repo = plugin.requireThoughtRepository()
             val args = runCatching { JSONObject(argsJson.ifBlank { "{}" }) }.getOrDefault(JSONObject())
             val includeContent = args.optBoolean("include_content", true)
@@ -586,7 +580,6 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
             """{"type":"object","properties":{"thought_id":{"type":"string","description":"可选：已有思考 ID"},"title":{"type":"string","description":"思考主题标题"},"content":{"type":"string","description":"思考正文内容"},"append":{"type":"boolean","description":"若命中已有主题，是否以日期分隔线追加到末尾，默认 false"},"pinned":{"type":"boolean","description":"是否置顶，默认保持原值或 false"}},"required":["title"]}"""
 
         override suspend fun execute(argsJson: String): PluginActionResult {
-            if (plugin.requireSettingsRepository().settings.value.viewMode != ViewMode.ALL) return PluginActionResult(ok = false, summary = "当前视图不可用")
             val repo = plugin.requireThoughtRepository()
             val args = runCatching { JSONObject(argsJson) }.getOrNull()
                 ?: return PluginActionResult(ok = false, summary = "参数 JSON 无效")
@@ -649,7 +642,6 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
             """{"type":"object","properties":{"limit":{"type":"integer","description":"最多返回条数，默认 20"},"include_content":{"type":"boolean","description":"是否返回完整正文，默认 true"}}}"""
 
         override suspend fun execute(argsJson: String): PluginActionResult {
-            if (plugin.requireSettingsRepository().settings.value.viewMode == ViewMode.WORK) return PluginActionResult(ok = false, summary = "当前视图不可用")
             val repo = plugin.requireJournalRepository()
             val args = runCatching { JSONObject(argsJson.ifBlank { "{}" }) }.getOrDefault(JSONObject())
             val limit = args.optInt("limit", 20).coerceIn(1, 100)
@@ -687,7 +679,6 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
             """{"type":"object","properties":{"entry_id":{"type":"string","description":"可选：要更新的日记 ID"},"date":{"type":"string","description":"可选：日期 YYYY-MM-DD，默认今天"},"title":{"type":"string","description":"可选：一句话标题"},"content":{"type":"string","description":"日记正文内容"},"mood":{"type":"string","description":"可选状态标签：充实 / 平静 / 开心 / 疲惫 / 迷茫"}},"required":["content"]}"""
 
         override suspend fun execute(argsJson: String): PluginActionResult {
-            if (plugin.requireSettingsRepository().settings.value.viewMode == ViewMode.WORK) return PluginActionResult(ok = false, summary = "当前视图不可用")
             val repo = plugin.requireJournalRepository()
             val args = runCatching { JSONObject(argsJson) }.getOrNull()
                 ?: return PluginActionResult(ok = false, summary = "参数 JSON 无效")

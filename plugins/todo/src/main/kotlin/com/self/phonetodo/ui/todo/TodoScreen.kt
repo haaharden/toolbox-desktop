@@ -140,7 +140,6 @@ internal fun TodoScreen(
     onRangeChange: (Int) -> Unit,
     privacyPeek: Boolean = false,
     onPrivacy: () -> Unit = {},
-    onMark: (String) -> Unit = {},
     onPagerProgress: (Float) -> Unit = {},
     bottomPadding: Dp = 108.dp,
     edit: (Todo) -> Unit,
@@ -388,7 +387,6 @@ internal fun TodoScreen(
                                 todayKey = today,
                                 todayDate = todayDate,
                                 range = 0,
-                                onMark = onMark,
                                 privacyPeek = privacyPeek,
                                 onEdit = edit,
                                 onToggle = toggle,
@@ -411,7 +409,6 @@ internal fun TodoScreen(
                                 planTitles = planTitles,
                                 todayKey = today,
                                 todayDate = todayDate,
-                                onMark = onMark,
                                 privacyPeek = privacyPeek,
                                 onEdit = edit,
                                 onToggle = toggle,
@@ -420,7 +417,22 @@ internal fun TodoScreen(
                         }
                     }
 
-                    if (!settings.tasksFolded) item(key = "quick_score") {
+                    item(key = "habits_section") {
+                        val summary = remember(data.habits, today) {
+                            PlannerEngine.habitDaySummary(data.activeHabits(), today)
+                        }
+                        DailyHabitsCard(
+                            habits = summary.scheduled,
+                            completedCount = summary.completedCount,
+                            totalCount = summary.totalCount,
+                            todayKey = today,
+                            privacyPeek = privacyPeek,
+                            onManageHabits = manageHabits,
+                            onToggleHabit = checkHabit,
+                            onUpdateHabitReminder = updateHabitReminder,
+                        )
+                    }
+                    item(key = "quick_score") {
                         QuickScoreSection(
                             data = rewardData,
                             today = today,
@@ -624,7 +636,6 @@ internal fun TodoScreen(
                                             todayKey = today,
                                             todayDate = todayDate,
                                             range = 1,
-                                            onMark = onMark,
                                             privacyPeek = privacyPeek,
                                             embedded = true,
                                             onEdit = edit,
@@ -693,7 +704,6 @@ internal fun TodoScreen(
                                     todayKey = today,
                                     todayDate = todayDate,
                                     range = 1,
-                                    onMark = onMark,
                                     privacyPeek = privacyPeek,
                                     onEdit = edit,
                                     onToggle = toggle,
@@ -707,7 +717,7 @@ internal fun TodoScreen(
             }
         }
     }
-    if (showManualEntry && !settings.tasksFolded) {
+    if (showManualEntry) {
         ManualRewardDialog(onAddCustomEntry, onDismiss = { showManualEntry = false })
     }
 }
@@ -852,7 +862,6 @@ private fun TodoGroupPaperCard(
     todayKey: String,
     todayDate: LocalDate,
     range: Int,
-    onMark: (String) -> Unit,
     privacyPeek: Boolean = false,
     embedded: Boolean = false,
     onEdit: (Todo) -> Unit,
@@ -906,7 +915,6 @@ private fun TodoGroupPaperCard(
                     todayKey = todayKey,
                     todayDate = todayDate,
                     range = range,
-                    onMark = onMark,
                     privacyPeek = privacyPeek,
                     onEdit = { onEdit(task) },
                     onToggle = { onToggle(task.id) },
@@ -928,7 +936,6 @@ private fun TodoGroupPaperCard(
                         todayKey = todayKey,
                         todayDate = todayDate,
                         range = range,
-                        onMark = onMark,
                         privacyPeek = privacyPeek,
                         onEdit = { onEdit(child) },
                         onToggle = { onToggle(child.id) },
@@ -966,7 +973,6 @@ private fun TodoPaperRow(
     todayKey: String,
     todayDate: LocalDate,
     range: Int,
-    onMark: (String) -> Unit,
     privacyPeek: Boolean = false,
     onEdit: () -> Unit,
     onToggle: () -> Unit,
@@ -1096,17 +1102,6 @@ private fun TodoPaperRow(
             }
         }
 
-        IconButton(
-            onClick = { onMark(task.id) },
-            modifier = Modifier.padding(top = (textTop - 4.dp).coerceAtLeast(2.dp)).size(30.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.VisibilityOff,
-                contentDescription = if (task.hideable == true) "取消可隐藏标记" else "标记为可隐藏",
-                tint = if (task.hideable == true) studio.terracotta else colors.onSurfaceVariant.copy(alpha = 0.65f),
-                modifier = Modifier.size(16.dp),
-            )
-        }
         if (!task.done) {
             Row(
                 modifier = Modifier.padding(top = (textTop - 4.dp).coerceAtLeast(2.dp)),
@@ -1198,7 +1193,6 @@ private fun CollapsibleCompletedCard(
     planTitles: Map<String, String>,
     todayKey: String,
     todayDate: LocalDate,
-    onMark: (String) -> Unit,
     privacyPeek: Boolean = false,
     onEdit: (Todo) -> Unit,
     onToggle: (String) -> Unit,
@@ -1280,7 +1274,6 @@ private fun CollapsibleCompletedCard(
                             todayKey = todayKey,
                             todayDate = todayDate,
                             range = 0,
-                            onMark = onMark,
                             privacyPeek = privacyPeek,
                             onEdit = { onEdit(task) },
                             onToggle = { onToggle(task.id) },
@@ -1301,6 +1294,7 @@ private fun DailyHabitsCard(
     completedCount: Int,
     totalCount: Int,
     todayKey: String,
+    privacyPeek: Boolean,
     onManageHabits: () -> Unit,
     onToggleHabit: (String, String) -> Unit,
     onUpdateHabitReminder: (Habit, String?) -> Unit,
@@ -1420,7 +1414,7 @@ private fun DailyHabitsCard(
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Text(
-                                    text = habit.name,
+                                    text = if (privacyPeek) maskTodoPreview(habit.name) else habit.name,
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = if (checked) colors.onSurfaceVariant.copy(alpha = 0.60f) else colors.onSurface,
                                     textDecoration = if (checked) TextDecoration.LineThrough else TextDecoration.None,
@@ -1458,17 +1452,15 @@ private fun DailyHabitsCard(
                                     }
                                 }
                             }
-                            if (habit.reminderTime != null) {
-                                Box(modifier = Modifier.padding(top = (textTop - 3.dp).coerceAtLeast(4.dp))) {
-                                    CompactTimePill(
-                                        value = habit.reminderTime,
-                                        onChange = { next -> onUpdateHabitReminder(habit, next) },
-                                        emptyLabel = "设提醒",
-                                        dialogTitle = "${habit.name} 提醒时间",
-                                        defaultHour = 9,
-                                        defaultMinute = 0,
-                                    )
-                                }
+                            Box(modifier = Modifier.padding(top = (textTop - 3.dp).coerceAtLeast(4.dp))) {
+                                CompactTimePill(
+                                    value = habit.reminderTime,
+                                    onChange = { next -> onUpdateHabitReminder(habit, next) },
+                                    emptyLabel = "设提醒",
+                                    dialogTitle = if (privacyPeek) "打卡提醒" else "${habit.name} 提醒时间",
+                                    defaultHour = 9,
+                                    defaultMinute = 0,
+                                )
                             }
                         }
                     }

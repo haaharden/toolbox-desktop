@@ -90,7 +90,7 @@ class JournalRepository internal constructor(private val dataDir: File) {
         val valid = runCatching { java.time.LocalTime.parse(cleaned) }.getOrNull()
             ?.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm", java.util.Locale.ROOT))
         synchronized(lock) {
-            if (_data.value.reflectionReminderUpdatedAt != 0L) return false
+            if (_data.value.reflectionReminderUpdatedAt != 0L || _data.value.reflectionReminderTime != null) return false
         }
         if (valid != null) {
             setReflectionReminder(valid, now = now, triggerSync = false)

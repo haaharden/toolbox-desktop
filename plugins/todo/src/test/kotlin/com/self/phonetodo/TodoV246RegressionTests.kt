@@ -208,7 +208,7 @@ class TodoV246RegressionTests {
             assertTrue(PlannerEngine.isHabitScheduledOnDay(emptyWeekdays, today.toString()))
             val triggers = dailyReminders(
                 data = TodoData(habits = listOf(emptyWeekdays)),
-                journals = JournalData(),
+                journals = JournalData(reflectionReminderUpdatedAt = 1L), // reflection explicitly off
                 settings = AppSettings(),
                 day = today,
                 zone = zone,

@@ -30,6 +30,8 @@ object NotificationHelper {
 
     private const val LEGACY_NOTIFICATION_ID_FOREGROUND = 1001
     const val NOTIFICATION_ID_UNLOCK_FALLBACK = 1002
+    internal const val REFLECTION_ID = 9993
+    private const val REFLECTION_TEST_ID = 9994
     const val NOTIFICATION_ID_MEMO_TIDY = 1004
     private const val NOTIFICATION_ID_MEAL_BASE = 1100
     private const val BRAND_COLOR = 0xFF0F6B5B.toInt()
@@ -253,12 +255,26 @@ object NotificationHelper {
         return true
     }
 
-    fun showMemoTidyNotification(context: Context, title: String, body: String, id: Int = NOTIFICATION_ID_MEMO_TIDY, tab: String = "memos"): Boolean {
+    fun showMemoTidyNotification(context: Context, title: String, body: String, id: Int = NOTIFICATION_ID_MEMO_TIDY, tab: String = "memos"): Boolean =
+        postDaily(context, title, body, id, tab)
+
+    internal fun showReflection(context: Context, day: java.time.LocalDate, test: Boolean = false): Boolean =
+        postDaily(
+            context,
+            if (test) "每日反思 · 测试" else "每日反思",
+            "点击记录反思",
+            if (test) REFLECTION_TEST_ID else REFLECTION_ID,
+            "reflections",
+            day,
+        )
+
+    private fun postDaily(
+        context: Context, title: String, body: String, id: Int, tab: String,
+        reflectionDay: java.time.LocalDate? = null,
+    ): Boolean {
         val appCtx = context.applicationContext
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (!nm.areNotificationsEnabled()) return false
-        val channel = nm.getNotificationChannel(CHANNEL_REMINDER)
-        if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) return false
+        if (!XiaomiPermissionHelper.reminderAccess(appCtx).allowed) return false
         val openIntent = PendingIntent.getActivity(
             appCtx,
             id,
@@ -266,6 +282,11 @@ object NotificationHelper {
                 setClassName(appCtx.packageName, PhoneTodoComponentNames.MAIN_ACTIVITY)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
                 putExtra(PhoneTodoComponentNames.EXTRA_OPEN_TAB, tab)
+                if (reflectionDay != null) {
+                    // Separate days even if Android retains the previous PendingIntent.
+                    data = android.net.Uri.parse("toolbox-todo://reflection/$reflectionDay")
+                    putExtra(PhoneTodoComponentNames.EXTRA_REFLECTION_DAY, reflectionDay.toString())
+                }
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -277,7 +298,7 @@ object NotificationHelper {
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(if (reflectionDay == null) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
             .setLocalOnly(false)
             .setAutoCancel(true)
             .setContentIntent(openIntent)

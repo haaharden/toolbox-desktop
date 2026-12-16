@@ -27,7 +27,7 @@ import com.self.phonetodo.domain.planPeriod
 import com.self.phonetodo.domain.preparePlanMove
 import com.self.phonetodo.domain.ReminderCalculator
 import com.self.phonetodo.domain.SyncMerger
-import com.self.phonetodo.domain.TodoVisibility
+import com.self.phonetodo.domain.personalTodoIds
 import com.self.phonetodo.domain.personalPlanIds
 import com.self.phonetodo.domain.effectiveTs
 import com.self.phonetodo.domain.monotonicTs
@@ -270,7 +270,10 @@ class TodoRepository internal constructor(private val dataDir: File, private val
             val todo = Todo(
                 id = UUID.randomUUID().toString(),
                 text = trimmed,
-                hideable = hideable,
+                hideable = hideable ?: true.takeIf {
+                    (planId != null && planId in personalPlanIds(current.plans)) ||
+                        (resolvedParentId != null && resolvedParentId in personalTodoIds(current))
+                },
                 done = false,
                 createdAt = now,
                 doneAt = null,
@@ -409,7 +412,10 @@ class TodoRepository internal constructor(private val dataDir: File, private val
             val reminderChanged = draft.reminder?.date != existing.reminder?.date ||
                 draft.reminder?.time != existing.reminder?.time ||
                 (draft.reminder == null) != (existing.reminder == null)
+            val relinked = existing.planId != draft.planId || existing.parentId != draft.parentId
             val normalized = draft.copy(
+                hideable = if (existing.hideable == true || (relinked && existing.id in personalTodoIds(current)))
+                    true else draft.hideable ?: existing.hideable,
                 strongAlert = draft.reminder != null && draft.strongAlert,
                 createdAt = existing.createdAt,
                 updatedAt = existing.updatedAt,
@@ -1088,9 +1094,14 @@ class TodoRepository internal constructor(private val dataDir: File, private val
         var created: Plan? = null
         updateData { current ->
             val resolvedParentId = parentId?.takeIf { id -> current.activePlans().any { it.id == id } }
-            val group = if (planGroup == "personal" || resolvedParentId in personalPlanIds(current.plans)) "personal" else "company"
+            if (parentId != null && resolvedParentId == null) return@updateData current
+            val group = when {
+                resolvedParentId == null -> planGroup
+                resolvedParentId in personalPlanIds(current.plans) -> "personal"
+                else -> planGroup ?: current.plans.first { it.id == resolvedParentId }.planGroup
+            }
             val period = stage?.planPeriod() ?: themeStage
-            val siblings = planColumn(current.plans, period, group).filter { it.parentId == resolvedParentId }
+            val siblings = planColumn(current.plans, period).filter { it.parentId == resolvedParentId }
             val sortOrder = leadingOrder(siblings.mapNotNull(Plan::sortOrder))
             val future = if (stage == null && weight == null && themeStage == "later") {
                 PlanPlacement(resolvedParentId, sortOrder, updatedAt = now)
@@ -1110,7 +1121,7 @@ class TodoRepository internal constructor(private val dataDir: File, private val
                 manualProgress = null,
                 milestones = milestones,
                 stage = stage,
-                planGroup = planGroup,
+                planGroup = group,
                 weight = weight,
                 rewardPoints = rewardPoints,
                 sortOrder = sortOrder,
@@ -1300,17 +1311,18 @@ class TodoRepository internal constructor(private val dataDir: File, private val
             val title = plan.title.trim()
             if (title.isEmpty()) return SendPlanToTodoResult(todo = null)
             // Matching titles can only reuse a task with the same visibility.
-            val hidden = TodoVisibility(current, true)
-            val personal = planId in hidden.plans
+            val privatePlans = personalPlanIds(current.plans)
+            val hidden = personalTodoIds(current, privatePlans)
+            val personal = planId in privatePlans
             val existing = current.todos.firstOrNull { todo ->
-                todo.deletedAt == null && !todo.done && (todo.id in hidden.todos) == personal &&
+                todo.deletedAt == null && !todo.done && (todo.id in hidden) == personal &&
                     todo.text.trim().equals(title, ignoreCase = true) &&
                     PlannerEngine.scheduledDay(todo)?.let { it <= todayKey } == true
             }
             reused = existing != null
             if (existing?.planId != null) return SendPlanToTodoResult(todo = existing, alreadyExists = true)
             val todo = existing?.copy(planId = plan.id, updatedAt = monotonicTs(nowMs, existing.effectiveTs())) ?: Todo(
-                id = UUID.randomUUID().toString(), text = title, createdAt = nowMs, planId = plan.id,
+                id = UUID.randomUUID().toString(), text = title, createdAt = nowMs, planId = plan.id, hideable = true.takeIf { personal },
                 reminder = reminder, planScope = PlanScope.DAY, planTarget = todayKey,
                 sortOrder = null,
             )
@@ -1377,7 +1389,7 @@ class TodoRepository internal constructor(private val dataDir: File, private val
                             edited.planGroup == "personal"
                         } else existing.id in personal
                         val safeParentId = if (changedParent && edited.parentId != null &&
-                            (edited.parentId !in byId || (edited.parentId in personal) != personalAfter ||
+                            (edited.parentId !in byId || (edited.parentId in personal && !personalAfter) ||
                                 createsCycle(existing.id, edited.parentId))
                         ) existing.parentId else edited.parentId
                         val normalized = edited.copy(
@@ -1395,7 +1407,7 @@ class TodoRepository internal constructor(private val dataDir: File, private val
                         if (!moved) return@map normalized.copy(updatedAt = at)
                         val contentChanged = normalized.copy(
                             parentId = existing.parentId, stage = existing.stage, sortOrder = existing.sortOrder,
-                            planGroup = if (edited.planGroup == existing.planGroup) existing.planGroup else normalized.planGroup,
+                            planGroup = if (existing.planGroup == null && edited.planGroup == null) null else normalized.planGroup,
                         ) != existing
                         normalized.copy(
                             updatedAt = at, movedAt = at, contentAt = if (contentChanged) at else existing.contentTs(),
@@ -1415,9 +1427,8 @@ class TodoRepository internal constructor(private val dataDir: File, private val
             val plans = current.plans
             val row = plans.firstOrNull { it.id == id } ?: return@updateData current
             val period = row.stage?.planPeriod() ?: "now"
-            val group = if (id in personalPlanIds(plans)) "personal" else "company"
-            val parent = planColumn(plans, period, group).firstOrNull { it.id == id }?.parentId
-            val move = PlanMove(id, period, period, group, parentId = parent, beforeId = siblings[index - 1])
+            val parent = planColumn(plans, period).firstOrNull { it.id == id }?.parentId
+            val move = PlanMove(id, period, period, parentId = parent, beforeId = siblings[index - 1])
             val undo = preparePlanMove(plans, move) ?: return@updateData current
             current.copy(plans = applyPlanMove(plans, undo, now = now) ?: return@updateData current)
         }
@@ -1621,19 +1632,7 @@ class TodoRepository internal constructor(private val dataDir: File, private val
     }
 
     fun linkTodoToPlan(todoId: String, planId: String?) {
-        val now = System.currentTimeMillis()
-        val resolved = planId?.takeIf { it.isNotBlank() }
-        updateData { current ->
-            current.copy(
-                todos = current.todos.map { t ->
-                    if (t.deletedAt == null && (t.id == todoId || t.parentId == todoId)) {
-                        t.copy(planId = resolved, updatedAt = monotonicTs(now, t.effectiveTs()))
-                    } else {
-                        t
-                    }
-                },
-            )
-        }
+        batchLinkTodosToPlan(setOf(todoId), planId)
     }
 
     fun batchLinkTodosToPlan(todoIds: Set<String>, planId: String?): Int {
@@ -1642,11 +1641,16 @@ class TodoRepository internal constructor(private val dataDir: File, private val
         val resolved = planId?.takeIf { it.isNotBlank() }
         var count = 0
         updateData { current ->
+            val hidden = personalTodoIds(current)
             current.copy(
                 todos = current.todos.map { t ->
                     if (t.deletedAt == null && (t.id in todoIds || t.parentId in todoIds)) {
                         if (t.id in todoIds) count++
-                        t.copy(planId = resolved, updatedAt = monotonicTs(now, t.effectiveTs()))
+                        t.copy(
+                            planId = resolved,
+                            hideable = if (t.planId != resolved && t.id in hidden) true else t.hideable,
+                            updatedAt = monotonicTs(now, t.effectiveTs()),
+                        )
                     } else {
                         t
                     }
@@ -1723,8 +1727,9 @@ class TodoRepository internal constructor(private val dataDir: File, private val
             PlanHorizonType.OPEN
         }
         val periodKey = if (horizon == PlanHorizonType.MONTH) legacy.planTarget else null
+        val privateIds = personalTodoIds(snapshot)
         val created = addPlan(
-            title = legacy.text,
+            title = legacy.text, planGroup = "personal".takeIf { legacy.id in privateIds },
             status = PlanStatus.ACTIVE,
             horizonType = horizon,
             periodKey = periodKey,
@@ -1735,7 +1740,7 @@ class TodoRepository internal constructor(private val dataDir: File, private val
         val migratedSubPlans = legacySubs.map { sub ->
             Plan(
                 id = "pl_${UUID.randomUUID()}",
-                title = sub.text,
+                title = sub.text, planGroup = "personal".takeIf { sub.id in privateIds },
                 done = sub.done,
                 doneAt = sub.doneAt,
                 parentId = created.id,

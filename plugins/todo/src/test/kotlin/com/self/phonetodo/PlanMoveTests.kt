@@ -238,7 +238,8 @@ class PlanMoveTests {
         assertTrue(repo.undoPlanMove(undoLife))
         assertEquals("home", row("private").parentId)
         repo.updatePlan("private") { it.copy(parentId = "work") }
-        assertEquals("home", row("private").parentId)
+        assertEquals("work", row("private").parentId)
+        assertEquals("personal", row("private").planGroup)
         repo.updatePlan("private") { it.copy(parentId = null) }
         assertEquals("personal", row("private").planGroup)
     }

@@ -1,7 +1,7 @@
 package com.self.phonetodo.ui.plan
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -18,18 +18,14 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.toSize
 import com.self.phonetodo.domain.PlanMove
 import com.self.phonetodo.domain.planMoveCount
 import com.self.phonetodo.model.Plan
@@ -40,15 +36,21 @@ import kotlin.math.roundToInt
 
 internal data class DragTarget(val drop: PlanDrop, val count: Int, val line: Offset? = null, val width: Float = 0f)
 
-internal fun LaneId.indent(depth: Int): Int =
-    if (stage == "later") depth.coerceAtMost(4) * 6 else depth.coerceAtMost(8) * 11
+internal fun LaneId.indent(depth: Int): Int = depth.coerceAtMost(8) * 11
 
-/** Coordinates are read against the viewport every frame, including while the finger is stationary. */
-internal class PlanDrag {
-    lateinit var viewport: LayoutCoordinates
-    val columns = mutableMapOf<LaneId, LayoutCoordinates>()
-    val roots = mutableMapOf<LaneId, LayoutCoordinates>()
-    val rows = mutableMapOf<PlanRowId, LayoutCoordinates>()
+internal fun edgeScroll(x: Float, y: Float, width: Int, height: Int, density: Float): Float {
+    if (x !in 0f..width.toFloat() || y !in 0f..height.toFloat()) return 0f
+    val edge = minOf(48 * density, height / 4f)
+    return when {
+        y < edge -> y - edge
+        y > height - edge -> y - height + edge
+        else -> 0f
+    } * .16f
+}
+
+/** Use the same viewport and measured cells for long-press, preview and release. */
+internal class PlanDrag(val scroll: LazyListState) {
+    val viewport get() = scroll.layoutInfo.viewportSize
     var source by mutableStateOf<PlanRowId?>(null)
     var target by mutableStateOf<DragTarget?>(null)
     var point by mutableStateOf(Offset.Zero)
@@ -63,47 +65,50 @@ internal class PlanDrag {
         lastMove = null
     }
 
-    fun bounds(coords: LayoutCoordinates?): Rect? {
-        if (coords == null || !coords.isAttached || !viewport.isAttached) return null
-        return Rect(viewport.localPositionOf(coords, Offset.Zero), coords.size.toSize())
+    private fun hit(position: Offset, density: Float) = scroll.layoutInfo.visibleItemsInfo.firstOrNull {
+        position.x >= 12 * density && position.x < viewport.width - 12 * density &&
+            position.y >= 0 && position.y < viewport.height &&
+            position.y >= it.offset && position.y < it.offset + it.size
     }
 
-    fun sourceAt(position: Offset): PlanRowId? =
-        rows.entries.firstOrNull { bounds(it.value)?.contains(position) == true }?.key
+    fun sourceAt(position: Offset, board: BoardList, density: Float): PlanRowId? {
+        val info = hit(position, density) ?: return null
+        return board.measured(info.index, info.key)?.rowId
+    }
 
     fun resolve(
         plans: List<Plan>,
         lanes: Map<LaneId, PlanLane>,
-        visible: Map<LaneId, List<PlanRow>>,
+        board: BoardList,
         density: Float,
     ): DragTarget? {
         val from = source ?: return null
-        if (!moved || point.y !in 0f..viewport.size.height.toFloat()) return null
-        val lane = lanes.values.firstOrNull { bounds(columns[it.key])?.contains(point) == true } ?: return null
-        if (lane.key.group != from.lane.group) return null
-        val items = visible.getValue(lane.key)
+        if (!moved) return null
+        val info = hit(point, density) ?: return null
+        val cell = board.measured(info.index, info.key) ?: return null
+        val lane = lanes[cell.lane] ?: return null
         var line: Offset? = null
         var width = 0f
-        val index = items.indexOfFirst {
-            bounds(rows[PlanRowId(lane.key, it.plan.id)])?.contains(point) == true
-        }
-        val drop = if (index < 0) {
-            from.backgroundDrop(lane.key, bounds(roots[lane.key])?.contains(point) == true)
-        } else {
-            val rect = bounds(rows[PlanRowId(lane.key, items[index].plan.id)]) ?: return null
-            val fraction = (point.y - rect.top) / rect.height
-            // Over the title, follow the touched row. The left gutter selects a shallower insertion.
-            val x = (point.x - rect.left) / density
-            val rowDepth = items[index].depth
-            val depth = if (x > lane.key.indent(rowDepth) + 16) rowDepth
-                else ((x - 8f) / lane.key.indent(1)).toInt().coerceAtLeast(0)
-            val hit = lane.rowDrop(from, items, index, fraction, depth) ?: return null
-            if (hit.kind == DropKind.GAP) {
-                val x = rect.left + density * (lane.key.indent(hit.depth) + 3)
-                line = Offset(x, if (fraction < 0.5f) rect.top else rect.bottom)
-                width = minOf(76 * density, rect.right - x - 3 * density)
+        val drop = when (cell.part) {
+            BoardPart.PERIOD -> from.backgroundDrop(lane.key, root = point.x >= viewport.width - 84 * density)
+            BoardPart.ROOT -> if (lane.plans.isEmpty()) from.backgroundDrop(lane.key, root = true) else null
+            BoardPart.ROW -> {
+                val fraction = (point.y - info.offset) / info.size
+                val x = point.x / density - 12
+                val rowDepth = requireNotNull(cell.row).depth
+                val depth = if (x > lane.key.indent(rowDepth) + 16) rowDepth
+                    else ((x - 8f) / lane.key.indent(1)).toInt().coerceAtLeast(0)
+                val hit = lane.rowDrop(from, board.visible.getValue(lane.key), cell.index, fraction, depth)
+                    ?: return null
+                if (hit.kind == DropKind.GAP) {
+                    val y = if (fraction < 0.5f) info.offset else info.offset + info.size
+                    if (y !in 0..viewport.height) return null
+                    line = Offset(density * (lane.key.indent(hit.depth) + 15), y.toFloat())
+                    width = viewport.width - line.x - 15 * density
+                }
+                hit
             }
-            hit
+            else -> null
         } ?: return null
         if (lastMove != drop.move) {
             count = planMoveCount(plans, drop.move)
@@ -116,19 +121,21 @@ internal class PlanDrag {
 @Composable
 internal fun DragViewport(
     drag: PlanDrag,
-    scroll: ScrollState,
+    scroll: LazyListState,
     plans: List<Plan>,
     lanes: Map<LaneId, PlanLane>,
-    visible: Map<LaneId, List<PlanRow>>,
+    board: BoardList,
     onExpand: (PlanRowId) -> Unit,
     onMove: (PlanMove) -> Unit,
+    onInvalid: () -> Unit,
     content: @Composable () -> Unit,
 ) {
     val view = LocalView.current
     val density = LocalDensity.current.density
     val focus = remember { FocusRequester() }
-    val currentRows by rememberUpdatedState(visible)
+    val currentRows by rememberUpdatedState(board)
     val commit by rememberUpdatedState(onMove)
+    val invalid by rememberUpdatedState(onInvalid)
     val source = drag.source
     BackHandler(enabled = source != null) { drag.clear() }
     LaunchedEffect(source) {
@@ -136,15 +143,8 @@ internal fun DragViewport(
         while (drag.source != null) {
             withFrameNanos { }
             if (!drag.moved) continue
-            val y = drag.point.y
-            val edge = 48 * density
-            val height = drag.viewport.size.height
-            val delta = when {
-                y < edge -> y - edge
-                y > height - edge -> y - height + edge
-                else -> 0f
-            }
-            if (delta != 0f) scroll.scrollBy(delta.coerceIn(-edge, edge) * .16f)
+            val delta = edgeScroll(drag.point.x, drag.point.y, drag.viewport.width, drag.viewport.height, density)
+            if (delta != 0f) scroll.scrollBy(delta)
             drag.target = drag.resolve(plans, lanes, currentRows, density)
         }
     }
@@ -152,22 +152,22 @@ internal fun DragViewport(
     LaunchedEffect(inside) {
         val id = inside?.parentId ?: return@LaunchedEffect
         delay(400)
-        onExpand(PlanRowId(LaneId(inside.to, inside.group), id))
+        onExpand(PlanRowId(LaneId(inside.to), id))
     }
     Box(
-        Modifier.fillMaxSize().onGloballyPositioned { drag.viewport = it }
+        Modifier.fillMaxSize()
             .onPreviewKeyEvent {
                 if (it.key == Key.Escape && drag.source != null) { drag.clear(); true } else false
             }
             .focusRequester(focus).focusable()
-            .pointerInput(plans, drag) {
+            .pointerInput(plans, drag, density) {
                 awaitEachGesture {
                     // Let child click handlers see DOWN first. The long-press detector must start
                     // with the next event, not reinterpret the child's consumed DOWN as a cancel.
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
-                    val id = drag.sourceAt(down.position) ?: return@awaitEachGesture
+                    val id = drag.sourceAt(down.position, currentRows, density) ?: return@awaitEachGesture
                     val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-                    if (drag.sourceAt(held.position) != id) return@awaitEachGesture
+                    if (drag.sourceAt(held.position, currentRows, density) != id) return@awaitEachGesture
                     focus.requestFocus()
                     TodoHaptics.confirm(view)
                     drag.source = id
@@ -185,9 +185,12 @@ internal fun DragViewport(
                                 drag.moved = true
                             }
                             if (!change.pressed) {
-                                drag.resolve(plans, lanes, currentRows, density)?.let { commit(it.drop.move) }
+                                val release = drag.resolve(plans, lanes, currentRows, density)
+                                if (release != null && release.drop == drag.target?.drop) commit(release.drop.move)
+                                else if (drag.moved) invalid()
                                 break
                             }
+                            drag.target = drag.resolve(plans, lanes, currentRows, density)
                         }
                     } finally {
                         drag.clear()
@@ -226,7 +229,7 @@ private fun DragPreview(drag: PlanDrag) {
         Surface(
             Modifier.offset {
                 val p = drag.point
-                val x = (p.x - 72.dp.toPx()).coerceIn(0f, (drag.viewport.size.width - 172.dp.toPx()).coerceAtLeast(0f))
+                val x = (p.x - 72.dp.toPx()).coerceIn(0f, (drag.viewport.width - 172.dp.toPx()).coerceAtLeast(0f))
                 val y = if (p.y < 74.dp.toPx()) p.y + 32.dp.toPx() else p.y - 68.dp.toPx()
                 IntOffset(x.roundToInt(), y.roundToInt())
             },

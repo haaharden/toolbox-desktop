@@ -56,13 +56,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.self.phonetodo.data.JournalRepository
 import com.self.phonetodo.data.RewardRepository
+import com.self.phonetodo.domain.AlarmDelivery
+import com.self.phonetodo.domain.effectiveReflectionReminderTime
 import com.self.phonetodo.domain.JournalEngine
 import com.self.phonetodo.domain.PlannerEngine
 import com.self.phonetodo.domain.editedField
 import com.self.phonetodo.model.JournalData
 import com.self.phonetodo.model.JournalEntry
 import com.self.phonetodo.model.ReflectionTopic
-import com.self.phonetodo.ui.components.CompactTimePill
 import com.self.phonetodo.ui.components.TodoPageLayout
 import com.self.phonetodo.ui.components.PointsField
 import com.self.phonetodo.ui.components.TodoHaptics
@@ -383,7 +384,11 @@ internal fun ReflectionsScreen(
     repository: JournalRepository,
     rewards: RewardRepository,
     todayKey: String,
-    resetTodayTick: Int = 0,
+    requestedDay: String?,
+    onDayConsumed: () -> Unit,
+    schedule: AlarmDelivery?,
+    retrySchedule: () -> Unit,
+    testReminder: () -> Unit,
     bottomPadding: Dp = 108.dp,
     drafts: MutableMap<String, String> = remember { mutableMapOf() },
     setTime: (String?) -> Unit,
@@ -392,7 +397,11 @@ internal fun ReflectionsScreen(
     ReflectionsScreenContent(
         data = data,
         todayKey = todayKey,
-        resetTodayTick = resetTodayTick,
+        requestedDay = requestedDay,
+        onDayConsumed = onDayConsumed,
+        schedule = schedule,
+        retrySchedule = retrySchedule,
+        testReminder = testReminder,
         bottomPadding = bottomPadding,
         drafts = drafts,
         setTime = setTime,
@@ -422,7 +431,11 @@ internal fun ReflectionsScreenContent(
     data: JournalData,
     todayKey: String,
     initialDayKey: String = todayKey,
-    resetTodayTick: Int = 0,
+    requestedDay: String? = null,
+    onDayConsumed: () -> Unit = {},
+    schedule: AlarmDelivery? = null,
+    retrySchedule: () -> Unit = {},
+    testReminder: (() -> Unit)? = null,
     bottomPadding: Dp = 108.dp,
     drafts: MutableMap<String, String> = remember { mutableMapOf() },
     setTime: (String?) -> Unit,
@@ -439,12 +452,13 @@ internal fun ReflectionsScreenContent(
     val todayDate = remember(todayKey) { PlannerEngine.parseDayKey(todayKey) }
 
     val listState = rememberLazyListState()
+    // The week overview may fill the screen. Selecting a date should reveal its editor.
+    val editorIndex = 3 // week selector, reminder, week overview
     var dayKey by rememberSaveable { mutableStateOf(initialDayKey) }
     var lastObservedToday by remember { mutableStateOf(todayKey) }
     var managing by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf<ReflectionTopic?>(null) }
     var pendingDeleteTopic by remember { mutableStateOf<ReflectionTopic?>(null) }
-    var handledResetTick by remember { mutableStateOf(resetTodayTick) }
 
     // Auto-follow midnight rollover when user was viewing today, and clamp future dates
     LaunchedEffect(todayKey) {
@@ -453,11 +467,14 @@ internal fun ReflectionsScreenContent(
         }
         lastObservedToday = todayKey
     }
-    LaunchedEffect(resetTodayTick) {
-        if (resetTodayTick > handledResetTick) {
-            handledResetTick = resetTodayTick
-            dayKey = todayKey
-            listState.scrollToItem(0)
+    LaunchedEffect(requestedDay) {
+        if (requestedDay != null) {
+            dayKey = requestedDay
+            managing = false
+            editing = null
+            pendingDeleteTopic = null
+            listState.requestScrollToItem(editorIndex)
+            onDayConsumed()
         }
     }
 
@@ -491,32 +508,30 @@ internal fun ReflectionsScreenContent(
         item(key = "week_selector") {
             ReflectionWeekNavigation(PlannerEngine.parseDayKey(dayKey), todayDate) { dayKey = it.toString() }
         }
-        item(key = "week_overview") {
-            ReflectionWeekOverview(week, dayKey, todayKey, onSelect = { dayKey = it })
-        }
-        item(key = "editor_date") {
-            Text(
-                JournalEngine.formatDateBadge(dayKey, todayKey),
-                modifier = Modifier.padding(start = 2.dp, top = 6.dp),
-                style = MaterialTheme.typography.titleMedium,
+        item(key = "reflection_reminder") {
+            ReflectionReminderRow(
+                effectiveReflectionReminderTime(data), setTime, schedule, retrySchedule, testReminder,
             )
         }
-
+        item(key = "week_overview") {
+            ReflectionWeekOverview(week, dayKey, todayKey) {
+                dayKey = it
+                listState.requestScrollToItem(editorIndex)
+            }
+        }
         item(key = "controls_row") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                CompactTimePill(
-                    value = data.reflectionReminderTime,
-                    onChange = setTime,
-                    emptyLabel = "晚间提醒",
-                    dialogTitle = "晚间反思提醒",
-                    defaultHour = 21,
-                    defaultMinute = 30,
-                )
-                Spacer(Modifier.weight(1f))
+                val badge = JournalEngine.formatDateBadge(dayKey, todayKey)
+                Column(Modifier.weight(1f).padding(start = 2.dp)) {
+                    Text(badge.substringBefore(" · "), style = MaterialTheme.typography.titleMedium)
+                    badge.substringAfter(" · ", "").takeIf { it.isNotEmpty() }?.let { relativeDay ->
+                        Text(relativeDay, style = MaterialTheme.typography.labelSmall, color = studio.terracotta)
+                    }
+                }
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = if (managing) colors.primaryContainer else studio.surfaceSubtle,
@@ -526,7 +541,12 @@ internal fun ReflectionsScreenContent(
                         .clip(RoundedCornerShape(999.dp))
                         .clickable {
                             TodoHaptics.tick(view)
-                            managing = !managing
+                            if (topics.isEmpty()) {
+                                onAddTopic(ReflectionTopic(UUID.randomUUID().toString(), "每日反思"))
+                                listState.requestScrollToItem(editorIndex)
+                            } else {
+                                managing = !managing
+                            }
                         },
                 ) {
                     Row(
@@ -541,7 +561,11 @@ internal fun ReflectionsScreenContent(
                             modifier = Modifier.size(14.dp),
                         )
                         Text(
-                            text = if (managing) "完成管理" else "管理主题",
+                            text = when {
+                                topics.isEmpty() -> "开始记录"
+                                managing -> "完成管理"
+                                else -> "管理主题"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Medium,
                             color = if (managing) colors.onPrimaryContainer else colors.onSurfaceVariant,
@@ -739,7 +763,7 @@ internal fun ReflectionsScreenContent(
                             color = colors.onSurface,
                         )
                         Text(
-                            text = "添加一个每天值得问自己的问题（如「今天最满意的一件事」「明天最重要的一步」），睡前花两分钟记录即可。",
+                            text = "点「开始记录」创建每日反思，或点「＋ 主题」自定义问题。",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                         )

@@ -438,6 +438,8 @@ object PlannerEngine {
 
     fun isHabitScheduledOnDay(habit: Habit, dayKey: String): Boolean {
         if (habit.deletedAt != null || habit.archived) return false
+        val scope = habit.scopeKey
+        if (scope != null && scope != dayKey.take(7) && scope != weekKeyOfDay(dayKey)) return false
         return when (habit.frequencyKind) {
             HabitFrequencyKind.DAILY -> true
             HabitFrequencyKind.WEEKDAYS -> {
@@ -568,6 +570,7 @@ object PlannerEngine {
         val wk = weekKeyOfDay(dayKey)
         val mk = dayKey.take(7)
         val scheduled = habits.filter { isHabitScheduledOnDay(it, dayKey) }
+            .sortedWith(compareBy<Habit> { it.sortOrder ?: Int.MAX_VALUE }.thenBy { it.createdAt })
         val completed = scheduled.count { h ->
             when (h.frequencyKind) {
                 HabitFrequencyKind.WEEKLY_COUNT -> isHabitDoneOnDay(h, dayKey) || habitWeeklyCompletedCount(h, wk) >= h.weeklyTarget.coerceAtLeast(1)

@@ -300,6 +300,7 @@ internal fun CompactTimePill(
     defaultHour: Int = 21,
     defaultMinute: Int = 30,
     modifier: Modifier = Modifier,
+    showClear: Boolean = true,
 ) {
     var picking by remember { mutableStateOf(false) }
     val studio = MaterialTheme.studioColors
@@ -318,7 +319,7 @@ internal fun CompactTimePill(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(start = 9.dp, end = if (active) 4.dp else 9.dp, top = 4.dp, bottom = 4.dp),
+            modifier = Modifier.padding(start = 9.dp, end = if (active && showClear) 4.dp else 9.dp, top = 4.dp, bottom = 4.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -340,7 +341,7 @@ internal fun CompactTimePill(
                     color = if (active) colors.onSurface else colors.onSurfaceVariant,
                 )
             }
-            if (active) {
+            if (active && showClear) {
                 Spacer(Modifier.width(2.dp))
                 Box(
                     modifier = Modifier

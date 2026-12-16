@@ -63,10 +63,10 @@ internal fun PlanThemePicker(
                 modifier = Modifier.weight(1f).padding(vertical = 6.dp))
             if (selected != null) {
                 IconButton(onClick = { choose(null) }, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.Close, "清空归属", Modifier.size(17.dp))
+                    Icon(Icons.Rounded.Close, "清空上级主题", Modifier.size(17.dp))
                 }
             }
-            Icon(Icons.Rounded.KeyboardArrowDown, if (open) "收起归属树" else "选择归属",
+            Icon(Icons.Rounded.KeyboardArrowDown, if (open) "收起主题树" else "选择上级主题",
                 Modifier.size(24.dp).rotate(if (open) 180f else 0f), tint = colors.onSurfaceVariant)
         }
         if (open) {
@@ -186,9 +186,13 @@ internal fun MovePlanMenu(
     var parent by remember(destination) { mutableStateOf(item.parentId?.takeIf { it in choices.byId }) }
     var before by remember(destination, parent, keepPath) { mutableStateOf<String?>(null) }
     val siblings = lane.children[parent].orEmpty().filter { it.id != source.id }
-    val move = PlanMove(source.id, source.lane.stage, destination.stage, source.lane.group,
-        keepPath, parent.takeUnless { keepPath }, before.takeUnless { keepPath })
+    val move = PlanMove(source.id, source.lane.stage, destination.stage,
+        keepPath = keepPath, parentId = parent.takeUnless { keepPath }, beforeId = before.takeUnless { keepPath })
     val count = remember(plans, move) { planMoveCount(plans, move) }
+    val unsafe = remember(plans, move) {
+        count == 0 && !item.isTheme && move.parentId != null &&
+            com.self.phonetodo.domain.personalPlanIds(plans).let { move.parentId in it && item.id !in it }
+    }
     val studio = MaterialTheme.studioColors
     BackHandler(onBack = onDismiss)
     Surface(Modifier.fillMaxSize().imePadding().onPreviewKeyEvent {
@@ -213,7 +217,7 @@ internal fun MovePlanMenu(
                     if (cross) Row(Modifier.fillMaxWidth().clickable { keepPath = !keepPath },
                         verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = keepPath, onCheckedChange = { keepPath = it })
-                        Text("保留原归属路径", style = MaterialTheme.typography.bodyMedium)
+                        Text("保留原主题路径", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
                 if (!keepPath) {
@@ -235,9 +239,11 @@ internal fun MovePlanMenu(
                     }
                 }
             }
+            if (unsafe) Text("此处无法保留原有可见范围，请选择其他主题或顶层。", color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall)
             Button(enabled = count > 0, onClick = { onMove(move) },
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                Text(if (count > 0) "移至${destination.label} · $count 项" else "请选择有效的新位置")
+                Text(if (count > 0) "移至${destination.label} · $count 项" else "位置未变或不可用，请重新选择")
             }
         }
     }

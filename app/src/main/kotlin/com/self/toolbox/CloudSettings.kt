@@ -35,13 +35,6 @@ import java.util.Date
     val account = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { reply ->
         reply.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)?.let { name -> cloud.login(name) { authorization.launch(it) } }
     }
-    if (state.rows.any { it.id == "todo" } && !cloud.showHistoryDetail("todo")) {
-        SettingsBlock {
-            Text("切换至全部后可管理同步分组与备份", Modifier.padding(16.dp))
-            if (state.connected) TextButton(onClick = { cloud.retry() }, enabled = state.busy == null) { Text("立即同步") }
-        }
-        return
-    }
     CloudPanel(state, login = { switch ->
         if (switch) account.launch(AccountManager.newChooseAccountIntent(null, null, arrayOf("com.google"), null, null, null, null))
         else cloud.login(null) { authorization.launch(it) }

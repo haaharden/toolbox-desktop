@@ -8,6 +8,9 @@ import android.net.Uri
 import com.self.phonetodo.permission.XiaomiPermissionHelper
 import com.self.phonetodo.data.TodoRepository
 import com.self.phonetodo.domain.AlarmDelivery
+import com.self.phonetodo.domain.reflectionPending
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import com.self.phonetodo.domain.scheduleWithFallback
 import com.self.phonetodo.model.PhoneTodoComponentNames
 import com.self.phonetodo.model.Todo
@@ -32,9 +35,12 @@ class ReminderScheduler(
     private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
     private val scheduleLock = Any()
 
-    private fun visible() = com.self.phonetodo.domain.TodoVisibility(
-        todoRepository.data.value, settings.settings.value,
-    ).visible
+    private val dailyDelivery = MutableStateFlow<AlarmDelivery?>(null)
+    internal val dailySchedule = dailyDelivery.asStateFlow()
+
+    internal fun refreshDaily() = synchronized(scheduleLock) {
+        if (isActive()) scheduleDaily(System.currentTimeMillis(), fireMissed = true)
+    }
 
     fun syncAll(fireMissed: Boolean = false) {
         val now = System.currentTimeMillis()
@@ -74,20 +80,14 @@ class ReminderScheduler(
 
         // Dismiss already-posted notifications for completed, recurring-advanced, deleted, snoozed, or rescheduled todos
         val current = todoRepository.data.value
-        val hidden = com.self.phonetodo.domain.TodoVisibility(current, settings.settings.value)
-        NotificationHelper.cancelStaleReminderNotifications(context, current, hidden.todos)
-        for (id in hidden.habits) NotificationHelper.cancelReminderNotification(context, requestCodeFor("habit:$id"))
-        if (settings.settings.value.tasksFolded) {
-            NotificationHelper.cancelReminderNotification(context, DAILY_REQ_CODE)
-            for (meal in com.self.phonetodo.model.MealType.MAIN_MEALS) NotificationHelper.cancelMealReminderNotification(context, meal)
-        }
+        NotificationHelper.cancelStaleReminderNotifications(context, current)
 
         // Fire missed reminders and write back strictly OUTSIDE scheduleLock
         for ((todo, nextAt) in missed) {
             if (!isActive()) return
             val fired = todoRepository.advanceReminderAfterFired(todo.id, nextAt, now) ?: continue
             if (!isActive()) return
-            if (visible().todos.none { it.id == todo.id }) continue
+            if (todoRepository.data.value.todos.none { it.id == todo.id }) continue
             val delayMs = (now - nextAt).coerceAtLeast(0L)
             NotificationHelper.showTodoReminder(
                 context = context,
@@ -101,7 +101,7 @@ class ReminderScheduler(
         val zone = java.time.ZoneId.systemDefault()
         val date = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val state = settings.settings.value
-        val habitAndReflection = com.self.phonetodo.domain.dailyReminders(visible(), journals.data.value, state, date, zone)
+        val habitAndReflection = com.self.phonetodo.domain.dailyReminders(todoRepository.data.value, journals.data.value, state, date, zone)
         val mealItems = com.self.phonetodo.domain.mealDailyReminders(meals?.data?.value ?: com.self.phonetodo.model.MealData(), state, date, zone)
         return (habitAndReflection + mealItems).any { it.at <= now }
     }
@@ -115,19 +115,29 @@ class ReminderScheduler(
             com.self.phonetodo.domain.rearmMeals(afterHabits, zdt)
         }
         val mealData = meals?.data?.value ?: com.self.phonetodo.model.MealData()
-        val habitAndReflectionDue = com.self.phonetodo.domain.dailyReminders(visible(), journals.data.value, state, day, zone)
+        val journal = journals.data.value
+        val habitAndReflectionDue = com.self.phonetodo.domain.dailyReminders(todoRepository.data.value, journal, state, day, zone)
         val mealDue = com.self.phonetodo.domain.mealDailyReminders(mealData, state, day, zone)
         val due = habitAndReflectionDue + mealDue
         val bridge = HostComponentBridge.getOrNull() ?: return
         val alarm = PendingIntent.getBroadcast(context, DAILY_REQ_CODE, bridge.reminderReceiverIntent(context, ReminderIntentConstants.ACTION_DAILY),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val reflectionTime = com.self.phonetodo.domain.effectiveReflectionReminderTime(journals.data.value, state)
+        val reflectionTime = com.self.phonetodo.domain.effectiveReflectionReminderTime(journal, state)
+        if (reflectionTime == null || !reflectionPending(journal, day.toString()) ||
+            habitAndReflectionDue.any { it.habitId == null && it.at > now }
+        ) {
+            NotificationHelper.cancelReminderNotification(context, NotificationHelper.REFLECTION_ID)
+        }
         val dailyEnabled = reflectionTime != null ||
             state.focusTracker.runningStartedAt != null ||
             state.focusTracker.todaySeconds > 0 ||
             state.hasAnyMealReminder() ||
             todoRepository.data.value.activeHabits().any { !it.archived && it.reminderTime != null }
-        if (!dailyEnabled) { alarmManager.cancel(alarm); return }
+        if (!dailyEnabled) {
+            alarmManager.cancel(alarm)
+            dailyDelivery.value = null
+            return
+        }
         if (fireMissed) for (item in due.filter { it.at <= now }) {
             val mealType = item.mealType
             if (mealType != null) {
@@ -140,13 +150,13 @@ class ReminderScheduler(
                 continue
             }
             val habit = item.habitId
-            val posted = NotificationHelper.showMemoTidyNotification(
-                context,
-                if (habit == null) "今晚反思" else "周期计划提醒",
-                if (habit == null) "记录今天的反思" else item.title,
-                if (habit == null) DAILY_REQ_CODE else requestCodeFor("habit:$habit"),
-                if (habit == null) "reflections" else "plans",
-            )
+            val posted = if (habit == null) {
+                NotificationHelper.showReflection(context, day)
+            } else {
+                NotificationHelper.showMemoTidyNotification(
+                    context, "周期计划提醒", item.title, requestCodeFor("habit:$habit"), "habits",
+                )
+            }
             if (posted) {
                 settings.update { current ->
                     if (habit == null) {
@@ -158,8 +168,10 @@ class ReminderScheduler(
             }
         }
         val midnight = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        val next = minOf(midnight, due.filter { it.at > now }.minOfOrNull { it.at } ?: midnight)
-        scheduleTrigger(next, null, alarm)
+        // A blocked channel is retried on permission changes or resume, without a wake-up loop.
+        val skipDue = fireMissed || !XiaomiPermissionHelper.reminderAccess(context).allowed
+        val next = com.self.phonetodo.domain.nextDailyTrigger(due, now, midnight, skipDue)
+        dailyDelivery.value = scheduleTrigger(next, null, alarm)
     }
 
     fun cancelAll() = synchronized(scheduleLock) {
