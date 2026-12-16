@@ -1,6 +1,8 @@
 package com.self.toolbox
 
 import com.self.phonetodo.data.*
+import com.self.phonetodo.domain.PlanMove
+import com.self.phonetodo.domain.planColumn
 import com.self.phonetodo.sync.TodoCloud
 import com.self.phonetodo.sync.TodoStores
 import com.self.toolbox.pluginapi.CloudFiles
@@ -171,6 +173,17 @@ class DriveInteropTest {
             assertEquals("personal", plan.planGroup)
             assertEquals("next", plan.stage)
             tasks.updatePlan(plan.copy(stage = "now"))
+            val initial = tasks.data.value.plans
+            val later = planColumn(initial, "later", "company")
+            val sub = later.single { it.title == "跨栏主题" }
+            val future = later.single { it.title == "未来目标" }
+            val leaf = later.single { it.title == "桌面节点" }
+            assertEquals(later.single { it.title == "联合测试" }.id, sub.parentId)
+            assertEquals(sub.id, leaf.parentId)
+            assertEquals(listOf("联合测试"), planColumn(initial, "now", "company").map { it.title })
+            assertNotNull(tasks.movePlan(PlanMove(sub.id, "later", "later", "company", parentId = future.id)))
+            assertNotNull(tasks.movePlan(PlanMove(leaf.id, "later", "later", "company", parentId = future.id)))
+            assertNotNull(tasks.addPlan("手机节点", parentId = sub.id, stage = "later"))
             assertEquals("08:30", item.reminder?.time)
             tasks.toggleTodoDone(item.id)
             thoughts.addThought("手机发起")
@@ -186,6 +199,13 @@ class DriveInteropTest {
             assertTrue(cleared.done)
             assertEquals(false, cleared.hideable)
             assertEquals("company", tasks.data.value.plans.single { it.title == "跨端规划" }.planGroup)
+            val saved = tasks.data.value.plans
+            assertEquals(6, saved.size)
+            val later = planColumn(saved, "later", "company")
+            val future = later.single { it.title == "未来目标" }
+            assertEquals(listOf("桌面节点", "跨栏主题"), later.filter { it.parentId == future.id }.map { it.title })
+            assertEquals("并发备注", later.single { it.title == "桌面节点" }.note)
+            assertEquals(later.single { it.title == "跨栏主题" }.id, later.single { it.title == "手机节点" }.parentId)
             assertTrue(tasks.data.value.habits.single().completedDates.contains("2026-12-01"))
             habits.syncAndExport()
         }

@@ -439,8 +439,7 @@ private fun RenderPlanPreview(mode: ThemeMode) {
             bottomPadding = 92.dp,
             onToggleDone = {},
             onSendToToday = {},
-            onMoveUp = { _, _ -> },
-            onOpenPlanEditor = {},
+            onOpenPlanEditor = { _, _ -> },
             onRequestDeletePlan = {},
         )
     }
@@ -529,8 +528,7 @@ private fun RenderPlanEditorSheetPreview(mode: ThemeMode) {
             bottomPadding = 92.dp,
             onToggleDone = {},
             onSendToToday = {},
-            onMoveUp = { _, _ -> },
-            onOpenPlanEditor = {},
+            onOpenPlanEditor = { _, _ -> },
             onRequestDeletePlan = {},
         )
     }

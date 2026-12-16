@@ -2,6 +2,7 @@
 
 package com.self.phonetodo.model
 
+import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -52,9 +53,15 @@ data class PlanMilestone(
     val done: Boolean = false,
 )
 
-/**
- * First-class personal Plan supporting 2-level sub-plans (`parentId`), decoupled from daily Todos.
- */
+/** A theme can occupy a different path and sibling order in each period. */
+@Serializable
+data class PlanPlacement(
+    val parentId: String? = null,
+    val sortOrder: Int? = null,
+    val active: Boolean = true,
+    val updatedAt: Long,
+)
+
 @Serializable
 data class Plan(
     val id: String,
@@ -62,7 +69,7 @@ data class Plan(
     val note: String = "",
     val done: Boolean = false,
     val doneAt: Long? = null,
-    /** Parent plan ID for 2-level sub-plans (null = top-level plan) */
+    /** Item location, or the legacy path and group inheritance for a theme. */
     val parentId: String? = null,
     val status: PlanStatus = PlanStatus.ACTIVE,
     val horizonType: PlanHorizonType = PlanHorizonType.OPEN,
@@ -79,10 +86,18 @@ data class Plan(
     val stage: String? = null,
     val weight: String? = null,
     val rewardPoints: Int = 0,
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
     val sortOrder: Int? = null,
-    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
     val planGroup: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val nowPlacement: PlanPlacement? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val laterPlacement: PlanPlacement? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val movedAt: Long? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val contentAt: Long? = null,
 ) {
     init {
         require(planGroup == null || planGroup == "company" || planGroup == "personal")

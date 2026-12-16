@@ -925,9 +925,11 @@ private fun TodoPluginRoot(
     var showRewardEditor by remember { mutableStateOf(false) }
     var editingRewardItem by remember { mutableStateOf<RewardItem?>(null) }
 
-    var selectedPlanCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
-    var editingPlanDraft by remember { mutableStateOf<Plan?>(null) }
-    var pendingDeletePlan by remember { mutableStateOf<Plan?>(null) }
+    var selectedPlanCategoryId by rememberSaveable(mode) { mutableStateOf<String?>(null) }
+    var selectedPlanColumn by rememberSaveable(mode) { mutableStateOf("now") }
+    var editingPlanDraft by remember(mode) { mutableStateOf<Plan?>(null) }
+    var editingPlanColumn by remember(mode) { mutableStateOf("now") }
+    var pendingDeletePlan by remember(mode) { mutableStateOf<Plan?>(null) }
 
     var showMealSettingsSheet by remember { mutableStateOf(false) }
     var showDietRecipeSheet by remember { mutableStateOf(false) }
@@ -1310,7 +1312,7 @@ private fun TodoPluginRoot(
             }
             val leafPlanCount = remember(activePlans) {
                 activePlans.count {
-                    it.status != PlanStatus.ARCHIVED && (it.parentId != null || it.stage != null || it.weight != null)
+                    it.status != PlanStatus.ARCHIVED && (it.stage != null || it.weight != null && !it.pinned)
                 }
             }
             val rewardBalance = remember(rewardData) { rewardData.activeLedger().sumOf { it.pointsDelta } }
@@ -1344,13 +1346,15 @@ private fun TodoPluginRoot(
                     showTodoEditor = true
                 },
                 onAddTheme = {
+                    editingPlanColumn = "now"
                     editingPlanDraft = Plan(id = "", title = "", parentId = null, color = "pine")
                 },
                 onAddPlan = {
                     val targetParent = selectedPlanCategoryId?.takeIf { id ->
                         activePlans.any { it.id == id && it.status != PlanStatus.ARCHIVED }
                     }
-                    editingPlanDraft = Plan(id = "", title = "", parentId = targetParent, stage = "now", weight = "secondary")
+                    editingPlanColumn = if (targetParent == null) "now" else selectedPlanColumn
+                    editingPlanDraft = Plan(id = "", title = "", parentId = targetParent, stage = editingPlanColumn, weight = "secondary")
                 },
                 onSelectMealsTab = { mealsActiveTab = it },
                 onSelectThoughtSubTab = { thoughtSubTab = it },
@@ -1455,7 +1459,10 @@ private fun TodoPluginRoot(
                             bottomPadding = pageBottomPadding,
                             selectedCategoryId = selectedPlanCategoryId,
                             onSelectCategory = { selectedPlanCategoryId = it },
-                            onOpenPlanEditor = { editingPlanDraft = it },
+                            onOpenPlanEditor = { plan, column ->
+                                editingPlanColumn = column
+                                editingPlanDraft = plan
+                            },
                             onRequestDeletePlan = { pendingDeletePlan = it },
                             send = ::handleSendPlanToToday,
                         )
@@ -1910,7 +1917,9 @@ private fun TodoPluginRoot(
         }
 
         val hiddenTodo = editingTodo?.id in visibility.todos || returnToParentTodoId in visibility.todos
-        val hiddenPlan = editingPlanDraft?.id in visibility.plans || editingPlanDraft?.parentId in visibility.plans
+        val hiddenPlan = editingPlanDraft?.let { draft ->
+            draft.id in visibility.plans || draft.id.isEmpty() && draft.parentId in visibility.plans
+        } == true
         LaunchedEffect(visibility, hiddenTodo, hiddenPlan) {
             if (hiddenTodo) {
                 editingTodo = null
@@ -2152,12 +2161,19 @@ private fun TodoPluginRoot(
             PlanEditorSheet(
                 draft = liveDraft,
                 isCategory = isRootThemeDraft,
+                themeStage = editingPlanColumn,
+                restrictedGroup = when (mode) {
+                    ViewMode.WORK -> "company"
+                    ViewMode.LIFE -> "personal"
+                    ViewMode.ALL -> null
+                },
                 allPlans = activePlans,
                 onDismiss = { editingPlanDraft = null },
                 onSave = savePlan@{ result ->
                     // Ignore automatic disposal saves after a remote edit hides this sheet.
                     val hidden = plugin.visibility().plans
-                    if (liveDraft.id in hidden || liveDraft.parentId in hidden) return@savePlan
+                    if (liveDraft.id in hidden || (liveDraft.id.isEmpty() || result.parentId != liveDraft.parentId) &&
+                        result.parentId in hidden || result.move?.parentId in hidden) return@savePlan
                     if (liveDraft.id.isEmpty()) {
                         val created = plugin.todoRepository.addPlan(
                             title = result.title,
@@ -2170,11 +2186,14 @@ private fun TodoPluginRoot(
                             stage = result.stage,
                             planGroup = result.planGroup,
                             weight = result.weight,
+                            themeStage = result.themeStage,
                         )
                         if (result.parentId == null && result.stage == null && result.weight == null && created != null) {
                             selectedPlanCategoryId = created.id
+                            selectedPlanColumn = result.themeStage
                         }
                     } else {
+                        if (result.move != null && plugin.todoRepository.movePlan(result.move) == null) return@savePlan
                         plugin.todoRepository.updatePlan(liveDraft.id) { current ->
                             current.copy(
                                 title = editedField(liveDraft.title, result.title.trim(), current.title),
@@ -2278,7 +2297,11 @@ private fun TodoPluginRoot(
             PlanDeleteConfirmDialog(
                 target = deletePlanTarget,
                 plans = activePlans,
-                onConfirmDelete = { plugin.todoRepository.deletePlan(it, protectedIds = visibility.plans) },
+                onConfirmDelete = {
+                    val keep = deletePlanTarget.stage == null && (deletePlanTarget.weight == null ||
+                        deletePlanTarget.nowPlacement != null || deletePlanTarget.laterPlacement != null)
+                    plugin.todoRepository.deletePlan(it, protectedIds = visibility.plans, preserveChildren = keep)
+                },
                 onDismiss = { pendingDeletePlan = null },
             )
         }

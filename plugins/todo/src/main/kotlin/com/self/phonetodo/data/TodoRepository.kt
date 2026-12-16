@@ -9,6 +9,7 @@ import com.self.phonetodo.model.Memo
 import com.self.phonetodo.model.Plan
 import com.self.phonetodo.model.PlanHorizonType
 import com.self.phonetodo.model.PlanMilestone
+import com.self.phonetodo.model.PlanPlacement
 import com.self.phonetodo.model.PlanScope
 import com.self.phonetodo.model.PlanStatus
 import com.self.phonetodo.model.Reminder
@@ -17,6 +18,13 @@ import com.self.phonetodo.model.DEFAULT_TODO_PRIORITY
 import com.self.phonetodo.model.Todo
 import com.self.phonetodo.model.TodoData
 import com.self.phonetodo.domain.PlannerEngine
+import com.self.phonetodo.domain.PlanMove
+import com.self.phonetodo.domain.PlanMoveUndo
+import com.self.phonetodo.domain.applyPlanMove
+import com.self.phonetodo.domain.contentTs
+import com.self.phonetodo.domain.planColumn
+import com.self.phonetodo.domain.planPeriod
+import com.self.phonetodo.domain.preparePlanMove
 import com.self.phonetodo.domain.ReminderCalculator
 import com.self.phonetodo.domain.SyncMerger
 import com.self.phonetodo.domain.TodoVisibility
@@ -1072,16 +1080,21 @@ class TodoRepository internal constructor(private val dataDir: File, private val
         stage: String? = null,
         weight: String? = null,
         planGroup: String? = null,
+        themeStage: String = "now",
     ): Plan? {
         val trimmed = title.trim()
         if (trimmed.isEmpty()) return null
         val now = System.currentTimeMillis()
         var created: Plan? = null
         updateData { current ->
-            val active = current.activePlans()
-            val byId = active.associateBy { it.id }
-            // Support arbitrary theme -> sub-theme -> ... -> plan nesting as long as parent exists.
-            val resolvedParentId = parentId?.takeIf { byId.containsKey(it) }
+            val resolvedParentId = parentId?.takeIf { id -> current.activePlans().any { it.id == id } }
+            val group = if (planGroup == "personal" || resolvedParentId in personalPlanIds(current.plans)) "personal" else "company"
+            val period = stage?.planPeriod() ?: themeStage
+            val siblings = planColumn(current.plans, period, group).filter { it.parentId == resolvedParentId }
+            val sortOrder = leadingOrder(siblings.mapNotNull(Plan::sortOrder))
+            val future = if (stage == null && weight == null && themeStage == "later") {
+                PlanPlacement(resolvedParentId, sortOrder, updatedAt = now)
+            } else null
             val plan = Plan(
                 id = "pl_${UUID.randomUUID()}",
                 title = trimmed,
@@ -1100,7 +1113,10 @@ class TodoRepository internal constructor(private val dataDir: File, private val
                 planGroup = planGroup,
                 weight = weight,
                 rewardPoints = rewardPoints,
-                sortOrder = leadingOrder(active.filter { it.status != PlanStatus.ARCHIVED && it.parentId == resolvedParentId }.mapNotNull { it.sortOrder }),
+                sortOrder = sortOrder,
+                nowPlacement = future?.copy(active = false),
+                laterPlacement = future,
+                contentAt = future?.updatedAt,
                 createdAt = now,
                 updatedAt = now,
                 deletedAt = null,
@@ -1145,6 +1161,15 @@ class TodoRepository internal constructor(private val dataDir: File, private val
             val target = current.activePlans().firstOrNull { it.id == planId } ?: return null
             val nextDone = !target.isCompleted()
             val nextStatus = if (nextDone) PlanStatus.COMPLETED else PlanStatus.ACTIVE
+            val personal = personalPlanIds(current.plans)
+            val group = if (planId in personal) "personal" else "company"
+            val parents = planColumn(current.plans, target.stage?.planPeriod() ?: "now", group)
+                .associate { it.id to it.parentId }
+
+            // Use the selected item's tree for cascades. Legacy drafts still count as siblings,
+            // but a hidden branch cannot trigger a completion or supply an ancestor's title.
+            fun Plan.visibleParent(): String? = if (id in parents) parents[id]
+                else parentId?.takeIf { (id in personal) == (it in personal) }
 
             var updatedPlans = current.plans.map { p ->
                 if (p.id != planId) return@map p
@@ -1164,7 +1189,7 @@ class TodoRepository internal constructor(private val dataDir: File, private val
                 while (grew) {
                     grew = false
                     for (p in updatedPlans) {
-                        if (p.deletedAt == null && p.parentId in toComplete && p.id !in toComplete) {
+                        if (p.deletedAt == null && p.visibleParent() in toComplete && p.id !in toComplete) {
                             toComplete.add(p.id)
                             grew = true
                         }
@@ -1176,28 +1201,28 @@ class TodoRepository internal constructor(private val dataDir: File, private val
                     } else p
                 }
                 // Cascade completion up to ancestors when all siblings are done
-                var pid = target.parentId
+                var pid = target.visibleParent()
                 while (pid != null) {
                     val parent = updatedPlans.firstOrNull { it.deletedAt == null && it.id == pid } ?: break
-                    val siblings = updatedPlans.filter { it.deletedAt == null && it.parentId == pid }
+                    val siblings = updatedPlans.filter { it.deletedAt == null && it.visibleParent() == pid }
                     if (siblings.isNotEmpty() && siblings.all { it.isCompleted() } && !parent.isCompleted()) {
                         if (autoCompletedParentTitle == null) autoCompletedParentTitle = parent.title
                         updatedPlans = updatedPlans.map { item ->
                             if (item.id == pid) item.copy(done = true, doneAt = now, status = PlanStatus.COMPLETED, updatedAt = monotonicTs(now, item.effectiveTs())) else item
                         }
-                        pid = parent.parentId
+                        pid = parent.visibleParent()
                     } else break
                 }
             } else {
                 // Reopen completed ancestors
-                var pid = target.parentId
+                var pid = target.visibleParent()
                 while (pid != null) {
                     val parent = updatedPlans.firstOrNull { it.deletedAt == null && it.id == pid } ?: break
                     if (parent.isCompleted()) {
                         updatedPlans = updatedPlans.map { item ->
                             if (item.id == pid) item.copy(done = false, doneAt = null, status = PlanStatus.ACTIVE, updatedAt = monotonicTs(now, item.effectiveTs())) else item
                         }
-                        pid = parent.parentId
+                        pid = parent.visibleParent()
                     } else break
                 }
             }
@@ -1298,6 +1323,27 @@ class TodoRepository internal constructor(private val dataDir: File, private val
         return SendPlanToTodoResult(todo = created, alreadyExists = reused, reminderSummary = ReminderCalculator.summary(reminder))
     }
 
+    fun movePlan(move: PlanMove): PlanMoveUndo? {
+        var undo: PlanMoveUndo? = null
+        updateData { current ->
+            val prepared = preparePlanMove(current.plans, move) ?: return@updateData current
+            val plans = applyPlanMove(current.plans, prepared) ?: return@updateData current
+            undo = prepared
+            current.copy(plans = plans)
+        }
+        return undo
+    }
+
+    fun undoPlanMove(undo: PlanMoveUndo): Boolean {
+        var applied = false
+        updateData { current ->
+            val plans = applyPlanMove(current.plans, undo, reverse = true) ?: return@updateData current
+            applied = true
+            current.copy(plans = plans)
+        }
+        return applied
+    }
+
     fun updatePlan(plan: Plan) = updatePlan(plan.id) { current ->
         plan.copy(
             title = plan.title.trim().ifEmpty { current.title },
@@ -1325,16 +1371,35 @@ class TodoRepository internal constructor(private val dataDir: File, private val
                 plans = current.plans.map { existing ->
                     if (existing.id == planId && existing.deletedAt == null) {
                         val edited = edit(existing)
-                        val safeParentId = if (createsCycle(existing.id, edited.parentId)) existing.parentId else edited.parentId
+                        val changedParent = edited.parentId != existing.parentId
+                        val personal = if (changedParent) personalPlanIds(current.plans) else emptySet()
+                        val personalAfter = if (edited.planGroup != existing.planGroup && edited.planGroup != null) {
+                            edited.planGroup == "personal"
+                        } else existing.id in personal
+                        val safeParentId = if (changedParent && edited.parentId != null &&
+                            (edited.parentId !in byId || (edited.parentId in personal) != personalAfter ||
+                                createsCycle(existing.id, edited.parentId))
+                        ) existing.parentId else edited.parentId
                         val normalized = edited.copy(
                             parentId = safeParentId,
-                            planGroup = if (safeParentId != existing.parentId && edited.planGroup == null &&
-                                existing.id in personalPlanIds(current.plans)
-                            ) "personal" else edited.planGroup,
+                            planGroup = if (safeParentId != existing.parentId && personalAfter) "personal"
+                                else edited.planGroup ?: existing.planGroup,
+                            nowPlacement = existing.nowPlacement, laterPlacement = existing.laterPlacement,
+                            movedAt = existing.movedAt, contentAt = existing.contentAt,
                             createdAt = existing.createdAt, updatedAt = existing.updatedAt, deletedAt = null,
                         )
-                        if (normalized == existing) existing
-                        else normalized.copy(updatedAt = monotonicTs(now, existing.effectiveTs()))
+                        if (normalized == existing) return@map existing
+                        val at = monotonicTs(now, existing.effectiveTs())
+                        val moved = normalized.parentId != existing.parentId || normalized.stage != existing.stage ||
+                            normalized.sortOrder != existing.sortOrder
+                        if (!moved) return@map normalized.copy(updatedAt = at)
+                        val contentChanged = normalized.copy(
+                            parentId = existing.parentId, stage = existing.stage, sortOrder = existing.sortOrder,
+                            planGroup = if (edited.planGroup == existing.planGroup) existing.planGroup else normalized.planGroup,
+                        ) != existing
+                        normalized.copy(
+                            updatedAt = at, movedAt = at, contentAt = if (contentChanged) at else existing.contentTs(),
+                        )
                     } else {
                         existing
                     }
@@ -1346,11 +1411,16 @@ class TodoRepository internal constructor(private val dataDir: File, private val
     internal fun movePlanUp(id: String, siblings: List<String>, now: Long = System.currentTimeMillis()) {
         val index = siblings.indexOf(id)
         if (index < 1) return
-        val order = siblings.toMutableList().apply { add(index - 1, removeAt(index)) }.withIndex().associate { it.value to it.index }
-        updateData { current -> current.copy(plans = current.plans.map { plan ->
-            val position = order[plan.id]
-            if (position == null || position == plan.sortOrder) plan else plan.copy(sortOrder = position, updatedAt = monotonicTs(now, plan.effectiveTs()))
-        }) }
+        updateData { current ->
+            val plans = current.plans
+            val row = plans.firstOrNull { it.id == id } ?: return@updateData current
+            val period = row.stage?.planPeriod() ?: "now"
+            val group = if (id in personalPlanIds(plans)) "personal" else "company"
+            val parent = planColumn(plans, period, group).firstOrNull { it.id == id }?.parentId
+            val move = PlanMove(id, period, period, group, parentId = parent, beforeId = siblings[index - 1])
+            val undo = preparePlanMove(plans, move) ?: return@updateData current
+            current.copy(plans = applyPlanMove(plans, undo, now = now) ?: return@updateData current)
+        }
     }
 
     fun setPlanStatus(planId: String, status: PlanStatus) {
@@ -1461,18 +1531,22 @@ class TodoRepository internal constructor(private val dataDir: File, private val
         }
     }
 
-    fun deletePlan(planId: String, protectedIds: Set<String> = emptySet()): Plan? {
+    fun deletePlan(planId: String, protectedIds: Set<String> = emptySet(), preserveChildren: Boolean = false): Plan? {
         var previous: Plan? = null
         val now = System.currentTimeMillis()
         updateData { current ->
             val target = current.activePlans().firstOrNull { it.id == planId } ?: return@updateData current
+            if (planId in protectedIds) return@updateData current
+            val personal = personalPlanIds(current.plans)
             previous = target
             val toDelete = mutableSetOf(planId)
-            var grew = true
+            var grew = !preserveChildren
             while (grew) {
                 grew = false
                 for (p in current.plans) {
-                    if (p.deletedAt == null && p.parentId in toDelete && p.id !in toDelete && p.id !in protectedIds) {
+                    if (p.deletedAt == null && p.parentId in toDelete && p.id !in toDelete && p.id !in protectedIds &&
+                        (p.id in personal) == (planId in personal)
+                    ) {
                         toDelete.add(p.id)
                         grew = true
                     }
@@ -1480,11 +1554,13 @@ class TodoRepository internal constructor(private val dataDir: File, private val
             }
             current.copy(
                 plans = current.plans.map { p ->
-                    if (p.id in protectedIds && p.parentId in toDelete) {
-                        p.copy(parentId = target.parentId, updatedAt = monotonicTs(now, p.effectiveTs()))
-                    } else if (p.id in toDelete) {
+                    if (p.id in toDelete) {
                         val at = monotonicTs(now, p.effectiveTs())
                         p.copy(deletedAt = at, updatedAt = at)
+                    } else if (p.deletedAt == null && (p.parentId in toDelete ||
+                            p.nowPlacement?.parentId in toDelete || p.laterPlacement?.parentId in toDelete)
+                    ) {
+                        p.promotePastDeletedTheme(target, toDelete, personal, now)
                     } else {
                         p
                     }
@@ -1492,6 +1568,34 @@ class TodoRepository internal constructor(private val dataDir: File, private val
             )
         }
         return previous
+    }
+
+    private fun Plan.promotePastDeletedTheme(
+        target: Plan, removed: Set<String>, personal: Set<String>, now: Long,
+    ): Plan {
+        val at = monotonicTs(now, effectiveTs())
+        fun parent(placement: PlanPlacement?): String? {
+            val ancestor = if (placement == null) target.parentId else placement.parentId
+            return ancestor?.takeIf { it != id && it !in removed && (it in personal) == (id in personal) }
+        }
+        val group = if (id in personal) "personal" else planGroup
+        if (stage != null) {
+            val targetSlot = if (stage == "now") target.nowPlacement else target.laterPlacement
+            return copy(parentId = parent(targetSlot), planGroup = group, movedAt = at, contentAt = contentTs(), updatedAt = at)
+        }
+        val legacyParent = if (parentId in removed) parent(null) else parentId
+        fun promote(slot: PlanPlacement?, targetSlot: PlanPlacement?, active: Boolean): PlanPlacement? {
+            if ((if (slot == null) parentId else slot.parentId) !in removed) return slot
+            val promoted = parent(targetSlot)
+            if (slot == null && promoted == legacyParent) return null
+            return PlanPlacement(promoted, if (slot == null) sortOrder else slot.sortOrder, slot?.active ?: active, at)
+        }
+        return copy(
+            parentId = legacyParent, planGroup = group, updatedAt = at,
+            nowPlacement = promote(nowPlacement, target.nowPlacement, true),
+            laterPlacement = promote(laterPlacement, target.laterPlacement, false),
+            contentAt = if (legacyParent != parentId) at else contentTs(),
+        )
     }
 
     fun restorePlan(snapshot: Plan) {

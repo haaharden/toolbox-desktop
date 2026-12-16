@@ -5,10 +5,12 @@ import com.self.phonetodo.model.DATA_VERSION
 import com.self.phonetodo.model.Habit
 import com.self.phonetodo.model.Memo
 import com.self.phonetodo.model.Plan
+import com.self.phonetodo.model.PlanPlacement
 import com.self.phonetodo.model.RepeatKind
 import com.self.phonetodo.model.StageFocus
 import com.self.phonetodo.model.Todo
 import com.self.phonetodo.model.TodoData
+import kotlinx.serialization.Serializable
 
 /** LWW document merge with per-date habit check-ins and support for pre-v6 plan links. */
 object SyncMerger {
@@ -47,7 +49,34 @@ object SyncMerger {
         maxOf(it.createdAt, it.updatedAt, it.archivedAt ?: 0L, it.deletedAt ?: 0L)
     }
     private val planOrder = syncRecordOrder(Plan.serializer(), Plan::deletedAt) {
-        maxOf(it.createdAt, it.updatedAt, it.deletedAt ?: 0L)
+        maxOf(it.createdAt, it.contentTs(), it.deletedAt ?: 0L)
+    }
+    private val placementOrder = compareBy(PlanPlacement::updatedAt)
+        .thenComparator { a, b -> compareSyncPayload(a, b, PlanPlacement.serializer()) }
+
+    // Include an explicit null sortOrder in the canonical tie break, even on a legacy item.
+    @Serializable
+    private data class ItemLocation(val parentId: String?, val stage: String?, val sortOrder: Int?)
+
+    private fun Plan.location() = ItemLocation(parentId, stage, sortOrder)
+
+    private val itemOrder = compareBy(Plan::movedAt)
+        .thenComparator { a, b -> compareSyncPayload(a.location(), b.location(), ItemLocation.serializer()) }
+
+    private fun mergePlan(records: List<Plan>): Plan {
+        if (records.size == 1) return records.single()
+        val content = records.maxWith(planOrder)
+        val now = records.mapNotNull(Plan::nowPlacement).maxWithOrNull(placementOrder)
+        val later = records.mapNotNull(Plan::laterPlacement).maxWithOrNull(placementOrder)
+        val item = records.filter { it.movedAt != null }.maxWithOrNull(itemOrder)
+        if (now == null && later == null && item == null) return content
+        val location = item ?: content
+        return content.copy(
+            nowPlacement = now, laterPlacement = later,
+            parentId = location.parentId, stage = location.stage, sortOrder = location.sortOrder,
+            movedAt = item?.movedAt, updatedAt = records.maxOf(Plan::updatedAt),
+            contentAt = maxOf(content.createdAt, content.deletedAt ?: 0L, content.contentTs()),
+        )
     }
     private val focusOrder = compareBy(StageFocus::updatedAt)
         .thenComparator { a, b -> compareSyncPayload(a, b, StageFocus.serializer()) }
@@ -88,7 +117,8 @@ object SyncMerger {
             memos = mergeSyncRecords(left.memos, right.memos, Memo::id, Memo::deletedAt, cutoff, memoOrder)
                 .sortedWith(compareByDescending(Memo::createdAt).thenBy(Memo::id)),
             memoLastTidiedAt = listOfNotNull(left.memoLastTidiedAt, right.memoLastTidiedAt).maxOrNull(),
-            plans = mergeSyncRecords(left.plans, right.plans, Plan::id, Plan::deletedAt, cutoff, planOrder)
+            plans = (left.plans + right.plans).groupBy(Plan::id).values.map(::mergePlan)
+                .filter { (it.deletedAt ?: Long.MAX_VALUE) >= cutoff }
                 .sortedWith(compareByDescending(Plan::createdAt).thenBy(Plan::id)),
             stageFocus = maxOf(left.stageFocus, right.stageFocus, focusOrder),
         )
