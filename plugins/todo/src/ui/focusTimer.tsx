@@ -1,0 +1,130 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Button, Checkbox, Dialog, FocusGlyph, formatElapsedTime, IconButton, Input } from '@toolbox/ui'
+import { focusDays, hardLimit, lastRound, phoneStatus, running } from '../contracts/focus'
+import type { Snapshot } from '../model'
+import { Icon } from './icons'
+import { listCard, localTime, muted, quiet, type Call } from './shared'
+
+export function duration(seconds: number | null) {
+  if (seconds === null) return '—'
+  if (seconds < 60) return Math.floor(seconds) + ' 秒'
+  const minutes = Math.floor(seconds / 60)
+  return minutes >= 60 ? Math.floor(minutes / 60) + ' 小时 ' + minutes % 60 + ' 分' : minutes + ' 分'
+}
+
+export function useClock(live: boolean) {
+  const [time, set] = useState(Date.now)
+  useEffect(() => {
+    set(Date.now())
+    const timer = setInterval(() => set(Date.now()), live ? 1000 : 60_000)
+    return () => clearInterval(timer)
+  }, [live])
+  return Math.max(time, Date.now())
+}
+
+type Props = { state: Snapshot; call: Call }
+const presets = [15,25,45,60,90]
+export function FocusWidget({ state, call }: Props) {
+  const {focus} = state.docs
+  const {focusTracker: legacy, focusLocal: prefs, tasksFolded: work} = state.settings
+  const [open, setOpen] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [restrict, setRestrict] = useState(prefs.restrict)
+  const [custom, setCustom] = useState('')
+  const [connected, setConnected] = useState(state.focusSync)
+  const activeLegacy = legacy.runningStartedAt !== null
+  const s = running(focus, Date.now())
+  const now = useClock(!!s || activeLegacy)
+  const start = s?.startedAt ?? legacy.sessionStartedAt ?? legacy.runningStartedAt
+  const elapsed = start === null ? 0 : Math.max(0, Math.floor((now - start)/1000))
+  const rest = s?.kind === 'break'
+  const remaining = s ? Math.max(0, Math.ceil((s.endsAt-now)/1000)) : 0
+  const phone = phoneStatus(focus, now, !!connected && navigator.onLine)
+  const days = useMemo(() => focusDays(focus, now), [focus, now])
+  const carry = legacy.runningStartedAt === null ? 0 : Math.max(0,Math.floor((now-legacy.runningStartedAt)/1000))
+  const today = legacy.todaySeconds + carry + Math.floor((days.get(state.today)?.ms ?? 0)/1000)
+  const month = legacy.monthSeconds + carry + Math.floor([...days].reduce((n,[d,row]) =>
+    n + (d.startsWith(state.today.slice(0,7)) ? row.ms : 0),0)/1000)
+  const last = lastRound(focus)
+  const result = !s && last && last.id === prefs.lastResult?.id && now-prefs.lastResult.at < 3600_000 ? prefs.lastResult : null
+  const valid = /^\d{1,3}$/.test(custom) && +custom >= 1 && +custom <= 720
+  useEffect(() => {
+    let disposed = false
+    const refresh = () => void call('focusConnected').then(ok => { if (!disposed) setConnected(ok === true) }, () => {})
+    refresh()
+    const interval = setInterval(refresh, s ? 5000 : 30_000)
+    return () => { disposed = true; clearInterval(interval) }
+  }, [call,s?.id,open])
+  const run = (action: string, extra: object = {}) => {
+    if (pending) return
+    setPending(true)
+    void call('focusRound', { action, id:s?.id, opId:s?.opId, ...extra }).then(() => setOpen(false), () => {})
+      .finally(() => setPending(false))
+  }
+  const begin = (minutes: number | null) => run('begin', { minutes, restrict })
+  const toggle = () => {
+    if (activeLegacy) { void call('standaloneFocus',{action:'stop'}).catch(() => {}); return }
+    setRestrict(prefs.restrict)
+    setCustom(prefs.lastMinutes && !presets.includes(prefs.lastMinutes) ? String(prefs.lastMinutes) : '')
+    setOpen(true)
+  }
+  const label = activeLegacy ? '停止专注' : !s ? '开始专注' : rest ? '休息中' : '专注中'
+  return <section data-standalone-focus aria-label="专注计时" className={listCard + ' relative grid gap-2 px-3.5 py-3'}>
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+      <Button tone={start === null ? 'warm' : 'neutral'} data-focus-toggle disabled={pending}
+        aria-haspopup={activeLegacy ? undefined : 'dialog'} onClick={toggle}>
+        <FocusGlyph running={start !== null} className="size-3.5" />{label}
+        {s && <span role="timer" className="text-[15px] font-semibold tabular-nums">{formatElapsedTime(s.minutes ? remaining : elapsed)}</span>}
+      </Button>
+      {start !== null && state.focusHudHidden && !rest && <Button tone="quiet" className={quiet}
+        onClick={() => void call('showFocusHud').catch(() => {})}><Icon name="eye" />显示浮窗</Button>}
+      <div className="grid min-w-0 gap-0.5 text-right text-[12px] text-[var(--tb-muted)] tabular-nums">
+        {activeLegacy && <span role="timer">{formatElapsedTime(elapsed)}</span>}
+        {s && <span>手机限制 · {phone}</span>}
+        {!work && (today > 0 || month > 0 || s) && <span>今日 {duration(today)} · 本月 {duration(month)}</span>}
+      </div>
+    </div>
+    {s && <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--tb-surface-2)]">
+      <div className="h-full bg-[var(--tb-warm)] transition-[width] duration-300 motion-reduce:transition-none"
+        style={{width: Math.min(100,elapsed*100000/(s.endsAt-s.startedAt))+'%'}} /></div>}
+    {result && last && <div data-focus-result className="grid min-w-0 gap-1">
+      <div className="flex items-center justify-between gap-1">
+        <span role="status" className={muted}>{last.kind === 'break' ? '休息已结束' :
+          '本次 ' + duration((result.at-last.startedAt)/1000) + (work ? '' : ' · 今日 ' + duration(today) + ' · +' + result.points + ' 分')}</span>
+        <IconButton label="收起本轮结果" onClick={() => run('dismiss')}><Icon name="close" /></IconButton>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {last.kind !== 'break' && <Button disabled={pending} className={quiet} onClick={() => run('break')}>休息 5 分钟</Button>}
+        <Button disabled={pending} className={quiet} onClick={() => run('begin',{minutes:prefs.lastMinutes,restrict:prefs.restrict})}>再来一轮</Button>
+      </div>
+    </div>}
+    {open && <Dialog open size="sm" leading={<FocusGlyph running={!!s} className="size-4" />} title={label} onClose={() => setOpen(false)}>
+      {s ? <div className="grid gap-3 text-[13px]">
+        <div className="flex flex-wrap justify-between gap-1 tabular-nums">
+          <strong>已用 {formatElapsedTime(elapsed)}</strong>
+          <span>{s.minutes ? '剩余 ' + formatElapsedTime(remaining) : '正计时'} · {localTime.format(s.endsAt)} 结束</span>
+        </div>
+        <span className={muted}>手机娱乐限制 · {phone}</span>
+        {!rest && s.minutes !== null && <div className="flex flex-wrap gap-2">
+          {[5,15,30].map(minutes => <Button key={minutes} disabled={pending || s.endsAt + minutes*60_000 > s.startedAt+hardLimit}
+            onClick={() => run('extend',{minutes})}>延长 {minutes} 分</Button>)}
+        </div>}
+        <Button tone="danger" data-focus-end disabled={pending} onClick={() => run('end')}>{rest ? '结束休息' : '提前结束'}</Button>
+      </div> : <div className="grid gap-3">
+        <div className="grid grid-cols-3 gap-2">
+          {[...presets,null].map(m => <Button key={m ?? 'up'} data-focus-minutes={m ?? 'up'} disabled={pending}
+            data-autofocus={m === prefs.lastMinutes ? '' : undefined} tone={m === prefs.lastMinutes ? 'warm' : 'neutral'}
+            className="!px-1.5" onClick={() => begin(m)}>{m ? m+' 分钟' : '不限时'}</Button>)}
+        </div>
+        <form className="flex gap-2" onSubmit={e => { e.preventDefault(); if (valid) begin(+custom) }}>
+          <Input inputMode="numeric" value={custom} aria-label="自定义分钟" placeholder="自定义 1–720 分钟"
+            aria-invalid={custom !== '' && !valid} onChange={e => setCustom(e.target.value)} />
+          <Button type="submit" disabled={!valid || pending}>开始</Button>
+        </form>
+        {custom && !valid && <p role="alert" className={muted}>请输入 1 至 720 的整数分钟</p>}
+        <Checkbox checked={restrict} onChange={e => setRestrict(e.target.checked)}>同时限制手机娱乐应用</Checkbox>
+        <p className={muted}>{restrict && (connected ? '手机需已选应用并授权，收到执行确认后才会显示生效。' : '请在两端开启专注同步。当前可本机计时。')}不限时采用正计时，12 小时后安全结束。</p>
+      </div>}
+    </Dialog>}
+  </section>
+}

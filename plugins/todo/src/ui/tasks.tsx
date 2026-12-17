@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
-import { Button, Checkbox, DatePicker, FocusGlyph, formatElapsedTime, motionEnabled, SegmentTrack, Strike, IconButton, Input, TimePicker } from '@toolbox/ui'
+import { Button, Checkbox, DatePicker, motionEnabled, SegmentTrack, Strike, IconButton, Input, TimePicker } from '@toolbox/ui'
 import { addDays, dayKey, defaultTodoReminder, localZone, reminderDisplay, scheduledTodoDay, wallParts } from '../dates'
 import { live } from '../model'
 import type { Snapshot, Todo } from '../model'
 import { DragGrip, DropLine, useSortableList } from './dnd'
 import { Icon } from './icons'
+import { FocusWidget } from './focusTimer'
 import { QuickPoints } from './quickPoints'
 import { TodayReflections } from './reflections'
 import { appendGroup, dividers, formatMonthDay, formatWeekday, listCard, localTime, PointBadge, quiet } from './shared'
@@ -74,73 +75,6 @@ export function sortTasks(rows: readonly Todo[], byId?: ReadonlyMap<string, Todo
     else result.splice(index, 0, item)
   }
   return result
-}
-
-function duration(seconds: number) {
-  const minutes = Math.floor(seconds / 60)
-  return minutes >= 60 ? Math.floor(minutes / 60) + 'h ' + minutes % 60 + 'm' : minutes + 'm'
-}
-
-function FocusWidget({ tracker, hudHidden, call, open }: { hudHidden: boolean; tracker: Snapshot['settings']['focusTracker']; call: Call; open: Open }) {
-  const [now, setNow] = useState(Date.now)
-  const [pending, setPending] = useState(false)
-  const running = tracker.runningStartedAt !== null
-  useEffect(() => {
-    if (!running) return
-    setNow(Date.now())
-    const timer = setInterval(() => setNow(Date.now()), 350)
-    return () => clearInterval(timer)
-  }, [running])
-
-  const elapsed = tracker.runningStartedAt === null ? 0 : Math.max(0, Math.floor((now - tracker.runningStartedAt) / 1000))
-  const sessionStart = tracker.sessionStartedAt ?? tracker.runningStartedAt
-  const sessionSeconds = sessionStart === null ? 0 : Math.max(0, Math.floor((now - sessionStart) / 1000))
-  const todayTotal = tracker.todaySeconds + elapsed
-  const monthTotal = tracker.monthSeconds + elapsed
-  const projectedPoints = Math.floor(todayTotal / 60) * tracker.pointsPerMinute
-  const hint = '明日自动按 ' + tracker.pointsPerMinute + ' 分/分钟结算积分，月末清零。点击调整。'
-  const progressRatio = Math.min(1, todayTotal / (120 * 60))
-
-  return <section data-standalone-focus aria-label="专注计时"
-    className={'relative overflow-hidden rounded-[var(--tb-radius)] border border-solid px-3.5 py-3 shadow-[var(--tb-shadow-sm)] transition-[border-color,background-color,box-shadow] duration-200 ' +
-      (running
-        ? 'border-[var(--tb-warm-border)] bg-[linear-gradient(115deg,var(--tb-warm-surface)_0%,var(--tb-surface)_64%)]'
-        : 'border-[var(--tb-border)] bg-[var(--tb-surface)]')}>
-    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
-      <Button tone={running ? 'neutral' : 'warm'} data-focus-toggle disabled={pending}
-        className={'!min-h-[34px] !rounded-[9px] !px-3.5 !py-1 !text-[13px] !tracking-[0.01em] ' +
-          (running ? '!border-[var(--tb-warm-border)] !bg-[var(--tb-surface)] !font-semibold !text-[var(--tb-warm)] hover:!bg-[var(--tb-warm-surface)]' : '')}
-        onClick={() => {
-          setPending(true)
-          void call('standaloneFocus', { action: running ? 'stop' : 'start' }).finally(() => setPending(false)).catch(() => {})
-        }}>
-        <FocusGlyph running={running} className="size-3" />
-        <span>{running ? '停止专注' : '开始专注'}</span>
-      </Button>
-
-      {running && hudHidden && <Button tone="quiet" onClick={() => { void call('showFocusHud').catch(() => {}) }}>
-        <Icon name="eye" className="size-3.5" />显示浮窗
-      </Button>}
-
-      <div className="flex min-w-0 flex-1 flex-col items-end gap-0.5 text-right">
-        {running ? <span className="font-[family-name:var(--tb-display)] text-[20px] leading-none font-semibold tracking-[-0.025em] text-[var(--tb-text)] tabular-nums">
-          {formatElapsedTime(sessionSeconds)}
-        </span> : tracker.pointsPerMinute > 0 && <span className="text-[11px] leading-none font-medium tabular-nums text-[var(--tb-gold)]">
-          {projectedPoints > 0 ? `预计 +${projectedPoints}分` : `${tracker.pointsPerMinute} 分/分钟`}
-        </span>}
-        <button data-focus-rate type="button" onClick={() => open({ type: 'focusRate' })} title={hint} aria-label={'调整专注积分。' + hint}
-          className="-mr-1 inline-flex max-w-full cursor-pointer items-center gap-1 rounded-[6px] border-0 bg-transparent px-1 py-0.5 text-right font-[inherit] text-[12px] leading-tight tabular-nums text-[var(--tb-muted)] transition-colors hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]">
-          <Icon name="clock" className="size-3 shrink-0 text-[var(--tb-subtle)]" />
-          <span className="truncate">今日 {duration(todayTotal)} · 本月 {duration(monthTotal)}</span>
-        </button>
-      </div>
-    </div>
-
-    {(running || todayTotal > 0) && <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--tb-surface-2)]">
-      <div className="h-full bg-[var(--tb-warm)] transition-[width] duration-300"
-        style={{ width: `${Math.max(progressRatio > 0 ? 4 : 0, Math.round(progressRatio * 100))}%` }} />
-    </div>}
-  </section>
 }
 
 const TASKS_PRIVACY_KEY = 'tb:tasks:privacy'
@@ -721,7 +655,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
         </>}
       </section>
       {range === 'today' && <aside className="grid min-w-0 gap-3.5">
-        <FocusWidget tracker={state.settings.focusTracker} hudHidden={state.focusHudHidden} {...{ call, open }} />
+        <FocusWidget {...{ state, call }} />
         {!tasksFolded && <QuickPoints {...{ state, call, open, toast, manageRules }} />}
         {!tasksFolded && <div className="grid min-w-0 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-3.5 shadow-[var(--tb-shadow-sm)]">
           <TodayReflections {...{ state, call, open, toast }} manage={manageReflections} />

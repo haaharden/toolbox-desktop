@@ -13,7 +13,7 @@ const quiet = 'm-0 text-[12px] leading-relaxed text-[var(--tb-muted)]'
 const row = 'flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2'
 const compact = '!min-h-7 !px-2.5 !py-1 !text-[12px]'
 const separator = 'border-0 border-t border-solid border-[var(--tb-border)]'
-const hint: Record<string, string> = { todo: '任务、规划、思考与积分流水', habits: '习惯打卡、反思内容与提醒时间', meals: '餐次、原图和饮食分析', symptoms: '独立记录，仅同步数据，不导出可读明细' }
+const hint: Record<string, string> = { focus: '计时与手机回执、已同意的使用汇总、目标与复盘。运行时每 5 秒检查一次', todo: '任务、规划、思考与积分流水', habits: '习惯打卡、反思内容与提醒时间', meals: '餐次、原图和饮食分析', symptoms: '独立记录，仅同步数据，不导出可读明细' }
 const icons: Record<string, HostIconName> = { todo: 'check-square', habits: 'calendar', meals: 'utensils' }
 
 function History({ groups, disabled, restore }: {

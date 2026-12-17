@@ -42,6 +42,7 @@ const paths = {
 // The focus of each glyph sits at 12,12. Rounded 1.9-unit strokes keep
 // the small navigation glyphs and the larger mode icons optically aligned.
 const marks = {
+  focus: 'M9.5 2H14.5M12 5V2M18 6L20 4M20.5 13A8.5 8.5 0 1 1 3.5 13A8.5 8.5 0 1 1 20.5 13ZM12 13L15 9',
   work: 'M8 7V5Q8 3.5 9.5 3.5H14.5Q16 3.5 16 5V7M3 9Q3 7 5 7H19Q21 7 21 9V18Q21 20 19 20H5Q3 20 3 18ZM3 11L9 13H15L21 11M12 12V15',
   both: 'M3 5Q3 3 5 3H10V10H3ZM14 3H19Q21 3 21 5V10H14ZM3 14H10V21H5Q3 21 3 19ZM14 14H21V19Q21 21 19 21H14Z',
   life: 'M2.5 11 10.6 4Q12 2.8 13.4 4L21.5 11M5 9V19Q5 20.5 6.5 20.5H10V15H14V20.5H17.5Q19 20.5 19 19V9',

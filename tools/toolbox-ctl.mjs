@@ -409,7 +409,49 @@ async function saveArticleRecord(doc, payload, { upsert = false } = {}) {
 
 const [, , domain, subcmd, ...rest] = process.argv
 
-if (domain === 'summary') {
+if (domain === 'focus') {
+  const { reviewInputs, checkReview } = await import('../plugins/todo/src/core/focusReview.mjs')
+  const inbox = join(dataDir, 'focus-ai.json')
+  const load = async () => {
+    const settings = await readJson(join(dataDir, 'settings.json'), {})
+    if (settings.tasksFolded || settings.focusLocal?.ai !== true) return null
+    const data = await readJson(join(dataDir, 'focus.json'), null)
+    const queue = await readJson(inbox, [])
+    const jobs = reviewInputs(data, Date.now()).map(input => ({
+      id: input.id, inputHash: createHash('sha256').update(JSON.stringify(input)).digest('hex'), input,
+    }))
+    const saved = [...(data?.reviews ?? []), ...queue]
+    const done = job => saved.some(r => r.id === job.id && r.inputHash === job.inputHash)
+    return { jobs, queue, done, pending:jobs.filter(job => !done(job)) }
+  }
+  if (subcmd === 'precheck' || subcmd === 'pending') {
+    const state = await load()
+    const pending = state?.pending ?? []
+    if (subcmd === 'precheck') {
+      console.log(JSON.stringify({pending:pending.length, ids:pending.map(j => j.id)}))
+      if (!pending.length) process.exitCode = 1
+    } else console.log(JSON.stringify({enabled:!!state, pending,
+      instruction:'仅依据实测汇总写中文每日总结或每周复盘。前七天及观察基准不足时明确说明。缺失不是零，非完整日不作改善判断。结合目标给出一至两条具体建议，相关不代表因果。只返回 id、inputHash、summary 和 suggestions。'}))
+  } else if (subcmd === 'save') {
+    const file = getFlag(rest, '--json-file')
+    const text = file ? await readFile(file, 'utf8') : getFlag(rest, '--json') ?? await readStdin()
+    const response = checkReview(JSON.parse(text.replace(/^\uFEFF/, '')))
+    if (!existsSync(dataDir)) throw Error('尚未开启专注复盘')
+    await withFileLock(inbox + '.submit', async () => {
+      const state = await load()
+      if (!state) throw Error('当前未启用个人 AI 复盘或处于工作档')
+      const job = state.jobs.find(j => j.id === response.id && j.inputHash === response.inputHash)
+      if (!job) throw Error('输入已变更或超出回填窗口，请重新查询 pending')
+      const duplicate = state.done(job)
+      if (!duplicate) {
+        const queue = state.queue.filter(r => r.id !== job.id && state.jobs.some(j => j.id === r.id))
+        queue.push(response)
+        await writeAtomic(inbox, JSON.stringify(queue) + '\n')
+      }
+      console.log(JSON.stringify({ok:true,id:response.id,duplicate}))
+    })
+  } else throw Error('Usage: toolbox-ctl focus <precheck|pending|save [--json-file path]>')
+} else if (domain === 'summary') {
   const today = todayDayKey()
   const todosDoc = await readJson(todosFile, { todos: [], plans: [], habits: [], memos: [] })
   const journalsDoc = await readJson(journalsFile, { reflectionTopics: [], entries: [] })
@@ -938,6 +980,7 @@ if (domain === 'summary') {
     'Usage: node toolbox-ctl.mjs <command> [args]',
     '  summary',
     '  precheck-all',
+    '  focus <precheck|pending|save [--json-file path]>',
     '  todos <list|add|done>',
     '  plans <list|stage>',
     '  meals <pending|list|save>',

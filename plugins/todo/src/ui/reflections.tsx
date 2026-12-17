@@ -4,6 +4,7 @@ import { addDays } from '../dates'
 import { live } from '../model'
 import type { Journal, ReflectionTopic, Snapshot } from '../model'
 import { DragGrip, DropLine, useSortableList } from './dnd'
+import { FocusSummary } from './focusSummary'
 import { Icon } from './icons'
 import { appendGroup, formatWeekday, muted, PointBadge, quiet, reveal, Section, signedPoints } from './shared'
 import type { Call, ViewProps } from './shared'
@@ -306,6 +307,7 @@ export function TodayReflections({ state, call, open, manage }: ViewProps & { ma
       <ReflectionReminderControl time={state.docs.journals.reflectionReminderTime} call={call} variant="compact" />
       {topics.length > 0 && <Button tone="quiet" className={quiet} onClick={manage}>管理 →</Button>}
     </div>}>
+      <FocusSummary state={state} date={state.today} />
       {topics.length ? <div className="grid min-w-0 gap-2.5">
         {topics.map(topic => <ReflectionField key={state.today + topic.id} {...{ topic, state, call }} date={state.today} compact />)}
       </div> : <Button tone="quiet" className={quiet + ' justify-self-start'} onClick={() => open({ type: 'topic' })}><Icon name="plus" />添加反思主题</Button>}
@@ -327,6 +329,10 @@ export function Reflections({ state, call, open }: ViewProps) {
   })
   const byDay = new Map<string, Journal[]>([[state.today, []]])
   for (const row of reflectionEntries(state)) appendGroup(byDay, row.dateKey, row)
+  for (const review of state.docs.focus.reviews) {
+    const day = review.id.split(':')[1]!
+    if (!byDay.has(day)) byDay.set(day, [])
+  }
   const selected = selection && byDay.has(selection) ? selection : state.today
   const months = new Map<string, string[]>()
   for (const date of [...byDay.keys()].filter(day => day !== state.today).sort().reverse()) appendGroup(months, date.slice(0, 7), date)
@@ -455,6 +461,7 @@ export function Reflections({ state, call, open }: ViewProps) {
         </div>
       </header>
 
+      <div className="px-4 pt-3"><FocusSummary state={state} date={selected} /></div>
       {!shownTopics.length && !missing.length ? <div className="flex min-w-0 flex-wrap items-center justify-between gap-4 px-5 py-7">
         <div className="grid gap-1">
           <h3 className="m-0 font-[family-name:var(--tb-display)] text-[15px] font-semibold text-[var(--tb-text)]">开始每日反思</h3>

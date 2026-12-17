@@ -1,3 +1,5 @@
+import focusExample from '../../contract/drive/focus.json'
+import { addDays, dayKey } from '../../plugins/todo/src/dates'
 import { createTestPlans, testFocus } from './testPlans'
 import { planGestures } from './planGestures'
 import { assertSilent } from './silentWindows'
@@ -10,7 +12,7 @@ import { app } from 'electron'
 import { launch } from '../../apps/host/src/main/host'
 import type { Snapshot } from '../../plugins/todo/src/model'
 
-const domains = ['tasks', 'plans', 'meals', 'reflections', 'thinking', 'articles', 'points'] as const
+const domains = ['tasks', 'plans', 'focus', 'meals', 'reflections', 'thinking', 'articles', 'points'] as const
 
 export async function todoSmoke() {
   process.env.TOOLBOX_DISABLE_OS_NOTIFICATIONS = '1'
@@ -27,6 +29,11 @@ export async function todoSmoke() {
     delete settings.lifeOnly
     settings.tasksFolded = true
     writeFileSync(file, JSON.stringify(settings))
+  }
+  if (!relaunch && !gestures) {
+    const sample = focusExample.data.days[0]!
+    const day = addDays(dayKey(Date.now()),-1)
+    writeFileSync(join(pluginData,'focus.json'),JSON.stringify({version:1,sessions:[],days:[{...sample,day,updatedAt:Date.now()}]}))
   }
   app.setPath('userData', data)
   app.setPath('sessionData', data)
@@ -170,14 +177,62 @@ export async function todoSmoke() {
     await painted()
     await assertNoOverflow()
   }
+  await click('[data-domain=focus]')
+  await wait('[data-focus-view]')
+  await click('[data-focus-period="0"]')
+  await wait('[aria-label="开始日期"]')
+  await fill('[aria-label="开始日期"]','2027-12-30')
+  await wait('[data-focus-view] [role=alert]')
+  await click('[data-focus-period="7"]')
+  await click('[data-focus-rules] summary')
+  await wait('[data-focus-rules][open]')
+  window.setSize(640, 740)
+  await painted()
+  await assertNoOverflow()
+  await screenshot('focus-narrow')
+  await until(query('[data-focus-view]') + '.innerText.includes("示例应用")')
+  window.setSize(440,640)
+  await painted()
+  await assertNoOverflow()
+  await screenshot('focus-440')
+  await evaluate("document.querySelector('[aria-label=按小时累计]').scrollIntoView({block:'center',behavior:'instant'})")
+  await screenshot('focus-chart')
+  window.setSize(640,740)
   await click('[data-domain="tasks"]')
   await wait('[data-todo-workspace="tasks"]')
+  await click('[data-focus-toggle]')
+  await wait('[data-focus-minutes="25"]')
+  await fill('[aria-label=自定义分钟]','721')
+  await wait('[aria-label=自定义分钟][aria-invalid=true]')
+  assert(await evaluate('document.querySelector("dialog[open] form button[type=submit]").disabled'))
+  await screenshot('focus-options')
+  await click('[data-focus-minutes="25"]')
+  await wait('[data-focus-toggle] [role=timer]')
+  await click('[data-focus-toggle]')
+  await wait('[data-focus-end]')
+  await screenshot('focus-running')
+  await evaluate("Array.from(document.querySelectorAll('dialog[open] button')).find(b=>b.textContent.includes('延长 15')).click()")
+  await until('!document.querySelector("dialog[open]")')
+  const round = (await snapshot()).docs.focus.sessions[0]!
+  assert.equal(round.endsAt - round.startedAt,40*60000)
+  await click('[data-focus-toggle]')
+  await click('[data-focus-end]')
+  await wait('[data-focus-result]')
+  await click('[data-focus-result] button[aria-label=收起本轮结果]')
+  window.setSize(1280, 760)
+  await painted()
+  await assertNoOverflow()
 
   await click('[data-domain=plans]')
   await checkFocus('')
   assert(await evaluate(query(focus) + '.innerText.includes("写下现在最重要的一件事")'))
   await click('[data-mode=work]')
   await wait('[data-mode=work][aria-checked=true]')
+  await click('[data-domain=focus]')
+  await wait('[data-focus-view]')
+  assert(!await evaluate('document.querySelector("[data-focus-view]").innerText.match(/积分|应用排行|AI|今日|示例应用/)'))
+  await click('[data-domain=plans]')
+  await wait('[data-plans-view]')
   await noMainline()
   await click('[data-mode=both]')
   await checkFocus('')

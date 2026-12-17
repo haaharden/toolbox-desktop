@@ -66,10 +66,17 @@ export async function focusHudSmoke() {
   const clickFocus = async (label: '开始专注' | '停止专注') => {
     await until(() => mainJS(`(() => {
       const button = document.querySelector('[data-focus-toggle]:enabled')
-      if (button?.textContent.trim() !== ${JSON.stringify(label)}) return false
+      if (!button || (${JSON.stringify(label)} === '开始专注' ? !button.textContent.includes('开始专注') : !button.textContent.includes('专注中'))) return false
       button.click()
       return true
     })()`), 'enabled ' + label)
+    const selector = label === '开始专注' ? '[data-focus-minutes=up]' : '[data-focus-end]'
+    await until(() => mainJS(`(() => {
+      const control = document.querySelector('${selector}:enabled')
+      if (!control) return false
+      control.click()
+      return true
+    })()`), 'choose ' + label)
   }
   const getHud = () => BrowserWindow.getAllWindows().find(w => w !== main && (silent ? !w.webContents.isLoading() : w.isVisible()))
   async function renderedHud() {

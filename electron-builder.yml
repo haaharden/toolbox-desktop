@@ -8,6 +8,9 @@ directories:
 files:
   - dist/**
   - '!dist/**/*.map'
+extraResources:
+  - from: apps/host/build/tools/toolbox-ctl.mjs
+    to: tools/toolbox-ctl.mjs
 asarUnpack:
   - dist/icon.png
 

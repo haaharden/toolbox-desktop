@@ -585,7 +585,7 @@ export function Points({ state, call, open, toast }: ViewProps) {
             </div>
           </div>
           <p className="m-0 text-[12.5px] leading-[1.55] text-[var(--tb-muted)]">
-            待办、规划和反思默认 0 分，仅在自定义设分项完成时入账；每日专注时长于次日自动兑换。
+            待办、规划和反思按自定义分值入账。新专注按当日累计结算，可在专注页调整上限。
           </p>
         </div>
       </Card>

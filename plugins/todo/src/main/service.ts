@@ -8,7 +8,8 @@ import type { DocumentKey, Documents, Settings, Snapshot, Todo } from '../model'
 import { canonical, merge } from './merge'
 import { revoke } from './rewards'
 import { lastRound, running } from '../contracts/focus'
-import { accountFocus } from './focusRounds'
+import { importFocusReviews } from './focusReviews'
+import { accountFocus, settleRounds } from './focusRounds'
 import { rolloverFocus } from './focus'
 import { handlers } from './rpc'
 import { advanceReminders, dueReminders, enqueueDueAlerts, nextReminderWakeAt, reflectionStatus } from './scheduler'
@@ -100,12 +101,14 @@ export class TodoService {
     try {
       this.externalWatcher = watch(this.ctx.dataDir, { persistent: false }, (_event, name) => {
         if (this.stopping || !this.ready) return
+        if (name === 'focus-ai.json') { void this.receiveFocusReviews(); return }
         if (name && !['todos.json', 'thoughts.json', 'journals.json', 'rewards.json'].includes(String(name))) return
         if (this.externalTimer) clearTimeout(this.externalTimer)
         this.externalTimer = setTimeout(() => { void this.mergeExternalDiskChanges() }, 250)
       })
       this.externalWatcher.on('error', () => { /* ignore Windows watcher errors */ })
     } catch { /* ignore watcher setup failure */ }
+    await this.receiveFocusReviews()
     this.hostActivity('focus')
     this.ctx.registerHotkey('quick-add', 'Ctrl+Alt+N', () => {
       this.quickAdd++
@@ -156,6 +159,14 @@ export class TodoService {
       const s = lastRound(this.docs.focus)
       if (s && s.endedAt === null && s.endsAt <= this.clock()) {
         await this.change(accountFocus)
+        const result = this.settings.focusLocal.lastResult
+        if (!this.workOnly && result?.id === s.id && this.clock() - result.at < 120_000) {
+          this.ctx.notify({ key:'focus-round', silent:true, title:s.kind === 'break' ? '休息结束' : '本轮专注已结束',
+            body:'打开专注查看本轮记录', onClick:() => {
+              this.ctx.window.focusPlugin(this.ctx.pluginId)
+              this.ctx.emit('navigate', {domain:'focus'})
+            } })
+        }
       }
       this.scheduleFocus()
     } catch {
@@ -203,7 +214,7 @@ export class TodoService {
     this.ctx.emit('state', visibleState(this.state(), hidden, this.undo?.todoId))
     if (hidden && this.ctx.dismissNotifications) {
       this.ctx.dismissNotifications(new Set([
-        ...(this.workOnly ? ['reflection'] : []),
+        ...(this.workOnly ? ['reflection', 'focus-round'] : []),
         ...Array.from(hidden.todos, id => 'todo:' + id),
         ...Array.from(hidden.habits, id => 'habit:' + id),
       ]))
@@ -218,6 +229,14 @@ export class TodoService {
     })
     this.chain = pending.then(() => {}, () => {})
     return pending
+  }
+
+  async receiveFocusReviews() {
+    if (!this.ready || this.stopping || this.workOnly || !this.settings.focusLocal.ai) return
+    await this.change(async (draft, settings, now) => {
+      if (settings.tasksFolded || !settings.focusLocal.ai) return
+      await importFocusReviews(this.ctx.dataDir, draft.focus, now)
+    }).catch(() => console.warn('无法导入专注复盘，将在下次启动时重试'))
   }
 
   private async mergeExternalDiskChanges() {
@@ -392,6 +411,7 @@ export class TodoService {
       await this.write(draftDocs, settings, reflectionReminderChanged ? 'local' : 'preferences', now)
       this.publish()
     })
+    if (!this.workOnly) await this.receiveFocusReviews()
     return structuredClone(this.view())
   }
 
@@ -468,6 +488,8 @@ export class TodoService {
             docs.rewards = structuredClone(docs.rewards)
             settings.focusTracker = structuredClone(settings.focusTracker)
             rolloverFocus(docs.rewards, settings.focusTracker, now, this.zone)
+            settings.focusLocal = structuredClone(settings.focusLocal)
+            settleRounds(docs, settings, now)
           }
           if (due.habits.length) settings.habitRemindedOn = { ...settings.habitRemindedOn,
             ...Object.fromEntries(due.habits.map(habit => [habit.id, date])) }

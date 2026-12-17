@@ -13,11 +13,10 @@ export function running(data: FocusData, now: number) {
 
 export function phoneStatus(data: FocusData, now: number, connected: boolean) {
   const s = running(data, now), ack = data.ack
-  if (!s) return '未开启'
+  if (!s || (s.kind === 'focus' && !s.restrict)) return '未开启'
   if (!connected) return '离线或未确认'
   const fresh = ack && ack.sessionId === s.id && ack.opId === s.opId && ack.at >= s.updatedAt &&
     ack.at <= now && now - ack.at <= 90_000
-  if (s.kind === 'focus' && !s.restrict) return '未开启'
   if (fresh && ack.status === 'permission') return '缺权限'
   if (fresh && ack.status === 'disabled') return '未开启'
   if (fresh && s.kind === 'focus' && ack.status === 'applied') return '已生效'

@@ -69,14 +69,19 @@ export function visibleState(state: Snapshot, hidden: ReturnType<typeof hiddenId
   const habits = data.habits.filter(row => !hidden.habits.has(row.id))
   const todoIds = new Set(visibleTodos.map(row => row.id))
   const work = state.settings.tasksFolded
+  const latest = lastRound(docs.focus)
+  const result = state.settings.focusLocal.lastResult
+  const safeResult = result && latest?.id === result.id && Date.now()-result.at < 3600_000 ? { ...result, points:0 } : null
+  const current = latest && (latest.endedAt === null || safeResult) ? latest : undefined
   return {
     ...state,
-    settings: work ? { ...state.settings, focusLocal: { ...state.settings.focusLocal, paid: [], ai: false, lastResult: null },
+    settings: work ? { ...state.settings, focusLocal: { ...state.settings.focusLocal, paid: [], ai: false, lastResult: safeResult },
       focusTracker: { ...state.settings.focusTracker, pointsPerMinute: 0, settledDays: [] } } : state.settings,
     canUndo: state.canUndo && !(undoId && hidden.todos.has(undoId)),
     docs: {
       ...docs,
-      focus: work ? focusDocument({ sessions: [lastRound(docs.focus)].filter(Boolean), ack: docs.focus.ack }, undefined, true) : docs.focus,
+      focus: work ? focusDocument({ sessions: current ? [current] : [],
+        ack: current && docs.focus.ack?.sessionId === current.id ? docs.focus.ack : null }, undefined, true) : docs.focus,
       todos: {
         ...data, categories: [], memos: [], stageFocus: work ? { text: '', guardrails: [], updatedAt: 0 } : { ...data.stageFocus, guardrails: [] },
         plans,

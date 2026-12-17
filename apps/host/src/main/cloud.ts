@@ -233,7 +233,8 @@ export class Cloud implements CloudControl {
     // A failed run must retain edits, but should back off until the next retry or edit.
     const revision = this.revision
     if (!only || (this.edits.size === 1 && this.edits.has(only))) this.editAt = Infinity
-    if (!identityOnly) {
+    const quiet = only === 'focus' && !explicit && !restore && !this.edits.has('focus')
+    if (!identityOnly && !quiet) {
       this.view.running = '正在连接'
       this.view.error = undefined
       this.changed()
@@ -270,8 +271,10 @@ export class Cloud implements CloudControl {
         if (blocked.has(a.id)) continue
         if (!this.active(a.id) || (only && a.id !== only)) continue
         signal.throwIfAborted()
-        this.view.running = a.title
-        this.changed()
+        if (!quiet) {
+          this.view.running = a.title
+          this.changed()
+        }
         const row = this.view.rows.find(row => row.id === a.id)!
         const replica = this.replica(a)
         try {

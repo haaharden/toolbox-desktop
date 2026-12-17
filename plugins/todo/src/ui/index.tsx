@@ -9,6 +9,7 @@ import { Meals } from '../meals/ui'
 import { LocalScore } from './Balance'
 import { CommandPalette } from './commandPalette'
 import { DropLine, useSortableList } from './dnd'
+import { FocusPage } from './focusPage'
 import { Points, Thinking } from './domains'
 import { PlanDrawer, TodoDrawer } from './drawer'
 import { Edit } from './editors'
@@ -152,7 +153,7 @@ function WorkspaceNav({
     </div>
 
     {state && <ModeSwitch mode={mode} pending={pending} collapsed={collapsed} change={onMode} />}
-    <nav aria-label="待办主导航" className="order-last col-span-full grid w-full min-w-0 grid-cols-7 gap-1 min-[840px]:order-none min-[840px]:min-h-0 min-[840px]:grid-cols-1 min-[840px]:overflow-y-auto min-[840px]:[scrollbar-width:none]">
+    <nav aria-label="待办主导航" className="order-last col-span-full grid w-full min-w-0 grid-cols-8 gap-0.5 min-[840px]:order-none min-[840px]:min-h-0 min-[840px]:grid-cols-1 min-[840px]:overflow-y-auto min-[840px]:[scrollbar-width:none]">
       {orderedDomains.filter(item => available(item.id, state?.settings)).map(({ id, title }) => {
         const active = id === domain
         const isDraggingNav = navSortable.isDragging(id)
@@ -483,8 +484,8 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
     navigate: (next: Domain) => { closeDrawer(); choose(next) },
     startFocus: () => {
       closeDrawer()
-      choose('tasks')
-      void call('standaloneFocus', { action: 'start' }).catch(() => {})
+      choose('focus')
+      requestAnimationFrame(() => rootRef.current?.querySelector<HTMLButtonElement>('[data-focus-toggle]')?.click())
     },
     syncCloud: onManualSync,
     openTodo: (id: string) => {
@@ -566,6 +567,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
       {!error && !state && <p role="status" className="text-sm text-[var(--tb-muted)]">正在读取待办…</p>}
       {state && domain === 'tasks' && <Tasks {...{ state, call, input, toast, draft, range, focusRequest }} open={setEditor} openDrawer={setDrawer}
         onRange={setRange} onDraft={setDraft} selection={quickReminder} onReminder={setQuickReminder} manageReflections={() => choose('reflections')} manageRules={() => choose('points')} />}
+      {state && domain === 'focus' && <FocusPage {...{ state, call, toast }} />}
       {state && domain === 'plans' && <Plans {...{ state, call, toast }} hideFocus={confirmed === 'work'} selected={planSelected} onSelect={setPlanSelected} open={setEditor} openDrawer={setDrawer} />}
       {domain === 'plans' && moveNotice && !drawer && !editor && !paletteOpen &&
         <div role="status" className="pointer-events-none fixed bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-elevated)] px-3 py-1.5 text-[12px] text-[var(--tb-muted)] shadow-[var(--tb-shadow-sm)]">

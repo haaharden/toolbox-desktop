@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { CloudAdapter } from '@toolbox/sdk'
 import { baseline, completeDay, focusDays, hardLimit, lastRound, running } from '../contracts/focus'
-import { dayKey } from '../dates'
+import { dayKey, wallToEpoch } from '../dates'
 import { boolean, DEFAULT_ZONE, focusDocument, focusSettings, integer, ledgerEntry, record } from '../model'
 import type { Documents, FocusData, FocusSession, Settings } from '../model'
 import { canonical, merge, mergeLedger } from './merge'
@@ -31,8 +31,10 @@ export function settleRounds(docs: Documents, local: Settings, now: number) {
   const credits = []
   // Count only elapsed segments of completed or superseded sessions, including a missed expiry on startup.
   const active = running(focus, now)
-  const days = focusDays(focus, active ? active.startedAt : now, DEFAULT_ZONE)
-  const goals = focus.days.filter(d => completeDay(d, now) && d.day < dayKey(now, DEFAULT_ZONE))
+  const today = dayKey(now, DEFAULT_ZONE)
+  const boundary = wallToEpoch(today, '00:00', DEFAULT_ZONE) ?? now
+  const days = focusDays(focus, active ? Math.max(active.startedAt, boundary) : now, DEFAULT_ZONE)
+  const goals = focus.days.filter(d => completeDay(d, now) && d.day < today)
   const complete = new Map(goals.map(d => [d.day, d]))
   for (const day of new Set([...days.keys(), ...complete.keys()])) {
     const entries = slots(Math.floor((days.get(day)?.ms ?? 0) / 60_000))
@@ -77,8 +79,25 @@ export function accountFocus(docs: Documents, local: Settings, now: number, fini
   if (running(docs.focus, now) && local.focusTracker.runningStartedAt !== null) {
     stopFocus(local.focusTracker, Math.min(now, running(docs.focus, now)!.startedAt))
   }
-  const points = settleRounds(docs, local, now)
-  if (ended) local.focusLocal.lastResult = { id: ended.id, at: ended.endedAt!, points }
+  settleRounds(docs, local, now)
+  if (ended) {
+    // A phone can already have posted the same slots. Count actual, still active
+    // ledger entries crossed by this session only, excluding goal catch-ups.
+    const before = focusDays(docs.focus, ended.startedAt, DEFAULT_ZONE)
+    const after = focusDays(docs.focus, ended.endedAt!, DEFAULT_ZONE)
+    const keys = new Set<string>()
+    for (const [day,row] of after) {
+      const prior = before.get(day)?.ms ?? 0
+      if (row.ms <= prior) continue
+      const existing = new Set(slots(Math.floor(prior / 60_000)).map(([k]) => k))
+      for (const [slot] of slots(Math.floor(row.ms / 60_000))) {
+        if (!existing.has(slot)) keys.add('focus-v1:' + day + ':' + slot)
+      }
+    }
+    const points = docs.rewards.ledger.reduce((sum,r) =>
+      sum + (r.revokedAt === null && r.sourceKey && keys.has(r.sourceKey) ? r.pointsDelta : 0),0)
+    local.focusLocal.lastResult = { id: ended.id, at: ended.endedAt!, points }
+  }
 }
 
 export function roundCommand(docs: Documents, local: Settings, now: number, raw: unknown) {
@@ -90,7 +109,9 @@ export function roundCommand(docs: Documents, local: Settings, now: number, raw:
     case 'settings': {
       if (local.tasksFolded) throw Error('当前视图不可用')
       const next = focusSettings({ ...data.settings, ...record(p.settings), updatedAt: Math.max(now, data.settings.updatedAt + 1) }, '设置', true)
-      if ((next.unlockGoal !== null || next.funGoalMin !== null || next.bedtimeGoal) && baseline(data, now).count < 7)
+      const changedGoal = next.unlockGoal !== data.settings.unlockGoal || next.funGoalMin !== data.settings.funGoalMin ||
+        next.bedtimeGoal !== data.settings.bedtimeGoal
+      if (changedGoal && (next.unlockGoal !== null || next.funGoalMin !== null || next.bedtimeGoal) && baseline(data, now).count < 7)
         throw Error('需要先观察 7 个完整日')
       data.settings = next
       prefs.ai = boolean(p.ai)
@@ -163,10 +184,10 @@ export function focusScope(service: TodoService): CloudAdapter {
       return service.change((docs, local, now) => {
         check()
         if (canonical(docs.focus) !== canonical(before)) throw Error('编辑期间有新改动')
-        const prior = running(docs.focus, now)
+        const prior = lastRound(docs.focus)
         docs.focus = decodeRemote(result)
         const after = lastRound(docs.focus)
-        accountFocus(docs, local, now, prior && after?.id === prior.id && after.endedAt !== null ? after : undefined)
+        accountFocus(docs, local, now, prior?.endedAt === null && after?.id === prior.id && after.endedAt !== null ? after : undefined)
         return docs.focus
       }, false, 'cloud')
     },

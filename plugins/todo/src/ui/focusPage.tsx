@@ -1,0 +1,191 @@
+import { useMemo, useState } from 'react'
+import { Button, Checkbox, Input, SegmentTrack } from '@toolbox/ui'
+import { addDays, dayKey } from '../dates'
+import { baseline, intervals, running } from '../contracts/focus'
+import { focusReport } from '../contracts/focusReport'
+import { FocusSummary } from './focusSummary'
+import { FocusWidget, duration, useClock } from './focusTimer'
+import { Icon } from './icons'
+import { listCard, localDateTime, localTime, muted, quiet, Section, type ViewProps } from './shared'
+
+type Props = Omit<ViewProps, 'open'>
+const box = listCard + ' grid content-start gap-3 p-4'
+const group = 'flex flex-wrap items-center gap-2'
+const line = 'flex min-w-0 flex-wrap items-center justify-between gap-2'
+const tab = 'cursor-pointer rounded-[7px] border-0 bg-transparent px-2.5 py-1 font-[inherit] text-[12.5px] text-[var(--tb-muted)] aria-pressed:font-semibold aria-pressed:text-[var(--tb-text)]'
+
+function FocusRules({state,call,toast}:Props) {
+  const data = state.docs.focus, current = data.settings
+  const base = baseline(data,Date.now())
+  return <details className={box} data-focus-rules>
+    <summary className="cursor-pointer text-[14px] font-semibold">手机规则、积分与 AI 复盘</summary>
+    <form key={current.updatedAt} className="mt-3 grid min-w-0 gap-3" onSubmit={event => {
+      event.preventDefault()
+      const values = new FormData(event.currentTarget)
+      const goal = (k:string) => values.get(k) ? Number(values.get(k)) : null
+      const settings = { enabled:values.has('enabled'), cap:Number(values.get('cap')),
+        ...(base.count === 7 ? {unlockGoal:goal('unlock'), funGoalMin:goal('fun'), bedtimeGoal:values.has('bed')} : {}) }
+      void call('focusRound',{action:'settings',settings,ai:values.has('ai')}).then(() => toast?.('专注设置已保存'), () => {})
+    }}>
+      <p className={muted}>在手机「专注」中选择应用、等待时长、定时保护和解锁提醒。未选应用不会受限。应用排行需在手机单独同意分享汇总。</p>
+      <Button className="justify-self-start" onClick={() => void call('openCloud').catch(() => {})}><Icon name="cloud" />打开同步设置</Button>
+      <Checkbox name="enabled" defaultChecked={current.enabled}>启用专注与目标积分</Checkbox>
+      <label className={group}>每日上限
+        <Input required name="cap" type="number" min="0" max="500" className="!w-24" defaultValue={current.cap} /> 分
+      </label>
+      <p className={muted}>按北京时间每日累计，每 25 分钟 +3，满 2 小时 +5，满 4 小时再 +10。每个完整日目标 +5，未达标不扣分。</p>
+      {base.count === 7 ? <>
+        <p className={muted}>最初 7 个完整日平均解锁 {base.unlocks} 次、娱乐 {base.funMin} 分钟。目标留空即可关闭。</p>
+        <div className={group}>
+          <label className={group}>解锁最多<Input type="number" min="0" max="10000" name="unlock" className="!w-24" defaultValue={current.unlockGoal ?? ''} />次</label>
+          <label className={group}>娱乐最多<Input type="number" min="0" max="1440" name="fun" className="!w-24" defaultValue={current.funGoalMin ?? ''} />分钟</label>
+        </div>
+        <Checkbox name="bed" defaultChecked={current.bedtimeGoal}>睡前保护达标</Checkbox>
+      </> : <span className={muted}>基准观察 {base.count}/7 天。收齐完整数据后可选填目标。</span>}
+      <Checkbox name="ai" defaultChecked={state.settings.focusLocal.ai}>允许个人 AI 管家生成每日总结和每周复盘</Checkbox>
+      <p className={muted}>仅向已配置的管家提供时长、次数、时段和目标汇总，无应用名或反思正文。结果在此与每日反思展示，启用专注同步后也会同步到手机。关闭后停止新请求。</p>
+      <Button type="submit" tone="primary" className="justify-self-start">保存设置</Button>
+    </form>
+  </details>
+}
+
+type Bar = { label:string; focus:number | null; fun:number | null }
+function Chart({rows,title}:{rows:Bar[];title:string}) {
+  const [selected,select] = useState<number>()
+  const max = Math.max(1,...rows.flatMap(r => [r.focus ?? 0,r.fun ?? 0]))
+  const index = selected !== undefined && rows[selected] ? selected : rows.length-1
+  const row = rows[index]!
+  const desc = (r:Bar) => r.label+' · 专注 '+duration(r.focus)+' · 娱乐 '+duration(r.fun)
+  return <Section title={title}>
+    <div className={line+' text-[12px]'}>
+      <span className={group}><span className="text-[var(--tb-warm)]">● 专注</span><span className="text-[var(--tb-muted)]">◆ 娱乐</span></span>
+      <output className="tabular-nums">{desc(row)}</output>
+    </div>
+    <div className="min-w-0 overflow-x-auto pb-1">
+      <div className="flex h-28 items-end gap-0.5 border-0 border-b border-solid border-[var(--tb-border-strong)]"
+        style={{ minWidth:Math.min(rows.length*10,3800) }} role="group" aria-label={title}>
+        {rows.map((r,i) => <button key={r.label} type="button" aria-label={desc(r)} title={desc(r)}
+          onFocus={() => select(i)} onClick={() => select(i)} onPointerEnter={() => select(i)}
+          className="flex h-full min-w-0 flex-1 cursor-pointer items-end justify-center gap-px rounded-t border-0 bg-transparent p-0 hover:bg-[var(--tb-nav-hover)] focus-visible:outline-offset-[-2px]">
+          {[r.focus,r.fun].map((v,j) => v === null ?
+            <span key={j} className="mb-1 h-px w-[35%] max-w-3 bg-[var(--tb-border-strong)]" /> :
+            <span key={j} className={'w-[40%] max-w-5 rounded-t-[3px] transition-[height] motion-reduce:transition-none ' +
+              (j ? 'bg-[var(--tb-muted)]/65' : 'bg-[var(--tb-warm)]')}
+              style={{height:v ? Math.max(2,v/max*96)+'%' : 0}} />)}
+        </button>)}
+      </div>
+    </div>
+    <div className={line+' text-[11px] tabular-nums text-[var(--tb-muted)]'}>
+      <span>{rows[0]?.label}</span>{rows.length > 3 && <span>{rows[Math.floor(rows.length/2)]?.label}</span>}
+      {rows.length > 1 && <span>{rows.at(-1)?.label}</span>}
+    </div>
+  </Section>
+}
+
+function change(value:number|null, time=true) {
+  return value === null ? '—' : (value>0 ? '+' : value<0 ? '−' : '') + (time ? duration(Math.abs(value)) : Math.abs(value)+' 次')
+}
+
+export function FocusPage(props:Props) {
+  const {state,call} = props
+  const data = state.docs.focus, today = state.today
+  const [period,setPeriod] = useState(7)
+  const [start,setStart] = useState(addDays(today,-6))
+  const [end,setEnd] = useState(today)
+  const [rank,setRank] = useState<'seconds'|'opens'|'giveUps'>('seconds')
+  const from = period ? addDays(today,1-period) : start
+  const to = period ? today : end
+  const now = useClock(!!running(data,Date.now()))
+  const report = useMemo(() => to <= today && focusReport(data,from,to,now), [data,from,to,today,now])
+  const history = intervals(data,now).filter(r => dayKey(r.s.startedAt) <= to && dayKey(r.end-1) >= from).reverse()
+  const metric = (key:'screenSec'|'funSec'|'longestSec'|'unlocks'|'giveUps'|'focusOpens') => {
+    if (!report) return ''
+    const {count,value} = report.metric(key)
+    return (value === null ? '—' : key.endsWith('Sec') ? duration(value) : String(value)+' 次') +
+      (count && count < report.length ? ' · '+count+' 天' : '')
+  }
+  const newest = data.days.at(-1)
+  const status = !state.focusSync ? '专注同步未开启' : !navigator.onLine ? '离线，显示上次记录' :
+    !newest ? '未收到手机统计，请检查手机授权与分享设置' :
+    newest.day < today || now-newest.updatedAt > 30*60_000 ? '手机数据可能已过时' : '手机统计已更新'
+  const reviews = data.reviews.filter(r => from <= r.id.split(':')[1]! && r.id.split(':')[1]! <= to)
+  return <main data-focus-view className="grid min-w-0 gap-3.5 text-[13px] text-[var(--tb-text)]">
+    <div className={line}>
+      <h1 className="m-0 flex items-center gap-2 font-[family-name:var(--tb-display)] text-[19px] font-semibold">
+        <Icon name="focus" className="size-5 text-[var(--tb-warm)]" />专注
+      </h1>
+      {!state.settings.tasksFolded && <SegmentTrack value={String(period)} className="flex flex-wrap gap-0.5 rounded-[9px] bg-[var(--tb-segment-track)] p-0.5">
+        {[1,7,30,0].map(n => <button key={n} type="button" data-focus-period={n} aria-pressed={n===period} className={tab}
+          onClick={() => setPeriod(n)}>{n === 0 ? '自定义' : n === 1 ? '今日' : '近 '+n+' 天'}</button>)}
+      </SegmentTrack>}
+    </div>
+    <FocusWidget state={state} call={call} />
+    {state.settings.tasksFolded ? <p className={muted}>工作档只显示当前计时。切换到生活或全部可查看个人记录。</p> : <>
+      {!period && <div className={group}>
+        <Input aria-label="开始日期" type="date" max={today} value={start} className="!w-40" onChange={e => setStart(e.target.value)} />
+        至<Input aria-label="结束日期" type="date" max={today} value={end} className="!w-40" onChange={e => setEnd(e.target.value)} />
+      </div>}
+      <div className={line}>
+        <span className={muted}>{status}{newest && ' · '+localDateTime.format(newest.updatedAt)}</span>
+        <Button tone="quiet" className={quiet} onClick={() => {
+          const rules = document.querySelector<HTMLDetailsElement>('[data-focus-rules]')
+          if (rules) { rules.open = true; rules.querySelector('summary')?.focus(); rules.scrollIntoView({block:'start'}) }
+        }}>
+          <Icon name="settings" />规则与目标</Button>
+      </div>
+      {!report ? <p role="alert" className={muted}>请选择不晚于今天的有效日期，范围最多 366 天。</p> : <>
+        <div className={box}>
+          <div className="grid min-w-0 grid-cols-2 gap-x-3 gap-y-4 @min-[610px]/workspace:grid-cols-4">
+            {[
+              ['专注时长',duration(report.focus)],['专注次数',report.count === null ? '—' : report.count+' 次'],
+              ['手机使用',metric('screenSec')],['娱乐时长',metric('funSec')],['解锁',metric('unlocks')],
+              ['主动放弃',metric('giveUps')],['最长连续娱乐',metric('longestSec')],['专注时打开娱乐',metric('focusOpens')],
+            ].map(([label,value]) => <div key={label} className="grid content-start gap-1">
+              <span className={muted}>{label}</span><strong className="text-[16px] font-semibold tabular-nums">{value}</strong>
+            </div>)}
+          </div>
+          <p className={muted}>{from} 至 {to} · 有专注记录 {report.measured} 天 · 手机完整 {report.complete}/{report.length} 天。只累计已有记录，横线表示缺数据。</p>
+          {report.focus === null && !report.rows.length ? <p className={muted}>这段时间还没有记录。选一个时长即可开始，手机统计需自愿授权。</p> :
+            <p className={muted}>较前 {report.length} 天 · 专注 {change(report.compare('focus'))} · 娱乐 {change(report.compare('funSec'))} · 解锁 {change(report.compare('unlocks'),false)}</p>}
+        </div>
+        {!!(report.measured || report.rows.length) && <div className={box+' @min-[760px]/workspace:grid-cols-2'}>
+          {report.length > 1 && <Chart title="每日趋势" rows={report.days.map(d => ({label:d.day.slice(5),focus:d.focus ? d.focus.ms/1000 : null,fun:d.phone?.funSec ?? null}))} />}
+          <Chart title="按小时累计" rows={report.hours} />
+        </div>}
+        <div className="grid min-w-0 gap-3.5 @min-[720px]/workspace:grid-cols-2">
+          <div className={box}>
+            <Section title="应用排行" actions={<div className={group}>
+              {(['seconds','opens','giveUps'] as const).map((k,i) => <button className={tab} key={k} aria-pressed={rank===k} onClick={() => setRank(k)}>{['时长','次数','放弃'][i]}</button>)}
+            </div>}>
+              {!report.apps.length && <p className={muted}>未收到应用汇总。可在手机上选择是否分享。</p>}
+              <div className="grid max-h-56 gap-2 overflow-auto">
+                {report.apps.sort((a,b) => b[rank]-a[rank]).map(a => <div className={line} key={a.name}>
+                  <span className="[overflow-wrap:anywhere]">{a.name}</span><strong>{rank==='seconds' ? duration(a.seconds) : a[rank]+' 次'}</strong>
+                </div>)}
+              </div>
+            </Section>
+          </div>
+          <div className={box}>
+            <Section title="专注历史" count={history.length}>
+              {!history.length && <p className={muted}>还没有本期计时记录。</p>}
+              <div className="grid max-h-56 gap-2 overflow-auto tabular-nums">
+                {history.map(({s,end}) => <div key={s.id} className={line}>
+                  <span>{localDateTime.format(s.startedAt)} – {localTime.format(end)}</span>
+                  <strong>{duration((end-s.startedAt)/1000)}</strong>
+                </div>)}
+              </div>
+            </Section>
+          </div>
+        </div>
+        <div className={box}>
+          <Section title="每日总结与每周复盘">
+            <FocusSummary state={state} date={to} />
+            {[...new Set(reviews.map(r => r.id.split(':')[1]!))].filter(day => day !== to).sort().reverse().map(day =>
+              <div key={day} className="grid gap-1"><span className={muted}>{day}</span><FocusSummary state={state} date={day} /></div>)}
+          </Section>
+        </div>
+      </>}
+      <FocusRules {...props} />
+    </>}
+  </main>
+}
