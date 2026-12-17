@@ -2,7 +2,7 @@
 
 单 APK 的 Android 效率工具箱，内置 Zai 助手与待办（含规划、习惯、反思、思考、积分与饮食餐照），支持 Google Drive 跨端同步。
 
-[架构与同步](docs/architecture.md) · [数据合并契约](plugins/todo/contract/sync-contract.md) · [Drive 协议](plugins/todo/contract/drive/sync-contract.md)
+[专注与数字健康](docs/focus.md) · [架构与同步](docs/architecture.md) · [数据合并契约](plugins/todo/contract/sync-contract.md) · [Drive 协议](plugins/todo/contract/drive/sync-contract.md)
 
 ## 仓库结构
 
