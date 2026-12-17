@@ -181,7 +181,7 @@ export async function todoSmoke() {
   await wait('[data-focus-view]')
   await click('[data-focus-period="0"]')
   await wait('[aria-label="开始日期"]')
-  await fill('[aria-label="开始日期"]','2027-12-30')
+  await fill('[aria-label="开始日期"]',addDays(dayKey(Date.now()),1))
   await wait('[data-focus-view] [role=alert]')
   await click('[data-focus-period="7"]')
   await click('[data-focus-rules] summary')

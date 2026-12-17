@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { it, expect, vi } from 'vitest'
 import type { PluginHostContext } from '@toolbox/sdk'
 import mobile from './fixtures/focus/mobile-fixture.json'
@@ -33,6 +35,23 @@ it('accepts the actual Android and desktop projections and converges across perm
   expect(cross.days[0]?.apps[0]?.name).toBe('示例应用')
   expect(() => focusDocument({ version: 2 })).toThrow()
   expect(() => focusDocument({ days: [{ ...mobile.days[0], hourlyFunSec: [1] }] })).toThrow()
+})
+
+it('derives the same merged sessions and capped slots as the Android production codec and engine', async () => {
+  const {docs,local} = fixture()
+  const now = 1797512710002
+  docs.focus = merge('focus', desktop, mobile, now)
+  expect(settleRounds(docs,local,now)).toBe(48)
+  expect(settleRounds(docs,local,now)).toBe(0)
+  const classpath = process.env.TOOLBOX_INTEROP_CLASSPATH
+  if (classpath) {
+    const {stdout} = await promisify(execFile)('java',['@'+classpath,'tests/fixtures/focus/FocusWire.java',
+      'tests/fixtures/focus/desktop-fixture.json','tests/fixtures/focus/mobile-fixture.json',String(now)],{windowsHide:true})
+    const [merged,...credits] = stdout.trim().split(/\r?\n/)
+    expect(JSON.parse(merged!)).toEqual(docs.focus)
+    expect(credits.sort()).toEqual(docs.rewards.ledger.map(r => r.id + '=' + r.pointsDelta).sort())
+    console.log('Android production codec, merge and awards matched desktop, slots',credits.length)
+  }
 })
 
 it('downgrades stale, future, mismatched, withdrawn, disabled and offline receipts', () => {
@@ -110,6 +129,24 @@ it('requires observed full days and opt-in goals, caps credits and does not infe
   last.bedtimeMet = true
   expect(settleRounds(docs,local,now)).toBe(5)
   expect(settleRounds(docs,local,now)).toBe(0)
+})
+
+it('honors disabled points and cumulative daily bonuses, with no points for giving up', () => {
+  const {docs,local,cmd} = fixture()
+  cmd({action:'settings',settings:{enabled:false},ai:false})
+  cmd({action:'begin',minutes:240,restrict:false})
+  accountFocus(docs,local,time+240*minute)
+  expect(docs.rewards.ledger).toHaveLength(0)
+  const next = fixture()
+  next.cmd({action:'begin',minutes:240,restrict:false})
+  accountFocus(next.docs,next.local,time+240*minute)
+  expect(next.local.focusLocal.lastResult?.points).toBe(42)
+  expect(next.docs.rewards.ledger).toHaveLength(11)
+  next.cmd({action:'begin',minutes:15,restrict:true},time+241*minute)
+  const s = running(next.docs.focus,time+241*minute)!
+  next.cmd({action:'end',id:s.id,opId:s.opId},time+242*minute)
+  expect(next.local.focusLocal.lastResult?.points).toBe(0)
+  expect(next.docs.rewards.ledger).toHaveLength(11)
 })
 
 it('recovers a timed session after offline restart, redacts work state and leaves todos unchanged', async () => {

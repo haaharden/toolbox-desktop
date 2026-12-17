@@ -23,5 +23,8 @@ execFileSync(process.execPath, [
 ], options)
 const release = join(projectDir, 'release-next')
 if (portable) await import('./package-portable.mjs')
-else console.log('Windows installer: ' + join(release, 'ToolboxNext-Setup.exe'))
+else {
+  await import('./release-manifest.mjs')
+  console.log('Windows installer: ' + join(release, 'ToolboxNext-Setup.exe'))
+}
 console.log('Unpacked desktop app: ' + join(release, 'win-unpacked', 'ToolboxNext.exe'))

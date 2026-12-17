@@ -29,10 +29,12 @@ npm start
 ## 打包与发布
 
 ```sh
-npm run dist:win   # 检查、测试、构建并生成 release-next/ToolboxNext-Setup.exe
+npm run dist:win   # 检查、测试、构建并生成 NSIS、blockmap、latest.yml 和 SHA-256 文件
 npm run dist:zip   # 构建免安装压缩包
 ```
 
 发布构建通过 `tools/provision-google.mjs` 从 `TOOLBOX_INSTALLED_CLIENT_FILE` 或 `%LOCALAPPDATA%\ToolboxNext-Dev\GoogleDrive\windows-oauth.dpapi` 注入 OAuth 客户端（项目 `toolbox-reader-517412`），禁止提交凭据。
+
+[专注与数字健康](docs/focus.md) 包括首次启用、隐私、跨端回执和个人 AI 管家命令。
 
 更新源为 `haaharden/toolbox-desktop` 的 GitHub Release（标签 `desktop-vX.Y.Z`，附安装包及 `latest.yml`）。

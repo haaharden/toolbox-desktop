@@ -1,3 +1,6 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { FocusSummary } from '../plugins/todo/src/ui/focusSummary'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
@@ -61,6 +64,9 @@ it('runs the real toolbox-ctl pending and idempotent save path, rejecting change
     await save(week,'每周回填测试')
     await svc.receiveFocusReviews()
     expect(svc.focusSnapshot().reviews.map(r=>r.summary)).toEqual(['回填测试','每周回填测试'])
+    const html = renderToStaticMarkup(createElement(FocusSummary,{ state:svc.view(), date:week.id.split(':')[1] }))
+    expect(html).toContain('AI 每周复盘')
+    expect(html).toContain('每周回填测试')
     expect(await readFile(join(dataDir,'journals.json'),'utf8')).toBe(journals)
     expect((await run('precheck')).pending).toBe(pending.length-2)
     await svc.change(d => { d.focus.days.at(-1)!.unlocks = 10 })

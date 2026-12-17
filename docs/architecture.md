@@ -13,7 +13,7 @@
 
 ## 模块边界
 
-- **Windows 宿主**：窗口、热键、通知、DPAPI 凭据、插件生命周期、IPC、同步调度与更新。待办插件通过 `CloudAdapter` 提供 `todo`、`habits`、`meals` 三组数据的快照、合并、校验、提交与可读明细生成；饮食同步后支持按配置触发本机加密 Webhook。
+- **Windows 宿主**：窗口、热键、通知、DPAPI 凭据、插件生命周期、IPC、同步调度与更新。待办插件通过 `CloudAdapter` 提供 `todo`、`habits`、`meals`、`diet`、`articles`、`symptoms`、`focus` 的快照、合并、校验和提交，各分组按需提供可读明细。饮食同步后支持按配置触发本机加密 Webhook。独立可选的 [专注与数字健康](focus.md) 按绝对时间结算，使用独立的增量拉取周期，不导出可读明细。
 - **Android 宿主**：通过 `ServiceLoader` 发现静态链接的插件（`:plugins:todo`、`:plugins:zai`）并按需激活；待办插件通过 `CloudScope` 接入相同三组云同步，跨模块调用通过 `PluginActionBus` 与平台桥接完成。
 - **云同步分层**：Windows `Cloud` / Android `GoogleCloud` 负责授权与调度，`Replica` 负责本机快照、历史（每组最多 20 份）与合并，`Drive` 负责私人 `Toolbox` 目录定位、访问校验与传输。
 
