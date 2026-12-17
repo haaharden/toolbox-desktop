@@ -242,6 +242,9 @@ export function Thinking({ state, call, open, toast, selected, onSelect }: ViewP
   const [activeBlockIndex, setActiveBlockIndex] = useState<number | null>(null)
   const [questionDraft, setQuestionDraft] = useState('')
   const [addingQuestion, setAddingQuestion] = useState(false)
+  const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null)
+  const [editingQuestionDraft, setEditingQuestionDraft] = useState('')
+  const skipQuestionBlurRef = useRef(false)
   const appendSubRef = useRef<((title: string) => Promise<number>) | null>(null)
 
   const liveQuestions = state.docs.todos.memos.filter(live)
@@ -257,6 +260,31 @@ export function Thinking({ state, call, open, toast, selected, onSelect }: ViewP
       setQuestionDraft('')
     } catch { /* RPC wrapper shows error */ }
     finally { setAddingQuestion(false) }
+  }
+
+  function startEditQuestion(q: { id: string; content: string }) {
+    skipQuestionBlurRef.current = false
+    setEditingQuestionId(q.id)
+    setEditingQuestionDraft(q.content)
+  }
+
+  function cancelEditQuestion(id: string) {
+    skipQuestionBlurRef.current = true
+    setEditingQuestionId(curr => (curr === id ? null : curr))
+    setEditingQuestionDraft('')
+  }
+
+  function commitEditQuestion(q: { id: string; content: string }) {
+    if (skipQuestionBlurRef.current) {
+      skipQuestionBlurRef.current = false
+      return
+    }
+    skipQuestionBlurRef.current = true
+    const trimmed = editingQuestionDraft.trim()
+    setEditingQuestionId(curr => (curr === q.id ? null : curr))
+    setEditingQuestionDraft('')
+    if (!trimmed || trimmed === q.content.trim()) return
+    void call('saveMemo', { id: q.id, content: trimmed }).catch(() => {})
   }
 
   async function createSubTopic() {
@@ -382,23 +410,60 @@ export function Thinking({ state, call, open, toast, selected, onSelect }: ViewP
         <p className={muted + ' m-0 px-4 py-4 text-[13px]'}>暂无待思考的问题，脑海里冒出想深入琢磨的问题可以先记在这里。</p>
       ) : (
         <div className="divide-y divide-[var(--tb-border-subtle)]">
-          {openQuestions.map(q => (
-            <div key={q.id} data-question-id={q.id}
-              className="group/q flex min-w-0 items-start gap-2.5 px-4 py-2.5 transition-colors hover:bg-[var(--tb-row-hover)]">
-              <span className="mt-[2px] flex shrink-0 items-center">
-                <Checkbox aria-label={'归档问题 ' + q.content} checked={false}
-                  onChange={() => {
-                    void call('archiveMemo', { id: q.id, archived: true }).then(() => toast?.('已归档'), () => {})
-                  }} />
-              </span>
-              <span className="min-w-0 flex-1 text-[14px] leading-[1.55] text-[var(--tb-text)] [overflow-wrap:anywhere]">{q.content}</span>
-              <IconButton label={'删除问题 ' + q.content}
-                className={'!size-6 !min-h-6 !p-0 text-[var(--tb-muted)] hover:text-[var(--tb-danger)] ' + reveal}
-                onClick={() => { void call('deleteMemo', { id: q.id }).catch(() => {}) }}>
-                <Icon name="trash" className="size-3.5" />
-              </IconButton>
-            </div>
-          ))}
+          {openQuestions.map(q => {
+            const isEditing = editingQuestionId === q.id
+            return (
+              <div key={q.id} data-question-id={q.id}
+                className="group/row flex min-w-0 items-start gap-2.5 px-4 py-2.5 transition-colors hover:bg-[var(--tb-row-hover)]">
+                <span className="mt-[2px] flex shrink-0 items-center">
+                  <Checkbox aria-label={'归档问题 ' + q.content} checked={false}
+                    onChange={() => {
+                      void call('archiveMemo', { id: q.id, archived: true }).then(() => toast?.('已归档'), () => {})
+                    }} />
+                </span>
+                {isEditing ? (
+                  <Textarea data-question-edit aria-label="编辑待思考的问题" autoGrow rows={1} maxHeight={260} autoFocus
+                    value={editingQuestionDraft}
+                    className="min-w-0 flex-1 !px-2.5 !py-1 !text-[14px] !leading-[1.55]"
+                    onFocus={e => {
+                      const len = e.currentTarget.value.length
+                      e.currentTarget.setSelectionRange(len, len)
+                    }}
+                    onChange={e => setEditingQuestionDraft(e.currentTarget.value)}
+                    onBlur={() => commitEditQuestion(q)}
+                    onKeyDown={e => {
+                      if (e.key === 'Escape') {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        cancelEditQuestion(q.id)
+                      } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault()
+                        commitEditQuestion(q)
+                      }
+                    }} />
+                ) : (
+                  <button type="button" onClick={() => startEditQuestion(q)}
+                    className="min-w-0 flex-1 cursor-text border-0 bg-transparent p-0 text-left font-[inherit] text-[14px] leading-[1.55] text-[var(--tb-text)] whitespace-pre-wrap [overflow-wrap:anywhere]">
+                    {q.content}
+                  </button>
+                )}
+                {!isEditing && (
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    <IconButton label={'编辑问题 ' + q.content}
+                      className={'!size-6 !min-h-6 !p-0 text-[var(--tb-muted)] hover:text-[var(--tb-text)] ' + reveal}
+                      onClick={() => startEditQuestion(q)}>
+                      <Icon name="edit" className="size-3.5" />
+                    </IconButton>
+                    <IconButton label={'删除问题 ' + q.content}
+                      className={'!size-6 !min-h-6 !p-0 text-[var(--tb-muted)] hover:text-[var(--tb-danger)] ' + reveal}
+                      onClick={() => { void call('deleteMemo', { id: q.id }).catch(() => {}) }}>
+                      <Icon name="trash" className="size-3.5" />
+                    </IconButton>
+                  </div>
+                )}
+              </div>
+            )
+          })}
         </div>
       )}
 
@@ -410,22 +475,60 @@ export function Thinking({ state, call, open, toast, selected, onSelect }: ViewP
             <span className="rounded-full bg-[var(--tb-surface-2)] px-1.5 py-0.5 text-[10.5px] leading-none tabular-nums">{archivedQuestions.length}</span>
           </summary>
           <div className="divide-y divide-[var(--tb-border-subtle)] border-0 border-t border-solid border-[var(--tb-border-subtle)]">
-            {archivedQuestions.map(q => (
-              <div key={q.id} className="group/q flex min-w-0 items-start gap-2.5 px-4 py-2 opacity-75 hover:opacity-100">
-                <span className="mt-[2px] flex shrink-0 items-center">
-                  <Checkbox tone="success" aria-label={'取消归档 ' + q.content} checked={true}
-                    onChange={() => {
-                      void call('archiveMemo', { id: q.id, archived: false }).then(() => toast?.('已恢复到待思考'), () => {})
-                    }} />
-                </span>
-                <span className="min-w-0 flex-1 text-[13.5px] leading-[1.5] text-[var(--tb-muted)] line-through [overflow-wrap:anywhere]">{q.content}</span>
-                <IconButton label={'删除问题 ' + q.content}
-                  className={'!size-6 !min-h-6 !p-0 text-[var(--tb-muted)] hover:text-[var(--tb-danger)] ' + reveal}
-                  onClick={() => { void call('deleteMemo', { id: q.id }).catch(() => {}) }}>
-                  <Icon name="trash" className="size-3.5" />
-                </IconButton>
-              </div>
-            ))}
+            {archivedQuestions.map(q => {
+              const isEditing = editingQuestionId === q.id
+              return (
+                <div key={q.id} data-question-id={q.id}
+                  className="group/row flex min-w-0 items-start gap-2.5 px-4 py-2 opacity-75 focus-within:opacity-100 hover:opacity-100">
+                  <span className="mt-[2px] flex shrink-0 items-center">
+                    <Checkbox tone="success" aria-label={'取消归档 ' + q.content} checked={true}
+                      onChange={() => {
+                        void call('archiveMemo', { id: q.id, archived: false }).then(() => toast?.('已恢复到待思考'), () => {})
+                      }} />
+                  </span>
+                  {isEditing ? (
+                    <Textarea data-question-edit aria-label="编辑已归档的问题" autoGrow rows={1} maxHeight={260} autoFocus
+                      value={editingQuestionDraft}
+                      className="min-w-0 flex-1 !px-2.5 !py-1 !text-[13.5px] !leading-[1.5]"
+                      onFocus={e => {
+                        const len = e.currentTarget.value.length
+                        e.currentTarget.setSelectionRange(len, len)
+                      }}
+                      onChange={e => setEditingQuestionDraft(e.currentTarget.value)}
+                      onBlur={() => commitEditQuestion(q)}
+                      onKeyDown={e => {
+                        if (e.key === 'Escape') {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          cancelEditQuestion(q.id)
+                        } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                          e.preventDefault()
+                          commitEditQuestion(q)
+                        }
+                      }} />
+                  ) : (
+                    <button type="button" onClick={() => startEditQuestion(q)}
+                      className="min-w-0 flex-1 cursor-text border-0 bg-transparent p-0 text-left font-[inherit] text-[13.5px] leading-[1.5] text-[var(--tb-muted)] line-through whitespace-pre-wrap [overflow-wrap:anywhere]">
+                      {q.content}
+                    </button>
+                  )}
+                  {!isEditing && (
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <IconButton label={'编辑问题 ' + q.content}
+                        className={'!size-6 !min-h-6 !p-0 text-[var(--tb-muted)] hover:text-[var(--tb-text)] ' + reveal}
+                        onClick={() => startEditQuestion(q)}>
+                        <Icon name="edit" className="size-3.5" />
+                      </IconButton>
+                      <IconButton label={'删除问题 ' + q.content}
+                        className={'!size-6 !min-h-6 !p-0 text-[var(--tb-muted)] hover:text-[var(--tb-danger)] ' + reveal}
+                        onClick={() => { void call('deleteMemo', { id: q.id }).catch(() => {}) }}>
+                        <Icon name="trash" className="size-3.5" />
+                      </IconButton>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
           </div>
         </details>
       )}

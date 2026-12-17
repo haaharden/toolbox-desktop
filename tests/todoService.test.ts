@@ -1604,3 +1604,37 @@ it('keeps matching plan titles and hidden subitems separate while folded', async
     expect(active.find(row => row.id === hidden.id)?.planId).toBe(personal.id)
   }, () => now, 'UTC')
 })
+
+it('edits pending and archived questions in place via saveMemo with monotonic timestamps', async () => {
+  let tick = now
+  await withService(async (svc, rpc) => {
+    const created = await rpc.saveMemo({ content: '如何提升深度思考质量？' })
+    expect(created).toMatchObject({ content: '如何提升深度思考质量？', archived: false, archivedAt: null, createdAt: now, updatedAt: now })
+
+    // Same-millisecond edit must still advance updatedAt monotonically for LWW sync
+    const edited = await rpc.saveMemo({ id: created.id, content: '  如何建立每周深度思考机制？\r\n附：减少碎片干扰  ' })
+    expect(edited.id).toBe(created.id)
+    expect(edited.content).toBe('如何建立每周深度思考机制？\n附：减少碎片干扰')
+    expect(edited.createdAt).toBe(now)
+    expect(edited.updatedAt).toBe(now + 1)
+    expect(edited.archived).toBe(false)
+
+    // Blank edit must be rejected rather than silently deleting
+    await expect(rpc.saveMemo({ id: created.id, content: '   ' })).rejects.toThrow('请填写收集内容')
+
+    // Archived question can also be edited in place while preserving archived state and advancing updatedAt beyond archivedAt
+    tick = now + 500
+    const archived = await rpc.archiveMemo({ id: created.id, archived: true })
+    expect(archived).toMatchObject({ archived: true, archivedAt: now + 500, updatedAt: now + 500 })
+
+    const editedArchived = await rpc.saveMemo({ id: created.id, content: '已归档补充后的问题表述' })
+    expect(editedArchived).toMatchObject({
+      id: created.id,
+      content: '已归档补充后的问题表述',
+      archived: true,
+      archivedAt: now + 500,
+      updatedAt: now + 501,
+    })
+    expect(svc.snapshot().docs.todos.memos.filter(m => m.deletedAt === null)).toHaveLength(1)
+  }, () => tick, 'UTC')
+})
