@@ -7,8 +7,11 @@ import android.content.Context
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -49,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,6 +72,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
@@ -97,7 +102,6 @@ import com.self.phonetodo.ui.components.TodoHaptics
 import com.self.phonetodo.ui.components.WarmStudioDatePickerDialog
 import com.self.phonetodo.ui.components.WheelDateTimePicker
 import com.self.phonetodo.ui.components.firstLineOpticalOffsets
-import com.self.phonetodo.ui.components.isolateVerticalNestedScroll
 import com.self.phonetodo.ui.components.parsePointsInput
 import com.self.phonetodo.ui.theme.studioColors
 import com.self.phonetodo.ui.theme.warmStudioFilterChipBorder
@@ -109,13 +113,14 @@ import java.util.Locale
 /**
  * Single-screen in-window overlay bottom sheet for creating/editing a todo (or subtask).
  *
- * - Nested vertical scroll inside the main multiline `OutlinedTextField` is isolated when
- *   `textScrollState.maxValue > 0` so scrolling a long todo never drags the outer sheet.
+ * - The main multiline `OutlinedTextField` expands without an internal line cap and scrolls
+ *   smoothly inside the outer form `Column`, with a selection-aware `BringIntoViewSpec` that
+ *   caps per-step auto-scroll speed only while a text selection is active.
  * - Uses proper `.imePadding()` and tracks bounds of BOTH the main input AND the subtask input
  *   so tapping/typing in subtasks never prematurely dismisses the keyboard or hides behind IME.
  * - Tapping outside, swiping down, or pressing Back auto-saves non-blank edits; "取消" discards.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun TodoEditorSheet(
     editingTodo: Todo?,
@@ -241,8 +246,7 @@ fun TodoEditorSheet(
             runCatching { titleFocusRequester.requestFocus() }
         }
     }
-    // Reset both text and outer form scroll states cleanly whenever switching between todos/subtasks
-    val textScrollState = remember(editingKey) { ScrollState(0) }
+    // Reset outer form scroll state cleanly whenever switching between todos/subtasks
     val formScrollState = remember(editingKey) { ScrollState(0) }
 
     var categoryId by remember(editingKey) { mutableStateOf(initialCatId) }
@@ -579,304 +583,195 @@ fun TodoEditorSheet(
         bodyContent = { controller ->
             val currentText = textFieldState.text.toString()
             val studio = MaterialTheme.studioColors
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(formScrollState)
-                    .padding(horizontal = 20.dp)
-                    .navigationBarsPadding()
-                    .padding(top = 4.dp, bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                // Content input (TextFieldState + isolated nested scroll prevents long-todo scrolling from dragging the sheet)
-                OutlinedTextField(
-                    state = textFieldState,
-                    scrollState = textScrollState,
-                    placeholder = { Text(if (isSubtask) "写下子任务…" else "写下要做的事…") },
-                    colors = warmStudioTextFieldColors(),
+            val parentBringIntoViewSpec = LocalBringIntoViewSpec.current
+            val maxSelectionStepPx = with(LocalDensity.current) {
+                SELECTION_BRING_INTO_VIEW_MAX_STEP_DP.dp.toPx()
+            }
+            val bringIntoViewSpec = remember(parentBringIntoViewSpec, textFieldState, maxSelectionStepPx) {
+                selectionAwareBringIntoViewSpec(
+                    delegate = parentBringIntoViewSpec,
+                    maxStepPx = maxSelectionStepPx,
+                    isSelectionActive = { !textFieldState.selection.collapsed },
+                )
+            }
+            CompositionLocalProvider(LocalBringIntoViewSpec provides bringIntoViewSpec) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .focusRequester(titleFocusRequester)
-                        .isolateVerticalNestedScroll { textScrollState.maxValue > 0 }
-                        .onGloballyPositioned { coords ->
-                            textFieldCoords = coords
-                        },
-                    shape = RoundedCornerShape(14.dp),
-                    lineLimits = TextFieldLineLimits.MultiLine(
-                        minHeightInLines = 2,
-                        maxHeightInLines = 6,
-                    ),
-                )
+                        .verticalScroll(formScrollState)
+                        .padding(horizontal = 20.dp)
+                        .navigationBarsPadding()
+                        .padding(top = 4.dp, bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    // Content input expands without an internal line cap so outer form scrolling owns long todos
+                    OutlinedTextField(
+                        state = textFieldState,
+                        placeholder = { Text(if (isSubtask) "写下子任务…" else "写下要做的事…") },
+                        colors = warmStudioTextFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(titleFocusRequester)
+                            .onGloballyPositioned { coords ->
+                                textFieldCoords = coords
+                            },
+                        shape = RoundedCornerShape(14.dp),
+                        lineLimits = TextFieldLineLimits.MultiLine(
+                            minHeightInLines = 2,
+                        ),
+                    )
 
-                ReminderModeChooser(
-                    mode = ReminderMode.of(reminderEnabled, strongAlert),
-                    preview = buildFinalReminder(editingTodo?.reminder),
-                    done = editingTodo?.done == true,
-                    onSelect = { mode ->
-                        hideKeyboard()
-                        TodoHaptics.tick(rootView)
-                        if (!reminderEnabled && mode != ReminderMode.OFF) {
-                            reminderTouched = true
-                            if (planScope == PlanScope.BACKLOG) {
-                                planScope = PlanScope.DAY
-                                planTarget = PlannerEngine.formatDayKey(pickedDate)
-                            }
-                        }
-                        reminderEnabled = mode != ReminderMode.OFF
-                        strongAlert = mode == ReminderMode.ALARM
-                    },
-                )
-
-                // Inline dual-mode wheel + quick presets + repeat
-                AnimatedVisibility(visible = reminderEnabled) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            FilterChip(
-                                selected = false,
-                                onClick = { applyQuickPreset(ReminderCalculator.quickReminderAfterMinutes(10, effectiveTimeZone)) },
-                                label = { Text("+10分") },
-                                colors = chipColors,
-                                border = warmStudioFilterChipBorder(false),
-                            )
-                            FilterChip(
-                                selected = false,
-                                onClick = { applyQuickPreset(ReminderCalculator.quickReminderAfterMinutes(60, effectiveTimeZone)) },
-                                label = { Text("+1小时") },
-                                colors = chipColors,
-                                border = warmStudioFilterChipBorder(false),
-                            )
-                            FilterChip(
-                                selected = false,
-                                onClick = { applyQuickPreset(ReminderCalculator.quickReminderTodayOrTomorrowAt(20, 0, effectiveTimeZone)) },
-                                label = { Text("20:00") },
-                                colors = chipColors,
-                                border = warmStudioFilterChipBorder(false),
-                            )
-                            FilterChip(
-                                selected = false,
-                                onClick = {
-                                    applyQuickPreset(
-                                        ReminderCalculator.quickReminderTodayOrTomorrowAt(9, 0, effectiveTimeZone, forceTomorrow = true),
-                                    )
-                                },
-                                label = { Text("明早09:00") },
-                                colors = chipColors,
-                                border = warmStudioFilterChipBorder(false),
-                            )
-                        }
-
-                        WheelDateTimePicker(
-                            selectedDate = pickedDate,
-                            selectedHour = pickedHour,
-                            selectedMinute = pickedMinute,
-                            onDateChanged = { newDate ->
+                    ReminderModeChooser(
+                        mode = ReminderMode.of(reminderEnabled, strongAlert),
+                        preview = buildFinalReminder(editingTodo?.reminder),
+                        done = editingTodo?.done == true,
+                        onSelect = { mode ->
+                            hideKeyboard()
+                            TodoHaptics.tick(rootView)
+                            if (!reminderEnabled && mode != ReminderMode.OFF) {
                                 reminderTouched = true
-                                planDayTouched = true
-                                pickedDate = newDate
-                                if (planScope == PlanScope.BACKLOG || planScope == PlanScope.DAY) {
+                                if (planScope == PlanScope.BACKLOG) {
                                     planScope = PlanScope.DAY
-                                    planTarget = PlannerEngine.formatDayKey(newDate)
+                                    planTarget = PlannerEngine.formatDayKey(pickedDate)
                                 }
-                            },
-                            onHourChanged = {
-                                reminderTouched = true
-                                pickedHour = it
-                            },
-                            onMinuteChanged = {
-                                reminderTouched = true
-                                pickedMinute = it
-                            },
-                            onInteract = ::hideKeyboard,
-                        )
+                            }
+                            reminderEnabled = mode != ReminderMode.OFF
+                            strongAlert = mode == ReminderMode.ALARM
+                        },
+                    )
 
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            listOf(
-                                RepeatKind.NONE to "不重复",
-                                RepeatKind.DAILY to "每天",
-                                RepeatKind.WEEKLY to "每周",
-                                RepeatKind.MONTHLY to "每月",
-                                RepeatKind.YEARLY to "每年",
-                            ).forEach { (kind, label) ->
-                                val selected = !customRepeatOpen && repeat.kind == kind
+                    // Inline dual-mode wheel + quick presets + repeat
+                    AnimatedVisibility(visible = reminderEnabled) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
                                 FilterChip(
-                                    selected = selected,
-                                    onClick = {
-                                        hideKeyboard()
-                                        customRepeatOpen = false
-                                        repeat = Repeat(kind = kind, interval = 1, weekdays = emptyList())
-                                    },
-                                    label = { Text(label) },
+                                    selected = false,
+                                    onClick = { applyQuickPreset(ReminderCalculator.quickReminderAfterMinutes(10, effectiveTimeZone)) },
+                                    label = { Text("+10分") },
                                     colors = chipColors,
-                                    border = warmStudioFilterChipBorder(selected),
+                                    border = warmStudioFilterChipBorder(false),
+                                )
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { applyQuickPreset(ReminderCalculator.quickReminderAfterMinutes(60, effectiveTimeZone)) },
+                                    label = { Text("+1小时") },
+                                    colors = chipColors,
+                                    border = warmStudioFilterChipBorder(false),
+                                )
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { applyQuickPreset(ReminderCalculator.quickReminderTodayOrTomorrowAt(20, 0, effectiveTimeZone)) },
+                                    label = { Text("20:00") },
+                                    colors = chipColors,
+                                    border = warmStudioFilterChipBorder(false),
+                                )
+                                FilterChip(
+                                    selected = false,
+                                    onClick = {
+                                        applyQuickPreset(
+                                            ReminderCalculator.quickReminderTodayOrTomorrowAt(9, 0, effectiveTimeZone, forceTomorrow = true),
+                                        )
+                                    },
+                                    label = { Text("明早09:00") },
+                                    colors = chipColors,
+                                    border = warmStudioFilterChipBorder(false),
                                 )
                             }
-                            FilterChip(
-                                selected = customRepeatOpen,
-                                onClick = {
-                                    hideKeyboard()
-                                    customRepeatOpen = true
-                                    val anchorDay = ReminderCalculator.toDeskWeekday(pickedDate.dayOfWeek)
-                                    repeat = when {
-                                        repeat.kind == RepeatKind.NONE -> Repeat(
-                                            kind = RepeatKind.WEEKLY,
-                                            interval = 1,
-                                            weekdays = listOf(anchorDay),
-                                        )
-                                        repeat.kind == RepeatKind.WEEKLY && repeat.weekdays.isEmpty() -> repeat.copy(
-                                            weekdays = listOf(anchorDay),
-                                        )
-                                        else -> repeat
+
+                            WheelDateTimePicker(
+                                selectedDate = pickedDate,
+                                selectedHour = pickedHour,
+                                selectedMinute = pickedMinute,
+                                onDateChanged = { newDate ->
+                                    reminderTouched = true
+                                    planDayTouched = true
+                                    pickedDate = newDate
+                                    if (planScope == PlanScope.BACKLOG || planScope == PlanScope.DAY) {
+                                        planScope = PlanScope.DAY
+                                        planTarget = PlannerEngine.formatDayKey(newDate)
                                     }
                                 },
-                                label = { Text("自定义") },
-                                colors = chipColors,
-                                border = warmStudioFilterChipBorder(customRepeatOpen),
-                            )
-                        }
-
-                        AnimatedVisibility(visible = customRepeatOpen) {
-                            CustomRepeatPanel(
-                                repeat = repeat,
-                                anchorDate = pickedDate.toString(),
-                                anchorWeekday = ReminderCalculator.toDeskWeekday(pickedDate.dayOfWeek),
-                                onRepeatChanged = { next ->
-                                    hideKeyboard()
+                                onHourChanged = {
                                     reminderTouched = true
-                                    repeat = next
+                                    pickedHour = it
                                 },
-                            )
-                        }
-                    }
-                }
-
-                com.self.phonetodo.ui.components.PointsField(points, { points = it }, modifier = Modifier.onGloballyPositioned { pointsFieldCoords = it })
-
-                // Execution Date Card (Decoupled from personal Plans: either unscheduled or a specific day)
-                val tomorrowKey = remember(todayKey) { PlannerEngine.shiftDayKey(todayKey, 1) }
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = studio.surfaceSubtle,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "执行日期",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            val backlogSelected = planScope == PlanScope.BACKLOG
-                            FilterChip(
-                                selected = backlogSelected,
-                                onClick = {
-                                    hideKeyboard()
-                                    planDayTouched = true
+                                onMinuteChanged = {
                                     reminderTouched = true
-                                    planScope = PlanScope.BACKLOG
-                                    planTarget = null
-                                    reminderEnabled = false
-                                    strongAlert = false
+                                    pickedMinute = it
                                 },
-                                label = { Text("不限日期") },
-                                colors = chipColors,
-                                border = warmStudioFilterChipBorder(backlogSelected),
+                                onInteract = ::hideKeyboard,
                             )
-                            val todaySelected = planScope == PlanScope.DAY && planTarget == todayKey
-                            FilterChip(
-                                selected = todaySelected,
-                                onClick = {
-                                    hideKeyboard()
-                                    selectExecutionDay(todayKey)
-                                },
-                                label = { Text("今天") },
-                                colors = chipColors,
-                                border = warmStudioFilterChipBorder(todaySelected),
-                            )
-                            val tomorrowSelected = planScope == PlanScope.DAY && planTarget == tomorrowKey
-                            FilterChip(
-                                selected = tomorrowSelected,
-                                onClick = {
-                                    hideKeyboard()
-                                    selectExecutionDay(tomorrowKey)
-                                },
-                                label = { Text("明天") },
-                                colors = chipColors,
-                                border = warmStudioFilterChipBorder(tomorrowSelected),
-                            )
-                            val customDaySelected = planScope == PlanScope.DAY && planTarget != todayKey && planTarget != tomorrowKey
-                            FilterChip(
-                                selected = customDaySelected,
-                                onClick = {
-                                    hideKeyboard()
-                                    showExecDatePicker = true
-                                },
-                                label = { Text("指定日期") },
-                                colors = chipColors,
-                                border = warmStudioFilterChipBorder(customDaySelected),
-                            )
-                        }
 
-                        if (planScope == PlanScope.DAY) {
-                            val targetStr = planTarget ?: todayKey
-                            val h = PlannerEngine.formatDayHeader(targetStr, todayKey)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                IconButton(
-                                    onClick = {
-                                        hideKeyboard()
-                                        selectExecutionDay(PlannerEngine.shiftDayKey(targetStr, -1))
-                                    },
-                                    modifier = Modifier.size(32.dp),
-                                ) {
-                                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "前一天", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
-                                }
-                                Text(
-                                    text = "${h.title} · ${h.subtitle}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable {
+                                listOf(
+                                    RepeatKind.NONE to "不重复",
+                                    RepeatKind.DAILY to "每天",
+                                    RepeatKind.WEEKLY to "每周",
+                                    RepeatKind.MONTHLY to "每月",
+                                    RepeatKind.YEARLY to "每年",
+                                ).forEach { (kind, label) ->
+                                    val selected = !customRepeatOpen && repeat.kind == kind
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = {
                                             hideKeyboard()
-                                            showExecDatePicker = true
-                                        }
-                                        .padding(vertical = 4.dp),
-                                )
-                                IconButton(
+                                            customRepeatOpen = false
+                                            repeat = Repeat(kind = kind, interval = 1, weekdays = emptyList())
+                                        },
+                                        label = { Text(label) },
+                                        colors = chipColors,
+                                        border = warmStudioFilterChipBorder(selected),
+                                    )
+                                }
+                                FilterChip(
+                                    selected = customRepeatOpen,
                                     onClick = {
                                         hideKeyboard()
-                                        selectExecutionDay(PlannerEngine.shiftDayKey(targetStr, 1))
+                                        customRepeatOpen = true
+                                        val anchorDay = ReminderCalculator.toDeskWeekday(pickedDate.dayOfWeek)
+                                        repeat = when {
+                                            repeat.kind == RepeatKind.NONE -> Repeat(
+                                                kind = RepeatKind.WEEKLY,
+                                                interval = 1,
+                                                weekdays = listOf(anchorDay),
+                                            )
+                                            repeat.kind == RepeatKind.WEEKLY && repeat.weekdays.isEmpty() -> repeat.copy(
+                                                weekdays = listOf(anchorDay),
+                                            )
+                                            else -> repeat
+                                        }
                                     },
-                                    modifier = Modifier.size(32.dp),
-                                ) {
-                                    Icon(Icons.Rounded.ChevronRight, contentDescription = "后一天", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
-                                }
+                                    label = { Text("自定义") },
+                                    colors = chipColors,
+                                    border = warmStudioFilterChipBorder(customRepeatOpen),
+                                )
+                            }
+
+                            AnimatedVisibility(visible = customRepeatOpen) {
+                                CustomRepeatPanel(
+                                    repeat = repeat,
+                                    anchorDate = pickedDate.toString(),
+                                    anchorWeekday = ReminderCalculator.toDeskWeekday(pickedDate.dayOfWeek),
+                                    onRepeatChanged = { next ->
+                                        hideKeyboard()
+                                        reminderTouched = true
+                                        repeat = next
+                                    },
+                                )
                             }
                         }
                     }
-                }
 
-                // 2-Level Subtasks Card (when editing an existing top-level todo)
-                if (editingTodo != null && editingTodo.parentId == null && onAddSubtask != null) {
+                    com.self.phonetodo.ui.components.PointsField(points, { points = it }, modifier = Modifier.onGloballyPositioned { pointsFieldCoords = it })
+
+                    // Execution Date Card (Decoupled from personal Plans: either unscheduled or a specific day)
+                    val tomorrowKey = remember(todayKey) { PlannerEngine.shiftDayKey(todayKey, 1) }
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = studio.surfaceSubtle,
@@ -885,255 +780,374 @@ fun TodoEditorSheet(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            Text(
+                                text = "执行日期",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Text(
-                                    text = "子任务",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f),
+                                val backlogSelected = planScope == PlanScope.BACKLOG
+                                FilterChip(
+                                    selected = backlogSelected,
+                                    onClick = {
+                                        hideKeyboard()
+                                        planDayTouched = true
+                                        reminderTouched = true
+                                        planScope = PlanScope.BACKLOG
+                                        planTarget = null
+                                        reminderEnabled = false
+                                        strongAlert = false
+                                    },
+                                    label = { Text("不限日期") },
+                                    colors = chipColors,
+                                    border = warmStudioFilterChipBorder(backlogSelected),
                                 )
-                                if (subtasks.isNotEmpty()) {
-                                    Text(
-                                        text = "${subtasks.count { it.done }}/${subtasks.size}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .clickable {
-                                            TodoHaptics.tick(rootView)
-                                            if (addingSubtask && newSubtaskDraft.isNotBlank()) {
-                                                commitSubtaskDraftIfAny()
-                                            } else {
-                                                addingSubtask = !addingSubtask
-                                            }
-                                        },
+                                val todaySelected = planScope == PlanScope.DAY && planTarget == todayKey
+                                FilterChip(
+                                    selected = todaySelected,
+                                    onClick = {
+                                        hideKeyboard()
+                                        selectExecutionDay(todayKey)
+                                    },
+                                    label = { Text("今天") },
+                                    colors = chipColors,
+                                    border = warmStudioFilterChipBorder(todaySelected),
+                                )
+                                val tomorrowSelected = planScope == PlanScope.DAY && planTarget == tomorrowKey
+                                FilterChip(
+                                    selected = tomorrowSelected,
+                                    onClick = {
+                                        hideKeyboard()
+                                        selectExecutionDay(tomorrowKey)
+                                    },
+                                    label = { Text("明天") },
+                                    colors = chipColors,
+                                    border = warmStudioFilterChipBorder(tomorrowSelected),
+                                )
+                                val customDaySelected = planScope == PlanScope.DAY && planTarget != todayKey && planTarget != tomorrowKey
+                                FilterChip(
+                                    selected = customDaySelected,
+                                    onClick = {
+                                        hideKeyboard()
+                                        showExecDatePicker = true
+                                    },
+                                    label = { Text("指定日期") },
+                                    colors = chipColors,
+                                    border = warmStudioFilterChipBorder(customDaySelected),
+                                )
+                            }
+
+                            if (planScope == PlanScope.DAY) {
+                                val targetStr = planTarget ?: todayKey
+                                val h = PlannerEngine.formatDayHeader(targetStr, todayKey)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        val close = addingSubtask && newSubtaskDraft.isBlank()
-                                        AddGlyph(
-                                            close, if (close) "收起子任务输入框" else "添加子任务",
-                                            Modifier.size(16.dp), MaterialTheme.colorScheme.onPrimaryContainer,
-                                        )
+                                    IconButton(
+                                        onClick = {
+                                            hideKeyboard()
+                                            selectExecutionDay(PlannerEngine.shiftDayKey(targetStr, -1))
+                                        },
+                                        modifier = Modifier.size(32.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.ChevronLeft, contentDescription = "前一天", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
+                                    }
+                                    Text(
+                                        text = "${h.title} · ${h.subtitle}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                hideKeyboard()
+                                                showExecDatePicker = true
+                                            }
+                                            .padding(vertical = 4.dp),
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            hideKeyboard()
+                                            selectExecutionDay(PlannerEngine.shiftDayKey(targetStr, 1))
+                                        },
+                                        modifier = Modifier.size(32.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.ChevronRight, contentDescription = "后一天", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }
+                        }
+                    }
 
-                            subtasks.forEach { sub ->
-                                key(sub.id) {
-                                    val (subBoxTop, subTextTop) = firstLineOpticalOffsets(MaterialTheme.typography.bodySmall.lineHeight, 36.dp, minTextTopPadding = 6.dp)
+                    // 2-Level Subtasks Card (when editing an existing top-level todo)
+                    if (editingTodo != null && editingTodo.parentId == null && onAddSubtask != null) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = studio.surfaceSubtle,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = "子任务",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (subtasks.isNotEmpty()) {
+                                        Text(
+                                            text = "${subtasks.count { it.done }}/${subtasks.size}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                TodoHaptics.tick(rootView)
+                                                if (addingSubtask && newSubtaskDraft.isNotBlank()) {
+                                                    commitSubtaskDraftIfAny()
+                                                } else {
+                                                    addingSubtask = !addingSubtask
+                                                }
+                                            },
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            val close = addingSubtask && newSubtaskDraft.isBlank()
+                                            AddGlyph(
+                                                close, if (close) "收起子任务输入框" else "添加子任务",
+                                                Modifier.size(16.dp), MaterialTheme.colorScheme.onPrimaryContainer,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                subtasks.forEach { sub ->
+                                    key(sub.id) {
+                                        val (subBoxTop, subTextTop) = firstLineOpticalOffsets(MaterialTheme.typography.bodySmall.lineHeight, 36.dp, minTextTopPadding = 6.dp)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable(enabled = onEditSubtask != null) {
+                                                    hideKeyboard()
+                                                    saveInPlaceIfChanged()
+                                                    addingSubtask = false
+                                                    newSubtaskDraft = ""
+                                                    subtaskFieldCoords = null
+                                                    onEditSubtask?.invoke(sub)
+                                                },
+                                            verticalAlignment = Alignment.Top,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            SubtaskCheckbox(
+                                                checked = sub.done,
+                                                onToggle = { onToggleSubtask?.invoke(sub.id) },
+                                                modifier = Modifier.padding(top = subBoxTop),
+                                            )
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(top = subTextTop, bottom = subTextTop),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                            ) {
+                                                CompletionTitle(
+                                                    text = sub.text,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    done = sub.done,
+                                                    color = if (sub.done) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                sub.reminder?.compactTime(PlannerEngine.parseDayKey(todayKey))?.let { ReminderBadge(sub, it) }
+                                            }
+                                            if (onDeleteSubtask != null) {
+                                                IconButton(
+                                                    onClick = { onDeleteSubtask(sub.id) },
+                                                    modifier = Modifier.size(28.dp),
+                                                ) {
+                                                    Icon(Icons.Rounded.Close, contentDescription = "删除子任务", modifier = Modifier.size(14.dp))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                AnimatedVisibility(visible = addingSubtask) {
+                                    DisposableEffect(editingKey) {
+                                        onDispose { subtaskFieldCoords = null }
+                                    }
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable(enabled = onEditSubtask != null) {
-                                                hideKeyboard()
-                                                saveInPlaceIfChanged()
-                                                addingSubtask = false
-                                                newSubtaskDraft = ""
-                                                subtaskFieldCoords = null
-                                                onEditSubtask?.invoke(sub)
+                                            .onGloballyPositioned { coords ->
+                                                subtaskFieldCoords = coords
                                             },
-                                        verticalAlignment = Alignment.Top,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        SubtaskCheckbox(
-                                            checked = sub.done,
-                                            onToggle = { onToggleSubtask?.invoke(sub.id) },
-                                            modifier = Modifier.padding(top = subBoxTop),
-                                        )
-                                        Column(
+                                        OutlinedTextField(
+                                            value = newSubtaskDraft,
+                                            onValueChange = { newSubtaskDraft = it },
+                                            placeholder = { Text("输入子任务…") },
+                                            singleLine = true,
+                                            colors = warmStudioTextFieldColors(),
+                                            shape = RoundedCornerShape(10.dp),
+                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                            keyboardActions = KeyboardActions(
+                                                onDone = {
+                                                    if (commitSubtaskDraftIfAny()) {
+                                                        TodoHaptics.confirm(rootView)
+                                                    } else {
+                                                        addingSubtask = false
+                                                        hideKeyboard()
+                                                    }
+                                                },
+                                            ),
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .padding(top = subTextTop, bottom = subTextTop),
-                                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                                        ) {
-                                            CompletionTitle(
-                                                text = sub.text,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                done = sub.done,
-                                                color = if (sub.done) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            sub.reminder?.compactTime(PlannerEngine.parseDayKey(todayKey))?.let { ReminderBadge(sub, it) }
-                                        }
-                                        if (onDeleteSubtask != null) {
-                                            IconButton(
-                                                onClick = { onDeleteSubtask(sub.id) },
-                                                modifier = Modifier.size(28.dp),
-                                            ) {
-                                                Icon(Icons.Rounded.Close, contentDescription = "删除子任务", modifier = Modifier.size(14.dp))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            AnimatedVisibility(visible = addingSubtask) {
-                                DisposableEffect(editingKey) {
-                                    onDispose { subtaskFieldCoords = null }
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .onGloballyPositioned { coords ->
-                                            subtaskFieldCoords = coords
-                                        },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    OutlinedTextField(
-                                        value = newSubtaskDraft,
-                                        onValueChange = { newSubtaskDraft = it },
-                                        placeholder = { Text("输入子任务…") },
-                                        singleLine = true,
-                                        colors = warmStudioTextFieldColors(),
-                                        shape = RoundedCornerShape(10.dp),
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                        keyboardActions = KeyboardActions(
-                                            onDone = {
+                                                .focusRequester(subtaskFocusRequester),
+                                        )
+                                        TextButton(
+                                            onClick = {
                                                 if (commitSubtaskDraftIfAny()) {
                                                     TodoHaptics.confirm(rootView)
-                                                } else {
-                                                    addingSubtask = false
-                                                    hideKeyboard()
                                                 }
                                             },
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .focusRequester(subtaskFocusRequester),
-                                    )
-                                    TextButton(
-                                        onClick = {
-                                            if (commitSubtaskDraftIfAny()) {
-                                                TodoHaptics.confirm(rootView)
-                                            }
-                                        },
-                                        enabled = newSubtaskDraft.isNotBlank(),
-                                    ) {
-                                        Text("添加")
+                                            enabled = newSubtaskDraft.isNotBlank(),
+                                        ) {
+                                            Text("添加")
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                // Categories
-                if (categories.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        val inboxSelected = categoryId == null
-                        FilterChip(
-                            selected = inboxSelected,
-                            onClick = {
-                                hideKeyboard()
-                                categoryId = null
-                            },
-                            label = { Text("收集箱") },
-                            colors = chipColors,
-                            border = warmStudioFilterChipBorder(inboxSelected),
-                        )
-                        categories.forEach { cat ->
-                            val selected = categoryId == cat.id
+                    // Categories
+                    if (categories.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            val inboxSelected = categoryId == null
                             FilterChip(
-                                selected = selected,
+                                selected = inboxSelected,
                                 onClick = {
                                     hideKeyboard()
-                                    categoryId = cat.id
+                                    categoryId = null
                                 },
-                                label = { Text(cat.name) },
+                                label = { Text("收集箱") },
                                 colors = chipColors,
-                                border = warmStudioFilterChipBorder(selected),
+                                border = warmStudioFilterChipBorder(inboxSelected),
                             )
+                            categories.forEach { cat ->
+                                val selected = categoryId == cat.id
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        hideKeyboard()
+                                        categoryId = cat.id
+                                    },
+                                    label = { Text(cat.name) },
+                                    colors = chipColors,
+                                    border = warmStudioFilterChipBorder(selected),
+                                )
+                            }
                         }
                     }
-                }
 
-                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FilterChip(
-                        selected = pinned,
-                        onClick = {
-                            hideKeyboard()
-                            pinned = !pinned
-                        },
-                        label = { Text("置顶") },
-                        colors = chipColors,
-                        border = warmStudioFilterChipBorder(pinned),
-                    )
-                }
-
-                Spacer(Modifier.height(2.dp))
-
-                val showEndRepeat = onFinishPermanently != null &&
-                    editingTodo != null &&
-                    !editingTodo.done &&
-                    editingTodo.reminder?.repeat?.kind != null &&
-                    editingTodo.reminder.repeat.kind != RepeatKind.NONE
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (showEndRepeat) {
-                        OutlinedButton(
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FilterChip(
+                            selected = pinned,
                             onClick = {
-                                draftResolved = true
-                                controller.closeWithAnimation { onFinishPermanently.invoke() }
+                                hideKeyboard()
+                                pinned = !pinned
                             },
-                            enabled = !controller.isClosing,
-                            modifier = Modifier.height(50.dp),
+                            label = { Text("置顶") },
+                            colors = chipColors,
+                            border = warmStudioFilterChipBorder(pinned),
+                        )
+                    }
+
+                    Spacer(Modifier.height(2.dp))
+
+                    val showEndRepeat = onFinishPermanently != null &&
+                        editingTodo != null &&
+                        !editingTodo.done &&
+                        editingTodo.reminder?.repeat?.kind != null &&
+                        editingTodo.reminder.repeat.kind != RepeatKind.NONE
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (showEndRepeat) {
+                            OutlinedButton(
+                                onClick = {
+                                    draftResolved = true
+                                    controller.closeWithAnimation { onFinishPermanently.invoke() }
+                                },
+                                enabled = !controller.isClosing,
+                                modifier = Modifier.height(50.dp),
+                                shape = RoundedCornerShape(14.dp),
+                            ) {
+                                Text("结束重复")
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                if (controller.isClosing) return@Button
+                                commitSubtaskDraftIfAny()
+                                val trimmed = textFieldState.text.toString().trim()
+                                if (trimmed.isNotEmpty()) {
+                                    draftResolved = true
+                                    if (onBackToParent != null) hideKeyboard()
+                                    saveDraft(trimmed, autoSaved = false)
+                                    if (onBackToParent != null) onBackToParent()
+                                    else controller.closeWithAnimation(onDismiss)
+                                }
+                            },
+                            enabled = currentText.isNotBlank() && parsedPoints != null && !controller.isClosing,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp),
                             shape = RoundedCornerShape(14.dp),
                         ) {
-                            Text("结束重复")
+                            Text(
+                                text = when {
+                                    editingTodo == null -> "添加待办"
+                                    onBackToParent != null -> "保存并返回"
+                                    else -> "保存"
+                                },
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
-                    }
-                    Button(
-                        onClick = {
-                            if (controller.isClosing) return@Button
-                            commitSubtaskDraftIfAny()
-                            val trimmed = textFieldState.text.toString().trim()
-                            if (trimmed.isNotEmpty()) {
-                                draftResolved = true
-                                if (onBackToParent != null) hideKeyboard()
-                                saveDraft(trimmed, autoSaved = false)
-                                if (onBackToParent != null) onBackToParent()
-                                else controller.closeWithAnimation(onDismiss)
-                            }
-                        },
-                        enabled = currentText.isNotBlank() && parsedPoints != null && !controller.isClosing,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp),
-                        shape = RoundedCornerShape(14.dp),
-                    ) {
-                        Text(
-                            text = when {
-                                editingTodo == null -> "添加待办"
-                                onBackToParent != null -> "保存并返回"
-                                else -> "保存"
-                            },
-                            fontWeight = FontWeight.SemiBold,
-                        )
                     }
                 }
             }
@@ -1149,6 +1163,35 @@ fun TodoEditorSheet(
                 showExecDatePicker = false
             },
             onDismiss = { showExecDatePicker = false },
+        )
+    }
+}
+
+internal const val SELECTION_BRING_INTO_VIEW_MAX_STEP_DP = 26f
+
+internal fun clampSelectionBringIntoViewDistance(
+    rawDistance: Float,
+    selectionActive: Boolean,
+    maxStepPx: Float,
+): Float {
+    if (!selectionActive) return rawDistance
+    if (rawDistance == 0f || rawDistance.isNaN()) return 0f
+    if (maxStepPx.isNaN() || maxStepPx <= 0f) return 0f
+    if (!maxStepPx.isFinite()) return rawDistance
+    return rawDistance.coerceIn(-maxStepPx, maxStepPx)
+}
+
+internal fun selectionAwareBringIntoViewSpec(
+    delegate: BringIntoViewSpec,
+    maxStepPx: Float,
+    isSelectionActive: () -> Boolean,
+): BringIntoViewSpec = object : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        val rawDistance = delegate.calculateScrollDistance(offset, size, containerSize)
+        return clampSelectionBringIntoViewDistance(
+            rawDistance = rawDistance,
+            selectionActive = isSelectionActive(),
+            maxStepPx = maxStepPx,
         )
     }
 }
