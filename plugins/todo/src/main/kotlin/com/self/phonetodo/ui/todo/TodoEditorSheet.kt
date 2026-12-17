@@ -1,5 +1,8 @@
 package com.self.phonetodo.ui.todo
 
+import com.self.phonetodo.ui.components.AddGlyph
+import androidx.compose.runtime.key
+import com.self.phonetodo.ui.components.CompletionTitle
 import android.content.Context
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.animation.AnimatedVisibility
@@ -31,7 +34,6 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
@@ -73,7 +75,6 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.self.phonetodo.domain.PlannerEngine
@@ -922,60 +923,61 @@ fun TodoEditorSheet(
                                         },
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Add,
-                                            contentDescription = "添加子任务",
-                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            modifier = Modifier.size(16.dp),
+                                        val close = addingSubtask && newSubtaskDraft.isBlank()
+                                        AddGlyph(
+                                            close, if (close) "收起子任务输入框" else "添加子任务",
+                                            Modifier.size(16.dp), MaterialTheme.colorScheme.onPrimaryContainer,
                                         )
                                     }
                                 }
                             }
 
                             subtasks.forEach { sub ->
-                                val (subBoxTop, subTextTop) = firstLineOpticalOffsets(MaterialTheme.typography.bodySmall.lineHeight, 36.dp, minTextTopPadding = 6.dp)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable(enabled = onEditSubtask != null) {
-                                            hideKeyboard()
-                                            saveInPlaceIfChanged()
-                                            addingSubtask = false
-                                            newSubtaskDraft = ""
-                                            subtaskFieldCoords = null
-                                            onEditSubtask?.invoke(sub)
-                                        },
-                                    verticalAlignment = Alignment.Top,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    SubtaskCheckbox(
-                                        checked = sub.done,
-                                        onToggle = { onToggleSubtask?.invoke(sub.id) },
-                                        modifier = Modifier.padding(top = subBoxTop),
-                                    )
-                                    Column(
+                                key(sub.id) {
+                                    val (subBoxTop, subTextTop) = firstLineOpticalOffsets(MaterialTheme.typography.bodySmall.lineHeight, 36.dp, minTextTopPadding = 6.dp)
+                                    Row(
                                         modifier = Modifier
-                                            .weight(1f)
-                                            .padding(top = subTextTop, bottom = subTextTop),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(enabled = onEditSubtask != null) {
+                                                hideKeyboard()
+                                                saveInPlaceIfChanged()
+                                                addingSubtask = false
+                                                newSubtaskDraft = ""
+                                                subtaskFieldCoords = null
+                                                onEditSubtask?.invoke(sub)
+                                            },
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
-                                        Text(
-                                            text = sub.text,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            textDecoration = if (sub.done) TextDecoration.LineThrough else TextDecoration.None,
-                                            color = if (sub.done) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
+                                        SubtaskCheckbox(
+                                            checked = sub.done,
+                                            onToggle = { onToggleSubtask?.invoke(sub.id) },
+                                            modifier = Modifier.padding(top = subBoxTop),
                                         )
-                                        sub.reminder?.compactTime(PlannerEngine.parseDayKey(todayKey))?.let { ReminderBadge(sub, it) }
-                                    }
-                                    if (onDeleteSubtask != null) {
-                                        IconButton(
-                                            onClick = { onDeleteSubtask(sub.id) },
-                                            modifier = Modifier.size(28.dp),
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(top = subTextTop, bottom = subTextTop),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp),
                                         ) {
-                                            Icon(Icons.Rounded.Close, contentDescription = "删除子任务", modifier = Modifier.size(14.dp))
+                                            CompletionTitle(
+                                                text = sub.text,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                done = sub.done,
+                                                color = if (sub.done) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            sub.reminder?.compactTime(PlannerEngine.parseDayKey(todayKey))?.let { ReminderBadge(sub, it) }
+                                        }
+                                        if (onDeleteSubtask != null) {
+                                            IconButton(
+                                                onClick = { onDeleteSubtask(sub.id) },
+                                                modifier = Modifier.size(28.dp),
+                                            ) {
+                                                Icon(Icons.Rounded.Close, contentDescription = "删除子任务", modifier = Modifier.size(14.dp))
+                                            }
                                         }
                                     }
                                 }

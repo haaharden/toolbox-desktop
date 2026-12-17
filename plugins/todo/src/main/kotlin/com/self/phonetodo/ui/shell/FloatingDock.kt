@@ -73,8 +73,8 @@ internal fun AppleFloatingDock(
             val segmentWidth = maxWidth / tabs.size
             val segmentWidthPx = with(density) { segmentWidth.toPx() }
             val thumbTranslationX by animateFloatAsState(
-                targetValue = segmentWidthPx * selectedIdx,
-                animationSpec = TodoMotion.SpringSnappy,
+                targetValue = selectedIdx.toFloat(),
+                animationSpec = TodoMotion.Settle,
                 label = "dockThumbTranslationX",
             )
 
@@ -82,7 +82,7 @@ internal fun AppleFloatingDock(
                 modifier = Modifier
                     .width(segmentWidth)
                     .fillMaxHeight()
-                    .graphicsLayer { translationX = thumbTranslationX }
+                    .graphicsLayer { translationX = thumbTranslationX * segmentWidthPx }
                     .clip(RoundedCornerShape(24.dp))
                     .background(MaterialTheme.colorScheme.primary),
             )
@@ -117,7 +117,7 @@ internal fun AppleFloatingDock(
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            fontWeight = FontWeight.Medium,
                             color = textColor,
                             maxLines = 1,
                             softWrap = false,

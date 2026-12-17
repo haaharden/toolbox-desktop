@@ -1,5 +1,7 @@
 package com.self.toolbox
 
+import androidx.compose.ui.graphics.Color
+import com.self.toolbox.coreui.isToolboxDarkTheme
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -84,7 +86,10 @@ internal fun ToolboxSettingsScreen(
                                     ToolboxThemeMode.SYSTEM to "跟随系统", ToolboxThemeMode.LIGHT to "浅色",
                                     ToolboxThemeMode.DARK to "深色", ToolboxThemeMode.AMOLED to "纯黑",
                                 )
-                                OptionRow(Icons.Rounded.Contrast, "外观", modes, settings.themeMode) { mode ->
+                                OptionRow(
+                                    icon = { AppearanceGlyph(isToolboxDarkTheme(settings.themeMode), it) },
+                                    label = "外观", choices = modes, current = settings.themeMode,
+                                ) { mode ->
                                     onUpdateSettings { it.copy(themeMode = mode) }
                                 }
                                 SettingsDivider()
@@ -93,7 +98,7 @@ internal fun ToolboxSettingsScreen(
                                     else ToolboxRouter.resolveInitialRoute(settings, enabled.map { it.id })
                                 val choices: List<Pair<ResolvedRoute?, String>> = listOf(null to "上次使用", ResolvedRoute.Hub to "插件首页") +
                                     enabled.map { ResolvedRoute.Plugin(it.id) to it.shortLabel }
-                                OptionRow(Icons.Rounded.Launch, "启动时打开", choices, current) { route ->
+                                OptionRow({ Icon(Icons.Rounded.Launch, null, Modifier.size(21.dp), it) }, "启动时打开", choices, current) { route ->
                                     onUpdateSettings {
                                         when (route) {
                                             null -> it.copy(startDestination = ToolboxStartDestination.LAST_PLUGIN)
@@ -156,13 +161,18 @@ internal fun SettingsDivider(start: Int = 50) {
 
 @Composable
 internal fun SettingsLink(icon: ImageVector, label: String, value: String? = null, onClick: () -> Unit) {
+    SettingsLink({ Icon(icon, null, Modifier.size(21.dp), it) }, label, value, onClick)
+}
+
+@Composable
+private fun SettingsLink(icon: @Composable (Color) -> Unit, label: String, value: String?, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick)
             .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val muted = MaterialTheme.colorScheme.onSurfaceVariant
-        Icon(icon, null, Modifier.size(21.dp), tint = muted)
+        icon(muted)
         Spacer(Modifier.width(13.dp))
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         if (value != null) Text(value, style = MaterialTheme.typography.bodyMedium, color = muted)
@@ -172,7 +182,7 @@ internal fun SettingsLink(icon: ImageVector, label: String, value: String? = nul
 }
 
 @Composable
-private fun <T> OptionRow(icon: ImageVector, label: String, choices: List<Pair<T, String>>, current: T, onSelect: (T) -> Unit) {
+private fun <T> OptionRow(icon: @Composable (Color) -> Unit, label: String, choices: List<Pair<T, String>>, current: T, onSelect: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     SettingsLink(icon, label, choices.firstOrNull { it.first == current }?.second) { open = true }
     if (open) AlertDialog(

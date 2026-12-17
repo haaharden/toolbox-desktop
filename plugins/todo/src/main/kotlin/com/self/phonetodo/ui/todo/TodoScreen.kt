@@ -1,12 +1,15 @@
 package com.self.phonetodo.ui.todo
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.runtime.key
+import com.self.phonetodo.ui.components.CompletionTitle
+import com.self.phonetodo.ui.components.FocusGlyph
+import androidx.compose.ui.semantics.Role
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -43,8 +46,6 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.Visibility
@@ -63,19 +64,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -110,7 +108,6 @@ import com.self.phonetodo.ui.theme.habitAccentColor
 import com.self.phonetodo.ui.theme.studioColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.Locale
@@ -160,7 +157,6 @@ internal fun TodoScreen(
     onAddTodoForDay: (String) -> Unit = { selectDay(it); onAddTodo() },
 ) {
     val view = LocalView.current
-    val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
     var showManualEntry by rememberSaveable { mutableStateOf(false) }
@@ -195,8 +191,8 @@ internal fun TodoScreen(
 
     // Sync external range updates (e.g., deep link to Today, or tapping "未来 N") -> pager
     LaunchedEffect(clampedRange) {
-        if (pagerState.currentPage != clampedRange && !pagerState.isScrollInProgress) {
-            pagerState.animateScrollToPage(clampedRange)
+        if (pagerState.currentPage != clampedRange) {
+            pagerState.scrollToPage(clampedRange)
         }
     }
 
@@ -376,7 +372,6 @@ internal fun TodoScreen(
                                 futureCount = futurePending.size,
                                 onGoFuture = {
                                     onRangeChange(2)
-                                    scope.launch { pagerState.animateScrollToPage(2) }
                                 },
                             )
                         } else {
@@ -437,6 +432,7 @@ internal fun TodoScreen(
                             data = rewardData,
                             today = today,
                             onManual = { showManualEntry = true },
+                            manualOpen = showManualEntry,
                             onTrigger = onTriggerManualRule,
                             onOpenRewards = onOpenRewards,
                         )
@@ -897,51 +893,55 @@ private fun TodoGroupPaperCard(
                 )
             }
             topItems.forEachIndexed { idx, task ->
-                if (idx > 0) {
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = colors.outlineVariant,
-                        modifier = Modifier.padding(start = 52.dp, end = 14.dp),
-                    )
-                }
-                val children = childrenByParent[task.id].orEmpty()
-                val surfacedParentTitle = task.parentId?.takeIf { it !in inScopeIds }?.let { byId[it]?.text }
-                TodoPaperRow(
-                    task = task,
-                    isSubtaskRow = false,
-                    surfacedParentTitle = surfacedParentTitle,
-                    effectiveDay = PlannerEngine.effectiveTodoDay(task, byId),
-                    planTitle = task.planId?.let { planTitles[it] },
-                    todayKey = todayKey,
-                    todayDate = todayDate,
-                    range = range,
-                    privacyPeek = privacyPeek,
-                    onEdit = { onEdit(task) },
-                    onToggle = { onToggle(task.id) },
-                    onReschedule = { onReschedule(task) },
-                    onDelete = onDelete?.let { cb -> { cb(task) } },
-                )
-                children.forEach { child ->
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = colors.outlineVariant.copy(alpha = 0.75f),
-                        modifier = Modifier.padding(start = 70.dp, end = 14.dp),
-                    )
+                key(task.id) {
+                    if (idx > 0) {
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = colors.outlineVariant,
+                            modifier = Modifier.padding(start = 52.dp, end = 14.dp),
+                        )
+                    }
+                    val children = childrenByParent[task.id].orEmpty()
+                    val surfacedParentTitle = task.parentId?.takeIf { it !in inScopeIds }?.let { byId[it]?.text }
                     TodoPaperRow(
-                        task = child,
-                        isSubtaskRow = true,
-                        surfacedParentTitle = null,
-                        effectiveDay = PlannerEngine.effectiveTodoDay(child, byId),
-                        planTitle = null,
+                        task = task,
+                        isSubtaskRow = false,
+                        surfacedParentTitle = surfacedParentTitle,
+                        effectiveDay = PlannerEngine.effectiveTodoDay(task, byId),
+                        planTitle = task.planId?.let { planTitles[it] },
                         todayKey = todayKey,
                         todayDate = todayDate,
                         range = range,
                         privacyPeek = privacyPeek,
-                        onEdit = { onEdit(child) },
-                        onToggle = { onToggle(child.id) },
-                        onReschedule = { onReschedule(child) },
-                        onDelete = onDelete?.let { cb -> { cb(child) } },
+                        onEdit = { onEdit(task) },
+                        onToggle = { onToggle(task.id) },
+                        onReschedule = { onReschedule(task) },
+                        onDelete = onDelete?.let { cb -> { cb(task) } },
                     )
+                    children.forEach { child ->
+                        key(child.id) {
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = colors.outlineVariant.copy(alpha = 0.75f),
+                                modifier = Modifier.padding(start = 70.dp, end = 14.dp),
+                            )
+                            TodoPaperRow(
+                                task = child,
+                                isSubtaskRow = true,
+                                surfacedParentTitle = null,
+                                effectiveDay = PlannerEngine.effectiveTodoDay(child, byId),
+                                planTitle = null,
+                                todayKey = todayKey,
+                                todayDate = todayDate,
+                                range = range,
+                                privacyPeek = privacyPeek,
+                                onEdit = { onEdit(child) },
+                                onToggle = { onToggle(child.id) },
+                                onReschedule = { onReschedule(child) },
+                                onDelete = onDelete?.let { cb -> { cb(child) } },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1042,11 +1042,11 @@ private fun TodoPaperRow(
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             val displayTaskText = if (privacyPeek) maskTodoPreview(task.text) else task.text
-            Text(
+            CompletionTitle(
                 text = displayTaskText,
                 style = titleStyle,
                 color = if (task.done) colors.onSurfaceVariant.copy(alpha = 0.60f) else colors.onSurface,
-                textDecoration = if (task.done) TextDecoration.LineThrough else TextDecoration.None,
+                done = task.done,
             )
 
             if (!surfacedParentTitle.isNullOrBlank()) {
@@ -1258,28 +1258,30 @@ private fun CollapsibleCompletedCard(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
                     completed.forEachIndexed { idx, task ->
-                        if (idx > 0) {
-                            HorizontalDivider(
-                                thickness = 0.5.dp,
-                                color = colors.outlineVariant,
-                                modifier = Modifier.padding(start = 52.dp, end = 14.dp),
+                        key(task.id) {
+                            if (idx > 0) {
+                                HorizontalDivider(
+                                    thickness = 0.5.dp,
+                                    color = colors.outlineVariant,
+                                    modifier = Modifier.padding(start = 52.dp, end = 14.dp),
+                                )
+                            }
+                            TodoPaperRow(
+                                task = task,
+                                isSubtaskRow = false,
+                                surfacedParentTitle = task.parentId?.let { byId[it]?.text },
+                                effectiveDay = PlannerEngine.effectiveTodoDay(task, byId),
+                                planTitle = task.planId?.let { planTitles[it] },
+                                todayKey = todayKey,
+                                todayDate = todayDate,
+                                range = 0,
+                                privacyPeek = privacyPeek,
+                                onEdit = { onEdit(task) },
+                                onToggle = { onToggle(task.id) },
+                                onReschedule = { onReschedule(task) },
+                                onDelete = null,
                             )
                         }
-                        TodoPaperRow(
-                            task = task,
-                            isSubtaskRow = false,
-                            surfacedParentTitle = task.parentId?.let { byId[it]?.text },
-                            effectiveDay = PlannerEngine.effectiveTodoDay(task, byId),
-                            planTitle = task.planId?.let { planTitles[it] },
-                            todayKey = todayKey,
-                            todayDate = todayDate,
-                            range = 0,
-                            privacyPeek = privacyPeek,
-                            onEdit = { onEdit(task) },
-                            onToggle = { onToggle(task.id) },
-                            onReschedule = { onReschedule(task) },
-                            onDelete = null,
-                        )
                     }
                 }
             }
@@ -1377,90 +1379,92 @@ private fun DailyHabitsCard(
             } else {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     habits.forEachIndexed { idx, habit ->
-                        if (idx > 0) {
-                            HorizontalDivider(
-                                thickness = 0.5.dp,
-                                color = colors.outlineVariant,
-                                modifier = Modifier.padding(start = 52.dp, end = 14.dp),
-                            )
-                        }
-                        val checked = PlannerEngine.isHabitDoneOnDay(habit, todayKey)
-                        val accent = habitAccentColor(habit.color, studio.isDark, colors.primary)
-                        val streak = remember(habit, todayKey) { PlannerEngine.habitStreak(habit, todayKey) }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    if (!checked) TodoHaptics.confirm(view) else TodoHaptics.tick(view)
-                                    onToggleHabit(habit.id, todayKey)
-                                }
-                                .padding(start = 8.dp, end = 12.dp, top = 2.dp, bottom = 2.dp),
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            AnimatedTodoCheckbox(
-                                checked = checked,
-                                checkedFillColor = accent,
-                                checkmarkColor = contrastForegroundOn(accent),
-                                uncheckedBorderColor = accent.copy(alpha = 0.72f),
-                                onToggle = { onToggleHabit(habit.id, todayKey) },
-                                modifier = Modifier.padding(top = boxTop),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(top = textTop, bottom = textBottom),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(
-                                    text = if (privacyPeek) maskTodoPreview(habit.name) else habit.name,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = if (checked) colors.onSurfaceVariant.copy(alpha = 0.60f) else colors.onSurface,
-                                    textDecoration = if (checked) TextDecoration.LineThrough else TextDecoration.None,
+                        key(habit.id, todayKey) {
+                            if (idx > 0) {
+                                HorizontalDivider(
+                                    thickness = 0.5.dp,
+                                    color = colors.outlineVariant,
+                                    modifier = Modifier.padding(start = 52.dp, end = 14.dp),
                                 )
-                                val hasBadges = streak > 0 || habit.rewardPoints != 0 || habit.frequencyKind == com.self.phonetodo.model.HabitFrequencyKind.WEEKLY_COUNT
-                                if (hasBadges) {
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        if (habit.frequencyKind == com.self.phonetodo.model.HabitFrequencyKind.WEEKLY_COUNT) {
-                                            val chip = PlannerEngine.habitStatusChip(habit, todayKey)
-                                            MetaPill(
-                                                text = chip.text,
-                                                fgColor = if (chip.met) studio.success else colors.onSurfaceVariant,
-                                                bgColor = if (chip.met) studio.success.copy(alpha = 0.14f) else studio.surfaceSubtle,
-                                            )
-                                        } else if (streak > 0) {
-                                            MetaPill(
-                                                text = "连打 ${streak}天",
-                                                fgColor = studio.terracotta,
-                                                bgColor = studio.terracotta.copy(alpha = if (studio.isDark) 0.18f else 0.10f),
-                                                leadingIcon = Icons.Rounded.LocalFireDepartment,
-                                            )
-                                        }
-                                        if (habit.rewardPoints != 0) {
-                                            val pos = habit.rewardPoints > 0
-                                            val ptColor = if (pos) studio.success else studio.danger
-                                            MetaPill(
-                                                text = (if (pos) "+" else "") + "${habit.rewardPoints} 分",
-                                                fgColor = ptColor,
-                                                bgColor = ptColor.copy(alpha = if (studio.isDark) 0.18f else 0.10f),
-                                            )
+                            }
+                            val checked = PlannerEngine.isHabitDoneOnDay(habit, todayKey)
+                            val accent = habitAccentColor(habit.color, studio.isDark, colors.primary)
+                            val streak = remember(habit, todayKey) { PlannerEngine.habitStreak(habit, todayKey) }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (!checked) TodoHaptics.confirm(view) else TodoHaptics.tick(view)
+                                        onToggleHabit(habit.id, todayKey)
+                                    }
+                                    .padding(start = 8.dp, end = 12.dp, top = 2.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                AnimatedTodoCheckbox(
+                                    checked = checked,
+                                    checkedFillColor = accent,
+                                    checkmarkColor = contrastForegroundOn(accent),
+                                    uncheckedBorderColor = accent.copy(alpha = 0.72f),
+                                    onToggle = { onToggleHabit(habit.id, todayKey) },
+                                    modifier = Modifier.padding(top = boxTop),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(top = textTop, bottom = textBottom),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    CompletionTitle(
+                                        text = if (privacyPeek) maskTodoPreview(habit.name) else habit.name,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = if (checked) colors.onSurfaceVariant.copy(alpha = 0.60f) else colors.onSurface,
+                                        done = checked,
+                                    )
+                                    val hasBadges = streak > 0 || habit.rewardPoints != 0 || habit.frequencyKind == com.self.phonetodo.model.HabitFrequencyKind.WEEKLY_COUNT
+                                    if (hasBadges) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            if (habit.frequencyKind == com.self.phonetodo.model.HabitFrequencyKind.WEEKLY_COUNT) {
+                                                val chip = PlannerEngine.habitStatusChip(habit, todayKey)
+                                                MetaPill(
+                                                    text = chip.text,
+                                                    fgColor = if (chip.met) studio.success else colors.onSurfaceVariant,
+                                                    bgColor = if (chip.met) studio.success.copy(alpha = 0.14f) else studio.surfaceSubtle,
+                                                )
+                                            } else if (streak > 0) {
+                                                MetaPill(
+                                                    text = "连打 ${streak}天",
+                                                    fgColor = studio.terracotta,
+                                                    bgColor = studio.terracotta.copy(alpha = if (studio.isDark) 0.18f else 0.10f),
+                                                    leadingIcon = Icons.Rounded.LocalFireDepartment,
+                                                )
+                                            }
+                                            if (habit.rewardPoints != 0) {
+                                                val pos = habit.rewardPoints > 0
+                                                val ptColor = if (pos) studio.success else studio.danger
+                                                MetaPill(
+                                                    text = (if (pos) "+" else "") + "${habit.rewardPoints} 分",
+                                                    fgColor = ptColor,
+                                                    bgColor = ptColor.copy(alpha = if (studio.isDark) 0.18f else 0.10f),
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            Box(modifier = Modifier.padding(top = (textTop - 3.dp).coerceAtLeast(4.dp))) {
-                                CompactTimePill(
-                                    value = habit.reminderTime,
-                                    onChange = { next -> onUpdateHabitReminder(habit, next) },
-                                    emptyLabel = "设提醒",
-                                    dialogTitle = if (privacyPeek) "打卡提醒" else "${habit.name} 提醒时间",
-                                    defaultHour = 9,
-                                    defaultMinute = 0,
-                                )
+                                Box(modifier = Modifier.padding(top = (textTop - 3.dp).coerceAtLeast(4.dp))) {
+                                    CompactTimePill(
+                                        value = habit.reminderTime,
+                                        onChange = { next -> onUpdateHabitReminder(habit, next) },
+                                        emptyLabel = "设提醒",
+                                        dialogTitle = if (privacyPeek) "打卡提醒" else "${habit.name} 提醒时间",
+                                        defaultHour = 9,
+                                        defaultMinute = 0,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1495,21 +1499,6 @@ private fun FocusControlCard(
     val monthTotal = tracker.monthSeconds + seconds
     val projectedPoints = (todayTotal / 60L) * tracker.pointsPerMinute
 
-    val pulseAlpha = if (running) {
-        val transition = rememberInfiniteTransition(label = "focusPulse")
-        transition.animateFloat(
-            initialValue = 0.35f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(850),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "focusDotAlpha",
-        ).value
-    } else {
-        1f
-    }
-
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = colors.surface,
@@ -1539,7 +1528,6 @@ private fun FocusControlCard(
                         Box(
                             modifier = Modifier
                                 .size(8.dp)
-                                .alpha(pulseAlpha)
                                 .clip(CircleShape)
                                 .background(studio.terracotta),
                         )
@@ -1585,6 +1573,11 @@ private fun FocusControlCard(
                 )
             }
 
+            val timerStyle = MaterialTheme.typography.labelLarge.copy(
+                fontFeatureSettings = "tnum", fontWeight = FontWeight.SemiBold,
+            )
+            val measurer = rememberTextMeasurer()
+            val minLabelPx = remember(measurer, timerStyle) { measurer.measure("开始专注", timerStyle).size.width }
             val btnBg = if (running) studio.terracotta else colors.primary
             val btnFg = if (running) contrastForegroundOn(studio.terracotta) else colors.onPrimary
             Surface(
@@ -1593,7 +1586,7 @@ private fun FocusControlCard(
                 contentColor = btnFg,
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable {
+                    .clickable(role = Role.Button, onClickLabel = if (running) "停止专注" else "开始专注") {
                         TodoHaptics.confirm(view)
                         onToggle(if (running) seconds else null)
                     },
@@ -1603,20 +1596,16 @@ private fun FocusControlCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Icon(
-                        imageVector = if (running) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = btnFg,
-                        modifier = Modifier.size(16.dp),
-                    )
+                    FocusGlyph(running, btnFg)
                     Text(
                         text = if (running) {
                             String.format(Locale.ROOT, "%d:%02d", seconds / 60L, seconds % 60L)
                         } else {
                             "开始专注"
                         },
-                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.SemiBold,
+                        style = timerStyle,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.widthIn(min = with(LocalDensity.current) { minLabelPx.toDp() }),
                         color = btnFg,
                     )
                 }

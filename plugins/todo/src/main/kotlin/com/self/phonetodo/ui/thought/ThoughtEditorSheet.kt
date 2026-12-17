@@ -1,5 +1,7 @@
 package com.self.phonetodo.ui.thought
 
+import com.self.phonetodo.ui.components.PinGlyph
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,7 +28,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -47,7 +48,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -279,13 +279,7 @@ fun ThoughtEditorSheet(
                             )
                         },
                         leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.PushPin,
-                                contentDescription = null,
-                                modifier = Modifier
-                                    .size(15.dp)
-                                    .graphicsLayer { rotationZ = 35f },
-                            )
+                            PinGlyph(pinned, LocalContentColor.current, Modifier.size(15.dp))
                         },
                     )
 

@@ -1,5 +1,7 @@
 package com.self.phonetodo.ui.reward
 
+import com.self.phonetodo.ui.components.AddGlyph
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,7 +15,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -45,6 +46,7 @@ internal fun QuickScoreSection(
     onManual: () -> Unit,
     onTrigger: (RewardRule) -> Unit,
     onOpenRewards: () -> Unit,
+    manualOpen: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
@@ -78,29 +80,31 @@ internal fun QuickScoreSection(
                     color = colors.onSurface,
                     modifier = Modifier.semantics { heading() },
                 )
-                Surface(
-                    shape = CircleShape,
-                    color = studio.success.copy(alpha = if (studio.isDark) 0.16f else 0.10f),
-                    contentColor = studio.success,
-                    modifier = Modifier.applePress(onClick = onOpenRewards).semantics {
-                        role = Role.Button
-                        contentDescription = "余额 $balance 分，查看积分"
-                    },
-                ) {
-                    Row(
-                        Modifier.padding(start = 8.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(1.dp),
+                Box(Modifier.weight(1f)) {
+                    Surface(
+                        shape = CircleShape,
+                        color = studio.success.copy(alpha = if (studio.isDark) 0.16f else 0.10f),
+                        contentColor = studio.success,
+                        modifier = Modifier.applePress(onClick = onOpenRewards).semantics {
+                            role = Role.Button
+                            contentDescription = "余额 $balance 分，查看积分"
+                        },
                     ) {
-                        Text(
-                            "$balance 分",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(13.dp))
+                        Row(
+                            Modifier.padding(start = 8.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            RollingPoints(
+                                balance,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                suffix = " 分",
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(13.dp))
+                        }
                     }
                 }
-                Spacer(Modifier.weight(1f))
                 Surface(
                     shape = RoundedCornerShape(9.dp),
                     color = studio.terracotta.copy(alpha = if (studio.isDark) 0.18f else 0.10f),
@@ -113,7 +117,7 @@ internal fun QuickScoreSection(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
-                        Icon(Icons.Rounded.Add, null, Modifier.size(13.dp))
+                        AddGlyph(manualOpen, null, Modifier.size(13.dp))
                         Text("自定义", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                     }
                 }
@@ -173,7 +177,7 @@ private fun RuleScoreTile(
     Surface(
         modifier = modifier
             .height(42.dp)
-            .applePress(enabled = !atLimit, hapticTick = false) {
+            .applePress(enabled = !atLimit, scaleDown = .945f, hapticTick = false) {
                 TodoHaptics.confirm(view)
                 onTrigger(rule)
             }

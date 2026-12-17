@@ -1,5 +1,12 @@
 package com.self.phonetodo.ui.plan
 
+import com.self.phonetodo.ui.components.CompletionTitle
+import com.self.phonetodo.ui.components.AddGlyph
+import com.self.phonetodo.ui.components.TodoMotion
+import com.self.phonetodo.ui.components.PinDrawing
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.semantics.Role
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -30,7 +37,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.self.phonetodo.domain.PlanMove
@@ -80,6 +86,7 @@ internal fun PlanBoard(
     var manager by remember { mutableStateOf<LaneId?>(null) }
     var reveal by remember { mutableStateOf<PlanRowId?>(null) }
     var highlight by remember { mutableStateOf<PlanRowId?>(null) }
+    val landing = remember { Animatable(0f) }
     var undo by remember { mutableStateOf<PlanMoveUndo?>(null) }
     var feedback by remember { mutableStateOf("") }
 
@@ -124,8 +131,12 @@ internal fun PlanBoard(
         if (item == null || item.offset < 0 || item.offset + item.size > info.viewportEndOffset - item.size) {
             scroll.scrollToItem(index)
         }
+        landing.snapTo(1f)
         highlight = row
         reveal = null
+    }
+    LaunchedEffect(highlight, reveal) {
+        if (highlight != null && reveal == null) landing.animateTo(0f, TodoMotion.Settle)
     }
     LaunchedEffect(highlight) {
         if (highlight != null) { delay(1250); highlight = null }
@@ -147,6 +158,7 @@ internal fun PlanBoard(
                             val lane = lanes.getValue(key)
                             PeriodCell(
                                 cell, lane, lanes.getValue(key.opposite()), originals, drag, highlight, actions,
+                                landing = { landing.value },
                                 isCollapsed = { collapse[it] ?: (lane.byId[it.id]?.isTheme == false && !expandSubplans) },
                                 toggle = { id, next -> collapse[id] = next },
                                 moveMenu = { menu = it }, manage = { manager = key }, jump = { reveal = it },
@@ -226,6 +238,7 @@ private fun PeriodCell(
     drag: PlanDrag,
     highlight: PlanRowId?,
     actions: PlanActions,
+    landing: () -> Float,
     isCollapsed: (PlanRowId) -> Boolean,
     toggle: (PlanRowId, Boolean) -> Unit,
     moveMenu: (PlanRowId) -> Unit,
@@ -266,7 +279,7 @@ private fun PeriodCell(
                 }
             } else Box {
                 var show by remember { mutableStateOf(false) }
-                SmallAction(Icons.Rounded.Add, "添加${key.label}主题或规划") { show = true }
+                SmallAction(Icons.Rounded.Add, "添加${key.label}主题或规划", open = show) { show = true }
                 DropdownMenu(expanded = show, onDismissRequest = { show = false }) {
                     DropdownMenuItem(text = { Text("新建主题") }, onClick = { show = false; add(null, true) })
                     DropdownMenuItem(text = { Text("新建自由规划") }, onClick = { show = false; add(null, false) })
@@ -281,7 +294,10 @@ private fun PeriodCell(
             val original = originals.getValue(plan.id)
             val children = lane.children[plan.id].orEmpty()
             BoardRow(
-                row = row, lane = key, modifier = modifier,
+                row = row, lane = key,
+                modifier = if (highlight == id && !active) modifier.graphicsLayer {
+                    translationY = -3.dp.toPx() * landing()
+                } else modifier,
                 shared = plan.isTheme && other.byId[plan.id]?.isTheme == true,
                 selected = highlight == id || drag.source == id ||
                     (drop?.kind == DropKind.INTO && drop.move.parentId == plan.id),
@@ -311,12 +327,18 @@ private fun PeriodCell(
 }
 
 @Composable
-private fun SmallAction(icon: ImageVector, label: String, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant, onClick: () -> Unit) {
+private fun SmallAction(
+    icon: ImageVector, label: String,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant, open: Boolean = false, onClick: () -> Unit,
+) {
     val interaction = remember { MutableInteractionSource() }
     val hover by interaction.collectIsHoveredAsState()
-    Box(Modifier.size(28.dp, 34.dp).clickable(interaction, indication = null, onClick = onClick),
+    val color by animateColorAsState(if (hover) MaterialTheme.studioColors.terracotta else tint,
+        tween(100), label = "hover")
+    Box(Modifier.size(28.dp, 34.dp).clickable(interaction, indication = null, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center) {
-        Icon(icon, label, Modifier.size(17.dp), if (hover) MaterialTheme.studioColors.terracotta else tint)
+        if (icon == Icons.Rounded.Add) AddGlyph(open, label, Modifier.size(17.dp), color)
+        else Icon(icon, label, Modifier.size(17.dp), color)
     }
 }
 
@@ -365,7 +387,7 @@ private fun BoardRow(
             drawLine(line, Offset(x, mid), Offset(x + step, mid), stroke)
         }.padding(start = shift.dp), verticalAlignment = Alignment.CenterVertically) {
         if (theme) {
-            val rotation by animateFloatAsState(if (collapsed || childCount == 0) 0f else 90f, tween(150), label = "branch")
+            val rotation by animateFloatAsState(if (collapsed || childCount == 0) 0f else 90f, TodoMotion.Settle, label = "branch")
             Box(Modifier.size(if (compact) 21.dp else 28.dp, 36.dp)
                 .clickable(enabled = childCount > 0, onClick = onToggle), contentAlignment = Alignment.Center) {
                 Icon(if (childCount == 0) Icons.Rounded.FiberManualRecord else Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -376,14 +398,20 @@ private fun BoardRow(
         } else SubtaskCheckbox(done, onDone, Modifier.width(if (compact) 25.dp else 32.dp))
         Column(Modifier.weight(1f).clickable(remember { MutableInteractionSource() }, indication = null, onClick = onEdit)
             .padding(vertical = 5.dp)) {
-            Text(plan.title, color = textColor, style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+            CompletionTitle(plan.title, done, color = textColor, style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
                 fontWeight = if (theme) FontWeight.SemiBold else FontWeight.Normal, maxLines = if (compact) 3 else 2,
-                textDecoration = if (done) TextDecoration.LineThrough else null, overflow = TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.background(if (selected) studio.terracotta.copy(alpha = .12f) else Color.Transparent, RoundedCornerShape(5.dp)))
             if (!theme && plan.note.isNotBlank()) Text(plan.note, style = MaterialTheme.typography.labelSmall,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant)
             if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-            if (pinned) Text("已置顶", style = MaterialTheme.typography.labelSmall, color = studio.terracotta)
+            if (theme && row.depth == 0) {
+                val pin = animateFloatAsState(if (pinned) 1f else 0f, TodoMotion.Settle, label = "theme pin")
+                if (pinned) Row(verticalAlignment = Alignment.CenterVertically) {
+                    PinDrawing({ pin.value }, studio.terracotta, Modifier.size(13.dp))
+                    Text("已置顶", style = MaterialTheme.typography.labelSmall, color = studio.terracotta)
+                }
+            }
         }
         if (!theme && childCount > 0) Text("$childCount", Modifier.clickable(onClick = onToggle).padding(4.dp))
         if (shared) SmallAction(if (compact) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,

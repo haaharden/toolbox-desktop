@@ -1,5 +1,6 @@
 package com.self.toolbox
 
+import com.self.toolbox.coreui.SyncGlyph
 import android.accounts.AccountManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -11,7 +12,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.*
@@ -81,7 +81,19 @@ internal fun DriveAccountRow(state: CloudState, onClick: (() -> Unit)? = null, a
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(40.dp).background(ext.warmSurface, CircleShape), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.CloudQueue, null, tint = ext.warm, modifier = Modifier.size(23.dp))
+            val busy = (state.busy != null && state.busy != "正在登录") || state.exporting != null
+            val failed = state.needsRetry || state.needsLogin || state.pendingExports.any { it.detailError != null }
+            val success = state.shortStatus() == "已同步"
+            SyncGlyph(
+                busy = busy, cloud = true, success = success, failed = failed,
+                tint = when {
+                    busy -> ext.warm
+                    failed -> colors.error
+                    success -> ext.success
+                    else -> ext.warm
+                },
+                modifier = Modifier.size(23.dp),
+            )
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {

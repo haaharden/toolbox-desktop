@@ -1,5 +1,7 @@
 package com.self.phonetodo.ui.shell
 
+import com.self.phonetodo.ui.components.AddGlyph
+import com.self.phonetodo.ui.reward.RollingPoints
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Tune
@@ -52,6 +53,7 @@ internal data class TopBarState(
     val thoughtPagerProgress: Float,
     val todayFormatted: String,
     val rewardBalance: Int,
+    val addingTodo: Boolean = false,
 )
 
 @Composable
@@ -134,7 +136,7 @@ internal fun TodoMainTopBar(
                         },
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Add, contentDescription = "新建待办", modifier = Modifier.size(18.dp))
+                        AddGlyph(state.addingTodo, "新建待办")
                     }
                 }
             }
@@ -276,11 +278,10 @@ internal fun TodoMainTopBar(
                         color = colors.onBackground,
                         maxLines = 1,
                     )
-                    Text(
-                        text = "余额 ${state.rewardBalance} 分",
+                    RollingPoints(
+                        value = state.rewardBalance, prefix = "余额 ", suffix = " 分",
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.onSurfaceVariant,
-                        maxLines = 1,
                     )
                 }
                 IconButton(

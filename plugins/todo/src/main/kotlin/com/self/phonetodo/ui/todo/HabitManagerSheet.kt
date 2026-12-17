@@ -1,5 +1,15 @@
 package com.self.phonetodo.ui.todo
 
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import com.self.toolbox.coreui.drawTick
+import com.self.toolbox.coreui.GlyphCanvas
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -526,15 +536,15 @@ fun HabitManagerScreen(
                                         val isFuture = PlannerEngine.parseDayKey(dk).isAfter(todayDate)
                                         val isScheduled = PlannerEngine.isHabitScheduledOnDay(habit, dk)
                                         val canTap = done || (!habit.archived && !isFuture && isScheduled)
+                                        val progress by animateFloatAsState(if (done) 1f else 0f, tween(210), label = "habit")
+                                        val ink = contrastForegroundOn(accent)
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(32.dp)
                                                 .alpha(if (canTap) 1f else 0.36f)
                                                 .clip(RoundedCornerShape(9.dp))
-                                                .background(
-                                                    if (done) accent else studio.surfaceSubtle,
-                                                )
+                                                .background(lerp(studio.surfaceSubtle, accent, progress))
                                                 .then(
                                                     if (isToday && !done && canTap) {
                                                         Modifier.border(1.dp, accent.copy(alpha = 0.75f), RoundedCornerShape(9.dp))
@@ -544,7 +554,8 @@ fun HabitManagerScreen(
                                                         Modifier
                                                     },
                                                 )
-                                                .clickable(enabled = canTap) {
+                                                .semantics { contentDescription = dk }
+                                                .toggleable(value = done, enabled = canTap, role = Role.Checkbox) {
                                                     TodoHaptics.tick(view)
                                                     onToggleHabitCheck(habit.id, dk)
                                                 },
@@ -554,12 +565,15 @@ fun HabitManagerScreen(
                                                 text = dayLetters[idx],
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = if (done || isToday) FontWeight.SemiBold else FontWeight.Normal,
-                                                color = if (done) {
-                                                    contrastForegroundOn(accent)
-                                                } else {
-                                                    colors.onSurfaceVariant
+                                                color = lerp(colors.onSurfaceVariant, ink, progress),
+                                                modifier = Modifier.graphicsLayer {
+                                                    scaleX = 1f - .32f * progress * (1f - progress)
+                                                    scaleY = scaleX
                                                 },
                                             )
+                                            GlyphCanvas(Modifier.align(Alignment.TopEnd).size(10.dp)) {
+                                                drawTick(progress, ink)
+                                            }
                                         }
                                     }
                                 }

@@ -1,5 +1,6 @@
 package com.self.phonetodo.ui.plan
 
+import com.self.phonetodo.ui.components.CompletionTitle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -54,7 +55,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -398,51 +398,53 @@ internal fun PlanScreenContent(
                         if (draftPool.isNotEmpty()) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 draftPool.forEach { draft ->
-                                    val done = draft.isCompleted()
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable {
-                                                TodoHaptics.tap(view)
-                                                onOpenPlanEditor(draft, "now")
-                                            }
-                                            .padding(horizontal = 2.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        AnimatedTodoCheckbox(
-                                            checked = done,
-                                            checkedFillColor = studio.success,
-                                            checkmarkColor = contrastForegroundOn(studio.success),
-                                            uncheckedBorderColor = colors.outline,
-                                            onToggle = { onToggleDone(draft.id) },
-                                        )
-                                        Text(
-                                            text = draft.title,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = if (done) colors.onSurfaceVariant.copy(alpha = 0.6f) else colors.onSurface,
-                                            textDecoration = if (done) TextDecoration.LineThrough else TextDecoration.None,
+                                    key(draft.id) {
+                                        val done = draft.isCompleted()
+                                        Row(
                                             modifier = Modifier
-                                                .weight(1f)
-                                                .padding(horizontal = 4.dp),
-                                        )
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = studio.terracotta.copy(alpha = if (studio.isDark) 0.18f else 0.11f),
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
                                                 .clickable {
                                                     TodoHaptics.tap(view)
-                                                    mountingPlan = draft
-                                                },
+                                                    onOpenPlanEditor(draft, "now")
+                                                }
+                                                .padding(horizontal = 2.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            Text(
-                                                text = "挂入",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = studio.terracotta,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                            AnimatedTodoCheckbox(
+                                                checked = done,
+                                                checkedFillColor = studio.success,
+                                                checkmarkColor = contrastForegroundOn(studio.success),
+                                                uncheckedBorderColor = colors.outline,
+                                                onToggle = { onToggleDone(draft.id) },
                                             )
+                                            CompletionTitle(
+                                                text = draft.title,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = if (done) colors.onSurfaceVariant.copy(alpha = 0.6f) else colors.onSurface,
+                                                done = done,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(horizontal = 4.dp),
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = studio.terracotta.copy(alpha = if (studio.isDark) 0.18f else 0.11f),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .clickable {
+                                                        TodoHaptics.tap(view)
+                                                        mountingPlan = draft
+                                                    },
+                                            ) {
+                                                Text(
+                                                    text = "挂入",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = studio.terracotta,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -990,39 +992,41 @@ internal fun PlanEditorSheet(
                             }
 
                             milestones.forEach { ms ->
-                                val (msBoxTop, msTextTop) = firstLineOpticalOffsets(MaterialTheme.typography.bodySmall.lineHeight, 36.dp, minTextTopPadding = 6.dp)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.Top,
-                                ) {
-                                    SubtaskCheckbox(
-                                        checked = ms.done,
-                                        onToggle = {
-                                            milestones = milestones.map {
-                                                if (it.id == ms.id) it.copy(done = !it.done) else it
-                                            }
-                                        },
-                                        modifier = Modifier.padding(top = msBoxTop),
-                                    )
-                                    Text(
-                                        text = ms.title,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (ms.done) colors.onSurfaceVariant.copy(alpha = 0.6f) else colors.onSurface,
-                                        textDecoration = if (ms.done) TextDecoration.LineThrough else TextDecoration.None,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .padding(top = msTextTop, bottom = msTextTop),
-                                    )
-                                    IconButton(
-                                        onClick = { milestones = milestones.filterNot { it.id == ms.id } },
-                                        modifier = Modifier.size(28.dp),
+                                key(ms.id) {
+                                    val (msBoxTop, msTextTop) = firstLineOpticalOffsets(MaterialTheme.typography.bodySmall.lineHeight, 36.dp, minTextTopPadding = 6.dp)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.Top,
                                     ) {
-                                        Icon(
-                                            Icons.Rounded.Close,
-                                            contentDescription = "删除里程碑",
-                                            tint = colors.onSurfaceVariant,
-                                            modifier = Modifier.size(14.dp),
+                                        SubtaskCheckbox(
+                                            checked = ms.done,
+                                            onToggle = {
+                                                milestones = milestones.map {
+                                                    if (it.id == ms.id) it.copy(done = !it.done) else it
+                                                }
+                                            },
+                                            modifier = Modifier.padding(top = msBoxTop),
                                         )
+                                        CompletionTitle(
+                                            text = ms.title,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (ms.done) colors.onSurfaceVariant.copy(alpha = 0.6f) else colors.onSurface,
+                                            done = ms.done,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(top = msTextTop, bottom = msTextTop),
+                                        )
+                                        IconButton(
+                                            onClick = { milestones = milestones.filterNot { it.id == ms.id } },
+                                            modifier = Modifier.size(28.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Close,
+                                                contentDescription = "删除里程碑",
+                                                tint = colors.onSurfaceVariant,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }

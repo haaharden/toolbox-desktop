@@ -1,13 +1,11 @@
 package com.self.phonetodo.ui.meals
 
+import com.self.phonetodo.ui.components.AddGlyph
+import com.self.toolbox.coreui.SyncGlyph
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,7 +27,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
@@ -141,8 +138,8 @@ internal fun MealsScreenContent(
             }
     }
     LaunchedEffect(clampedTab) {
-        if (pagerState.currentPage != clampedTab && !pagerState.isScrollInProgress) {
-            pagerState.animateScrollToPage(clampedTab)
+        if (pagerState.currentPage != clampedTab) {
+            pagerState.scrollToPage(clampedTab)
         }
     }
 
@@ -190,15 +187,6 @@ internal fun MealsScreenContent(
                         }
 
                         item(key = "meals_action_bar") {
-                            val spinAngle = if (isSyncing) {
-                                rememberInfiniteTransition(label = "mealSyncSpin").animateFloat(
-                                    initialValue = 0f,
-                                    targetValue = 360f,
-                                    animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
-                                    label = "mealSpinAngle",
-                                ).value
-                            } else 0f
-
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -207,6 +195,7 @@ internal fun MealsScreenContent(
                                 MealChip(
                                     label = "记饮食",
                                     icon = Icons.Rounded.Add,
+                                    adding = choosingMeal,
                                     containerColor = studio.terracotta.copy(alpha = if (studio.isDark) 0.20f else 0.12f),
                                     contentColor = studio.terracotta,
                                     borderColor = studio.terracotta.copy(alpha = 0.28f),
@@ -234,7 +223,7 @@ internal fun MealsScreenContent(
                                     contentDescription = "同步已开启的分组",
                                     tint = if (isSyncing) colors.primary else colors.onSurfaceVariant,
                                     enabled = !isSyncing,
-                                    rotation = spinAngle,
+                                    syncing = isSyncing,
                                     onClick = { TodoHaptics.tap(view); onSyncNow(selectedDateKey) },
                                 )
                                 MealIconButton(
@@ -851,6 +840,7 @@ internal fun MealChip(
     horizontalPadding: Dp = 8.dp,
     verticalPadding: Dp = 4.dp,
     iconSize: Dp = 13.dp,
+    adding: Boolean? = null,
     bold: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
@@ -868,7 +858,8 @@ internal fun MealChip(
             horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            icon?.let { Icon(it, null, tint = iconTint, modifier = Modifier.size(iconSize)) }
+            if (adding != null) AddGlyph(adding, null, Modifier.size(iconSize), iconTint)
+            else icon?.let { Icon(it, null, tint = iconTint, modifier = Modifier.size(iconSize)) }
             Text(
                 text = label,
                 style = if (verticalPadding >= 7.dp) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelSmall,
@@ -887,7 +878,7 @@ private fun MealIconButton(
     contentDescription: String,
     tint: Color,
     enabled: Boolean = true,
-    rotation: Float = 0f,
+    syncing: Boolean? = null,
     onClick: () -> Unit,
 ) {
     Surface(
@@ -897,7 +888,11 @@ private fun MealIconButton(
         modifier = Modifier.size(34.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled, onClick = onClick),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription, tint = tint, modifier = Modifier.size(17.dp).graphicsLayer { rotationZ = rotation })
+            if (syncing != null) {
+                SyncGlyph(syncing, tint, Modifier.size(17.dp).semantics {
+                    this.contentDescription = if (syncing) "同步中" else contentDescription
+                })
+            } else Icon(icon, contentDescription, tint = tint, modifier = Modifier.size(17.dp))
         }
     }
 }

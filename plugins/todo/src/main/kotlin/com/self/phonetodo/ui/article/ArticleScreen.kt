@@ -1,5 +1,10 @@
 package com.self.phonetodo.ui.article
 
+import com.self.phonetodo.ui.components.ReadGlyph
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -32,7 +37,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -266,6 +270,10 @@ fun ArticleScreen(
             ) {
                 ArticleFilter.entries.forEach { f ->
                     val selected = filter == f
+                    val ink by animateColorAsState(if (selected) colors.onPrimary else colors.onSurfaceVariant,
+                        tween(150), label = "filter text")
+                    val fill by animateColorAsState(if (selected) colors.primary else colors.primary.copy(alpha = 0f),
+                        tween(150), label = "filter")
                     val count = when (f) {
                         ArticleFilter.ALL -> articles.size
                         ArticleFilter.UNREAD -> articles.count { !it.read }
@@ -273,14 +281,14 @@ fun ArticleScreen(
                     }
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = if (selected) colors.primary else Color.Transparent,
+                        color = fill,
                         border = BorderStroke(
                             0.5.dp,
                             if (selected) colors.primary else colors.outlineVariant.copy(alpha = 0.72f),
                         ),
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .clickable {
+                            .selectable(selected, role = Role.Tab) {
                                 TodoHaptics.tick(view)
                                 filter = f
                             },
@@ -288,8 +296,8 @@ fun ArticleScreen(
                         Text(
                             text = "${f.label} $count",
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) colors.onPrimary else colors.onSurfaceVariant,
+                            fontWeight = FontWeight.Medium,
+                            color = ink,
                             modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                         )
                     }
@@ -1040,12 +1048,7 @@ private fun ArticleReaderView(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = null,
-                        tint = if (article.read) paper.muted else paper.accent,
-                        modifier = Modifier.size(13.dp),
-                    )
+                    ReadGlyph(article.read, if (article.read) paper.muted else paper.accent, paper.surface)
                     Text(
                         text = if (article.read) "已读" else "标为已读",
                         style = MaterialTheme.typography.labelSmall,

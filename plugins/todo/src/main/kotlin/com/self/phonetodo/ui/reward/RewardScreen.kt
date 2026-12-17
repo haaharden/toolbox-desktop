@@ -1,5 +1,6 @@
 package com.self.phonetodo.ui.reward
 
+import com.self.phonetodo.ui.components.AddGlyph
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -154,8 +155,8 @@ fun RewardScreen(
                                 color = colors.onSurfaceVariant,
                             )
                             Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "$balance",
+                            RollingPoints(
+                                value = balance,
                                 style = MaterialTheme.typography.headlineLarge,
                                 color = colors.onSurface,
                             )
@@ -171,14 +172,9 @@ fun RewardScreen(
                             color = if (todayNet == 0) studio.surfaceSubtle else todayColor.copy(alpha = if (studio.isDark) 0.18f else 0.11f),
                             contentColor = todayColor,
                         ) {
-                            Text(
-                                text = when {
-                                    todayNet > 0 -> "今日 +$todayNet"
-                                    todayNet < 0 -> "今日 $todayNet"
-                                    else -> "今日 0"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
+                            RollingPoints(
+                                value = todayNet, prefix = "今日 ", signed = true,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = todayColor,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             )
@@ -194,6 +190,7 @@ fun RewardScreen(
                         HeroActionChip(
                             icon = Icons.Rounded.Add,
                             label = "记一笔",
+                            adding = showQuickEntryDialog,
                             primary = true,
                             onClick = {
                                 TodoHaptics.tap(view)
@@ -696,6 +693,7 @@ private fun HeroActionChip(
     icon: ImageVector,
     label: String,
     primary: Boolean,
+    adding: Boolean? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -715,7 +713,8 @@ private fun HeroActionChip(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
+            if (adding != null) AddGlyph(adding, null, Modifier.size(16.dp))
+            else Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (primary) colors.onPrimary else colors.onSurfaceVariant,

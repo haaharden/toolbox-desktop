@@ -1,5 +1,7 @@
 package com.self.phonetodo.ui.plan
 
+import com.self.phonetodo.ui.components.TodoMotion
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -66,8 +68,9 @@ internal fun PlanThemePicker(
                     Icon(Icons.Rounded.Close, "清空上级主题", Modifier.size(17.dp))
                 }
             }
+            val angle by animateFloatAsState(if (open) 180f else 0f, TodoMotion.Settle, label = "tree")
             Icon(Icons.Rounded.KeyboardArrowDown, if (open) "收起主题树" else "选择上级主题",
-                Modifier.size(24.dp).rotate(if (open) 180f else 0f), tint = colors.onSurfaceVariant)
+                Modifier.size(24.dp).rotate(angle), tint = colors.onSurfaceVariant)
         }
         if (open) {
             var query by remember { mutableStateOf("") }
@@ -142,9 +145,10 @@ internal fun PlanThemePicker(
                         if (query.isBlank()) {
                             if (plan.id in tree.children) {
                                 val show = plan.id in expanded
+                                val rotation by animateFloatAsState(if (show) 90f else 0f, TodoMotion.Settle, label = "branch")
                                 IconButton(onClick = { cursor = i; toggle(plan.id) }, modifier = Modifier.size(36.dp)) {
                                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, if (show) "折叠" else "展开",
-                                        Modifier.size(18.dp).rotate(if (show) 90f else 0f))
+                                        Modifier.size(18.dp).rotate(rotation))
                                 }
                             } else Spacer(Modifier.width(36.dp))
                         }

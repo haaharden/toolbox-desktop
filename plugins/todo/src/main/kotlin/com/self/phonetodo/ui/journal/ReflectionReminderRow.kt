@@ -1,5 +1,8 @@
 package com.self.phonetodo.ui.journal
 
+import com.self.phonetodo.ui.components.ReminderGlyph
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -40,6 +43,9 @@ internal fun ReflectionReminderRow(
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
+    // Only a local switch gesture may ring. A synced change just updates the symbol.
+    var ring by remember { mutableStateOf(false) }
+    LaunchedEffect(time != null) { if (time == null) ring = false }
     var lastTime by rememberSaveable { mutableStateOf(time ?: DEFAULT_REFLECTION_TIME) }
     LaunchedEffect(time) { if (time != null) lastTime = time }
     Column {
@@ -64,7 +70,15 @@ internal fun ReflectionReminderRow(
             }
             Switch(
                 checked = time != null,
-                onCheckedChange = { setTime(if (it) lastTime else null) },
+                thumbContent = {
+                    ReminderGlyph(time != null,
+                        if (time != null) colors.primary else colors.surface,
+                        Modifier.size(SwitchDefaults.IconSize), ring = ring)
+                },
+                onCheckedChange = {
+                    ring = it
+                    setTime(if (it) lastTime else null)
+                },
                 modifier = Modifier.semantics { contentDescription = "每日反思提醒" },
             )
         }

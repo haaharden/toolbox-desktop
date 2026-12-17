@@ -1,5 +1,6 @@
 package com.self.phonetodo.ui.journal
 
+import com.self.phonetodo.ui.components.AddGlyph
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,7 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
@@ -592,12 +592,7 @@ internal fun ReflectionsScreenContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = null,
-                            tint = colors.onPrimary,
-                            modifier = Modifier.size(14.dp),
-                        )
+                        AddGlyph(editing?.id == "", null, Modifier.size(14.dp), colors.onPrimary)
                         Text(
                             text = "主题",
                             style = MaterialTheme.typography.labelMedium,

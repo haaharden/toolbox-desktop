@@ -1,5 +1,6 @@
 package com.self.phonetodo.ui.components
 
+import androidx.compose.ui.draw.drawBehind
 import android.content.Context
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
@@ -163,7 +164,7 @@ fun EditorSheetContainer(
         if (!isPreview) {
             enterProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 185, easing = FastOutSlowInEasing),
             )
         }
     }
@@ -174,12 +175,10 @@ fun EditorSheetContainer(
         bounceJob?.cancel()
         hideKeyboard()
         val h = sheetHeightPx.coerceAtLeast(1f)
-        val startOffset = ((1f - enterProgress.value) * h + currentDragPx).coerceIn(0f, h)
-        val remainingFrac = (1f - startOffset / h).coerceIn(0f, 1f)
-        val durationMs = (165f * remainingFrac).toInt().coerceIn(70, 165)
+        val remainingFrac = (enterProgress.value - currentDragPx / h).coerceIn(0f, 1f)
+        val durationMs = (130f * remainingFrac).toInt().coerceIn(70, 130)
         scope.launch {
-            enterProgress.snapTo(remainingFrac)
-            currentDragPx = 0f
+            // Keep the released drag offset. Only fade and settle the last few dp.
             enterProgress.animateTo(
                 targetValue = 0f,
                 animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
@@ -213,15 +212,16 @@ fun EditorSheetContainer(
     }
 
     val maxScrim = if (studio.isDark) 0.56f else 0.36f
-    val dragFade = (1f - (currentDragPx / sheetHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f))
-    val scrimAlpha = (maxScrim * enterProgress.value * dragFade).coerceIn(0f, maxScrim)
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Full-screen warm dimmed backdrop — standard clickable guarantees fresh onClick on every recomposition
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(studio.scrimBase.copy(alpha = scrimAlpha))
+                .drawBehind {
+                    val dragFade = 1f - (currentDragPx / sheetHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    drawRect(studio.scrimBase, alpha = maxScrim * enterProgress.value * dragFade)
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -250,7 +250,8 @@ fun EditorSheetContainer(
                     }
                 }
                 .graphicsLayer {
-                    translationY = (1f - enterProgress.value) * sheetHeightPx + currentDragPx + extraTranslationYPx
+                    alpha = enterProgress.value
+                    translationY = (1f - enterProgress.value) * 10.dp.toPx() + currentDragPx + extraTranslationYPx
                 }
                 // Absorb unhandled taps on empty sheet whitespace & dismiss keyboard cleanly without a11y clickable role
                 .pointerInput(Unit) {

@@ -1,5 +1,10 @@
 package com.self.phonetodo
 
+import com.self.phonetodo.ui.reward.LocalScoreMotion
+import java.lang.ref.WeakReference
+import com.self.toolbox.coreui.GlyphCanvas
+import com.self.toolbox.coreui.drawTick
+import androidx.compose.animation.core.Animatable
 import android.Manifest
 import android.app.Application
 import android.content.Intent
@@ -10,24 +15,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -86,7 +79,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -140,7 +132,6 @@ import com.self.phonetodo.ui.components.EditorDraftFlushRegistry
 import com.self.phonetodo.ui.components.LocalEditorDraftFlushRegistry
 import com.self.phonetodo.ui.components.StudioSlidingSegmentedBar
 import com.self.phonetodo.ui.components.TodoHaptics
-import com.self.phonetodo.ui.components.TodoMotion
 import com.self.phonetodo.ui.importer.ImportScreen
 import com.self.phonetodo.ui.meals.DietItemEditorSheet
 import com.self.phonetodo.ui.meals.DietRecipeEditorSheet
@@ -203,6 +194,7 @@ private data class ActionBannerState(
     val message: String,
     val actionLabel: String = "撤销",
     val onAction: () -> Unit,
+    val completion: Boolean = false,
 )
 
 /**
@@ -868,6 +860,11 @@ private fun TodoPluginRoot(
 ) {
     val todoData by plugin.todoRepository.data.collectAsState()
     val rewardData by plugin.rewardRepository.data.collectAsState()
+    // Tag the specific ledger revision produced by a gesture. Never retain an old ledger.
+    var localScore by remember { mutableStateOf(WeakReference(rewardData)) }
+    fun noteScoreChange() {
+        localScore = WeakReference(plugin.rewardRepository.data.value)
+    }
     val thoughtData by plugin.thoughtRepository.data.collectAsState()
     val drive = (host.application as? com.self.toolbox.pluginapi.CloudOwner)?.cloud
     val mealData by plugin.mealRepository.data.collectAsState()
@@ -903,11 +900,7 @@ private fun TodoPluginRoot(
     val reflectionDrafts = remember { mutableStateMapOf<String, String>() }
     var overlayPage by remember { mutableStateOf(OverlayPage.NONE) }
     var habitsReturnPage by remember { mutableStateOf(OverlayPage.NONE) }
-    var lastOverlayPage by remember { mutableStateOf(OverlayPage.SETTINGS) }
     var pendingRuleCreateKind by remember { mutableStateOf<RewardTriggerKind?>(null) }
-    if (overlayPage != OverlayPage.NONE) {
-        lastOverlayPage = overlayPage
-    }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var actionBanner by remember { mutableStateOf<ActionBannerState?>(null) }
 
@@ -967,21 +960,26 @@ private fun TodoPluginRoot(
     }
 
     fun handleToggleTodo(id: String) {
-        val outcome = coordinator.toggleTodo(id) ?: return
+        val outcome = coordinator.toggleTodo(id)
+        noteScoreChange()
+        if (outcome == null) return
         actionBanner = ActionBannerState(
             id = System.nanoTime(),
             message = outcome.message,
             actionLabel = outcome.actionLabel,
             onAction = outcome.onAction,
+            completion = true,
         )
     }
 
     fun handleToggleHabit(id: String, day: String) {
         coordinator.toggleHabit(id, day)
+        noteScoreChange()
     }
 
     fun addCustomEntry(title: String, pts: Int, detail: String) {
         coordinator.addCustomBonus(title, pts, detail, todayKey).onSuccess { outcome ->
+            noteScoreChange()
             actionBanner = ActionBannerState(
                 id = System.nanoTime(),
                 message = outcome.message,
@@ -995,6 +993,7 @@ private fun TodoPluginRoot(
 
     fun triggerManualRule(rule: RewardRule) {
         coordinator.triggerManualRule(rule, todayKey).onSuccess { outcome ->
+            noteScoreChange()
             actionBanner = ActionBannerState(
                 id = System.nanoTime(),
                 message = outcome.message,
@@ -1257,18 +1256,10 @@ private fun TodoPluginRoot(
     val pendingBotCommandCount = remember(activeBotCommands) { activeBotCommands.count { it.status == "pending" } }
 
     val overlayVisible = overlayPage != OverlayPage.NONE
-    val mainScale by animateFloatAsState(
-        targetValue = if (overlayVisible) 0.955f else 1f,
-        animationSpec = TodoMotion.SpringSmooth,
-        label = "todoMainScale",
-    )
-    val scrimAlpha by animateFloatAsState(
-        targetValue = if (overlayVisible) 0.24f else 0f,
-        animationSpec = tween(220),
-        label = "todoScrimAlpha",
-    )
-
-    CompositionLocalProvider(LocalEditorDraftFlushRegistry provides editorFlushRegistry) {
+    CompositionLocalProvider(
+        LocalEditorDraftFlushRegistry provides editorFlushRegistry,
+        LocalScoreMotion provides (localScore.get() === rewardData),
+    ) {
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
@@ -1278,10 +1269,6 @@ private fun TodoPluginRoot(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = mainScale
-                    scaleY = mainScale
-                }
                 .statusBarsPadding(),
         ) {
             val activeTodosForBar = remember(todoData) { todoData.activeTodos() }
@@ -1333,6 +1320,7 @@ private fun TodoPluginRoot(
                     thoughtPagerProgress = thoughtPagerProgress,
                     todayFormatted = todayFormatted,
                     rewardBalance = rewardBalance,
+                    addingTodo = showTodoEditor && editingTodo == null,
                 ),
                 pluginMenu = { LocalToolboxPluginMenu.current.invoke() },
                 onOpenPluginSwitcher = { host.openPluginSwitcher() },
@@ -1361,13 +1349,8 @@ private fun TodoPluginRoot(
             )
 
             val pageBottomPadding = measuredDockHeightDp + 16.dp
-            Crossfade(
-                modifier = Modifier.weight(1f),
-                targetState = currentTab,
-                animationSpec = tween(160),
-                label = "mainTabCrossfade",
-            ) { tab ->
-                when (tab) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when (currentTab) {
                     MainTab.TODOS -> TodoScreen(
                         data = todoData,
                         rewardData = rewardData,
@@ -1550,8 +1533,8 @@ private fun TodoPluginRoot(
                                 }
                         }
                         LaunchedEffect(clampedThoughtTab) {
-                            if (thoughtPagerState.currentPage != clampedThoughtTab && !thoughtPagerState.isScrollInProgress) {
-                                thoughtPagerState.animateScrollToPage(clampedThoughtTab)
+                            if (thoughtPagerState.currentPage != clampedThoughtTab) {
+                                thoughtPagerState.scrollToPage(clampedThoughtTab)
                             }
                         }
                         HorizontalPager(
@@ -1563,6 +1546,7 @@ private fun TodoPluginRoot(
                             if (page == 0) {
                                 com.self.phonetodo.ui.thought.ThoughtScreen(
                                     thoughts = activeThoughts,
+                                    creating = showThoughtEditor && editingThought == null,
                                     nowMillis = nowMillis,
                                     expandByDefault = settings.thoughtsExpandByDefault,
                                     bottomPadding = pageBottomPadding,
@@ -1602,6 +1586,7 @@ private fun TodoPluginRoot(
                         bottomPadding = pageBottomPadding,
                         onRevoke = { entryId ->
                             if (plugin.rewardRepository.revokeEntry(entryId)) {
+                                noteScoreChange()
                                 actionBanner = ActionBannerState(
                                     id = System.nanoTime(),
                                     message = "已撤销该笔积分记录",
@@ -1614,6 +1599,7 @@ private fun TodoPluginRoot(
                         onTriggerManualRule = ::triggerManualRule,
                         onRedeemReward = { item ->
                             plugin.rewardRepository.redeemReward(item.id, todayKey).onSuccess { entry ->
+                                noteScoreChange()
                                 actionBanner = ActionBannerState(
                                     id = System.nanoTime(),
                                     message = "已兑换「${item.name}」-${item.cost} 分",
@@ -1670,14 +1656,6 @@ private fun TodoPluginRoot(
             )
         }
 
-        if (scrimAlpha > 0.005f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.studioColors.scrimBase.copy(alpha = scrimAlpha)),
-            )
-        }
-
         if (overlayVisible) {
             BackHandler {
                 overlayPage = when (overlayPage) {
@@ -1687,12 +1665,7 @@ private fun TodoPluginRoot(
                 }
             }
         }
-        AnimatedVisibility(
-            visible = overlayVisible,
-            enter = slideInHorizontally(animationSpec = TodoMotion.SpringOffsetPage) { it } + fadeIn(tween(180)),
-            exit = slideOutHorizontally(animationSpec = TodoMotion.SpringOffsetPage) { it } + fadeOut(tween(160)),
-            modifier = Modifier.fillMaxSize(),
-        ) {
+        if (overlayVisible) {
             Surface(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1704,14 +1677,8 @@ private fun TodoPluginRoot(
                 color = MaterialTheme.colorScheme.background,
                 contentColor = MaterialTheme.colorScheme.onBackground,
             ) {
-                AnimatedContent(
-                    targetState = if (overlayPage != OverlayPage.NONE) overlayPage else lastOverlayPage,
-                    transitionSpec = {
-                        fadeIn(tween(180)) togetherWith fadeOut(tween(140))
-                    },
-                    label = "overlaySubpage",
-                ) { targetPage ->
-                    when (targetPage) {
+                Box(Modifier.fillMaxSize()) {
+                    when (overlayPage) {
                         OverlayPage.STATS -> StatsScreen(
                             overview = usageOverview,
                             settings = settings,
@@ -1876,6 +1843,15 @@ private fun TodoPluginRoot(
                         modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        // The completed row may already be gone. Finish its stroke here without
+                        // delaying the write, holding a list slot or duplicating the row.
+                        if (activeBanner.completion) {
+                            val trace = remember(activeBanner.id) { Animatable(0f) }
+                            LaunchedEffect(trace) { trace.animateTo(1f, tween(210)) }
+                            val ink = MaterialTheme.colorScheme.inverseOnSurface
+                            GlyphCanvas(Modifier.size(16.dp)) { drawTick(trace.value, ink) }
+                            Spacer(Modifier.width(4.dp))
+                        }
                         Text(
                             text = activeBanner.message,
                             style = MaterialTheme.typography.bodySmall,
@@ -1888,6 +1864,7 @@ private fun TodoPluginRoot(
                         TextButton(
                             onClick = {
                                 activeBanner.onAction()
+                                noteScoreChange()
                                 actionBanner = null
                             },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),

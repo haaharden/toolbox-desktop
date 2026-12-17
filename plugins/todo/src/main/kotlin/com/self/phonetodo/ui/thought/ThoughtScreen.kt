@@ -1,5 +1,9 @@
 package com.self.phonetodo.ui.thought
 
+import com.self.phonetodo.ui.components.PinGlyph
+import com.self.phonetodo.ui.components.AddGlyph
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -34,7 +38,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Lightbulb
-import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -87,6 +90,7 @@ fun ThoughtScreen(
     onArchiveQuestion: (String) -> Unit = {},
     onUnarchiveQuestion: (String) -> Unit = {},
     onDeleteQuestion: (String) -> Unit = {},
+    creating: Boolean = false,
 ) {
     val view = LocalView.current
     val colors = MaterialTheme.colorScheme
@@ -264,12 +268,7 @@ fun ThoughtScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = null,
-                                    tint = colors.onPrimary,
-                                    modifier = Modifier.size(17.dp),
-                                )
+                                AddGlyph(creating, null, Modifier.size(17.dp), colors.onPrimary)
                                 Text(
                                     text = "新建",
                                     style = MaterialTheme.typography.labelLarge,
@@ -641,13 +640,11 @@ private fun ThoughtCard(
                         onClick = onTogglePin,
                         modifier = Modifier.size(32.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PushPin,
-                            contentDescription = if (thought.pinned) "取消置顶" else "置顶",
-                            tint = if (thought.pinned) colors.primary else colors.onSurfaceVariant,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .graphicsLayer { rotationZ = 35f },
+                        PinGlyph(
+                            thought.pinned, if (thought.pinned) colors.primary else colors.onSurfaceVariant,
+                            Modifier.size(16.dp).semantics {
+                                contentDescription = if (thought.pinned) "取消置顶" else "置顶"
+                            },
                         )
                     }
                     IconButton(

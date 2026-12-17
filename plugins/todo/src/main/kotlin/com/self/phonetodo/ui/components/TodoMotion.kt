@@ -1,16 +1,24 @@
 package com.self.phonetodo.ui.components
 
+import com.self.toolbox.coreui.GlyphCanvas
+import com.self.toolbox.coreui.drawTick
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.animation.core.snap
+import kotlin.math.roundToInt
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -28,9 +36,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,9 +49,6 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -70,6 +72,7 @@ import kotlin.math.abs
  * Apple-grade spring curves for Phone ToDo.
  */
 object TodoMotion {
+    val Settle = spring<Float>(dampingRatio = .79f, stiffness = 820f)
     val SpringSnappy = spring<Float>(dampingRatio = 0.84f, stiffness = 540f)
     val SpringSmooth = spring<Float>(dampingRatio = 0.78f, stiffness = 360f)
     val SpringBouncy = spring<Float>(dampingRatio = 0.62f, stiffness = 420f)
@@ -151,25 +154,32 @@ fun Modifier.applePress(
     val view = LocalView.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
+    val scope = rememberCoroutineScope()
+    val tap = remember { Animatable(1f) }
     val scale by animateFloatAsState(
         targetValue = if (pressed && enabled) scaleDown else 1f,
-        animationSpec = TodoMotion.SpringSnappy,
-        label = "todoApplePress",
+        animationSpec = if (pressed) tween(75) else TodoMotion.Settle,
+        label = "todoPress",
     )
     this
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        }
         .clickable(
             interactionSource = interactionSource,
             indication = null,
             enabled = enabled,
             onClick = {
                 if (hapticTick) TodoHaptics.tap(view)
+                // Scrollable parents can defer the press interaction until release.
+                if (scale > .995f) scope.launch {
+                    tap.animateTo(scaleDown, tween(70))
+                    tap.animateTo(1f, TodoMotion.Settle)
+                }
                 onClick()
             },
         )
+        .graphicsLayer {
+            scaleX = minOf(scale, tap.value)
+            scaleY = scaleX
+        }
 }
 
 /**
@@ -189,6 +199,12 @@ fun StudioSlidingSegmentedBar(
     val density = LocalDensity.current
     val tabCount = tabs.size.coerceAtLeast(1)
     val clampedProgress = progress.coerceIn(0f, (tabCount - 1).toFloat())
+    // Pointer movement owns the thumb directly. A tab tap only animates the thumb.
+    val thumb by animateFloatAsState(
+        clampedProgress,
+        animationSpec = if (clampedProgress % 1f == 0f) TodoMotion.Settle else snap(),
+        label = "segment",
+    )
     val outerCorner = if (compact) 11.dp else 14.dp
     val innerCorner = if (compact) 9.dp else 11.dp
     val trackPad = if (compact) 2.dp else 3.dp
@@ -220,12 +236,12 @@ fun StudioSlidingSegmentedBar(
                     .width(slotWidth)
                     .fillMaxHeight()
                     .graphicsLayer {
-                        translationX = clampedProgress * slotWidthPx
+                        translationX = thumb * slotWidthPx
                     },
             ) {}
 
             Row(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().selectableGroup(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 tabs.forEachIndexed { idx, (label, count) ->
@@ -245,7 +261,8 @@ fun StudioSlidingSegmentedBar(
                             .weight(1f)
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(innerCorner))
-                            .clickable(
+                            .selectable(
+                                selected = idx == clampedProgress.roundToInt(),
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 role = Role.Tab,
@@ -257,7 +274,7 @@ fun StudioSlidingSegmentedBar(
                         Text(
                             text = label,
                             style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
-                            fontWeight = if (activeWeight >= 0.5f) FontWeight.SemiBold else FontWeight.Normal,
+                            fontWeight = FontWeight.Medium,
                             color = labelColor,
                             maxLines = 1,
                         )
@@ -303,10 +320,6 @@ fun firstLineOpticalOffsets(
     }
 }
 
-/**
- * Things 3 × Apple Reminders completion checkbox:
- * crisp 22dp visual ring centered inside a generous 40dp hit target to prevent accidental row opens.
- */
 @Composable
 fun AnimatedTodoCheckbox(
     checked: Boolean,
@@ -315,158 +328,62 @@ fun AnimatedTodoCheckbox(
     uncheckedBorderColor: Color,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
-) {
-    val view = LocalView.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
+) = CompletionBox(checked, checkedFillColor, checkmarkColor, uncheckedBorderColor, onToggle, modifier, compact = false)
 
-    val checkProgress by animateFloatAsState(
-        targetValue = if (checked) 1f else 0f,
-        animationSpec = TodoMotion.SpringBouncy,
-        label = "checkProgress",
-    )
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.86f else 1f,
-        animationSpec = TodoMotion.SpringSnappy,
-        label = "checkPressScale",
-    )
-    val ringColor by animateColorAsState(
-        targetValue = if (checked) checkedFillColor else uncheckedBorderColor,
-        animationSpec = tween(180),
-        label = "checkRingColor",
-    )
-
-    Box(
-        modifier = modifier
-            .size(40.dp)
-            .toggleable(
-                value = checked,
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Checkbox,
-                onValueChange = {
-                    if (!checked) TodoHaptics.confirm(view) else TodoHaptics.tick(view)
-                    onToggle()
-                },
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(
-            modifier = Modifier
-                .size(22.dp)
-                .graphicsLayer {
-                    val pop = 1f + 0.12f * kotlin.math.sin(checkProgress.coerceIn(0f, 1f) * Math.PI).toFloat()
-                    scaleX = pressScale * pop
-                    scaleY = pressScale * pop
-                },
-        ) {
-            val radius = size.minDimension / 2f
-            val strokePx = 1.7.dp.toPx()
-
-            // Outer ring
-            drawCircle(
-                color = ringColor,
-                radius = radius - strokePx / 2f,
-                style = Stroke(width = strokePx),
-            )
-
-            // Filled circle scaling from center
-            val fillScale = checkProgress.coerceIn(0f, 1f)
-            if (fillScale > 0.02f) {
-                drawCircle(
-                    color = checkedFillColor,
-                    radius = radius * fillScale,
-                )
-            }
-
-            // Smooth progressive checkmark stroke
-            if (fillScale > 0.15f) {
-                val t = ((fillScale - 0.15f) / 0.85f).coerceIn(0f, 1f)
-                val p1 = Offset(size.width * 0.27f, size.height * 0.52f)
-                val p2 = Offset(size.width * 0.44f, size.height * 0.69f)
-                val p3 = Offset(size.width * 0.74f, size.height * 0.35f)
-                val path = Path().apply {
-                    moveTo(p1.x, p1.y)
-                    if (t < 0.45f) {
-                        val seg = t / 0.45f
-                        lineTo(p1.x + (p2.x - p1.x) * seg, p1.y + (p2.y - p1.y) * seg)
-                    } else {
-                        lineTo(p2.x, p2.y)
-                        val seg = ((t - 0.45f) / 0.55f).coerceIn(0f, 1f)
-                        lineTo(p2.x + (p3.x - p2.x) * seg, p2.y + (p3.y - p2.y) * seg)
-                    }
-                }
-                drawPath(
-                    path = path,
-                    color = checkmarkColor,
-                    style = Stroke(
-                        width = 2.dp.toPx(),
-                        cap = StrokeCap.Round,
-                        join = StrokeJoin.Round,
-                    ),
-                )
-            }
-        }
-    }
-}
-
-/**
- * Compact 18dp visual rounded checkbox centered inside a comfortable 36dp touch target
- * for subtasks and sub-plans.
- */
 @Composable
 fun SubtaskCheckbox(
     checked: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val view = LocalView.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.86f else 1f,
-        animationSpec = TodoMotion.SpringSnappy,
-        label = "subtaskCheckScale",
-    )
+    val colors = MaterialTheme.colorScheme
+    CompletionBox(checked, colors.primary, colors.onPrimary, colors.outline, onToggle, modifier, compact = true)
+}
 
+@Composable
+private fun CompletionBox(
+    checked: Boolean,
+    fill: Color,
+    ink: Color,
+    outline: Color,
+    onToggle: () -> Unit,
+    modifier: Modifier,
+    compact: Boolean,
+) {
+    val view = LocalView.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val phase by animateFloatAsState(if (checked) 1f else 0f, tween(210), label = "completion")
+    val press by animateFloatAsState(
+        if (pressed) .9f else 1f, if (pressed) tween(75) else TodoMotion.Settle, label = "press",
+    )
     Box(
-        modifier = modifier
-            .size(36.dp)
-            .toggleable(
-                value = checked,
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Checkbox,
-                onValueChange = {
-                    if (!checked) TodoHaptics.confirm(view) else TodoHaptics.tick(view)
-                    onToggle()
-                },
-            ),
+        modifier = modifier.size(if (compact) 36.dp else 40.dp).toggleable(
+            value = checked,
+            interactionSource = interaction,
+            indication = null,
+            role = Role.Checkbox,
+            onValueChange = {
+                if (it) TodoHaptics.confirm(view) else TodoHaptics.tick(view)
+                onToggle()
+            },
+        ),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(18.dp)
-                .graphicsLayer {
-                    scaleX = pressScale
-                    scaleY = pressScale
+        GlyphCanvas(Modifier.size(if (compact) 18.dp else 22.dp)) {
+            val p = phase
+            val center = Offset(12f, 12f)
+            val border = lerp(outline, fill, p)
+            val scale = minOf(press, 1f - .095f * 4f * p * (1f - p))
+            scale(scale, center) {
+                if (compact) {
+                    drawRoundRect(border, Offset(1f, 1f), Size(22f, 22f), CornerRadius(6f), style = Stroke(2f))
+                    drawRoundRect(fill, Offset.Zero, Size(24f, 24f), CornerRadius(7f), alpha = p)
+                } else {
+                    drawCircle(border, 11f, center, style = Stroke(1.9f))
+                    drawCircle(fill, 12f * p, center)
                 }
-                .clip(RoundedCornerShape(5.dp))
-                .background(if (checked) MaterialTheme.colorScheme.primary else Color.Transparent)
-                .border(
-                    width = 1.5.dp,
-                    color = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                    shape = RoundedCornerShape(5.dp),
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (checked) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(12.dp),
-                )
+                drawTick((p - .15f) / .85f, ink)
             }
         }
     }
