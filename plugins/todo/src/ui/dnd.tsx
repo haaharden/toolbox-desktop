@@ -1,5 +1,16 @@
-import { useRef, useState } from 'react'
+import { motionEnabled } from '@toolbox/ui'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { DragEvent } from 'react'
+
+// Highlight the item at its real destination without moving any hit targets.
+export function settle(row: HTMLElement | null | undefined) {
+  if (!row || !motionEnabled()) return
+  for (const animation of row.getAnimations()) if (animation.id === 'drop') animation.cancel()
+  row.animate([
+    { boxShadow: 'inset 0 0 0 1px var(--tb-warm-border)', backgroundColor: 'var(--tb-warm-surface)' },
+    { boxShadow: 'inset 0 0 0 0px transparent', backgroundColor: getComputedStyle(row).backgroundColor },
+  ], { id: 'drop', duration: 254, easing: 'ease-out' })
+}
 
 export type DropPosition = 'before' | 'after'
 
@@ -43,6 +54,13 @@ export function useSortableList(
   const [over, setOver] = useState<{ id: string; position: DropPosition } | null>(null)
   const overRef = useRef<{ id: string; position: DropPosition } | null>(null)
 
+  const landing = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    if (!landing.current || landing.current !== ids.join('\n')) return
+    landing.current = null
+    settle(dropped.current)
+  }, [ids])
+  const dropped = useRef<HTMLElement | null>(null)
   const clear = () => {
     if (activeDrag?.group === group) activeDrag = null
     overRef.current = null
@@ -106,7 +124,12 @@ export function useSortableList(
           : event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
         clear()
         const next = reorderIds(ids, dragged, id, position)
-        if (next) onReorder(next)
+        if (next) {
+          dropped.current = event.currentTarget.parentElement?.querySelector<HTMLElement>(
+            '[data-drag-group="' + CSS.escape(group) + '"][data-drag-id="' + CSS.escape(dragged) + '"]') ?? null
+          landing.current = next.join('\n')
+          onReorder(next)
+        }
       },
       onDragEnd: (event: DragEvent<HTMLElement>) => {
         event.stopPropagation()

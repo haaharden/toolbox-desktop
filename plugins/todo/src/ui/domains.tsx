@@ -1,9 +1,10 @@
 import { Fragment, useRef, useState } from 'react'
 import type { MutableRefObject, ReactNode } from 'react'
-import { Button, Card, Checkbox, IconButton, Input, Textarea } from '@toolbox/ui'
+import { Button, Card, Checkbox, IconButton, Input, pressFeedback, SegmentTrack, Textarea } from '@toolbox/ui'
 import { live } from '../model'
 import type { Thought } from '../model'
 import { manualPointRules, rewardBalance } from '../points'
+import { Balance } from './Balance'
 import { Icon } from './icons'
 import { dividers, localDateTime, muted, PointBadge, quiet, reveal, Section, signedPoints } from './shared'
 import type { Call, ViewProps } from './shared'
@@ -168,14 +169,14 @@ function ThoughtDetail({ item, call, open, activeBlockIndex, appendSubRef }: {
         <Input aria-label="思考标题" value={writing.value.title}
           className="w-full min-w-0 flex-1 !border-transparent !bg-transparent !px-0 !py-0.5 !font-[family-name:var(--tb-display)] !text-[20px] !leading-[1.3] !font-semibold !tracking-[-0.02em] !shadow-none !ring-0"
           onChange={event => writing.change({ title: event.currentTarget.value })} onBlur={() => { void writing.flush() }} />
-        <div className="inline-flex shrink-0 items-center gap-0.5 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-segment-track)] p-[2px]">
+        <SegmentTrack value={mode} className="inline-flex shrink-0 items-center gap-0.5 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-segment-track)] p-[2px]">
           {([['edit', '编辑'], ['raw', '原文'], ['preview', '预览']] as const).map(([key, label]) => <button key={key}
             type="button" aria-pressed={mode === key} onClick={() => setMode(key)}
             className={'min-h-6 cursor-pointer rounded-[6px] border-0 px-2.5 py-0.5 font-[inherit] text-[12px] transition-[background-color,color,box-shadow] ' +
               (mode === key ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-segment-shadow)]' : 'bg-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
             {label}
           </button>)}
-        </div>
+        </SegmentTrack>
         <IconButton label="编辑主题设置" className={quiet} onClick={() => open({ type: 'thought', id: item.id })}><Icon name="edit" /></IconButton>
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--tb-subtle)]">
@@ -463,7 +464,7 @@ export function Points({ state, call, open, toast }: ViewProps) {
             <div className="grid gap-0.5">
               <h1 className="m-0 text-[12.5px] font-semibold text-[var(--tb-muted)]">当前积分余额</h1>
               <div className="flex items-baseline gap-1.5">
-                <p data-point-balance className="m-0 font-[family-name:var(--tb-display)] text-[38px] leading-[1.05] font-semibold tracking-[-0.03em] text-[var(--tb-text)] tabular-nums [overflow-wrap:anywhere]">{balance}</p>
+                <p data-point-balance className="m-0 font-[family-name:var(--tb-display)] text-[38px] leading-[1.05] font-semibold tracking-[-0.03em] text-[var(--tb-text)] tabular-nums [overflow-wrap:anywhere]"><Balance value={balance} /></p>
                 <span className="text-[13px] font-medium text-[var(--tb-muted)]">分</span>
               </div>
             </div>
@@ -504,7 +505,11 @@ export function Points({ state, call, open, toast }: ViewProps) {
                 <Button tone={penalty ? 'danger' : 'neutral'} disabled={pending.includes(rule.id)}
                   className={'!min-h-8 !px-3 !text-[12.5px] !font-semibold tabular-nums ' +
                     (penalty ? '' : '!border-[var(--tb-gold-border)] !bg-[var(--tb-gold-surface)] !text-[var(--tb-gold)] hover:!bg-[var(--tb-gold-surface)]/80')}
-                  onClick={() => run('earn', rule.id, penalty ? '已扣分' : '已记分')}>
+                  onClick={event => {
+                    if (event.detail > 1) return
+                    pressFeedback(event.currentTarget)
+                    run('earn', rule.id, penalty ? '已扣分' : '已记分')
+                  }}>
                   {penalty ? '扣 ' + Math.abs(rule.points) + ' 分' : '+' + rule.points + ' 分'}
                 </Button>
               </div>

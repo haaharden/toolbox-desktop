@@ -1,10 +1,10 @@
 import { useEffect, useId, useState } from 'react'
-import { Badge, Button, Card, Checkbox, EmptyState, Input } from '@toolbox/ui'
+import { Badge, Button, Card, Checkbox, EmptyState, Input, SegmentTrack } from '@toolbox/ui'
 import type { ThemeMode } from '@toolbox/sdk'
 import type { InstalledPlugin, Settings, UpdateSnapshot } from '../bridge'
 import { SettingSwitch } from './SettingSwitch'
 import { CloudSettings } from './CloudSettings'
-import { HostIcon } from './icons'
+import { HostIcon, ThemeGlyph } from './icons'
 import { PluginIcon, ToolboxMark } from './TopBar'
 
 const host = window.toolboxHost
@@ -106,7 +106,7 @@ export function Management({ plugins, updates, updateRepo, toast }: { plugins: I
   </section>
 }
 
-export function GlobalSettings({ settings, cloud, dataDir, toast, back }: { back?: () => void; cloud?: import('../bridge').CloudState; settings: Settings; dataDir: string; toast: Feedback }) {
+export function GlobalSettings({ settings, cloud, dataDir, toast, back, dark }: { dark: boolean; back?: () => void; cloud?: import('../bridge').CloudState; settings: Settings; dataDir: string; toast: Feedback }) {
   const themeId = useId()
   const autoStartId = useId()
   const shortcutId = useId()
@@ -144,8 +144,8 @@ export function GlobalSettings({ settings, cloud, dataDir, toast, back }: { back
       <section>
         <h2 className={groupTitle}>外观与启动</h2>
         <div className={settingRow}>
-        <span id={themeId}>主题</span>
-        <div role="radiogroup" aria-labelledby={themeId}
+        <span id={themeId} className="inline-flex items-center gap-1.5">主题<ThemeGlyph dark={dark} /></span>
+        <SegmentTrack value={settings.theme} role="radiogroup" aria-labelledby={themeId}
           className="inline-flex max-w-full gap-0.5 rounded-[10px] bg-[var(--tb-segment-track)] p-[3px]">
           {themeOptions.map((option, index) => {
             const active = settings.theme === option.value
@@ -169,7 +169,7 @@ export function GlobalSettings({ settings, cloud, dataDir, toast, back }: { back
               <HostIcon name={option.value === 'dark' ? 'moon' : option.value === 'light' ? 'sun' : 'display'} size={14} />{option.label}
             </button>
           })}
-        </div>
+        </SegmentTrack>
       </div>
       <div className={settingRow + ' ' + divider}>
         <label htmlFor={autoStartId} className="min-w-0 flex-1 cursor-pointer select-none py-0.5">开机自启</label>

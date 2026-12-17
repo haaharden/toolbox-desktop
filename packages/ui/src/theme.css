@@ -219,18 +219,103 @@
     [data-plans-view] button:active > svg { scale: 1; }
   }
 
-  @keyframes tb-pulse-ember {
-    0%, 100% { opacity: 1; transform: scale(1); }
-    50% { opacity: 0.45; transform: scale(0.8); }
-  }
+}
 
-  .tb-focus-pulse {
-    animation: tb-pulse-ember 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-  }
+/* A single moving underlay. Wrapping, vertical and mixed-width groups
+   all use the buttons' layout boxes, with no measurements on scroll. */
+[data-segments] { position: relative; isolation: isolate; }
+[data-segments] > button:is([data-segment-target=true], [aria-pressed=true], [aria-checked=true], [aria-selected=true]) {
+  background: transparent;
+  box-shadow: none;
+}
+[data-motion=indicator] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--tb-segment-active);
+  box-shadow: var(--tb-segment-shadow);
+  border-radius: 7px;
+}
+[data-segments=warm] > [data-motion=indicator] {
+  background: var(--tb-warm);
+  border-radius: 9px;
+  box-shadow: var(--tb-shadow-xs);
+}
+[data-segments=flat] > [data-motion=indicator] { background: var(--tb-surface); box-shadow: none; }
+[data-segments=surface] > [data-motion=indicator] { background: var(--tb-surface); box-shadow: var(--tb-shadow-xs); }
 
-  @media (prefers-reduced-motion: reduce) {
-    .tb-focus-pulse {
-      animation: none;
-    }
+[data-motion=check] path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;
+}
+input:checked + [data-motion=check] path, [data-motion=check][data-checked=true] path {
+  stroke-dashoffset: 0;
+  opacity: 1;
+}
+[data-motion=strike] {
+  background: linear-gradient(var(--tb-subtle) 0 0) left 53% / 0% 1px no-repeat;
+  box-decoration-break: clone;
+}
+[data-motion=strike][data-done=true] { background-size: 100% 1px; }
+@media (forced-colors: active) {
+  [data-motion=strike][data-done=true] { text-decoration: line-through; }
+}
+[data-motion=add][data-open=true] { transform: rotate(45deg); }
+[data-motion=bookmark], [data-motion=pin], [data-motion=bell] { fill: currentColor; fill-opacity: 0; }
+[data-motion=bookmark] { transform: translateY(-1px); }
+[data-motion=bookmark][data-on=true] { transform: translateY(0); fill-opacity: .9; }
+[data-motion=pin][data-on=true] { transform: rotate(-32deg); fill-opacity: .74; }
+[data-motion=bell] { transform-origin: 50% 16%; }
+[data-motion=bell][data-on=true] { fill-opacity: .2; }
+[data-motion=bell][data-on=true] .tb-mute { stroke-dashoffset: 1; opacity: 0; }
+[data-motion=bell] .tb-mute { stroke-dasharray: 1; }
+[data-motion=number] {
+  position: relative;
+  display: inline-grid;
+  overflow: clip;
+  vertical-align: bottom;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+[data-motion=number] > [aria-hidden]::before { content: attr(data-number); }
+[data-quick-balance] [data-motion=number] { min-width: 4ch; }
+[data-motion=number] > [aria-hidden] { position: absolute; inset: 0; pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion=indicator] {
+    transition: transform 248ms cubic-bezier(.2,.82,.26,1.09), width 195ms ease, height 195ms ease;
   }
+  [data-focus-toggle] { transition-property: transform, box-shadow; }
+  [data-motion=focus] path { transition: d 214ms cubic-bezier(.26,.08,.18,1); }
+  [data-motion=check] path {
+    transition: stroke-dashoffset 184ms cubic-bezier(.26,.13,.24,1), opacity 46ms linear 128ms;
+  }
+  input:checked + [data-motion=check] path, [data-motion=check][data-checked=true] path {
+    transition-delay: 0ms;
+  }
+  [data-motion=strike] { transition: background-size 178ms ease-out; }
+  [data-motion=strike][data-done=true] { transition-delay: 38ms; }
+  [data-motion=bookmark], [data-motion=pin], [data-motion=add] {
+    transition: transform 246ms cubic-bezier(.22,.76,.3,1.22), fill-opacity 170ms ease;
+  }
+  button:not(:disabled):active > [data-motion=add]:not([data-open=true]) {
+    transform: rotate(24deg);
+    transition-duration: 80ms;
+  }
+  [data-motion=bell] { transition: fill-opacity 178ms ease; }
+  [data-motion=bell] .tb-mute { transition: stroke-dashoffset 160ms ease, opacity 146ms ease; }
+  [data-motion=disclosure] { transition: rotate 188ms cubic-bezier(.26,.75,.32,1.14); }
+  [data-motion=nav] { transition: color 120ms ease, scale 220ms cubic-bezier(.26,.82,.24,1.36); }
+  button:active > [data-motion=nav] { scale: .86; transition-duration: 80ms; }
+  [aria-current=page] > [data-motion=nav] { scale: 1.06; }
+  [data-ui-drawer] { animation: tb-drawer-in 176ms cubic-bezier(.24,.8,.3,1); }
+  @keyframes tb-drawer-in { from { translate: 7px 0; opacity: .8; } }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is([data-segments], [data-ui-drawer], [data-desk-todo], [data-cloud-settings], .hud-tools) *,
+  .tb-button { transition: none !important; animation: none !important; }
+  .tb-button:active, [data-segments] > button:active { scale: 1; }
 }

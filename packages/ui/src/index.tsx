@@ -1,6 +1,9 @@
 import { Component, useCallback, useEffect, useId, useLayoutEffect, useRef } from 'react'
 import type { ButtonHTMLAttributes, ComponentPropsWithRef, ComponentPropsWithoutRef, KeyboardEvent, ReactNode, Ref } from 'react'
 
+import { CheckGlyph, SegmentTrack, pressFeedback } from './motion'
+
+export { CheckGlyph, FocusGlyph, SegmentTrack, Strike, motionEnabled, pressFeedback } from './motion'
 export { DatePicker, Select, TimePicker } from './pickers'
 export type { DatePickerProps, SelectOption, SelectProps, TimePickerProps, TimePickerTriggerProps } from './pickers'
 export { Drawer } from './drawer'
@@ -136,15 +139,15 @@ export function Checkbox({ children, className, shape = 'square', tone = 'defaul
   const size = circle ? 'size-[18px]' : 'size-[17px]'
   const fill = circle ? 'bg-transparent' : 'bg-transparent'
   return <label className={classes('inline-flex min-w-0 cursor-pointer items-center gap-2.5 text-[14px] [overflow-wrap:anywhere] has-disabled:cursor-default', circle && !children && '-m-1.5 p-1.5', className)}>
-    <span className={classes('relative inline-flex shrink-0 transition-transform duration-150 motion-reduce:transition-none active:scale-90', size)}>
-      <input {...props} type="checkbox" className={classes(
+    <span className={classes('relative inline-flex shrink-0', size)}>
+      <input {...props} type="checkbox" onChange={event => {
+        pressFeedback(event.currentTarget.parentElement)
+        props.onChange?.(event)
+      }} className={classes(
         'peer m-0 cursor-inherit appearance-none border-[1.5px] border-solid transition-[background-color,border-color,box-shadow] duration-150 motion-reduce:transition-none checked:border-[var(--tb-accent)] checked:bg-[var(--tb-accent)] disabled:opacity-50 forced-colors:appearance-auto',
         checkboxBorders[tone], fill, size, radius, focus,
       )} />
-      <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"
-        className={classes('pointer-events-none absolute inset-0 hidden peer-checked:block peer-disabled:opacity-55 forced-colors:invisible', tone === 'success' ? 'text-white' : 'text-[var(--tb-accent-fg)]', size)}>
-        <path d="m4.2 8.2 2.4 2.4L11.8 5.2" />
-      </svg>
+      <CheckGlyph className={classes('pointer-events-none absolute inset-0 peer-disabled:opacity-55 forced-colors:invisible', tone === 'success' ? 'text-white' : 'text-[var(--tb-accent-fg)]', size)} />
     </span>
     {children}
   </label>
@@ -181,7 +184,7 @@ export function Tabs({ label, items, value, onChange }: {
     event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[nextIndex]?.focus()
   }
   return <>
-    <div role="tablist" aria-label={label} className="inline-flex w-fit max-w-full flex-wrap gap-0.5 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-segment-track)] p-[3px]">
+    <SegmentTrack value={value} role="tablist" aria-label={label} className="inline-flex w-fit max-w-full flex-wrap gap-0.5 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-segment-track)] p-[3px]">
       {items.map((tab, index) => {
         const selected = tab === active
         return <button key={tab.id} id={uid + '-tab-' + tab.id} type="button" role="tab" aria-selected={selected}
@@ -190,7 +193,7 @@ export function Tabs({ label, items, value, onChange }: {
             selected ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-segment-shadow)]' : 'bg-transparent font-normal text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}
           onClick={() => onChange(tab.id)} onKeyDown={event => move(event, index)}>{tab.label}</button>
       })}
-    </div>
+    </SegmentTrack>
     {active && <div key={active.id} role="tabpanel" tabIndex={0} className={focus} id={uid + '-content-' + active.id}
       aria-labelledby={uid + '-tab-' + active.id}>{active.content}</div>}
   </>

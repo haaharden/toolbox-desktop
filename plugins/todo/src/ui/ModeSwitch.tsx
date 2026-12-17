@@ -1,13 +1,14 @@
 import { useRef, useState } from 'react'
+import { SegmentTrack } from '@toolbox/ui'
 import { Icon } from './icons'
 
 const modes = [['work', '只看工作'], ['both', '全部'], ['life', '只看生活']] as const
 export type Mode = typeof modes[number][0]
 
-export function ModeSwitch({ mode, collapsed, change }: { mode: Mode; collapsed: boolean; change: (value: Mode) => void }) {
+export function ModeSwitch({ mode, pending, collapsed, change }: { mode: Mode; pending: boolean; collapsed: boolean; change: (value: Mode) => void }) {
   const drag = useRef<number | null>(null)
   const [preview, setPreview] = useState<Mode>()
-  return <div role="radiogroup" aria-label="切换工作与生活"
+  return <SegmentTrack value={mode} variant="warm" role="radiogroup" aria-busy={pending} aria-label="切换工作与生活"
     className={'flex shrink-0 touch-none select-none rounded-[11px] bg-[var(--tb-nav-hover)] p-0.5 ' + (collapsed ? 'min-[840px]:flex-col' : '')}
     onPointerDown={event => {
       if (!event.isPrimary || event.button !== 0) return
@@ -32,7 +33,7 @@ export function ModeSwitch({ mode, collapsed, change }: { mode: Mode; collapsed:
     }}
     onLostPointerCapture={() => { drag.current = null; setPreview(undefined) }}>
     {modes.map(([id, label], index) => <button key={id} data-mode={id} role="radio" type="button"
-      aria-label={label} aria-checked={id === mode} tabIndex={id === mode ? 0 : -1}
+      aria-label={label} aria-checked={!pending && id === mode} data-segment-target={id === mode} tabIndex={id === mode ? 0 : -1}
       onClick={e => { if (!e.detail) change(id) }}
       onKeyDown={e => {
         const next = ['ArrowRight', 'ArrowDown'].includes(e.key) ? (index + 1) % 3 :
@@ -42,10 +43,10 @@ export function ModeSwitch({ mode, collapsed, change }: { mode: Mode; collapsed:
         change(modes[next]![0])
         e.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus()
       }}
-      className={'grid min-h-8 min-w-8 flex-1 cursor-pointer place-items-center rounded-[9px] border-0 transition-colors motion-reduce:transition-none ' +
-        ((preview ?? mode) === id ? 'bg-[var(--tb-warm)] text-[var(--tb-bg)] shadow-sm' :
+      className={'grid min-h-8 min-w-8 flex-1 cursor-pointer place-items-center rounded-[9px] border-0 transition-colors duration-[60ms] motion-reduce:transition-none ' +
+        (preview === id && id !== mode ? 'bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]' : mode === id ? 'bg-[var(--tb-warm)] text-[var(--tb-bg)] shadow-sm' :
           'bg-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
       <Icon name={id} className="size-[18px]" />
     </button>)}
-  </div>
+  </SegmentTrack>
 }

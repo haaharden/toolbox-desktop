@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Button, IconButton, Textarea, TimePicker } from '@toolbox/ui'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { Button, IconButton, motionEnabled, Textarea, TimePicker } from '@toolbox/ui'
 import { addDays } from '../dates'
 import { live } from '../model'
 import type { Journal, ReflectionTopic, Snapshot } from '../model'
@@ -225,15 +225,33 @@ export function ReflectionField({ state, call, topic, date, compact, onEditTopic
 
 const REFLECTION_QUICK_TIMES = ['20:30', '21:00', '21:30', '22:00', '22:30', '23:00'] as const
 
+function ReminderBell({ active, className, ring }: { active: boolean; className: string; ring: boolean }) {
+  const bell = useRef<SVGSVGElement>(null)
+  useLayoutEffect(() => {
+    if (!active || !ring || !motionEnabled()) return
+    const swing = bell.current!.animate([0, -18, 12, -6, 0].map(angle => ({ transform: 'rotate(' + angle + 'deg)' })),
+      { duration: 314, easing: 'ease-in-out' })
+    return () => swing.cancel()
+  }, [active])
+  return <svg ref={bell} aria-hidden="true" viewBox="0 0 24 24" data-motion="bell" data-on={active}
+    className={className} stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 2V4M5 17Q6.5 15 6.5 10A5.5 6 0 0 1 17.5 10Q17.5 15 19 17ZM10 20Q12 23 14 20" />
+    <path className="tb-mute" d="M4 4 20 20" pathLength="1" />
+  </svg>
+}
+
 function ReflectionReminderControl({ time, call, variant = 'compact' }: {
   time: string | null; call: Call; variant?: 'compact' | 'header'
 }) {
   const [busy, setBusy] = useState(false)
+  const ring = useRef(false)
+  useLayoutEffect(() => { ring.current = false }, [time])
   const commit = (next: string) => {
+    ring.current = Boolean(!time && next)
     const normalized = next || null
     if (normalized === time) return
     setBusy(true)
-    void call('configure', { reflectionReminderTime: normalized }).catch(() => {}).finally(() => setBusy(false))
+    void call('configure', { reflectionReminderTime: normalized }).catch(() => { ring.current = false }).finally(() => setBusy(false))
   }
   return <TimePicker name="reflectionReminderTime" value={time ?? ''} clearable disabled={busy}
     quickTimes={REFLECTION_QUICK_TIMES} suggestedTime="21:30" onChange={commit}
@@ -250,7 +268,7 @@ function ReflectionReminderControl({ time, call, variant = 'compact' }: {
               : time
                 ? 'border-[var(--tb-warm-border)]/75 bg-[var(--tb-warm-surface)]/55 text-[var(--tb-text)] hover:border-[var(--tb-warm-border)] hover:bg-[var(--tb-warm-surface)]'
                 : 'border-[var(--tb-border)] bg-[var(--tb-surface)] text-[var(--tb-muted)] hover:border-[var(--tb-border-strong)] hover:text-[var(--tb-text)]')}>
-          <Icon name={time ? 'clock' : 'bell'} className={'size-3.5 ' + (time || open ? 'text-[var(--tb-warm)]' : 'text-[var(--tb-muted)]')} />
+          <ReminderBell active={!!time} ring={ring.current} className={'size-3.5 ' + (time || open ? 'text-[var(--tb-warm)]' : 'text-[var(--tb-muted)]')} />
           <span>{time ? `每日 ${time}` : '每日提醒'}</span>
         </button>
       }
@@ -263,7 +281,7 @@ function ReflectionReminderControl({ time, call, variant = 'compact' }: {
             (open
               ? 'bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]'
               : 'bg-transparent text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]')}>
-          <Icon name="bell" className="size-3.5" />
+          <ReminderBell active={false} ring={false} className="size-3.5" />
         </button>
       }
       return <button ref={ref} type="button" disabled={busy} {...triggerAttrs}
@@ -274,7 +292,7 @@ function ReflectionReminderControl({ time, call, variant = 'compact' }: {
           (open
             ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]'
             : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)] hover:border-[var(--tb-border-strong)] hover:text-[var(--tb-text)]')}>
-        <Icon name="clock" className={'size-3 ' + (open ? 'text-[var(--tb-warm)]' : 'text-[var(--tb-warm)]/85')} />
+        <ReminderBell active ring={ring.current} className={'size-3 ' + (open ? 'text-[var(--tb-warm)]' : 'text-[var(--tb-warm)]/85')} />
         <span>{time}</span>
       </button>
     }} />

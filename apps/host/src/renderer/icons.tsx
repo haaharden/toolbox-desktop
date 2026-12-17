@@ -37,11 +37,29 @@ const paths = {
 
 export type HostIconName = keyof typeof paths
 
-export function HostIcon({ name, size = 16, strokeWidth = 1.7, className }: {
+export function HostIcon({ name, size = 16, strokeWidth = 1.9, className }: {
   name: HostIconName; size?: number; strokeWidth?: number; className?: string
 }) {
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none"
     stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className ? 'shrink-0 ' + className : 'shrink-0'}>
     <path d={paths[name]} />
+  </svg>
+}
+
+export function ThemeGlyph({ dark }: { dark: boolean }) {
+  const disk = 'M12 7.5 C14.5 7.5 16.5 9.5 16.5 12 C16.5 14.5 14.5 16.5 12 16.5 C9.5 16.5 7.5 14.5 7.5 12 C7.5 9.5 9.5 7.5 12 7.5 Z'
+  const moon = 'M10 3.5 C9 10.5 14 15 20.5 14 C19 19 14.5 21.5 10 20.5 C6 19.5 3.5 16 3.5 12 C3.5 8 6 4.5 10 3.5 Z'
+  return <svg data-motion="theme" data-dark={dark} aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"
+    fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <path fill="currentColor" fillOpacity={dark ? .22 : .12} d={dark ? moon : disk} />
+    <path className="tb-rays" d="M12 2V4M12 20V22M2 12H4M20 12H22M5 5L6.4 6.4M17.6 17.6L19 19M5 19L6.4 17.6M17.6 6.4L19 5" />
+  </svg>
+}
+
+export function SyncGlyph({ running, success }: { running: boolean; success: boolean }) {
+  return <svg data-motion="sync" data-running={running} data-success={success} aria-hidden="true" width="14" height="14"
+    viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <path className="tb-arrows" d="M20 10A8.2 8.2 0 0 0 6 6L4 8M4 3.5V8H8.5M4 14A8.2 8.2 0 0 0 18 18L20 16M20 20.5V16H15.5" />
+    <path className="tb-synced" pathLength="1" d="M5 12 10 17 19 7" />
   </svg>
 }

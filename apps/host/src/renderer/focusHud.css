@@ -82,13 +82,12 @@
 
 .hud-tools button[aria-pressed='true'] {
   color: var(--tb-text);
-  background: var(--tb-segment-active);
-  box-shadow: var(--tb-segment-shadow);
+  background: transparent;
 }
 .hud-tools button:hover { color: var(--tb-text); background: var(--tb-nav-active); }
 .hud-tools button:focus-visible { outline: 1px solid var(--tb-warm); outline-offset: -1px; }
 .hud-tools svg { width: 14px; height: 14px; }
-.hud-stop { width: 7px; height: 7px; border-radius: 1.5px; background: currentColor; }
+.hud-sizes [data-motion=indicator] { border-radius: 5px; }
 .focus-hud:is([data-hovered='true'], :has(:focus-visible)) .hud-clock {
   bottom: calc(var(--tool-height) + var(--inset));
   font-size: min(35cqh, calc(139cqw / var(--digits)));

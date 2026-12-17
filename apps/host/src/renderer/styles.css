@@ -6,3 +6,18 @@
 @source './';
 @source '../../../../packages/ui/src';
 @source '../../../../plugins/*/src/**/*.{ts,tsx}';
+
+[data-motion=theme] { color: var(--tb-warm); }
+[data-motion=theme] .tb-rays, [data-motion=sync] .tb-arrows { transform-origin: 12px 12px; }
+[data-motion=theme][data-dark=true] .tb-rays { opacity: 0; transform: rotate(40deg) scale(.38); }
+[data-motion=sync] .tb-synced { stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; }
+[data-motion=sync][data-success=true] .tb-arrows { opacity: 0; transform: scale(.6); }
+[data-motion=sync][data-success=true] .tb-synced { stroke-dashoffset: 0; opacity: 1; color: var(--tb-success); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion=theme] path { transition: d 238ms ease-in-out, fill-opacity 180ms ease; }
+  [data-motion=theme] .tb-rays { transition: transform 228ms ease, opacity 164ms ease; }
+  [data-motion=sync][data-running=true] .tb-arrows { animation: tb-sync 906ms linear infinite; }
+  [data-motion=sync] .tb-arrows { transition: opacity 130ms ease, transform 178ms ease; }
+  [data-motion=sync][data-success=true] .tb-synced { transition: stroke-dashoffset 214ms ease-out, opacity 100ms ease; }
+  @keyframes tb-sync { to { transform: rotate(360deg); } }
+}

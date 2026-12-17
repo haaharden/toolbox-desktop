@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@toolbox/ui'
 import type { CloudRow, CloudState, ToolboxHost } from '../bridge'
-import { HostIcon, type HostIconName } from './icons'
+import { HostIcon, SyncGlyph, type HostIconName } from './icons'
 import { SettingSwitch } from './SettingSwitch'
 
 const time = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -43,6 +43,45 @@ function History({ groups, disabled, restore }: {
   </details>
 }
 
+// An idle service or a resolved RPC alone does not prove that data synced.
+// Remember only the last successful timestamps before a visible run. A
+// restricted view never receives per-group results and cannot show a tick.
+function useSyncReceipt(state: CloudState, failed: boolean) {
+  const baseline = useRef<Map<string, number> | null>(null)
+  const wasRunning = useRef(false)
+  const [receipt, setReceipt] = useState<string>()
+  const enabled = state.rows.filter(row => row.enabled)
+  const stamp = JSON.stringify([state.accountTag, enabled.map(row => [row.id, row.success])])
+  const invalid = state.restricted || !state.connected || state.needsLogin || state.error || failed || !enabled.length
+  const incomplete = state.pending || enabled.some(row => !row.success || row.error || row.detailError)
+  const exporting = enabled.some(row => row.detailPending)
+  useLayoutEffect(() => {
+    const starting = state.running && !wasRunning.current
+    wasRunning.current = !!state.running
+    const reset = () => {
+      baseline.current = null
+      setReceipt(undefined)
+    }
+    if (invalid) {
+      reset()
+    } else if (starting) {
+      baseline.current = new Map(enabled.map(row => [row.id, row.success ?? 0]))
+      setReceipt(undefined)
+    } else if (!state.running) {
+      if (incomplete || receipt && (exporting || receipt !== stamp)) {
+        reset()
+      } else if (baseline.current && !exporting) {
+        const before = baseline.current
+        baseline.current = null
+        const advanced = enabled.length === before.size && enabled.every(row => before.has(row.id))
+          && enabled.some(row => row.success! > before.get(row.id)!)
+        setReceipt(advanced ? stamp : undefined)
+      }
+    }
+  }, [state, failed, receipt])
+  return receipt === stamp && !invalid && !state.running && !incomplete && !exporting
+}
+
 export function CloudSettings({ state }: { state: CloudState }) {
   const { connected, authorizing, needsLogin, running, pending, error, accountEmail, accountTag } = state
   const [chosen, setChosen] = useState<string[]>([])
@@ -51,6 +90,8 @@ export function CloudSettings({ state }: { state: CloudState }) {
   const [disconnect, setDisconnect] = useState(false)
   const [failed, setFailed] = useState(false)
   const [saving, setSaving] = useState(false)
+  const synced = useSyncReceipt(state, failed)
+  const syncIcon = <SyncGlyph running={!!running} success={synced} />
   const command = async (...args: Parameters<ToolboxHost['cloud']>) => {
     const action = args[0]
     setFailed(false)
@@ -70,7 +111,8 @@ export function CloudSettings({ state }: { state: CloudState }) {
   }, [accountTag, state.consent, state.switching, needsLogin, selectionKey])
   if (state.restricted) return <section className="flex items-center gap-3 p-4 text-sm">
     <span>切换至全部后可管理同步分组与备份</span>
-    {connected && <Button disabled={saving || !!running} onClick={() => command('sync')}>立即同步</Button>}
+    {connected && <Button disabled={saving || !!running} onClick={() => command('sync')}>{syncIcon}{running ? '同步中' : '立即同步'}</Button>}
+    {(error || failed) && <span role="alert">{error || '操作未完成，请重试'}</span>}
   </section>
   const busy = saving || authorizing || !!running
   const unlocked = connected && !needsLogin && !authorizing
@@ -92,7 +134,7 @@ export function CloudSettings({ state }: { state: CloudState }) {
           if (ready.length) void command('sync')
           else { setChosen([]); setReview(true) }
         }}>
-          {!!ready.length && <HostIcon name="refresh" size={14} className={running ? 'motion-safe:animate-spin' : ''} />}
+          {!!ready.length && syncIcon}
           {!ready.length ? '选择同步内容' : running ? '同步中' : error || failures.length ? '重试' : '立即同步'}
         </Button>}
     </div>

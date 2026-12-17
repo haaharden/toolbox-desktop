@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PluginUIProps } from '@toolbox/sdk'
-import { Button, DatePicker, Dialog, EmptyState, Input } from '@toolbox/ui'
+import { Button, DatePicker, Dialog, EmptyState, Input, SegmentTrack } from '@toolbox/ui'
 import { DietMenuLibrary, DietMinefieldView } from '../../diet/ui'
 import type { DietGuideData } from '../../diet/shared'
 import { Icon } from '../../ui/icons'
@@ -165,7 +165,7 @@ export function Meals({ invoke, onEvent, toast }: Pick<PluginUIProps, 'invoke' |
     <header className="sticky top-0 z-10 mb-3 flex flex-wrap items-center gap-x-3 gap-y-2.5 bg-[var(--tb-bg)] pt-1 pb-3">
       <div className="mr-auto flex flex-wrap items-center gap-3">
         <h1 className="m-0 font-[family-name:var(--tb-display)] text-[19px] font-semibold tracking-[-0.015em]">SIBO</h1>
-        <div role="tablist" aria-label="SIBO 视图" className="inline-flex gap-0.5 rounded-[9px] bg-[var(--tb-surface-2)] p-0.5">
+        <SegmentTrack value={tab} variant="surface" role="tablist" aria-label="SIBO 视图" className="inline-flex gap-0.5 rounded-[9px] bg-[var(--tb-surface-2)] p-0.5">
           {([
             ['log', '记录'],
             ['menu', menuCount > 0 ? `菜单库 ${menuCount}` : '菜单库'],
@@ -174,7 +174,7 @@ export function Meals({ invoke, onEvent, toast }: Pick<PluginUIProps, 'invoke' |
             aria-pressed={tab === key} onClick={() => setTab(key)} className={filterButton}>
             {label}
           </button>)}
-        </div>
+        </SegmentTrack>
       </div>
 
       {tab === 'log' && <>
@@ -188,10 +188,10 @@ export function Meals({ invoke, onEvent, toast }: Pick<PluginUIProps, 'invoke' |
           <Button tone="quiet" aria-label="后一天" disabled={!day || day >= today} onClick={() => step(1)}><Icon name="chevron" /></Button>
           <button type="button" data-meal-today className={filterButton} aria-pressed={day === today} onClick={() => filter(localDay(new Date()))}>今天</button>
           <button type="button" data-meal-all className={filterButton} aria-pressed={!day} onClick={() => filter('')}>全部日期</button>
-          <div role="group" aria-label="记录类型" className="ml-auto flex gap-0.5 rounded-[9px] bg-[var(--tb-surface-2)] p-0.5">
+          <SegmentTrack value={kind} variant="surface" role="group" aria-label="记录类型" className="ml-auto flex gap-0.5 rounded-[9px] bg-[var(--tb-surface-2)] p-0.5">
             {['全部','饮食','症状'].map(v => <button key={v} className={filterButton} aria-pressed={kind === v}
               onClick={() => { setKind(v); changePage(0) }}>{v}</button>)}
-          </div>
+          </SegmentTrack>
         </div>
       </>}
     </header>

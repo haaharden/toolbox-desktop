@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import type { CSSProperties } from 'react'
-import { formatElapsedTime } from '@toolbox/ui'
+import { FocusGlyph, formatElapsedTime, pressFeedback, SegmentTrack } from '@toolbox/ui'
 import { hudPresets } from '../bridge'
 import type { HudSize, HudSnapshot } from '../bridge'
 import { HostIcon } from './icons'
@@ -58,19 +58,20 @@ export function FocusHudView() {
   return <main className="focus-hud" data-hovered={state?.hovered} aria-label="本次专注">
     <div className="hud-face" style={{ '--digits': time.length } as CSSProperties}>
       <div className="hud-clock" role="timer" aria-label={'本次专注 ' + time}>
-        <i className="hud-dot tb-focus-pulse" aria-hidden="true" />
+        <i className="hud-dot" aria-hidden="true" />
         <span>{time}</span>
       </div>
       <div className="hud-tools" role="group" aria-label="浮窗控制">
-        <div className="hud-sizes" role="group" aria-label="浮窗大小">
+        <SegmentTrack value={size ?? ''} className="hud-sizes" role="group" aria-label="浮窗大小">
           {sizes.map(key => <button key={key} type="button" data-preset={key} aria-pressed={key === size}
             aria-label={labels[key] + '浮窗'} title={labels[key] + '浮窗'} onClick={() => void hud.setPresetSize(key)}>{key}</button>)}
-        </div>
+        </SegmentTrack>
         <button type="button" aria-label="回到主窗口" title="回到主窗口" onClick={() => void hud.focusMain()}><HostIcon name="restore" /></button>
-        <button type="button" aria-label="停止专注" title={stopFailed ? '停止失败，点击重试' : '停止专注'} onClick={() => {
+        <button type="button" aria-label="停止专注" title={stopFailed ? '停止失败，点击重试' : '停止专注'} onClick={event => {
+          pressFeedback(event.currentTarget.querySelector('svg'))
           setStopFailed(false)
           void hud.stopFocus().catch(() => setStopFailed(true))
-        }}><i className="hud-stop" aria-hidden="true" /></button>
+        }}><FocusGlyph running className="hud-stop" /></button>
         <button type="button" aria-label="隐藏浮窗" title="隐藏浮窗，继续专注" onClick={() => void hud.hideHud()}><HostIcon name="close" /></button>
       </div>
     </div>

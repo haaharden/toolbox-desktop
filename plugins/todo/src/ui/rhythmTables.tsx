@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, IconButton, Input, TimePicker } from '@toolbox/ui'
+import { Button, CheckGlyph, IconButton, Input, pressFeedback, TimePicker } from '@toolbox/ui'
 import { addDays, isoWeekKey } from '../dates'
 import { effectiveHabitSection, live } from '../model'
 import type { Habit, HabitSection } from '../model'
@@ -486,15 +486,15 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
                   <span className={'text-[10px] ' + (isToday ? 'font-semibold text-[var(--tb-warm)]' : 'text-[var(--tb-subtle)]')}>{label}</span>
                   <button type="button" disabled={isFuture || pendingIds.includes(habit.id)}
                     aria-label={`${habit.name} ${day} ${done ? '已完成' : '未完成'}`}
-                    onClick={() => toggleDayCheck(habit, day)}
-                    className={'grid size-6 place-items-center rounded-[7px] border border-solid text-[11px] font-bold transition-colors ' +
+                    aria-pressed={done} onClick={event => { pressFeedback(event.currentTarget); toggleDayCheck(habit, day) }}
+                    className={'grid size-6 p-0 place-items-center rounded-[7px] border border-solid text-[11px] font-bold transition-colors ' +
                       (isFuture ? 'cursor-default border-[var(--tb-border-subtle)] bg-transparent opacity-35'
                         : done
                           ? (isToday ? 'cursor-pointer border-[var(--tb-success)] bg-[var(--tb-success)] text-white'
                             : 'cursor-pointer border-[var(--tb-success-border)] bg-[var(--tb-success-surface)] text-[var(--tb-success)]')
                           : (isToday ? 'cursor-pointer border-[var(--tb-warm)] bg-[var(--tb-warm-surface)]/50 text-transparent hover:bg-[var(--tb-warm-surface)]'
                             : 'cursor-pointer border-[var(--tb-border-strong)] bg-[var(--tb-surface-subtle)] text-transparent hover:border-[var(--tb-text)]/40'))}>
-                    {done ? '✓' : '·'}
+                    <CheckGlyph checked={done} className="size-3.5" />
                   </button>
                 </div>
               })}
@@ -503,12 +503,12 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
             {kind === 'week' && (isOneShot ? (() => {
               const done = currentWeekDays.some(d => habit.completedDates.includes(d))
               return <button type="button" disabled={pendingIds.includes(habit.id)}
-                onClick={() => togglePeriodCheck(habit, currentWeekDays)}
+                aria-pressed={done} onClick={event => { pressFeedback(event.currentTarget); togglePeriodCheck(habit, currentWeekDays) }}
                 className={'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border border-solid px-2.5 font-[inherit] text-[12px] font-medium transition-colors ' +
                   (done
                     ? 'border-[var(--tb-success)] bg-[var(--tb-success)] text-white'
                     : 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)]/60 text-[var(--tb-warm)] hover:bg-[var(--tb-warm-surface)]')}>
-                <Icon name="check" className="size-3.5" />
+                <CheckGlyph checked={done} className="size-3.5" />
                 <span>{done ? '本周已完成' : '标记完成'}</span>
               </button>
             })() : <div className="flex shrink-0 items-center gap-1.5">
@@ -518,14 +518,14 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
                   <span className={'text-[10px] ' + (wk.isCurrent ? 'font-semibold text-[var(--tb-warm)]' : 'text-[var(--tb-subtle)]')}>{wk.label}</span>
                   <button type="button" disabled={!wk.isCurrent || pendingIds.includes(habit.id)}
                     aria-label={`${habit.name} ${wk.label} ${done ? '已完成' : '未完成'}`}
-                    onClick={() => wk.isCurrent && togglePeriodCheck(habit, wk.days)}
-                    className={'grid size-6 place-items-center rounded-[7px] border border-solid text-[11px] font-bold transition-colors ' +
+                    aria-pressed={done} onClick={event => { pressFeedback(event.currentTarget); wk.isCurrent && togglePeriodCheck(habit, wk.days) }}
+                    className={'grid size-6 p-0 place-items-center rounded-[7px] border border-solid text-[11px] font-bold transition-colors ' +
                       (done
                         ? (wk.isCurrent ? 'cursor-pointer border-[var(--tb-success)] bg-[var(--tb-success)] text-white'
                           : 'border-[var(--tb-success-border)] bg-[var(--tb-success-surface)] text-[var(--tb-success)]')
                         : (wk.isCurrent ? 'cursor-pointer border-[var(--tb-warm)] bg-[var(--tb-warm-surface)]/50 text-transparent hover:bg-[var(--tb-warm-surface)]'
                           : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-transparent opacity-55'))}>
-                    {done ? '✓' : '·'}
+                    <CheckGlyph checked={done} className="size-3.5" />
                   </button>
                 </div>
               })}
@@ -534,12 +534,12 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
             {kind === 'month' && (isOneShot ? (() => {
               const done = habit.completedDates.some(d => d.slice(0, 7) === currentMonthKey)
               return <button type="button" disabled={pendingIds.includes(habit.id)}
-                onClick={() => toggleMonthCheck(habit, currentMonthKey)}
+                aria-pressed={done} onClick={event => { pressFeedback(event.currentTarget); toggleMonthCheck(habit, currentMonthKey) }}
                 className={'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border border-solid px-2.5 font-[inherit] text-[12px] font-medium transition-colors ' +
                   (done
                     ? 'border-[var(--tb-success)] bg-[var(--tb-success)] text-white'
                     : 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)]/60 text-[var(--tb-warm)] hover:bg-[var(--tb-warm-surface)]')}>
-                <Icon name="check" className="size-3.5" />
+                <CheckGlyph checked={done} className="size-3.5" />
                 <span>{done ? '本月已完成' : '标记完成'}</span>
               </button>
             })() : <div className="flex shrink-0 items-center gap-1.5">
@@ -550,14 +550,14 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
                   <span className={'text-[10px] ' + (isCurrent ? 'font-semibold text-[var(--tb-warm)]' : 'text-[var(--tb-subtle)]')}>{mo.label}</span>
                   <button type="button" disabled={!isCurrent || pendingIds.includes(habit.id)}
                     aria-label={`${habit.name} ${mo.label} ${done ? '已完成' : '未完成'}`}
-                    onClick={() => isCurrent && toggleMonthCheck(habit, mo.key)}
-                    className={'grid size-6 place-items-center rounded-[7px] border border-solid text-[11px] font-bold transition-colors ' +
+                    aria-pressed={done} onClick={event => { pressFeedback(event.currentTarget); isCurrent && toggleMonthCheck(habit, mo.key) }}
+                    className={'grid size-6 p-0 place-items-center rounded-[7px] border border-solid text-[11px] font-bold transition-colors ' +
                       (done
                         ? (isCurrent ? 'cursor-pointer border-[var(--tb-success)] bg-[var(--tb-success)] text-white'
                           : 'border-[var(--tb-success-border)] bg-[var(--tb-success-surface)] text-[var(--tb-success)]')
                         : (isCurrent ? 'cursor-pointer border-[var(--tb-warm)] bg-[var(--tb-warm-surface)]/50 text-transparent hover:bg-[var(--tb-warm-surface)]'
                           : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-transparent opacity-55'))}>
-                    {done ? '✓' : '·'}
+                    <CheckGlyph checked={done} className="size-3.5" />
                   </button>
                 </div>
               })}

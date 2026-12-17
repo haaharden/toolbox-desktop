@@ -1,4 +1,6 @@
 import { useRef, useState } from 'react'
+import { pressFeedback } from '@toolbox/ui'
+import { Balance } from './Balance'
 import type { RewardRule } from '../model'
 import { manualPointRules, rewardBalance } from '../points'
 import { Icon } from './icons'
@@ -16,23 +18,26 @@ function RuleButton({ rule, call, toast }: Pick<ViewProps, 'call' | 'toast'> & {
     if (locked.current) return
     locked.current = true
     setBusy(true)
-    // Keep the pressed feedback visible and absorb the second click of a double-click.
-    const feedback = new Promise<void>(resolve => window.setTimeout(resolve, 450))
     try {
       await call('earn', { id: rule.id })
       toast?.(pointFeedback(rule.name, rule.points))
     } catch { /* The workspace reports RPC errors. */ }
     finally {
-      await feedback
       locked.current = false
       setBusy(false)
     }
   }
-  return <button type="button" data-quick-rule={rule.id} title={rule.name} disabled={busy} aria-busy={busy} onClick={record}
-    className={ruleTile + ' bg-[var(--tb-surface-subtle)] enabled:hover:border-[var(--tb-control-border)] enabled:hover:bg-[var(--tb-surface-2)] disabled:cursor-default ' +
+  return <button type="button" data-quick-rule={rule.id} title={rule.name} aria-disabled={busy} aria-busy={busy}
+    onKeyDown={event => { if (event.repeat && event.key === 'Enter') event.preventDefault() }}
+    onClick={event => {
+      if (locked.current || event.detail > 1) return
+      pressFeedback(event.currentTarget.lastElementChild)
+      void record()
+    }}
+    className={ruleTile + ' bg-[var(--tb-surface-subtle)] enabled:hover:border-[var(--tb-control-border)] enabled:hover:bg-[var(--tb-surface-2)] aria-busy:cursor-default ' +
       (positive
-        ? 'border-[var(--tb-border)] disabled:border-[var(--tb-success-border)] disabled:bg-[var(--tb-success-surface)]'
-        : 'border-dashed border-[var(--tb-border-strong)] disabled:border-[var(--tb-warm-border)] disabled:bg-[var(--tb-warm-surface)]')}>
+        ? 'border-[var(--tb-border)] aria-busy:border-[var(--tb-success-border)] aria-busy:bg-[var(--tb-success-surface)]'
+        : 'border-dashed border-[var(--tb-border-strong)] aria-busy:border-[var(--tb-warm-border)] aria-busy:bg-[var(--tb-warm-surface)]')}>
     <span className="min-w-0 flex-1 truncate">{rule.name}</span>
     <span className={'shrink-0 rounded-full px-1.5 py-[2px] text-[11px] leading-4 font-semibold tabular-nums ' + (positive
       ? 'bg-[var(--tb-success-surface)] text-[var(--tb-success)]' : 'bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]')}>{signedNumber(rule.points)}</span>
@@ -49,7 +54,7 @@ export function QuickPoints({ state, call, open, toast, manageRules }: ViewProps
         <h3 className="m-0 font-[family-name:var(--tb-display)] text-[13.5px] font-semibold text-[var(--tb-text)]">快速记分</h3>
         <span data-quick-balance
           className="inline-flex items-center rounded-full bg-[var(--tb-success-surface)] px-2 py-0.5 text-[11px] leading-none font-semibold tabular-nums text-[var(--tb-success)]">
-          <span className="sr-only">当前余额 </span>{rewardBalance(rewards)} 分
+          <span className="sr-only">当前余额 </span><Balance value={rewardBalance(rewards)} /> 分
         </span>
       </div>
       <div className="flex shrink-0 items-center gap-1.5 text-[12px] text-[var(--tb-muted)]">

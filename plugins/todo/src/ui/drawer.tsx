@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Button, Checkbox, ConfirmDialog, Drawer, IconButton, Input } from '@toolbox/ui'
+import { Button, Checkbox, ConfirmDialog, Drawer, IconButton, Input, Strike } from '@toolbox/ui'
 import { live } from '../model'
 import type { Plan, Snapshot, Todo } from '../model'
 import { sortByOrder } from './dnd'
@@ -67,7 +67,7 @@ function TodoDetail({ task, state, call, open, onClose, openDrawer }: {
         {children.length === 0 ? <p className="m-0 text-[12.5px] text-[var(--tb-subtle)]">还没有子任务，可按步骤拆分。</p>
           : <div className={dividers}>{children.map(child => <div key={child.id} className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 py-2.5">
           <Checkbox aria-label={'完成 ' + child.text} checked={child.done} onChange={e => { void call('toggleTodo', { id: child.id, done: e.currentTarget.checked }).catch(() => {}) }} />
-          <button type="button" onClick={() => openDrawer({ kind: 'todo', id: child.id })} className={'min-w-[min(6rem,100%)] flex-1 cursor-pointer border-0 bg-transparent p-0 text-left text-[13.5px] [overflow-wrap:anywhere] ' + (child.done ? 'text-[var(--tb-muted)] line-through' : 'text-[var(--tb-text)]')}>{child.text}</button>
+          <button type="button" onClick={() => openDrawer({ kind: 'todo', id: child.id })} className={'min-w-[min(6rem,100%)] flex-1 cursor-pointer border-0 bg-transparent p-0 text-left text-[13.5px] [overflow-wrap:anywhere] ' + (child.done ? 'text-[var(--tb-muted)]' : 'text-[var(--tb-text)]')}><Strike done={child.done}>{child.text}</Strike></button>
           <PointBadge points={child.rewardPoints} />
         </div>)}</div>}
       </Section>

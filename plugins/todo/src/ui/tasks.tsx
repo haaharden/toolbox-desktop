@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
-import { Button, Checkbox, DatePicker, formatElapsedTime, IconButton, Input, TimePicker } from '@toolbox/ui'
+import { Button, Checkbox, DatePicker, FocusGlyph, formatElapsedTime, motionEnabled, SegmentTrack, Strike, IconButton, Input, TimePicker } from '@toolbox/ui'
 import { addDays, dayKey, defaultTodoReminder, localZone, reminderDisplay, scheduledTodoDay, wallParts } from '../dates'
 import { live } from '../model'
 import type { Snapshot, Todo } from '../model'
@@ -114,9 +114,7 @@ function FocusWidget({ tracker, hudHidden, call, open }: { hudHidden: boolean; t
           setPending(true)
           void call('standaloneFocus', { action: running ? 'stop' : 'start' }).finally(() => setPending(false)).catch(() => {})
         }}>
-        {running
-          ? <span aria-hidden="true" className="tb-focus-pulse size-2 shrink-0 rounded-full bg-[var(--tb-warm)]" />
-          : <Icon name="play" filled className="size-3" />}
+        <FocusGlyph running={running} className="size-3" />
         <span>{running ? '停止专注' : '开始专注'}</span>
       </Button>
 
@@ -211,9 +209,11 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, sortab
             onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setEditing(false) } }} />
         </form> : <button type="button" data-task-title
           className={'min-w-[min(9rem,100%)] flex-1 cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-[14px] leading-[22px] whitespace-pre-wrap [overflow-wrap:anywhere] ' +
-            (task.done ? 'text-[var(--tb-muted)] line-through decoration-[var(--tb-subtle)]' : 'font-normal text-[var(--tb-text)]')}
+            (task.done ? 'text-[var(--tb-muted)]' : 'font-normal text-[var(--tb-text)]')}
           onClick={e => { e.stopPropagation(); clearTimeout(timer.current); if (!e.detail) open(); else if (e.detail === 1) timer.current = setTimeout(open, 220) }}
-          onDoubleClick={e => { e.stopPropagation(); clearTimeout(timer.current); setDraft(task.text); setEditing(true) }}>{privacyPeek ? maskPreview(task.text) : task.text}</button>}
+          onDoubleClick={e => { e.stopPropagation(); clearTimeout(timer.current); setDraft(task.text); setEditing(true) }}>
+          <Strike done={task.done}>{privacyPeek ? maskPreview(task.text) : task.text}</Strike>
+        </button>}
         <div className="mt-[1px] ml-auto flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-1.5 text-[11.5px] text-[var(--tb-muted)] empty:hidden">
           {task.reminder && <span title={task.strongAlert ? '手机闹钟级强提醒' : '普通提醒'} data-reminder-kind={task.strongAlert ? 'alarm' : 'normal'}
             className={'inline-flex shrink-0 items-center gap-1 rounded-full border border-solid px-2 py-[2px] text-[11px] leading-tight tabular-nums ' +
@@ -387,6 +387,36 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
   draft: string; onDraft: (next: string) => void; selection: QuickReminder; onReminder: (next: QuickReminder) => void
   manageReflections: () => void; manageRules: () => void; focusRequest: number
 }) {
+  // Place a locally checked row in its original group for one stroke.
+  // The RPC, counts and displayed state are immediate. Keep only the ID
+  // and former group, never an old task, title, snapshot or exit element.
+  const [placement, setPlacement] = useState(new Map<string, { done: boolean; range: TaskRange }>())
+  const releases = useRef(new Map<string, number>())
+  useEffect(() => () => {
+    for (const timer of releases.current.values()) clearTimeout(timer)
+    releases.current.clear()
+  }, [])
+  const rowCall: Call = (method, payload) => {
+    if (method !== 'toggleTodo' || !motionEnabled()) return call(method, payload)
+    const { id, done } = payload as { id: string; done: boolean }
+    const ticket = { done: placement.get(id)?.done ?? !done, range }
+    clearTimeout(releases.current.get(id))
+    setPlacement(prev => new Map(prev).set(id, ticket))
+    const release = () => setPlacement(prev => {
+      if (prev.get(id) !== ticket) return prev
+      const next = new Map(prev)
+      next.delete(id)
+      return next
+    })
+    const request = call(method, payload)
+    releases.current.set(id, window.setTimeout(() => { releases.current.delete(id); release() }, 254))
+    void request.catch(release)
+    return request
+  }
+  const inDoneList = (task: Todo) => {
+    const held = placement.get(task.id)
+    return held?.range === range ? held.done : task.done
+  }
   const [moving, setMoving] = useState(false)
   const [composerOpen, setComposerOpen] = useState(() => Boolean(draft.trim()))
   const tasksFolded = state.settings.tasksFolded
@@ -420,13 +450,13 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
   const all = state.docs.todos.todos.filter(live)
   const byId = new Map(all.map(row => [row.id, row]))
   const grouped: Record<TaskRange, Todo[]> = { today: [], week: [], future: [] }
-  for (const task of all) if (!task.done) grouped[taskRange(task, today, byId)].push(task)
+  for (const task of all) if (!inDoneList(task)) grouped[taskRange(task, today, byId)].push(task)
 
   const viewedMonday = addDays(weekMondayOf(today), weekOffset * 7)
   const viewedWeekDays = Array.from({ length: 7 }, (_, i) => addDays(viewedMonday, i))
   const weekTasksByDay = viewedWeekDays.map((day, idx) => {
     const rows = sortTasks(
-      all.filter(task => !task.done && todoOccursOnDay(task, day, byId)),
+      all.filter(task => !inDoneList(task) && todoOccursOnDay(task, day, byId)),
       byId,
       false,
     )
@@ -437,8 +467,8 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
 
   const planNames = new Map(state.docs.todos.plans.filter(live).map(plan => [plan.id, plan.title]))
   const planName = (row: Todo) => planNames.get(row.planId ?? '')
-  const overdue = grouped.today.filter(row => (taskDay(row, byId) ?? today) < today)
-  const completed = all.filter(row => row.done && (row.doneAt !== null ? dayKey(row.doneAt) : taskDay(row, byId)) === today)
+  const overdue = grouped.today.filter(row => !row.done && (taskDay(row, byId) ?? today) < today)
+  const completed = all.filter(row => inDoneList(row) && (row.doneAt !== null ? dayKey(row.doneAt) : taskDay(row, byId)) === today)
 
   const sections = new Map<string, Todo[]>()
   if (range === 'future') {
@@ -474,8 +504,12 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
         : weekOffset > 1 ? `${weekOffset}周后` : `${Math.abs(weekOffset)}周前`
   const weekSpanText = `${formatMonthDay(viewedWeekDays[0]!)} – ${formatMonthDay(viewedWeekDays[6]!)}`
 
-  const todayDoneCount = completed.length
-  const todayPendingCount = grouped.today.length
+  const todayDoneCount = placement.size
+    ? all.filter(row => row.done && (row.doneAt !== null ? dayKey(row.doneAt) : taskDay(row, byId)) === today).length
+    : completed.length
+  const todayPendingCount = placement.size
+    ? all.filter(row => !row.done && taskRange(row, today, byId) === 'today').length
+    : grouped.today.length
   const todayTotalCount = todayDoneCount + todayPendingCount
 
   const openComposer = () => {
@@ -485,7 +519,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
 
   const rangeHeader = <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-      <div role="group" aria-label="待办日期范围"
+      <SegmentTrack value={range} role="group" aria-label="待办日期范围"
         className="inline-flex max-w-full flex-wrap gap-0.5 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-segment-track)] p-[3px]">
         {(Object.keys(ranges) as TaskRange[]).map(key => {
           const active = range === key
@@ -501,7 +535,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
             </span>
           </button>
         })}
-      </div>
+      </SegmentTrack>
 
       {range === 'today' && <div className="flex min-w-0 items-center gap-2 text-[12.5px] text-[var(--tb-muted)]">
         <span className="font-medium text-[var(--tb-text)]/85">{formatMonthDay(today)}</span>
@@ -523,7 +557,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
         onClick={togglePrivacy}>
         <Icon name="eye" className="size-3.5" />
       </IconButton>
-      <Button tone="primary" data-quick-add-trigger title="添加待办 (N / Ctrl+N)"
+      <Button tone="primary" data-quick-add-trigger aria-expanded={showComposer} title="添加待办 (N / Ctrl+N)"
         className="!min-h-[30px] !rounded-[8px] !px-2.5 !py-1 !text-[12.5px]"
         onClick={openComposer}>
         <Icon name="plus" className="size-3.5" />添加
@@ -540,10 +574,12 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
     onClose={() => { setComposerOpen(false); if (!draft.trim()) onReminder(undefined) }} />
 
   return <div data-tasks-view={range} className="grid min-w-0 gap-4">
-    {range === 'today' ? <div className="grid min-w-0 items-start gap-5 @min-[920px]/workspace:grid-cols-[minmax(0,1fr)_332px]">
-      <section className="grid min-w-0 gap-3">
+    <div className={range === 'today' ? 'grid min-w-0 items-start gap-5 @min-[920px]/workspace:grid-cols-[minmax(0,1fr)_332px]' : 'contents'}>
+      <section data-week-schedule={range === 'week' ? '' : undefined}
+        className={range === 'today' ? 'grid min-w-0 gap-3' : 'grid min-w-0 gap-3.5'}>
         {rangeHeader}
         {composerNode}
+        {range === 'today' ? <>
 
         {overdue.length > 0 && <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-[10px] border border-solid border-[var(--tb-warning)]/25 bg-[var(--tb-warning-surface)] px-3.5 py-2 text-[12.5px] text-[var(--tb-warning)]">
           <span className="inline-flex items-center gap-1.5 font-medium">
@@ -557,7 +593,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
         </div>}
 
         {grouped.today.length ? <div className={listCard}>
-          <TaskGroupList groupKey="todo:today" items={grouped.today} {...{ byId, call, openDrawer, planName, toast, privacyPeek }} />
+          <TaskGroupList groupKey="todo:today" items={grouped.today} call={rowCall} {...{ byId, openDrawer, planName, toast, privacyPeek }} />
         </div> : <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-3.5 shadow-[var(--tb-shadow-sm)]">
           <div className="flex min-w-0 items-center gap-3">
             <span className={'grid size-8 shrink-0 place-items-center rounded-[9px] border border-solid ' +
@@ -592,21 +628,10 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
             <span className="rounded-full bg-[var(--tb-surface-2)] px-1.5 py-0.5 text-[11px] leading-none tabular-nums text-[var(--tb-muted)]">{completed.length}</span>
           </summary>
           <div className="border-0 border-t border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/55">
-            <TaskGroupList groupKey="todo:done" items={completed} allowReorder={false} {...{ byId, call, openDrawer, planName, toast, privacyPeek }} />
+            <TaskGroupList groupKey="todo:done" items={completed} allowReorder={false} call={rowCall} {...{ byId, openDrawer, planName, toast, privacyPeek }} />
           </div>
         </details>}
-      </section>
-
-      <aside className="grid min-w-0 gap-3.5">
-        <FocusWidget tracker={state.settings.focusTracker} hudHidden={state.focusHudHidden} {...{ call, open }} />
-        {!tasksFolded && <QuickPoints {...{ state, call, open, toast, manageRules }} />}
-        {!tasksFolded && <div className="grid min-w-0 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-3.5 shadow-[var(--tb-shadow-sm)]">
-          <TodayReflections {...{ state, call, open, toast }} manage={manageReflections} />
-        </div>}
-      </aside>
-    </div> : range === 'week' ? <div data-week-schedule className="grid min-w-0 gap-3.5">
-      {rangeHeader}
-      {composerNode}
+        </> : range === 'week' ? <>
 
       {/* Week Switcher Bar: 上周 / 本周 / 下周 */}
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-3.5 py-2.5 shadow-[var(--tb-shadow-sm)]">
@@ -650,10 +675,10 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
                 {tasks.length > 0 && <span className="rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[1px] text-[11px] font-medium tabular-nums text-[var(--tb-muted)]">{tasks.length}</span>}
               </div>
               <div className="flex shrink-0 items-center gap-1">
-                <button type="button" onClick={() => { setWeekAddDay(addingHere ? null : day); setWeekAddText('') }}
-                  title={'在' + weekdayLabel + '快速添加待办'}
+                <button type="button" aria-expanded={addingHere} onClick={() => { setWeekAddDay(addingHere ? null : day); setWeekAddText('') }}
+                  title={addingHere ? '取消快速添加' : '在' + weekdayLabel + '快速添加待办'}
                   className="inline-flex h-6 cursor-pointer items-center gap-0.5 rounded-[6px] border-0 bg-transparent px-1.5 font-[inherit] text-[11.5px] text-[var(--tb-muted)] transition-colors hover:bg-[var(--tb-surface-2)] hover:text-[var(--tb-text)]">
-                  <Icon name="plus" className="size-3" />添加
+                  <Icon name="plus" open={addingHere} className="size-3" />{addingHere ? '取消' : '添加'}
                 </button>
                 <IconButton label={'在' + weekdayLabel + '完整新建'} title="完整新建（可设重复/提醒）"
                   className="!size-6 !min-h-6 !p-0 text-[var(--tb-subtle)] hover:text-[var(--tb-text)]"
@@ -673,13 +698,11 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
             </form>}
 
             {tasks.length === 0 ? (!addingHere && <div className="px-4 py-2 text-[12px] text-[var(--tb-subtle)]">暂无安排</div>)
-              : <TaskGroupList groupKey={'todo:week:' + day} items={tasks} allowReorder={false} occurrenceDay={day} {...{ byId, call, openDrawer, planName, toast, privacyPeek }} />}
+              : <TaskGroupList groupKey={'todo:week:' + day} items={tasks} allowReorder={false} occurrenceDay={day} call={rowCall} {...{ byId, openDrawer, planName, toast, privacyPeek }} />}
           </div>
         })}
       </div>
-    </div> : <div className="grid min-w-0 gap-3.5">
-      {rangeHeader}
-      {composerNode}
+        </> : <>
       {!sections.size ? <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-4 shadow-[var(--tb-shadow-sm)]">
         <div className="grid gap-0.5">
           <span className="text-[14px] font-semibold text-[var(--tb-text)]">这段时间还没有待办</span>
@@ -692,9 +715,18 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
             <h3 className="m-0 font-[family-name:var(--tb-display)] text-[13px] font-semibold tracking-[-0.005em] text-[var(--tb-text)]">{label}</h3>
             <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[2px] text-[11px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{tasks.length}</span>
           </div>
-          <TaskGroupList groupKey={'todo:sec:' + range + ':' + label} items={tasks} {...{ byId, call, openDrawer, planName, toast, privacyPeek }} />
+          <TaskGroupList groupKey={'todo:sec:' + range + ':' + label} items={tasks} call={rowCall} {...{ byId, openDrawer, planName, toast, privacyPeek }} />
         </div>)}
       </div>}
-    </div>}
+        </>}
+      </section>
+      {range === 'today' && <aside className="grid min-w-0 gap-3.5">
+        <FocusWidget tracker={state.settings.focusTracker} hudHidden={state.focusHudHidden} {...{ call, open }} />
+        {!tasksFolded && <QuickPoints {...{ state, call, open, toast, manageRules }} />}
+        {!tasksFolded && <div className="grid min-w-0 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-3.5 shadow-[var(--tb-shadow-sm)]">
+          <TodayReflections {...{ state, call, open, toast }} manage={manageReflections} />
+        </div>}
+      </aside>}
+    </div>
   </div>
 }

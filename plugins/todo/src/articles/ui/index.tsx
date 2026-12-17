@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Button, Dialog } from '@toolbox/ui'
+import { Button, Dialog, SegmentTrack } from '@toolbox/ui'
 import { Icon } from '../../ui/icons'
 import { errorText } from '../../ui/shared'
 import { ARTICLE_ASSET_PREFIX, type Article, type BotCommand } from '../shared'
@@ -671,12 +671,12 @@ export function Articles({
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-1 rounded-[9px] bg-[var(--tb-bg)] p-1">
+      <SegmentTrack value={filter} variant="flat" className="grid grid-cols-3 gap-1 rounded-[9px] bg-[var(--tb-bg)] p-1">
         {([['all', '全部'], ['unread', '未读'], ['read', '已读']] as const).map(([key, label]) => (
           <button
             key={key}
             type="button"
-            onClick={() => setFilter(key)}
+            aria-pressed={filter === key} onClick={() => setFilter(key)}
             className={'h-7 cursor-pointer rounded-[7px] border-0 font-[inherit] text-[12px] transition-colors ' +
               (filter === key
                 ? 'bg-[var(--tb-surface)] font-semibold text-[var(--tb-text)]'
@@ -685,7 +685,7 @@ export function Articles({
             {label}
           </button>
         ))}
-      </div>
+      </SegmentTrack>
 
       <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pr-0.5">
         {loading && <p className="px-2 py-4 text-[13px] text-[var(--tb-muted)]">正在读取文章…</p>}
@@ -820,7 +820,7 @@ export function Articles({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => { void toggleRead(current) }}
+              aria-pressed={current.read} onClick={() => { void toggleRead(current) }}
               className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-solid px-3 font-[inherit] text-[12px] font-medium transition-colors"
               style={{
                 borderColor: current.read ? theme.border : theme.accent,
@@ -828,7 +828,7 @@ export function Articles({
                 color: current.read ? theme.muted : theme.accent,
               }}
             >
-              <Icon name="check" className="size-3.5" />
+              <Icon key={current.id} name="bookmark" filled={current.read} className="size-3.5" />
               <span>{current.read ? '已读' : '标为已读'}</span>
             </button>
             <button

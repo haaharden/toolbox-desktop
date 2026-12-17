@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { Button, Checkbox, Dialog, Input } from '@toolbox/ui'
+import { Button, Checkbox, Dialog, Input, Strike } from '@toolbox/ui'
 import { live, planDone } from '../model'
 import type { Plan, Snapshot } from '../model'
 import { personalPlans, type PlanGroup } from '../contracts/visibility'
 import type { PlanMove } from '../contracts/planMoves'
-import { sortByOrder } from './dnd'
+import { settle, sortByOrder } from './dnd'
 import { Icon } from './icons'
 import { PlanDrag } from './PlanDrag'
 import { branchKey, indexColumn, otherStage, periodLabel, type Columns, type PlanColumn } from './planColumns'
@@ -165,6 +165,8 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
       if (!result || !board.current) return
       if (intent.parentId) expand(intent.to, intent.group, intent.parentId)
       select(intent.id, intent.to)
+      requestAnimationFrame(() => settle(board.current?.querySelector<HTMLElement>(
+        '[data-plan-id="' + CSS.escape(intent.id) + '"][data-plan-stage=' + intent.to + ']')))
     }, () => {})
   }
 
@@ -262,8 +264,8 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
             <div className="flex min-w-0 items-start gap-1.5">
               <button type="button" data-plan-title title={item.title} aria-current={active} onClick={edit}
                 className={titleStyle + ' leading-[1.42] [overflow-wrap:anywhere] ' + (rail ? 'text-[12.5px] ' : 'text-[13.5px] ') +
-                  (done ? '!text-[var(--tb-muted)] line-through decoration-[var(--tb-subtle)]' : 'font-medium')}>
-                {item.title}
+                  (done ? '!text-[var(--tb-muted)]' : 'font-medium')}>
+                <Strike done={done}>{item.title}</Strike>
               </button>
               {count > 0 && <span className="shrink-0 text-[11px] tabular-nums text-[var(--tb-subtle)]">{item.milestones.filter(m => m.done).length}/{count}</span>}
               <PointBadge points={item.rewardPoints} />
@@ -313,7 +315,7 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
             (depth ? 'text-[12.5px] font-medium' : 'text-[13px] font-semibold')}>
           {item.title}
         </button>
-        {pinned && <Icon name="pin" className="size-3 text-[var(--tb-muted)]" />}
+        {!depth && <Icon name="pin" filled={pinned} className={pinned ? 'size-3 text-[var(--tb-warm)]' : 'absolute invisible size-3'} />}
         <span className="shrink-0 px-0.5 text-[11px] tabular-nums text-[var(--tb-muted)]">{column.counts.get(id) ?? 0}</span>
         <div data-plan-tools className={tools}>
           {shared && <button type="button" data-plan-jump={other} title={'定位到' + periodLabel[other] + '的同一主题'}
@@ -477,7 +479,7 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
         <button type="button" onClick={() => setShowDraftPool(v => !v)}
           className="inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 font-[inherit] text-[11.5px] text-[var(--tb-subtle)] hover:text-[var(--tb-text)]">
           <span>草稿池 · {unmounted.length}</span>
-          <span>{showDraftPool || unmounted.length > 0 ? '▾' : '▸'}</span>
+          <Icon name="chevron" className={showDraftPool || unmounted.length > 0 ? 'size-3 rotate-90' : 'size-3'} />
         </button>
         <span>拖拽条目可跨栏移动 · 点击备注展开全文</span>
       </div>

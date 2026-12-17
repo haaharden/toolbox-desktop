@@ -6,6 +6,7 @@ import { live, planDone } from '../model'
 import type { Snapshot } from '../model'
 import { Articles } from '../articles/ui'
 import { Meals } from '../meals/ui'
+import { LocalScore } from './Balance'
 import { CommandPalette } from './commandPalette'
 import { DropLine, useSortableList } from './dnd'
 import { Points, Thinking } from './domains'
@@ -87,10 +88,11 @@ function isEditableTarget(target: EventTarget | null) {
 const railControl = 'flex min-h-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent p-0 font-[inherit] text-[13px] text-[var(--tb-muted)] transition-colors hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] disabled:cursor-default disabled:opacity-45'
 
 function WorkspaceNav({
-  state, domain, choose, onManualSync, onOpenPalette, mode, onMode,
+  state, domain, choose, onManualSync, onOpenPalette, mode, pending, onMode,
   sidebarWidth, collapsed, onToggleCollapsed, dragging, onResizeStart, onResizeReset, onResizeStep,
 }: {
   mode: Mode
+  pending: boolean
   onMode: (mode: Mode) => void
   state?: Snapshot
   domain: Domain
@@ -149,7 +151,7 @@ function WorkspaceNav({
       </button>
     </div>
 
-    {state && <ModeSwitch mode={mode} collapsed={collapsed} change={onMode} />}
+    {state && <ModeSwitch mode={mode} pending={pending} collapsed={collapsed} change={onMode} />}
     <nav aria-label="待办主导航" className="order-last col-span-full grid w-full min-w-0 grid-cols-7 gap-1 min-[840px]:order-none min-[840px]:min-h-0 min-[840px]:grid-cols-1 min-[840px]:overflow-y-auto min-[840px]:[scrollbar-width:none]">
       {orderedDomains.filter(item => available(item.id, state?.settings)).map(({ id, title }) => {
         const active = id === domain
@@ -195,6 +197,8 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
   const [snapshot, setState] = useState<Snapshot>()
   const [requested, setDomain] = useState<Domain>('tasks')
   const [switching, setSwitching] = useState<Mode>()
+  const [unsavedMode, setUnsavedMode] = useState(false)
+  const pendingMode = useRef<{ target: Mode } | null>(null)
   const confirmed: Mode = snapshot?.settings.tasksFolded ? 'work' : snapshot?.settings.lifeOnly ? 'life' : 'both'
   // Redact synchronously before the preferences write. Never blank the entire
   // workspace or reveal more than the service's most recent projection.
@@ -204,9 +208,6 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
     const settings = { ...snapshot.settings, tasksFolded: mode === 'work', lifeOnly: mode === 'life' }
     return visibleState({ ...snapshot, settings, canUndo: false }, hiddenIds(snapshot.docs.todos, settings.lifeOnly))
   }, [snapshot, mode, confirmed])
-  useLayoutEffect(() => {
-    if (switching === confirmed) setSwitching(undefined)
-  }, [confirmed, switching])
   const activeMode = useRef(mode)
   const planUndo = useRef({ token: '' })
   const [moveNotice, setMoveNotice] = useState<{ message: string }>()
@@ -302,8 +303,11 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
     })
   }, [state?.settings])
 
+  const pendingScoreWrites = useRef(0)
+  const scoreRevision = useRef(-1)
   const receive = useCallback((value: unknown) => {
     const next = value as Snapshot
+    if (pendingScoreWrites.current) scoreRevision.current = next.revision
     setState(previous => !previous || next.revision > previous.revision ? next : previous)
     setError('')
   }, [])
@@ -395,6 +399,13 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
 
   const call = useCallback<Call>((method, payload) => {
     const request = invoke(method, payload)
+    if (['earn', 'revoke', 'redeem', 'adjustPoints', 'toggleTodo', 'undoTodo'].includes(method)) {
+      // The service publishes before resolving. Tie feedback to that revision
+      // even if React batches it, and close the gate on either outcome.
+      pendingScoreWrites.current++
+      const finish = () => { pendingScoreWrites.current-- }
+      void request.then(finish, finish)
+    }
     if (method === 'movePlan' || method === 'undoPlanMove') {
       // Keep the token in this mode's session, even for a late RPC response.
       const history = planUndo.current
@@ -496,7 +507,8 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
   }), [state, choose, closeDrawer, call, focusQuickCapture, onManualSync])
 
   function onMode(next: Mode) {
-    if (!state || mode === next || switching) return
+    if (!state) return
+    if (pendingMode.current ? pendingMode.current.target === next : !switching && confirmed === next) return
     // Assistive activation may invoke click without moving focus first.
     rootRef.current?.querySelector<HTMLFormElement>('[data-focus-form]')?.requestSubmit()
     const dirty = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input,textarea') ?? [])
@@ -504,20 +516,39 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
         (el.value !== el.defaultValue || (el.value && (el.type === 'textarea' || el.type === 'text'))))
     if (dirty && !window.confirm('切换会关闭当前编辑。放弃未保存的输入并切换？')) return
     drafts.current.set(mode, { text: draft, reminder: quickReminder })
+    const request = { target: next }
+    pendingMode.current = request
+    setUnsavedMode(false)
     setSwitching(next)
     closeDrawer()
     closeEditor()
     setPaletteOpen(false)
     window.dispatchEvent(new Event('toolbox:clear-feedback'))
-    void call('configure', { tasksFolded: next === 'work', lifeOnly: next === 'life' }).catch(() => setSwitching(undefined))
+    // A previous write may publish a matching mode on its way to a different
+    // one. Keep projecting the last request until its own snapshot arrives.
+    void invoke('configure', { tasksFolded: next === 'work', lifeOnly: next === 'life' }).then(value => {
+      if (pendingMode.current !== request) return
+      pendingMode.current = null
+      receive(value)
+      setSwitching(undefined)
+    }, reason => {
+      if (pendingMode.current !== request) return
+      pendingMode.current = null
+      // Keep a restricted projection on screen even if persistence fails.
+      if (next === 'both') setSwitching(undefined)
+      else setUnsavedMode(true)
+      notify(errorText(reason))
+    })
   }
 
   return <div ref={rootRef} className={'flex h-full min-h-full min-w-0 flex-col overflow-hidden bg-[var(--tb-bg)] font-[family-name:var(--tb-font)] min-[840px]:flex-row' + (dragging ? ' select-none cursor-col-resize' : '')} data-desk-todo>
     <WorkspaceNav {...{
-      state, domain, choose, mode: confirmed, onMode, onManualSync, sidebarWidth, collapsed, onToggleCollapsed, dragging,
+      state, domain, choose, mode: switching ?? confirmed, pending: !unsavedMode && switching !== undefined && switching !== confirmed,
+      onMode, onManualSync, sidebarWidth, collapsed, onToggleCollapsed, dragging,
       onResizeStart, onResizeReset, onResizeStep,
     }} onOpenPalette={() => setPaletteOpen(true)} />
 
+    <LocalScore value={pendingScoreWrites.current > 0 || scoreRevision.current === state?.revision}>
     <section key={mode} ref={workspace} data-todo-workspace={domain}
       onScroll={event => { scrollByDomain.current[domain] = event.currentTarget.scrollTop }}
       className="@container/workspace min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto scroll-smooth bg-[var(--tb-bg)] px-4 py-3.5 motion-reduce:scroll-auto min-[840px]:px-6 min-[840px]:py-4.5 min-[1200px]:px-8">
@@ -547,6 +578,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
       {state && domain === 'points' && <Points {...{ state, call, toast }} open={setEditor} />}
       </div>
     </section>
+    </LocalScore>
 
     {state && drawer?.kind === 'todo' && <TodoDrawer key={'todo:' + drawer.id} todoId={drawer.id} state={state} call={call}
       onClose={closeDrawer} open={setEditor} openDrawer={setDrawer} />}

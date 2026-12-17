@@ -154,7 +154,7 @@ function App() {
           <PluginSurface plugin={item} {...{ theme, toast, initialBadge, surfaceReady }} />
         </div>)}
       {snapshot && (panel === 'plugins' ? <Management plugins={plugins} updates={snapshot.updates} updateRepo={snapshot.settings.updateRepo} toast={toast} />
-        : panel === 'settings' ? <GlobalSettings back={returnPlugin ? () => setSelection({ pluginId: returnPlugin.id }) : undefined} cloud={snapshot.cloud} settings={snapshot.settings} dataDir={snapshot.dataDir} toast={toast} />
+        : panel === 'settings' ? <GlobalSettings dark={theme === 'dark'} back={returnPlugin ? () => setSelection({ pluginId: returnPlugin.id }) : undefined} cloud={snapshot.cloud} settings={snapshot.settings} dataDir={snapshot.dataDir} toast={toast} />
         : !plugin && <div className="mx-auto max-w-2xl px-6 py-8">
           <EmptyState title="打开你的工具箱" description="在插件管理中启用内置插件，即可从顶栏打开。"
             icon={<HostIcon name="packagePlus" size={19} strokeWidth={1.6} />} action={<Button tone="primary" onClick={() => setSelection({ panel: 'plugins' })}>插件管理</Button>} />
