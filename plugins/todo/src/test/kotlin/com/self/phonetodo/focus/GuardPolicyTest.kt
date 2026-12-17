@@ -171,6 +171,22 @@ class GuardPolicyTest {
         assertTrue(compareUsage(data.days, Span(date, date), Span(date, date).before()).contains("暂不比较"))
     }
 
+    @Test fun partialLegacySessionsCannotPayZeroUnlockAndDefaultTiersDoNotStack() {
+        val partial = report(mark(0, Signal.RESUME, video))
+        val complete = report(mark(-10_000, Signal.LOCK), mark(1000, Signal.UNLOCK),
+            mark(5000, Signal.OFF), now = 24 * 60 * MINUTE)
+        assertTrue(complete.canSettleUsage)
+        assertFalse(complete.copy(unlockEvidence = false).canSettleUsage)
+        assertFalse(complete.copy(complete = false).canSettleUsage)
+        val rewards = RewardRepository(temp.newFolder())
+        assertEquals(0, rewards.settlePhoneUsageForDay(date.toString(), 0, partial.screen,
+            hasData = partial.canSettleUsage).totalPoints)
+        assertTrue(rewards.data.value.ledger.isEmpty())
+        assertEquals(30, rewards.settlePhoneUsageForDay(date.toString(), 1, complete.screen,
+            hasData = complete.canSettleUsage, focusUnlockGoal = true).totalPoints)
+        assertEquals("rule_usage_screen_120", rewards.data.value.ledger.single().ruleId)
+    }
+
     @Test fun stableLedgerIdsAndReplaySurviveRestart() {
         val path = temp.newFolder()
         val key = "focus-v1:2026-12-14:m1"

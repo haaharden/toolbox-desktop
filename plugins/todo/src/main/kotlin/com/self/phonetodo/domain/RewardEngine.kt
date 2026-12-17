@@ -298,6 +298,11 @@ object RewardEngine {
         return (bestPerMetric + stacked).sortedBy { it.createdAt }
     }
 
+    fun phoneRules(rules: List<RewardRule>, focusUnlockGoal: Boolean): List<RewardRule> =
+        if (!focusUnlockGoal) rules else rules.filterNot {
+            it.id == "rule_usage_unlocks_25" || it.id == "rule_usage_unlocks_40"
+        }
+
     fun buildTodayUsagePreview(
         unlocks: Int,
         screenMillis: Long,

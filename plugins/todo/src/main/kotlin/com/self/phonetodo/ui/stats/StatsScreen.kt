@@ -105,7 +105,7 @@ fun StatsScreen(
         item {
             val unlockDelta = overview.todayUnlocks - overview.yesterdayUnlocks
             val deltaText = when {
-                overview.yesterdayUnlocks == 0 -> "设定警戒 ${settings.dailyUnlockWarningThreshold} 次"
+                !overview.hasYesterdayData || overview.yesterdayUnlocks == 0 -> "设定警戒 ${settings.dailyUnlockWarningThreshold} 次"
                 unlockDelta > 0 -> "比昨日多 $unlockDelta 次"
                 unlockDelta < 0 -> "比昨日少 ${-unlockDelta} 次"
                 else -> "与昨日持平"

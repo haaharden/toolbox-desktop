@@ -725,6 +725,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
             force = force,
             nowMs = nowMs,
             hasData = overview.hasYesterdayData,
+            focusUnlockGoal = focus.state.value.data.settings.let { it.enabled && it.unlockGoal != null },
         )
         return result.totalPoints
     }
@@ -1750,7 +1751,7 @@ private fun TodoPluginRoot(
                             onRecalculateYesterdayUsage = {
                                 val refreshed = plugin.usageRepository.refresh()
                                 if (!refreshed.hasYesterdayData) {
-                                    Toast.makeText(activity, "昨日暂无用机采集数据，不发放用机积分", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(activity, "昨日用机数据不完整，不发放用机积分", Toast.LENGTH_SHORT).show()
                                 } else {
                                     val pts = plugin.settleYesterdayPhoneRewards(force = true)
                                     val msg = if (pts > 0) "已按最新规则重算昨日用机：+$pts 分" else "昨日用机未达到奖励阈值"

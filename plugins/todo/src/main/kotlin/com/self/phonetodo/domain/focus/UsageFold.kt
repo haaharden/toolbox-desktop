@@ -17,6 +17,10 @@ internal data class Mark(val at: Long, val signal: Signal, val pkg: String = "")
     val apps: Map<String, Usage>, val funKnown: Boolean, val bedtimeMet: Boolean?,
     val top: String? = null, val split: Boolean = false, val unlockEvidence: Boolean = false,
 ) {
+    // The legacy discipline rules grant both screen and unlock awards together.
+    // A local SCREEN_ON session or an absent keyguard stream is insufficient.
+    val canSettleUsage get() = complete && unlockEvidence && screen > 0
+
     fun phone(labels: Map<String, String>? = null): PhoneDay = PhoneDay(
         day, zone, at, complete, (screen / 1000).toInt(),
         if (funKnown) (hours.sum() / 1000).toInt() else null, unlocks.takeIf { unlockEvidence },

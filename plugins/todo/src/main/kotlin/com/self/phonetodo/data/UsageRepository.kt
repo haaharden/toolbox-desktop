@@ -26,6 +26,7 @@ class UsageRepository(private val context: Context) {
         val hourlyMs: LongArray = LongArray(24),
         val hourlyUnlocks: IntArray = IntArray(24),
         val topApps: List<AppUsageItem> = emptyList(),
+        val canSettleUsage: Boolean = false,
     )
 
     private val db = UsageDatabase(context)
@@ -111,11 +112,9 @@ class UsageRepository(private val context: Context) {
         } else {
             SystemDayStats()
         }
-        val effectiveYesterdayUnlocks = maxOf(yesterdayUnlocks, sysYesterday.unlocks)
-        val effectiveYesterdayMillis = maxOf(yesterdayMillis, sysYesterday.screenMillis)
-        val hasYesterdayData = yesterdaySessions.isNotEmpty() ||
-            effectiveYesterdayUnlocks > 0 ||
-            effectiveYesterdayMillis > 0L
+        val hasYesterdayData = hasPerm && sysYesterday.canSettleUsage
+        val effectiveYesterdayUnlocks = if (hasYesterdayData) sysYesterday.unlocks else yesterdayUnlocks
+        val effectiveYesterdayMillis = if (hasYesterdayData) sysYesterday.screenMillis else yesterdayMillis
 
         // Reconcile local SQLite sessions with OS kernel UsageEvents so stats stay accurate
         // even if HyperOS temporarily reclaims the silent background listener service.
@@ -180,7 +179,8 @@ class UsageRepository(private val context: Context) {
         zone: ZoneId,
     ): SystemDayStats {
         val marks = context.usageMarks(startMs - 12 * 3600_000L, endMs) ?: return SystemDayStats()
-        val stats = measure(marks, today, zone, endMs, Preferences(), emptyList(), 0) ?: return SystemDayStats()
+        val observed = marks.firstOrNull()?.at ?: return SystemDayStats()
+        val stats = measure(marks, today, zone, endMs, Preferences(), emptyList(), observed) ?: return SystemDayStats()
         val durations = stats.apps.mapValues { it.value.millis }
 
         val ignoredPackages = setOf(
@@ -221,6 +221,7 @@ class UsageRepository(private val context: Context) {
             hourlyMs = stats.screenHours.toLongArray(),
             hourlyUnlocks = stats.unlockHours.toIntArray(),
             topApps = topApps,
+            canSettleUsage = stats.canSettleUsage,
         )
     }
 

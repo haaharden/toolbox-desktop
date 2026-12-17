@@ -261,6 +261,7 @@ class RewardRepository internal constructor(private val dataDir: File) {
         force: Boolean = false,
         nowMs: Long = System.currentTimeMillis(),
         hasData: Boolean = unlocks > 0 || screenMillis > 0L,
+        focusUnlockGoal: Boolean = false,
     ): UsageSettlementResult {
         // Distinguish "no collected usage data" (e.g. fresh install) from a real measured 0-unlock day
         if (!hasData) {
@@ -289,7 +290,8 @@ class RewardRepository internal constructor(private val dataDir: File) {
                 cur.ledger
             }
             val activeKeys = cleanedLedger.filter { it.revokedAt == null }.mapNotNull { it.sourceKey }.toSet()
-            val matched = RewardEngine.evaluatePhoneUsageRules(unlocks, screenMinutes, cur.rules)
+            val matched = RewardEngine.evaluatePhoneUsageRules(unlocks, screenMinutes,
+                RewardEngine.phoneRules(cur.rules, focusUnlockGoal))
             val newEntries = matched.mapNotNull { rule ->
                 val sk = RewardEngine.usageSourceKey(targetDayKey, rule.id)
                 if (sk in activeKeys) return@mapNotNull null

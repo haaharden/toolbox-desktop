@@ -233,6 +233,7 @@ private fun inputTime(v: String) = runCatching { LocalTime.parse(v).toSecondOfDa
             Note("首周日均解锁 $baseU 次，娱乐 $baseF 分钟。目标可留空。")
             TextButton({ unlock = (baseU * 9 / 10).toString(); funMin = (baseF * 9 / 10).toString() }) { Text("试试减少 10%") }
             NumberField("解锁目标次数", unlock) { unlock = it }
+            Note("启用解锁目标后，原两档默认解锁奖励不再叠加。")
             NumberField("娱乐目标分钟", funMin) { funMin = it }
             Toggle("睡前保护达标奖", goals.bedtimeGoal) { value -> repo.goals { it.copy(bedtimeGoal = value) } }
         }
