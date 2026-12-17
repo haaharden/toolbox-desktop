@@ -1,22 +1,29 @@
 import type { FocusData, FocusSession, PhoneDay } from '../model'
-import { addDays, dayKey, localZone, wallParts, wallToEpoch } from '../dates'
+import { addDays, dayKey, dayMs, localZone, wallParts, wallToEpoch } from '../dates'
 
 export const hardLimit = 720 * 60_000
 export const sessionOrder = (a: FocusSession, b: FocusSession) =>
   a.startedAt - b.startedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 export const lastRound = (data: FocusData) => data.sessions.reduce<FocusSession | undefined>(
   (l, r) => !l || sessionOrder(l, r) < 0 ? r : l, undefined)
+// A count-up round has only a phone deadline. Never persist Infinity or arm a timer for it.
+export const timerDeadline = (s: FocusSession) => s.minutes === null ? Infinity : s.endsAt
+
 export function running(data: FocusData, now: number) {
   const s = lastRound(data)
-  return s && s.startedAt <= now && s.endedAt === null && s.endsAt > now ? s : undefined
+  return s && s.startedAt <= now && s.endedAt === null && timerDeadline(s) > now ? s : undefined
 }
 
 export function phoneStatus(data: FocusData, now: number, connected: boolean) {
   const s = running(data, now), ack = data.ack
   if (!s || (s.kind === 'focus' && !s.restrict)) return '未开启'
-  if (!connected) return '离线或未确认'
-  const fresh = ack && ack.sessionId === s.id && ack.opId === s.opId && ack.at >= s.updatedAt &&
+  const fresh = connected && ack && ack.sessionId === s.id && ack.opId === s.opId && ack.at >= s.updatedAt &&
     ack.at <= now && now - ack.at <= 90_000
+  if (s.kind === 'focus') {
+    if (fresh && ack.status === 'released') return '本轮已解除'
+    if (now >= s.endsAt) return '本轮保护已到期'
+  }
+  if (!connected) return '离线或未确认'
   if (fresh && ack.status === 'permission') return '缺权限'
   if (fresh && ack.status === 'disabled') return '未开启'
   if (fresh && s.kind === 'focus' && ack.status === 'applied') return '已生效'
@@ -28,16 +35,21 @@ export function phoneStatus(data: FocusData, now: number, connected: boolean) {
 export function intervals(data: FocusData, now: number) {
   const all = [...data.sessions].sort(sessionOrder)
   return all.flatMap((s,i) => {
-    const end = Math.min(s.endsAt, s.endedAt ?? Infinity, all[i+1]?.startedAt ?? Infinity, now)
+    const end = Math.min(timerDeadline(s), s.endedAt ?? Infinity, all[i+1]?.startedAt ?? Infinity, now)
     return s.kind === 'focus' && end > s.startedAt ? [{ s, end }] : []
   })
 }
 
 export type FocusDay = { ms: number; count: number; hours: number[] }
-export function focusDays(data: FocusData, now: number, zone = localZone) {
+export function focusDays(data: FocusData, now: number, zone = localZone, range?: { from: string; to: string }) {
   const days = new Map<string, FocusDay>()
-  for (const {s, end} of intervals(data, now)) {
-    for (let at = s.startedAt; at < end;) {
+  // Keep live renders proportional to the requested window, even after a long absence.
+  // One extra UTC day on either side covers all local offsets, including DST.
+  const start = range ? Date.parse(range.from) - dayMs : 0
+  const through = range ? Math.min(now, Date.parse(range.to) + 2 * dayMs) : now
+  if (!Number.isFinite(through)) return days
+  for (const {s, end} of intervals(data, through)) {
+    for (let at = Math.max(s.startedAt, start); at < end;) {
       const {date, time} = wallParts(at, zone)
       const row = days.get(date) ?? { ms: 0, count: 0, hours: Array<number>(24).fill(0) }
       if (at === s.startedAt) row.count++
@@ -46,7 +58,7 @@ export function focusDays(data: FocusData, now: number, zone = localZone) {
       const stop = Math.min(end, Math.floor(at / 60_000) * 60_000 + (60 - Number(time.slice(-2))) * 60_000)
       row.ms += stop - at
       row.hours[hour] = row.hours[hour]! + stop - at
-      days.set(date, row)
+      if (!range || (date >= range.from && date <= range.to)) days.set(date, row)
       at = stop
     }
   }

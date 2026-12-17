@@ -10,12 +10,16 @@ const number = value => Number.isSafeInteger(value) && value >= 0 ? value : null
 export function reviewInputs(data, now) {
   if (data?.version !== 1) return []
   const today = dayOf(now)
+  // Up to 28 report dates, six preceding days in a week and seven comparison days.
+  const earliest = midnight(today) - (28 + 6 + 7) * dayMs
   const measured = new Map()
   const sessions = [...data.sessions].sort((a,b) => a.startedAt-b.startedAt || (a.id < b.id ? -1 : 1))
   for (const [i,s] of sessions.entries()) {
     if (s.kind !== 'focus' || !number(s.startedAt) || !number(s.endsAt) || s.endsAt-s.startedAt > 43200000) continue
-    const end = Math.min(now,s.endsAt,s.endedAt ?? Infinity,sessions[i+1]?.startedAt ?? Infinity)
-    for (let at = s.startedAt; at < end;) {
+    if (s.minutes === null && s.endsAt-s.startedAt !== 43200000) continue
+    const deadline = s.minutes === null ? Infinity : s.endsAt
+    const end = Math.min(now,deadline,s.endedAt ?? Infinity,sessions[i+1]?.startedAt ?? Infinity)
+    for (let at = Math.max(earliest,s.startedAt); at < end;) {
       const key = dayOf(at), next = Math.min(end, midnight(key)+dayMs)
       const row = measured.get(key) ?? { focusMs:0, count:0 }
       row.focusMs += next-at

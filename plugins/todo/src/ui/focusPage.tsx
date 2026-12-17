@@ -95,7 +95,8 @@ export function FocusPage(props:Props) {
   const [rank,setRank] = useState<'seconds'|'opens'|'giveUps'>('seconds')
   const from = period ? addDays(today,1-period) : start
   const to = period ? today : end
-  const now = useClock(!!running(data,Date.now()))
+  const active = running(data,Date.now())
+  const now = useClock(!!active)
   const report = useMemo(() => to <= today && focusReport(data,from,to,now), [data,from,to,today,now])
   const history = intervals(data,now).filter(r => dayKey(r.s.startedAt) <= to && dayKey(r.end-1) >= from).reverse()
   const metric = (key:'screenSec'|'funSec'|'longestSec'|'unlocks'|'giveUps'|'focusOpens') => {
@@ -170,7 +171,8 @@ export function FocusPage(props:Props) {
               {!history.length && <p className={muted}>还没有本期计时记录。</p>}
               <div className="grid max-h-56 gap-2 overflow-auto tabular-nums">
                 {history.map(({s,end}) => <div key={s.id} className={line}>
-                  <span>{localDateTime.format(s.startedAt)} – {localTime.format(end)}</span>
+                  <span>{localDateTime.format(s.startedAt)} – {active?.id === s.id ? '进行中' :
+                    dayKey(s.startedAt) === dayKey(end) ? localTime.format(end) : localDateTime.format(end)}</span>
                   <strong>{duration((end-s.startedAt)/1000)}</strong>
                 </div>)}
               </div>

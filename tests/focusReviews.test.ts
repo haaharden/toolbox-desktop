@@ -11,8 +11,26 @@ import { TodoService } from '../plugins/todo/src/main/service'
 import { addDays, dayKey, wallToEpoch } from '../plugins/todo/src/dates'
 import { focusDocument } from '../plugins/todo/src/model'
 import { focusReport, reflectionSummary } from '../plugins/todo/src/contracts/focusReport'
+import { reviewInputs } from '../plugins/todo/src/core/focusReview.mjs'
+import stopped from './fixtures/focus/mobile-unlimited.json'
 import mobile from './fixtures/focus/mobile-fixture.json'
 import { scratch } from './support'
+
+it('reports actual count-up time beyond phone expiry with a bounded review history', () => {
+  const data = focusDocument(stopped)
+  const now = Date.parse('2026-12-19T00:00:00+08:00')
+  const summary = reflectionSummary(data,'2026-12-18',now)
+  expect(summary.report.focus).toBe(755*60)
+  expect(summary.report.hours[12]?.focus).toBe(35*60)
+  expect(reviewInputs(data,now)[0]).toMatchObject({id:'daily:2026-12-18',days:[{focusSec:755*60,count:0}]})
+  const s = data.sessions[0]!
+  s.endedAt = null
+  const later = Date.parse('2027-02-19T00:00:00+08:00')
+  const inputs = reviewInputs(data,later)
+  expect(inputs).toHaveLength(32)
+  expect(inputs.at(-1)).toMatchObject({days:[{focusSec:86400,count:0}]})
+  expect(focusReport(data,'2027-02-18','2027-02-18',later)?.focus).toBe(86400)
+})
 
 it('honors missing days and partial measurements, supports hourly peak and application rankings', () => {
   const data = focusDocument(mobile)

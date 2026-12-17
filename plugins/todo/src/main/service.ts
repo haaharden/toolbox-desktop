@@ -1,9 +1,9 @@
 import { watch, type FSWatcher } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import type { FocusHudHandle, HostActivity, PluginHostContext } from '@toolbox/sdk'
-import { dayKey, isClockTime, localZone, wallToEpoch } from '../dates'
+import { addDays, dayKey, isClockTime, localZone, wallToEpoch } from '../dates'
 import { hiddenIds, visibleState } from '../contracts/visibility'
-import { documentKeys, live, settingsDecoder, validZone } from '../model'
+import { DEFAULT_ZONE, documentKeys, live, settingsDecoder, validZone } from '../model'
 import type { DocumentKey, Documents, Settings, Snapshot, Todo } from '../model'
 import { canonical, merge } from './merge'
 import { revoke } from './rewards'
@@ -42,6 +42,7 @@ export class TodoService {
   private focusHud?: FocusHudHandle
   private focusHudHidden = false
   private today = ''
+  private rewardDay = ''
   private undo?: Undo
   private reminderBusy = false
   private reminderSync?: Promise<void>
@@ -70,6 +71,7 @@ export class TodoService {
     this.updatePrivacy(settings)
     const now = this.clock()
     this.today = dayKey(now, this.zone)
+    this.rewardDay = dayKey(now, DEFAULT_ZONE)
     if (this.docs.journals.reflectionReminderUpdatedAt === 0 && this.settings.reflectionReminderTime !== null) {
       const legacyTime = isClockTime(this.settings.reflectionReminderTime) ? this.settings.reflectionReminderTime : null
       const journals = legacyTime !== null
@@ -148,8 +150,9 @@ export class TodoService {
 
   private scheduleFocus() {
     clearTimeout(this.focusTimer)
+    this.focusTimer = undefined
     const s = lastRound(this.docs.focus)
-    if (!s || s.endedAt !== null || this.stopping || this.suspended) return
+    if (!s || s.minutes === null || s.endedAt !== null || this.stopping || this.suspended) return
     // Recheck the absolute deadline after wall-clock changes even without a renderer.
     this.focusTimer = setTimeout(() => void this.focusTick(), Math.max(1, Math.min(30_000, s.endsAt - this.clock())))
   }
@@ -157,7 +160,7 @@ export class TodoService {
   async focusTick() {
     try {
       const s = lastRound(this.docs.focus)
-      if (s && s.endedAt === null && s.endsAt <= this.clock()) {
+      if (s && s.minutes !== null && s.endedAt === null && s.endsAt <= this.clock()) {
         await this.change(accountFocus)
         const result = this.settings.focusLocal.lastResult
         if (!this.workOnly && result?.id === s.id && this.clock() - result.at < 120_000) {
@@ -318,7 +321,8 @@ export class TodoService {
       }
       this.dueAlerts = { todos: nextTodos, habits: nextHabits, reflection: nextReflection }
     }
-    if (documents.todos || documents.journals || scheduleSettingsChanged) this.scheduleReminder()
+    if (documents.todos || documents.journals || scheduleSettingsChanged ||
+        (changes.focus && this.zone !== DEFAULT_ZONE)) this.scheduleReminder()
     const changedDocs = documentKeys.some(key => key !== 'focus' && changes[key] !== undefined)
     const cloud = this.ctx.cloud
     if (origin === 'local' && changedDocs && cloud && (cloud.active('todo') || cloud.active('habits'))) cloud.edited()
@@ -464,7 +468,13 @@ export class TodoService {
     clearTimeout(this.reminderTimer)
     if (this.remindersPaused() || this.reminderBusy) return
     const now = this.clock(), date = dayKey(now, this.zone)
-    const wake = date === this.today ? nextReminderWakeAt(this.docs, this.settings, now, date, this.zone) : now
+    let wake = date === this.today ? nextReminderWakeAt(this.docs, this.settings, now, date, this.zone) : now
+    // Count-up rounds have no expiry timer. Use the daily wake for their completed
+    // segments even when the computer's midnight differs from the points ledger.
+    if (this.zone !== DEFAULT_ZONE && running(this.docs.focus, now)?.minutes === null) {
+      const midnight = wallToEpoch(addDays(this.rewardDay, 1), '00:00', DEFAULT_ZONE)
+      wake = this.rewardDay !== dayKey(now, DEFAULT_ZONE) ? now : Math.min(wake, midnight ?? Infinity)
+    }
     this.reminderTimer = setTimeout(() => {
       void this.reminderTick().catch(error => console.warn('Todo reminder:', errorMessage(error)))
     }, Math.max(minimumDelay, wake - now))
@@ -481,13 +491,17 @@ export class TodoService {
         const due = dueReminders(this.docs, this.settings, now, date, this.zone)
         let changed = false
         const rollover = date !== this.settings.focusTracker.dayKey
-        if (rollover || due.todos.length || due.habits.length || due.reflection) {
+        const rewardDay = dayKey(now, DEFAULT_ZONE)
+        const settle = rollover || (rewardDay !== this.rewardDay && running(this.docs.focus, now)?.minutes === null)
+        if (settle || due.todos.length || due.habits.length || due.reflection) {
           const docs = { ...this.docs, todos: advanceReminders(this.docs.todos, due.todos, now) }
           const settings = { ...this.settings }
-          if (rollover) {
+          if (settle) {
             docs.rewards = structuredClone(docs.rewards)
-            settings.focusTracker = structuredClone(settings.focusTracker)
-            rolloverFocus(docs.rewards, settings.focusTracker, now, this.zone)
+            if (rollover) {
+              settings.focusTracker = structuredClone(settings.focusTracker)
+              rolloverFocus(docs.rewards, settings.focusTracker, now, this.zone)
+            }
             settings.focusLocal = structuredClone(settings.focusLocal)
             settleRounds(docs, settings, now)
           }
@@ -496,6 +510,7 @@ export class TodoService {
           if (due.reflection) settings.reflectionRemindedOn = date
           changed = await this.write(docs, settings, 'local', now)
         }
+        this.rewardDay = rewardDay
         if (due.todos.length || due.habits.length || due.reflection) this.dueAlerts = enqueueDueAlerts(this.dueAlerts, due, now)
         if (date !== this.today) {
           this.dueAlerts = {

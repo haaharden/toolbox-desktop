@@ -3,7 +3,7 @@ import { Button, Checkbox, Dialog, FocusGlyph, formatElapsedTime, IconButton, In
 import { focusDays, hardLimit, lastRound, phoneStatus, running } from '../contracts/focus'
 import type { Snapshot } from '../model'
 import { Icon } from './icons'
-import { listCard, localTime, muted, quiet, type Call } from './shared'
+import { listCard, localDateTime, localTime, muted, quiet, type Call } from './shared'
 
 export function duration(seconds: number | null) {
   if (seconds === null) return '—'
@@ -38,9 +38,11 @@ export function FocusWidget({ state, call }: Props) {
   const start = s?.startedAt ?? legacy.sessionStartedAt ?? legacy.runningStartedAt
   const elapsed = start === null ? 0 : Math.max(0, Math.floor((now - start)/1000))
   const rest = s?.kind === 'break'
-  const remaining = s ? Math.max(0, Math.ceil((s.endsAt-now)/1000)) : 0
+  const remaining = s && s.minutes !== null ? Math.max(0, Math.ceil((s.endsAt-now)/1000)) : 0
   const phone = phoneStatus(focus, now, !!connected && navigator.onLine)
-  const days = useMemo(() => focusDays(focus, now), [focus, now])
+  const days = useMemo(() => focusDays(focus, now, undefined, {
+    from:state.today.slice(0,7)+'-01', to:state.today,
+  }), [focus, now, state.today])
   const carry = legacy.runningStartedAt === null ? 0 : Math.max(0,Math.floor((now-legacy.runningStartedAt)/1000))
   const today = legacy.todaySeconds + carry + Math.floor((days.get(state.today)?.ms ?? 0)/1000)
   const month = legacy.monthSeconds + carry + Math.floor([...days].reduce((n,[d,row]) =>
@@ -84,7 +86,7 @@ export function FocusWidget({ state, call }: Props) {
         {!work && (today > 0 || month > 0 || s) && <span>今日 {duration(today)} · 本月 {duration(month)}</span>}
       </div>
     </div>
-    {s && <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--tb-surface-2)]">
+    {s && s.minutes !== null && <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--tb-surface-2)]">
       <div className="h-full bg-[var(--tb-warm)] transition-[width] duration-300 motion-reduce:transition-none"
         style={{width: Math.min(100,elapsed*100000/(s.endsAt-s.startedAt))+'%'}} /></div>}
     {result && last && <div data-focus-result className="grid min-w-0 gap-1">
@@ -102,14 +104,19 @@ export function FocusWidget({ state, call }: Props) {
       {s ? <div className="grid gap-3 text-[13px]">
         <div className="flex flex-wrap justify-between gap-1 tabular-nums">
           <strong>已用 {formatElapsedTime(elapsed)}</strong>
-          <span>{s.minutes ? '剩余 ' + formatElapsedTime(remaining) : '正计时'} · {localTime.format(s.endsAt)} 结束</span>
+          <span>{s.minutes === null ? '不限时 · 正向计时' :
+            '剩余 ' + formatElapsedTime(remaining) + ' · ' + localTime.format(s.endsAt) + ' 结束'}</span>
         </div>
         <span className={muted}>手机娱乐限制 · {phone}</span>
+        {s.minutes === null && s.restrict && <span className={muted}>
+          {now < s.endsAt ? '本轮手机保护最晚至 ' + localDateTime.format(s.endsAt) + '，计时继续。' :
+            '正向计时继续，手机其他规则按原设置执行。'}
+        </span>}
         {!rest && s.minutes !== null && <div className="flex flex-wrap gap-2">
           {[5,15,30].map(minutes => <Button key={minutes} disabled={pending || s.endsAt + minutes*60_000 > s.startedAt+hardLimit}
             onClick={() => run('extend',{minutes})}>延长 {minutes} 分</Button>)}
         </div>}
-        <Button tone="danger" data-focus-end disabled={pending} onClick={() => run('end')}>{rest ? '结束休息' : '提前结束'}</Button>
+        <Button tone="danger" data-focus-end disabled={pending} onClick={() => run('end')}>{rest ? '结束休息' : s.minutes === null ? '结束专注' : '提前结束'}</Button>
       </div> : <div className="grid gap-3">
         <div className="grid grid-cols-3 gap-2">
           {[...presets,null].map(m => <Button key={m ?? 'up'} data-focus-minutes={m ?? 'up'} disabled={pending}
@@ -123,7 +130,7 @@ export function FocusWidget({ state, call }: Props) {
         </form>
         {custom && !valid && <p role="alert" className={muted}>请输入 1 至 720 的整数分钟</p>}
         <Checkbox checked={restrict} onChange={e => setRestrict(e.target.checked)}>同时限制手机娱乐应用</Checkbox>
-        <p className={muted}>{restrict && (connected ? '手机需已选应用并授权，收到执行确认后才会显示生效。' : '请在两端开启专注同步。当前可本机计时。')}不限时采用正计时，12 小时后安全结束。</p>
+        <p className={muted}>{restrict && (connected ? '手机需已选应用并授权，收到执行确认后才会显示生效。' : '请在两端开启专注同步。当前可本机计时。')}不限时 · 正向计时，手动结束。{restrict && '本轮手机保护满 12 小时自动解除。'}</p>
       </div>}
     </Dialog>}
   </section>

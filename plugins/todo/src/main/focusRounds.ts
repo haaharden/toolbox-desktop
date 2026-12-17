@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { CloudAdapter } from '@toolbox/sdk'
-import { baseline, completeDay, focusDays, hardLimit, lastRound, running } from '../contracts/focus'
+import { baseline, completeDay, focusDays, hardLimit, lastRound, running, timerDeadline } from '../contracts/focus'
 import { dayKey, wallToEpoch } from '../dates'
 import { boolean, DEFAULT_ZONE, focusDocument, focusSettings, integer, ledgerEntry, record } from '../model'
 import type { Documents, FocusData, FocusSession, Settings } from '../model'
@@ -67,7 +67,7 @@ function revise(s: FocusSession, now: number) {
 
 export function closeExpired(data: FocusData, now: number) {
   const s = lastRound(data)
-  if (s && s.endedAt === null && now >= s.endsAt) {
+  if (s && s.endedAt === null && now >= timerDeadline(s)) {
     s.endedAt = s.endsAt
     revise(s, s.endsAt)
     return s
@@ -83,8 +83,8 @@ export function accountFocus(docs: Documents, local: Settings, now: number, fini
   if (ended) {
     // A phone can already have posted the same slots. Count actual, still active
     // ledger entries crossed by this session only, excluding goal catch-ups.
-    const before = focusDays(docs.focus, ended.startedAt, DEFAULT_ZONE)
-    const after = focusDays(docs.focus, ended.endedAt!, DEFAULT_ZONE)
+    const before = focusDays(docs.focus, Math.min(now, ended.startedAt), DEFAULT_ZONE)
+    const after = focusDays(docs.focus, Math.min(now, ended.endedAt!), DEFAULT_ZONE)
     const keys = new Set<string>()
     for (const [day,row] of after) {
       const prior = before.get(day)?.ms ?? 0
@@ -127,7 +127,7 @@ export function roundCommand(docs: Documents, local: Settings, now: number, raw:
       const startedAt = Math.max(now, (lastRound(data)?.startedAt ?? -1) + 1)
       if (startedAt > now + 1) throw Error('请检查设备时钟')
       data.sessions.push({ id: randomUUID(), kind: rest ? 'break' : 'focus', startedAt, minutes,
-        endsAt: startedAt + (minutes ?? 720) * 60_000, restrict, revision: 1, opId: randomUUID(), updatedAt: startedAt, endedAt: null })
+        endsAt: startedAt + (minutes === null ? hardLimit : minutes * 60_000), restrict, revision: 1, opId: randomUUID(), updatedAt: startedAt, endedAt: null })
       if (!rest) Object.assign(prefs, { lastMinutes: minutes, restrict })
       prefs.lastResult = null
       break

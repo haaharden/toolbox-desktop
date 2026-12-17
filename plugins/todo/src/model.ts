@@ -163,7 +163,7 @@ export const focusDocument: Decoder<FocusData> = (v, p, known) => {
   const d = focusShape(v, p, known)
   for (const s of d.sessions) {
     if (s.startedAt < 1 || (s.minutes === null && s.endsAt !== s.startedAt + 43_200_000) || s.endsAt <= s.startedAt || s.endsAt - s.startedAt > 43_200_000 || s.updatedAt < s.startedAt ||
-      (s.endedAt !== null && (s.endedAt < s.startedAt || s.endedAt > s.endsAt)) ||
+      (s.endedAt !== null && (s.endedAt < s.startedAt || (s.minutes !== null && s.endedAt > s.endsAt))) ||
       (s.kind === 'break' && (s.restrict || s.minutes !== 5 || s.endsAt - s.startedAt !== 300_000))) invalid(p)
   }
   if (new Set(d.days.map(row => row.day)).size !== d.days.length) invalid(p)

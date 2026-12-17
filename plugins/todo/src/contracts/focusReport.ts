@@ -7,7 +7,7 @@ export function focusReport(data: FocusData, from: string, to: string, now: numb
   if (!isDateKey(from) || !isDateKey(to)) return
   const length = (Date.parse(to)-Date.parse(from))/dayMs + 1
   if (length < 1 || length > 366) return
-  const stats = focusDays(data, now)
+  const stats = focusDays(data, now, undefined, {from:addDays(from,-length),to})
   const mobile = new Map(data.days.map(d => [d.day,d]))
   const range = (start: string, n: number) => Array.from({ length:n },(_,i) => {
     const day = addDays(start,i), phone = mobile.get(day)
