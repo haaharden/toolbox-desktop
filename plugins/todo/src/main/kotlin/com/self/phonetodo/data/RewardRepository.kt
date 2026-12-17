@@ -31,6 +31,7 @@ internal data class PointEvent(
     val latestDayOnly: Boolean = false,
     val source: String = prefix + "custom",
     val onceIncludingRevoked: Boolean = false,
+    val stableId: String? = null,
 ) {
     companion object {
         fun todo(item: Todo, day: String, complete: Boolean) =
@@ -154,7 +155,7 @@ class RewardRepository internal constructor(private val dataDir: File) {
                             continue
                         val entry =
                             RewardLedgerEntry(
-                                id = newId("led"),
+                                id = event.stableId ?: newId("led"),
                                 kind =
                                     if (event.points > 0) RewardLedgerKind.EARN
                                     else RewardLedgerKind.ADJUST,

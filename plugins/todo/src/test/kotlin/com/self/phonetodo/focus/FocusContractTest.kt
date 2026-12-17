@@ -1,0 +1,104 @@
+package com.self.phonetodo.focus
+
+import com.self.phonetodo.domain.focus.*
+
+import java.io.File
+import java.time.LocalDate
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class FocusContractTest {
+    private val example = focusJson.parseToJsonElement(File("contract/drive/focus.json").readText()).jsonObject.getValue("data")
+    private val data = focusJson.decodeFromJsonElement<FocusData>(example).checked()
+    private val r = data.sessions.single()
+    private val now = r.updatedAt + 10_000
+
+    @Test fun androidProjection() {
+        assertEquals(example, data.wire())
+        val mobile = data.update(r.finish(now).copy(opId = "mobile-stop")).copy(
+            ack = Receipt(r.id, "mobile-stop", "released", now),
+            settings = Goals(now, cap = 50, funGoalMin = 60),
+        ).update(Round.start(now + 1, null, false).copy(id = "mobile-1", opId = "mobile-2"))
+        val serialized = mobile.wire()
+        File("build/mobile-fixture.json").writeText(serialized.toString() + "\n")
+        assertEquals(mobile, focusJson.decodeFromJsonElement<FocusData>(serialized).checked())
+    }
+
+    @Test fun terminalAndOrderConverge() {
+        val stop = data.update(r.finish(now))
+        val later = data.update(r.extend(5, now + 1))
+        assertEquals(stop, mergeFocus(listOf(data, stop, later, stop)))
+        assertEquals(stop, mergeFocus(listOf(later, stop)))
+        assertFalse(mergeFocus(listOf(data.expire(r.endsAt), later)).latest()!!.active(r.endsAt + 1))
+        assertEquals(r, r.extend(15, r.endsAt))
+        assertEquals(r.endsAt + 30 * MINUTE, r.extend(30, now).endsAt)
+        assertEquals(r, r.extend(1, now))
+    }
+
+    @Test fun overlapMidnightPauseAndReplay() {
+        val date = LocalDate.parse("2026-12-15")
+        val midnight = date.start(rewardZone)
+        val first = Round.start(midnight - 25 * MINUTE, 90, true)
+        val second = Round.start(midnight, 60, true)
+        val rest = Round.start(midnight + 25 * MINUTE, 5, false, true)
+        val rounds = FocusData(sessions = listOf(rest, first, second))
+        val report = rounds.intervals(midnight + LIMIT, rewardZone)
+        assertEquals(25 * MINUTE, report.getValue(date).millis())
+        assertEquals(25 * MINUTE, report.getValue(date.minusDays(1)).millis())
+        assertFalse(rounds.latest()!!.active(midnight + LIMIT))
+        val paid = rounds.awards(midnight + LIMIT, emptyMap())
+        assertEquals(6, paid.values.sum())
+        assertTrue(rounds.awards(midnight + LIMIT, paid).isEmpty())
+        assertTrue(rounds.copy(settings = Goals(cap = 2)).awards(midnight + LIMIT, emptyMap()).isEmpty())
+    }
+
+    @Test fun observationPeriodAndMissingDays() {
+        val goals = Goals(unlockGoal = 30, funGoalMin = 40, bedtimeGoal = true)
+        val days = (1..8).map { data.days.single().copy(day = "2026-12-0$it") }
+        val test = FocusData(days = days, settings = goals)
+        assertEquals(10, test.awards(now, emptyMap()).values.sum())
+        assertTrue(test.copy(days = days.drop(1)).awards(now, emptyMap()).isEmpty())
+        assertTrue(test.copy(days = days.map { it.copy(complete = false) }).awards(now, emptyMap()).isEmpty())
+        assertTrue(test.copy(days = days.map { it.copy(unlocks = null, funSec = null) }).awards(now, emptyMap()).isEmpty())
+    }
+
+    @Test fun completedOnlyAndExactReceipt() {
+        val r = Round.start(LocalDate.parse("2026-12-15").start(rewardZone), 240, true)
+        val live = FocusData(sessions = listOf(r))
+        assertTrue(live.awards(r.startedAt + 160 * MINUTE, emptyMap()).isEmpty())
+        val finished = r.finish(r.endsAt)
+        val complete = live.update(finished)
+        val posted = complete.awards(r.endsAt, emptyMap())
+        assertEquals(42, posted.values.sum())
+        assertEquals(42, complete.earnedIn(finished, posted))
+        assertEquals(0, complete.earnedIn(finished, emptyMap()))
+        assertTrue(complete.copy(settings = Goals(enabled = false)).awards(r.endsAt, emptyMap()).isEmpty())
+        val day = data.days.single()
+        val midnight = LocalDate.parse(day.day).plusDays(1).start(rewardZone)
+        assertTrue(day.closed(now))
+        assertFalse(day.copy(updatedAt = midnight - 1).closed(now))
+        assertFalse(day.closed(midnight - 1))
+    }
+
+    @Test fun reviewMergeIsIdempotent() {
+        val review = Review("daily:2026-12-16", "a".repeat(64), "样本", listOf("示例"), now)
+        val current = data.copy(reviews = listOf(review)).checked()
+        val merged = mergeFocus(listOf(data, current, current))
+        assertEquals(current, merged)
+        assertEquals(1, merged.reviews.size)
+        assertThrows(IllegalArgumentException::class.java) {
+            data.copy(reviews = listOf(review.copy(suggestions = emptyList()))).checked()
+        }
+    }
+
+    @Test fun validateLengthsAndLimits() {
+        assertThrows(IllegalArgumentException::class.java) { Round.start(now, 0, false) }
+        assertThrows(IllegalArgumentException::class.java) { Round.start(now, 721, false) }
+        val open = Round.start(now, null, true)
+        assertTrue(open.active(now + LIMIT))
+        assertTrue(open.protectionElapsed(now + LIMIT))
+        assertFalse(Round.start(now, 720, true).active(now + LIMIT))
+        assertThrows(IllegalArgumentException::class.java) { data.copy(version = 2).checked() }
+    }
+}
