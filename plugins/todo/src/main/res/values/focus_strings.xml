@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="focus_guard_name">Toolbox · 专注提醒</string>
+    <string name="focus_guard_description">仅获取当前应用标识与时间，配合使用情况访问核对前台。仅提醒你选中的娱乐应用，点放弃才返回桌面。不读取屏幕、聊天、网址、键盘或截图。可随时在此关闭。</string>
+</resources>

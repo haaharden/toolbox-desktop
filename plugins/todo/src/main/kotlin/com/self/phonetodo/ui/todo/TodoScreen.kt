@@ -1,13 +1,7 @@
 package com.self.phonetodo.ui.todo
 
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.key
 import com.self.phonetodo.ui.components.CompletionTitle
-import com.self.phonetodo.ui.components.FocusGlyph
-import androidx.compose.ui.semantics.Role
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
@@ -27,7 +21,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,7 +29,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -46,8 +38,6 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.UnfoldLess
-import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -61,12 +51,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,40 +66,30 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.self.phonetodo.domain.FocusClock
 import com.self.phonetodo.domain.PlannerEngine
-import com.self.phonetodo.domain.ReminderCalculator
 import com.self.phonetodo.domain.compactTime
 import com.self.phonetodo.model.AppSettings
-import com.self.phonetodo.model.FocusTracker
 import com.self.phonetodo.model.Habit
-import com.self.phonetodo.model.RepeatKind
 import com.self.phonetodo.model.RewardData
 import com.self.phonetodo.model.RewardRule
 import com.self.phonetodo.model.Todo
 import com.self.phonetodo.model.TodoData
 import com.self.phonetodo.ui.components.AnimatedTodoCheckbox
 import com.self.phonetodo.ui.components.CompactTimePill
-import com.self.phonetodo.ui.components.PointsField
-import com.self.phonetodo.ui.components.StudioSlidingSegmentedBar
 import com.self.phonetodo.ui.components.SubtaskCheckbox
 import com.self.phonetodo.ui.components.TodoHaptics
 import com.self.phonetodo.ui.components.TodoMotion
 import com.self.phonetodo.ui.components.applePress
 import com.self.phonetodo.ui.components.firstLineOpticalOffsets
-import com.self.phonetodo.ui.components.parsePointsInput
 import com.self.phonetodo.ui.components.TodoPageLayout
 import com.self.phonetodo.ui.reward.ManualRewardDialog
 import com.self.phonetodo.ui.reward.QuickScoreSection
-import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import com.self.phonetodo.ui.theme.contrastForegroundOn
 import com.self.phonetodo.ui.theme.habitAccentColor
 import com.self.phonetodo.ui.theme.studioColors
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
-import java.util.Locale
 
 private val WEEKDAY_CN = arrayOf("日", "一", "二", "三", "四", "五", "六")
 private val WEEKDAY_MON_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
@@ -147,8 +126,7 @@ internal fun TodoScreen(
     manageHabits: () -> Unit,
     checkHabit: (String, String) -> Unit,
     updateHabitReminder: (Habit, String?) -> Unit,
-    toggleFocus: (stoppedSeconds: Long?) -> Unit,
-    setRate: (Int) -> Unit,
+    focusContent: @Composable () -> Unit,
     onAddCustomEntry: (String, Int, String) -> Unit,
     onTriggerManualRule: (RewardRule) -> Unit,
     onOpenRewards: () -> Unit,
@@ -346,11 +324,7 @@ internal fun TodoScreen(
                     }
 
                     item(key = "focus_card") {
-                        FocusControlCard(
-                            tracker = settings.focusTracker,
-                            onToggle = toggleFocus,
-                            onSetRate = setRate,
-                        )
+                        focusContent()
                     }
 
                     if (overdueTodos.isNotEmpty()) {
@@ -1472,191 +1446,4 @@ private fun DailyHabitsCard(
             }
         }
     }
-}
-
-@Composable
-private fun FocusControlCard(
-    tracker: FocusTracker,
-    onToggle: (stoppedSeconds: Long?) -> Unit,
-    onSetRate: (Int) -> Unit,
-) {
-    val view = LocalView.current
-    val colors = MaterialTheme.colorScheme
-    val studio = MaterialTheme.studioColors
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var adjusting by remember { mutableStateOf(false) }
-    val running = tracker.runningStartedAt != null
-
-    LaunchedEffect(tracker.runningStartedAt) {
-        while (tracker.runningStartedAt != null) {
-            now = System.currentTimeMillis()
-            delay(350)
-        }
-    }
-
-    val seconds = FocusClock.elapsed(tracker, now)
-    val todayTotal = tracker.todaySeconds + seconds
-    val monthTotal = tracker.monthSeconds + seconds
-    val projectedPoints = (todayTotal / 60L) * tracker.pointsPerMinute
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = colors.surface,
-        contentColor = colors.onSurface,
-        border = BorderStroke(
-            width = if (running) 1.dp else 0.5.dp,
-            color = if (running) studio.terracotta.copy(alpha = 0.55f) else colors.outlineVariant,
-        ),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    if (running) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(studio.terracotta),
-                        )
-                    }
-                    Text(
-                        text = if (running) "专注进行中" else "专注计时",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (running) studio.terracotta else colors.onSurface,
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = studio.surfaceSubtle,
-                        contentColor = colors.onSurfaceVariant,
-                        border = BorderStroke(0.5.dp, colors.outlineVariant),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable {
-                                TodoHaptics.tick(view)
-                                adjusting = true
-                            },
-                    ) {
-                        Text(
-                            text = "${tracker.pointsPerMinute} 分/分",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = colors.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-
-                val summaryText = buildString {
-                    append("今日 ${formatFocusDuration(todayTotal)} · 本月 ${formatFocusDuration(monthTotal)}")
-                    if (projectedPoints > 0) append(" · 预计 +${projectedPoints}分")
-                }
-                Text(
-                    text = summaryText,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                    color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            val timerStyle = MaterialTheme.typography.labelLarge.copy(
-                fontFeatureSettings = "tnum", fontWeight = FontWeight.SemiBold,
-            )
-            val measurer = rememberTextMeasurer()
-            val minLabelPx = remember(measurer, timerStyle) { measurer.measure("开始专注", timerStyle).size.width }
-            val btnBg = if (running) studio.terracotta else colors.primary
-            val btnFg = if (running) contrastForegroundOn(studio.terracotta) else colors.onPrimary
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = btnBg,
-                contentColor = btnFg,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(role = Role.Button, onClickLabel = if (running) "停止专注" else "开始专注") {
-                        TodoHaptics.confirm(view)
-                        onToggle(if (running) seconds else null)
-                    },
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    FocusGlyph(running, btnFg)
-                    Text(
-                        text = if (running) {
-                            String.format(Locale.ROOT, "%d:%02d", seconds / 60L, seconds % 60L)
-                        } else {
-                            "开始专注"
-                        },
-                        style = timerStyle,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.widthIn(min = with(LocalDensity.current) { minLabelPx.toDp() }),
-                        color = btnFg,
-                    )
-                }
-            }
-        }
-    }
-
-    if (adjusting) {
-        var value by remember(tracker.pointsPerMinute) { mutableStateOf(tracker.pointsPerMinute.toString()) }
-        val parsed = parsePointsInput(value, allowNegative = false)
-        WarmStudioAlertDialog(
-            onDismissRequest = { adjusting = false },
-            title = { Text("专注积分费率", style = MaterialTheme.typography.titleMedium) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "明日自动按每满 1 分钟结算积分，月末累计清零。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
-                    PointsField(
-                        value = value,
-                        onChange = { value = it },
-                        label = "每分钟积分",
-                        allowNegative = false,
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = parsed != null && parsed >= 0,
-                    onClick = {
-                        if (parsed != null) {
-                            onSetRate(parsed)
-                            adjusting = false
-                        }
-                    },
-                ) {
-                    Text("保存", fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { adjusting = false }) {
-                    Text("取消", color = colors.onSurfaceVariant)
-                }
-            },
-        )
-    }
-}
-
-private fun formatFocusDuration(totalSeconds: Long): String {
-    val mins = (totalSeconds / 60L).coerceAtLeast(0L)
-    return if (mins >= 60L) "${mins / 60L}h ${mins % 60L}m" else "${mins}m"
 }

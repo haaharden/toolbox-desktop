@@ -46,6 +46,7 @@ internal inline fun sliceHours(from: Long, end: Long, zone: ZoneId, block: (Int,
 internal fun measure(
     events: List<Mark>, date: LocalDate, zone: ZoneId, now: Long,
     prefs: Preferences, focus: List<Segment>, observedSince: Long, prior: Map<String, Usage> = emptyMap(),
+    guardSince: Long = 0,
 ): Measured? {
     val start = date.start(zone)
     val midnight = date.plusDays(1).start(zone)
@@ -71,7 +72,15 @@ internal fun measure(
     var launch: Long? = null
     var bedtimeMiss = false
     var interrupted = false
-    val bedtime = prefs.periods.firstOrNull { it.name == "睡前" && it.enabled }
+    val bedtime = prefs.periods.firstOrNull { it.name == "睡前" && it.enabled && it.start != it.end }
+    // Include both sides of midnight and periods wholly inside a single hour.
+    val protected = if (bedtime == null) emptyList() else listOf(date.minusDays(1), date).mapNotNull { day ->
+        if (day.dayOfWeek.value !in bedtime.weekdays) return@mapNotNull null
+        val until = if (bedtime.end < bedtime.start) day.plusDays(1) else day
+        val a = day.atTime(bedtime.start / 60, bedtime.start % 60).atZone(zone).toInstant().toEpochMilli()
+        val b = until.atTime(bedtime.end / 60, bedtime.end % 60).atZone(zone).toInstant().toEpochMilli()
+        if (b <= start || a >= midnight || b <= a) null else maxOf(start, a) to minOf(midnight, b)
+    }
     fun span(until: Long) {
         if (until <= last) return
         val from = last
@@ -85,8 +94,7 @@ internal fun measure(
             screenHours[h] += b - a
             if (funApp) {
                 hours[h] += b - a
-                if (bedtime?.matches(a.local(zone)) == true || bedtime?.matches((b - 1).local(zone)) == true)
-                    bedtimeMiss = true
+                if (protected.any { (begin, end) -> a < end && begin < b }) bedtimeMiss = true
             }
         }
         if (pkg == null) return
@@ -149,8 +157,7 @@ internal fun measure(
     span(end)
     val full = observedSince in 1..start && end == midnight && !interrupted && screenHours.sum() > 0
     val known = prefs.rules.values.any { it.entertainment }
-    val bedtimeTracked = bedtime != null && (bedtime.matches(start.local(zone)) ||
-        bedtime.matches((start + bedtime.start * MINUTE).local(zone)))
+    val bedtimeTracked = protected.isNotEmpty() && guardSince in 1..protected.first().first
     return Measured(date.toString(), zone.id, end, full, screenHours.sum(), unlockHours.sum(),
         longestScreen, longestFun, focusOpens, hours.toList(), screenHours.toList(), unlockHours.toList(),
         apps, known, if (full && known && bedtimeTracked && prefs.guard && prefs.pausedUntil <= start) !bedtimeMiss else null,

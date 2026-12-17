@@ -14,7 +14,6 @@ import com.self.toolbox.pluginapi.TodoBackgroundServiceDelegate
 import com.self.toolbox.pluginapi.findToolboxService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -30,7 +29,6 @@ class TodoBackgroundServiceController : TodoBackgroundServiceDelegate {
 
     private var scope: CoroutineScope? = null
     private var receiverRegistered = false
-    private var unlockProbeJob: Job? = null
 
     @Volatile
     private var awaitingUnlock: Boolean = false
@@ -47,7 +45,6 @@ class TodoBackgroundServiceController : TodoBackgroundServiceDelegate {
             when (intent.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     awaitingUnlock = true
-                    unlockProbeJob?.cancel()
                     host.onScreenOff()
                 }
 
@@ -57,24 +54,7 @@ class TodoBackgroundServiceController : TodoBackgroundServiceDelegate {
 
                 Intent.ACTION_SCREEN_ON -> {
                     host.syncReminders(fireMissed = true)
-                    probeKeyguardUnlock(svc, host)
-                }
-            }
-        }
-    }
-
-    private fun probeKeyguardUnlock(svc: Service, host: PhoneTodoRuntimeHost) {
-        unlockProbeJob?.cancel()
-        unlockProbeJob = scope?.launch {
-            val km = svc.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-            val pm = svc.getSystemService(Context.POWER_SERVICE) as PowerManager
-            repeat(56) { idx ->
-                delay(if (idx == 0) 200L else 350L)
-                if (!awaitingUnlock) return@launch
-                if (!pm.isInteractive) return@launch
-                if (!km.isKeyguardLocked) {
-                    handlePhoneUnlocked(host)
-                    return@launch
+                    // SCREEN_ON alone is not evidence of an unlock.
                 }
             }
         }
@@ -83,10 +63,9 @@ class TodoBackgroundServiceController : TodoBackgroundServiceDelegate {
     @Synchronized
     private fun handlePhoneUnlocked(host: PhoneTodoRuntimeHost) {
         val now = System.currentTimeMillis()
-        if (now - lastUnlockHandledAt < 2_000L) return
+        if (!awaitingUnlock || now - lastUnlockHandledAt < 1_500L) return
         lastUnlockHandledAt = now
         awaitingUnlock = false
-        unlockProbeJob?.cancel()
         host.onPhoneUnlocked(now)
     }
 
@@ -128,8 +107,6 @@ class TodoBackgroundServiceController : TodoBackgroundServiceDelegate {
     }
 
     override fun onDestroy(service: Service) {
-        unlockProbeJob?.cancel()
-        unlockProbeJob = null
         if (receiverRegistered) {
             runCatching { service.unregisterReceiver(screenReceiver) }
             receiverRegistered = false

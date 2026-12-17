@@ -32,6 +32,11 @@ interface CloudAccess {
     fun owner(id: String): String? = null
     fun active(scope: String): Boolean
     fun edited(vararg scopes: String)
+    /** Lightweight change checks for an active portable session, with no extra authorization. */
+    fun watchFocus(active: Boolean) {}
+    fun checkFocus() {}
+    fun lastSync(scope: String): Long = 0
+    fun pending(scope: String): Boolean = false
     suspend fun sync()
 }
 

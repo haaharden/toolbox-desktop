@@ -215,6 +215,7 @@ internal fun CloudPanel(
                             "habits" -> "含打卡、日记、主题与提醒"
                             "symptoms" -> "独立记录，仅同步数据，不导出可读明细"
                             "meals" -> "含餐照和已有分析"
+                            "focus" -> "会话、执行回执、目标与复盘。手机统计在专注页单独授权"
                             else -> null
                         }
                         !row.enabled -> null

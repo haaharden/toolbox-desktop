@@ -391,6 +391,7 @@ internal fun ReflectionsScreen(
     testReminder: () -> Unit,
     bottomPadding: Dp = 108.dp,
     drafts: MutableMap<String, String> = remember { mutableMapOf() },
+    focusSummary: @Composable (String) -> Unit = {},
     setTime: (String?) -> Unit,
 ) {
     val data by repository.data.collectAsState()
@@ -405,6 +406,7 @@ internal fun ReflectionsScreen(
         bottomPadding = bottomPadding,
         drafts = drafts,
         setTime = setTime,
+        focusSummary = focusSummary,
         onSaveReflection = { topicId, day, content ->
             repository.saveReflection(topicId, day, content, rewards)
         },
@@ -438,6 +440,7 @@ internal fun ReflectionsScreenContent(
     testReminder: (() -> Unit)? = null,
     bottomPadding: Dp = 108.dp,
     drafts: MutableMap<String, String> = remember { mutableMapOf() },
+    focusSummary: @Composable (String) -> Unit = {},
     setTime: (String?) -> Unit,
     onSaveReflection: (topicId: String, day: String, content: String) -> Unit,
     onAddTopic: (ReflectionTopic) -> Unit,
@@ -520,6 +523,7 @@ internal fun ReflectionsScreenContent(
             }
         }
         item(key = "controls_row") {
+            if (!isFutureDay) focusSummary(editingDay)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,

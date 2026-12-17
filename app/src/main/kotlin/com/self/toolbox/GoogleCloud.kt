@@ -21,6 +21,9 @@ import java.io.File
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+internal fun focusPollDelay(active: Boolean, visible: Boolean, running: Boolean, backoff: Long) =
+    maxOf(backoff, if (active && (visible || running)) 5_000L else 30_000L)
+
 private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine { cont ->
     addOnSuccessListener { if (cont.isActive) cont.resume(it) }
     addOnFailureListener { if (cont.isActive) cont.resumeWithException(it) }
@@ -40,7 +43,7 @@ private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine {
     fun validated(): Selection {
         verify(!connected || account != null)
         verify(account?.matches(Regex("[a-f0-9]{64}")) != false)
-        return copy(enabled = if (connected) enabled.intersect(setOf("todo", "habits", "meals", "diet", "symptoms", "articles")) else emptySet())
+        return copy(enabled = if (connected) enabled.intersect(setOf("todo", "habits", "meals", "diet", "symptoms", "articles", "focus")) else emptySet())
     }
 }
 internal data class CloudRow(val id: String, val title: String, val enabled: Boolean,
@@ -146,7 +149,65 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
             needsLogin = expired && selection.connected,
             error = if (expired && selection.connected) syncFailureHint(LoginRequired()) else null)
     }
+    @Volatile private var checkedFocus = 0L
+    private val checkSoon = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    override fun checkFocus() { if (active("focus")) checkSoon.trySend(Unit) }
+    @Volatile var visible = false
+        set(value) {
+            field = value
+            if (value) checkFocus()
+        }
+    @Volatile private var focusRunning = false
+    override fun watchFocus(active: Boolean) {
+        if (active != focusRunning) {
+            focusRunning = active
+            if (active) checkFocus()
+        }
+    }
+    override fun pending(scope: String) = scope in state.value.changes || state.value.busy?.contains("专注") == true
+    override fun lastSync(scope: String) = state.value.rows.firstOrNull {
+        it.id == scope && it.enabled && it.error == null && !expired && state.value.error == null
+    }?.let { if (scope == "focus") maxOf(checkedFocus, it.success) else it.success } ?: 0L
+    private val focusScheduler = CloudScheduler(worker) {
+        focusNow(currentCoroutineContext().job)
+    }
+    private suspend fun focusNow(job: Job) {
+        focusScheduler.clear(job)
+        run("focus", null, job)
+    }
+
+    private suspend fun watchChanges() {
+        var probe: Drive? = null
+        var expires = 0L
+        var version = -1L
+        var backoff = 0L
+        val power = app.getSystemService(android.os.PowerManager::class.java)
+        while (currentCoroutineContext().isActive) {
+            val active = active("focus") && !expired && power.isInteractive
+            val interval = focusPollDelay(active, visible, focusRunning, backoff)
+            if (backoff > 0) delay(interval) else withTimeoutOrNull(interval) { checkSoon.receive() }
+            if (!active("focus") || expired || !power.isInteractive || mutex.isLocked) continue
+            try {
+                val scope = adapters().firstOrNull { it.id == "focus" } ?: continue
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (version != generation || now >= expires || probe == null) {
+                    version = generation
+                    probe = session(version)
+                    expires = now + 60_000
+                }
+                val cursor = replica(scope).cursor()
+                if (cursor == null || pending("focus") || probe.focusChanged(cursor)) {
+                    run("focus", null)
+                } else if (version == generation) checkedFocus = System.currentTimeMillis()
+                backoff = if (state.value.needsRetry) 30_000 else 0
+            } catch (_: Exception) {
+                probe = null
+                backoff = maxOf(10_000, backoff * 2).coerceAtMost(300_000)
+            }
+        }
+    }
     fun start() {
+        worker.launch { watchChanges() }
         worker.launch {
             runCatching {
                 mutex.withLock {
@@ -174,15 +235,18 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
     override fun edited(vararg scopes: String) {
         if (scopes.none(::active)) return
         state.update { it.edited(scopes.toSet()) }
-        schedule(2500)
+        if ("focus" in scopes && active("focus")) focusScheduler.schedule(0)
+        if (scopes.any { it != "focus" && active(it) }) schedule(2500)
     }
     fun schedule(ms: Long = 0) = scheduler.schedule(ms)
     private fun invalidate() {
+        checkedFocus = 0L
         generation++
         identityJob?.cancel()
         http.dispatcher.cancelAll()
         scheduler.clear()
         detailScheduler.clear()
+        focusScheduler.clear()
     }
     fun pluginsChanged() {
         invalidate()

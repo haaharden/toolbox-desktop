@@ -40,6 +40,7 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
         if (!versions.exists()) return emptyList()
         return wire.decodeFromString<List<Version>>(versions.readText()).onEach { verify(cloudHash(it.json.toByteArray()) == it.digest) }
     }
+    fun cursor() = state().index.cursor
     fun status(): ReplicaStatus {
         val state = state()
         return ReplicaStatus(state.success, history().map { it.copy(json = "") }, state.pendingDetails?.isEmpty() != true)

@@ -1,5 +1,8 @@
 package com.self.phonetodo
 
+import com.self.phonetodo.domain.focus.*
+import com.self.phonetodo.focus.*
+
 import com.self.phonetodo.ui.reward.LocalScoreMotion
 import java.lang.ref.WeakReference
 import com.self.toolbox.coreui.GlyphCanvas
@@ -187,7 +190,7 @@ import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneId
 
-private enum class OverlayPage { NONE, STATS, IMPORT, SETTINGS, HABITS, REWARD_RULES, REWARD_LEDGER }
+private enum class OverlayPage { NONE, FOCUS, STATS, IMPORT, SETTINGS, HABITS, REWARD_RULES, REWARD_LEDGER }
 
 private data class ActionBannerState(
     val id: Long,
@@ -226,6 +229,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
     private val cloud get() = (appRef as? com.self.toolbox.pluginapi.CloudOwner)?.cloud
     private val driveTodo get() = cloud?.active("todo") == true || cloud?.active("habits") == true
     override fun cloudScopes(app: Application, storage: com.self.toolbox.pluginapi.PluginStorageSandbox) = listOf(
+        FocusCloud { onActivate(app); focus },
         com.self.phonetodo.sync.TodoCloud(::stores, false),
         com.self.phonetodo.sync.TodoCloud(::stores, true),
         com.self.phonetodo.sync.SymptomCloud {
@@ -344,6 +348,8 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
     lateinit var articleRepository: ArticleRepository
     lateinit var dietGuideRepository: DietGuideRepository
         private set
+    internal lateinit var focus: FocusRepository
+        private set
     lateinit var usageRepository: UsageRepository
         private set
     lateinit var reminderScheduler: ReminderScheduler
@@ -403,6 +409,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         runtime.enable()
         if (!::settingsRepository.isInitialized) settingsRepository = SettingsRepository(app)
         // Zero-cost lazy registration: host system component stubs activate Todo ONLY when triggered
+        registry.registerLazy(FocusRepository::class.java, id) { onActivate(app); focus }
         registry.registerLazy(PhoneTodoRuntimeHost::class.java, id) {
             onActivate(app)
             this
@@ -451,6 +458,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         articleRepository = ArticleRepository(app)
         dietGuideRepository = DietGuideRepository(app)
         usageRepository = UsageRepository(app)
+        focus = FocusRepository(app, rewardRepository, usageRepository, settingsRepository)
         reminderScheduler = ReminderScheduler(app, todoRepository, journalRepository, settingsRepository, mealRepository) { runtime.active }
         unlockBannerController = UnlockBannerController(
             context = app,
@@ -510,7 +518,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
             val migrated = settingsRepository.update { it.copy(reflectionReminderTime = null) }
             lastKnownReflectionTime = effectiveReflectionReminderTime(journalRepository.data.value, migrated)
         }
-        settingsRepository.updateFocus(rewardRepository)
+        focus.activate()
         syncIfStale(minIntervalMs = 0L)
         settleYesterdayPhoneRewards(force = false)
     }
@@ -526,6 +534,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
                 HostComponentBridge.getOrNull()?.startTodoService(app)
             }
         } else {
+            if (::focus.isInitialized) focus.disable()
             runtime.disable(cancelNetwork = {
                 reminderSyncJob?.cancel()
                 reminderSyncJob = null
@@ -549,6 +558,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         if (!activatedFlag || !enabledFlag) return
         hasOverlayPermState = XiaomiPermissionHelper.hasOverlayPermission(activity)
         resumeTickState++
+        focus.refresh(true)
         usageRepository.refresh()
         syncIfStale(minIntervalMs = 10_000L)
         settleYesterdayPhoneRewards(force = false)
@@ -567,6 +577,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         val tabExtra = intent.getStringExtra(PhoneTodoComponentNames.EXTRA_OPEN_TAB)
             ?: intent.getStringExtra(LEGACY_EXTRA_OPEN_TAB)
         when (tabExtra) {
+            "focus" -> { requestedOverlayState = OverlayPage.FOCUS; matched = true }
             "stats" -> {
                 requestedOverlayState = OverlayPage.STATS
                 matched = true
@@ -659,6 +670,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
 
     override fun onScreenOff() {
         if (!activatedFlag || !enabledFlag) return
+        focus.screenOff()
         usageRepository.recordScreenOff()
         unlockBannerController.dismissAnimated()
         refreshWidgetAsync()
@@ -666,6 +678,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
 
     override fun onPhoneUnlocked(nowMs: Long) {
         if (!activatedFlag || !enabledFlag) return
+        focus.unlock(nowMs)
         usageRepository.recordUnlock(nowMs)
         unlockBannerController.onPhoneUnlocked(forcePreview = false)
         refreshWidgetAsync()
@@ -683,6 +696,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
 
     override fun onDailyAlarm() {
         if (!runtime.active) return
+        focus.refresh(true)
         settingsRepository.updateFocus(rewardRepository)
         // Fire due local daily reminders (reflection, habits, 3 meals) immediately & synchronously
         // while inside the alarm broadcast — never block on network I/O when screen is off!
@@ -692,6 +706,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
 
     override fun onPeriodicTick() {
         if (!activatedFlag || !enabledFlag) return
+        focus.refresh(System.currentTimeMillis() - focus.state.value.lastCheck > 15 * 60_000)
         usageRepository.refresh()
         syncReminders(fireMissed = true)
         settleYesterdayPhoneRewards(force = false)
@@ -793,7 +808,8 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         LaunchedEffect(Unit) {
             hasOverlayPermState = XiaomiPermissionHelper.hasOverlayPermission(activity)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                !XiaomiPermissionHelper.hasNotificationPermission(activity)
+                !XiaomiPermissionHelper.hasNotificationPermission(activity) &&
+                !activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
             ) {
                 notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
@@ -1194,7 +1210,11 @@ private fun TodoPluginRoot(
     LaunchedEffect(requestedOverlay) {
         if (requestedOverlay != null) {
             flushAndDismissEditors()
-            if (requestedOverlay == OverlayPage.HABITS) openHabits() else openStatsOverlay()
+            when (requestedOverlay) {
+                OverlayPage.HABITS -> openHabits()
+                OverlayPage.FOCUS -> overlayPage = OverlayPage.FOCUS
+                else -> openStatsOverlay()
+            }
             onRequestedOverlayConsumed()
         }
     }
@@ -1386,24 +1406,8 @@ private fun TodoPluginRoot(
                         updateHabitReminder = { habit, nextTime ->
                             plugin.todoRepository.updateHabit(habit.copy(reminderTime = nextTime))
                         },
-                        toggleFocus = { stoppedSeconds ->
-                            val now = System.currentTimeMillis()
-                            val wasRunning = settings.focusTracker.runningStartedAt != null
-                            plugin.settingsRepository.updateFocus(plugin.rewardRepository, now) {
-                                if (it.runningStartedAt == null) it.copy(runningStartedAt = now)
-                                else com.self.phonetodo.domain.FocusClock.stop(it, now)
-                            }
-                            plugin.reminderScheduler.syncAll()
-                            if (wasRunning && stoppedSeconds != null && stoppedSeconds < 60L) {
-                                Toast.makeText(
-                                    activity,
-                                    "本次专注 ${stoppedSeconds} 秒（累计满 1 分钟才计入明日积分）",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            }
-                        },
-                        setRate = { rate ->
-                            plugin.settingsRepository.updateFocus(plugin.rewardRepository) { it.copy(pointsPerMinute = rate) }
+                        focusContent = {
+                            FocusCard(plugin.focus, settings.focusTracker, privacyPeek) { overlayPage = OverlayPage.FOCUS }
                         },
                         onAddCustomEntry = ::addCustomEntry,
                         onTriggerManualRule = ::triggerManualRule,
@@ -1513,6 +1517,7 @@ private fun TodoPluginRoot(
                         },
                         bottomPadding = pageBottomPadding,
                         drafts = reflectionDrafts,
+                        focusSummary = { if (!privacyPeek) FocusSummary(plugin.focus, it) },
                         setTime = ::setReflectionTime,
                     )
 
@@ -1680,6 +1685,7 @@ private fun TodoPluginRoot(
             ) {
                 Box(Modifier.fillMaxSize()) {
                     when (overlayPage) {
+                        OverlayPage.FOCUS -> FocusPage(plugin.focus) { overlayPage = OverlayPage.NONE }
                         OverlayPage.STATS -> StatsScreen(
                             overview = usageOverview,
                             settings = settings,

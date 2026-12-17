@@ -1,0 +1,184 @@
+package com.self.phonetodo.focus
+
+import com.self.phonetodo.domain.focus.*
+import com.self.phonetodo.data.PointEvent
+import com.self.phonetodo.data.RewardRepository
+import com.self.phonetodo.domain.RewardEngine
+import java.io.File
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class GuardPolicyTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val date = LocalDate.parse("2026-12-14")
+    private val zone = rewardZone
+    private val base = date.start(zone)
+    private val video = "example.video"
+    private val news = "example.news"
+    private val prefs = Preferences(collect = true, guard = true,
+        rules = mapOf(video to AppRule(Group.HOOKED), news to AppRule(Group.DISTRACTING)))
+    private fun mark(ms: Long, signal: Signal, pkg: String = "") = Mark(base + ms, signal, pkg)
+    private fun report(vararg m: Mark, now: Long = 60_000) = measure(m.toList(), date, zone, base + now, prefs,
+        listOf(Segment("sample", base, base + MINUTE, true)), base)!!
+
+    @Test fun desktopFixtureRoundTrip() {
+        val file = File("src/test/kotlin/com/self/phonetodo/focus/desktop-fixture.json")
+        val value = focusJson.parseToJsonElement(file.readText()).jsonObject
+        val data = focusJson.decodeFromJsonElement<FocusData>(value).checked()
+        assertEquals(value, data.wire())
+        assertEquals(data, mergeFocus(listOf(data, data)))
+        val round = data.sessions.single()
+        val stop = data.update(round.finish(round.updatedAt + 500))
+        assertEquals(stop, mergeFocus(listOf(data, stop)))
+    }
+
+    @Test fun screenOnIsNotUnlockAndLockCutsTime() {
+        val row = report(mark(0, Signal.LOCK), mark(500, Signal.ON), mark(1200, Signal.UNLOCK),
+            mark(1300, Signal.UNLOCK), mark(2000, Signal.RESUME, video), mark(5000, Signal.OFF),
+            mark(6000, Signal.ON), mark(7000, Signal.LOCK))
+        assertEquals(1, row.unlocks)
+        assertEquals(3800L, row.screen)
+        assertEquals(3000L, row.hours.sum())
+        assertNull(row.top)
+        assertEquals(0, report(mark(1000, Signal.ON), mark(2000, Signal.OFF)).unlocks)
+    }
+
+    @Test fun splitAndActivityNavigationNeverDoubleCount() {
+        val row = report(mark(0, Signal.RESUME, video), mark(1500, Signal.PAUSE, video),
+            mark(1650, Signal.RESUME, video), mark(1800, Signal.RESUME, video),
+            mark(3000, Signal.RESUME, news), mark(6000, Signal.PAUSE, news), mark(7000, Signal.LOCK))
+        assertEquals(1, row.apps.getValue(video).opens)
+        assertEquals(1, row.apps.getValue(news).opens)
+        assertEquals(2, row.focusOpens)
+        assertEquals(6850L, row.apps.values.sumOf { it.millis })
+        assertEquals(6850L, row.longestFun)
+        assertTrue(report(mark(0, Signal.RESUME, video), mark(2000, Signal.RESUME, news)).split)
+        assertEquals(0, report(mark(0, Signal.RESUME, news), mark(100, Signal.PAUSE, news)).focusOpens)
+    }
+
+    @Test fun bootOnDeviceWithoutKeyguardNeedsNoInventedUnlock() {
+        val row = report(mark(0, Signal.REBOOT), mark(1000, Signal.RESUME, video))
+        assertEquals(video, row.top)
+        assertEquals(0, row.unlocks)
+        assertNull(row.phone().unlocks)
+        assertEquals(59000L, row.screen)
+        assertFalse(row.complete)
+    }
+
+    @Test fun midnightCarryAndDstUseElapsedTime() {
+        val m = report(mark(-10_000, Signal.RESUME, video), mark(1200, Signal.OFF))
+        assertEquals(1200L, m.hours.sum())
+        assertEquals(0, m.apps.getValue(video).opens)
+        val west = ZoneId.of("America/New_York")
+        val day = LocalDate.parse("2026-11-01")
+        var duration = 0L
+        sliceHours(day.start(west), day.plusDays(1).start(west), west) { _, a, b -> duration += b - a }
+        assertEquals(25 * 3600_000L, duration)
+        assertNull(measure(emptyList(), date, zone, base + LIMIT, prefs, emptyList(), base))
+    }
+
+    @Test fun optInPauseAndProtectedPackages() {
+        val at = base.local(zone)
+        assertNull(prefs.gate("other", at, null, null, null, 0))
+        for (system in listOf("com.android.settings", "com.self.toolbox", "com.google.android.apps.maps",
+            "com.tencent.mm", "com.example.phone", "com.example.wallet", "com.example.launcher"))
+            assertTrue(system, sensitive(system))
+        assertNull(prefs.copy(pausedUntil = base + 600).gate(video, at, null, null, null, 0))
+        assertNull(prefs.gate(video, at, Round.start(base, 5, false, true), null, null, 0))
+        assertNull(prefs.copy(collect = false).gate(video, at, null, null, null, 0))
+        assertNull(prefs.copy(guard = false).gate(video, at, null, null, null, 0))
+    }
+
+    @Test fun reentryAndIncreasingRenewals() {
+        var now = base
+        var pass: Pass? = null
+        for (wait in listOf(5, 10, 20, 120)) {
+            val g = prefs.gate(video, now.local(zone), null, null, pass, 0)!!
+            assertEquals(wait, g.waitSec)
+            pass = g.grant(now, 15)
+            assertNull(prefs.gate(video, (now + 5000).local(zone), null, null, pass, 0))
+            assertEquals(now + (if (wait == 5) 15 else 5) * MINUTE, pass.until)
+            now = pass.until
+        }
+        val capped = prefs.copy(rules = mapOf(video to AppRule(Group.HOOKED, limitMin = 10)))
+        assertTrue(capped.gate(video, base.local(zone), null, null, null, 10 * MINUTE)!!.limit)
+    }
+
+    @Test fun lateStartRevocationAndEmergencyExpiry() {
+        val r = Round.start(base, 45, true)
+        assertNull(executionId(r, null, base + 121_000, true))
+        assertNull(executionId(r, r.id, base + MINUTE, false))
+        assertEquals(r.id, executionId(r, null, base, true))
+        assertEquals(r.id, executionId(r, r.id, base + 3 * MINUTE, true))
+        assertNull(executionId(r, r.id, r.endsAt, true))
+        val gate = prefs.gate(video, base.local(zone), r, r.id, Pass(base + LIMIT, "daily", 0), 0)!!
+        assertTrue(gate.strong)
+        val pass = gate.grant(base, 60)
+        assertEquals(base + 3 * MINUTE, pass.until)
+        assertNotNull(prefs.gate(video, pass.until.local(zone), r, r.id, pass, 0))
+        val stale = FocusBook(data = FocusData(sessions = listOf(r), ack = Receipt(r.id, r.opId, "applied", base)), executing = r.id)
+        assertTrue(stale.status(base).contains("已生效"))
+        assertFalse(stale.status(base + 91_000).contains("已生效"))
+        assertFalse(stale.copy(data = stale.data.update(r.extend(5, base))).status(base).contains("已生效"))
+    }
+
+    @Test fun overnightProtectionAndReminderCooldown() {
+        val schedule = Protection("睡前", 23 * 60, 6 * 60, setOf(1), true)
+        val monday = base.local(zone)
+        assertTrue(schedule.matches(monday.plusHours(23)))
+        assertEquals(base + 23 * 3600_000L, schedule.nextChange(monday))
+        assertEquals(base + 30 * 3600_000L, schedule.nextChange(monday.plusHours(23)))
+        assertTrue(schedule.matches(monday.plusDays(1).plusHours(3)))
+        assertFalse(schedule.matches(monday.plusDays(1).plusHours(6)))
+        assertFalse(schedule.matches(monday.plusHours(3)))
+        val reminder = prefs.copy(remind = true)
+        val times = List(5) { base - it * MINUTE }
+        assertTrue(reminder.shouldRemind(base, times, 0, 0))
+        assertFalse(reminder.shouldRemind(base, times, 0, base - 5 * MINUTE))
+        assertFalse(prefs.shouldRemind(base, times, 0, 0))
+    }
+
+    @Test fun bedtimeNeedsContinuousGuardAndCatchesInteriorMinutes() {
+        val schedule = Protection("睡前", 22 * 60 + 10, 22 * 60 + 30, setOf(1), true)
+        val bedtime = prefs.copy(periods = listOf(schedule))
+        fun day(pkg: String, since: Long) = measure(listOf(mark(0, Signal.UNLOCK),
+            mark(22 * 60 * MINUTE, Signal.RESUME, pkg), mark(23 * 60 * MINUTE, Signal.OFF)),
+            date, zone, base + 24 * 60 * MINUTE, bedtime, emptyList(), base, guardSince = since)!!
+        assertEquals(true, day("example.reader", base).bedtimeMet)
+        assertEquals(false, day(video, base).bedtimeMet)
+        assertNull(day("example.reader", 0).bedtimeMet)
+        val resumed = day("example.reader", base + (22 * 60 + 20) * MINUTE)
+        assertTrue(resumed.complete)
+        assertNull(resumed.bedtimeMet)
+    }
+
+    @Test fun privacyAndCompleteness() {
+        val m = report(mark(0, Signal.RESUME, video), mark(5000, Signal.OFF))
+        val data = FocusData(days = listOf(m.phone(mapOf(video to "视频"))))
+        val b = FocusBook(prefs = prefs, data = data, measured = mapOf(m.day to m))
+        assertFalse(b.projection().wire().toString().contains("视频"))
+        val share = b.copy(prefs = prefs.copy(share = true))
+        assertTrue(share.projection().days.single().apps.isEmpty())
+        val json = share.copy(prefs = prefs.copy(share = true, shareApps = true)).projection().wire().toString()
+        assertTrue(json.contains("视频"))
+        assertFalse(json.contains(video))
+        assertFalse(data.days.single().complete)
+        assertTrue(compareUsage(data.days, Span(date, date), Span(date, date).before()).contains("暂不比较"))
+    }
+
+    @Test fun stableLedgerIdsAndReplaySurviveRestart() {
+        val path = temp.newFolder()
+        val key = "focus-v1:2026-12-14:m1"
+        val events = listOf(PointEvent("", date.toString(), "专注", 3, true, source = key, onceIncludingRevoked = true, stableId = key))
+        val repo = RewardRepository(path)
+        assertEquals(3, repo.applyEvents(events, base).totalPoints)
+        assertEquals(0, RewardRepository(path).applyEvents(events, base + 1).totalPoints)
+        val rows = repo.data.value.ledger
+        assertEquals(1, RewardEngine.normalizeLedger(rows + rows).count { it.id == key })
+    }
+}

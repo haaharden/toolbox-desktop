@@ -1,12 +1,10 @@
 package com.self.phonetodo.data
 
 import android.app.AppOpsManager
-import android.app.usage.UsageEvents
-import android.app.usage.UsageStatsManager
+import com.self.phonetodo.domain.focus.*
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.PowerManager
 import android.os.Process
 import com.self.phonetodo.model.AppUsageItem
 import com.self.phonetodo.model.DailyTrendPoint
@@ -98,7 +96,7 @@ class UsageRepository(private val context: Context) {
             var cur = s.startAt.coerceAtLeast(todayStartMs)
             while (cur < segEnd) {
                 val h = Instant.ofEpochMilli(cur).atZone(zone).hour
-                val hourEnd = today.atTime(h, 0).plusHours(1).atZone(zone).toInstant().toEpochMilli()
+                val hourEnd = Instant.ofEpochMilli(cur).atZone(zone).truncatedTo(java.time.temporal.ChronoUnit.HOURS).plusHours(1).toInstant().toEpochMilli()
                 val sliceEnd = minOf(segEnd, hourEnd)
                 hourlyMs[h] += (sliceEnd - cur).coerceAtLeast(0L)
                 cur = sliceEnd
@@ -117,8 +115,7 @@ class UsageRepository(private val context: Context) {
         val effectiveYesterdayMillis = maxOf(yesterdayMillis, sysYesterday.screenMillis)
         val hasYesterdayData = yesterdaySessions.isNotEmpty() ||
             effectiveYesterdayUnlocks > 0 ||
-            effectiveYesterdayMillis > 0L ||
-            allRecent.any { it.dateKey < yesterday.toString() }
+            effectiveYesterdayMillis > 0L
 
         // Reconcile local SQLite sessions with OS kernel UsageEvents so stats stay accurate
         // even if HyperOS temporarily reclaims the silent background listener service.
@@ -182,94 +179,9 @@ class UsageRepository(private val context: Context) {
         endMs: Long,
         zone: ZoneId,
     ): SystemDayStats {
-        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return SystemDayStats()
-        val durations = mutableMapOf<String, Long>()
-        val activeStart = mutableMapOf<String, Long>()
-        val hourlyMs = LongArray(24)
-        val hourlyUnlocks = IntArray(24)
-
-        var sysUnlocks = 0
-        var lastUnlockMs = 0L
-        var screenOnStart: Long? = null
-        var totalScreenMs = 0L
-        var longestMs = 0L
-
-        fun accumulateScreenSegment(segStart: Long, segEnd: Long) {
-            if (segEnd <= segStart) return
-            val clampedEnd = minOf(segEnd, segStart + 8L * 3_600_000L)
-            val dur = clampedEnd - segStart
-            totalScreenMs += dur
-            if (dur > longestMs) longestMs = dur
-            var cur = maxOf(segStart, startMs)
-            while (cur < clampedEnd) {
-                val h = Instant.ofEpochMilli(cur).atZone(zone).hour
-                val hourEnd = today.atTime(h, 0).plusHours(1).atZone(zone).toInstant().toEpochMilli()
-                val sliceEnd = minOf(clampedEnd, hourEnd)
-                hourlyMs[h] += (sliceEnd - cur).coerceAtLeast(0L)
-                cur = sliceEnd
-            }
-        }
-
-        runCatching {
-            val events = usm.queryEvents(startMs, endMs)
-            val event = UsageEvents.Event()
-            while (events.hasNextEvent()) {
-                events.getNextEvent(event)
-                val ts = event.timeStamp
-                when (event.eventType) {
-                    UsageEvents.Event.KEYGUARD_HIDDEN -> {
-                        if (ts - lastUnlockMs >= 1_500L) {
-                            sysUnlocks++
-                            lastUnlockMs = ts
-                            val h = Instant.ofEpochMilli(ts).atZone(zone).hour
-                            hourlyUnlocks[h]++
-                        }
-                        if (screenOnStart == null) screenOnStart = ts
-                    }
-
-                    UsageEvents.Event.SCREEN_INTERACTIVE -> {
-                        if (screenOnStart == null) screenOnStart = ts
-                    }
-
-                    UsageEvents.Event.SCREEN_NON_INTERACTIVE -> {
-                        val s = screenOnStart
-                        if (s != null) {
-                            accumulateScreenSegment(s, ts)
-                            screenOnStart = null
-                        }
-                    }
-
-                    UsageEvents.Event.ACTIVITY_RESUMED -> {
-                        event.packageName?.let { activeStart[it] = ts }
-                    }
-
-                    UsageEvents.Event.ACTIVITY_PAUSED,
-                    UsageEvents.Event.ACTIVITY_STOPPED,
-                    -> {
-                        val pkg = event.packageName
-                        if (pkg != null) {
-                            val started = activeStart.remove(pkg)
-                            if (started != null && ts > started) {
-                                durations[pkg] = (durations[pkg] ?: 0L) + (ts - started)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Close active screen-on session up to now if screen is currently awake
-            val openStart = screenOnStart
-            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-            if (openStart != null && pm?.isInteractive == true) {
-                accumulateScreenSegment(openStart, endMs)
-            }
-
-            for ((pkg, started) in activeStart) {
-                if (endMs > started) {
-                    durations[pkg] = (durations[pkg] ?: 0L) + (endMs - started)
-                }
-            }
-        }
+        val marks = context.usageMarks(startMs - 12 * 3600_000L, endMs) ?: return SystemDayStats()
+        val stats = measure(marks, today, zone, endMs, Preferences(), emptyList(), 0) ?: return SystemDayStats()
+        val durations = stats.apps.mapValues { it.value.millis }
 
         val ignoredPackages = setOf(
             "com.miui.home",
@@ -303,11 +215,11 @@ class UsageRepository(private val context: Context) {
             }
 
         return SystemDayStats(
-            unlocks = sysUnlocks,
-            screenMillis = totalScreenMs,
-            longestSessionMillis = longestMs,
-            hourlyMs = hourlyMs,
-            hourlyUnlocks = hourlyUnlocks,
+            unlocks = stats.unlocks,
+            screenMillis = stats.screen,
+            longestSessionMillis = stats.longestScreen,
+            hourlyMs = stats.screenHours.toLongArray(),
+            hourlyUnlocks = stats.unlockHours.toIntArray(),
             topApps = topApps,
         )
     }

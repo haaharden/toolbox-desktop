@@ -150,6 +150,7 @@ class ToolboxActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        toolboxApp.drive.visible = true
         toolboxApp.drive.schedule(800)
         toolboxApp.enabledPlugins().forEach { plugin ->
             if (plugin.isActivated) {
@@ -160,6 +161,7 @@ class ToolboxActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        toolboxApp.drive.visible = false
         toolboxApp.enabledPlugins().forEach { plugin ->
             if (plugin.isActivated) {
                 plugin.onActivityPause(this)

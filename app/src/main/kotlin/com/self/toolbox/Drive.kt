@@ -218,6 +218,18 @@ internal class Drive(
         verify(id.matches(validId))
         return send("drive/v3/files/$id",mapOf("alt" to "media"))
     }
+    // A probe never advances the durable cursor. The normal verified replica performs every read/write.
+    fun focusChanged(cursor: String): Boolean {
+        verify(identity != null)
+        val page = json(send("drive/v3/changes", mapOf("spaces" to "drive", "pageToken" to cursor,
+            "fields" to "nextPageToken,changes(removed,file(appProperties))")))
+        return page.containsKey("nextPageToken") || page.getValue("changes").jsonArray.any {
+            val change = it.jsonObject
+            change["removed"] == JsonPrimitive(true) ||
+                (change["file"] as? JsonObject)?.property("tb")?.startsWith("Toolbox-v1-focus-") == true
+        }
+    }
+
     fun collection(prefix: String, index: DriveIndex): CloudFiles {
         verify(identity != null && prefix.matches(Regex("[A-Za-z0-9-]+-")))
         val parent = directory(index,"_系统")

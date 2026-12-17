@@ -1,4 +1,6 @@
 /plugins/todo/contract/sync-contract.md text eol=lf
+/plugins/todo/contract/focus-contract-v1.md text eol=lf
+/plugins/todo/src/test/kotlin/com/self/phonetodo/focus/*.json text eol=lf
 /plugins/todo/contract/drive/* text eol=lf
 /plugins/todo/contract/golden/ergonomic-fields-merge.json text eol=lf
 /plugins/todo/contract/golden/reminder-fire-vs-edit.json text eol=lf

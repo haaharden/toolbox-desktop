@@ -94,6 +94,34 @@ class DriveDirectoryTest {
         }
     }
 
+    @Test fun focusProbeSeparatesScopesAndBacksOff() {
+        var scope = "todo"
+        val drive = FakeDrive().connect { request ->
+            if (request.url.encodedPath != "/drive/v3/changes") return@connect null
+            assertEquals("verified", request.url.queryParameter("pageToken"))
+            val page = buildJsonObject {
+                putJsonArray("changes") {
+                    addJsonObject {
+                        put("removed", false)
+                        putJsonObject("file") { putJsonObject("appProperties") { put("tb", "Toolbox-v1-$scope-r-record") } }
+                    }
+                }
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("Synthetic")
+                .body(page.toString().toResponseBody()).build()
+        }
+        assertFalse(drive.focusChanged("verified"))
+        assertEquals(5_000L, focusPollDelay(true, false, true, 0))
+        assertEquals(30_000L, focusPollDelay(true, false, false, 0))
+        assertEquals(60_000L, focusPollDelay(true, true, true, 60_000))
+        scope = "focus"
+        val start = System.nanoTime()
+        if (System.getenv("TOOLBOX_MEASURE_FOCUS") == "1")
+            Thread.sleep(focusPollDelay(true, true, false, 0))
+        assertTrue(drive.focusChanged("verified"))
+        println("Isolated focus probe elapsed ms=" + (System.nanoTime() - start) / 1_000_000)
+    }
+
     @Test fun aboutUsesOnlyVerifiedOwnerAndNeverKeepsAnOlderAddress() {
         var id: JsonElement = JsonPrimitive("synthetic")
         var email: JsonElement? = JsonPrimitive("  Test+drive@example.org ")
@@ -251,6 +279,33 @@ class DriveDirectoryTest {
             detailChecks++
             return docs
         }
+    }
+
+    @Test fun focusScopeUsesRealReplicaWithoutBlobsOrReadableDetails() {
+        val cloud = FakeDrive()
+        var current = json(File("../plugins/todo/contract/drive/focus.json").readBytes()).getValue("data").jsonObject
+        val adapter = Class.forName("com.self.phonetodo.focus.FocusCloud").constructors.single()
+            .newInstance({ error("Only the real merge codec runs in this fixture") }) as CloudScope
+        val scope = object : CloudScope by adapter {
+            override fun snapshot() = current
+            override fun apply(before: JsonObject, result: JsonObject, checkActive: () -> Unit): JsonObject {
+                checkActive()
+                assertEquals(current, before)
+                current = result
+                return result
+            }
+        }
+        repeat(2) {
+            val repo = Replica(folder.root, scope)
+            val drive = cloud.connect()
+            repo.run(drive)
+            repo.exportDetails(drive)
+            assertFalse(repo.status().detailsPending)
+            assertNotNull(repo.cursor())
+        }
+        assertEquals("focus", cloud.revision?.str("scope"))
+        assertEquals(current, cloud.revision?.get("data"))
+        assertEquals(listOf("Toolbox", "_系统"), cloud.folders.map { it.name })
     }
 
     @Test fun unchangedDataDoesNotRepublishRevisionsOrDetails() {
