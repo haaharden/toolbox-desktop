@@ -205,10 +205,10 @@ export class Storage {
       }
       return changed(initial ? initial() : decode({}))
     }
-    const [todos, thoughts, journals, rewards, settings] = await Promise.all([
-      load('todos'), load('thoughts'), load('journals'), load('rewards', defaultRewardData), load('settings'),
+    const [todos, thoughts, journals, rewards, settings, focus] = await Promise.all([
+      load('todos'), load('thoughts'), load('journals'), load('rewards', defaultRewardData), load('settings'), load('focus'),
     ])
-    const state = { todos, thoughts, journals, rewards, settings }
+    const state = { todos, thoughts, journals, rewards, settings, focus }
     const changed = Object.keys(changes).length > 0
     if (changed) await this.commit(changes)
     if (existing) {

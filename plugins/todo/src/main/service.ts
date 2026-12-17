@@ -7,6 +7,8 @@ import { documentKeys, live, settingsDecoder, validZone } from '../model'
 import type { DocumentKey, Documents, Settings, Snapshot, Todo } from '../model'
 import { canonical, merge } from './merge'
 import { revoke } from './rewards'
+import { lastRound, running } from '../contracts/focus'
+import { accountFocus } from './focusRounds'
 import { rolloverFocus } from './focus'
 import { handlers } from './rpc'
 import { advanceReminders, dueReminders, enqueueDueAlerts, nextReminderWakeAt, reflectionStatus } from './scheduler'
@@ -26,6 +28,7 @@ export class TodoService {
   private docs!: Documents
   private settings!: Settings
   private chain = Promise.resolve()
+  private focusTimer?: ReturnType<typeof setTimeout>
   private reminderTimer?: ReturnType<typeof setTimeout>
   private backupTimer?: ReturnType<typeof setTimeout>
   private backupRun?: Promise<void>
@@ -75,9 +78,17 @@ export class TodoService {
     }
     if (this.stopping) throw new Error('待办插件已停止')
     this.ready = true
-    await this.change((draft, local, time) => rolloverFocus(draft.rewards, local.focusTracker, time, this.zone))
+    await this.change((draft, local, time) => {
+      rolloverFocus(draft.rewards, local.focusTracker, time, this.zone)
+      accountFocus(draft, local, time)
+    })
+    this.scheduleFocus()
     this.focusHud = this.ctx.window.attachFocusHud?.({
-      stop: async () => { await this.rpc.standaloneFocus({ action: 'stop' }) },
+      stop: async () => {
+        const s = running(this.docs.focus, this.clock())
+        if (s) await this.rpc.focusRound({ action: 'end', id: s.id, opId: s.opId })
+        else await this.rpc.standaloneFocus({ action: 'stop' })
+      },
       visibilityChanged: visible => {
         if (this.focusHudHidden === !visible) return
         this.focusHudHidden = !visible
@@ -110,6 +121,7 @@ export class TodoService {
     this.focusHud = undefined
     clearTimeout(this.reminderTimer)
     clearTimeout(this.backupTimer)
+    clearTimeout(this.focusTimer)
     clearTimeout(this.externalTimer)
     this.externalWatcher?.close()
     this.externalWatcher = undefined
@@ -129,15 +141,42 @@ export class TodoService {
     }
   }
 
+  focusSnapshot() { return structuredClone(this.docs.focus) }
+
+  private scheduleFocus() {
+    clearTimeout(this.focusTimer)
+    const s = lastRound(this.docs.focus)
+    if (!s || s.endedAt !== null || this.stopping || this.suspended) return
+    // Recheck the absolute deadline after wall-clock changes even without a renderer.
+    this.focusTimer = setTimeout(() => void this.focusTick(), Math.max(1, Math.min(30_000, s.endsAt - this.clock())))
+  }
+
+  async focusTick() {
+    try {
+      const s = lastRound(this.docs.focus)
+      if (s && s.endedAt === null && s.endsAt <= this.clock()) {
+        await this.change(accountFocus)
+      }
+      this.scheduleFocus()
+    } catch {
+      if (this.ready && !this.stopping) this.focusTimer = setTimeout(() => void this.focusTick(), 5000)
+    }
+  }
+
   showFocusHud() { this.focusHud?.show() }
 
   private updateFocusHud() {
+    const s = running(this.docs.focus, this.clock())
+    if (s?.kind === 'focus') {
+      this.focusHud?.update({ startedAt: s.startedAt, todaySeconds: 0 })
+      return
+    }
     const { runningStartedAt, sessionStartedAt, todaySeconds } = this.settings.focusTracker
     this.focusHud?.update(runningStartedAt === null ? null : { startedAt: sessionStartedAt ?? runningStartedAt, todaySeconds })
   }
 
   private state(): Snapshot {
-    return { docs: this.docs, settings: this.settings,
+    return { docs: this.docs, settings: this.settings, focusSync: this.focusConnected(),
       today: this.today, quickAdd: this.quickAdd, focusHudHidden: this.focusHudHidden, revision: this.revision, canUndo: Boolean(this.undo), dueAlerts: this.dueAlerts,
     }
   }
@@ -146,8 +185,10 @@ export class TodoService {
 
   private updatePrivacy(settings: Settings) {
     this.ctx.cloud?.setHistoryDetailHidden?.(['todo', 'habits', 'articles'], settings.tasksFolded || !!settings.lifeOnly)
-    this.ctx.cloud?.setHistoryDetailHidden?.(['meals', 'diet', 'symptoms'], settings.tasksFolded)
+    this.ctx.cloud?.setHistoryDetailHidden?.(['meals', 'diet', 'symptoms', 'focus'], settings.tasksFolded)
   }
+
+  focusConnected() { return !!this.ctx.cloud?.active('focus') }
 
   get lifeOnly() { return !this.settings.tasksFolded && !!this.settings.lifeOnly }
   get workOnly() { return this.settings.tasksFolded }
@@ -231,7 +272,10 @@ export class TodoService {
         this.updatePrivacy(savedSettings)
       }
       this.settings = savedSettings
+    }
+    if (savedSettings || changes.focus) {
       this.updateFocusHud()
+      this.scheduleFocus()
     }
     if (documents.todos || documents.journals || savedSettings) {
       const today = dayKey(now, this.zone)
@@ -256,9 +300,11 @@ export class TodoService {
       this.dueAlerts = { todos: nextTodos, habits: nextHabits, reflection: nextReflection }
     }
     if (documents.todos || documents.journals || scheduleSettingsChanged) this.scheduleReminder()
-    const changedDocs = documentKeys.some(key => changes[key] !== undefined)
+    const changedDocs = documentKeys.some(key => key !== 'focus' && changes[key] !== undefined)
     const cloud = this.ctx.cloud
     if (origin === 'local' && changedDocs && cloud && (cloud.active('todo') || cloud.active('habits'))) cloud.edited()
+    if (origin === 'cloud' && changes.focus && changes.rewards && cloud?.active('todo')) cloud.edited()
+    if (origin === 'local' && changes.focus && cloud?.active('focus')) cloud.edited('focus')
     return true
   }
 
@@ -370,10 +416,11 @@ export class TodoService {
     if (!this.ready || this.stopping) return
     if (activity === 'suspend') {
       this.suspended = true
+      clearTimeout(this.focusTimer)
       clearTimeout(this.reminderTimer)
       return
     }
-    if (activity === 'resume') this.suspended = false
+    if (activity === 'resume') { this.suspended = false; void this.focusTick() }
     if (this.suspended || this.reminderSync) return
     const run = this.managed ? this.ctx.cloud?.sync() : undefined
     if (!run) {

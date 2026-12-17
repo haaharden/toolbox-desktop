@@ -157,7 +157,7 @@ export interface CloudControl {
   setHistoryDetailHidden?(scopes: string[], hidden: boolean): void
   owns(scope: string): boolean
   active(scope: string): boolean
-  edited(): void
+  edited(priorityScope?: 'focus'): void
   sync(): Promise<void>
   open(): void
 }

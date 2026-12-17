@@ -1,6 +1,6 @@
 import type { CloudAdapter } from '@toolbox/sdk'
 import { dayKey, wallToEpoch } from '../dates'
-import { decodeDocument, record } from '../model'
+import { decodeDocument, focusDocument, record } from '../model'
 import type { Documents } from '../model'
 import { canonical, merge, preserveLocalFold } from './merge'
 import { disableLegacyAutoRules } from './rewards'
@@ -18,6 +18,7 @@ function decode(id: Scope, raw: unknown): Documents {
   const todo = record(doc.todos)
   if (id === 'todo' ? ('habits' in todo || !Array.isArray(todo.todos)) : !Array.isArray(todo.habits)) throw Error('分区无效')
   return {
+    focus: focusDocument({}),
     todos: decodeDocument('todos', todo), thoughts: decodeDocument('thoughts', id === 'todo' ? record(doc.thoughts) : {}),
     rewards: decodeDocument('rewards', id === 'todo' ? record(doc.rewards) : {}),
     journals: decodeDocument('journals', id === 'habits' ? record(doc.journals) : {}),

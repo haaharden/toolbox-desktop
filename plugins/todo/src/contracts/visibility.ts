@@ -1,3 +1,5 @@
+import { focusDocument } from '../model'
+import { lastRound } from './focus'
 import type { Documents, Plan, Snapshot } from '../model'
 
 export type PlanGroup = NonNullable<Plan['planGroup']>
@@ -69,9 +71,12 @@ export function visibleState(state: Snapshot, hidden: ReturnType<typeof hiddenId
   const work = state.settings.tasksFolded
   return {
     ...state,
+    settings: work ? { ...state.settings, focusLocal: { ...state.settings.focusLocal, paid: [], ai: false, lastResult: null },
+      focusTracker: { ...state.settings.focusTracker, pointsPerMinute: 0, settledDays: [] } } : state.settings,
     canUndo: state.canUndo && !(undoId && hidden.todos.has(undoId)),
     docs: {
       ...docs,
+      focus: work ? focusDocument({ sessions: [lastRound(docs.focus)].filter(Boolean), ack: docs.focus.ack }, undefined, true) : docs.focus,
       todos: {
         ...data, categories: [], memos: [], stageFocus: work ? { text: '', guardrails: [], updatedAt: 0 } : { ...data.stageFocus, guardrails: [] },
         plans,

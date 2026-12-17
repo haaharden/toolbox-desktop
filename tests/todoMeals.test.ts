@@ -29,7 +29,7 @@ it('keeps meal records and sync selection independent inside the todo plugin', a
   try {
     await todo.onActivate(ctx)
     const adapters = todo.cloud!(ctx)
-    expect(adapters.map(a => a.id)).toEqual(['todo', 'habits', 'meals', 'diet', 'articles', 'symptoms'])
+    expect(adapters.map(a => a.id)).toEqual(['todo', 'habits', 'meals', 'diet', 'articles', 'symptoms', 'focus'])
     const [tasks, habits, meals] = adapters
     await invoke('saveTodo', { text: '买菜' })
     const before = await Promise.all([tasks!.snapshot(), habits!.snapshot()])

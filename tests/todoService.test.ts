@@ -1096,6 +1096,7 @@ it('decodes legacy settings.json without reflection reminder fields while preser
   const { lastSyncAt: _retiredTime, vaultEnabled: _ve, vaultPath: _vp, ...preserved } = legacy
   expect(loaded.settings).toEqual({
     ...preserved,
+    focusLocal: { ai: false, lastMinutes: 25, restrict: false, paid: [], lastResult: null },
     tasksFolded: false,
     reflectionReminderTime: null,
     reflectionRemindedOn: null,

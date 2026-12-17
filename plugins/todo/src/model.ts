@@ -132,7 +132,55 @@ const version = (latest: number): Decoder<number> => (v, p) => {
   const n = defaultTo(integer, latest)(v, p)
   return n >= 1 && n <= latest ? n : invalid(p)
 }
+const bounded = (min: number, max: number): Decoder<number> => (v, p) => {
+  const n = integer(v, p)
+  return n >= min && n <= max ? n : invalid(p)
+}
+const nonnegative = bounded(0, Number.MAX_SAFE_INTEGER)
+const timestamp = bounded(0, 253402300799999)
+const focusId: Decoder<string> = (v, p) => /^[\w.:-]{1,128}$/.test(string(v, p)) ? v as string : invalid(p)
+const focusSession = object({
+  id: focusId, kind: enumOf('focus', 'break'), startedAt: timestamp, minutes: optional(bounded(1, 720)),
+  endsAt: timestamp, restrict: boolean, revision: bounded(1, 2147483647), opId: focusId,
+  updatedAt: timestamp, endedAt: optional(timestamp),
+})
+const focusAck = object({ sessionId: focusId, opId: focusId, status: enumOf('applied', 'permission', 'disabled', 'released'), at: timestamp })
+const stat = optional(nonnegative)
+const phoneDay = object({
+  day: string, zone: string, updatedAt: timestamp, complete: boolean, screenSec: stat, funSec: stat,
+  unlocks: stat, giveUps: stat, longestSec: stat, focusOpens: stat, bedtimeMet: optional(boolean),
+  hourlyFunSec: optional(array(nonnegative)), apps: array(object({ name: string, seconds: nonnegative, opens: nonnegative, giveUps: nonnegative })),
+})
+export const focusSettings = object({ updatedAt: defaultTo(timestamp, 0), enabled: yes, cap: defaultTo(bounded(0, 500), 60),
+  unlockGoal: optional(bounded(0, 2147483647)), funGoalMin: optional(bounded(0, 2147483647)), bedtimeGoal: flag })
+export const focusReview = object({ id: focusId, inputHash: string, summary: string, suggestions: array(string), updatedAt: timestamp })
+const focusShape = object({ version: version(1), sessions: unique(focusSession), ack: optional(focusAck), days: array(phoneDay),
+  settings: defaultTo(focusSettings, () => focusSettings({})), reviews: unique(focusReview) })
+export type FocusData = Decoded<typeof focusShape>
+export type FocusSession = Decoded<typeof focusSession>
+export type PhoneDay = Decoded<typeof phoneDay>
+export const focusDocument: Decoder<FocusData> = (v, p, known) => {
+  const d = focusShape(v, p, known)
+  for (const s of d.sessions) {
+    if (s.startedAt < 1 || (s.minutes === null && s.endsAt !== s.startedAt + 43_200_000) || s.endsAt <= s.startedAt || s.endsAt - s.startedAt > 43_200_000 || s.updatedAt < s.startedAt ||
+      (s.endedAt !== null && (s.endedAt < s.startedAt || s.endedAt > s.endsAt)) ||
+      (s.kind === 'break' && (s.restrict || s.minutes !== 5 || s.endsAt - s.startedAt !== 300_000))) invalid(p)
+  }
+  if (new Set(d.days.map(row => row.day)).size !== d.days.length) invalid(p)
+  for (const day of d.days) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day.day) || !Number.isFinite(Date.parse(day.day)) ||
+        new Date(day.day).toISOString().slice(0, 10) !== day.day || validZone(day.zone) !== day.zone ||
+        (day.hourlyFunSec && day.hourlyFunSec.length !== 24)) invalid(p)
+  }
+  for (const r of d.reviews) {
+    if (!/^(daily|weekly):\d{4}-\d{2}-\d{2}$/.test(r.id) || !/^[a-f0-9]{64}$/.test(r.inputHash) ||
+      !r.summary.trim() || r.summary.length > 1000 || !r.suggestions.length || r.suggestions.length > 2 ||
+      r.suggestions.some(s => !s.trim() || s.length > 200)) invalid(p)
+  }
+  return d
+}
 export const documents = {
+  focus: focusDocument,
   todos: object({ version: version(6), categories: unique(category), todos: unique(todo),
     completions: unique(object({id:string,todoId:string,text:string,time:integer,zone:string,revision:integer,revokedAt:nullableInt})), habits: unique(habit), memos: unique(memo),
     plans: unique(plan), stageFocus: defaultTo(stageFocus, () => stageFocus({})), inboxCollapsed: flag, memoLastTidiedAt: nullableInt }),
@@ -153,7 +201,7 @@ export type ReflectionTopic = Decoded<typeof reflectionTopic>
 export type RewardRule = Decoded<typeof rewardRule>
 export type RewardItem = Decoded<typeof rewardItem>
 export type LedgerEntry = Decoded<typeof ledgerEntry>
-export const documentKeys = ['todos', 'thoughts', 'journals', 'rewards'] as const
+export const documentKeys = ['todos', 'thoughts', 'journals', 'rewards', 'focus'] as const
 export function decodeDocument<K extends DocumentKey>(key: K, value: unknown, knownOnly = false): Documents[K] {
   return documents[key](value, key, knownOnly) as Documents[K]
 }
@@ -169,12 +217,11 @@ export interface Settings {
   reflectionReminderTime: string | null
   reflectionRemindedOn: string | null
   morningResetDate: string | null
+  focusLocal: Decoded<typeof focusLocal>
   focusTracker: Decoded<typeof focusTracker>
 }
-const nonnegative: Decoder<number> = (v, p) => {
-  const n = integer(v, p)
-  return n >= 0 ? n : invalid(p)
-}
+const focusLocal = object({ lastMinutes: defaultTo(optional(bounded(1,720)), 25), restrict: flag, ai: flag,
+  paid: array(string), lastResult: optional(object({ id: string, points: integer, at: timestamp })) })
 const focusTracker = object({ dayKey: text, todaySeconds: zero, monthKey: text, monthSeconds: zero,
   sessionStartedAt: omitUndefined(integer), runningStartedAt: nullableInt, pointsPerMinute: defaultTo(nonnegative, 1), settledDays: dates })
 export const settingsDecoder: Decoder<Settings> = (v, p) => object({ tasksFolded: flag, lifeOnly: omitUndefined(boolean), showDone: yes,
@@ -182,6 +229,7 @@ export const settingsDecoder: Decoder<Settings> = (v, p) => object({ tasksFolded
     Object.entries(record(value, path)).map(([id, day]) => [id, string(day, path)])), () => ({})),
   reflectionReminderTime: nullableString, reflectionRemindedOn: nullableString,
   morningResetDate: nullableString,
+  focusLocal: defaultTo(focusLocal, () => focusLocal({})),
   focusTracker: defaultTo(focusTracker, () => focusTracker({})) })(v, p, true)
 export interface DueAlerts {
   todos: { id: string; text: string; priority: Todo['priority']; strongAlert: boolean; firedAt: number }[]
@@ -189,6 +237,6 @@ export interface DueAlerts {
   reflection: { date: string; time: string; pendingCount: number; totalCount: number; firedAt: number } | null
 }
 export interface Snapshot {
-  docs: Documents; settings: Settings; canUndo: boolean
+  docs: Documents; settings: Settings; canUndo: boolean; focusSync?: boolean
   today: string; quickAdd: number; revision: number; focusHudHidden: boolean; dueAlerts: DueAlerts
 }

@@ -14,7 +14,7 @@ interface Settings {
   switching?: boolean
 }
 const loginMessage = '授权已失效或账号有变，请重新连接原账号'
-const supportedScopes = new Set(['todo', 'habits', 'meals', 'diet', 'symptoms', 'articles'])
+const supportedScopes = new Set(['todo', 'habits', 'meals', 'diet', 'symptoms', 'articles', 'focus'])
 function syncFailure(error: unknown, group?: string) {
   if (error instanceof NeedsLogin) return loginMessage
   if (error instanceof DriveIssue) return error.message
@@ -38,6 +38,8 @@ export class Cloud implements CloudControl {
   private controller = new AbortController()
   private timer?: ReturnType<typeof setTimeout>
   private pullAt = 0
+  private focusAt = Infinity
+  private grant?: { credentials: Credentials; token: string; expires: number }
   private editAt = Infinity
   private revision = 0
   private edits = new Set<string>()
@@ -109,6 +111,7 @@ export class Cloud implements CloudControl {
     for (const id of this.edits) if (!this.view.rows.some(row => row.id === id && row.enabled)) this.edits.delete(id)
     this.view.pending = this.edits.size > 0
     this.ready = true
+    this.focusAt = Infinity
     this.pullAt = Date.now() + 100
     this.changed()
     this.schedule()
@@ -116,7 +119,15 @@ export class Cloud implements CloudControl {
   private hasCheckpoint(id: string) { return this.view.rows.some(r => r.id === id && r.enabled && r.success) }
   owns = (id: string) => this.config.enabled.includes(id)
   active = (id: string) => !!this.credentials && this.config.enabled.includes(id)
-  edited = () => {
+  edited = (priorityScope?: 'focus') => {
+    if (priorityScope && this.active(priorityScope)) {
+      this.edits.add(priorityScope)
+      this.view.pending = true
+      this.revision++
+      this.focusAt = Date.now()
+      void this.sync(priorityScope)
+      return
+    }
     if (!this.credentials || !this.config.enabled.length) return
     // A single-group retry cannot acknowledge edits to other groups.
     for (const row of this.view.rows) if (row.enabled) this.edits.add(row.id)
@@ -136,7 +147,15 @@ export class Cloud implements CloudControl {
     clearTimeout(this.timer)
     if (this.activeRun || !this.canSync()) return
     const due = this.edits.size ? Math.min(this.editAt, this.pullAt) : this.pullAt
-    this.timer = setTimeout(() => { void this.sync() }, Math.max(0, due - Date.now()))
+    // Poll the opted-in focus scope without postponing the full sync, starving
+    // detail exports, or refreshing OAuth credentials on each short interval.
+    const fast = this.active('focus') && this.focusAt < due
+    this.timer = setTimeout(() => {
+      if (fast && this.detailRun) {
+        this.focusAt = Date.now() + 1000
+        this.schedule()
+      } else void this.sync(fast ? 'focus' : undefined)
+    }, Math.max(0, (fast ? this.focusAt : due) - Date.now()))
   }
   async reconfigure(update: () => Promise<void>) {
     verify(!this.mutating)
@@ -154,12 +173,22 @@ export class Cloud implements CloudControl {
   stop() {
     clearTimeout(this.timer)
     this.queued = undefined
+    this.grant = undefined
     this.controller.abort()
   }
   private async drive(signal: AbortSignal) {
     const credentials = this.credentials
     if (!credentials || !this.config.account) throw new NeedsLogin()
-    const drive = new Drive(async () => (await refreshToken(credentials, signal)).access_token, signal)
+    let initial = true
+    const drive = new Drive(async () => {
+      const cached = initial && this.grant
+      initial = false
+      if (cached && cached.credentials === credentials && cached.expires > Date.now()) return cached.token
+      const token = await refreshToken(credentials, signal)
+      signal.throwIfAborted()
+      this.grant = { credentials, token: token.access_token, expires: Date.now() + (token.expires_in - 60) * 1000 }
+      return token.access_token
+    }, signal)
     const account = await drive.identify(this.config.account)
     signal.throwIfAborted()
     this.verified = { account, email: drive.accountEmail }
@@ -275,6 +304,10 @@ export class Cloud implements CloudControl {
       this.activeRun = undefined
       this.activeScope = undefined
       const failed = this.view.error || this.view.rows.some(row => row.enabled && row.error)
+      if (!only || only === 'focus') {
+        const row = this.view.rows.find(r => r.id === 'focus' && r.enabled)
+        this.focusAt = row ? Date.now() + (row.error || this.view.error ? 30_000 : 5000) : Infinity
+      }
       if (!only) this.pullAt = Date.now() + (failed ? 30_000 : 180_000)
       else if (failed) this.pullAt = Math.min(this.pullAt, Date.now() + 30_000)
       const queued = this.queued

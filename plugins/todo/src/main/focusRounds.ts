@@ -1,0 +1,174 @@
+import { randomUUID } from 'node:crypto'
+import type { CloudAdapter } from '@toolbox/sdk'
+import { baseline, completeDay, focusDays, hardLimit, lastRound, running } from '../contracts/focus'
+import { dayKey } from '../dates'
+import { boolean, DEFAULT_ZONE, focusDocument, focusSettings, integer, ledgerEntry, record } from '../model'
+import type { Documents, FocusData, FocusSession, Settings } from '../model'
+import { canonical, merge, mergeLedger } from './merge'
+import type { TodoService } from './service'
+import { stopFocus } from './focus'
+
+const slots = (minutes: number) => {
+  const items: [string,number,string][] = []
+  for (let i = 1; i <= Math.floor(minutes / 25); i++) items.push(['m' + i, 3, '累计专注 25 分钟'])
+  if (minutes >= 120) items.push(['h2', 5, '专注满 2 小时'])
+  if (minutes >= 240) items.push(['h4', 10, '专注满 4 小时'])
+  return items
+}
+
+// Keep source IDs outside the rolling ledger. Revocation and trimming cannot re-arm an award.
+export function settleRounds(docs: Documents, local: Settings, now: number) {
+  const { focus, rewards } = docs
+  const { enabled, cap, unlockGoal, funGoalMin, bedtimeGoal } = focus.settings
+  const paid = new Set(local.focusLocal.paid)
+  const totals = new Map<string,number>()
+  const slotValue = (id: string) => /:m\d+$/.test(id) ? 3 : id.endsWith(':h4') ? 10 : 5
+  for (const item of rewards.ledger) if (item.sourceKey?.startsWith('focus-v1:')) paid.add(item.sourceKey)
+  for (const id of paid) {
+    const day = id.split(':')[1]!
+    totals.set(day, (totals.get(day) ?? 0) + slotValue(id))
+  }
+  const credits = []
+  // Count only elapsed segments of completed or superseded sessions, including a missed expiry on startup.
+  const active = running(focus, now)
+  const days = focusDays(focus, active ? active.startedAt : now, DEFAULT_ZONE)
+  const goals = focus.days.filter(d => completeDay(d, now) && d.day < dayKey(now, DEFAULT_ZONE))
+  const complete = new Map(goals.map(d => [d.day, d]))
+  for (const day of new Set([...days.keys(), ...complete.keys()])) {
+    const entries = slots(Math.floor((days.get(day)?.ms ?? 0) / 60_000))
+    const d = complete.get(day)
+    if (d && goals.filter(prev => prev.day < d.day).length >= 7) {
+      if (unlockGoal !== null && d.unlocks !== null && d.unlocks <= unlockGoal) entries.push(['unlock', 5, '解锁目标'])
+      if (funGoalMin !== null && d.funSec !== null && d.funSec <= funGoalMin * 60) entries.push(['fun', 5, '娱乐目标'])
+      if (bedtimeGoal && d.bedtimeMet === true) entries.push(['bedtime', 5, '睡前保护目标'])
+    }
+    let total = totals.get(day) ?? 0
+    for (const [slot, pointsDelta, title] of entries) {
+      const id = 'focus-v1:' + day + ':' + slot
+      if (paid.has(id)) continue
+      if (!enabled || total + pointsDelta > cap) continue
+      credits.push(ledgerEntry({ id, sourceKey: id, dayKey: day, kind: 'earn', pointsDelta, title, createdAt: now }))
+      paid.add(id)
+      total += pointsDelta
+    }
+  }
+  if (credits.length) rewards.ledger = mergeLedger(rewards.ledger, credits)
+  local.focusLocal.paid = [...paid].sort()
+  return credits.reduce((n,r) => n + r.pointsDelta, 0)
+}
+
+function revise(s: FocusSession, now: number) {
+  s.opId = randomUUID()
+  s.updatedAt = Math.max(now, s.updatedAt)
+  s.revision++
+}
+
+export function closeExpired(data: FocusData, now: number) {
+  const s = lastRound(data)
+  if (s && s.endedAt === null && now >= s.endsAt) {
+    s.endedAt = s.endsAt
+    revise(s, s.endsAt)
+    return s
+  }
+}
+
+export function accountFocus(docs: Documents, local: Settings, now: number, finished?: FocusSession) {
+  const ended = finished ?? closeExpired(docs.focus, now)
+  if (running(docs.focus, now) && local.focusTracker.runningStartedAt !== null) {
+    stopFocus(local.focusTracker, Math.min(now, running(docs.focus, now)!.startedAt))
+  }
+  const points = settleRounds(docs, local, now)
+  if (ended) local.focusLocal.lastResult = { id: ended.id, at: ended.endedAt!, points }
+}
+
+export function roundCommand(docs: Documents, local: Settings, now: number, raw: unknown) {
+  const p = record(raw), data = docs.focus, prefs = local.focusLocal
+  const active = running(data, now)
+  const expired = closeExpired(data, now)
+  let finished = expired
+  switch (p.action) {
+    case 'settings': {
+      if (local.tasksFolded) throw Error('当前视图不可用')
+      const next = focusSettings({ ...data.settings, ...record(p.settings), updatedAt: Math.max(now, data.settings.updatedAt + 1) }, '设置', true)
+      if ((next.unlockGoal !== null || next.funGoalMin !== null || next.bedtimeGoal) && baseline(data, now).count < 7)
+        throw Error('需要先观察 7 个完整日')
+      data.settings = next
+      prefs.ai = boolean(p.ai)
+      break
+    }
+    case 'begin':
+    case 'break': {
+      if (active || local.focusTracker.runningStartedAt !== null) throw Error('请先结束当前计时')
+      const rest = p.action === 'break'
+      const minutes = rest ? 5 : p.minutes === null ? null : integer(p.minutes)
+      if (minutes !== null && (minutes < 1 || minutes > 720)) throw Error('请输入 1 至 720 的整数分钟')
+      const restrict = !rest && boolean(p.restrict)
+      const startedAt = Math.max(now, (lastRound(data)?.startedAt ?? -1) + 1)
+      if (startedAt > now + 1) throw Error('请检查设备时钟')
+      data.sessions.push({ id: randomUUID(), kind: rest ? 'break' : 'focus', startedAt, minutes,
+        endsAt: startedAt + (minutes ?? 720) * 60_000, restrict, revision: 1, opId: randomUUID(), updatedAt: startedAt, endedAt: null })
+      if (!rest) Object.assign(prefs, { lastMinutes: minutes, restrict })
+      prefs.lastResult = null
+      break
+    }
+    case 'extend':
+    case 'end': {
+      if (!active || active.id !== p.id || active.opId !== p.opId) {
+        if (expired || p.action === 'end') break
+        throw Error('本轮已更新或结束')
+      }
+      if (p.action === 'extend') {
+        const extra = integer(p.minutes)
+        if (!active.minutes || active.kind === 'break' || ![5,15,30].includes(extra) ||
+            active.endsAt + extra * 60_000 > active.startedAt + hardLimit) throw Error('无法延长本轮')
+        active.endsAt += extra * 60_000
+      } else {
+        active.endedAt = now
+        finished = active
+      }
+      revise(active, now)
+      break
+    }
+    case 'dismiss': prefs.lastResult = null; break
+    default: throw Error('无效的专注操作')
+  }
+  accountFocus(docs, local, now, finished)
+}
+
+function decodeRemote(raw: unknown) {
+  const input = record(raw)
+  if (input.version !== 1 || !Array.isArray(input.sessions)) throw Error('专注数据格式无效')
+  return focusDocument(input)
+}
+export function focusScope(service: TodoService): CloudAdapter {
+  return {
+    id: 'focus', title: '专注与数字健康',
+    snapshot: async () => service.focusSnapshot(),
+    describe: raw => decodeRemote(raw).sessions.length + ' 轮计时',
+    async reconcile(local, heads, _first, files, restore) {
+      files.check()
+      const data = decodeRemote(restore ?? local)
+      closeExpired(data, service.clock())
+      // An explicit backup restore must never restart an old restriction.
+      if (restore) {
+        const s = running(data, service.clock())
+        if (s) { s.endedAt = service.clock(); revise(s, s.endedAt) }
+      } else for (const head of heads) Object.assign(data, merge('focus', data, decodeRemote(head), service.clock()))
+      closeExpired(data, service.clock())
+      return data
+    },
+    async apply(before, result, check) {
+      check()
+      if (canonical(before) === canonical(result) && canonical(before) === canonical(service.focusSnapshot())) return before
+      return service.change((docs, local, now) => {
+        check()
+        if (canonical(docs.focus) !== canonical(before)) throw Error('编辑期间有新改动')
+        const prior = running(docs.focus, now)
+        docs.focus = decodeRemote(result)
+        const after = lastRound(docs.focus)
+        accountFocus(docs, local, now, prior && after?.id === prior.id && after.endedAt !== null ? after : undefined)
+        return docs.focus
+      }, false, 'cloud')
+    },
+  }
+}

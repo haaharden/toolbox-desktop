@@ -8,6 +8,8 @@ import { boolean, category, enumOf, habit, integer, journal, live, memo, plan, p
 import type { Decoder, Documents, Extensions, Settings, Todo } from '../model'
 import { canonical } from './merge'
 import { awardPoints, manualEarn, redeem, revoke } from './rewards'
+import { roundCommand } from './focusRounds'
+import { running } from '../contracts/focus'
 import { rolloverFocus, stopFocus } from './focus'
 import { saveReflection } from './reflections'
 import { active, checkHabit, migrateLegacy, postpone, sendPlanToTodayTodo, setPlanDone, toggleTodo } from './state'
@@ -293,12 +295,15 @@ export function handlers(service: TodoService) {
       }
       settings.morningResetDate = today
     }),
+    focusRound: (value: unknown) => service.change((docs, settings, now) => roundCommand(docs, settings, now, value)),
+    focusConnected: () => service.focusConnected(),
     showFocusHud: () => service.showFocusHud(),
     standaloneFocus: (value: unknown) => service.change((docs, settings, now) => {
       const p = args(value), tracker = settings.focusTracker
       rolloverFocus(docs.rewards, tracker, now, service.zone)
       switch (enumOf('start', 'stop', 'setRate')(p.action)) {
         case 'start':
+          if (running(docs.focus, now)) throw Error('请先结束当前计时')
           tracker.runningStartedAt ??= now
           tracker.sessionStartedAt ??= tracker.runningStartedAt
           break

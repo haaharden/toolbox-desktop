@@ -206,7 +206,27 @@ function mergeReflectionReminder(a: Documents['journals'], b: Documents['journal
   return compare(a.reflectionReminderTime, b.reflectionReminderTime) >= 0 ? pick(a) : pick(b)
 }
 
+function latestFocus<T extends { updatedAt: number }>(a: T, b: T) {
+  return (a.updatedAt - b.updatedAt || compare(canonical(a), canonical(b))) >= 0 ? a : b
+}
+
+export function mergeFocus(a: Documents['focus'], b: Documents['focus']): Documents['focus'] {
+  const sessions = union(a.sessions, b.sessions, (l, r) => {
+    // End is absorbing even if a disconnected device extended to a higher revision.
+    const order = (r.endedAt ?? Infinity) - (l.endedAt ?? Infinity) || l.revision - r.revision ||
+      l.updatedAt - r.updatedAt || compare(l.opId, r.opId) || compare(canonical(l), canonical(r))
+    return order >= 0 ? l : r
+  }).sort(idOrder)
+  const days = new Map(a.days.map(d => [d.day, d]))
+  for (const d of b.days) days.set(d.day, latestFocus(days.get(d.day) ?? d, d))
+  const ack = [a.ack, b.ack].filter(x => x !== null).sort((l,r) => r.at - l.at ||
+    compare(r.sessionId,l.sessionId) || compare(r.opId,l.opId) || compare(r.status,l.status))[0] ?? null
+  return { version: 1, sessions, ack, days: [...days.values()].sort((l,r) => compare(l.day,r.day)),
+    settings: latestFocus(a.settings, b.settings), reviews: union(a.reviews, b.reviews, latestFocus).sort(idOrder) }
+}
+
 const mergers: { [K in DocumentKey]: (a: Documents[K], b: Documents[K], now: number) => Documents[K] } = {
+  focus: mergeFocus,
   todos: mergeTodos,
   thoughts: (a, b, now) => ({ version: 1, thoughts: recent(union(a.thoughts, b.thoughts, lww(thought)), now)
     .sort((l, r) => Number(r.pinned) - Number(l.pinned) || r.updatedAt - l.updatedAt || newest(l, r)) }),

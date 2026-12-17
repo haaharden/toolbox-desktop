@@ -6,6 +6,7 @@ import { DietGuideStore } from '../diet/main'
 import { SymptomStore } from '../symptoms/main'
 import { MealStore } from '../meals/main'
 import { pluginActions } from './actions'
+import { focusScope } from './focusRounds'
 import { todoScope } from './cloud'
 import { TodoService } from './service'
 
@@ -77,7 +78,7 @@ const entry: DesktopPluginMain = {
   onHostActivity(activity) { service?.todo.hostActivity(activity) },
   cloud: () => {
     const { todo, symptoms, meals, diet, articles } = current()
-    return [todoScope('todo', todo), todoScope('habits', todo), meals.adapter(), diet.adapter(), articles.adapter(), symptoms.adapter()]
+    return [todoScope('todo', todo), todoScope('habits', todo), meals.adapter(), diet.adapter(), articles.adapter(), symptoms.adapter(), focusScope(todo)]
   },
   actions: pluginActions(() => current().todo),
   get rpc() { return current().rpc },
