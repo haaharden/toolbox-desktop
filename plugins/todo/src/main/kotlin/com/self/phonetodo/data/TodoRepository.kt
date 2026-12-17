@@ -772,14 +772,15 @@ class TodoRepository internal constructor(private val dataDir: File, private val
         return memo
     }
 
-    fun updateMemo(memoId: String, content: String) {
+    fun updateMemo(memoId: String, content: String, now: Long = System.currentTimeMillis()) {
         val trimmed = content.trim()
         if (trimmed.isEmpty()) {
             deleteMemo(memoId)
             return
         }
-        val now = System.currentTimeMillis()
         updateData { current ->
+            val existing = current.memos.firstOrNull { it.id == memoId && it.deletedAt == null }
+            if (existing == null || existing.content == trimmed) return@updateData current
             current.copy(
                 memos = current.memos.map { m ->
                     if (m.id == memoId && m.deletedAt == null) m.copy(content = trimmed, updatedAt = monotonicTs(now, m.effectiveTs())) else m

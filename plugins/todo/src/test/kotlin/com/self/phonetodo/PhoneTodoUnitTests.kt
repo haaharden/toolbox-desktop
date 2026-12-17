@@ -986,6 +986,54 @@ class PhoneTodoUnitTests {
     }
 
     @Test
+    fun updateMemoAdvancesUpdatedAtShortCircuitsUnchangedAndDeletesBlank() {
+        val tempDir = Files.createTempDirectory("phonetodo_memo_edit").toFile()
+        try {
+            val repo = TodoRepository(tempDir)
+            var mutations = 0
+            repo.onDataMutated = { _, _ -> mutations++ }
+
+            val created = repo.addMemo("如何规划下季度重点？")!!
+            assertEquals(1, mutations)
+            val createdTs = created.updatedAt
+
+            // 1. Unchanged content (including surrounding whitespace) short-circuits without advancing updatedAt or triggering sync
+            repo.updateMemo(created.id, "  如何规划下季度重点？  ", now = createdTs + 10_000L)
+            val afterNoOp = repo.data.value.memos.first { it.id == created.id }
+            assertEquals("如何规划下季度重点？", afterNoOp.content)
+            assertEquals(createdTs, afterNoOp.updatedAt)
+            assertEquals(1, mutations)
+
+            // 2. Real edit trims content and monotonically advances updatedAt even if wall clock <= previous updatedAt
+            repo.updateMemo(created.id, "  如何拆解下季度 3 个核心方向？\n先聚焦最重要的一项  ", now = createdTs)
+            val afterEdit = repo.data.value.memos.first { it.id == created.id }
+            assertEquals("如何拆解下季度 3 个核心方向？\n先聚焦最重要的一项", afterEdit.content)
+            assertEquals(createdTs + 1L, afterEdit.updatedAt)
+            assertEquals(2, mutations)
+
+            // 3. Archived memo can also be updated and updatedAt moves past archivedAt
+            val archiveAt = createdTs + 5_000L
+            repo.archiveMemo(created.id, now = archiveAt)
+            val archivedMutations = mutations
+            repo.updateMemo(created.id, "归档后补充的问题表述", now = archiveAt)
+            val afterArchivedEdit = repo.data.value.memos.first { it.id == created.id }
+            assertTrue(afterArchivedEdit.archived)
+            assertEquals("归档后补充的问题表述", afterArchivedEdit.content)
+            assertEquals(archiveAt + 1L, afterArchivedEdit.updatedAt)
+            assertEquals(archivedMutations + 1, mutations)
+
+            // 4. Blank update still soft-deletes as repository fallback contract
+            repo.updateMemo(created.id, "   ")
+            val deleted = repo.data.value.memos.first { it.id == created.id }
+            assertNotNull(deleted.deletedAt)
+            assertTrue(repo.data.value.activeMemos().isEmpty())
+            assertTrue(repo.data.value.archivedMemos().isEmpty())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun tomorrowPlannedAndPinnedTodoDoesNotLeakIntoToday() {
         val nowMs = ZonedDateTime.parse("2026-11-29T10:00:00+08:00").toInstant().toEpochMilli()
         val todayKey = PlannerEngine.todayDayKey(nowMs)

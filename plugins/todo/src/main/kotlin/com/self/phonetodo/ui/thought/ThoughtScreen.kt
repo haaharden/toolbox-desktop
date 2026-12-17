@@ -43,8 +43,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +72,8 @@ import com.self.phonetodo.ui.components.SubtaskCheckbox
 import com.self.phonetodo.ui.components.TodoPageLayout
 import com.self.phonetodo.ui.components.TodoHaptics
 import com.self.phonetodo.ui.components.TodoMotion
+import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
+import com.self.phonetodo.ui.theme.warmStudioTextFieldColors
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -87,6 +91,7 @@ fun ThoughtScreen(
     pendingQuestions: List<Memo> = emptyList(),
     archivedQuestions: List<Memo> = emptyList(),
     onAddQuestion: (String) -> Unit = {},
+    onUpdateQuestion: (String, String) -> Unit = { _, _ -> },
     onArchiveQuestion: (String) -> Unit = {},
     onUnarchiveQuestion: (String) -> Unit = {},
     onDeleteQuestion: (String) -> Unit = {},
@@ -324,6 +329,7 @@ fun ThoughtScreen(
                     pending = pendingQuestions,
                     archived = archivedQuestions,
                     onAdd = onAddQuestion,
+                    onUpdate = onUpdateQuestion,
                     onArchive = onArchiveQuestion,
                     onUnarchive = onUnarchiveQuestion,
                     onDelete = onDeleteQuestion,
@@ -338,6 +344,7 @@ private fun PendingQuestionsCard(
     pending: List<Memo>,
     archived: List<Memo>,
     onAdd: (String) -> Unit,
+    onUpdate: (String, String) -> Unit,
     onArchive: (String) -> Unit,
     onUnarchive: (String) -> Unit,
     onDelete: (String) -> Unit,
@@ -347,6 +354,7 @@ private fun PendingQuestionsCard(
     val studio = LocalStudioColors.current
     var draft by rememberSaveable { mutableStateOf("") }
     var showArchived by rememberSaveable { mutableStateOf(false) }
+    var editingQuestion by remember { mutableStateOf<Memo?>(null) }
 
     fun submit() {
         val clean = draft.trim()
@@ -482,8 +490,27 @@ private fun PendingQuestionsCard(
                             color = colors.onSurface,
                             modifier = Modifier
                                 .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    TodoHaptics.tap(view)
+                                    editingQuestion = item
+                                }
                                 .padding(horizontal = 4.dp, vertical = 6.dp),
                         )
+                        IconButton(
+                            onClick = {
+                                TodoHaptics.tap(view)
+                                editingQuestion = item
+                            },
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "编辑",
+                                tint = colors.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
                         IconButton(
                             onClick = {
                                 TodoHaptics.tick(view)
@@ -559,8 +586,27 @@ private fun PendingQuestionsCard(
                                 textDecoration = TextDecoration.LineThrough,
                                 modifier = Modifier
                                     .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        TodoHaptics.tap(view)
+                                        editingQuestion = item
+                                    }
                                     .padding(horizontal = 4.dp, vertical = 6.dp),
                             )
+                            IconButton(
+                                onClick = {
+                                    TodoHaptics.tap(view)
+                                    editingQuestion = item
+                                },
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "编辑",
+                                    tint = colors.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
                             IconButton(
                                 onClick = {
                                     TodoHaptics.tick(view)
@@ -580,6 +626,56 @@ private fun PendingQuestionsCard(
                 }
             }
         }
+    }
+
+    editingQuestion?.let { target ->
+        var editText by remember(target.id) { mutableStateOf(target.content) }
+        val trimmed = editText.trim()
+        val canSave = trimmed.isNotEmpty()
+        WarmStudioAlertDialog(
+            onDismissRequest = { editingQuestion = null },
+            title = {
+                Text(
+                    text = if (target.archived) "编辑已归档问题" else "编辑待思考的问题",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = editText,
+                    onValueChange = { editText = it },
+                    placeholder = { Text("输入问题内容…") },
+                    minLines = 2,
+                    maxLines = 6,
+                    colors = warmStudioTextFieldColors(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = canSave,
+                    onClick = {
+                        TodoHaptics.confirm(view)
+                        if (trimmed != target.content.trim()) {
+                            onUpdate(target.id, trimmed)
+                        }
+                        editingQuestion = null
+                    },
+                ) {
+                    Text(
+                        text = "保存",
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (canSave) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.4f),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingQuestion = null }) {
+                    Text("取消", color = colors.onSurfaceVariant)
+                }
+            },
+        )
     }
 }
 

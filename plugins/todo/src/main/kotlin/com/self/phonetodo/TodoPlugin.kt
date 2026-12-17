@@ -1556,6 +1556,7 @@ private fun TodoPluginRoot(
                                     pendingQuestions = todoData.activeMemos(),
                                     archivedQuestions = todoData.archivedMemos(),
                                     onAddQuestion = { plugin.todoRepository.addMemo(it) },
+                                    onUpdateQuestion = { id, content -> plugin.todoRepository.updateMemo(id, content) },
                                     onArchiveQuestion = { plugin.todoRepository.archiveMemo(it) },
                                     onUnarchiveQuestion = { plugin.todoRepository.unarchiveMemo(it) },
                                     onDeleteQuestion = { plugin.todoRepository.deleteMemo(it) },
