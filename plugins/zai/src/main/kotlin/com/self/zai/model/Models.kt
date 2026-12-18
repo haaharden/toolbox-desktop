@@ -161,6 +161,7 @@ data class AppSettings(
     val compactionMode: CompactionMode = CompactionMode.ACP,
     val compactionThresholdPercent: Int = 75,
     val enabledSubscriptionModels: Map<String, List<String>> = emptyMap(),
+    val customSubscriptionModels: Map<String, List<String>> = emptyMap(),
     val webSearchEnabled: Boolean = true,
     val webSearchPriority: List<WebSearchProvider> = WebSearchProvider.DEFAULT_PRIORITY,
 )
@@ -180,7 +181,7 @@ data class ModelOption(
     fun clampThinking(requested: String?): String {
         val supported = thinkingLevels.ifEmpty { listOf("off") }
         if (!requested.isNullOrBlank() && requested in supported) return requested
-        val order = listOf("off", "minimal", "low", "medium", "high", "xhigh", "max")
+        val order = listOf("off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
         val idx = requested?.let { order.indexOf(it) } ?: -1
         if (idx >= 0) {
             for (i in idx until order.size) {
@@ -203,6 +204,7 @@ object ThinkingLevelDisplay {
         "high" -> "高"
         "xhigh" -> "极高"
         "max" -> "最大"
+        "ultra" -> "极致"
         else -> level
     }
 }

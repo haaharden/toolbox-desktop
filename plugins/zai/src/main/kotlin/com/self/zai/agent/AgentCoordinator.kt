@@ -131,7 +131,11 @@ class AgentCoordinator(
 
     fun startRuntime() {
         onStartRuntimeExtra()
-        runtime.start(repository.settings.value.customProviders)
+        val settings = repository.settings.value
+        runtime.start(
+            customProviders = settings.customProviders,
+            customSubscriptionModels = settings.customSubscriptionModels,
+        )
     }
 
     fun invalidateSessionConfig(sessionId: String?) {

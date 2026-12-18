@@ -537,10 +537,14 @@ private fun ZaiModelsRoute(
     val runtime = container.agentRuntime
     val modelSelection = container.modelSelectionManager
     val coordinator = container.agentCoordinator
+    val piHostUpdater = container.piHostUpdateManager
     val settings by container.sessionRepository.settings.collectAsState()
     val providers by runtime.providers.collectAsState()
     val providerQuotas by runtime.providerQuotas.collectAsState()
     val authState by runtime.authState.collectAsState()
+    val piRuntimeVersion by runtime.piVersion.collectAsState()
+    val piEngineStatus by piHostUpdater.status.collectAsState()
+    val isAgentRunning by coordinator.isRunning.collectAsState()
     val visibleProviders = remember(providers, settings.enabledSubscriptionModels) {
         modelSelection.visibleProviders(providers)
     }
@@ -557,6 +561,8 @@ private fun ZaiModelsRoute(
         onRefreshQuota = { pid, force -> runtime.refreshProviderQuota(pid, force) },
         onConsumeResetCredit = { pid, cid -> runtime.consumeResetCredit(pid, cid) },
         onUpdateSubscriptionModels = { pid, ids -> modelSelection.updateSubscriptionEnabledModels(pid, ids) },
+        onAddSubscriptionCustomModel = { pid, mid -> modelSelection.addSubscriptionCustomModel(pid, mid) },
+        onRemoveSubscriptionCustomModel = { pid, mid -> modelSelection.removeSubscriptionCustomModel(pid, mid) },
         onSelectModel = { pid, mid -> modelSelection.selectDefaultModel(pid, mid, coordinator.currentSession()) },
         onStartChatGptLogin = { method -> runtime.startChatGptLogin(method) },
         onCancelLogin = { runtime.cancelLogin() },
@@ -573,6 +579,15 @@ private fun ZaiModelsRoute(
             onShowToast("已删除渠道")
         },
         onGetSavedApiKey = { id -> container.credentialVault.getProviderApiKey(id) },
+        piEngineStatus = piEngineStatus,
+        piRuntimeVersion = piRuntimeVersion,
+        isAgentRunning = isAgentRunning,
+        onCheckPiHostUpdate = { piHostUpdater.checkAndInstallUpdate() },
+        onApplyPiHostUpdate = { runtime.restartRuntime() },
+        onRestoreBuiltInPiHost = {
+            piHostUpdater.restoreBuiltIn()
+            runtime.restartRuntime()
+        },
         onBack = onBack,
     )
 }

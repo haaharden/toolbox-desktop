@@ -70,6 +70,9 @@ import com.self.zai.model.ModelOption
 import com.self.zai.model.ProviderQuota
 import com.self.zai.model.ProviderStatus
 import com.self.zai.pi.PiBridgeCodec
+import com.self.zai.pi.PiHostEngineStatus
+import com.self.zai.pi.PiHostSource
+import com.self.zai.pi.PiHostUpdateOutcome
 import com.self.zai.ui.components.ProviderQuotaStrip
 import com.self.zai.ui.components.ZaiInsetDivider
 import com.self.zai.ui.components.ZaiPaperGroup
@@ -125,6 +128,8 @@ fun ModelsAndAuthScreen(
     onRefreshQuota: (providerId: String, force: Boolean) -> Unit,
     onConsumeResetCredit: suspend (providerId: String, creditId: String?) -> Result<String>,
     onUpdateSubscriptionModels: (providerId: String, selectedModelIds: List<String>) -> Unit,
+    onAddSubscriptionCustomModel: (providerId: String, modelId: String) -> Result<String> = { _, _ -> Result.failure(UnsupportedOperationException()) },
+    onRemoveSubscriptionCustomModel: (providerId: String, modelId: String) -> Unit = { _, _ -> },
     onSelectModel: (providerId: String, modelId: String) -> Unit,
     onStartChatGptLogin: (method: String) -> Unit,
     onCancelLogin: () -> Unit,
@@ -142,13 +147,22 @@ fun ModelsAndAuthScreen(
     ) -> Unit,
     onDeleteCustomProvider: (String) -> Unit,
     onGetSavedApiKey: (String) -> String?,
+    piEngineStatus: PiHostEngineStatus? = null,
+    piRuntimeVersion: String = "",
+    isAgentRunning: Boolean = false,
+    onCheckPiHostUpdate: suspend () -> Result<PiHostUpdateOutcome> = { Result.failure(UnsupportedOperationException()) },
+    onApplyPiHostUpdate: () -> Unit = {},
+    onRestoreBuiltInPiHost: () -> Unit = {},
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var editingProvider by remember { mutableStateOf<CustomProviderConfig?>(null) }
     var selectedPreset by remember { mutableStateOf<ProviderPreset?>(null) }
     var showEditorSheet by remember { mutableStateOf(false) }
     var activeSubscriptionDetail by remember { mutableStateOf<SubscriptionEntry?>(null) }
     var lastAutoOpenedUrl by remember { mutableStateOf<String?>(null) }
+    var checkingEngineUpdate by remember { mutableStateOf(false) }
 
     LaunchedEffect(authState) {
         val url = (authState as? AuthUiState.InProgress)?.openUrl
@@ -457,6 +471,170 @@ fun ModelsAndAuthScreen(
                 }
             }
 
+            if (piEngineStatus != null) {
+                val displayVersion = piRuntimeVersion.ifBlank { piEngineStatus.piVersion }
+                val isHotActive = piEngineStatus.source == PiHostSource.HOT_UPDATE
+                val pending = piEngineStatus.pendingHotUpdate
+                val hasHotInstalled = isHotActive || pending != null
+                ZaiPaperGroup(title = "Pi 引擎") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isHotActive) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.secondary,
+                                ),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "Pi $displayVersion",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = if (isHotActive) "热更新" else "内置",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isHotActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(
+                                            if (isHotActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                            else MaterialTheme.colorScheme.surfaceContainerLow,
+                                        )
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                            val subText = when {
+                                pending != null -> "已下载 ${pending.bundleVersion}，等待应用（下次启动自动生效）"
+                                !piEngineStatus.lastRollbackReason.isNullOrBlank() -> "上次热更新已自动回退：${piEngineStatus.lastRollbackReason}"
+                                isHotActive -> "当前运行热更包 ${piEngineStatus.bundleVersion}"
+                                else -> "协议 v${PiBridgeCodec.PI_HOST_BRIDGE_VERSION} · 支持独立热更新模型底座"
+                            }
+                            Text(
+                                text = subText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (!piEngineStatus.lastRollbackReason.isNullOrBlank() && pending == null) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    ZaiInsetDivider()
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ZaiSecondaryButton(
+                            text = if (checkingEngineUpdate) "检查中…" else "检查引擎更新",
+                            enabled = !checkingEngineUpdate,
+                            onClick = {
+                                checkingEngineUpdate = true
+                                scope.launch {
+                                    val result = onCheckPiHostUpdate()
+                                    checkingEngineUpdate = false
+                                    result.fold(
+                                        onSuccess = { outcome ->
+                                            when (outcome) {
+                                                is PiHostUpdateOutcome.UpToDate -> {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "当前已是最新引擎（Pi ${outcome.currentVersion}）",
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                }
+                                                is PiHostUpdateOutcome.Updated -> {
+                                                    if (!isAgentRunning) {
+                                                        onApplyPiHostUpdate()
+                                                        Toast.makeText(
+                                                            context,
+                                                            "已更新至 Pi ${outcome.installed.piVersion}，正在切换引擎",
+                                                            Toast.LENGTH_SHORT,
+                                                        ).show()
+                                                    } else {
+                                                        Toast.makeText(
+                                                            context,
+                                                            "已下载 Pi ${outcome.installed.piVersion}，对话结束后可点击应用或下次启动生效",
+                                                            Toast.LENGTH_LONG,
+                                                        ).show()
+                                                    }
+                                                }
+                                                is PiHostUpdateOutcome.IncompatibleBridge -> {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "远端引擎协议 v${outcome.remoteBridgeVersion} 不兼容当前应用（v${outcome.expectedBridgeVersion}），请更新 App",
+                                                        Toast.LENGTH_LONG,
+                                                    ).show()
+                                                }
+                                                is PiHostUpdateOutcome.Blacklisted -> {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "已跳过曾启动异常的版本（${outcome.manifest.bundleVersion}）",
+                                                        Toast.LENGTH_LONG,
+                                                    ).show()
+                                                }
+                                            }
+                                        },
+                                        onFailure = { err ->
+                                            Toast.makeText(
+                                                context,
+                                                err.message ?: "检查引擎更新失败",
+                                                Toast.LENGTH_LONG,
+                                            ).show()
+                                        },
+                                    )
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+
+                        if (pending != null) {
+                            ZaiPrimaryButton(
+                                text = "立即应用",
+                                enabled = !isAgentRunning,
+                                onClick = {
+                                    onApplyPiHostUpdate()
+                                    Toast.makeText(context, "正在应用新引擎…", Toast.LENGTH_SHORT).show()
+                                },
+                            )
+                        }
+
+                        if (hasHotInstalled) {
+                            TextButton(
+                                enabled = !isAgentRunning && !checkingEngineUpdate,
+                                onClick = {
+                                    onRestoreBuiltInPiHost()
+                                    Toast.makeText(context, "已恢复内置 Pi 引擎", Toast.LENGTH_SHORT).show()
+                                },
+                            ) {
+                                Text("恢复内置", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+            }
+
             Spacer(Modifier.height(20.dp))
         }
     }
@@ -468,11 +646,14 @@ fun ModelsAndAuthScreen(
             providerStatus = providers.firstOrNull { it.id == openSub.providerId },
             quota = providerQuotas[openSub.providerId],
             enabledModelIds = settings.enabledSubscriptionModels[openSub.providerId],
+            customModelIds = settings.customSubscriptionModels[openSub.providerId].orEmpty(),
             activeModel = activeModel,
             authState = authState,
             onRefreshQuota = { onRefreshQuota(openSub.providerId, true) },
             onConsumeResetCredit = { creditId -> onConsumeResetCredit(openSub.providerId, creditId) },
             onSaveEnabledModels = { ids -> onUpdateSubscriptionModels(openSub.providerId, ids) },
+            onAddCustomModel = { modelId -> onAddSubscriptionCustomModel(openSub.providerId, modelId) },
+            onRemoveCustomModel = { modelId -> onRemoveSubscriptionCustomModel(openSub.providerId, modelId) },
             onSelectDefaultModel = { modelId -> onSelectModel(openSub.providerId, modelId) },
             onStartLogin = onStartChatGptLogin,
             onCancelLogin = onCancelLogin,
@@ -516,11 +697,14 @@ private fun SubscriptionDetailSheet(
     providerStatus: ProviderStatus?,
     quota: ProviderQuota?,
     enabledModelIds: List<String>?,
+    customModelIds: List<String>,
     activeModel: ModelOption?,
     authState: AuthUiState,
     onRefreshQuota: () -> Unit,
     onConsumeResetCredit: suspend (creditId: String?) -> Result<String>,
     onSaveEnabledModels: (List<String>) -> Unit,
+    onAddCustomModel: (String) -> Result<String>,
+    onRemoveCustomModel: (String) -> Unit,
     onSelectDefaultModel: (String) -> Unit,
     onStartLogin: (method: String) -> Unit,
     onCancelLogin: () -> Unit,
@@ -536,8 +720,10 @@ private fun SubscriptionDetailSheet(
     val allModels = providerStatus?.models.orEmpty()
 
     var pasteCallbackInput by remember(authState) { mutableStateOf("") }
+    var customModelInput by remember(entry.providerId) { mutableStateOf("") }
     var showResetConfirmDialog by remember { mutableStateOf(false) }
     var redeemingResetCard by remember { mutableStateOf(false) }
+    val customModelSet = remember(customModelIds) { customModelIds.toSet() }
 
     val selectedIds = remember(entry.providerId, enabledModelIds, allModels) {
         mutableStateListOf<String>().apply {
@@ -790,7 +976,34 @@ private fun SubscriptionDetailSheet(
                             }
                         }
 
-                        // 3. Selectable Subscription Models Checklist
+                        // 3. Manual Subscription Model ID Supplement
+                        ZaiTextField(
+                            value = customModelInput,
+                            onValueChange = { customModelInput = it },
+                            label = "手动补充模型 ID（新模型发布时可立即使用）",
+                            placeholder = "例如 gpt-6.4-astra",
+                            monospace = true,
+                            trailing = {
+                                TextButton(
+                                    enabled = customModelInput.isNotBlank(),
+                                    onClick = {
+                                        onAddCustomModel(customModelInput).fold(
+                                            onSuccess = { added ->
+                                                customModelInput = ""
+                                                Toast.makeText(context, "已添加并启用：$added", Toast.LENGTH_SHORT).show()
+                                            },
+                                            onFailure = { err ->
+                                                Toast.makeText(context, err.message ?: "添加失败", Toast.LENGTH_SHORT).show()
+                                            },
+                                        )
+                                    },
+                                ) {
+                                    Text("添加", fontWeight = FontWeight.SemiBold)
+                                }
+                            },
+                        )
+
+                        // 4. Selectable Subscription Models Checklist
                         if (allModels.isNotEmpty()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -832,6 +1045,7 @@ private fun SubscriptionDetailSheet(
                                 items(allModels, key = { it.id }) { m ->
                                     val checked = selectedIds.contains(m.id)
                                     val isDefault = activeModel?.providerId == entry.providerId && activeModel.id == m.id
+                                    val isManual = m.id in customModelSet
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -866,15 +1080,32 @@ private fun SubscriptionDetailSheet(
                                             },
                                         )
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = m.id,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                fontFamily = FontFamily.Monospace,
-                                                fontWeight = if (isDefault) FontWeight.SemiBold else FontWeight.Normal,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Text(
+                                                    text = m.id,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = if (isDefault) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false),
+                                                )
+                                                if (isManual) {
+                                                    Text(
+                                                        text = "手动",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f))
+                                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                                    )
+                                                }
+                                            }
                                             Text(
                                                 text = buildString {
                                                     append("${m.contextWindow / 1000}K 上下文")
@@ -884,6 +1115,22 @@ private fun SubscriptionDetailSheet(
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
+                                        }
+                                        if (isManual) {
+                                            IconButton(
+                                                onClick = {
+                                                    onRemoveCustomModel(m.id)
+                                                    Toast.makeText(context, "已移除：${m.id}", Toast.LENGTH_SHORT).show()
+                                                },
+                                                modifier = Modifier.size(30.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.DeleteOutline,
+                                                    contentDescription = "删除手动模型",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
                                         }
                                         if (checked) {
                                             TextButton(

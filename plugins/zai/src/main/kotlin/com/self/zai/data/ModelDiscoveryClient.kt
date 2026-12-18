@@ -167,6 +167,11 @@ object ModelDiscoveryClient {
         }
     }
 
+    private val GPT_NEXT_GEN_REGEX = Regex("""(?:^|[^a-z0-9])gpt-[5-9](?:\.[0-9]+)?(?:$|[^a-z0-9])""")
+    private val CLAUDE_VISION_REGEX = Regex("""(?:^|[^a-z0-9])claude-[3-9](?:\.[0-9]+)?(?:$|[^a-z0-9])""")
+    private val NEXT_GEN_FAMILY_REGEX = Regex("""(?:^|[-_./])(?:astra|sol|luna|terra|cyber)(?:$|[-_./0-9])""")
+    private val OPENAI_O_SERIES_REGEX = Regex("""(?:^|[^a-z0-9])o[134](?:$|[-_./0-9])""")
+
     private fun detectVisionHint(id: String, obj: JsonObject): Boolean? {
         val modalities = (obj["architecture"] as? JsonObject)?.get("input_modalities") as? JsonArray
             ?: obj["input_modalities"] as? JsonArray
@@ -177,15 +182,15 @@ object ModelDiscoveryClient {
         }
         val lower = id.lowercase()
         return when {
-            lower.contains("vl") || lower.contains("vision") ||
-                lower.contains("gpt-4o") || lower.contains("gpt-5") ||
-                lower.contains("gemini") || lower.contains("claude-3") ||
-                lower.contains("claude-4") || lower.contains("claude-sonnet") ||
-                lower.contains("claude-opus") || lower.contains("o3") ||
-                lower.contains("o4") || lower.contains("qwen2.5-vl") ||
-                lower.contains("qwen3-vl") || lower.contains("glm-4v") ||
-                lower.contains("glm-4.6v") -> true
             lower.contains("embedding") || lower.contains("whisper") || lower.contains("tts") -> false
+            lower.contains("vl") || lower.contains("vision") ||
+                lower.contains("gpt-4o") || GPT_NEXT_GEN_REGEX.containsMatchIn(lower) ||
+                NEXT_GEN_FAMILY_REGEX.containsMatchIn(lower) ||
+                lower.contains("gemini") || CLAUDE_VISION_REGEX.containsMatchIn(lower) ||
+                lower.contains("claude-sonnet") || lower.contains("claude-opus") ||
+                lower.contains("o3") || lower.contains("o4") ||
+                lower.contains("qwen2.5-vl") || lower.contains("qwen3-vl") ||
+                lower.contains("glm-4v") || lower.contains("glm-4.6v") -> true
             else -> null
         }
     }
@@ -212,10 +217,12 @@ object ModelDiscoveryClient {
         }
         val lower = id.lowercase()
         return when {
+            lower.contains("embedding") || lower.contains("whisper") || lower.contains("tts") -> false
             lower.contains("reasoner") || lower.contains("r1") ||
-                lower.contains("thinking") || lower.startsWith("o1") ||
-                lower.startsWith("o3") || lower.startsWith("o4") ||
-                lower.contains("gpt-5") || lower.contains("codex") -> true
+                lower.contains("thinking") || OPENAI_O_SERIES_REGEX.containsMatchIn(lower) ||
+                GPT_NEXT_GEN_REGEX.containsMatchIn(lower) ||
+                NEXT_GEN_FAMILY_REGEX.containsMatchIn(lower) ||
+                lower.contains("codex") -> true
             else -> null
         }
     }

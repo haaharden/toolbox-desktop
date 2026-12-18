@@ -101,10 +101,15 @@ interface AgentRuntime {
 
     var toolHandler: PiToolHandler?
 
-    fun start(customProviders: List<CustomProviderConfig>)
+    fun start(
+        customProviders: List<CustomProviderConfig>,
+        customSubscriptionModels: Map<String, List<String>> = emptyMap(),
+    )
+    fun restartRuntime() {}
     fun shutdown()
     suspend fun awaitReady()
     fun syncCustomProviders(customProviders: List<CustomProviderConfig>)
+    fun syncSubscriptionModels(customSubscriptionModels: Map<String, List<String>>) {}
     fun refreshProviderQuota(providerId: String = PiBridgeCodec.PRIMARY_OAUTH_PROVIDER_ID, force: Boolean = false)
     suspend fun consumeResetCredit(
         providerId: String = PiBridgeCodec.PRIMARY_OAUTH_PROVIDER_ID,

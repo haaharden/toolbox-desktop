@@ -177,6 +177,79 @@ class ModelSelectionManager(
         onSessionConfigInvalidated(null)
     }
 
+    fun addSubscriptionCustomModel(providerId: String, rawModelId: String): Result<String> {
+        val cleanId = rawModelId.trim()
+        if (cleanId.isEmpty()) {
+            return Result.failure(IllegalArgumentException("请输入模型 ID"))
+        }
+        if (cleanId.any(Char::isWhitespace)) {
+            return Result.failure(IllegalArgumentException("模型 ID 不能包含空格"))
+        }
+        if (cleanId.length > 120) {
+            return Result.failure(IllegalArgumentException("模型 ID 过长"))
+        }
+
+        val currentSettings = repository.settings.value
+        val existingCustom = currentSettings.customSubscriptionModels[providerId].orEmpty()
+        val alreadyInRuntime = runtime.providers.value
+            .firstOrNull { it.id == providerId }
+            ?.models
+            ?.any { it.id == cleanId } == true
+
+        val nextSettings = repository.updateSettings { current ->
+            val nextCustomMap = current.customSubscriptionModels.toMutableMap()
+            if (!alreadyInRuntime || cleanId in existingCustom) {
+                val updated = (nextCustomMap[providerId].orEmpty() + cleanId).distinct()
+                nextCustomMap[providerId] = updated
+            }
+            val nextEnabledMap = current.enabledSubscriptionModels.toMutableMap()
+            val chosen = nextEnabledMap[providerId]
+            if (!chosen.isNullOrEmpty() && cleanId !in chosen) {
+                nextEnabledMap[providerId] = chosen + cleanId
+            }
+            current.copy(
+                customSubscriptionModels = nextCustomMap,
+                enabledSubscriptionModels = nextEnabledMap,
+            )
+        }
+        runtime.syncSubscriptionModels(nextSettings.customSubscriptionModels)
+        onSessionConfigInvalidated(null)
+        return Result.success(cleanId)
+    }
+
+    fun removeSubscriptionCustomModel(providerId: String, modelId: String) {
+        val cleanId = modelId.trim()
+        if (cleanId.isEmpty()) return
+        val nextSettings = repository.updateSettings { current ->
+            val nextCustomMap = current.customSubscriptionModels.toMutableMap()
+            val remainingCustom = nextCustomMap[providerId].orEmpty().filterNot { it == cleanId }
+            if (remainingCustom.isEmpty()) {
+                nextCustomMap.remove(providerId)
+            } else {
+                nextCustomMap[providerId] = remainingCustom
+            }
+
+            val nextEnabledMap = current.enabledSubscriptionModels.toMutableMap()
+            val chosen = nextEnabledMap[providerId]
+            if (chosen != null) {
+                val remainingChosen = chosen.filterNot { it == cleanId }
+                if (remainingChosen.isEmpty()) {
+                    nextEnabledMap.remove(providerId)
+                } else {
+                    nextEnabledMap[providerId] = remainingChosen
+                }
+            }
+
+            current.copy(
+                customSubscriptionModels = nextCustomMap,
+                enabledSubscriptionModels = nextEnabledMap,
+            )
+        }
+        runtime.syncSubscriptionModels(nextSettings.customSubscriptionModels)
+        ensureValidDefaultModel(runtime.providers.value)
+        onSessionConfigInvalidated(null)
+    }
+
     fun saveCustomProvider(
         existingId: String?,
         name: String,

@@ -159,6 +159,55 @@ class ToolboxUnitTests {
     }
 
     @Test
+    fun `updater ignores pi-host-latest prerelease and non-prerelease tags when checking mobile APK updates`() {
+        val body = """[
+            {
+              "tag_name": "pi-host-latest",
+              "prerelease": true,
+              "html_url": "https://github.com/haaharden/toolbox-mobile/releases/tag/pi-host-latest",
+              "assets": [
+                {"name": "host.js", "browser_download_url": "https://github.com/haaharden/toolbox-mobile/releases/download/pi-host-latest/host.js"},
+                {"name": "pi-host-manifest.json", "browser_download_url": "https://github.com/haaharden/toolbox-mobile/releases/download/pi-host-latest/pi-host-manifest.json"}
+              ]
+            },
+            {
+              "tag_name": "pi-host-latest",
+              "prerelease": false,
+              "assets": [
+                {"name": "host.js", "browser_download_url": "https://github.com/haaharden/toolbox-mobile/releases/download/pi-host-latest/host.js"}
+              ]
+            },
+            {
+              "tag_name": "mobile-v0.2.1",
+              "prerelease": false,
+              "body": "v0.2.1 release",
+              "assets": [
+                {"name": "ToolboxNext-0.2.1.apk", "browser_download_url": "https://github.com/haaharden/toolbox-mobile/releases/download/mobile-v0.2.1/ToolboxNext-0.2.1.apk"},
+                {"name": "ToolboxNext-0.2.1.apk.sha256", "browser_download_url": "https://github.com/haaharden/toolbox-mobile/releases/download/mobile-v0.2.1/ToolboxNext-0.2.1.apk.sha256"}
+              ]
+            },
+            {
+              "tag_name": "mobile-v0.2.0",
+              "prerelease": false,
+              "assets": [
+                {"name": "ToolboxNext-0.2.0.apk", "browser_download_url": "https://github.com/haaharden/toolbox-mobile/releases/download/mobile-v0.2.0/ToolboxNext-0.2.0.apk"}
+              ]
+            }
+        ]"""
+        val from020 = requireNotNull(ToolboxUpdater.selectRelease(body, "haaharden/toolbox-mobile", "0.2.0"))
+        assertEquals("0.2.1", from020.versionName)
+        assertTrue(from020.isNewer)
+        assertEquals(
+            "https://github.com/haaharden/toolbox-mobile/releases/download/mobile-v0.2.1/ToolboxNext-0.2.1.apk",
+            from020.apkDownloadUrl,
+        )
+
+        val from021 = requireNotNull(ToolboxUpdater.selectRelease(body, "haaharden/toolbox-mobile", "0.2.1"))
+        assertEquals("0.2.1", from021.versionName)
+        assertFalse(from021.isNewer)
+    }
+
+    @Test
     fun `ServiceLoader discovers all built-in plugins in deterministic order`() {
         val discovered = discoverBuiltInPlugins(javaClass.classLoader!!)
         val ids = discovered.map { it.id }

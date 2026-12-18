@@ -4,7 +4,10 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.webkit.ConsoleMessage
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -36,8 +39,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Hosts unmodified `@earendil-works/pi-ai` and `@earendil-works/pi-agent-core` inside a hidden Android WebView.
@@ -53,16 +59,20 @@ import java.util.concurrent.ConcurrentHashMap
 class PiEngine(
     private val context: Context,
     private val credentialVault: CredentialVault,
+    private val hotUpdateManager: PiHostUpdateManager = PiHostUpdateManager(File(context.noBackupFilesDir, "pi-host")),
 ) : AgentRuntime {
+
+    private data class IncomingOrderedEvent(val bootId: Long, val msg: JSONObject)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val orderedEventChannel = Channel<JSONObject>(Channel.UNLIMITED)
+    private val orderedEventChannel = Channel<IncomingOrderedEvent>(Channel.UNLIMITED)
+    private val bootSeq = AtomicLong(0L)
 
     private val _isReady = MutableStateFlow(false)
     override val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
 
-    private val _piVersion = MutableStateFlow("")
+    private val _piVersion = MutableStateFlow(PiHostUpdateManager.BUILTIN_PI_VERSION)
     override val piVersion: StateFlow<String> = _piVersion.asStateFlow()
 
 
@@ -88,10 +98,24 @@ class PiEngine(
     private var latestCustomProviders: List<CustomProviderConfig> = emptyList()
 
     @Volatile
+    private var latestCustomSubscriptionModels: Map<String, List<String>> = emptyMap()
+
+    @Volatile
+    private var activeBootId: Long = 0L
+
+    @Volatile
     private var readySignal = CompletableDeferred<Unit>()
 
     @Volatile
     private var pendingLoginJob: Job? = null
+
+    private val bootGuard = PiHostBootGuard(
+        scope = scope,
+        expectedBridgeVersion = PiBridgeCodec.PI_HOST_BRIDGE_VERSION,
+        onRollbackToBuiltIn = { failedSha256, reason ->
+            handleHotUpdateRollback(failedSha256, reason)
+        },
+    )
 
     private val pendingResetCreditCalls = ConcurrentHashMap<String, CompletableDeferred<Result<String>>>()
 
@@ -130,14 +154,18 @@ class PiEngine(
 
     init {
         scope.launch {
-            for (msg in orderedEventChannel) {
-                handleOrderedEvent(msg)
+            for (item in orderedEventChannel) {
+                handleOrderedEvent(item.bootId, item.msg)
             }
         }
     }
 
-    override fun start(customProviders: List<CustomProviderConfig>) {
+    override fun start(
+        customProviders: List<CustomProviderConfig>,
+        customSubscriptionModels: Map<String, List<String>>,
+    ) {
         latestCustomProviders = customProviders
+        latestCustomSubscriptionModels = customSubscriptionModels
         mainHandler.post {
             if (webView == null) {
                 createAndLoadWebView()
@@ -145,8 +173,19 @@ class PiEngine(
         }
     }
 
+    override fun restartRuntime() {
+        if (!scope.isActive) return
+        bootGuard.cancel()
+        resetRuntimeState(reason = "正在切换 Pi 引擎版本")
+        mainHandler.post {
+            destroyWebView()
+            createAndLoadWebView()
+        }
+    }
+
     @Synchronized
     override fun shutdown() {
+        bootGuard.cancel()
         scope.cancel()
         toolHandler = null
         orderedEventChannel.cancel()
@@ -185,6 +224,14 @@ class PiEngine(
             .put("providers", PiBridgeCodec.encodeCustomProviders(customProviders))
             .put("keys", encodeCustomKeys(customProviders))
         callJs("syncCustomProviders", payload.toString())
+    }
+
+    override fun syncSubscriptionModels(customSubscriptionModels: Map<String, List<String>>) {
+        latestCustomSubscriptionModels = customSubscriptionModels
+        if (!_isReady.value) return
+        val payload = JSONObject()
+            .put("models", PiBridgeCodec.encodeSubscriptionCustomModels(customSubscriptionModels))
+        callJs("syncSubscriptionModels", payload.toString())
     }
 
     override fun refreshProviderQuota(providerId: String, force: Boolean) {
@@ -373,8 +420,25 @@ class PiEngine(
     @SuppressLint("SetJavaScriptEnabled")
     private fun createAndLoadWebView() {
         if (!scope.isActive || webView != null) return
+        val bootId = bootSeq.incrementAndGet()
+        activeBootId = bootId
+
+        val activeHot = hotUpdateManager.resolveActiveHotBundle()
+        hotUpdateManager.markRunningBundle(activeHot)
+        bootGuard.beginBoot(bootId, activeHot?.meta?.sha256)
+
+        val assetsHandler = WebViewAssetLoader.AssetsPathHandler(context)
+        val hotFile = activeHot?.file
         val loader = WebViewAssetLoader.Builder()
-            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
+            .addPathHandler("/assets/") { path ->
+                if (path == "pi/host.js" && hotFile != null && hotFile.isFile) {
+                    runCatching {
+                        WebResourceResponse("application/javascript", "utf-8", FileInputStream(hotFile))
+                    }.getOrNull() ?: assetsHandler.handle(path)
+                } else {
+                    assetsHandler.handle(path)
+                }
+            }
             .build()
 
         val wv = WebView(context.applicationContext).apply {
@@ -384,6 +448,14 @@ class PiEngine(
             settings.allowContentAccess = false
             settings.cacheMode = WebSettings.LOAD_NO_CACHE
             clearCache(true)
+            webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                    if (consoleMessage?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                        bootGuard.onFatalPreReadyError(bootId, consoleMessage.message().orEmpty())
+                    }
+                    return super.onConsoleMessage(consoleMessage)
+                }
+            }
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(
                     view: WebView,
@@ -395,15 +467,30 @@ class PiEngine(
                     responseHeaders = headers
                 }
 
+                override fun onReceivedError(
+                    view: WebView,
+                    request: WebResourceRequest,
+                    error: WebResourceError,
+                ) {
+                    super.onReceivedError(view, request, error)
+                    val path = request.url?.path.orEmpty()
+                    if (request.isForMainFrame || path.endsWith("/host.js")) {
+                        bootGuard.onFatalPreReadyError(bootId, error.description?.toString() ?: "资源加载失败")
+                    }
+                }
+
                 override fun onRenderProcessGone(
                     view: WebView,
                     detail: RenderProcessGoneDetail,
                 ): Boolean {
                     if (webView !== view || !scope.isActive) return true
-                    resetRuntimeState(reason = "WebView 渲染进程结束，正在重建")
-                    webView = null
-                    runCatching { view.destroy() }
-                    mainHandler.postDelayed({ createAndLoadWebView() }, 300L)
+                    val rolledBack = bootGuard.onRenderProcessGone(bootId)
+                    if (!rolledBack) {
+                        resetRuntimeState(reason = "WebView 渲染进程结束，正在重建")
+                        webView = null
+                        runCatching { view.destroy() }
+                        mainHandler.postDelayed({ createAndLoadWebView() }, 300L)
+                    }
                     return true
                 }
             }
@@ -415,11 +502,23 @@ class PiEngine(
             setOf("https://appassets.androidplatform.net"),
         ) { _, message, _, _, _ ->
             val data = message.data ?: return@addWebMessageListener
-            routeIncomingMessage(data)
+            routeIncomingMessage(bootId, data)
         }
 
         webView = wv
         wv.loadUrl("https://appassets.androidplatform.net/assets/pi/index.html")
+    }
+
+    private fun handleHotUpdateRollback(failedSha256: String, reason: String) {
+        if (!scope.isActive) return
+        hotUpdateManager.blacklistAndRollback(failedSha256, reason)
+        resetRuntimeState(reason = "$reason，已自动回退内置引擎")
+        mainHandler.post {
+            destroyWebView()
+            if (scope.isActive) {
+                createAndLoadWebView()
+            }
+        }
     }
 
     @Synchronized
@@ -442,7 +541,8 @@ class PiEngine(
         _events.tryEmit(PiSessionEvent.RuntimeReset(reason))
     }
 
-    private fun routeIncomingMessage(raw: String) {
+    private fun routeIncomingMessage(bootId: Long, raw: String) {
+        if (bootId != activeBootId) return
         val msg = runCatching { JSONObject(raw) }.getOrNull() ?: return
         when (msg.optString("type")) {
             // Concurrent RPCs that may block on network, sockets, or user confirmation
@@ -451,20 +551,35 @@ class PiEngine(
             -> scope.launch(Dispatchers.IO) { handleRpcMessage(msg) }
 
             // Strictly ordered state & streaming events
-            else -> orderedEventChannel.trySend(msg)
+            else -> orderedEventChannel.trySend(IncomingOrderedEvent(bootId, msg))
         }
     }
 
     @Synchronized
-    private fun handleOrderedEvent(msg: JSONObject) {
-        if (!scope.isActive) return
+    private fun handleOrderedEvent(bootId: Long, msg: JSONObject) {
+        if (!scope.isActive || bootId != activeBootId) return
         when (msg.optString("type")) {
             "ready" -> {
-                _piVersion.value = msg.optString("pi")
+                val bridgeVersion = if (msg.has("bridgeVersion") && !msg.isNull("bridgeVersion")) {
+                    msg.optInt("bridgeVersion", -1)
+                } else {
+                    null
+                }
+                if (!bootGuard.onReadyReceived(bootId, bridgeVersion)) {
+                    return
+                }
+                val piVer = msg.optString("pi")
+                if (piVer.isNotBlank()) {
+                    _piVersion.value = piVer
+                }
                 val initPayload = JSONObject()
                     .put("deviceId", getStableDeviceId())
                     .put("customProviders", PiBridgeCodec.encodeCustomProviders(latestCustomProviders))
                     .put("customKeys", encodeCustomKeys(latestCustomProviders))
+                    .put(
+                        "customSubscriptionModels",
+                        PiBridgeCodec.encodeSubscriptionCustomModels(latestCustomSubscriptionModels),
+                    )
                 credentialVault.loadPiCredentialsJson()?.let { initPayload.put("credentials", it) }
                 callJs("init", initPayload.toString())
                 _isReady.value = true
@@ -547,6 +662,8 @@ class PiEngine(
                     _events.tryEmit(sessionEvent)
                 } else if (msg.optString("op") == "login") {
                     _authState.value = AuthUiState.Failed(msg.optString("message", "登录失败"))
+                } else if (!_isReady.value) {
+                    bootGuard.onFatalPreReadyError(bootId, msg.optString("message", "初始化失败"))
                 }
             }
 

@@ -14,3 +14,5 @@ keystore.properties
 *.iml
 .DS_Store
 Thumbs.db
+node_modules/
+plugins/zai/pi-host/node_modules/

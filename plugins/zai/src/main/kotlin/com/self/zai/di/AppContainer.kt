@@ -33,11 +33,13 @@ import com.self.zai.phone.tools.AndroidSystemAssistantBackend
 import com.self.zai.phone.tools.PhoneToolRegistry
 import com.self.zai.pi.AgentRuntime
 import com.self.zai.pi.PiEngine
+import com.self.zai.pi.PiHostUpdateManager
 import com.self.zai.service.FloatingCapsuleController
 import com.self.zai.service.ZaiAgentServiceController
 import com.self.zai.shell.ShizukuBridge
 import com.self.zai.web.HttpWebSearchClient
 import com.self.zai.web.WebSearchClient
+import java.io.File
 
 /** Implemented by Application so Services/Activities/Receivers can retrieve [AppContainer] without importing root Application. */
 interface ZaiContainerProvider {
@@ -58,7 +60,10 @@ class AppContainer(
     val credentialVault: CredentialVault = SecureStore(appContext)
     val sessionRepository: SessionRepository = SettingsStore(appContext)
     val shizukuBridge: ShizukuBridge = ShizukuBridge(appContext)
-    val agentRuntime: AgentRuntime = PiEngine(appContext, credentialVault)
+    val piHostUpdateManager: PiHostUpdateManager = PiHostUpdateManager(
+        rootDir = File(appContext.noBackupFilesDir, "pi-host"),
+    )
+    val agentRuntime: AgentRuntime = PiEngine(appContext, credentialVault, piHostUpdateManager)
     val appDirectory: AppDirectory = AndroidAppDirectory(appContext)
     val assistantBackend = AndroidSystemAssistantBackend(
         context = appContext,

@@ -20,6 +20,7 @@ import org.json.JSONObject
 object PiBridgeCodec {
 
     const val PRIMARY_OAUTH_PROVIDER_ID = "openai-codex"
+    const val PI_HOST_BRIDGE_VERSION = 1
 
     fun parseProvidersStatus(providersArray: JSONArray?): List<ProviderStatus> {
         val arr = providersArray ?: return emptyList()
@@ -194,6 +195,18 @@ object PiBridgeCodec {
             )
         }
         return arr
+    }
+
+    fun encodeSubscriptionCustomModels(customByProvider: Map<String, List<String>>): JSONObject {
+        val obj = JSONObject()
+        for ((rawProviderId, rawIds) in customByProvider) {
+            val providerId = rawProviderId.trim()
+            if (providerId.isEmpty()) continue
+            val cleanIds = rawIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            if (cleanIds.isEmpty()) continue
+            obj.put(providerId, JSONArray(cleanIds))
+        }
+        return obj
     }
 
     fun parseLookupModelsResult(rawEvalResult: String): Map<String, Triple<Int, Boolean, Boolean>> =
