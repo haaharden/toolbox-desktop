@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import type { CloudAdapter } from '@toolbox/sdk'
 import { baseline, completeDay, focusDays, hardLimit, lastRound, running, timerDeadline } from '../contracts/focus'
-import { dayKey, wallToEpoch } from '../dates'
-import { boolean, DEFAULT_ZONE, focusDocument, focusSettings, integer, ledgerEntry, record } from '../model'
+import { dayKey, localZone, wallToEpoch } from '../dates'
+import { boolean, DEFAULT_ZONE, focusDocument, focusSettings, integer, ledgerEntry, record, string } from '../model'
 import type { Documents, FocusData, FocusSession, Settings } from '../model'
+import { rewardBalance } from '../points'
 import { canonical, merge, mergeLedger } from './merge'
 import type { TodoService } from './service'
 import { stopFocus } from './focus'
@@ -100,11 +101,30 @@ export function accountFocus(docs: Documents, local: Settings, now: number, fini
   }
 }
 
-export function roundCommand(docs: Documents, local: Settings, now: number, raw: unknown) {
+export const PEACE_DURATION_MS = 30 * 60_000
+
+function normalizeGuardKeywords(raw: unknown) {
+  if (!Array.isArray(raw)) throw Error('自定义关键词格式无效')
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of raw) {
+    const trimmed = string(item, '关键词').trim().slice(0, 60)
+    if (!trimmed) continue
+    const key = trimmed.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(trimmed)
+    if (out.length >= 20) break
+  }
+  return out
+}
+
+export function roundCommand(docs: Documents, local: Settings, now: number, raw: unknown, zone = localZone) {
   const p = record(raw), data = docs.focus, prefs = local.focusLocal
   const active = running(data, now)
   const expired = closeExpired(data, now)
   let finished = expired
+  let result: unknown
   switch (p.action) {
     case 'settings': {
       if (local.tasksFolded) throw Error('当前视图不可用')
@@ -115,6 +135,58 @@ export function roundCommand(docs: Documents, local: Settings, now: number, raw:
         throw Error('需要先观察 7 个完整日')
       data.settings = next
       prefs.ai = boolean(p.ai)
+      break
+    }
+    case 'guard': {
+      if (local.tasksFolded) throw Error('当前视图不可用')
+      const patch: Record<string, unknown> = {}
+      if (Object.hasOwn(p, 'guardEnabled')) patch.guardEnabled = boolean(p.guardEnabled, '防沉迷开关')
+      if (Object.hasOwn(p, 'peaceCost')) patch.peaceCost = integer(p.peaceCost, '安心玩单价')
+      if (Object.keys(patch).length) {
+        const candidate = focusSettings({ ...data.settings, ...patch, updatedAt: Math.max(now, data.settings.updatedAt + 1) }, '防沉迷设置', true)
+        if (candidate.guardEnabled !== data.settings.guardEnabled || candidate.peaceCost !== data.settings.peaceCost) {
+          data.settings = candidate
+        }
+      }
+      if (Object.hasOwn(p, 'guardX')) prefs.guardX = boolean(p.guardX, 'X 开关')
+      if (Object.hasOwn(p, 'guardBilibili')) prefs.guardBilibili = boolean(p.guardBilibili, 'bilibili 开关')
+      if (Object.hasOwn(p, 'guardKeywords')) prefs.guardKeywords = normalizeGuardKeywords(p.guardKeywords)
+      break
+    }
+    case 'redeemPeace': {
+      const cost = data.settings.peaceCost
+      if (rewardBalance(docs.rewards) < cost) throw Error('积分不足')
+      const entry = ledgerEntry({
+        id: randomUUID(),
+        kind: 'redeem',
+        pointsDelta: -cost,
+        title: '兑换 30 分钟安心玩',
+        detail: '防沉迷安心玩免打扰 30 分钟',
+        ruleId: null,
+        rewardItemId: null,
+        dayKey: dayKey(now, zone),
+        sourceKey: null,
+        createdAt: now,
+        revokedAt: null,
+      })
+      docs.rewards.ledger = mergeLedger(docs.rewards.ledger, [entry])
+      data.settings = focusSettings({
+        ...data.settings,
+        peaceUntil: Math.max(now, data.settings.peaceUntil) + PEACE_DURATION_MS,
+        updatedAt: Math.max(now, data.settings.updatedAt + 1),
+      }, '设置', true)
+      result = { peaceUntil: data.settings.peaceUntil, balance: rewardBalance(docs.rewards) }
+      break
+    }
+    case 'endPeace': {
+      if (data.settings.peaceUntil !== 0) {
+        data.settings = focusSettings({
+          ...data.settings,
+          peaceUntil: 0,
+          updatedAt: Math.max(now, data.settings.updatedAt + 1),
+        }, '设置', true)
+      }
+      result = { peaceUntil: data.settings.peaceUntil }
       break
     }
     case 'begin':
@@ -154,6 +226,7 @@ export function roundCommand(docs: Documents, local: Settings, now: number, raw:
     default: throw Error('无效的专注操作')
   }
   accountFocus(docs, local, now, finished)
+  return result
 }
 
 function decodeRemote(raw: unknown) {

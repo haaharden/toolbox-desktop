@@ -152,7 +152,8 @@ const phoneDay = object({
   hourlyFunSec: optional(array(nonnegative)), apps: array(object({ name: string, seconds: nonnegative, opens: nonnegative, giveUps: nonnegative })),
 })
 export const focusSettings = object({ updatedAt: defaultTo(timestamp, 0), enabled: yes, cap: defaultTo(bounded(0, 500), 60),
-  unlockGoal: optional(bounded(0, 2147483647)), funGoalMin: optional(bounded(0, 2147483647)), bedtimeGoal: flag })
+  unlockGoal: optional(bounded(0, 2147483647)), funGoalMin: optional(bounded(0, 2147483647)), bedtimeGoal: flag,
+  guardEnabled: flag, peaceUntil: defaultTo(timestamp, 0), peaceCost: defaultTo(bounded(1, 1000), 40) })
 export const focusReview = object({ id: focusId, inputHash: string, summary: string, suggestions: array(string), updatedAt: timestamp })
 const focusShape = object({ version: version(1), sessions: unique(focusSession), ack: optional(focusAck), days: array(phoneDay),
   settings: defaultTo(focusSettings, () => focusSettings({})), reviews: unique(focusReview) })
@@ -221,7 +222,8 @@ export interface Settings {
   focusTracker: Decoded<typeof focusTracker>
 }
 const focusLocal = object({ lastMinutes: defaultTo(optional(bounded(1,720)), 25), restrict: flag, ai: flag,
-  paid: array(string), lastResult: optional(object({ id: string, points: integer, at: timestamp })) })
+  paid: array(string), lastResult: optional(object({ id: string, points: integer, at: timestamp })),
+  guardX: yes, guardBilibili: yes, guardKeywords: array(string) })
 const focusTracker = object({ dayKey: text, todaySeconds: zero, monthKey: text, monthSeconds: zero,
   sessionStartedAt: omitUndefined(integer), runningStartedAt: nullableInt, pointsPerMinute: defaultTo(nonnegative, 1), settledDays: dates })
 export const settingsDecoder: Decoder<Settings> = (v, p) => object({ tasksFolded: flag, lifeOnly: omitUndefined(boolean), showDone: yes,

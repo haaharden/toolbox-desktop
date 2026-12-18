@@ -1,0 +1,126 @@
+import { EventEmitter } from 'node:events'
+import type { BrowserWindow, Rectangle } from 'electron'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { centeredPromptBounds, FocusGuard, GUARD_PROMPT_SIZE } from '../apps/host/src/main/focusGuard'
+import { HOST_PAGE } from '../apps/host/src/main/protocols'
+import type { ActiveWindowInfo, WindowProbe } from '../apps/host/src/main/guardLogic'
+
+const created: MockWindow[] = []
+const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>()
+
+class MockWindow extends EventEmitter {
+  webContents = Object.assign(new EventEmitter(), {
+    mainFrame: { url: HOST_PAGE + '?mode=guard-prompt' },
+    send: vi.fn(),
+    setWindowOpenHandler: vi.fn(),
+  })
+  setAlwaysOnTop = vi.fn()
+  setBackgroundColor = vi.fn()
+  setBounds = vi.fn()
+  show = vi.fn()
+  focus = vi.fn()
+  loadURL = vi.fn(async () => {})
+  destroyed = false
+  constructor(readonly bounds: Rectangle) {
+    super()
+    created.push(this)
+  }
+  getBounds() { return { ...this.bounds } }
+  isDestroyed() { return this.destroyed }
+  destroy() { this.destroyed = true; this.emit('closed') }
+}
+
+vi.mock('electron', () => {
+  const primary = { workArea: { x: 0, y: 0, width: 1280, height: 760 } }
+  return {
+    get BrowserWindow() { return MockWindow },
+    ipcMain: {
+      handle: vi.fn((channel: string, fn: (event: unknown, ...args: unknown[]) => unknown) => { handlers.set(channel, fn) }),
+      removeHandler: vi.fn((channel: string) => { handlers.delete(channel) }),
+    },
+    nativeTheme: new EventEmitter(),
+    screen: Object.assign(new EventEmitter(), {
+      getPrimaryDisplay: () => primary,
+    }),
+  }
+})
+
+beforeEach(() => {
+  created.length = 0
+  handlers.clear()
+})
+
+it('centers the guard prompt inside primary display work area', () => {
+  expect(centeredPromptBounds()).toEqual({
+    x: Math.round((1280 - GUARD_PROMPT_SIZE.width) / 2),
+    y: Math.round((760 - GUARD_PROMPT_SIZE.height) / 2),
+    width: GUARD_PROMPT_SIZE.width,
+    height: GUARD_PROMPT_SIZE.height,
+  })
+})
+
+it('stops browser by closing tab first, falls back to minimize if still matching, and minimizes desktop app directly', async () => {
+  let active: ActiveWindowInfo | null = { hwnd: '101', processName: 'chrome', title: 'Home / X - Google Chrome', minimized: false }
+  const closeActiveTab = vi.fn(async () => {
+    // Case 1: tab actually closed -> title switched to New Tab
+    active = { hwnd: '101', processName: 'chrome', title: 'New Tab - Google Chrome', minimized: false }
+    return true
+  })
+  const minimizeWindow = vi.fn(async () => true)
+  const probe: WindowProbe = {
+    getActiveWindow: async () => active,
+    inspectWindow: async () => active,
+    closeActiveTab,
+    minimizeWindow,
+  }
+  const main = new EventEmitter()
+  const guard = new FocusGuard('', main as BrowserWindow, { probe, pollMs: 60_000, recheckDelayMs: 5 })
+  const handle = guard.attach({ redeemPeace: async () => ({ peaceUntil: 0, balance: 0 }) })
+  handle.update({
+    guardEnabled: true,
+    peaceUntil: 0,
+    peaceCost: 40,
+    balance: 100,
+    inBreak: false,
+    targets: { x: true, bilibili: true, keywords: [] },
+  })
+
+  // Case 1: Browser tab closed cleanly -> no minimize fallback
+  await guard.pollOnce()
+  const win1 = created.at(-1)!
+  expect(win1).toBeDefined()
+  const invoke = (channel: string) => handlers.get(channel)!({
+    sender: win1.webContents,
+    senderFrame: win1.webContents.mainFrame,
+  })
+  await invoke('tb:guardPrompt:stop')
+  expect(win1.destroyed).toBe(true)
+  expect(closeActiveTab).toHaveBeenCalledWith('101')
+  expect(minimizeWindow).not.toHaveBeenCalled()
+
+  // Case 2: Browser tab still on X after Ctrl+W -> fallback to minimizeWindow
+  active = { hwnd: '202', processName: 'msedge', title: 'Home / X - 个人 - Microsoft\u200b Edge', minimized: false }
+  closeActiveTab.mockImplementationOnce(async () => true)
+  await guard.pollOnce()
+  const win2 = created.at(-1)!
+  await handlers.get('tb:guardPrompt:stop')!({ sender: win2.webContents, senderFrame: win2.webContents.mainFrame })
+  expect(closeActiveTab).toHaveBeenLastCalledWith('202')
+  expect(minimizeWindow).toHaveBeenLastCalledWith('202')
+
+  // Case 3: Bilibili desktop client -> directly minimizes without sending Ctrl+W
+  active = { hwnd: '303', processName: 'bilibili', title: '哔哩哔哩', minimized: false }
+  closeActiveTab.mockClear()
+  minimizeWindow.mockClear()
+  await guard.pollOnce()
+  const win3 = created.at(-1)!
+  await handlers.get('tb:guardPrompt:stop')!({ sender: win3.webContents, senderFrame: win3.webContents.mainFrame })
+  expect(closeActiveTab).not.toHaveBeenCalled()
+  expect(minimizeWindow).toHaveBeenCalledWith('303')
+
+  // Main window close tears down cleanly
+  active = { hwnd: '404', processName: 'chrome', title: 'Home / X - Google Chrome', minimized: false }
+  await guard.pollOnce()
+  const win4 = created.at(-1)!
+  main.emit('closed')
+  expect(win4.destroyed).toBe(true)
+})

@@ -12,11 +12,11 @@ import { TodayReflections } from './reflections'
 import { appendGroup, dividers, formatMonthDay, formatWeekday, listCard, localTime, PointBadge, quiet } from './shared'
 import type { Call, Open, OpenDrawer, ViewProps } from './shared'
 
-export const ranges = { today: '今日', week: '周任务', future: '未来' } as const
+export const ranges = { today: '今日', week: '周任务', future: '所有' } as const
 export type TaskRange = keyof typeof ranges
 // Undefined follows the clock, null disables the reminder, and a selection holds both fields.
 export type QuickReminder = ReturnType<typeof defaultTodoReminder> | null | undefined
-const quickDays = { today: 0, week: 0, future: 1 } as const
+const quickDays = { today: 0, week: 0, future: 0 } as const
 const WEEKDAY_NAMES_MON = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'] as const
 
 function weekMondayOf(date: string): string {
@@ -58,6 +58,28 @@ export function compareTodoSchedule(a: Todo, b: Todo, byId?: ReadonlyMap<string,
     if (aRem.time !== bRem.time) return aRem.time < bRem.time ? -1 : 1
   }
   return b.createdAt - a.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+}
+
+export function allTaskSectionLabel(date: string | null, today: string): string {
+  if (!date) return '未定日期'
+  if (date < today) return '往日'
+  if (date === today) return '今天'
+  const tomorrow = addDays(today, 1)
+  if (date === tomorrow) return '明天'
+  const weekEnd = addDays(today, 7)
+  if (date <= weekEnd) return '近七日'
+  if (date.slice(0, 7) === today.slice(0, 7)) return '本月'
+  return '更远 · ' + date.slice(0, 7)
+}
+
+export function groupAllPendingTasks(rows: readonly Todo[], today: string, byId?: ReadonlyMap<string, Todo>, zone = localZone): Map<string, Todo[]> {
+  const sections = new Map<string, Todo[]>()
+  const ordered = sortTasks(rows, byId, false, zone)
+  for (const task of ordered) {
+    const label = allTaskSectionLabel(taskDay(task, byId, zone), today)
+    appendGroup(sections, label, task)
+  }
+  return sections
 }
 
 export function sortTasks(rows: readonly Todo[], byId?: ReadonlyMap<string, Todo>, allowReorder = true, zone = localZone): Todo[] {
@@ -273,7 +295,7 @@ function QuickComposer({ call, input, range, draft, onDraft, selection, onRemind
     finally { setAdding(false) }
   }
 
-  const placeholder = range === 'today' ? '输入今日待办，Enter 立即添加…' : '输入未来待办，Enter 立即添加…'
+  const placeholder = range === 'today' ? '输入今日待办，Enter 立即添加…' : '输入待办，Enter 立即添加…'
 
   return <form data-quick-add
     className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 rounded-[11px] border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-surface)] p-1.5 shadow-[var(--tb-shadow-sm)] ring-2 ring-[var(--tb-warm-surface)]"
@@ -384,7 +406,11 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
   const all = state.docs.todos.todos.filter(live)
   const byId = new Map(all.map(row => [row.id, row]))
   const grouped: Record<TaskRange, Todo[]> = { today: [], week: [], future: [] }
-  for (const task of all) if (!inDoneList(task)) grouped[taskRange(task, today, byId)].push(task)
+  for (const task of all) {
+    if (inDoneList(task)) continue
+    grouped.future.push(task)
+    if (taskRange(task, today, byId) === 'today') grouped.today.push(task)
+  }
 
   const viewedMonday = addDays(weekMondayOf(today), weekOffset * 7)
   const viewedWeekDays = Array.from({ length: 7 }, (_, i) => addDays(viewedMonday, i))
@@ -404,21 +430,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
   const overdue = grouped.today.filter(row => !row.done && (taskDay(row, byId) ?? today) < today)
   const completed = all.filter(row => inDoneList(row) && (row.doneAt !== null ? dayKey(row.doneAt) : taskDay(row, byId)) === today)
 
-  const sections = new Map<string, Todo[]>()
-  if (range === 'future') {
-    const dated = sortTasks(grouped.future, byId, false)
-    const tomorrow = addDays(today, 1)
-    const weekEnd = addDays(today, 7)
-    for (const task of dated) {
-      const date = taskDay(task, byId)
-      const label = !date ? '未定日期'
-        : date === tomorrow ? '明天'
-          : date <= weekEnd ? '近七日'
-            : date.slice(0, 7) === today.slice(0, 7) ? '本月'
-              : '更远 · ' + date.slice(0, 7)
-      appendGroup(sections, label, task)
-    }
-  }
+  const sections = range === 'future' ? groupAllPendingTasks(grouped.future, today, byId) : new Map<string, Todo[]>()
 
   async function addWeekDayTask(day: string) {
     const text = weekAddText.trim()
@@ -541,13 +553,13 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
                 {todayDoneCount > 0 ? '今日待办已清空' : '今日暂无待办'}
               </span>
               <span className="text-[12.5px] text-[var(--tb-muted)]">
-                {todayDoneCount > 0 ? `已完成 ${todayDoneCount} 项，按 N 随时补充或看看未来安排。` : '按 N 快速添加，或从未来安排里挑几项移到今天。'}
+                {todayDoneCount > 0 ? `已完成 ${todayDoneCount} 项，按 N 随时补充或查看所有待办。` : '按 N 快速添加，或从所有待办里挑几项移到今天。'}
               </span>
             </div>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
             {grouped.future.length > 0 && <Button tone="neutral" className="!min-h-7 !px-2.5 !text-[12px]" onClick={() => onRange('future')}>
-              未来 {grouped.future.length} 项
+              所有 {grouped.future.length} 项
             </Button>}
             <Button tone="quiet" className={quiet + ' !text-[var(--tb-warm)] hover:!bg-[var(--tb-warm-surface)]'} onClick={openComposer}>
               <Icon name="plus" className="size-3.5" />记一件

@@ -113,6 +113,29 @@ export interface SecretAccess {
 export interface FocusTimer {
   startedAt: number
   todaySeconds: number
+  peaceUntil?: number
+}
+
+export interface FocusGuardState {
+  guardEnabled: boolean
+  peaceUntil: number
+  peaceCost: number
+  balance: number
+  inBreak: boolean
+  targets: {
+    x: boolean
+    bilibili: boolean
+    keywords: string[]
+  }
+}
+
+export interface FocusGuardControls {
+  redeemPeace(): Promise<{ peaceUntil: number; balance: number }>
+}
+
+export interface FocusGuardHandle {
+  update(state: FocusGuardState): void
+  dispose(): void
 }
 
 export interface FocusHudHandle {
@@ -128,6 +151,7 @@ export interface FocusHudControls {
 
 export interface PluginWindow {
   attachFocusHud?(controls: FocusHudControls): FocusHudHandle
+  attachFocusGuard?(controls: FocusGuardControls): FocusGuardHandle
   show(): void
   hide(): void
   toggle(): void

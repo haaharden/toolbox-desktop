@@ -23,6 +23,7 @@ const preload = name => focused
 try {
   await Promise.all([
     preload('focusHudPreload'),
+    preload('guardPromptPreload'),
     preload('preload'),
     writeFile(join(work, 'package.json'), JSON.stringify({ name: 'toolbox-electron-smoke', version: '0.3.0', main: 'main.mjs' })),
     build({ bundle: true, entryPoints: ['tests/fixtures/electronSmoke.ts'], outfile: join(work, 'main.mjs'),
@@ -62,6 +63,7 @@ try {
     for (const mode of ['legacy', 'life', 'both']) await smoke('--todo-smoke', '--relaunch=' + mode)
   }
   if (!focused) await smoke('--focus-hud-smoke')
+  if (!focused && !native) await smoke('--guard-smoke')
   if (!native) await smoke('--todo-smoke', '--plan-gestures')
 } catch (error) {
   if (error.stdout) process.stdout.write(error.stdout)

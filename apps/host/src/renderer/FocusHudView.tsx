@@ -55,12 +55,16 @@ export function FocusHudView() {
 
   if (startedAt === undefined) return null
   const time = formatElapsedTime(Math.max(0, Math.floor((now - startedAt) / 1000)))
-  return <main className="focus-hud" data-hovered={state?.hovered} aria-label="本次专注">
+  const peaceRemaining = state?.peaceUntil && state.peaceUntil > now ? Math.ceil((state.peaceUntil - now) / 1000) : 0
+  return <main className="focus-hud" data-hovered={state?.hovered} data-peace={peaceRemaining > 0 || undefined} aria-label="本次专注">
     <div className="hud-face" style={{ '--digits': time.length } as CSSProperties}>
       <div className="hud-clock" role="timer" aria-label={'本次专注 ' + time}>
         <i className="hud-dot" aria-hidden="true" />
         <span>{time}</span>
       </div>
+      {peaceRemaining > 0 && <div className="hud-peace" data-hud-peace role="status">
+        安心玩 {formatElapsedTime(peaceRemaining)}
+      </div>}
       <div className="hud-tools" role="group" aria-label="浮窗控制">
         <SegmentTrack value={size ?? ''} className="hud-sizes" role="group" aria-label="浮窗大小">
           {sizes.map(key => <button key={key} type="button" data-preset={key} aria-pressed={key === size}

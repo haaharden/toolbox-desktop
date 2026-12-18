@@ -94,6 +94,26 @@
 }
 .focus-hud:is([data-hovered='true'], :has(:focus-visible)) .hud-tools { opacity: 1; }
 .focus-hud:is([data-hovered='true'], :has(:focus-visible)) button { -webkit-app-region: no-drag; pointer-events: auto; }
+.hud-peace {
+  position: absolute;
+  inset-inline: 4px;
+  bottom: clamp(2px, 5cqh, 6px);
+  text-align: center;
+  font-size: clamp(9px, 16cqh, 11px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  color: var(--tb-warm);
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.focus-hud[data-peace='true']:not([data-hovered='true']):not(:has(:focus-visible)) .hud-clock {
+  bottom: clamp(14px, 24cqh, 20px);
+  font-size: min(40cqh, calc(139cqw / var(--digits)));
+}
+.focus-hud:is([data-hovered='true'], :has(:focus-visible)) .hud-peace { opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
   .hud-clock, .hud-tools { transition: none; }
 }

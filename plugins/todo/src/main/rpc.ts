@@ -295,7 +295,7 @@ export function handlers(service: TodoService) {
       }
       settings.morningResetDate = today
     }),
-    focusRound: (value: unknown) => service.change((docs, settings, now) => roundCommand(docs, settings, now, value)),
+    focusRound: (value: unknown) => service.change((docs, settings, now) => roundCommand(docs, settings, now, value, service.zone)),
     focusConnected: () => service.focusConnected(),
     showFocusHud: () => service.showFocusHud(),
     standaloneFocus: (value: unknown) => service.change((docs, settings, now) => {

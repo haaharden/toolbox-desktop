@@ -6,6 +6,8 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { app, globalShortcut, ipcMain, nativeTheme, Notification, powerMonitor, safeStorage, session, shell } from 'electron'
 import type { IpcMainInvokeEvent, NotificationConstructorOptions } from 'electron'
 import { FocusHud, readFocusHudBounds } from './focusHud'
+import { FocusGuard } from './focusGuard'
+import type { FocusGuardOptions } from './focusGuard'
 import { Cloud } from './cloud'
 import { Hotkeys } from './hotkeys'
 import { PluginManager } from './pluginManager'
@@ -148,7 +150,11 @@ function configureLeanChromium() {
   app.commandLine.appendSwitch('js-flags', '--max-old-space-size=96')
 }
 
-export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins, dist = import.meta.dirname) {
+export interface LaunchOptions {
+  guard?: FocusGuardOptions
+}
+
+export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins, dist = import.meta.dirname, options?: LaunchOptions) {
   if (!app.requestSingleInstanceLock()) { app.quit(); return }
   configureLeanChromium()
   if (!isolated) app.setAppUserModelId(APP_USER_MODEL_ID)
@@ -181,6 +187,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   const show = () => { if (launched) win.show() }
   const toggle = () => { if (launched) win.toggle() }
   const hud = new FocusHud(dist, root, savedHud, win.window, show)
+  const guard = new FocusGuard(dist, win.window, options?.guard)
   const secrets = new SecretStore(join(root, 'secrets'), desktopCipher)
   const notifications = new Set<Notification>()
   const notificationKeys = new WeakMap<Notification, { plugin: string; key: string }>()
@@ -237,7 +244,8 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
       }),
       unregisterHotkeys: () => hotkeys.unregister(id),
       window: { show, hide: win.minimize, toggle, focusPlugin: focus,
-        attachFocusHud: id === 'todo' ? controls => hud.attach(controls) : undefined },
+        attachFocusHud: id === 'todo' ? controls => hud.attach(controls) : undefined,
+        attachFocusGuard: id === 'todo' ? controls => guard.attach(controls) : undefined },
       emit: (event, payload) => {
         if (!win.window.isDestroyed()) win.window.webContents.send('tb:event', id, event, payload)
       },
@@ -349,7 +357,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
 
   const focusPlugins = () => { manager.hostActivity('focus'); void cloud.sync() }
   const suspendPlugins = () => manager.hostActivity('suspend')
-  const resumePlugins = () => { manager.hostActivity('resume'); void cloud.sync() }
+  const resumePlugins = () => { manager.hostActivity('resume'); guard.resync(); void cloud.sync() }
   win.window.on('focus', focusPlugins)
   powerMonitor.on('suspend', suspendPlugins)
   powerMonitor.on('resume', resumePlugins)
@@ -365,6 +373,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     exiting = true
     cloud.stop()
     hud.shutdown()
+    guard.shutdown()
     win.window.off('focus', focusPlugins)
     powerMonitor.off('suspend', suspendPlugins)
     powerMonitor.off('resume', resumePlugins)
@@ -402,5 +411,5 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   if (!exiting && !isolated) {
     updateTimer = setTimeout(() => { void updater.checkUpdates().catch(() => {}) }, 4_000)
   }
-  return { manager, win, focus }
+  return { manager, win, focus, guard }
 }

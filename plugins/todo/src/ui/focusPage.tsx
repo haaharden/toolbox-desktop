@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
-import { Button, Checkbox, Input, SegmentTrack } from '@toolbox/ui'
+import { Badge, Button, Checkbox, formatElapsedTime, Input, SegmentTrack } from '@toolbox/ui'
 import { addDays, dayKey } from '../dates'
 import { baseline, intervals, running } from '../contracts/focus'
 import { focusReport } from '../contracts/focusReport'
+import { rewardBalance } from '../points'
 import { FocusSummary } from './focusSummary'
 import { FocusWidget, duration, useClock } from './focusTimer'
 import { Icon } from './icons'
@@ -13,6 +14,136 @@ const box = listCard + ' grid content-start gap-3 p-4'
 const group = 'flex flex-wrap items-center gap-2'
 const line = 'flex min-w-0 flex-wrap items-center justify-between gap-2'
 const tab = 'cursor-pointer rounded-[7px] border-0 bg-transparent px-2.5 py-1 font-[inherit] text-[12.5px] text-[var(--tb-muted)] aria-pressed:font-semibold aria-pressed:text-[var(--tb-text)]'
+
+function GlobalGuardCard({ state, call, toast, now }: Props & { now: number }) {
+  const { guardEnabled, peaceUntil, peaceCost } = state.docs.focus.settings
+  const { guardX, guardBilibili, guardKeywords } = state.settings.focusLocal
+  const balance = rewardBalance(state.docs.rewards)
+  const [pending, setPending] = useState(false)
+  const peaceRemaining = peaceUntil > now ? Math.ceil((peaceUntil - now) / 1000) : 0
+  const activeTargets = [
+    ...(guardX ? ['X'] : []),
+    ...(guardBilibili ? ['bilibili'] : []),
+    ...guardKeywords,
+  ]
+  const statusText = !guardEnabled
+    ? '已关闭'
+    : peaceRemaining > 0
+      ? `安心玩免打扰中：剩余 ${formatElapsedTime(peaceRemaining)}`
+      : activeTargets.length
+        ? `守护中：监测 ${activeTargets.join('、')}`
+        : '守护中：尚未启用监测目标'
+  const statusTone = !guardEnabled ? 'muted' : peaceRemaining > 0 ? 'warm' : 'success'
+
+  const run = (payload: Record<string, unknown>, message?: string) => {
+    if (pending) return
+    setPending(true)
+    void call('focusRound', payload)
+      .then(() => { if (message) toast?.(message) }, () => {})
+      .finally(() => setPending(false))
+  }
+
+  return <section data-global-guard aria-label="全局防沉迷" className={box}>
+    <div className={line}>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <Icon name="shield" className="size-4 text-[var(--tb-warm)]" />
+        <h2 className="m-0 font-[family-name:var(--tb-display)] text-[15px] font-semibold">全局防沉迷</h2>
+        <Badge tone={statusTone} className="max-w-full truncate">
+          <span data-guard-status>{statusText}</span>
+        </Badge>
+      </div>
+      <Checkbox
+        data-guard-toggle
+        checked={guardEnabled}
+        disabled={pending}
+        onChange={e => run({ action: 'guard', guardEnabled: e.currentTarget.checked }, e.currentTarget.checked ? '已开启全局防沉迷' : '已关闭全局防沉迷')}
+      >
+        开启全局防沉迷
+      </Checkbox>
+    </div>
+
+    <div className={line}>
+      <span className={muted + ' tabular-nums'}>
+        当前可用积分 <strong className="font-semibold text-[var(--tb-text)]">{balance}</strong> · 安心玩单价 {peaceCost} 积分 / 30 分钟
+      </span>
+      <div className={group}>
+        {peaceRemaining > 0 ? <>
+          <Button
+            tone="neutral"
+            data-guard-redeem-peace
+            disabled={pending || balance < peaceCost}
+            onClick={() => run({ action: 'redeemPeace' }, '已续兑 30 分钟安心玩')}
+          >
+            续兑 30 分钟（-{peaceCost} 积分）
+          </Button>
+          <Button
+            tone="danger"
+            data-guard-end-peace
+            disabled={pending}
+            onClick={() => run({ action: 'endPeace' }, '已提前结束安心玩')}
+          >
+            提前结束安心玩
+          </Button>
+        </> : <Button
+          tone="primary"
+          data-guard-redeem-peace
+          disabled={pending || balance < peaceCost}
+          onClick={() => run({ action: 'redeemPeace' }, '已兑换 30 分钟安心玩')}
+        >
+          花 {peaceCost} 积分安心玩 30 分钟
+        </Button>}
+      </div>
+    </div>
+
+    <details data-guard-config className="border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-2.5">
+      <summary className="cursor-pointer text-[12.5px] font-medium text-[var(--tb-muted)] hover:text-[var(--tb-text)]">
+        防沉迷规则与目标设置
+      </summary>
+      <form
+        key={`${peaceCost}-${guardX}-${guardBilibili}-${guardKeywords.join(',')}`}
+        className="mt-3 grid min-w-0 gap-3"
+        onSubmit={event => {
+          event.preventDefault()
+          const values = new FormData(event.currentTarget)
+          const rawCost = Number(values.get('peaceCost'))
+          const rawKeywords = String(values.get('guardKeywords') ?? '')
+            .split(/[,，、\n]/)
+            .map(s => s.trim())
+            .filter(Boolean)
+          run({
+            action: 'guard',
+            peaceCost: rawCost,
+            guardX: values.has('guardX'),
+            guardBilibili: values.has('guardBilibili'),
+            guardKeywords: rawKeywords,
+          }, '防沉迷配置已保存')
+        }}
+      >
+        <div className={group}>
+          <Checkbox name="guardX" defaultChecked={guardX}>监测 X（浏览器标题）</Checkbox>
+          <Checkbox name="guardBilibili" defaultChecked={guardBilibili}>监测 bilibili（浏览器与客户端）</Checkbox>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className={group}>
+            安心玩单价
+            <Input required name="peaceCost" type="number" min="1" max="1000" className="!w-24" defaultValue={peaceCost} />
+            积分 / 30 分钟
+          </label>
+          <label className="flex min-w-0 flex-1 basis-56 items-center gap-2">
+            <span className="shrink-0">自定义标题关键词</span>
+            <Input
+              name="guardKeywords"
+              placeholder="逗号分隔，例如 YouTube, 微博"
+              defaultValue={guardKeywords.join(', ')}
+            />
+          </label>
+        </div>
+        <p className={muted}>仅检测系统当前活动顶层窗口标题与进程名；命中后屏幕中央弹出大提醒，5 分钟复提醒，安心玩期间双端免打扰。</p>
+        <Button type="submit" tone="neutral" disabled={pending} className="justify-self-start">保存防沉迷配置</Button>
+      </form>
+    </details>
+  </section>
+}
 
 function FocusRules({state,call,toast}:Props) {
   const data = state.docs.focus, current = data.settings
@@ -96,7 +227,7 @@ export function FocusPage(props:Props) {
   const from = period ? addDays(today,1-period) : start
   const to = period ? today : end
   const active = running(data,Date.now())
-  const now = useClock(!!active)
+  const now = useClock(!!active || data.settings.peaceUntil > Date.now())
   const report = useMemo(() => to <= today && focusReport(data,from,to,now), [data,from,to,today,now])
   const history = intervals(data,now).filter(r => dayKey(r.s.startedAt) <= to && dayKey(r.end-1) >= from).reverse()
   const metric = (key:'screenSec'|'funSec'|'longestSec'|'unlocks'|'giveUps'|'focusOpens') => {
@@ -122,6 +253,7 @@ export function FocusPage(props:Props) {
     </div>
     <FocusWidget state={state} call={call} />
     {state.settings.tasksFolded ? <p className={muted}>工作档只显示当前计时。切换到生活或全部可查看个人记录。</p> : <>
+      <GlobalGuardCard {...props} now={now} />
       {!period && <div className={group}>
         <Input aria-label="开始日期" type="date" max={today} value={start} className="!w-40" onChange={e => setStart(e.target.value)} />
         至<Input aria-label="结束日期" type="date" max={today} value={end} className="!w-40" onChange={e => setEnd(e.target.value)} />

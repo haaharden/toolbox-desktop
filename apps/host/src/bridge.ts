@@ -101,6 +101,28 @@ export interface FocusHudBridge {
   focusMain(): Promise<void>
 }
 
+export interface GuardPromptSnapshot {
+  targetId: string
+  label: string
+  kind: 'browser' | 'app'
+  reason: 'initial' | 'recheck'
+  cooldownSeconds: number
+  openedAt: number
+  todayCount: number
+  continueStreak: number
+  peaceCost: number
+  balance: number
+  theme: ResolvedTheme
+}
+export interface GuardPromptBridge {
+  snapshot(): Promise<GuardPromptSnapshot | null>
+  subscribe(listener: (state: GuardPromptSnapshot) => void): () => void
+  ready(): Promise<void>
+  stop(): Promise<void>
+  continueWatching(): Promise<void>
+  redeemPeace(): Promise<void>
+}
+
 declare global {
-  interface Window { toolboxHost: ToolboxHost; focusHud: FocusHudBridge }
+  interface Window { toolboxHost: ToolboxHost; focusHud: FocusHudBridge; guardPrompt: GuardPromptBridge }
 }

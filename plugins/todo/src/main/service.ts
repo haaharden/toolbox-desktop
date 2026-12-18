@@ -1,10 +1,11 @@
 import { watch, type FSWatcher } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
-import type { FocusHudHandle, HostActivity, PluginHostContext } from '@toolbox/sdk'
+import type { FocusGuardHandle, FocusHudHandle, HostActivity, PluginHostContext } from '@toolbox/sdk'
 import { addDays, dayKey, isClockTime, localZone, wallToEpoch } from '../dates'
 import { hiddenIds, visibleState } from '../contracts/visibility'
 import { DEFAULT_ZONE, documentKeys, live, settingsDecoder, validZone } from '../model'
 import type { DocumentKey, Documents, Settings, Snapshot, Todo } from '../model'
+import { rewardBalance } from '../points'
 import { canonical, merge } from './merge'
 import { revoke } from './rewards'
 import { lastRound, running } from '../contracts/focus'
@@ -40,6 +41,7 @@ export class TodoService {
   private revision = 0
   private quickAdd = 0
   private focusHud?: FocusHudHandle
+  private focusGuard?: FocusGuardHandle
   private focusHudHidden = false
   private today = ''
   private rewardDay = ''
@@ -98,7 +100,11 @@ export class TodoService {
         this.publish()
       },
     })
+    this.focusGuard = this.ctx.window.attachFocusGuard?.({
+      redeemPeace: async () => await this.rpc.focusRound({ action: 'redeemPeace' }) as { peaceUntil: number; balance: number },
+    })
     this.updateFocusHud()
+    this.updateFocusGuard()
     if (this.stopping) return
     try {
       this.externalWatcher = watch(this.ctx.dataDir, { persistent: false }, (_event, name) => {
@@ -124,6 +130,8 @@ export class TodoService {
     this.stopping = true
     this.focusHud?.dispose()
     this.focusHud = undefined
+    this.focusGuard?.dispose()
+    this.focusGuard = undefined
     clearTimeout(this.reminderTimer)
     clearTimeout(this.backupTimer)
     clearTimeout(this.focusTimer)
@@ -180,13 +188,34 @@ export class TodoService {
   showFocusHud() { this.focusHud?.show() }
 
   private updateFocusHud() {
+    const peaceUntil = this.docs.focus.settings.peaceUntil
+    const peace = peaceUntil > 0 ? { peaceUntil } : {}
     const s = running(this.docs.focus, this.clock())
     if (s?.kind === 'focus') {
-      this.focusHud?.update({ startedAt: s.startedAt, todaySeconds: 0 })
+      this.focusHud?.update({ startedAt: s.startedAt, todaySeconds: 0, ...peace })
       return
     }
     const { runningStartedAt, sessionStartedAt, todaySeconds } = this.settings.focusTracker
-    this.focusHud?.update(runningStartedAt === null ? null : { startedAt: sessionStartedAt ?? runningStartedAt, todaySeconds })
+    this.focusHud?.update(runningStartedAt === null ? null : { startedAt: sessionStartedAt ?? runningStartedAt, todaySeconds, ...peace })
+  }
+
+  private updateFocusGuard() {
+    if (!this.focusGuard) return
+    const { guardEnabled, peaceUntil, peaceCost } = this.docs.focus.settings
+    const { guardX, guardBilibili, guardKeywords } = this.settings.focusLocal
+    const active = running(this.docs.focus, this.clock())
+    this.focusGuard.update({
+      guardEnabled,
+      peaceUntil,
+      peaceCost,
+      balance: rewardBalance(this.docs.rewards),
+      inBreak: active?.kind === 'break',
+      targets: {
+        x: guardX,
+        bilibili: guardBilibili,
+        keywords: [...guardKeywords],
+      },
+    })
   }
 
   private state(): Snapshot {
@@ -298,6 +327,9 @@ export class TodoService {
     if (savedSettings || changes.focus) {
       this.updateFocusHud()
       this.scheduleFocus()
+    }
+    if (savedSettings || changes.focus || changes.rewards) {
+      this.updateFocusGuard()
     }
     if (documents.todos || documents.journals || savedSettings) {
       const today = dayKey(now, this.zone)
@@ -444,7 +476,7 @@ export class TodoService {
       clearTimeout(this.reminderTimer)
       return
     }
-    if (activity === 'resume') { this.suspended = false; void this.focusTick() }
+    if (activity === 'resume') { this.suspended = false; void this.focusTick(); this.updateFocusGuard() }
     if (this.suspended || this.reminderSync) return
     const run = this.managed ? this.ctx.cloud?.sync() : undefined
     if (!run) {

@@ -1,0 +1,317 @@
+import { describe, expect, it } from 'vitest'
+import {
+  cooldownForStreak,
+  extractBrowserPageTitle,
+  GUARD_PASS_MS,
+  GuardStateMachine,
+  matchGuardWindow,
+} from '../apps/host/src/main/guardLogic'
+import type { ActiveWindowInfo, GuardTargetConfig } from '../apps/host/src/main/guardLogic'
+import { documents, focusDocument, focusSettings, settingsDecoder, todo } from '../plugins/todo/src/model'
+import { merge } from '../plugins/todo/src/main/merge'
+import { PEACE_DURATION_MS, roundCommand } from '../plugins/todo/src/main/focusRounds'
+import { awardPoints, rewardBalance } from '../plugins/todo/src/main/rewards'
+import { allTaskSectionLabel, groupAllPendingTasks, ranges } from '../plugins/todo/src/ui/tasks'
+
+const defaultTargets: GuardTargetConfig = { x: true, bilibili: true, keywords: [] }
+
+function makeWin(processName: string, title: string, hwnd = '1001', minimized = false): ActiveWindowInfo {
+  return { hwnd, processName, title, minimized }
+}
+
+describe('focus contract v1 guard & peace settings', () => {
+  it('applies defaults, validates bounds, ignores/tolerates unknown fields, and merges via LWW', () => {
+    const empty = focusDocument({})
+    expect(empty.settings).toEqual({
+      updatedAt: 0,
+      enabled: true,
+      cap: 60,
+      unlockGoal: null,
+      funGoalMin: null,
+      bedtimeGoal: false,
+      guardEnabled: false,
+      peaceUntil: 0,
+      peaceCost: 40,
+    })
+
+    // Backward compat: legacy settings without guard fields
+    const legacy = focusDocument({
+      version: 1,
+      sessions: [],
+      settings: { updatedAt: 100, enabled: true, cap: 50, unlockGoal: null, funGoalMin: null, bedtimeGoal: false },
+    })
+    expect(legacy.settings.guardEnabled).toBe(false)
+    expect(legacy.settings.peaceUntil).toBe(0)
+    expect(legacy.settings.peaceCost).toBe(40)
+
+    // Validation bounds
+    expect(() => focusSettings({ peaceCost: 0 })).toThrow()
+    expect(() => focusSettings({ peaceCost: 1001 })).toThrow()
+    expect(() => focusSettings({ peaceCost: -10 })).toThrow()
+    expect(() => focusSettings({ peaceCost: 12.5 })).toThrow()
+    expect(() => focusSettings({ peaceUntil: -1 })).toThrow()
+    expect(() => focusSettings({ guardEnabled: 'yes' })).toThrow()
+    expect(focusSettings({ peaceCost: 1 }).peaceCost).toBe(1)
+    expect(focusSettings({ peaceCost: 1000 }).peaceCost).toBe(1000)
+
+    // Forward compat: unknown fields at top-level and nested objects must not fail decoding
+    const withUnknown = {
+      version: 1,
+      futureTop: 'v2',
+      sessions: [],
+      settings: {
+        updatedAt: 500,
+        guardEnabled: true,
+        peaceUntil: 1_797_470_000_000,
+        peaceCost: 50,
+        futureSetting: { nested: [1, 2] },
+      },
+    }
+    const decodedPassThrough = focusDocument(withUnknown)
+    expect(decodedPassThrough.settings.guardEnabled).toBe(true)
+    expect(decodedPassThrough.settings.peaceCost).toBe(50)
+    const decodedKnown = focusDocument(withUnknown, 'focus', true)
+    expect(decodedKnown.futureTop).toBeUndefined()
+    expect(decodedKnown.settings.futureSetting).toBeUndefined()
+    expect(decodedKnown.settings.guardEnabled).toBe(true)
+
+    // LWW merge of guard settings
+    const a = focusDocument({ settings: { updatedAt: 200, guardEnabled: true, peaceUntil: 5000, peaceCost: 30 } })
+    const b = focusDocument({ settings: { updatedAt: 300, guardEnabled: false, peaceUntil: 9000, peaceCost: 60 } })
+    const ab = merge('focus', a, b, 1000)
+    const ba = merge('focus', b, a, 1000)
+    expect(ab).toEqual(ba)
+    expect(ab.settings).toMatchObject({ updatedAt: 300, guardEnabled: false, peaceUntil: 9000, peaceCost: 60 })
+  })
+})
+
+describe('pure top-level window title matcher', () => {
+  it('matches X across Chrome, Edge (zero-width space & multi-page), Ego, Firefox, and unread badges', () => {
+    const cases: Array<[string, string]> = [
+      ['chrome', 'Home / X - Google Chrome'],
+      ['chrome.exe', '主页 / X - Google Chrome'],
+      ['chrome', '(3) Home / X - Google Chrome'],
+      ['chrome', '(99+) Notifications / X - Google Chrome'],
+      ['chrome', 'someone (@user) / X - Google Chrome'],
+      ['chrome', 'X - Google Chrome'],
+      ['chrome', 'Elon Musk on X: "hello world" - Google Chrome'],
+      ['msedge', 'Home / X - 个人 - Microsoft\u200b Edge'],
+      ['msedge', 'Home / X 和另外 5 个页面 - 个人 - Microsoft\u200b Edge'],
+      ['msedge', 'Home / X and 3 more pages - Work - Microsoft Edge'],
+      ['msedge', 'X - 个人 - Microsoft\u200b Edge'],
+      ['msedge', '(12) 主页 / X 和另外 2 个页面 - Microsoft\u200b Edge'],
+      ['ego', 'Notifications / X - Ego Browser'],
+      ['ego-browser', 'Home / X - Ego'],
+      ['firefox', 'Home / X — Mozilla Firefox'],
+      ['brave', 'someone (@user) / X - Brave'],
+    ]
+    for (const [proc, title] of cases) {
+      const hit = matchGuardWindow(makeWin(proc, title), defaultTargets)
+      expect(hit, `${proc}: ${title}`).toMatchObject({ targetId: 'x', label: 'X', kind: 'browser' })
+    }
+  })
+
+  it('matches bilibili across browsers and desktop client', () => {
+    const browserCases: Array<[string, string]> = [
+      ['chrome', '某视频标题_哔哩哔哩_bilibili - Google Chrome'],
+      ['chrome', '哔哩哔哩 (゜-゜)つロ 干杯~-bilibili - Google Chrome'],
+      ['chrome', 'Some Video - bilibili - Google Chrome'],
+      ['msedge', '动态-哔哩哔哩 - 个人 - Microsoft\u200b Edge'],
+      ['msedge', '科技视频 - bilibili 和另外 4 个页面 - 个人 - Microsoft\u200b Edge'],
+      ['msedge', 'Some Video - bilibili - Microsoft\u200b Edge'],
+      ['firefox', '动态-哔哩哔哩 — Mozilla Firefox'],
+      ['ego-browser', '热门视频_哔哩哔哩_bilibili - Ego Browser'],
+    ]
+    for (const [proc, title] of browserCases) {
+      const hit = matchGuardWindow(makeWin(proc, title), defaultTargets)
+      expect(hit, `${proc}: ${title}`).toMatchObject({ targetId: 'bilibili', label: 'bilibili', kind: 'browser' })
+    }
+
+    expect(matchGuardWindow(makeWin('bilibili', '哔哩哔哩'), defaultTargets))
+      .toMatchObject({ targetId: 'bilibili', label: 'bilibili', kind: 'app' })
+    expect(matchGuardWindow(makeWin('哔哩哔哩.exe', '哔哩哔哩'), defaultTargets))
+      .toMatchObject({ targetId: 'bilibili', label: 'bilibili', kind: 'app' })
+    expect(matchGuardWindow(makeWin('bilibili', '哔哩哔哩', '1001', true), defaultTargets)).toBeNull()
+  })
+
+  it('has zero false positives on excluded dev/system processes and unrelated browser pages', () => {
+    const excluded = [
+      'ToolboxNext', 'electron', 'Code', 'Cursor', 'orca', 'WindowsTerminal',
+      'pwsh', 'powershell', 'cmd', 'devenv', 'idea64', 'explorer',
+    ]
+    for (const proc of excluded) {
+      expect(matchGuardWindow(makeWin(proc, 'Home / X - 哔哩哔哩_bilibili'), defaultTargets), proc).toBeNull()
+    }
+
+    const benignBrowser = [
+      'GitHub - user/toolbox - Google Chrome',
+      'X - Design System Docs - Google Chrome',
+      'React / Xcode Guide - Google Chrome',
+      'New Tab - Microsoft\u200b Edge',
+      '本地文档 - 个人 - Microsoft\u200b Edge',
+    ]
+    for (const title of benignBrowser) {
+      expect(matchGuardWindow(makeWin('chrome', title), defaultTargets), title).toBeNull()
+    }
+  })
+
+  it('respects per-target toggles and custom title keywords', () => {
+    expect(matchGuardWindow(makeWin('chrome', 'Home / X - Google Chrome'), { x: false, bilibili: true, keywords: [] })).toBeNull()
+    expect(matchGuardWindow(makeWin('bilibili', '哔哩哔哩'), { x: true, bilibili: false, keywords: [] })).toBeNull()
+    expect(extractBrowserPageTitle('Music - YouTube - 个人 - Microsoft\u200b Edge', ['YouTube'])).toBe('Music - YouTube')
+    expect(matchGuardWindow(makeWin('msedge', 'Music - YouTube - 个人 - Microsoft\u200b Edge'), { x: true, bilibili: true, keywords: ['YouTube'] }))
+      .toMatchObject({ targetId: 'kw:youtube', label: 'YouTube', kind: 'browser' })
+  })
+})
+
+describe('GuardStateMachine 5-minute pass, cooldown escalation, and peace mode', () => {
+  it('enforces cooldown escalation, 5-minute pass, recheck, stop reset, and peace DND', () => {
+    const machine = new GuardStateMachine()
+    const matchX = matchGuardWindow(makeWin('chrome', 'Home / X - Google Chrome'), defaultTargets)!
+    let now = 1_797_470_000_000
+    const ctx = (overrides: Partial<{ now: number; dayKey: string; guardEnabled: boolean; peaceUntil: number; inBreak: boolean }> = {}) => ({
+      now,
+      dayKey: '2026-12-18',
+      guardEnabled: true,
+      peaceUntil: 0,
+      inBreak: false,
+      ...overrides,
+    })
+
+    // First hit: 3s cooldown
+    const first = machine.evaluate(matchX, ctx())
+    expect(first.action).toBe('show')
+    if (first.action === 'show') {
+      expect(first.prompt).toMatchObject({ reason: 'initial', cooldownSeconds: 3, todayCount: 1, continueStreak: 0 })
+    }
+    expect(() => machine.chooseContinue(now + 1000)).toThrow()
+
+    // Continue after 3s -> 5-minute pass
+    now += 3_000
+    const pass1 = machine.chooseContinue(now)
+    expect(pass1).toEqual({ passUntil: now + GUARD_PASS_MS, continueStreak: 1 })
+    expect(machine.evaluate(matchX, ctx({ now: now + GUARD_PASS_MS - 1 })).action).toBe('none')
+
+    // At 5 minutes -> recheck with 5s cooldown
+    now += GUARD_PASS_MS
+    const second = machine.evaluate(matchX, ctx())
+    expect(second.action).toBe('show')
+    if (second.action === 'show') {
+      expect(second.prompt).toMatchObject({ reason: 'recheck', cooldownSeconds: 5, todayCount: 2, continueStreak: 1 })
+    }
+    now += 5_000
+    expect(machine.chooseContinue(now)).toEqual({ passUntil: now + GUARD_PASS_MS, continueStreak: 2 })
+
+    // Third time -> 10s cooldown
+    now += GUARD_PASS_MS
+    const third = machine.evaluate(matchX, ctx())
+    expect(third.action).toBe('show')
+    if (third.action === 'show') {
+      expect(third.prompt).toMatchObject({ reason: 'recheck', cooldownSeconds: 10, todayCount: 3, continueStreak: 2 })
+    }
+    expect(cooldownForStreak(5)).toBe(10)
+
+    // Clicking stop resets pass and streak, keeps todayCount
+    const stopped = machine.chooseStop()
+    expect(stopped?.targetId).toBe('x')
+    now += 2_000
+    const afterStop = machine.evaluate(matchX, ctx())
+    expect(afterStop.action).toBe('show')
+    if (afterStop.action === 'show') {
+      expect(afterStop.prompt).toMatchObject({ reason: 'initial', cooldownSeconds: 3, todayCount: 4, continueStreak: 0 })
+    }
+
+    // Peace time closes open prompt and silences guard
+    expect(machine.evaluate(matchX, ctx({ peaceUntil: now + 60_000 })).action).toBe('close')
+    expect(machine.evaluate(matchX, ctx({ peaceUntil: now + 60_000 })).action).toBe('none')
+
+    // Early end of peace resumes immediately
+    const resumed = machine.evaluate(matchX, ctx({ peaceUntil: 0 }))
+    expect(resumed.action).toBe('show')
+
+    // Break round also silences guard
+    expect(machine.evaluate(matchX, ctx({ inBreak: true })).action).toBe('close')
+    expect(machine.evaluate(matchX, ctx({ inBreak: true })).action).toBe('none')
+  })
+})
+
+describe('peace redemption and early end ledger accounting', () => {
+  it('redeems 30 minutes peace, stacks consecutive redemptions, rejects insufficient balance, and ends without refund', () => {
+    const docs = {
+      focus: focusDocument({}),
+      todos: documents.todos({}),
+      rewards: documents.rewards({}),
+      journals: documents.journals({}),
+      thoughts: documents.thoughts({}),
+    }
+    const local = settingsDecoder({})
+    const now = 1_797_470_000_000
+
+    // Insufficient balance rejected
+    expect(() => roundCommand(docs, local, now, { action: 'redeemPeace' }, 'Asia/Shanghai')).toThrow('积分不足')
+    expect(docs.focus.settings.peaceUntil).toBe(0)
+    expect(docs.rewards.ledger).toHaveLength(0)
+
+    // Earn 100 points
+    awardPoints(docs.rewards, 100, '测试加分', null, '2026-12-18', now)
+    expect(rewardBalance(docs.rewards)).toBe(100)
+
+    // First redemption (-40, +30min)
+    const r1 = roundCommand(docs, local, now + 1000, { action: 'redeemPeace' }, 'Asia/Shanghai')
+    expect(r1).toEqual({ peaceUntil: now + 1000 + PEACE_DURATION_MS, balance: 60 })
+    expect(docs.focus.settings.peaceUntil).toBe(now + 1000 + PEACE_DURATION_MS)
+    const redeemRow = docs.rewards.ledger.find(row => row.kind === 'redeem')
+    expect(redeemRow).toMatchObject({
+      kind: 'redeem',
+      pointsDelta: -40,
+      title: '兑换 30 分钟安心玩',
+      detail: '防沉迷安心玩免打扰 30 分钟',
+      sourceKey: null,
+      ruleId: null,
+      rewardItemId: null,
+    })
+
+    // Consecutive redemption stacks +30min onto peaceUntil
+    const r2 = roundCommand(docs, local, now + 5000, { action: 'redeemPeace' }, 'Asia/Shanghai')
+    expect(r2).toEqual({ peaceUntil: now + 1000 + 2 * PEACE_DURATION_MS, balance: 20 })
+
+    // Now balance is 20 < 40 -> rejected
+    expect(() => roundCommand(docs, local, now + 6000, { action: 'redeemPeace' }, 'Asia/Shanghai')).toThrow('积分不足')
+
+    // End peace early: peaceUntil -> 0, updatedAt incremented, no refund
+    const prevUpdatedAt = docs.focus.settings.updatedAt
+    roundCommand(docs, local, now + 7000, { action: 'endPeace' }, 'Asia/Shanghai')
+    expect(docs.focus.settings.peaceUntil).toBe(0)
+    expect(docs.focus.settings.updatedAt).toBeGreaterThan(prevUpdatedAt)
+    expect(rewardBalance(docs.rewards)).toBe(20)
+  })
+})
+
+describe('Todo 所有 (future) tab labeling and section grouping', () => {
+  it('labels third tab as 所有 and groups all pending tasks chronologically including overdue and today', () => {
+    expect(ranges).toEqual({ today: '今日', week: '周任务', future: '所有' })
+
+    const today = '2026-12-18'
+    expect(allTaskSectionLabel('2026-12-15', today)).toBe('往日')
+    expect(allTaskSectionLabel('2026-12-18', today)).toBe('今天')
+    expect(allTaskSectionLabel('2026-12-19', today)).toBe('明天')
+    expect(allTaskSectionLabel('2026-12-23', today)).toBe('近七日')
+    expect(allTaskSectionLabel('2026-12-30', today)).toBe('本月')
+    expect(allTaskSectionLabel('2027-01-10', today)).toBe('更远 · 2027-01')
+    expect(allTaskSectionLabel(null, today)).toBe('未定日期')
+
+    const items = [
+      todo({ id: 'undated', text: '无日期', planScope: 'backlog', planTarget: null, createdAt: 1 }),
+      todo({ id: 'far', text: '明年初', planScope: 'day', planTarget: '2027-01-10', createdAt: 2 }),
+      todo({ id: 'month', text: '月底', planScope: 'day', planTarget: '2026-12-30', createdAt: 3 }),
+      todo({ id: 'week', text: '近七日项', planScope: 'day', planTarget: '2026-12-23', createdAt: 4 }),
+      todo({ id: 'tomorrow', text: '明天项', planScope: 'day', planTarget: '2026-12-19', createdAt: 5 }),
+      todo({ id: 'today', text: '今天项', planScope: 'day', planTarget: '2026-12-18', createdAt: 6 }),
+      todo({ id: 'past', text: '往日项', planScope: 'day', planTarget: '2026-12-16', createdAt: 7 }),
+    ]
+    const sections = groupAllPendingTasks(items, today)
+    expect([...sections.keys()]).toEqual(['往日', '今天', '明天', '近七日', '本月', '更远 · 2027-01', '未定日期'])
+    expect(sections.get('今天')?.map(t => t.id)).toEqual(['today'])
+    expect(sections.get('往日')?.map(t => t.id)).toEqual(['past'])
+  })
+})
