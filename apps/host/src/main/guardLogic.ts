@@ -59,10 +59,13 @@ const EXCLUDED_PROCESSES = new Set([
 
 const BROWSER_PROCESSES = new Set([
   'chrome',
+  'chromium',
   'msedge',
   'ego',
   'ego-browser',
+  'ego-lite',
   'firefox',
+  'zen',
   'brave',
   'arc',
   'vivaldi',
@@ -71,7 +74,7 @@ const BROWSER_PROCESSES = new Set([
 
 const BILIBILI_APP_RE = /^(?:哔哩哔哩|bilibili)$/i
 const EDGE_TAIL_RE = /\s*[-—]\s*Microsoft\u200b?\s*Edge\s*$/i
-const OTHER_BROWSER_TAIL_RE = /\s*[-—]\s*(?:Google Chrome|Ego(?:\s*Browser)?|Mozilla Firefox|Brave|Opera|Vivaldi|Arc)\s*$/i
+const OTHER_BROWSER_TAIL_RE = /\s*[-—]\s*(?:Google Chrome|Chromium|Ego(?:\s*Browser|[\s-]Lite)?|Mozilla Firefox|Zen(?:\s*Browser)?|Brave|Opera|Vivaldi|Arc)\s*$/i
 const EDGE_MORE_PAGES_RE = /\s*(?:和另外\s*\d+\s*个页面|and\s*\d+\s*more\s*pages?)\s*$/i
 const TRAILING_SEGMENT_RE = /\s*-\s*([^-]+)$/
 const UNREAD_BADGE_RE = /^\(\d+\+?\)\s*/

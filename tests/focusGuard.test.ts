@@ -7,6 +7,7 @@ import {
   matchGuardWindow,
 } from '../apps/host/src/main/guardLogic'
 import type { ActiveWindowInfo, GuardTargetConfig } from '../apps/host/src/main/guardLogic'
+import { Win32WindowProbe } from '../apps/host/src/main/winWindowProbe'
 import { documents, focusDocument, focusSettings, settingsDecoder, todo } from '../plugins/todo/src/model'
 import { merge } from '../plugins/todo/src/main/merge'
 import { PEACE_DURATION_MS, roundCommand } from '../plugins/todo/src/main/focusRounds'
@@ -101,7 +102,11 @@ describe('pure top-level window title matcher', () => {
       ['msedge', 'X - 个人 - Microsoft\u200b Edge'],
       ['msedge', '(12) 主页 / X 和另外 2 个页面 - Microsoft\u200b Edge'],
       ['ego', 'Notifications / X - Ego Browser'],
+      ['ego', 'X 上的 Alexandr Wang：“Superintelligence is Arriving” / X - ego'],
       ['ego-browser', 'Home / X - Ego'],
+      ['ego-lite', 'Home / X - ego-lite'],
+      ['chromium', 'Home / X - Chromium'],
+      ['zen', 'Home / X — Zen Browser'],
       ['firefox', 'Home / X — Mozilla Firefox'],
       ['brave', 'someone (@user) / X - Brave'],
     ]
@@ -109,6 +114,17 @@ describe('pure top-level window title matcher', () => {
       const hit = matchGuardWindow(makeWin(proc, title), defaultTargets)
       expect(hit, `${proc}: ${title}`).toMatchObject({ targetId: 'x', label: 'X', kind: 'browser' })
     }
+    expect(
+      matchGuardWindow(
+        makeWin('ego', 'X 上的 Alexandr Wang：“Superintelligence is Arriving” / X - ego'),
+        defaultTargets,
+      ),
+    ).toMatchObject({
+      targetId: 'x',
+      label: 'X',
+      kind: 'browser',
+      title: 'X 上的 Alexandr Wang：“Superintelligence is Arriving” / X',
+    })
   })
 
   it('matches bilibili across browsers and desktop client', () => {
@@ -314,4 +330,86 @@ describe('Todo 所有 (future) tab labeling and section grouping', () => {
     expect(sections.get('今天')?.map(t => t.id)).toEqual(['today'])
     expect(sections.get('往日')?.map(t => t.id)).toEqual(['past'])
   })
+})
+
+async function waitProcessExit(pid: number, timeoutMs = 3_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      process.kill(pid, 0)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ESRCH') return true
+      throw err
+    }
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  return false
+}
+
+describe.runIf(process.platform === 'win32')('Win32WindowProbe real Windows read-only integration', () => {
+  it('starts via -EncodedCommand, reuses resident PowerShell process, inspects read-only, and exits cleanly without orphans', async () => {
+    const probe = new Win32WindowProbe()
+    try {
+      const t0 = Date.now()
+      const first = await probe.getActiveWindow()
+      const firstMs = Date.now() - t0
+      const pid1 = probe.pid
+      expect(pid1).toBeTypeOf('number')
+      expect(pid1!).toBeGreaterThan(0)
+      expect(firstMs).toBeLessThan(10_000)
+      if (first !== null) {
+        expect(first.hwnd).toMatch(/^-?\d+$/)
+        expect(typeof first.processName).toBe('string')
+        expect(typeof first.title).toBe('string')
+        expect(typeof first.minimized).toBe('boolean')
+      }
+
+      // Second call reuses the exact same resident powershell.exe child and responds quickly.
+      const t1 = Date.now()
+      const second = await probe.getActiveWindow()
+      const secondMs = Date.now() - t1
+      expect(probe.pid).toBe(pid1)
+      expect(secondMs).toBeLessThan(2_000)
+      if (second !== null) {
+        expect(second.hwnd).toMatch(/^-?\d+$/)
+        expect(typeof second.processName).toBe('string')
+        expect(typeof second.title).toBe('string')
+        expect(typeof second.minimized).toBe('boolean')
+      }
+
+      // Read-only inspectWindow must return matching hwnd when a foreground window is present.
+      const sample = second ?? first
+      if (sample) {
+        const inspected = await probe.inspectWindow(sample.hwnd)
+        expect(probe.pid).toBe(pid1)
+        expect(inspected).not.toBeNull()
+        expect(inspected!.hwnd).toBe(sample.hwnd)
+        expect(typeof inspected!.processName).toBe('string')
+        expect(typeof inspected!.title).toBe('string')
+        expect(typeof inspected!.minimized).toBe('boolean')
+      }
+      expect(await probe.inspectWindow('invalid-hwnd')).toBeNull()
+      expect(probe.pid).toBe(pid1)
+
+      // stopIdle terminates the child cleanly and allows a fresh restart on demand.
+      probe.stopIdle()
+      expect(probe.pid).toBeNull()
+      expect(await waitProcessExit(pid1!)).toBe(true)
+
+      await probe.getActiveWindow()
+      const pid2 = probe.pid
+      expect(pid2).toBeTypeOf('number')
+      expect(pid2!).toBeGreaterThan(0)
+      expect(pid2).not.toBe(pid1)
+
+      // dispose terminates the child cleanly and prevents respawning.
+      probe.dispose()
+      expect(probe.pid).toBeNull()
+      expect(await waitProcessExit(pid2!)).toBe(true)
+      expect(await probe.getActiveWindow()).toBeNull()
+      expect(probe.pid).toBeNull()
+    } finally {
+      probe.dispose()
+    }
+  }, 20_000)
 })

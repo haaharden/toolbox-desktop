@@ -2,10 +2,13 @@ import { spawn } from 'node:child_process'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { ActiveWindowInfo, WindowProbe } from './guardLogic'
 
-// Compact pure Win32 P/Invoke helper (<40 lines C#, strictly no UI Automation).
+// Compact pure Win32 P/Invoke helper (<45 lines C#, strictly no UI Automation).
 const PS_SCRIPT = `
-[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
-[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$ErrorActionPreference = 'Stop'
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+$OutputEncoding = $utf8NoBom
+[Console]::InputEncoding = $utf8NoBom
+[Console]::OutputEncoding = $utf8NoBom
 Add-Type -TypeDefinition @"
 using System;
 using System.Diagnostics;
@@ -31,7 +34,7 @@ public static class ToolboxGuardWin32 {
   public static string ProcName(IntPtr h) {
     uint pid; GetWindowThreadProcessId(h, out pid);
     if (pid == 0) return "";
-    try { return Process.GetProcessById((int)pid).ProcessName; } catch { return ""; }
+    try { using (var p = Process.GetProcessById((int)pid)) { return p.ProcessName; } } catch { return ""; }
   }
   public static bool CloseTab(IntPtr h) {
     if (!IsWindow(h) || IsIconic(h)) return false;
@@ -88,6 +91,10 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
 }
 `.trim()
 
+const ENCODED_PS_SCRIPT = Buffer.from(PS_SCRIPT, 'utf16le').toString('base64')
+
+const CLIXML_LINE_RE = /^(?:#<\s*CLIXML\b|<\/?(?:Objs|Obj|TN|T|MS|S|B|I32|Props|ToString)\b)/i
+
 type Pending = {
   resolve: (value: Record<string, unknown>) => void
   reject: (reason: Error) => void
@@ -97,6 +104,7 @@ type Pending = {
 export class Win32WindowProbe implements WindowProbe {
   private child?: ChildProcessWithoutNullStreams
   private readyPromise?: Promise<void>
+  private cancelStartup?: (reason: Error) => void
   private buffer = ''
   private pending?: Pending
   private chain: Promise<unknown> = Promise.resolve()
@@ -105,6 +113,11 @@ export class Win32WindowProbe implements WindowProbe {
   private disposed = false
 
   constructor(private readonly clock = Date.now) {}
+
+  get pid(): number | null {
+    const child = this.child
+    return child && !child.killed && child.exitCode === null && typeof child.pid === 'number' ? child.pid : null
+  }
 
   private ensureStarted(): Promise<void> {
     if (this.disposed || process.platform !== 'win32') return Promise.reject(new Error('Win32 probe unavailable'))
@@ -116,24 +129,51 @@ export class Win32WindowProbe implements WindowProbe {
     }
     this.buffer = ''
     const child = spawn('powershell.exe', [
-      '-NoProfile', '-NonInteractive', '-NoLogo', '-ExecutionPolicy', 'Bypass', '-Command', '-',
+      '-NoProfile', '-NonInteractive', '-NoLogo', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', ENCODED_PS_SCRIPT,
     ], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     this.child = child
     let resolveReady!: () => void
     let rejectReady!: (err: Error) => void
     let isReady = false
+    let startupSettled = false
+    const stderrTail: string[] = []
+    const withStderr = (message: string) => {
+      const detail = stderrTail.join(' | ').slice(-300)
+      return detail ? `${message}: ${detail}` : message
+    }
     const readyTimer = setTimeout(() => {
-      if (!isReady) {
-        this.teardownChild(child, true)
-        rejectReady(new Error('Win32 probe startup timeout'))
+      if (!startupSettled) {
+        const err = new Error(withStderr('Win32 probe startup timeout'))
+        this.teardownChild(child, true, err)
       }
     }, 15_000)
 
     this.readyPromise = new Promise<void>((resolve, reject) => {
-      resolveReady = () => { isReady = true; clearTimeout(readyTimer); this.backoffMs = 2_000; resolve() }
-      rejectReady = err => { clearTimeout(readyTimer); reject(err) }
+      resolveReady = () => {
+        if (startupSettled) return
+        startupSettled = true
+        isReady = true
+        stderrTail.length = 0
+        clearTimeout(readyTimer)
+        if (this.cancelStartup === failStartup) this.cancelStartup = undefined
+        this.backoffMs = 2_000
+        resolve()
+      }
+      rejectReady = err => {
+        if (startupSettled) return
+        startupSettled = true
+        stderrTail.length = 0
+        clearTimeout(readyTimer)
+        if (this.cancelStartup === failStartup) this.cancelStartup = undefined
+        reject(err)
+      }
     })
+    const failStartup = (err: Error) => {
+      rejectReady(err)
+    }
+    this.cancelStartup = failStartup
 
+    child.stdin.on('error', () => { /* ignore EPIPE if child exits during shutdown */ })
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (chunk: string) => {
       if (this.child !== child) return
@@ -158,27 +198,38 @@ export class Win32WindowProbe implements WindowProbe {
         }
       }
     })
-    child.stderr.on('data', () => { /* suppress PowerShell stderr noise */ })
+    child.stderr.setEncoding('utf8')
+    child.stderr.on('data', (chunk: string) => {
+      if (this.child !== child || isReady) return
+      for (const raw of chunk.split(/\r?\n/)) {
+        const line = raw.trim()
+        if (!line || CLIXML_LINE_RE.test(line)) continue
+        stderrTail.push(line.slice(0, 200))
+        if (stderrTail.length > 4) stderrTail.shift()
+      }
+    })
     child.on('error', err => {
       if (this.child !== child) return
-      this.teardownChild(child, true)
-      if (!isReady) rejectReady(err instanceof Error ? err : new Error(String(err)))
+      const startupErr = err instanceof Error ? new Error(withStderr(err.message)) : new Error(withStderr(String(err)))
+      this.teardownChild(child, true, startupErr)
     })
     child.on('exit', () => {
       if (this.child !== child) return
-      this.teardownChild(child, !this.disposed)
-      if (!isReady) rejectReady(new Error('Win32 probe exited before ready'))
+      this.teardownChild(child, !this.disposed, new Error(withStderr('Win32 probe exited before ready')))
     })
 
-    // Feed script encoded as UTF-8 then newline so PowerShell executes and waits on [Console]::In.ReadLine()
-    child.stdin.write(PS_SCRIPT + '\n', 'utf8')
     return this.readyPromise
   }
 
-  private teardownChild(child: ChildProcessWithoutNullStreams, unexpected: boolean) {
+  private teardownChild(child: ChildProcessWithoutNullStreams, unexpected: boolean, startupErr?: Error) {
+    const cancel = this.child === child ? this.cancelStartup : undefined
     if (this.child === child) {
       this.child = undefined
       this.readyPromise = undefined
+      this.cancelStartup = undefined
+    }
+    if (cancel) {
+      cancel(startupErr ?? new Error('Win32 probe stopped before ready'))
     }
     if (this.pending) {
       const p = this.pending
@@ -190,6 +241,7 @@ export class Win32WindowProbe implements WindowProbe {
       this.retryAfter = this.clock() + this.backoffMs
       this.backoffMs = Math.min(30_000, this.backoffMs * 2)
     }
+    try { child.stdin.end() } catch { /* ignore */ }
     try { if (child.exitCode === null && !child.killed) child.kill() } catch { /* ignore */ }
   }
 
