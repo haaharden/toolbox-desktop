@@ -1,6 +1,7 @@
 package com.self.toolbox.coreui
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -307,7 +308,10 @@ fun ToolboxTheme(
         MaterialTheme(
             colorScheme = scheme,
             typography = ToolboxTypography,
-            content = content,
-        )
+        ) {
+            CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
+                content()
+            }
+        }
     }
 }

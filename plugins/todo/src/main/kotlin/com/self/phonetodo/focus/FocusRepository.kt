@@ -31,6 +31,9 @@ import kotlinx.serialization.json.*
     fun localData() = data.copy(days = phoneDays())
     fun projection() = data.copy(days = if (!prefs.share) emptyList()
         else if (prefs.shareApps) data.days else data.days.map { it.copy(apps = emptyList()) })
+    fun clearedForScreenOff(): FocusBook =
+        if (unlockPassUntil == 0L && lastUnlockPromptAt == 0L) this
+        else copy(unlockPassUntil = 0L, lastUnlockPromptAt = 0L)
 }
 
 internal data class Permissions(val usage: Boolean, val overlay: Boolean, val connected: Boolean) {
@@ -405,6 +408,7 @@ internal class FocusRepository(
 
     fun screenOff() {
         GuardService.instance?.onScreenOff()
+        mutate { b, _ -> b.clearedForScreenOff() }
         val now = System.currentTimeMillis()
         val last = unlocks.lastOrNull() ?: return
         if (now - last in 0..15_000 && readPermissions().usage) {

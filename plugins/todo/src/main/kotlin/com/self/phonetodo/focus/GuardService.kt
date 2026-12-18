@@ -61,18 +61,39 @@ class GuardService : AccessibilityService() {
     private val windows by lazy { getSystemService(WindowManager::class.java) }
     private val repo get() = findToolboxService<FocusRepository>()
     private var foreground = ""
+    private var foregroundClass: String? = null
     private var prompt: View? = null
     private var promptKind: PromptKind? = null
+    private var promptShownAt = 0L
     private var job: Job? = null
     private var unlockRecheckJob: Job? = null
+    private var screenOnCheckJob: Job? = null
+    private var transientVerifyJob: Job? = null
     private var bypassUntil = 0L
     private var screenReceiverRegistered = false
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
-                Intent.ACTION_USER_PRESENT -> repo?.unlock(System.currentTimeMillis())
-                Intent.ACTION_SCREEN_OFF -> repo?.screenOff()
+                Intent.ACTION_USER_PRESENT -> {
+                    screenOnCheckJob?.cancel()
+                    screenOnCheckJob = null
+                    repo?.unlock(System.currentTimeMillis())
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    screenOnCheckJob?.cancel()
+                    screenOnCheckJob = main.launch {
+                        delay(350)
+                        if (unlocked()) {
+                            repo?.unlock(System.currentTimeMillis())
+                        }
+                    }
+                }
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenOnCheckJob?.cancel()
+                    screenOnCheckJob = null
+                    repo?.screenOff()
+                }
             }
         }
     }
@@ -87,6 +108,7 @@ class GuardService : AccessibilityService() {
     private fun registerScreenReceiver() {
         if (screenReceiverRegistered) return
         val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
             addAction(Intent.ACTION_SCREEN_OFF)
         }
@@ -102,6 +124,20 @@ class GuardService : AccessibilityService() {
         runCatching { unregisterReceiver(screenReceiver) }
     }
 
+    private fun inputMethodPackages(): Set<String> = runCatching {
+        getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            ?.inputMethodList?.map { it.packageName }?.toSet().orEmpty()
+    }.getOrDefault(emptySet())
+
+    private fun hasLaunchIntent(pkg: String): Boolean = runCatching {
+        packageManager.getLaunchIntentForPackage(pkg) != null
+    }.getOrDefault(false)
+
+    private fun isWidgetViewClass(className: String?): Boolean {
+        val cls = className?.trim().orEmpty()
+        return cls.startsWith("android.widget.") || cls.startsWith("android.view.")
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val owner = repo ?: return
@@ -109,61 +145,153 @@ class GuardService : AccessibilityService() {
         val now = System.currentTimeMillis()
         if (!book.prefs.guardActive(book.data.settings, now)) { clearPrompt(); return }
         val pkg = event.packageName?.toString().orEmpty()
+        val cls = event.className?.toString()
         if (!available) {
             available = true
             owner.refresh()
         }
-        if (pkg == packageName && prompt != null) {
-            // Own overlay events have no corresponding foreground activity. A genuine
-            // return to Toolbox must still dismiss an outstanding prompt.
-            main.launch {
-                delay(120)
-                val realSwitch = withContext(Dispatchers.IO) {
-                    val at = System.currentTimeMillis()
-                    usageMarks(at - 2000, at)?.lastOrNull { it.signal == Signal.RESUME }?.pkg == packageName
+        val imePkgs = inputMethodPackages()
+        if (prompt != null) {
+            val action = resolveWindowWhilePromptVisible(
+                promptIsUnlock = promptKind == PromptKind.UNLOCK,
+                currentForeground = foreground,
+                eventPkg = pkg,
+                eventClass = cls,
+                promptAgeMs = if (promptShownAt > 0L) (now - promptShownAt).coerceAtLeast(0L) else Long.MAX_VALUE,
+                selfPkg = packageName,
+                shouldGuardEventPkg = book.prefs.shouldGuardApp(pkg) && !isPaymentOrSafetyClass(pkg, cls),
+                inputMethodPackages = imePkgs,
+                eventHasLaunchIntent = if (pkg.isBlank() || pkg == packageName || pkg == foreground) null else hasLaunchIntent(pkg),
+            )
+            when (action) {
+                PromptWindowAction.KEEP_PROMPT -> {
+                    if (promptKind == PromptKind.UNLOCK && pkg.isNotBlank() && pkg != packageName &&
+                        !isTransientSystemWindow(pkg, cls, imePkgs)
+                    ) {
+                        foreground = pkg
+                        foregroundClass = cls
+                    }
                 }
-                if (realSwitch) clearPrompt()
+                PromptWindowAction.VERIFY_SELF_SWITCH -> {
+                    // Own overlay events have no corresponding foreground activity. A genuine
+                    // return to Toolbox must still dismiss an outstanding prompt (but never within
+                    // the initial unlock grace window when Toolbox was already open before lock).
+                    val expectedPrompt = prompt
+                    val expectedKind = promptKind
+                    val expectedShownAt = promptShownAt
+                    transientVerifyJob?.cancel()
+                    transientVerifyJob = main.launch {
+                        delay(120)
+                        if (prompt !== expectedPrompt) return@launch
+                        if (expectedKind == PromptKind.UNLOCK &&
+                            System.currentTimeMillis() - expectedShownAt < UNLOCK_SELF_GRACE_MS
+                        ) return@launch
+                        val lastResume = withContext(Dispatchers.IO) {
+                            val at = System.currentTimeMillis()
+                            usageMarks(at - 2000, at)?.lastOrNull { it.signal == Signal.RESUME }
+                        }
+                        val realSwitch = lastResume?.pkg == packageName &&
+                            (expectedKind != PromptKind.UNLOCK || lastResume.at >= expectedShownAt)
+                        if (realSwitch && prompt === expectedPrompt) clearPrompt()
+                    }
+                }
+                PromptWindowAction.VERIFY_TRANSIENT -> {
+                    // Transient system overlays (status bar, IME, volume panel, edge gestures) must
+                    // never dismiss the reminder unless usageMarks confirms a real foreground switch.
+                    val expectedPrompt = prompt
+                    val expectedForeground = foreground
+                    transientVerifyJob?.cancel()
+                    transientVerifyJob = main.launch {
+                        delay(200)
+                        if (prompt !== expectedPrompt) return@launch
+                        val lastResume = withContext(Dispatchers.IO) {
+                            val at = System.currentTimeMillis()
+                            usageMarks(at - 2000, at)?.lastOrNull { it.signal == Signal.RESUME }
+                        } ?: return@launch
+                        if (prompt !== expectedPrompt) return@launch
+                        val realPkg = lastResume.pkg
+                        if (realPkg.isBlank() || realPkg == expectedForeground) return@launch
+                        val latestBook = repo?.state?.value ?: return@launch
+                        if (realPkg == packageName) {
+                            clearPrompt()
+                        } else if (isHardSafetyForeground(realPkg)) {
+                            foreground = realPkg
+                            foregroundClass = null
+                            hide()
+                        } else if (latestBook.prefs.shouldGuardApp(realPkg)) {
+                            foreground = realPkg
+                            foregroundClass = null
+                            hide()
+                            reevaluate()
+                        } else {
+                            foreground = realPkg
+                            foregroundClass = null
+                            hide()
+                        }
+                    }
+                }
+                PromptWindowAction.DISMISS -> {
+                    foreground = pkg
+                    foregroundClass = cls
+                    hide()
+                }
+                PromptWindowAction.SWITCH_AND_EVALUATE -> {
+                    foreground = pkg
+                    foregroundClass = cls
+                    hide()
+                    reevaluate()
+                }
             }
             return
         }
-        // Keep the unlock card visible if launcher/systemui fires a redraw right after unlock,
-        // unless the user enters a hard-safety app (call/camera/payment) or a guarded app.
-        if (prompt != null && promptKind == PromptKind.UNLOCK) {
-            if (isHardSafetyForeground(pkg)) {
-                foreground = pkg
-                hide()
-                return
-            }
-            if (book.prefs.shouldGuardApp(pkg)) {
-                foreground = pkg
-                hide()
-                reevaluate()
-            } else if (pkg.isNotBlank() && pkg != packageName) {
-                foreground = pkg
-            }
+
+        if (pkg.isBlank()) return
+        if (isPaymentOrSafetyClass(pkg, cls)) {
+            foreground = pkg
+            foregroundClass = cls
+            hide()
             return
         }
-        if (pkg == foreground && (prompt != null || job?.isActive == true)) return
+        if (pkg == foreground && isPaymentOrSafetyClass(pkg, foregroundClass) && isWidgetViewClass(cls)) {
+            return
+        }
+        if (pkg != foreground && pkg != packageName &&
+            isTransientSystemWindow(pkg, cls, imePkgs, hasLaunchIntent = hasLaunchIntent(pkg))
+        ) {
+            return
+        }
+        if (pkg == foreground && job?.isActive == true) {
+            if (!isWidgetViewClass(cls)) foregroundClass = cls
+            return
+        }
         hide()
         foreground = pkg
-        if (book.prefs.shouldGuardApp(pkg)) reevaluate()
+        foregroundClass = cls
+        if (book.prefs.shouldGuardApp(pkg) && !isPaymentOrSafetyClass(pkg, cls)) reevaluate()
     }
 
-    private fun unlocked() = getSystemService(PowerManager::class.java).isInteractive &&
-        !getSystemService(KeyguardManager::class.java).isKeyguardLocked
+    private fun isScreenInteractive() = getSystemService(PowerManager::class.java).isInteractive
+    private fun isKeyguardLockedNow() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+    private fun unlocked() = isScreenInteractive() && !isKeyguardLockedNow()
 
     internal fun clearPrompt(resetForeground: Boolean = true) {
         main.launch {
-            if (resetForeground && promptKind == PromptKind.APP) foreground = ""
+            if (resetForeground && promptKind == PromptKind.APP) {
+                foreground = ""
+                foregroundClass = null
+            }
             hide()
         }
     }
 
     internal fun onScreenOff() {
         main.launch {
+            screenOnCheckJob?.cancel()
+            screenOnCheckJob = null
             unlockRecheckJob?.cancel()
             unlockRecheckJob = null
             foreground = ""
+            foregroundClass = null
             hide()
         }
     }
@@ -174,9 +302,11 @@ class GuardService : AccessibilityService() {
             val b = owner.state.value
             val now = System.currentTimeMillis()
             if (!unlocked() || !available || !b.prefs.guardActive(b.data.settings, now)) return@launch
-            if (foreground.isNotBlank() && b.prefs.shouldGuardApp(foreground)) {
+            if (foreground.isNotBlank() && b.prefs.shouldGuardApp(foreground) &&
+                !isPaymentOrSafetyClass(foreground, foregroundClass)
+            ) {
                 reevaluate()
-            } else if (!isHardSafetyForeground(foreground) && prompt == null) {
+            } else if (!isHardSafetyForeground(foreground, foregroundClass) && prompt == null) {
                 showUnlockReminder(renewal = true)
             }
         }
@@ -185,9 +315,12 @@ class GuardService : AccessibilityService() {
     private fun hide() {
         job?.cancel()
         job = null
+        transientVerifyJob?.cancel()
+        transientVerifyJob = null
         prompt?.let { runCatching { windows.removeViewImmediate(it) } }
         prompt = null
         promptKind = null
+        promptShownAt = 0L
     }
 
     internal fun scheduleUnlockRecheck(untilMs: Long) {
@@ -206,11 +339,14 @@ class GuardService : AccessibilityService() {
                 }
                 if (prompt != null) return@launch
                 val topPkg = foreground
-                if (topPkg.isNotBlank() && b.prefs.shouldGuardApp(topPkg) && eligible(topPkg)) {
+                val topCls = foregroundClass
+                if (topPkg.isNotBlank() && b.prefs.shouldGuardApp(topPkg) &&
+                    !isPaymentOrSafetyClass(topPkg, topCls) && eligible(topPkg)
+                ) {
                     reevaluate()
                     return@launch
                 }
-                if (shouldRecheckUnlock(b.prefs, b.data.settings, now, b.current(now), b.unlockPassUntil, topPkg)) {
+                if (shouldRecheckUnlock(b.prefs, b.data.settings, now, b.current(now), b.unlockPassUntil, topPkg, topCls)) {
                     showUnlockReminder(renewal = true)
                 }
             }
@@ -222,15 +358,35 @@ class GuardService : AccessibilityService() {
             if (prompt != null && promptKind == PromptKind.APP) return@launch
             val owner = repo ?: return@launch
             val perm = owner.readPermissions()
-            if (!unlocked() || !available || !perm.overlay || !perm.connected) return@launch
-            val b = owner.state.value
-            val now = System.currentTimeMillis()
-            if (now < bypassUntil || !b.prefs.guardActive(b.data.settings, now)) return@launch
-            if (b.current(now)?.resting == true) return@launch
-            if (isHardSafetyForeground(foreground)) return@launch
+            if (!available || !perm.overlay || !perm.connected) return@launch
+            val initialBook = owner.state.value
+            val initialNow = System.currentTimeMillis()
+            if (initialNow < bypassUntil || !initialBook.prefs.guardActive(initialBook.data.settings, initialNow)) return@launch
+            if (initialBook.current(initialNow)?.resting == true) return@launch
             hide()
             job = main.launch {
                 try {
+                    // Wait briefly for MIUI/HyperOS keyguard dismissal animation to complete.
+                    var waited = 0L
+                    while (!unlocked() && waited < 800L) {
+                        if (!isScreenInteractive()) return@launch
+                        delay(100)
+                        waited += 100L
+                    }
+                    if (!unlocked() || !available) return@launch
+                    val b = owner.state.value
+                    val now = System.currentTimeMillis()
+                    val latestPerm = owner.readPermissions()
+                    if (!latestPerm.overlay || !latestPerm.connected || now < bypassUntil ||
+                        !b.prefs.guardActive(b.data.settings, now) || b.current(now)?.resting == true
+                    ) return@launch
+                    val fg = foreground
+                    val fgCls = foregroundClass
+                    if (fg.isNotBlank() && isHardSafetyForeground(fg, fgCls)) {
+                        val allowFreshOnToolbox = !renewal && fg == packageName
+                        val residualKeyguard = !renewal && isKeyguardTransient(fg, fgCls)
+                        if (!allowFreshOnToolbox && !residualKeyguard) return@launch
+                    }
                     presentUnlockPrompt(owner, renewal, now)
                 } catch (_: CancellationException) {
                     // Replaced or dismissed.
@@ -246,14 +402,16 @@ class GuardService : AccessibilityService() {
     internal fun reevaluate() {
         main.launch {
             val pkg = foreground
+            val cls = foregroundClass
             val owner = repo ?: return@launch
             val b = owner.state.value
             val now = System.currentTimeMillis()
-            if (promptKind == PromptKind.UNLOCK && b.prefs.guardActive(b.data.settings, now) && !b.prefs.shouldGuardApp(pkg)) {
+            val shouldGuardCurrent = b.prefs.shouldGuardApp(pkg) && !isPaymentOrSafetyClass(pkg, cls)
+            if (promptKind == PromptKind.UNLOCK && b.prefs.guardActive(b.data.settings, now) && !shouldGuardCurrent) {
                 return@launch
             }
             hide()
-            if (!unlocked() || !available || !b.prefs.guardActive(b.data.settings, now) || !b.prefs.shouldGuardApp(pkg)) return@launch
+            if (!unlocked() || !available || !b.prefs.guardActive(b.data.settings, now) || !shouldGuardCurrent) return@launch
             job = main.launch {
                 try {
                     delay(400)
@@ -275,7 +433,9 @@ class GuardService : AccessibilityService() {
     private suspend fun evaluate(pkg: String, owner: FocusRepository) {
         val b = owner.state.value
         val check = System.currentTimeMillis()
-        if (!b.prefs.guardActive(b.data.settings, check) || !owner.readPermissions().ready || !eligible(pkg)) return
+        if (!b.prefs.guardActive(b.data.settings, check) || !owner.readPermissions().ready ||
+            !eligible(pkg) || isPaymentOrSafetyClass(pkg, foregroundClass)
+        ) return
         val zone = ZoneId.systemDefault()
         val date = check.local(zone).toLocalDate()
         val key = date.toString()
@@ -285,7 +445,9 @@ class GuardService : AccessibilityService() {
                 b.observedSince, b.measured[key]?.apps.orEmpty())
         }
         // Ambiguous top or multi-resume: never draw over the other pane.
-        if (measured?.top != pkg || measured.split || !unlocked() || foreground != pkg) return
+        if (measured?.top != pkg || measured.split || !unlocked() || foreground != pkg ||
+            isPaymentOrSafetyClass(pkg, foregroundClass)
+        ) return
         val now = System.currentTimeMillis()
         val pass = b.passes[pkg]
         val usage = measured.apps[pkg] ?: Usage()
@@ -330,11 +492,14 @@ class GuardService : AccessibilityService() {
         if (strokeColor != null) setStroke(dp(1), Color.parseColor(strokeColor))
     }
 
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
     private fun createScrimAndCard(): Triple<FrameLayout, LinearLayout, WindowManager.LayoutParams> {
         val size = resources.displayMetrics
         val cardWidth = minOf(dp(388), size.widthPixels - dp(24))
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            isClickable = true
+            setOnClickListener { /* 拦截卡片空白处点击 */ }
             setPadding(dp(22), dp(24), dp(22), dp(16))
             background = roundedBg("#FFFAF5", 26, "#E7D8CC")
             elevation = dp(12).toFloat()
@@ -347,6 +512,8 @@ class GuardService : AccessibilityService() {
             setBackgroundColor(Color.parseColor("#A618120E"))
             isClickable = true
             isFocusable = false
+            setOnClickListener { /* 拦截外围点击，不关闭提醒 */ }
+            setOnTouchListener { _, _ -> true }
             setPadding(dp(12), dp(28), dp(12), dp(28))
             addView(
                 scroll,
@@ -490,15 +657,23 @@ class GuardService : AccessibilityService() {
         addEmergencyEscape(column, owner)
 
         windows.addView(scrim, params)
+        val shownAt = System.currentTimeMillis()
         prompt = scrim
         promptKind = PromptKind.UNLOCK
-        val ready = now + waitSec * 1000L
+        promptShownAt = shownAt
+        val ready = shownAt + waitSec * 1000L
         while (prompt === scrim) {
             val at = System.currentTimeMillis()
             val cur = owner.state.value
             val perm = owner.readPermissions()
-            if (!unlocked() || !available || !perm.overlay || !perm.connected || at < now ||
-                !cur.prefs.guardActive(cur.data.settings, at) || cur.current(at)?.resting == true
+            val interactive = isScreenInteractive()
+            val lockedAfterGrace = isKeyguardLockedNow() && (at - shownAt >= UNLOCK_KEYGUARD_GRACE_MS)
+            val hardSafetyActive = foreground.isNotBlank() &&
+                foreground != packageName &&
+                isHardSafetyForeground(foreground, foregroundClass) &&
+                !(isKeyguardTransient(foreground, foregroundClass) && at - shownAt < UNLOCK_KEYGUARD_GRACE_MS)
+            if (!interactive || lockedAfterGrace || hardSafetyActive || !available || !perm.overlay || !perm.connected ||
+                at < shownAt || !cur.prefs.guardActive(cur.data.settings, at) || cur.current(at)?.resting == true
             ) {
                 clearPrompt()
                 return
@@ -594,13 +769,16 @@ class GuardService : AccessibilityService() {
         addEmergencyEscape(column, owner)
 
         windows.addView(scrim, params)
+        val shownAt = System.currentTimeMillis()
         prompt = scrim
         promptKind = PromptKind.APP
-        val ready = now + gate.waitSec * 1000L
+        promptShownAt = shownAt
+        val ready = shownAt + gate.waitSec * 1000L
         while (prompt === scrim) {
             val at = System.currentTimeMillis()
             val cur = owner.state.value
-            if (!unlocked() || !owner.readPermissions().ready || at < now ||
+            if (!unlocked() || !owner.readPermissions().ready || at < shownAt ||
+                isPaymentOrSafetyClass(pkg, foregroundClass) ||
                 !cur.prefs.guardActive(cur.data.settings, at) || cur.current(at)?.resting == true
             ) {
                 clearPrompt()
@@ -645,6 +823,8 @@ class GuardService : AccessibilityService() {
     private fun disconnect() {
         available = false
         unregisterScreenReceiver()
+        screenOnCheckJob?.cancel()
+        screenOnCheckJob = null
         unlockRecheckJob?.cancel()
         unlockRecheckJob = null
         repo?.guardInterrupted()

@@ -52,7 +52,7 @@ import kotlinx.coroutines.withContext
                 }
                 Toggle("全局防沉迷总开关", guardOn) { value -> repo.setGlobalGuard(value) }
                 Toggle("对所有非白名单应用生效", p.guardAllApps) { value -> repo.preferences { it.copy(guardAllApps = value) } }
-                Note("防沉迷需专注提醒服务与悬浮窗权限。开启「对所有非白名单应用生效」后，除系统/电话/支付与设为「必要」的应用外，打开任何第三方软件都会弹出居中大提醒卡（未单独配置默认冷静 3 秒）。")
+                Note("防沉迷需专注提醒服务与悬浮窗权限。开启「对所有非白名单应用生效」后，除系统/电话/支付与设为「必要」的应用外，打开任何第三方软件（含微信/QQ 普通页）都会弹出居中大提醒卡（未单独配置默认冷静 3 秒）；微信/QQ 的付款码、扫一扫与音视频通话页会自动放行。")
                 Actions {
                     TextButton({ system(Settings.ACTION_ACCESSIBILITY_SETTINGS) }) {
                         Text("专注提醒服务 · " + if (perm.connected) "已连接" else "未连接")
@@ -83,7 +83,8 @@ import kotlinx.coroutines.withContext
                 )
                 Button({ picker = true }) { Text("选择或调整应用") }
                 p.rules.forEach { (pkg, rule) ->
-                    TextButton({ target = pkg }) { Text("${app.label(pkg) ?: "未安装"} · ${rule.group.label}") }
+                    val status = appRuleStatusLabel(rule, p.guardAllApps, app.eligible(pkg))
+                    TextButton({ target = pkg }) { Text("${app.label(pkg) ?: "未安装"} · $status") }
                 }
             }
         }
@@ -146,21 +147,24 @@ import kotlinx.coroutines.withContext
 @Composable private fun AppPicker(repo: FocusRepository, prefs: Preferences, select: (String) -> Unit) {
     val app = repo.app
     var query by remember { mutableStateOf("") }
-    val apps by produceState<List<Pair<String, String>>?>(null) {
+    val apps by produceState<List<Triple<String, String, Boolean>>?>(null) {
         value = withContext(Dispatchers.IO) {
+            val protected = app.protectedHandlers()
             @Suppress("DEPRECATION")
             app.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
                 .map { it.activityInfo.packageName to it.loadLabel(app.packageManager).toString() }
-                .distinctBy { it.first }.sortedBy { it.second }
+                .distinctBy { it.first }
+                .sortedBy { it.second }
+                .map { (pkg, name) -> Triple(pkg, name, app.eligible(pkg, protected)) }
         }
     }
     OutlinedTextField(query, { query = it }, Modifier.padding(horizontal = 14.dp).fillMaxWidth(), singleLine = true, label = { Text("搜索应用") })
     LazyColumn(contentPadding = PaddingValues(14.dp)) {
         if (apps == null) item { Note("正在读取可启动应用…") }
-        items(apps.orEmpty().filter { it.second.contains(query, true) }, key = { it.first }) { (pkg, name) ->
+        items(apps.orEmpty().filter { it.second.contains(query, true) }, key = { it.first }) { (pkg, name, isEligible) ->
             Row(Modifier.fillMaxWidth().clickable { select(pkg) }.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(name, Modifier.weight(1f))
-                Note(prefs.rules[pkg]?.group?.label ?: "仅统计")
+                Note(appRuleStatusLabel(prefs.rules[pkg], prefs.guardAllApps, isEligible))
             }
         }
     }
@@ -180,12 +184,19 @@ import kotlinx.coroutines.withContext
     var limit by remember { mutableStateOf(rule.limitMin?.toString().orEmpty()) }
     WarmStudioAlertDialog(close, { Text(name) }, {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            if (!eligible) Note("系统或敏感应用始终放行。")
+            if (!eligible) Note("系统或敏感应用始终放行（系统豁免）。")
             Actions {
                 Group.entries.forEach { group ->
                     FilterChip(rule.group == group, { rule = rule.copy(group = group) }, { Text(group.label) },
                         enabled = eligible || group == Group.OTHER || group == Group.NECESSARY)
                 }
+            }
+            if (eligible) {
+                Note(
+                    "高沉迷 / 易分心：防沉迷提醒 + 计入每日娱乐时长，可设自定义冷静秒数、每日上限与定时保护加强拦截。\n" +
+                        "其他（默认）：开启全应用防沉迷时默认提醒（冷静 3 秒 / 每 5 分钟复提醒）。\n" +
+                        "必要：加入免打扰白名单，不再弹出提醒。",
+                )
             }
             if (rule.entertainment) {
                 Toggle("日常打开提醒", rule.daily) { rule = rule.copy(daily = it) }

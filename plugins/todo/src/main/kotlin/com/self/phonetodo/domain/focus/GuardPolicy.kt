@@ -85,15 +85,41 @@ internal fun sensitive(pkg: String): Boolean {
     val lower = pkg.lowercase()
     return lower.isBlank() || lower == "android" || lower == "com.self.toolbox" ||
         lower.startsWith("com.android.") || lower.startsWith("com.miui.") ||
-        lower == "com.tencent.mm" || lower == "com.tencent.mobileqq" ||
         listOf("permission", "installer", "security", "launcher", "settings", "camera", "emergency",
             "dialer", "phone", "incall", "telecom", "contacts", "sms", "messaging", "bank", "unionpay",
             "alipay", "wallet", "payment", ".pay", "financial", "autonavi", "map", "navigation",
-            "keyboard", "inputmethod", "authenticator", "password", "systemui", "camera", "keyguard",
+            "keyboard", "inputmethod", "authenticator", "password", "systemui", "keyguard",
             "safety", "health", "taxi", "didi", "accessibility").any(lower::contains)
 }
 
-internal fun isHardSafetyForeground(pkg: String): Boolean {
+private val CHAT_APP_PACKAGES = setOf("com.tencent.mm", "com.tencent.mobileqq")
+private val PAYMENT_OR_SAFETY_CLASS_TOKENS = listOf(
+    "wallet", "pay", "offline", "remittance", "luckymoney",
+    ".collect.", "collectmainui", "collectcreateqrcode",
+    "scanner", "scanui", "basescanui", "scantorch", "qrcode",
+    "voip", "multitalk", "videoinvite",
+    ".mall.", "mallindex", "mallui", "tenpay", "bankcard", "transit",
+)
+private val PAYMENT_OR_SAFETY_SIMPLE_NAMES = setOf(
+    "videoactivity",
+    "avactivity",
+)
+
+/**
+ * Pure Activity/Window class name check (never inspects screen text or node trees).
+ * Allows WeChat/QQ payment, scan, red-packet, transfer, and voice/video call screens to pass through
+ * while normal pages (LauncherUI, Moments, Channels, WebView, etc.) remain guarded.
+ */
+internal fun isPaymentOrSafetyClass(pkg: String, className: String?): Boolean {
+    if (pkg.trim().lowercase() !in CHAT_APP_PACKAGES) return false
+    val cls = className?.trim()?.lowercase().orEmpty()
+    if (cls.isBlank()) return false
+    val simpleName = cls.substringAfterLast('.').substringAfterLast('$')
+    return simpleName in PAYMENT_OR_SAFETY_SIMPLE_NAMES || PAYMENT_OR_SAFETY_CLASS_TOKENS.any(cls::contains)
+}
+
+internal fun isHardSafetyForeground(pkg: String, className: String? = null): Boolean {
+    if (isPaymentOrSafetyClass(pkg, className)) return true
     val lower = pkg.lowercase()
     if (lower.isBlank()) return false
     if (lower == "com.self.toolbox") return true
@@ -103,6 +129,152 @@ internal fun isHardSafetyForeground(pkg: String): Boolean {
         "camera", "autonavi", "map", "navigation", "taxi", "didi",
         "settings", "permission", "installer", "keyguard", "authenticator", "password",
     ).any(lower::contains)
+}
+
+internal const val UNLOCK_KEYGUARD_GRACE_MS = 1_000L
+internal const val UNLOCK_SELF_GRACE_MS = 1_500L
+
+private val TRANSIENT_SYSTEM_PACKAGES = setOf(
+    "com.android.systemui",
+    "android",
+    "com.miui.systemui",
+    "com.miui.touchassistant",
+    "com.miui.freeform",
+    "com.miui.contentextension",
+    "com.miui.voiceassist",
+    "com.miui.notification",
+    "com.miui.screenshot",
+    "com.xiaomi.xmsf",
+    "com.samsung.android.app.cocktailbarservice",
+    "com.coloros.floatassistant",
+    "com.oplus.floatassistant",
+    "com.vivo.floatingball",
+)
+
+private val TRANSIENT_SYSTEM_TOKENS = listOf(
+    "systemui",
+    "inputmethod",
+    "keyboard",
+    "latinime",
+    "gboard",
+    "sogou.input",
+    "baidu.input",
+    "iflytek.input",
+    "wetype",
+    "touchassistant",
+    "floatingball",
+    "floatassistant",
+    "edgepanel",
+    "cocktailbar",
+)
+
+private val TRANSIENT_OVERLAY_CLASS_TOKENS = listOf(
+    "statusbar", "notificationshade", "volumedialog", "inputmethod",
+    "softinput", "toast", "popupwindow", "navigationbar", "keyguard",
+)
+
+internal fun isKeyguardTransient(pkg: String, className: String?): Boolean {
+    val lowerPkg = pkg.trim().lowercase()
+    val lowerCls = className?.trim()?.lowercase().orEmpty()
+    return lowerPkg == "com.android.systemui" ||
+        lowerPkg == "com.miui.systemui" ||
+        lowerPkg.contains("keyguard") ||
+        lowerCls.contains("keyguard")
+}
+
+internal fun isTransientSystemWindow(
+    pkg: String,
+    className: String? = null,
+    inputMethodPackages: Set<String> = emptySet(),
+    hasLaunchIntent: Boolean? = null,
+): Boolean {
+    val lower = pkg.trim().lowercase()
+    if (lower.isBlank()) return true
+    if (lower in TRANSIENT_SYSTEM_PACKAGES) return true
+    if (pkg in inputMethodPackages || inputMethodPackages.any { it.equals(lower, ignoreCase = true) }) return true
+    if (TRANSIENT_SYSTEM_TOKENS.any(lower::contains)) return true
+    val cls = className?.trim()?.lowercase().orEmpty()
+    if (cls.isNotBlank() && TRANSIENT_OVERLAY_CLASS_TOKENS.any(cls::contains)) return true
+    if (hasLaunchIntent == false &&
+        !isHardSafetyForeground(lower, className) &&
+        !lower.contains("launcher") &&
+        !lower.contains("home")
+    ) {
+        return true
+    }
+    return false
+}
+
+internal enum class PromptWindowAction {
+    KEEP_PROMPT,
+    VERIFY_SELF_SWITCH,
+    VERIFY_TRANSIENT,
+    DISMISS,
+    SWITCH_AND_EVALUATE,
+}
+
+internal fun resolveWindowWhilePromptVisible(
+    promptIsUnlock: Boolean,
+    currentForeground: String,
+    eventPkg: String,
+    eventClass: String?,
+    promptAgeMs: Long,
+    selfPkg: String,
+    shouldGuardEventPkg: Boolean,
+    inputMethodPackages: Set<String> = emptySet(),
+    eventHasLaunchIntent: Boolean? = null,
+): PromptWindowAction {
+    if (eventPkg.isBlank()) return PromptWindowAction.KEEP_PROMPT
+    if (eventPkg == selfPkg) {
+        return if (promptIsUnlock && promptAgeMs < UNLOCK_SELF_GRACE_MS) {
+            PromptWindowAction.KEEP_PROMPT
+        } else {
+            PromptWindowAction.VERIFY_SELF_SWITCH
+        }
+    }
+    if (isPaymentOrSafetyClass(eventPkg, eventClass)) {
+        return PromptWindowAction.DISMISS
+    }
+    if (promptIsUnlock) {
+        if (isKeyguardTransient(eventPkg, eventClass) && promptAgeMs < UNLOCK_KEYGUARD_GRACE_MS) {
+            return PromptWindowAction.KEEP_PROMPT
+        }
+        if (isTransientSystemWindow(eventPkg, eventClass, inputMethodPackages, eventHasLaunchIntent)) {
+            return PromptWindowAction.KEEP_PROMPT
+        }
+        if (isHardSafetyForeground(eventPkg, eventClass)) {
+            return PromptWindowAction.DISMISS
+        }
+        return if (shouldGuardEventPkg) {
+            PromptWindowAction.SWITCH_AND_EVALUATE
+        } else {
+            PromptWindowAction.KEEP_PROMPT
+        }
+    }
+    if (eventPkg == currentForeground) {
+        return PromptWindowAction.KEEP_PROMPT
+    }
+    if (isHardSafetyForeground(eventPkg, eventClass)) {
+        return PromptWindowAction.DISMISS
+    }
+    if (isTransientSystemWindow(eventPkg, eventClass, inputMethodPackages, eventHasLaunchIntent)) {
+        return PromptWindowAction.VERIFY_TRANSIENT
+    }
+    return if (shouldGuardEventPkg) {
+        PromptWindowAction.SWITCH_AND_EVALUATE
+    } else {
+        PromptWindowAction.DISMISS
+    }
+}
+
+internal fun appRuleStatusLabel(rule: AppRule?, guardAllApps: Boolean, eligible: Boolean): String {
+    if (!eligible) return "系统豁免"
+    return when (rule?.group) {
+        Group.HOOKED -> Group.HOOKED.label
+        Group.DISTRACTING -> Group.DISTRACTING.label
+        Group.NECESSARY -> "免打扰（必要）"
+        Group.OTHER, null -> if (guardAllApps) "默认防沉迷" else "仅统计"
+    }
 }
 
 internal fun coordinateUnlockPass(currentUnlockPassUntil: Long, appPassUntil: Long): Long =
@@ -131,11 +303,12 @@ internal fun shouldRecheckUnlock(
     round: Round?,
     unlockPassUntil: Long,
     foregroundPkg: String,
+    foregroundClass: String? = null,
 ): Boolean {
     if (!prefs.guardActive(settings, now)) return false
     if (round?.takeIf { it.active(now) }?.resting == true) return false
     if (unlockPassUntil <= 0L || now < unlockPassUntil) return false
-    if (isHardSafetyForeground(foregroundPkg)) return false
+    if (isHardSafetyForeground(foregroundPkg, foregroundClass)) return false
     return true
 }
 

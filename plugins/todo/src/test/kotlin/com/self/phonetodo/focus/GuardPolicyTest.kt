@@ -91,9 +91,16 @@ class GuardPolicyTest {
         assertEquals(3, unconfiguredGate!!.waitSec)
         assertNull(prefs.copy(rules = prefs.rules + ("other.app" to AppRule(Group.NECESSARY))).gate("other.app", at, null, null, null, 0))
         assertNull(prefs.copy(guardAllApps = false).gate("other.app", at, null, null, null, 0))
-        for (system in listOf("com.android.settings", "com.self.toolbox", "com.google.android.apps.maps",
-            "com.tencent.mm", "com.example.phone", "com.example.wallet", "com.example.launcher"))
+        for (system in listOf(
+            "com.android.settings", "com.self.toolbox", "com.google.android.apps.maps",
+            "com.eg.android.AlipayGphone", "com.unionpay", "com.icbc.bank",
+            "com.android.dialer", "com.android.incallui", "com.android.camera",
+            "com.google.android.inputmethod.latin",
+            "com.example.phone", "com.example.wallet", "com.example.launcher",
+        ))
             assertTrue(system, sensitive(system))
+        assertFalse(sensitive("com.tencent.mm"))
+        assertFalse(sensitive("com.tencent.mobileqq"))
         assertNull(prefs.copy(pausedUntil = base + 600).gate(video, at, null, null, null, 0))
         assertNull(prefs.gate(video, at, Round.start(base, 5, false, true), null, null, 0))
         assertNull(prefs.copy(collect = false).gate(video, at, null, null, null, 0))
@@ -264,5 +271,210 @@ class GuardPolicyTest {
         val appPassUntil = base + 7 * MINUTE
         assertEquals(appPassUntil, coordinateUnlockPass(unlockPassUntil, appPassUntil))
         assertEquals(appPassUntil, coordinateUnlockPass(appPassUntil, base + 2 * MINUTE))
+    }
+
+    @Test fun wechatAndQqGuardedNormallyButPaymentScanAndCallBypassed() {
+        val at = base.local(zone)
+        // WeChat and QQ are no longer hard-exempted and receive default 3s guard when guardAllApps = true.
+        assertFalse(sensitive("com.tencent.mm"))
+        assertFalse(sensitive("com.tencent.mobileqq"))
+        assertTrue(prefs.shouldGuardApp("com.tencent.mm"))
+        assertTrue(prefs.shouldGuardApp("com.tencent.mobileqq"))
+        assertEquals(3, prefs.gate("com.tencent.mm", at, null, null, null, 0)?.waitSec)
+        assertEquals(3, prefs.gate("com.tencent.mobileqq", at, null, null, null, 0)?.waitSec)
+
+        // Normal WeChat/QQ screens must NOT bypass.
+        for (normalCls in listOf(
+            "com.tencent.mm.ui.LauncherUI",
+            "com.tencent.mm.plugin.sns.ui.SnsTimeLineUI",
+            "com.tencent.mm.plugin.finder.ui.FinderHomeAffinityUI",
+            "com.tencent.mm.plugin.webview.ui.tools.WebViewUI",
+            "com.tencent.mm.ui.chatting.ChattingUI",
+            "com.tencent.mm.plugin.sns.ui.SmallVideoActivity",
+            null,
+            "",
+        )) {
+            assertFalse("normal wechat class $normalCls", isPaymentOrSafetyClass("com.tencent.mm", normalCls))
+        }
+        for (normalQq in listOf(
+            "com.tencent.mobileqq.activity.SplashActivity",
+            "com.tencent.mobileqq.activity.ChatActivity",
+        )) {
+            assertFalse("normal qq class $normalQq", isPaymentOrSafetyClass("com.tencent.mobileqq", normalQq))
+        }
+
+        // WeChat/QQ payment, QR code, scan, red packet, transfer, and voice/video call classes MUST bypass.
+        for (safeWechat in listOf(
+            "com.tencent.mm.plugin.offline.ui.WalletOfflineCoinPurseUI",
+            "com.tencent.mm.plugin.wallet.pay.ui.WalletPayUI",
+            "com.tencent.mm.plugin.scanner.ui.BaseScanUI",
+            "com.tencent.mm.plugin.remittance.ui.RemittanceUI",
+            "com.tencent.mm.plugin.luckymoney.ui.LuckyMoneyPrepareUI",
+            "com.tencent.mm.plugin.voip.ui.VideoActivity",
+            "com.tencent.mm.plugin.mall.ui.MallIndexUIv2",
+            "com.tencent.mm.plugin.collect.ui.CollectMainUI",
+        )) {
+            assertTrue("safe wechat class $safeWechat", isPaymentOrSafetyClass("com.tencent.mm", safeWechat))
+            assertTrue("hard safety wechat class $safeWechat", isHardSafetyForeground("com.tencent.mm", safeWechat))
+        }
+        for (safeQq in listOf(
+            "com.tencent.mobileqq.activity.qwallet.QWalletPayActivity",
+            "com.tencent.mobileqq.olympic.activity.ScanTorchActivity",
+            "com.tencent.av.ui.AVActivity",
+        )) {
+            assertTrue("safe qq class $safeQq", isPaymentOrSafetyClass("com.tencent.mobileqq", safeQq))
+            assertTrue("hard safety qq class $safeQq", isHardSafetyForeground("com.tencent.mobileqq", safeQq))
+        }
+
+        // Unlock recheck also respects WeChat payment screens.
+        val settings = Goals(guardEnabled = true)
+        val passEnd = base + UNLOCK_PASS_MS
+        assertFalse(
+            shouldRecheckUnlock(
+                prefs, settings, passEnd, null, passEnd,
+                "com.tencent.mm", "com.tencent.mm.plugin.offline.ui.WalletOfflineCoinPurseUI",
+            ),
+        )
+        assertTrue(
+            shouldRecheckUnlock(
+                prefs, settings, passEnd, null, passEnd,
+                "com.tencent.mm", "com.tencent.mm.ui.LauncherUI",
+            ),
+        )
+    }
+
+    @Test fun screenOffClearsUnlockPassSoNextUnlockAlwaysPrompts() {
+        val settings = Goals(guardEnabled = true)
+        val book = FocusBook(
+            data = FocusData(settings = settings),
+            prefs = prefs,
+            unlockPassUntil = base + UNLOCK_PASS_MS,
+            lastUnlockPromptAt = base,
+        )
+        // Before screen off, 5-minute unlock pass suppresses prompt.
+        assertFalse(shouldPromptOnUnlock(book.prefs, book.data.settings, base + MINUTE, null, book.unlockPassUntil, book.lastUnlockPromptAt))
+
+        // After screen off, unlock pass and debounce are cleared so reopening the phone always prompts.
+        val afterOff = book.clearedForScreenOff()
+        assertEquals(0L, afterOff.unlockPassUntil)
+        assertEquals(0L, afterOff.lastUnlockPromptAt)
+        assertTrue(shouldPromptOnUnlock(afterOff.prefs, afterOff.data.settings, base + 1_000L, null, afterOff.unlockPassUntil, afterOff.lastUnlockPromptAt))
+        assertTrue(shouldPromptOnUnlock(afterOff.prefs, afterOff.data.settings, base + MINUTE, null, afterOff.unlockPassUntil, afterOff.lastUnlockPromptAt))
+
+        // Peace Play still suppresses unlock prompt across screen off.
+        val peaceful = afterOff.copy(data = afterOff.data.copy(settings = settings.copy(peaceUntil = base + PEACE_DURATION_MS)))
+        assertFalse(shouldPromptOnUnlock(peaceful.prefs, peaceful.data.settings, base + MINUTE, null, peaceful.unlockPassUntil, peaceful.lastUnlockPromptAt))
+    }
+
+    @Test fun transientSystemWindowsAndUnlockGraceNeverDismissPrompt() {
+        val self = "com.self.toolbox"
+        val imes = setOf("com.tencent.wetype", "com.sohu.inputmethod.sogou")
+
+        // App prompt visible over Bilibili: transient system windows must NOT dismiss immediately.
+        for (transientPkg in listOf(
+            "com.android.systemui",
+            "android",
+            "com.miui.touchassistant",
+            "com.miui.freeform",
+            "com.google.android.inputmethod.latin",
+            "com.tencent.wetype",
+        )) {
+            assertTrue(transientPkg, isTransientSystemWindow(transientPkg, inputMethodPackages = imes))
+            assertEquals(
+                transientPkg,
+                PromptWindowAction.VERIFY_TRANSIENT,
+                resolveWindowWhilePromptVisible(
+                    promptIsUnlock = false,
+                    currentForeground = "tv.danmaku.bili",
+                    eventPkg = transientPkg,
+                    eventClass = null,
+                    promptAgeMs = 5_000L,
+                    selfPkg = self,
+                    shouldGuardEventPkg = false,
+                    inputMethodPackages = imes,
+                ),
+            )
+        }
+        // Non-launchable system overlay (e.g., OEM edge sidebar) is also treated as transient.
+        assertEquals(
+            PromptWindowAction.VERIFY_TRANSIENT,
+            resolveWindowWhilePromptVisible(
+                promptIsUnlock = false,
+                currentForeground = "tv.danmaku.bili",
+                eventPkg = "com.oem.sidebar.overlay",
+                eventClass = "android.widget.FrameLayout",
+                promptAgeMs = 5_000L,
+                selfPkg = self,
+                shouldGuardEventPkg = false,
+                eventHasLaunchIntent = false,
+            ),
+        )
+        // Genuine switch to Launcher or incoming call or Alipay dismisses app prompt.
+        assertEquals(
+            PromptWindowAction.DISMISS,
+            resolveWindowWhilePromptVisible(false, "tv.danmaku.bili", "com.miui.home", null, 5_000L, self, false, imes, true),
+        )
+        assertEquals(
+            PromptWindowAction.DISMISS,
+            resolveWindowWhilePromptVisible(false, "tv.danmaku.bili", "com.android.incallui", null, 5_000L, self, false, imes, false),
+        )
+        assertEquals(
+            PromptWindowAction.DISMISS,
+            resolveWindowWhilePromptVisible(false, "tv.danmaku.bili", "com.eg.android.AlipayGphone", null, 5_000L, self, false, imes, true),
+        )
+        // WeChat payment screen immediately dismisses WeChat app prompt.
+        assertEquals(
+            PromptWindowAction.DISMISS,
+            resolveWindowWhilePromptVisible(
+                promptIsUnlock = false,
+                currentForeground = "com.tencent.mm",
+                eventPkg = "com.tencent.mm",
+                eventClass = "com.tencent.mm.plugin.offline.ui.WalletOfflineCoinPurseUI",
+                promptAgeMs = 2_000L,
+                selfPkg = self,
+                shouldGuardEventPkg = false,
+            ),
+        )
+        // Switching to another guarded app replaces prompt and evaluates new app.
+        assertEquals(
+            PromptWindowAction.SWITCH_AND_EVALUATE,
+            resolveWindowWhilePromptVisible(false, "tv.danmaku.bili", "com.xingin.xhs", null, 5_000L, self, true, imes, true),
+        )
+
+        // Unlock prompt: staying on Toolbox during the first 1.5s grace period must NOT flash-dismiss.
+        assertEquals(
+            PromptWindowAction.KEEP_PROMPT,
+            resolveWindowWhilePromptVisible(true, "", self, null, 120L, self, false),
+        )
+        assertEquals(
+            PromptWindowAction.VERIFY_SELF_SWITCH,
+            resolveWindowWhilePromptVisible(true, "", self, null, 2_000L, self, false),
+        )
+        // Residual systemui/keyguard within first 1s keeps unlock prompt.
+        assertEquals(
+            PromptWindowAction.KEEP_PROMPT,
+            resolveWindowWhilePromptVisible(true, "", "com.android.systemui", "KeyguardView", 400L, self, false),
+        )
+        assertEquals(
+            PromptWindowAction.KEEP_PROMPT,
+            resolveWindowWhilePromptVisible(true, "", "com.android.keyguard", null, 400L, self, false),
+        )
+        // Incoming call immediately dismisses unlock prompt.
+        assertEquals(
+            PromptWindowAction.DISMISS,
+            resolveWindowWhilePromptVisible(true, "", "com.android.incallui", null, 200L, self, false),
+        )
+    }
+
+    @Test fun appRuleStatusLabelsReflectGuardAllAppsMode() {
+        assertEquals("系统豁免", appRuleStatusLabel(null, guardAllApps = true, eligible = false))
+        assertEquals("系统豁免", appRuleStatusLabel(AppRule(Group.HOOKED), guardAllApps = true, eligible = false))
+        assertEquals("高沉迷", appRuleStatusLabel(AppRule(Group.HOOKED), guardAllApps = true, eligible = true))
+        assertEquals("易分心", appRuleStatusLabel(AppRule(Group.DISTRACTING), guardAllApps = true, eligible = true))
+        assertEquals("免打扰（必要）", appRuleStatusLabel(AppRule(Group.NECESSARY), guardAllApps = true, eligible = true))
+        assertEquals("默认防沉迷", appRuleStatusLabel(null, guardAllApps = true, eligible = true))
+        assertEquals("默认防沉迷", appRuleStatusLabel(AppRule(Group.OTHER), guardAllApps = true, eligible = true))
+        assertEquals("仅统计", appRuleStatusLabel(null, guardAllApps = false, eligible = true))
+        assertEquals("仅统计", appRuleStatusLabel(AppRule(Group.OTHER), guardAllApps = false, eligible = true))
     }
 }

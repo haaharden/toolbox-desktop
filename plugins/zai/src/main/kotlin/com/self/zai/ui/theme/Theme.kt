@@ -1,6 +1,7 @@
 package com.self.zai.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -129,7 +130,10 @@ fun ZaiTheme(
         MaterialTheme(
             colorScheme = scheme,
             typography = ZaiTypography,
-            content = content,
-        )
+        ) {
+            CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
+                content()
+            }
+        }
     }
 }
