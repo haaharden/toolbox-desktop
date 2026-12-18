@@ -412,6 +412,38 @@ class RewardRepository internal constructor(private val dataDir: File) {
         return Result.success(requireNotNull(entry))
     }
 
+    fun redeemPoints(
+        cost: Int,
+        title: String,
+        detail: String = "",
+        dayKey: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Result<RewardLedgerEntry> {
+        if (cost <= 0) return Result.failure(IllegalArgumentException("兑换积分必须大于 0"))
+        var entry: RewardLedgerEntry? = null
+        mutate { cur ->
+            if (cur.availableBalance() < cost) {
+                return Result.failure(IllegalStateException("积分不足"))
+            }
+            val created =
+                RewardLedgerEntry(
+                    id = newId("led"),
+                    kind = RewardLedgerKind.REDEEM,
+                    pointsDelta = -cost,
+                    title = title.trim(),
+                    detail = detail.trim(),
+                    ruleId = null,
+                    rewardItemId = null,
+                    sourceKey = null,
+                    dayKey = dayKey,
+                    createdAt = nowMs,
+                )
+            entry = created
+            cur.copy(ledger = RewardEngine.normalizeLedger(cur.ledger + created))
+        }
+        return Result.success(requireNotNull(entry))
+    }
+
     fun revokeEntry(entryId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
         var found = false
         mutate { cur ->

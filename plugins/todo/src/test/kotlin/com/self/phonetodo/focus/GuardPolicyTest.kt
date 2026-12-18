@@ -84,7 +84,13 @@ class GuardPolicyTest {
 
     @Test fun optInPauseAndProtectedPackages() {
         val at = base.local(zone)
-        assertNull(prefs.gate("other", at, null, null, null, 0))
+        // With default guardAllApps = true, unconfigured third-party apps are guarded with default 3s wait,
+        // while NECESSARY apps and sensitive system/payment/launcher apps are exempt.
+        val unconfiguredGate = prefs.gate("other.app", at, null, null, null, 0)
+        assertNotNull(unconfiguredGate)
+        assertEquals(3, unconfiguredGate!!.waitSec)
+        assertNull(prefs.copy(rules = prefs.rules + ("other.app" to AppRule(Group.NECESSARY))).gate("other.app", at, null, null, null, 0))
+        assertNull(prefs.copy(guardAllApps = false).gate("other.app", at, null, null, null, 0))
         for (system in listOf("com.android.settings", "com.self.toolbox", "com.google.android.apps.maps",
             "com.tencent.mm", "com.example.phone", "com.example.wallet", "com.example.launcher"))
             assertTrue(system, sensitive(system))
@@ -92,6 +98,8 @@ class GuardPolicyTest {
         assertNull(prefs.gate(video, at, Round.start(base, 5, false, true), null, null, 0))
         assertNull(prefs.copy(collect = false).gate(video, at, null, null, null, 0))
         assertNull(prefs.copy(guard = false).gate(video, at, null, null, null, 0))
+        // Synced global guardEnabled activates protection even when local prefs.guard is false.
+        assertNotNull(prefs.copy(guard = false, collect = false).gate(video, at, null, null, null, 0, guardEnabled = true))
     }
 
     @Test fun reentryAndIncreasingRenewals() {
@@ -102,7 +110,8 @@ class GuardPolicyTest {
             assertEquals(wait, g.waitSec)
             pass = g.grant(now, 15)
             assertNull(prefs.gate(video, (now + 5000).local(zone), null, null, pass, 0))
-            assertEquals(now + (if (wait == 5) 15 else 5) * MINUTE, pass.until)
+            // Daily and renewal modes always grant a fixed 5-minute pass.
+            assertEquals(now + 5 * MINUTE, pass.until)
             now = pass.until
         }
         val capped = prefs.copy(rules = mapOf(video to AppRule(Group.HOOKED, limitMin = 10)))
@@ -196,5 +205,64 @@ class GuardPolicyTest {
         assertEquals(0, RewardRepository(path).applyEvents(events, base + 1).totalPoints)
         val rows = repo.data.value.ledger
         assertEquals(1, RewardEngine.normalizeLedger(rows + rows).count { it.id == key })
+    }
+
+    @Test fun peacePlaySuppressesGuardAndRedeemsPointsCleanly() {
+        val path = temp.newFolder()
+        val rewards = RewardRepository(path)
+        // Insufficient balance must be rejected without writing ledger.
+        assertTrue(rewards.redeemPoints(40, "安心玩 30 分钟", "免打扰", date.toString(), base).isFailure)
+        assertTrue(rewards.data.value.ledger.isEmpty())
+
+        // Earn 50 points, then redeem 40 points for Peace Play.
+        rewards.addCustomBonus("测试攒分", 50, dayKey = date.toString(), nowMs = base)
+        val redeemed = rewards.redeemPoints(40, "安心玩 30 分钟", "免打扰", date.toString(), base + 1000)
+        assertTrue(redeemed.isSuccess)
+        val entry = redeemed.getOrThrow()
+        assertEquals(com.self.phonetodo.model.RewardLedgerKind.REDEEM, entry.kind)
+        assertEquals(-40, entry.pointsDelta)
+        assertNull(entry.sourceKey)
+        assertNull(entry.ruleId)
+        assertNull(entry.rewardItemId)
+        assertEquals(10, rewards.data.value.availableBalance())
+
+        // Insufficient for a second 40-point redemption.
+        assertTrue(rewards.redeemPoints(40, "安心玩 30 分钟", "免打扰", date.toString(), base + 2000).isFailure)
+        assertEquals(10, rewards.data.value.availableBalance())
+
+        // PeaceUntil suppresses both app gate and unlock prompt until expiry.
+        val peaceUntil = base + PEACE_DURATION_MS
+        val settings = Goals(guardEnabled = true, peaceUntil = peaceUntil, peaceCost = 40)
+        assertNull(prefs.gate(video, (base + MINUTE).local(zone), null, null, null, 0, guardEnabled = true, peaceUntil = peaceUntil))
+        assertFalse(shouldPromptOnUnlock(prefs, settings, base + MINUTE, null, 0L, 0L))
+        assertNotNull(prefs.gate(video, peaceUntil.local(zone), null, null, null, 0, guardEnabled = true, peaceUntil = peaceUntil))
+        assertTrue(shouldPromptOnUnlock(prefs, settings, peaceUntil, null, 0L, 0L))
+    }
+
+    @Test fun unlockPromptDebounceRecheckAndAppPassCoordination() {
+        val settings = Goals(guardEnabled = true)
+        // First unlock triggers prompt; within 3s debounce does not.
+        assertTrue(shouldPromptOnUnlock(prefs, settings, base, null, 0L, 0L))
+        assertFalse(shouldPromptOnUnlock(prefs, settings, base + 2_500L, null, 0L, base))
+        assertTrue(shouldPromptOnUnlock(prefs, settings, base + 3_000L, null, 0L, base))
+
+        // Inside 5-min unlock pass: suppressed; at 5-min expiry: rechecks on launcher, skipped on hard-safety foreground.
+        val unlockPassUntil = base + UNLOCK_PASS_MS
+        assertFalse(shouldPromptOnUnlock(prefs, settings, base + MINUTE, null, unlockPassUntil, 0L))
+        assertTrue(shouldRecheckUnlock(prefs, settings, unlockPassUntil, null, unlockPassUntil, "com.miui.home"))
+        assertFalse(shouldRecheckUnlock(prefs, settings, unlockPassUntil, null, unlockPassUntil, "com.android.incallui"))
+        assertFalse(shouldRecheckUnlock(prefs, settings, unlockPassUntil, null, unlockPassUntil, "com.eg.android.AlipayGphone"))
+        assertFalse(shouldRecheckUnlock(prefs, settings, unlockPassUntil, null, unlockPassUntil, "com.self.toolbox"))
+
+        // Break round suppresses unlock prompt & recheck while active, and resumes once break ends.
+        val rest = Round.start(base + 1000, 5, false, rest = true)
+        assertFalse(shouldPromptOnUnlock(prefs, settings, base + 2000, rest, 0L, 0L))
+        assertFalse(shouldRecheckUnlock(prefs, settings, unlockPassUntil, rest, unlockPassUntil, "com.miui.home"))
+        assertTrue(shouldRecheckUnlock(prefs, settings, rest.endsAt, rest, unlockPassUntil, "com.miui.home"))
+
+        // App pass extends unlockPassUntil so double prompts never collide.
+        val appPassUntil = base + 7 * MINUTE
+        assertEquals(appPassUntil, coordinateUnlockPass(unlockPassUntil, appPassUntil))
+        assertEquals(appPassUntil, coordinateUnlockPass(appPassUntil, base + 2 * MINUTE))
     }
 }

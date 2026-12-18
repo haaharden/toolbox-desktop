@@ -1,6 +1,8 @@
 package com.self.zai.ui.settings
 
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -432,10 +434,63 @@ internal fun AssistantVoiceSection(
     onRefreshPermissions: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val settings = state.settings
+    var activatingAssistant by remember { mutableStateOf(false) }
+
+    val assistantRoleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) {
+        onRefreshPermissions()
+        val isDefault = DevicePermissionHelper.isDefaultAssistant(context)
+        val needsRepair = DevicePermissionHelper.needsVoiceInteractionRepair(context)
+        if (isDefault && !needsRepair) {
+            Toast.makeText(context, "已开启长按电源键呼出 Zai", Toast.LENGTH_SHORT).show()
+        } else if (needsRepair && DevicePermissionHelper.hasWriteSecureSettings(context)) {
+            DevicePermissionHelper.restoreVoiceInteractionServiceIfNeeded(context)
+            onRefreshPermissions()
+            if (!DevicePermissionHelper.needsVoiceInteractionRepair(context)) {
+                Toast.makeText(context, "已开启长按电源键呼出 Zai", Toast.LENGTH_SHORT).show()
+            } else {
+                DevicePermissionHelper.openVoiceInputSettings(context, showGuideToast = true)
+            }
+        } else {
+            DevicePermissionHelper.openVoiceInputSettings(context, showGuideToast = true)
+        }
+    }
+
+    fun activateAssistantOneTap() {
+        if (activatingAssistant) return
+        activatingAssistant = true
+        scope.launch {
+            val res = actions.onActivateDefaultAssistant()
+            activatingAssistant = false
+            onRefreshPermissions()
+            if (res.getOrNull() == true &&
+                DevicePermissionHelper.isDefaultAssistant(context) &&
+                !DevicePermissionHelper.needsVoiceInteractionRepair(context)
+            ) {
+                Toast.makeText(context, "已一键开启长按电源键呼出 Zai", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val roleIntent = DevicePermissionHelper.createRequestAssistantRoleIntent(context)
+            if (roleIntent != null) {
+                val launched = runCatching {
+                    assistantRoleLauncher.launch(roleIntent)
+                    true
+                }.getOrDefault(false)
+                if (!launched) {
+                    DevicePermissionHelper.openVoiceInputSettings(context, showGuideToast = true)
+                }
+            } else {
+                DevicePermissionHelper.openVoiceInputSettings(context, showGuideToast = true)
+            }
+        }
+    }
 
     ZaiPaperGroup(title = "助手与语音") {
         val assistantBroken = perms.isDefaultAssistant && !perms.voiceInteractionHealthy
+        val assistantNeedsSetup = !perms.isDefaultAssistant || assistantBroken
         CompactStatusRow(
             dotColor = when {
                 assistantBroken -> MaterialTheme.colorScheme.error
@@ -444,31 +499,25 @@ internal fun AssistantVoiceSection(
             },
             title = "默认数字助手",
             statusText = when {
+                activatingAssistant -> "开启中…"
                 assistantBroken -> "语音服务脱绑"
                 perms.isDefaultAssistant -> "已设为默认"
-                else -> null
+                else -> "未开启长按电源键呼出"
             },
             actionLabel = when {
-                assistantBroken && perms.hasWriteSecure -> "修复"
-                assistantBroken -> "重选"
-                perms.isDefaultAssistant -> "试呼出"
-                else -> "去设置"
+                activatingAssistant -> "开启中"
+                assistantNeedsSetup -> "一键开启"
+                else -> "试呼出"
             },
-            onRowClick = { DevicePermissionHelper.openVoiceInputSettings(context) },
+            onRowClick = {
+                if (assistantNeedsSetup) activateAssistantOneTap()
+                else DevicePermissionHelper.openVoiceInputSettings(context, showGuideToast = false)
+            },
             onAction = {
-                when {
-                    assistantBroken && perms.hasWriteSecure -> {
-                        val res = DevicePermissionHelper.restoreVoiceInteractionServiceIfNeeded(context)
-                        onRefreshPermissions()
-                        val msg = res.fold(
-                            onSuccess = { "已恢复电源键语音助手绑定" },
-                            onFailure = { "恢复失败：${it.message}" },
-                        )
-                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                    }
-                    assistantBroken -> DevicePermissionHelper.openVoiceInputSettings(context)
-                    perms.isDefaultAssistant -> DevicePermissionHelper.openAssistOverlayPreview(context)
-                    else -> DevicePermissionHelper.openVoiceInputSettings(context)
+                if (assistantNeedsSetup) {
+                    activateAssistantOneTap()
+                } else {
+                    DevicePermissionHelper.openAssistOverlayPreview(context)
                 }
             },
         )

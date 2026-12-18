@@ -520,6 +520,7 @@ private fun ZaiChatRoute(
             onOpenSettings = onOpenSettings,
             onOpenToolboxSwitcher = onOpenToolboxSwitcher,
             onRepairAccessibility = { container.deviceHealthCoordinator.repairAccessibility() },
+            onActivateDefaultAssistant = { container.deviceHealthCoordinator.activateDefaultAssistant() },
             onResolveConfirmation = { callId, allow ->
                 coordinator.phoneController.resolveConfirmation(callId, allow)
             },
@@ -662,6 +663,7 @@ private fun ZaiSettingsRoute(
             },
             onTestShizuku = { container.shizukuBridge.exec("id", 4_000) },
             onRepairAccessibility = { container.deviceHealthCoordinator.repairAccessibility() },
+            onActivateDefaultAssistant = { container.deviceHealthCoordinator.activateDefaultAssistant() },
             onGrantWriteSecureViaShizuku = { container.shizukuBridge.grantWriteSecureSettings() },
             onRunSelfCheckPrompt = { prompt ->
                 onNavigate(ZaiOverlayRoute.NONE)

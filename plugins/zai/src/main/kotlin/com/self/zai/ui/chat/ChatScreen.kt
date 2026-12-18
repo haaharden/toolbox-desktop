@@ -2,6 +2,8 @@ package com.self.zai.ui.chat
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -41,6 +43,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.Icon
@@ -115,13 +118,68 @@ fun ChatScreen(
     }
     var hasWriteSecure by remember { mutableStateOf(DevicePermissionHelper.hasWriteSecureSettings(context)) }
     var a11ySettingOn by remember { mutableStateOf(DevicePermissionHelper.isAccessibilityEnabledInSettings(context)) }
+    var isDefaultAssistant by remember { mutableStateOf(DevicePermissionHelper.isDefaultAssistant(context)) }
+    var needsVoiceRepair by remember { mutableStateOf(DevicePermissionHelper.needsVoiceInteractionRepair(context)) }
     var repairingA11y by remember { mutableStateOf(false) }
+    var activatingAssistant by remember { mutableStateOf(false) }
+    var assistantBannerDismissed by remember { mutableStateOf(false) }
+
+    fun refreshAssistantAndPerms() {
+        hasWriteSecure = DevicePermissionHelper.hasWriteSecureSettings(context)
+        a11ySettingOn = DevicePermissionHelper.isAccessibilityEnabledInSettings(context)
+        isDefaultAssistant = DevicePermissionHelper.isDefaultAssistant(context)
+        needsVoiceRepair = DevicePermissionHelper.needsVoiceInteractionRepair(context)
+    }
+
+    val assistantRoleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) {
+        refreshAssistantAndPerms()
+        if (isDefaultAssistant && !needsVoiceRepair) {
+            Toast.makeText(context, "已开启长按电源键呼出 Zai", Toast.LENGTH_SHORT).show()
+        } else if (needsVoiceRepair && hasWriteSecure) {
+            DevicePermissionHelper.restoreVoiceInteractionServiceIfNeeded(context)
+            refreshAssistantAndPerms()
+            if (isDefaultAssistant && !needsVoiceRepair) {
+                Toast.makeText(context, "已开启长按电源键呼出 Zai", Toast.LENGTH_SHORT).show()
+            } else {
+                DevicePermissionHelper.openVoiceInputSettings(context, showGuideToast = true)
+            }
+        } else {
+            DevicePermissionHelper.openVoiceInputSettings(context, showGuideToast = true)
+        }
+    }
+
+    fun activatePowerButtonAssistant() {
+        if (activatingAssistant) return
+        activatingAssistant = true
+        scope.launch {
+            val res = actions.onActivateDefaultAssistant()
+            activatingAssistant = false
+            refreshAssistantAndPerms()
+            if (res.getOrNull() == true && isDefaultAssistant && !needsVoiceRepair) {
+                Toast.makeText(context, "已一键开启长按电源键呼出 Zai", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val roleIntent = DevicePermissionHelper.createRequestAssistantRoleIntent(context)
+            if (roleIntent != null) {
+                val launched = runCatching {
+                    assistantRoleLauncher.launch(roleIntent)
+                    true
+                }.getOrDefault(false)
+                if (!launched) {
+                    DevicePermissionHelper.openVoiceInputSettings(context, showGuideToast = true)
+                }
+            } else {
+                DevicePermissionHelper.openVoiceInputSettings(context, showGuideToast = true)
+            }
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                hasWriteSecure = DevicePermissionHelper.hasWriteSecureSettings(context)
-                a11ySettingOn = DevicePermissionHelper.isAccessibilityEnabledInSettings(context)
+                refreshAssistantAndPerms()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -340,6 +398,60 @@ fun ChatScreen(
                         .clickable(onClick = actions.onStopRun)
                         .padding(horizontal = 8.dp, vertical = 5.dp),
                 )
+            }
+        }
+
+        // Default digital assistant guidance banner for long-press power button summon
+        if ((!isDefaultAssistant || needsVoiceRepair) && !assistantBannerDismissed) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                    .clickable(enabled = !activatingAssistant) { activatePowerButtonAssistant() }
+                    .padding(start = 12.dp, end = 8.dp, top = 9.dp, bottom = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(16.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = if (activatingAssistant) "正在启用长按电源键呼出…" else "长按电源键呼出未启用 · 点击一键开启",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (activatingAssistant) "开启中" else "一键开启",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.width(4.dp))
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .clickable { assistantBannerDismissed = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "关闭提示",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
             }
         }
 

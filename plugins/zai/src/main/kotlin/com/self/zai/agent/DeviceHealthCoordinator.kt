@@ -133,6 +133,43 @@ class DeviceHealthCoordinator(
         }
     }
 
+    /**
+     * One-tap privileged activation for default digital assistant (long-press power button).
+     * Returns `Result.success(true)` when activated directly via `WRITE_SECURE_SETTINGS` or Shizuku,
+     * and `Result.success(false)` when neither privileged path is available so the caller should
+     * prompt via `RoleManager` / system voice input settings.
+     */
+    suspend fun activateDefaultAssistant(): Result<Boolean> {
+        val externalAsr = DevicePermissionHelper.resolveExternalRecognitionService(appContext)?.flattenToString()
+        val shizukuStatus = shizukuBridge.status.value
+        val shizukuReady = shizukuStatus.isReady ||
+            (shizukuStatus.binderAlive && shizukuStatus.permissionGranted && shizukuBridge.ensureConnected())
+
+        if (shizukuReady) {
+            if (!DevicePermissionHelper.hasWriteSecureSettings(appContext)) {
+                shizukuBridge.grantWriteSecureSettings()
+            }
+            val shizukuRes = shizukuBridge.activateDefaultAssistant(
+                packageName = appContext.packageName,
+                externalRecognitionComponent = externalAsr,
+            )
+            if (shizukuRes.isSuccess) {
+                if (DevicePermissionHelper.hasWriteSecureSettings(appContext)) {
+                    DevicePermissionHelper.activateDefaultAssistantViaSecureSettings(appContext)
+                }
+                return Result.success(true)
+            }
+        }
+
+        if (DevicePermissionHelper.hasWriteSecureSettings(appContext)) {
+            val secureRes = DevicePermissionHelper.activateDefaultAssistantViaSecureSettings(appContext)
+            if (secureRes.isSuccess) return Result.success(true)
+            return Result.failure(secureRes.exceptionOrNull() ?: IllegalStateException("写入默认数字助理失败"))
+        }
+
+        return Result.success(false)
+    }
+
     fun autoRestoreVoiceInteractionIfPossible() {
         if (!DevicePermissionHelper.needsVoiceInteractionRepair(appContext)) return
         if (!DevicePermissionHelper.hasWriteSecureSettings(appContext)) return

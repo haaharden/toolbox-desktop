@@ -69,6 +69,7 @@ data class SettingsActions(
     val onRequestShizuku: () -> Unit,
     val onTestShizuku: suspend () -> Result<String>,
     val onRepairAccessibility: suspend () -> Result<Unit>,
+    val onActivateDefaultAssistant: suspend () -> Result<Boolean> = { Result.success(false) },
     val onGrantWriteSecureViaShizuku: suspend () -> Result<Unit> = { Result.failure(UnsupportedOperationException()) },
     val onRunSelfCheckPrompt: (String) -> Unit = {},
     val onBack: () -> Unit,

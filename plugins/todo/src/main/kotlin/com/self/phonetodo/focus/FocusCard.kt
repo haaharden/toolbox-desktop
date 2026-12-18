@@ -71,6 +71,11 @@ internal fun countdown(ms: Long): String {
     return String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60)
 }
 
+internal fun peaceCountdown(ms: Long): String {
+    val seconds = ((ms.coerceAtLeast(0) + 999) / 1000)
+    return String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
+}
+
 internal fun FocusBook.status(now: Long): String {
     val r = current(now) ?: return "日常"
     if (r.resting) return "休息中 · 暂停娱乐干预"
@@ -172,8 +177,9 @@ internal fun FocusRepository.syncLabel(now: Long): String {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (r == null) {
                     Toggle("同时限制手机娱乐应用", restrict) { restrict = it }
-                    if (restrict && (!b.prefs.enabled(now) || !repo.permissions.value.ready || b.prefs.rules.none { it.value.entertainment && it.value.focus }))
-                        Note("手机尚未就绪，可先计时。前往专注 → 规则选择应用并开启权限。")
+                    if (restrict && (!b.prefs.guardActive(b.data.settings, now) || !repo.permissions.value.ready ||
+                        (!b.prefs.guardAllApps && b.prefs.rules.none { it.value.entertainment && it.value.focus })))
+                        Note("手机尚未就绪，可先计时。前往专注 → 规则开启全局防沉迷与权限。")
                     if (!private && month > 0) Note("今日 ${duration(total)} · 本月 ${duration(month)}")
                     Note("上次选择 · " + (b.prefs.minutes?.let { "$it 分钟" } ?: "正计时"))
                     Actions {

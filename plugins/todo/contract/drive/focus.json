@@ -80,7 +80,10 @@
       "cap": 60,
       "unlockGoal": null,
       "funGoalMin": null,
-      "bedtimeGoal": false
+      "bedtimeGoal": false,
+      "guardEnabled": false,
+      "peaceUntil": 0,
+      "peaceCost": 40
     },
     "reviews": []
   }

@@ -122,7 +122,7 @@ interface TodoWidgetSnapshotProvider {
 // ─── Voice Assistant & Quick Settings Tile Contracts ─────────────────────
 
 interface ZaiVoiceAssistantHandler {
-    fun onShow(context: Context, showFlags: Int, launchFallback: (Intent) -> Unit)
+    fun onShow(context: Context, showFlags: Int, launchPrivileged: (Intent) -> Boolean)
     fun onHandleAssist(context: Context, assistStructure: AssistStructure?)
 }
 

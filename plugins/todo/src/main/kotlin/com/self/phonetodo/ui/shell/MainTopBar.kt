@@ -40,7 +40,7 @@ internal data class TopBarState(
     val currentTab: MainTab,
     val todayPendingCount: Int,
     val thisWeekCount: Int,
-    val futurePendingCount: Int,
+    val allPendingCount: Int,
     val todoPagerProgress: Float,
     val leafPlanCount: Int,
     val canAddPlanLeaf: Boolean,
@@ -114,7 +114,7 @@ internal fun TodoMainTopBar(
                     tabs = listOf(
                         "今日" to state.todayPendingCount,
                         "周任务" to state.thisWeekCount,
-                        "未来" to state.futurePendingCount,
+                        "所有" to state.allPendingCount,
                     ),
                     onSelectTab = { idx ->
                         TodoHaptics.tick(view)

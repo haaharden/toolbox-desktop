@@ -55,7 +55,12 @@ class ZaiVoiceInteractionSession(context: Context) : VoiceInteractionSession(con
         context.findToolboxService<ZaiVoiceAssistantHandler>()?.onShow(
             context = context,
             showFlags = showFlags,
-            launchFallback = { intent -> runCatching { startAssistantActivity(intent) } },
+            launchPrivileged = { intent ->
+                runCatching {
+                    startAssistantActivity(intent)
+                    true
+                }.getOrDefault(false)
+            },
         )
         hide()
     }

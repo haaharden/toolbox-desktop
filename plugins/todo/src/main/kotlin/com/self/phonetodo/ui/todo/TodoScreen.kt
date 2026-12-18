@@ -94,6 +94,33 @@ import java.time.temporal.ChronoUnit
 private val WEEKDAY_CN = arrayOf("日", "一", "二", "三", "四", "五", "六")
 private val WEEKDAY_MON_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
+internal fun groupAllPendingTodoSections(
+    pendingTodos: List<Todo>,
+    today: String,
+    byId: Map<String, Todo>,
+): List<Pair<String, List<Todo>>> {
+    val map = LinkedHashMap<String, MutableList<Todo>>()
+    val sorted = PlannerEngine.sortPendingTodosForView(pendingTodos, byId)
+    val tomorrowKey = PlannerEngine.shiftDayKey(today, 1)
+    val weekEndKey = PlannerEngine.shiftDayKey(today, 7)
+    val thisMonthPrefix = today.take(7)
+    for (task in sorted) {
+        val dateStr = PlannerEngine.effectiveTodoDay(task, byId)
+        val parsed = PlannerEngine.parseDayKeyOrNull(dateStr)
+        val label = when {
+            parsed == null || dateStr == null -> "未定日期"
+            dateStr < today -> "往日"
+            dateStr == today -> "今天 · ${parsed.monthValue}月${parsed.dayOfMonth}日"
+            dateStr == tomorrowKey -> "明天 · ${parsed.monthValue}月${parsed.dayOfMonth}日"
+            dateStr <= weekEndKey -> "近七日"
+            dateStr.startsWith(thisMonthPrefix) -> "本月"
+            else -> "更远 · ${dateStr.take(7)}"
+        }
+        map.getOrPut(label) { mutableListOf() }.add(task)
+    }
+    return map.entries.map { it.key to it.value.toList() }
+}
+
 private fun todoOccursOnDay(task: Todo, dayKey: String, byId: Map<String, Todo>): Boolean {
     return PlannerEngine.effectiveTodoDay(task, byId) == dayKey
 }
@@ -146,7 +173,7 @@ internal fun TodoScreen(
     val pagerState = rememberPagerState(initialPage = clampedRange, pageCount = { 3 })
     val todayListState = rememberLazyListState()
     val weekListState = rememberLazyListState()
-    val futureListState = rememberLazyListState()
+    val allListState = rememberLazyListState()
 
     val latestRange by rememberUpdatedState(clampedRange)
     val latestOnRangeChange by rememberUpdatedState(onRangeChange)
@@ -167,7 +194,7 @@ internal fun TodoScreen(
             }
     }
 
-    // Sync external range updates (e.g., deep link to Today, or tapping "未来 N") -> pager
+    // Sync external range updates (e.g., deep link to Today, or tapping "所有 N") -> pager
     LaunchedEffect(clampedRange) {
         if (pagerState.currentPage != clampedRange) {
             pagerState.scrollToPage(clampedRange)
@@ -175,7 +202,7 @@ internal fun TodoScreen(
     }
 
     LaunchedEffect(pagerState.currentPage, today) {
-        selectDay(PlannerEngine.shiftDayKey(today, if (pagerState.currentPage == 2) 1L else 0L))
+        selectDay(PlannerEngine.shiftDayKey(today, 0L))
     }
 
     val activeTodos = remember(data) { data.activeTodos() }
@@ -185,21 +212,23 @@ internal fun TodoScreen(
 
     val groupedPending = remember(activeTodos, today) {
         val todayList = mutableListOf<Todo>()
-        val futureList = mutableListOf<Todo>()
+        val allList = mutableListOf<Todo>()
         for (task in activeTodos) {
             if (!task.done) {
-                val idx = PlannerEngine.todoRangeIndex(task, today, byId)
-                if (idx == 0) todayList.add(task) else futureList.add(task)
+                allList.add(task)
+                if (PlannerEngine.todoRangeIndex(task, today, byId) == 0) {
+                    todayList.add(task)
+                }
             }
         }
         listOf(
             PlannerEngine.sortPendingTodosForView(todayList, byId),
-            PlannerEngine.sortPendingTodosForView(futureList, byId),
+            PlannerEngine.sortPendingTodosForView(allList, byId),
         )
     }
 
     val todayPending = groupedPending[0]
-    val futurePending = groupedPending[1]
+    val allPending = groupedPending[1]
 
     val viewedWeekKey = remember(today, weekOffset) {
         PlannerEngine.shiftWeekKey(PlannerEngine.weekKeyOfDay(today), weekOffset.toLong())
@@ -229,25 +258,8 @@ internal fun TodoScreen(
             .sortedByDescending { it.doneAt ?: it.updatedAt }
     }
 
-    val futureSections = remember(futurePending, today, todayDate, byId) {
-        val map = LinkedHashMap<String, MutableList<Todo>>()
-        val sorted = PlannerEngine.sortPendingTodosForView(futurePending, byId)
-        val tomorrowKey = PlannerEngine.shiftDayKey(today, 1)
-        val weekEndKey = PlannerEngine.shiftDayKey(today, 7)
-        val thisMonthPrefix = today.take(7)
-        for (task in sorted) {
-            val dateStr = PlannerEngine.effectiveTodoDay(task, byId)
-            val parsed = PlannerEngine.parseDayKeyOrNull(dateStr)
-            val label = when {
-                parsed == null || dateStr == null -> "未定日期"
-                dateStr == tomorrowKey -> "明天 · ${parsed.monthValue}月${parsed.dayOfMonth}日"
-                dateStr <= weekEndKey -> "近七日"
-                dateStr.startsWith(thisMonthPrefix) -> "本月"
-                else -> "更远 · ${dateStr.take(7)}"
-            }
-            map.getOrPut(label) { mutableListOf() }.add(task)
-        }
-        map.entries.map { it.key to it.value.toList() }
+    val allSections = remember(allPending, today, byId) {
+        groupAllPendingTodoSections(allPending, today, byId)
     }
 
     @Composable
@@ -297,7 +309,7 @@ internal fun TodoScreen(
             val pageListState = when (page) {
                 0 -> todayListState
                 1 -> weekListState
-                else -> futureListState
+                else -> allListState
             }
             LazyColumn(
                 state = pageListState,
@@ -343,8 +355,8 @@ internal fun TodoScreen(
                         if (todayPending.isEmpty()) {
                             EmptyTodoCard(
                                 doneCount = todayCompleted.size,
-                                futureCount = futurePending.size,
-                                onGoFuture = {
+                                allCount = allPending.size,
+                                onGoAll = {
                                     onRangeChange(2)
                                 },
                             )
@@ -619,13 +631,13 @@ internal fun TodoScreen(
                         }
                     }
                 } else {
-                    item(key = "future_compact_bar") {
+                    item(key = "all_compact_bar") {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "未来安排 · ${futurePending.size} 项",
+                                text = "所有待办 · ${allPending.size} 项",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = colors.onSurfaceVariant,
@@ -634,8 +646,8 @@ internal fun TodoScreen(
                             CompactUtilityButtons()
                         }
                     }
-                    if (futureSections.isEmpty()) {
-                        item(key = "range_empty_future") {
+                    if (allSections.isEmpty()) {
+                        item(key = "range_empty_all") {
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = colors.surface,
@@ -650,7 +662,7 @@ internal fun TodoScreen(
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     Text(
-                                        text = "未来暂无待办安排",
+                                        text = "暂无待办",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = colors.onSurface,
@@ -664,8 +676,8 @@ internal fun TodoScreen(
                             }
                         }
                     } else {
-                        futureSections.forEach { (sectionLabel, sectionTasks) ->
-                            item(key = "sec_future_$sectionLabel") {
+                        allSections.forEach { (sectionLabel, sectionTasks) ->
+                            item(key = "sec_all_$sectionLabel") {
                                 TodoGroupPaperCard(
                                     tasks = sectionTasks,
                                     sectionLabel = sectionLabel,
@@ -750,8 +762,8 @@ private fun OverdueBanner(
 @Composable
 private fun EmptyTodoCard(
     doneCount: Int,
-    futureCount: Int,
-    onGoFuture: () -> Unit,
+    allCount: Int,
+    onGoAll: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
@@ -794,13 +806,13 @@ private fun EmptyTodoCard(
                     text = if (doneCount > 0) {
                         "已完成 $doneCount 项，点上方 + 随时补充"
                     } else {
-                        "点上方 + 记一件，或右滑从未来安排里挑几项"
+                        "点上方 + 记一件，或右滑到所有待办里挑几项"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                 )
             }
-            if (futureCount > 0) {
+            if (allCount > 0) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = studio.surfaceSubtle,
@@ -808,10 +820,10 @@ private fun EmptyTodoCard(
                     border = BorderStroke(0.5.dp, colors.outlineVariant),
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onGoFuture),
+                        .clickable(onClick = onGoAll),
                 ) {
                     Text(
-                        text = "未来 $futureCount",
+                        text = "所有 $allCount",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Medium,
                         color = colors.onSurface,

@@ -115,6 +115,29 @@ class ShizukuBridge(private val context: Context) {
         exec("pm grant ${shellQuote(packageName)} android.permission.WRITE_SECURE_SETTINGS", 5_000)
             .map { Unit }
 
+    suspend fun activateDefaultAssistant(
+        packageName: String = context.packageName,
+        externalRecognitionComponent: String? = null,
+    ): Result<Unit> {
+        val currentRecognition = exec("settings get secure voice_recognition_service", 4_000)
+            .getOrNull()?.trim().orEmpty()
+        val shouldSetExternalAsr = !externalRecognitionComponent.isNullOrBlank() &&
+            (currentRecognition.isEmpty() ||
+                currentRecognition.equals("null", ignoreCase = true) ||
+                currentRecognition.startsWith("$packageName/"))
+        val commands = DevicePermissionHelper.buildShizukuActivateAssistantCommands(
+            packageName = packageName,
+            externalRecognitionComponent = if (shouldSetExternalAsr) externalRecognitionComponent else null,
+        )
+        // Best-effort role holder assignment (succeeds on Android 10+ AOSP/HyperOS).
+        runCatching { exec(commands.first(), 5_000) }
+        val secureWriteRes = exec(commands[1], 5_000)
+        if (commands.size > 2) {
+            runCatching { exec(commands[2], 4_000) }
+        }
+        return secureWriteRes.map { Unit }
+    }
+
     suspend fun restoreAccessibilityService(
         fullComponent: String,
         shortComponent: String = fullComponent,

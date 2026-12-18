@@ -678,8 +678,8 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
 
     override fun onPhoneUnlocked(nowMs: Long) {
         if (!activatedFlag || !enabledFlag) return
-        focus.unlock(nowMs)
         usageRepository.recordUnlock(nowMs)
+        focus.unlock(nowMs)
         unlockBannerController.onPhoneUnlocked(forcePreview = false)
         refreshWidgetAsync()
     }
@@ -1297,8 +1297,8 @@ private fun TodoPluginRoot(
             val todayPendingCount = remember(activeTodosForBar, todayKey, todosByIdForBar) {
                 activeTodosForBar.count { !it.done && PlannerEngine.todoRangeIndex(it, todayKey, todosByIdForBar) == 0 }
             }
-            val futurePendingCount = remember(activeTodosForBar, todayKey, todosByIdForBar) {
-                activeTodosForBar.count { !it.done && PlannerEngine.todoRangeIndex(it, todayKey, todosByIdForBar) != 0 }
+            val allPendingCount = remember(activeTodosForBar) {
+                activeTodosForBar.count { !it.done }
             }
             val thisWeekDays = remember(todayKey) { PlannerEngine.daysOfWeek(PlannerEngine.weekKeyOfDay(todayKey)) }
             val thisWeekCount = remember(activeTodosForBar, thisWeekDays, todosByIdForBar) {
@@ -1328,7 +1328,7 @@ private fun TodoPluginRoot(
                     currentTab = currentTab,
                     todayPendingCount = todayPendingCount,
                     thisWeekCount = thisWeekCount,
-                    futurePendingCount = futurePendingCount,
+                    allPendingCount = allPendingCount,
                     todoPagerProgress = todoPagerProgress,
                     leafPlanCount = leafPlanCount,
                     canAddPlanLeaf = true,

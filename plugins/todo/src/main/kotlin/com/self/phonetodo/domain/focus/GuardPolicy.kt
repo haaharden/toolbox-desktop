@@ -41,6 +41,7 @@ import kotlinx.serialization.Serializable
     val minutes: Int? = 25, val restrict: Boolean = false, val collect: Boolean = false,
     val share: Boolean = false, val shareApps: Boolean = false,
     val guard: Boolean = false, val pausedUntil: Long = 0,
+    val guardAllApps: Boolean = true,
     val rules: Map<String, AppRule> = emptyMap(),
     val periods: List<Protection> = listOf(
         Protection("晨间", 420, 480), Protection("上午", 540, 690),
@@ -50,8 +51,16 @@ import kotlinx.serialization.Serializable
     val rapid: Int = 3, val brief: Int = 3,
 ) {
     fun enabled(now: Long) = guard && collect && now >= pausedUntil
+    fun guardActive(settings: Goals, now: Long) =
+        (settings.guardEnabled || (guard && collect)) && now >= pausedUntil && !settings.peaceActive(now)
     fun protected(now: ZonedDateTime) = periods.any { it.matches(now) }
     fun entertainment(pkg: String) = rules[pkg]?.entertainment == true
+    fun shouldGuardApp(pkg: String): Boolean {
+        if (sensitive(pkg)) return false
+        val rule = rules[pkg]
+        if (rule?.group == Group.NECESSARY) return false
+        return if (guardAllApps) true else rule?.entertainment == true
+    }
     fun shouldRemind(now: Long, unlocks: List<Long>, briefCount: Int, last: Long): Boolean {
         if (!remind || !collect || now < pausedUntil || now - last < cooldownMin * MINUTE) return false
         return unlocks.count { it in (now - 10 * MINUTE)..now } >= threshold ||
@@ -59,16 +68,14 @@ import kotlinx.serialization.Serializable
     }
 }
 
+internal const val UNLOCK_PASS_MS = 5 * MINUTE
+
 @Serializable internal data class Pass(val until: Long, val mode: String, val renewals: Int)
 internal data class Gate(val mode: String, val waitSec: Int, val renewals: Int, val limit: Boolean) {
     val strong get() = mode != "daily"
     val renewal get() = renewals > 0
-    fun grant(now: Long, minutes: Int): Pass {
-        val length = when {
-            strong -> 3
-            renewal -> 5
-            else -> minutes.also { require(it in 1..180) }
-        }
+    fun grant(now: Long, minutes: Int = 5): Pass {
+        val length = if (strong) 3 else 5
         return Pass(now + length * MINUTE, mode, renewals)
     }
 }
@@ -86,17 +93,71 @@ internal fun sensitive(pkg: String): Boolean {
             "safety", "health", "taxi", "didi", "accessibility").any(lower::contains)
 }
 
+internal fun isHardSafetyForeground(pkg: String): Boolean {
+    val lower = pkg.lowercase()
+    if (lower.isBlank()) return false
+    if (lower == "com.self.toolbox") return true
+    return listOf(
+        "dialer", "phone", "incall", "telecom", "emergency",
+        "bank", "unionpay", "alipay", "wallet", "payment", ".pay", "financial",
+        "camera", "autonavi", "map", "navigation", "taxi", "didi",
+        "settings", "permission", "installer", "keyguard", "authenticator", "password",
+    ).any(lower::contains)
+}
+
+internal fun coordinateUnlockPass(currentUnlockPassUntil: Long, appPassUntil: Long): Long =
+    maxOf(currentUnlockPassUntil, appPassUntil)
+
+internal fun shouldPromptOnUnlock(
+    prefs: Preferences,
+    settings: Goals,
+    now: Long,
+    round: Round?,
+    unlockPassUntil: Long,
+    lastUnlockPromptAt: Long,
+    debounceMs: Long = 3_000L,
+): Boolean {
+    if (!prefs.guardActive(settings, now)) return false
+    if (round?.takeIf { it.active(now) }?.resting == true) return false
+    if (now < unlockPassUntil) return false
+    if (lastUnlockPromptAt > 0L && now - lastUnlockPromptAt in 0 until debounceMs) return false
+    return true
+}
+
+internal fun shouldRecheckUnlock(
+    prefs: Preferences,
+    settings: Goals,
+    now: Long,
+    round: Round?,
+    unlockPassUntil: Long,
+    foregroundPkg: String,
+): Boolean {
+    if (!prefs.guardActive(settings, now)) return false
+    if (round?.takeIf { it.active(now) }?.resting == true) return false
+    if (unlockPassUntil <= 0L || now < unlockPassUntil) return false
+    if (isHardSafetyForeground(foregroundPkg)) return false
+    return true
+}
+
 internal fun Preferences.gate(
     pkg: String, at: ZonedDateTime, round: Round?, executingId: String?, pass: Pass?, todayMs: Long,
+    guardEnabled: Boolean = false, peaceUntil: Long = 0L,
 ): Gate? {
     val now = at.toInstant().toEpochMilli()
-    val rule = rules[pkg] ?: return null
-    if (!enabled(now) || !rule.entertainment || sensitive(pkg)) return null
+    val settings = Goals(guardEnabled = guardEnabled, peaceUntil = peaceUntil)
+    if (!guardActive(settings, now) || sensitive(pkg)) return null
+    val explicit = rules[pkg]
+    if (explicit?.group == Group.NECESSARY) return null
+    val rule = when {
+        explicit != null && explicit.entertainment -> explicit
+        guardAllApps -> AppRule(group = Group.OTHER, waitSec = 3, daily = true, focus = true)
+        else -> return null
+    }
     val active = round?.takeIf { it.active(now) }
     if (active?.resting == true) return null
     val mode = when {
         active?.restrict == true && !active.protectionElapsed(now) && active.id == executingId && rule.focus -> active.id
-        protected(at) -> "schedule"
+        protected(at) && rule.entertainment -> "schedule"
         rule.daily -> "daily"
         else -> return null
     }

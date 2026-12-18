@@ -19,9 +19,19 @@ import com.self.zai.model.CapturedScreenContext
 import com.self.zai.model.ZaiComponentNames
 import com.self.zai.phone.ZaiAccessibilityDriver
 
-class ZaiVoiceAssistantDelegate : ZaiVoiceAssistantHandler {
+class ZaiVoiceAssistantDelegate(
+    private val assistIntentFactory: (Context) -> Intent = { ctx ->
+        HostComponentBridge.require().zaiAssistActivityIntent(ctx)
+    },
+    private val fallbackActivityStarter: (Context, Intent) -> Boolean = { ctx, intent ->
+        runCatching {
+            ctx.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    },
+) : ZaiVoiceAssistantHandler {
 
-    override fun onShow(context: Context, showFlags: Int, launchFallback: (Intent) -> Unit) {
+    override fun onShow(context: Context, showFlags: Int, launchPrivileged: (Intent) -> Boolean) {
         val container = context.findToolboxService<ZaiContainerProvider>()?.container
         val bridge = container?.assistantSessionBridge
         if (bridge?.shouldToggleDismissOnReinvoke() == true) {
@@ -34,21 +44,24 @@ class ZaiVoiceAssistantDelegate : ZaiVoiceAssistantHandler {
             captureForegroundViaAccessibility(context, container)
         }
 
-        val intent = HostComponentBridge.require().zaiAssistActivityIntent(context).apply {
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_NO_ANIMATION or
-                    Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS,
-            )
+        // Privileged VoiceInteractionSession.startAssistantActivity bypasses Android 14+ BAL
+        // and Xiaomi HyperOS background-popup restrictions; keep the intent clean without conflicting flags.
+        val privilegedIntent = assistIntentFactory(context).apply {
             putExtra(ZaiComponentNames.EXTRA_FROM_ASSISTANT, true)
             putExtra(ZaiComponentNames.EXTRA_SHOW_FLAGS, showFlags)
         }
-        val launched = runCatching {
-            context.startActivity(intent)
-            true
-        }.getOrDefault(false)
-        if (!launched) {
-            launchFallback(intent)
+        val privilegedOk = runCatching { launchPrivileged(privilegedIntent) }.getOrDefault(false)
+        if (!privilegedOk) {
+            val fallbackIntent = assistIntentFactory(context).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS,
+                )
+                putExtra(ZaiComponentNames.EXTRA_FROM_ASSISTANT, true)
+                putExtra(ZaiComponentNames.EXTRA_SHOW_FLAGS, showFlags)
+            }
+            fallbackActivityStarter(context, fallbackIntent)
         }
     }
 

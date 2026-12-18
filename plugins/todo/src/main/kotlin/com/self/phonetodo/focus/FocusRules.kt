@@ -40,14 +40,19 @@ import kotlinx.coroutines.withContext
         AppPicker(repo, p) { target = it }
     } else LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
-            Panel("手机统计与提醒") {
+            val guardOn = b.data.settings.guardEnabled || p.guard
+            Panel("手机统计与防沉迷") {
                 Note("只使用应用标识和时间。原始事件留在手机，不读取界面、聊天、网址、键盘或截图。拒绝授权仍可计时。")
-                Toggle("本机应用统计", p.collect) { value -> repo.preferences { it.copy(collect = value, guard = value && it.guard) } }
+                Toggle("本机应用统计", p.collect) { value ->
+                    if (!value && guardOn) repo.setGlobalGuard(false)
+                    repo.preferences { it.copy(collect = value, guard = value && it.guard) }
+                }
                 TextButton({ system(Settings.ACTION_USAGE_ACCESS_SETTINGS) }) {
                     Text("使用情况访问 · " + if (perm.usage) "已允许，可撤销" else "未授权")
                 }
-                Toggle("开启娱乐应用干预", p.guard) { value -> repo.preferences { it.copy(collect = it.collect || value, guard = value) } }
-                Note("干预另需专注提醒服务和显示在上层权限。只对主动选择的娱乐应用提示。分屏与前台不确定时放行。")
+                Toggle("全局防沉迷总开关", guardOn) { value -> repo.setGlobalGuard(value) }
+                Toggle("对所有非白名单应用生效", p.guardAllApps) { value -> repo.preferences { it.copy(guardAllApps = value) } }
+                Note("防沉迷需专注提醒服务与悬浮窗权限。开启「对所有非白名单应用生效」后，除系统/电话/支付与设为「必要」的应用外，打开任何第三方软件都会弹出居中大提醒卡（未单独配置默认冷静 3 秒）。")
                 Actions {
                     TextButton({ system(Settings.ACTION_ACCESSIBILITY_SETTINGS) }) {
                         Text("专注提醒服务 · " + if (perm.connected) "已连接" else "未连接")
@@ -56,22 +61,26 @@ import kotlinx.coroutines.withContext
                         Text("显示在上层 · " + if (perm.overlay) "已允许" else "未授权")
                     }
                 }
-                if (p.guard) {
+                if (guardOn) {
                     Note(when {
+                        b.data.settings.peaceActive(now) -> "安心玩免打扰中 · 剩余 ${peaceCountdown(b.data.settings.peaceUntil - now)}"
                         p.pausedUntil > now -> "还将暂停 ${duration(p.pausedUntil - now)}"
-                        !perm.ready -> "缺权限 · 暂不干预"
-                        p.rules.none { it.value.entertainment } -> "尚未选择娱乐应用"
+                        !perm.ready -> "缺权限 · 暂不拦截"
+                        !p.guardAllApps && p.rules.none { it.value.entertainment } -> "尚未选择娱乐应用"
                         else -> b.status(now)
                     })
                     OutlinedButton({ repo.preferences { it.copy(pausedUntil = if (p.pausedUntil > now) 0 else now + 30 * MINUTE) } }) {
-                        Text(if (p.pausedUntil > now) "恢复干预" else "暂停干预 30 分钟")
+                        Text(if (p.pausedUntil > now) "恢复提醒" else "暂停提醒 30 分钟")
                     }
                 }
             }
         }
         item {
             Panel("我的应用") {
-                Note("未选择的应用仅统计。必要、其他、系统和敏感应用始终放行。")
+                Note(
+                    if (p.guardAllApps) "当前对所有非白名单应用生效。将常用工具设为「必要」即可免提醒；设为高沉迷/易分心可自定义等待秒数与每日上限。"
+                    else "当前仅提醒高沉迷/易分心应用。必要、其他、系统和敏感应用始终放行。",
+                )
                 Button({ picker = true }) { Text("选择或调整应用") }
                 p.rules.forEach { (pkg, rule) ->
                     TextButton({ target = pkg }) { Text("${app.label(pkg) ?: "未安装"} · ${rule.group.label}") }
@@ -220,12 +229,14 @@ private fun inputTime(v: String) = runCatching { LocalTime.parse(v).toSecondOfDa
     val goals = book.data.settings
     val days = book.phoneDays().filter { it.closed(System.currentTimeMillis()) && it.unlocks != null && it.funSec != null }.take(7)
     var cap by remember(goals.cap) { mutableStateOf(goals.cap.toString()) }
+    var peaceCost by remember(goals.peaceCost) { mutableStateOf(goals.peaceCost.toString()) }
     var unlock by remember(goals.unlockGoal) { mutableStateOf(goals.unlockGoal?.toString().orEmpty()) }
     var funMin by remember(goals.funGoalMin) { mutableStateOf(goals.funGoalMin?.toString().orEmpty()) }
-    Panel("积分与目标") {
+    Panel("积分、安心玩与目标") {
         Toggle("启用专注积分", goals.enabled) { value -> repo.goals { it.copy(enabled = value) } }
-        Note("每累计 25 分钟 +3，满 2 小时 +5、4 小时 +10。三个目标各 +5。按上海时间结算，不扣分。")
+        Note("每累计 25 分钟 +3，满 2 小时 +5、4 小时 +10。三个目标各 +5。按上海时间结算。")
         NumberField("每日上限 0 至 500", cap) { cap = it }
+        NumberField("安心玩 30 分钟积分单价（1 至 1000，默认 40）", peaceCost) { peaceCost = it }
         if (days.size < 7) Note("首周观察 · 已有 ${days.size}/7 个完整统计日。选择娱乐应用后才可形成基准。")
         else {
             val baseU = days.sumOf { it.unlocks!! } / 7
@@ -237,10 +248,24 @@ private fun inputTime(v: String) = runCatching { LocalTime.parse(v).toSecondOfDa
             NumberField("娱乐目标分钟", funMin) { funMin = it }
             Toggle("睡前保护达标奖", goals.bedtimeGoal) { value -> repo.goals { it.copy(bedtimeGoal = value) } }
         }
-        val valid = cap.toIntOrNull() in 0..500 && (funMin.isEmpty() || funMin.toIntOrNull() in 0..1440)
-        OutlinedButton({ repo.goals { it.copy(cap = cap.toInt(), unlockGoal = unlock.toIntOrNull(), funGoalMin = funMin.toIntOrNull()) } },
-            enabled = valid && (cap.toIntOrNull() != goals.cap || unlock.toIntOrNull() != goals.unlockGoal || funMin.toIntOrNull() != goals.funGoalMin)) {
-            Text("保存上限和目标")
+        val valid = cap.toIntOrNull() in 0..500 &&
+            peaceCost.toIntOrNull() in 1..1000 &&
+            (funMin.isEmpty() || funMin.toIntOrNull() in 0..1440)
+        OutlinedButton({
+            repo.goals {
+                it.copy(
+                    cap = cap.toInt(),
+                    peaceCost = peaceCost.toInt(),
+                    unlockGoal = unlock.toIntOrNull(),
+                    funGoalMin = funMin.toIntOrNull(),
+                )
+            }
+        },
+            enabled = valid && (cap.toIntOrNull() != goals.cap ||
+                peaceCost.toIntOrNull() != goals.peaceCost ||
+                unlock.toIntOrNull() != goals.unlockGoal ||
+                funMin.toIntOrNull() != goals.funGoalMin)) {
+            Text("保存积分与安心玩设置")
         }
     }
 }

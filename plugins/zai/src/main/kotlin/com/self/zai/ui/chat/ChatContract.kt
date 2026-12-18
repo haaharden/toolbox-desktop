@@ -60,6 +60,7 @@ data class ChatActions(
     val onOpenSettings: () -> Unit,
     val onOpenToolboxSwitcher: (() -> Unit)? = null,
     val onRepairAccessibility: suspend () -> Result<Unit> = { Result.failure(UnsupportedOperationException()) },
+    val onActivateDefaultAssistant: suspend () -> Result<Boolean> = { Result.success(false) },
     val onResolveConfirmation: (callId: String, allow: Boolean) -> Unit,
 )
 

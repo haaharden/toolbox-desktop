@@ -100,5 +100,50 @@ class FocusContractTest {
         assertTrue(open.protectionElapsed(now + LIMIT))
         assertFalse(Round.start(now, 720, true).active(now + LIMIT))
         assertThrows(IllegalArgumentException::class.java) { data.copy(version = 2).checked() }
+        assertThrows(IllegalArgumentException::class.java) {
+            data.copy(settings = Goals(peaceUntil = -1)).checked()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            data.copy(settings = Goals(peaceCost = 0)).checked()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            data.copy(settings = Goals(peaceCost = 1001)).checked()
+        }
+    }
+
+    @Test fun guardAndPeaceFieldsForwardCompatAndLwwMerge() {
+        // Legacy payload missing new settings fields + unknown future fields must decode cleanly.
+        val legacyWithUnknown = """
+            {"version":1,"sessions":[],"ack":null,"days":[],
+             "settings":{"updatedAt":10,"enabled":true,"cap":60,"unlockGoal":null,"funGoalMin":null,"bedtimeGoal":false,"futureFlag":true},
+             "reviews":[],"futureTopLevel":"ignored"}
+        """.trimIndent()
+        val decoded = focusJson.decodeFromString<FocusData>(legacyWithUnknown).checked()
+        assertFalse(decoded.settings.guardEnabled)
+        assertEquals(0L, decoded.settings.peaceUntil)
+        assertEquals(40, decoded.settings.peaceCost)
+
+        // Round-trip & LWW merge of guardEnabled, peaceUntil, peaceCost.
+        val t1 = 1_797_470_000_000L
+        val enabled = decoded.copy(settings = decoded.settings.withGuardEnabled(true, t1).copy(peaceCost = 55)).checked()
+        val peace = enabled.copy(settings = enabled.settings.withPeaceExtended(t1 + 1000)).checked()
+        assertEquals(t1 + 1000 + PEACE_DURATION_MS, peace.settings.peaceUntil)
+        assertTrue(peace.settings.peaceActive(t1 + 2000))
+        assertFalse(peace.settings.peaceActive(peace.settings.peaceUntil))
+
+        // Stacking peace extends from existing peaceUntil rather than losing remaining time.
+        val stacked = peace.settings.withPeaceExtended(t1 + 5000)
+        assertEquals(peace.settings.peaceUntil + PEACE_DURATION_MS, stacked.peaceUntil)
+
+        // Early end sets peaceUntil to 0 and bumps updatedAt.
+        val ended = stacked.withPeaceEnded(t1 + 6000)
+        assertEquals(0L, ended.peaceUntil)
+        assertTrue(ended.updatedAt > stacked.updatedAt)
+
+        // Merge picks highest updatedAt settings symmetrically.
+        val a = enabled
+        val b = enabled.copy(settings = stacked)
+        assertEquals(b.settings, mergeFocus(listOf(a, b)).settings)
+        assertEquals(b.settings, mergeFocus(listOf(b, a)).settings)
     }
 }

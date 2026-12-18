@@ -8,9 +8,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
 internal const val MINUTE = 60_000L
+internal const val PEACE_DURATION_MS = 30 * MINUTE
 internal const val LIMIT = 720 * MINUTE
 internal val rewardZone: ZoneId = ZoneId.of("Asia/Shanghai")
-internal val focusJson = Json { encodeDefaults = true }
+internal val focusJson = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 internal fun Long.local(zone: ZoneId) = Instant.ofEpochMilli(this).atZone(zone)
 internal fun LocalDate.start(zone: ZoneId) = atStartOfDay(zone).toInstant().toEpochMilli()
 internal fun newKey() = UUID.randomUUID().toString()
@@ -66,7 +67,16 @@ internal data class Round(
 @Serializable internal data class Goals(
     val updatedAt: Long = 0, val enabled: Boolean = true, val cap: Int = 60,
     val unlockGoal: Int? = null, val funGoalMin: Int? = null, val bedtimeGoal: Boolean = false,
-)
+    val guardEnabled: Boolean = false, val peaceUntil: Long = 0, val peaceCost: Int = 40,
+) {
+    fun peaceActive(now: Long): Boolean = peaceUntil > now
+    fun withGuardEnabled(enabled: Boolean, now: Long): Goals =
+        copy(guardEnabled = enabled, updatedAt = maxOf(now, updatedAt + 1))
+    fun withPeaceExtended(now: Long): Goals =
+        copy(peaceUntil = maxOf(now, peaceUntil) + PEACE_DURATION_MS, updatedAt = maxOf(now, updatedAt + 1))
+    fun withPeaceEnded(now: Long): Goals =
+        copy(peaceUntil = 0L, updatedAt = maxOf(now, updatedAt + 1))
+}
 @Serializable internal data class Review(
     val id: String, val inputHash: String, val summary: String, val suggestions: List<String>, val updatedAt: Long,
 )
@@ -86,6 +96,7 @@ internal data class Round(
         require(sessions.distinctBy { it.id }.size == sessions.size && days.distinctBy { it.day }.size == days.size)
         require(reviews.distinctBy { it.id }.size == reviews.size)
         require(version == 1 && settings.cap in 0..500 && settings.updatedAt >= 0)
+        require(settings.peaceUntil >= 0 && settings.peaceCost in 1..1000)
         require((settings.unlockGoal ?: 0) >= 0 && (settings.funGoalMin ?: 0) >= 0)
         sessions.forEach {
             require(it.id.isNotBlank() && it.opId.isNotBlank() && it.revision in 1 until Int.MAX_VALUE)

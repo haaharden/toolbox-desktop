@@ -232,28 +232,85 @@ object DevicePermissionHelper {
         return ComponentName(preferred.packageName, preferred.name)
     }
 
+    fun expectedVoiceInteractionComponent(packageName: String): String =
+        "$packageName/${ZaiComponentNames.VOICE_INTERACTION_SERVICE}"
+
+    fun isAssistantBindingReady(
+        roleHeld: Boolean,
+        secureAssistant: String?,
+        secureVoiceInteraction: String?,
+        packageName: String,
+    ): Boolean {
+        val expectedFull = expectedVoiceInteractionComponent(packageName)
+        val expectedShort = "$packageName/.assistant.ZaiVoiceInteractionService"
+        val isDefault = roleHeld ||
+            secureAssistant?.trim().orEmpty().startsWith("$packageName/") ||
+            secureVoiceInteraction?.trim().orEmpty().startsWith("$packageName/")
+        val voiceHealthy = isVoiceInteractionBindingHealthy(
+            secureVoiceInteraction = secureVoiceInteraction,
+            expectedFullComponent = expectedFull,
+            expectedShortComponent = expectedShort,
+        )
+        return isDefault && voiceHealthy
+    }
+
+    fun buildShizukuActivateAssistantCommands(
+        packageName: String,
+        externalRecognitionComponent: String? = null,
+    ): List<String> {
+        val component = expectedVoiceInteractionComponent(packageName)
+        fun quote(s: String) = "'${s.replace("'", "'\"'\"'")}'"
+        return buildList {
+            add("cmd role add-role-holder android.app.role.ASSISTANT ${quote(packageName)}")
+            add(
+                "settings put secure assistant ${quote(component)} && " +
+                    "settings put secure voice_interaction_service ${quote(component)}",
+            )
+            if (!externalRecognitionComponent.isNullOrBlank() &&
+                !externalRecognitionComponent.startsWith("$packageName/")
+            ) {
+                add("settings put secure voice_recognition_service ${quote(externalRecognitionComponent)}")
+            }
+        }
+    }
+
+    /**
+     * Activates Zai as the default system digital assistant directly via `WRITE_SECURE_SETTINGS`,
+     * setting both `assistant` and `voice_interaction_service` while preserving external ASR.
+     */
+    fun activateDefaultAssistantViaSecureSettings(context: Context): Result<Unit> = runCatching {
+        require(hasWriteSecureSettings(context)) { "未授予 WRITE_SECURE_SETTINGS 权限" }
+        val component = voiceInteractionComponent(context).flattenToString()
+        val okAssist = Settings.Secure.putString(
+            context.contentResolver,
+            "assistant",
+            component,
+        )
+        val okVoice = Settings.Secure.putString(
+            context.contentResolver,
+            "voice_interaction_service",
+            component,
+        )
+        val externalAsr = resolveExternalRecognitionService(context.applicationContext)
+        ensureSystemVoiceRecognitionService(context.applicationContext, externalAsr)
+        require(okAssist && okVoice) { "系统拒绝写入默认数字助理配置" }
+    }
+
+    fun createRequestAssistantRoleIntent(context: Context): Intent? = runCatching {
+        val rm = context.getSystemService(Context.ROLE_SERVICE) as? RoleManager ?: return null
+        if (!rm.isRoleAvailable(RoleManager.ROLE_ASSISTANT) || rm.isRoleHeld(RoleManager.ROLE_ASSISTANT)) {
+            return null
+        }
+        rm.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT)
+    }.getOrNull()
+
     /**
      * Restores `Settings.Secure.voice_interaction_service` (and preserves external ASR in
      * `voice_recognition_service`) when Zai holds `WRITE_SECURE_SETTINGS`.
      */
     fun restoreVoiceInteractionServiceIfNeeded(context: Context): Result<Boolean> = runCatching {
         if (!needsVoiceInteractionRepair(context)) return@runCatching false
-        require(hasWriteSecureSettings(context)) { "未授予 WRITE_SECURE_SETTINGS 权限" }
-        val component = voiceInteractionComponent(context).flattenToString()
-        val okVoice = Settings.Secure.putString(
-            context.contentResolver,
-            "voice_interaction_service",
-            component,
-        )
-        val currentAssist = runCatching {
-            Settings.Secure.getString(context.contentResolver, "assistant").orEmpty()
-        }.getOrDefault("")
-        if (!currentAssist.startsWith("${context.packageName}/")) {
-            Settings.Secure.putString(context.contentResolver, "assistant", component)
-        }
-        val externalAsr = resolveExternalRecognitionService(context.applicationContext)
-        ensureSystemVoiceRecognitionService(context.applicationContext, externalAsr)
-        require(okVoice) { "系统拒绝写入 voice_interaction_service" }
+        activateDefaultAssistantViaSecureSettings(context).getOrThrow()
         true
     }
 
@@ -268,10 +325,18 @@ object DevicePermissionHelper {
         }
     }
 
-    fun openVoiceInputSettings(context: Context) {
+    fun openVoiceInputSettings(context: Context, showGuideToast: Boolean = true) {
         val ok = startSafe(context, Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)) ||
             startSafe(context, Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
-        if (!ok) openAppDetails(context)
+        if (!ok) {
+            openAppDetails(context)
+        } else if (showGuideToast) {
+            Toast.makeText(
+                context.applicationContext,
+                "请选择“Toolbox Next 个人助手”以恢复长按电源键呼出",
+                Toast.LENGTH_LONG,
+            ).show()
+        }
     }
 
     fun openNotificationListenerSettings(context: Context) {

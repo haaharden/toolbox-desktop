@@ -22,6 +22,7 @@ import kotlinx.serialization.json.*
     val passes: Map<String, Pass> = emptyMap(), val executing: String? = null,
     val released: Set<String> = emptySet(),
     val observedSince: Long = 0, val lastCheck: Long = 0, val lastReminder: Long = 0,
+    val unlockPassUntil: Long = 0, val lastUnlockPromptAt: Long = 0,
     val finish: Finish? = null, val migrated: Boolean = false,
 ) {
     fun current(now: Long) = data.latest()?.takeIf { it.active(now) }
@@ -75,10 +76,12 @@ internal class FocusRepository(
     private val clock = FocusAlarm(app)
     val state = MutableStateFlow(store.load() ?: FocusBook())
     val permissions = MutableStateFlow(readPermissions())
+    val rewardData get() = rewards.data
     val localOverview get() = usage.overview
     val legacy get() = settings.settings.value.focusTracker
     val cloud get() = (app as? CloudOwner)?.cloud
     private var heartbeat: Job? = null
+    private var peaceTimer: Job? = null
     private val ops = app.getSystemService(AppOpsManager::class.java)
     // Memory only. A process restart or an interruption invalidates evidence of continuous protection.
     @Volatile private var guardSince = 0L
@@ -116,8 +119,10 @@ internal class FocusRepository(
         stopped = true
         ops.stopWatchingMode(listener)
         clock.cancel()
+        peaceTimer?.cancel()
+        peaceTimer = null
         scope.cancel()
-        GuardService.instance?.clearPrompt()
+        GuardService.instance?.onScreenOff()
     }
 
     private fun save(next: FocusBook, publish: Boolean = true) {
@@ -146,6 +151,72 @@ internal class FocusRepository(
         if (r == null) b else b.copy(data = b.data.update(r.extend(minutes, now)))
     }
 
+    fun rewardBalance(): Int = rewards.data.value.availableBalance()
+
+    fun todayGuardStats(now: Long = System.currentTimeMillis()): Pair<Int, Long> {
+        val key = now.local(ZoneId.systemDefault()).toLocalDate().toString()
+        val measuredDay = state.value.measured[key]
+        val unlocksCount = maxOf(measuredDay?.unlocks ?: 0, usage.overview.value.todayUnlocks)
+        val funMs = measuredDay?.hours?.sum() ?: 0L
+        return unlocksCount to funMs
+    }
+
+    fun setGlobalGuard(enabled: Boolean) {
+        mutate { b, now ->
+            val nextSettings = b.data.settings.withGuardEnabled(enabled, now)
+            val nextPrefs = b.prefs.copy(
+                guard = enabled,
+                collect = b.prefs.collect || enabled,
+                remind = enabled,
+                pausedUntil = if (enabled) 0L else b.prefs.pausedUntil,
+            )
+            val reset = nextPrefs.collect != b.prefs.collect || nextPrefs.guard != b.prefs.guard
+            b.copy(
+                data = b.data.copy(settings = nextSettings),
+                prefs = nextPrefs,
+                observedSince = if (reset) 0L else b.observedSince,
+                passes = if (!enabled) emptyMap() else b.passes,
+                unlockPassUntil = if (!enabled) 0L else b.unlockPassUntil,
+            )
+        }
+        refresh(true)
+    }
+
+    @Synchronized fun redeemPeacePlay(nowMs: Long = System.currentTimeMillis()): Result<Long> {
+        val cost = state.value.data.settings.peaceCost.coerceIn(1, 1000)
+        val dayKey = nowMs.local(ZoneId.systemDefault()).toLocalDate().toString()
+        val redeemed = rewards.redeemPoints(
+            cost = cost,
+            title = "安心玩 30 分钟",
+            detail = "全局防沉迷免打扰 30 分钟",
+            dayKey = dayKey,
+            nowMs = nowMs,
+        )
+        if (redeemed.isFailure) return Result.failure(redeemed.exceptionOrNull()!!)
+        var nextPeaceUntil = 0L
+        mutate { b, now ->
+            val effectiveNow = maxOf(now, nowMs)
+            val nextSettings = b.data.settings.withPeaceExtended(effectiveNow)
+            nextPeaceUntil = nextSettings.peaceUntil
+            b.copy(data = b.data.copy(settings = nextSettings))
+        }
+        GuardService.instance?.clearPrompt(resetForeground = false)
+        return Result.success(nextPeaceUntil)
+    }
+
+    fun endPeacePlayEarly() {
+        mutate { b, now ->
+            if (b.data.settings.peaceUntil <= 0L) b
+            else b.copy(data = b.data.copy(settings = b.data.settings.withPeaceEnded(now)))
+        }
+        GuardService.instance?.onPeaceEnded()
+    }
+
+    fun grantUnlockPass(nowMs: Long = System.currentTimeMillis()) = mutate { b, now ->
+        val at = maxOf(now, nowMs)
+        b.copy(unlockPassUntil = at + UNLOCK_PASS_MS)
+    }
+
     fun dismiss() = mutate { b, _ -> b.copy(finish = null) }
     fun goals(edit: (Goals) -> Goals) = mutate { b, now ->
         b.copy(data = b.data.copy(settings = edit(b.data.settings).copy(updatedAt = maxOf(now, b.data.settings.updatedAt + 1))))
@@ -154,9 +225,10 @@ internal class FocusRepository(
         mutate { b, now ->
             val p = edit(b.prefs)
             val reset = p.collect != b.prefs.collect || p.periods != b.prefs.periods ||
-                p.rules != b.prefs.rules || p.guard != b.prefs.guard || p.pausedUntil != b.prefs.pausedUntil
+                p.rules != b.prefs.rules || p.guard != b.prefs.guard || p.pausedUntil != b.prefs.pausedUntil ||
+                p.guardAllApps != b.prefs.guardAllApps
             b.copy(prefs = p, observedSince = if (reset) 0 else b.observedSince,
-                passes = if (!p.guard) emptyMap() else b.passes,
+                passes = if (!p.guard && !b.data.settings.guardEnabled) emptyMap() else b.passes,
                 data = if (p.share && !b.prefs.share || p.shareApps != b.prefs.shareApps)
                     b.data.copy(days = b.measured.values.sortedBy { it.day }.map { report(it, p).copy(updatedAt = now) })
                 else b.data)
@@ -164,8 +236,12 @@ internal class FocusRepository(
         refresh(true)
     }
 
-    fun pass(pkg: String, gate: Gate, minutes: Int) = mutate { b, now ->
-        b.copy(passes = b.passes + (pkg to gate.grant(now, minutes)))
+    fun pass(pkg: String, gate: Gate, minutes: Int = 5) = mutate { b, now ->
+        val granted = gate.grant(now, minutes)
+        b.copy(
+            passes = b.passes + (pkg to granted),
+            unlockPassUntil = coordinateUnlockPass(b.unlockPassUntil, granted.until),
+        )
     }
     fun decision(pkg: String, giveUp: Boolean) = mutate { b, now ->
         val key = now.local(ZoneId.systemDefault()).toLocalDate().toString()
@@ -199,13 +275,15 @@ internal class FocusRepository(
         val p = changed.prefs
         val perm = readPermissions()
         permissions.value = perm
-        if (!perm.ready || !p.enabled(now) || p.rules != old.prefs.rules || p.periods != old.prefs.periods ||
-            p.rules.none { it.value.entertainment } || active?.resting == true) guardSince = 0
+        val guardOn = p.guardActive(data.settings, now)
+        if (!perm.ready || !guardOn || p.rules != old.prefs.rules || p.periods != old.prefs.periods ||
+            (!p.guardAllApps && p.rules.none { it.value.entertainment }) || active?.resting == true) guardSince = 0
         else if (guardSince !in 1L..now) guardSince = now
         var next = changed.copy(data = data).resolveGuard(now, perm, hasTargets =
-            active?.restrict == true && p.enabled(now) && p.rules.any { (pkg, rule) ->
-                rule.entertainment && rule.focus && app.eligible(pkg)
-            })
+            active?.restrict == true && guardOn &&
+                (p.guardAllApps || p.rules.any { (pkg, rule) ->
+                    rule.entertainment && rule.focus && app.eligible(pkg)
+                }))
         val closed = r != null && r.endedAt != null && handled?.let {
             it.id == r.id && it.endedAt == null
         } == true
@@ -244,7 +322,20 @@ internal class FocusRepository(
                 tick()
             }
         }
-        if (old.prefs != p || old.executing != next.executing || newOperation || old.passes != next.passes)
+        if (old.data.settings.peaceUntil != next.data.settings.peaceUntil || peaceTimer?.isActive != true) {
+            peaceTimer?.cancel()
+            peaceTimer = null
+            val peaceUntil = next.data.settings.peaceUntil
+            if (peaceUntil > now) {
+                peaceTimer = scope.launch {
+                    delay((peaceUntil - now + 200L).coerceAtLeast(250L))
+                    tick()
+                    GuardService.instance?.onPeaceEnded()
+                }
+            }
+        }
+        if (old.prefs != p || old.executing != next.executing || newOperation ||
+            old.passes != next.passes || old.data.settings != next.data.settings)
             GuardService.instance?.reevaluate()
     }
 
@@ -284,19 +375,36 @@ internal class FocusRepository(
     fun unlock(now: Long) {
         cloud?.checkFocus()
         val b = state.value
-        if (!b.prefs.collect || !b.prefs.remind || b.current(now)?.resting == true) return
-        unlocks.add(now)
-        while (unlocks.isNotEmpty() && unlocks.first() < now - 10 * MINUTE) unlocks.removeFirst()
-        if (b.prefs.shouldRemind(now, unlocks, briefCount, b.lastReminder)) {
-            clock.reminder(unlocks.size)
-            mutate { book, _ -> book.copy(lastReminder = now) }
-            briefCount = 0
+        val activeRound = b.current(now)
+        val guardActive = b.prefs.guardActive(b.data.settings, now)
+        if (shouldPromptOnUnlock(b.prefs, b.data.settings, now, activeRound, b.unlockPassUntil, b.lastUnlockPromptAt)) {
+            mutate { book, _ -> book.copy(lastUnlockPromptAt = now) }
+            val perm = readPermissions()
+            if (perm.overlay && perm.connected) {
+                GuardService.instance?.showUnlockReminder(renewal = false)
+            } else {
+                val (unlocksCount, funMs) = todayGuardStats(now)
+                clock.unlockGuardFallback(maxOf(unlocksCount, 1), funMs)
+            }
+        } else if (guardActive && b.unlockPassUntil > now) {
+            GuardService.instance?.scheduleUnlockRecheck(b.unlockPassUntil)
+        }
+        if (b.prefs.collect) {
+            unlocks.add(now)
+            while (unlocks.isNotEmpty() && unlocks.first() < now - 10 * MINUTE) unlocks.removeFirst()
+            if (!guardActive && b.prefs.remind && activeRound?.resting != true &&
+                b.prefs.shouldRemind(now, unlocks, briefCount, b.lastReminder)
+            ) {
+                clock.reminder(unlocks.size)
+                mutate { book, _ -> book.copy(lastReminder = now) }
+                briefCount = 0
+            }
         }
         refresh()
     }
 
     fun screenOff() {
-        GuardService.instance?.clearPrompt()
+        GuardService.instance?.onScreenOff()
         val now = System.currentTimeMillis()
         val last = unlocks.lastOrNull() ?: return
         if (now - last in 0..15_000 && readPermissions().usage) {
@@ -311,7 +419,19 @@ internal class FocusRepository(
         check()
         val now = System.currentTimeMillis()
         val merged = mergeFocus(listOf(b.data.expire(now), result)).expire(now)
-        save(b.copy(data = merged), publish = false)
+        val syncedPrefs = if (merged.settings.updatedAt > b.data.settings.updatedAt &&
+            merged.settings.guardEnabled != b.data.settings.guardEnabled
+        ) {
+            b.prefs.copy(
+                guard = merged.settings.guardEnabled,
+                collect = b.prefs.collect || merged.settings.guardEnabled,
+                remind = merged.settings.guardEnabled,
+            )
+        } else {
+            b.prefs
+        }
+        save(b.copy(data = merged, prefs = syncedPrefs), publish = false)
+        if (merged.settings.peaceActive(now)) GuardService.instance?.clearPrompt()
         // An ack is a new local operation. Never mark it as uploaded with the incoming head.
         scope.launch { delay(150); tick() }
         return state.value.projection().wire()

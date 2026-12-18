@@ -1,5 +1,9 @@
 package com.self.phonetodo.focus
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -17,6 +21,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.self.phonetodo.data.label
 import com.self.phonetodo.domain.focus.*
 import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
@@ -114,9 +121,31 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
     val selected = span.dates.flatMap { sessions[it].orEmpty() }
     val exit = { if (rules || history) { rules = false; history = false } else back() }
     BackHandler { exit() }
-    LaunchedEffect(repo) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, repo) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                now = System.currentTimeMillis()
+                repo.refresh(true)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(repo, book.data.settings.peaceUntil) {
         repo.refresh(true)
-        while (true) { delay(5_000); now = System.currentTimeMillis() }
+        var wasPeace = System.currentTimeMillis() < book.data.settings.peaceUntil
+        while (true) {
+            val peaceActive = now < book.data.settings.peaceUntil
+            delay(if (peaceActive) 1_000L else 5_000L)
+            now = System.currentTimeMillis()
+            val stillPeace = now < book.data.settings.peaceUntil
+            if (wasPeace && !stillPeace) {
+                repo.tick()
+                GuardService.instance?.onPeaceEnded()
+            }
+            wasPeace = stillPeace
+        }
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -151,6 +180,7 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
                     }
                 }
             } else LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item { GlobalGuardPanel(repo, book, perm, now) }
                 item { FocusCard(repo, repo.legacy) }
                 item {
                     Note(repo.syncLabel(now))
@@ -213,6 +243,121 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
         }
     }
     if (custom) RangeDialog(span, today, { custom = false }) { span = it; custom = false }
+}
+
+@Composable private fun GlobalGuardPanel(
+    repo: FocusRepository,
+    book: FocusBook,
+    perm: Permissions,
+    now: Long,
+) {
+    val app = repo.app
+    val rewardData by repo.rewardData.collectAsState()
+    val balance = rewardData.availableBalance()
+    val settings = book.data.settings
+    val guardOn = settings.guardEnabled || book.prefs.guard
+    val peaceActive = settings.peaceActive(now)
+    val peaceCost = settings.peaceCost.coerceIn(1, 1000)
+
+    fun openSystem(action: String, withPkg: Boolean = false) {
+        val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (withPkg) intent.data = Uri.parse("package:${app.packageName}")
+        runCatching { app.startActivity(intent) }.onFailure {
+            Toast.makeText(app, "请从系统设置手动打开此权限", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    Panel("全局防沉迷") {
+        Toggle("全局防沉迷总开关", guardOn) { enabled ->
+            repo.setGlobalGuard(enabled)
+        }
+        when {
+            !guardOn -> Note("关闭中 · 开启后解锁手机和打开软件都会在屏幕中央弹出大提醒卡。")
+            peaceActive -> Text(
+                "安心玩免打扰中 · 剩余 ${peaceCountdown(settings.peaceUntil - now)}",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.studioColors.success,
+            )
+            !perm.ready -> {
+                Text(
+                    "缺少以下权限，授权后自动生效：",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.studioColors.terracotta,
+                )
+                Actions {
+                    if (!perm.usage) {
+                        OutlinedButton({ openSystem(Settings.ACTION_USAGE_ACCESS_SETTINGS) }) {
+                            Text("授权使用情况统计")
+                        }
+                    }
+                    if (!perm.overlay) {
+                        OutlinedButton({ openSystem(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, true) }) {
+                            Text("授权悬浮窗")
+                        }
+                    }
+                    if (!perm.connected) {
+                        OutlinedButton({ openSystem(Settings.ACTION_ACCESSIBILITY_SETTINGS) }) {
+                            Text("开启专注提醒服务")
+                        }
+                    }
+                }
+            }
+            book.prefs.pausedUntil > now -> Note("临时暂停中 · 还剩 ${duration(book.prefs.pausedUntil - now)}")
+            book.prefs.guardAllApps -> Text(
+                "全局守护中（解锁与打开软件均提醒）",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.studioColors.success,
+            )
+            else -> Note("已开启（仅提醒规则页中选中的娱乐应用）")
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+        if (peaceActive) {
+            Actions {
+                FilledTonalButton(
+                    onClick = {
+                        repo.redeemPeacePlay().onSuccess {
+                            Toast.makeText(app, "已续兑 30 分钟安心玩", Toast.LENGTH_SHORT).show()
+                        }.onFailure { err ->
+                            Toast.makeText(app, err.message ?: "积分不足", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    enabled = balance >= peaceCost,
+                ) {
+                    Text("续兑 30 分钟（-${peaceCost} 分 · 余额 $balance）")
+                }
+                OutlinedButton(
+                    onClick = {
+                        repo.endPeacePlayEarly()
+                        Toast.makeText(app, "已提前结束安心玩，恢复防沉迷守护", Toast.LENGTH_SHORT).show()
+                    },
+                ) {
+                    Text("提前结束")
+                }
+            }
+        } else {
+            Button(
+                onClick = {
+                    repo.redeemPeacePlay().onSuccess {
+                        Toast.makeText(app, "已兑换 30 分钟安心玩免打扰", Toast.LENGTH_SHORT).show()
+                    }.onFailure { err ->
+                        Toast.makeText(app, err.message ?: "积分不足", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = balance >= peaceCost,
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Text("花 $peaceCost 积分安心玩 30 分钟（当前余额 $balance）")
+            }
+            if (balance < peaceCost) {
+                Note("积分不足，还差 ${peaceCost - balance} 分可兑换 30 分钟双端免打扰。")
+            }
+        }
+    }
 }
 
 @Composable private fun Bars(labels: List<String>, focus: List<Long?>, funMs: List<Long?>) {

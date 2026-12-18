@@ -45,6 +45,15 @@ internal class FocusAlarm(private val context: Context) {
     fun reminder(count: Int) = post(6303, notification().setContentTitle("先想一想要做什么")
         .setContentText("近 10 分钟已解锁 $count 次，可以先放下手机。").setTimeoutAfter(30_000).setAutoCancel(true))
 
+    fun unlockGuardFallback(unlocks: Int, funMs: Long) = post(
+        6303,
+        notification()
+            .setContentTitle("刚打开手机，现在要看什么？")
+            .setContentText("今日已解锁 $unlocks 次 · 娱乐已用 ${duration(funMs)}（授悬浮窗与专注提醒权限后可弹出大提醒卡）")
+            .setTimeoutAfter(45_000)
+            .setAutoCancel(true),
+    )
+
     fun update(round: Round?, book: FocusBook, closed: Boolean) {
         initialized = true
         cancel()
