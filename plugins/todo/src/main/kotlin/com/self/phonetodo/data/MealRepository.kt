@@ -3,6 +3,7 @@ package com.self.phonetodo.data
 import android.content.Context
 import com.self.phonetodo.core.computeMealInputDigest
 import com.self.phonetodo.domain.MealEngine
+import com.self.phonetodo.model.MEAL_CARD_PREFIX
 import com.self.phonetodo.model.MealData
 import com.self.phonetodo.model.MealRecord
 import com.self.phonetodo.model.MealType
@@ -64,15 +65,15 @@ class MealRepository internal constructor(private val mealsDir: File) {
         note: String = "",
         zone: ZoneId = ZoneId.systemDefault(),
         idOverride: String? = null,
+        textCard: Boolean = false,
     ): MealRecord {
         require(jpegBytes.isNotEmpty()) { "照片数据为空" }
         val id = MealEngine.sanitizeId(idOverride ?: UUID.randomUUID().toString().replace("-", "").take(10))
         val dateKey = MealEngine.dayKeyOf(capturedAt, zone)
-        val stem = MealEngine.buildFileStem(mealType, capturedAt, id, zone)
+        val original = MealEngine.buildFileStem(mealType, capturedAt, id, zone)
+        val stem = if (textCard) MEAL_CARD_PREFIX + original else original
         val localImageName = "$stem.jpg"
         val imageFile = File(imagesDir.apply { mkdirs() }, localImageName)
-        replaceDurably(imageFile, jpegBytes)
-
         val record = MealRecord(
             id = id,
             dateKey = dateKey,
@@ -86,12 +87,52 @@ class MealRepository internal constructor(private val mealsDir: File) {
             updatedAt = capturedAt,
         )
         synchronized(lock) {
+            // A retry from the same draft must neither replace a photo nor resurrect a deleted meal.
+            _data.value.records.firstOrNull { it.id == id }?.let { existing ->
+                check(idOverride != null && existing.deletedAt == null) { "记录已变更，请重新打开" }
+                return existing
+            }
+            replaceDurably(imageFile, jpegBytes)
             val next = _data.value.copy(records = _data.value.records + record)
             store.write(next)
             _data.value = next
         }
         onDataMutated?.invoke(record, true)
         return record
+    }
+
+    /** A card may be shared by many records after sync. Never overwrite its cached JPEG. */
+    fun attachCardPhoto(
+        mealId: String, jpegBytes: ByteArray, now: Long = System.currentTimeMillis(),
+    ): MealRecord {
+        require(jpegBytes.isNotEmpty()) { "照片数据为空" }
+        val saved = synchronized(lock) {
+            val current = _data.value
+            val row = current.records.firstOrNull { it.id == mealId && it.deletedAt == null }
+            check(row != null && row.isTextCard()) { "餐次已变更，请重新打开" }
+            val stem = row.fileStem.removePrefix(MEAL_CARD_PREFIX)
+            require(stem.matches(Regex("[a-zA-Z0-9_-]+")) && !stem.startsWith(MEAL_CARD_PREFIX))
+            val next = row.copy(
+                fileStem = stem,
+                localImageName = "attached-" + UUID.randomUUID().toString() + ".jpg",
+                uploaded = false,
+                analysis = null,
+                updatedAt = maxOf(now, row.updatedAt + 1L),
+            )
+            val data = current.copy(records = current.records.map { if (it.id == mealId) next else it })
+            val image = File(imagesDir, next.localImageName)
+            replaceDurably(image, jpegBytes)
+            try {
+                store.write(data)
+            } catch (failure: Exception) {
+                image.delete()
+                throw failure
+            }
+            _data.value = data
+            next
+        }
+        onDataMutated?.invoke(saved, true)
+        return saved
     }
 
     fun updateNote(

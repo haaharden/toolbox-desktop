@@ -40,6 +40,8 @@ data class MealAnalysis(
     val inputVersion: String? = null,
 )
 
+internal const val MEAL_CARD_PREFIX = "card-"
+
 @Serializable
 data class MealRecord(
     val id: String,
@@ -55,6 +57,7 @@ data class MealRecord(
     val updatedAt: Long = capturedAt,
     val deletedAt: Long? = null,
 ) {
+    fun isTextCard(): Boolean = fileStem.startsWith(MEAL_CARD_PREFIX)
     fun resolvedMealType(): MealType = MealType.fromKey(mealType) ?: MealType.SNACK
 }
 

@@ -30,10 +30,16 @@ class ReminderScheduler(
     private val journals: com.self.phonetodo.data.JournalRepository,
     private val settings: com.self.phonetodo.data.SettingsRepository,
     private val meals: com.self.phonetodo.data.MealRepository? = null,
+    diet: com.self.phonetodo.data.DietGuideRepository? = null,
     private val isActive: () -> Boolean,
 ) {
     private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
     private val scheduleLock = Any()
+    internal val dietNotifications = diet?.let { DietNotifications(context, it, isActive) }
+
+    internal fun rescheduleDaily() = synchronized(scheduleLock) {
+        if (isActive()) scheduleDaily(System.currentTimeMillis(), fireMissed = false)
+    }
 
     private val dailyDelivery = MutableStateFlow<AlarmDelivery?>(null)
     internal val dailySchedule = dailyDelivery.asStateFlow()
@@ -138,7 +144,9 @@ class ReminderScheduler(
         ) {
             NotificationHelper.cancelReminderNotification(context, NotificationHelper.REFLECTION_ID)
         }
-        val dailyEnabled = effectiveReflectionTime != null ||
+        val dietDue = dietNotifications?.daily(zdt, fireMissed).orEmpty()
+        val dailyEnabled = effectiveReflectionTime != null || dietDue.isNotEmpty() ||
+            dietNotifications?.hasEnabled() == true ||
             state.focusTracker.runningStartedAt != null ||
             state.focusTracker.todaySeconds > 0 ||
             state.hasAnyMealReminder() ||
@@ -184,7 +192,7 @@ class ReminderScheduler(
         val midnight = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         // A blocked channel is retried on permission changes or resume, without a wake-up loop.
         val skipDue = fireMissed || !XiaomiPermissionHelper.reminderAccess(context).allowed
-        val next = com.self.phonetodo.domain.nextDailyTrigger(due, now, midnight, skipDue)
+        val next = com.self.phonetodo.domain.nextDailyTrigger(due + dietDue, now, midnight, skipDue)
         dailyDelivery.value = scheduleTrigger(next, null, alarm)
     }
 

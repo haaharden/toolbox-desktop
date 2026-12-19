@@ -270,10 +270,20 @@ object NotificationHelper {
             addReflectionSnooze = !test,
         )
 
+    private const val DIET_NOTICE_ID = 1110
+
+    internal fun showDiet(context: Context, noticeId: String): Boolean =
+        postDaily(context, "饮食提醒", "打开注意事项查看", DIET_NOTICE_ID, "dietNotices", tag = "diet:$noticeId")
+
+    internal fun cancelDiet(context: Context, noticeId: String) {
+        context.getSystemService(NotificationManager::class.java).cancel("diet:$noticeId", DIET_NOTICE_ID)
+    }
+
     private fun postDaily(
         context: Context, title: String, body: String, id: Int, tab: String,
         reflectionDay: java.time.LocalDate? = null,
         addReflectionSnooze: Boolean = false,
+        tag: String? = null,
     ): Boolean {
         val appCtx = context.applicationContext
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -301,7 +311,7 @@ object NotificationHelper {
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
-            .setVisibility(if (reflectionDay == null) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
+            .setVisibility(if (reflectionDay == null && tag == null) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
             .setLocalOnly(false)
             .setAutoCancel(true)
             .setContentIntent(openIntent)
@@ -316,7 +326,7 @@ object NotificationHelper {
                 builder.addAction(0, "稍后提醒", snoozeIntent)
             }
         }
-        return runCatching { nm.notify(id, builder.build()) }.isSuccess
+        return runCatching { nm.notify(tag, id, builder.build()) }.isSuccess
     }
 
     fun showMealReminderNotification(

@@ -38,6 +38,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.self.phonetodo.data.MealImageProcessor
 import com.self.phonetodo.domain.MealEngine
+import com.self.phonetodo.domain.DietContext
+import com.self.phonetodo.domain.mealAt
+import com.self.phonetodo.domain.pendingDiet
+import com.self.phonetodo.data.MealRepository
+import com.self.phonetodo.data.DietGuideRepository
 import com.self.phonetodo.model.*
 import com.self.phonetodo.ui.components.CompactTimePill
 import com.self.phonetodo.ui.components.DaySelector
@@ -58,6 +63,19 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+internal class DietDeviceActions(
+    val enabled: (String) -> Boolean,
+    val setEnabled: (String, Boolean) -> Unit,
+    val event: (DietContext) -> Unit,
+)
+
+internal class DietServices(
+    val repo: DietGuideRepository,
+    val meals: MealRepository,
+    val device: DietDeviceActions,
+    val capturedAt: (String) -> Long,
+)
+
 private data class TimelineItem(val clock: String, val stamp: Long, val meal: MealRecord? = null, val symptom: Symptom? = null)
 
 @Composable
@@ -66,7 +84,7 @@ internal fun MealsScreenContent(
     onSaveSymptom: (Symptom, Boolean) -> Unit = { _, _ -> },
     mealData: MealData,
     dietGuideData: DietGuideData = DietGuideData(),
-    activeTab: Int = 0, // 0 = 记录, 1 = 菜单库, 2 = 雷区
+    activeTab: Int = 0,
     onActiveTabChange: (Int) -> Unit = {},
     onPagerProgress: (Float) -> Unit = {},
     settings: AppSettings,
@@ -78,6 +96,7 @@ internal fun MealsScreenContent(
     resolveImageFile: (MealRecord) -> File? = { null },
     onCaptureCamera: (MealType) -> Unit,
     onPickGallery: (MealType) -> Unit,
+    onAttachCardPhoto: (record: MealRecord, camera: Boolean) -> Unit = { _, _ -> },
     onUpdateNote: (mealId: String, note: String) -> Unit,
     onDeleteMeal: (mealId: String) -> Unit,
     onSetMealReminder: (MealType, String?) -> Unit,
@@ -85,15 +104,16 @@ internal fun MealsScreenContent(
     onSyncNow: (dateKey: String) -> Unit,
     onCopyDietMenu: (String) -> Unit = {},
     onQuickAddMinefield: (name: String, reaction: String, severity: String) -> Unit = { _, _, _ -> },
-    onOpenDietRecipeEditor: (DietRecipe?) -> Unit = {},
-    onOpenDietItemEditor: (DietItem?, String) -> Unit = { _, _ -> },
+    services: DietServices? = null, // Preview frames are read-only.
+    nowMillis: Long = System.currentTimeMillis(),
 ) {
     val view = LocalView.current
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
 
-    var menuSection by rememberSaveable { mutableStateOf("all") }
-    var menuQuery by rememberSaveable { mutableStateOf("") }
+    val routes = rememberSaveable { mutableStateOf(listOf<String>()) }
+    val now = Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault())
+    val ui = services?.let { rememberDietWorkspace(dietGuideData, it.repo, it.device, now, routes, onCopyDietMenu) }
     var minefieldSeverity by rememberSaveable { mutableStateOf("all") }
     var minefieldQuery by rememberSaveable { mutableStateOf("") }
 
@@ -120,14 +140,14 @@ internal fun MealsScreenContent(
     var pendingDeleteRecord by remember { mutableStateOf<MealRecord?>(null) }
     var viewerFile by remember { mutableStateOf<File?>(null) }
 
-    val clampedTab = activeTab.coerceIn(0, 2)
-    val pagerState = rememberPagerState(initialPage = clampedTab, pageCount = { 3 })
+    val clampedTab = activeTab.coerceIn(MealPage.entries.indices)
+    val pagerState = rememberPagerState(initialPage = clampedTab, pageCount = { MealPage.entries.size })
     val latestTab by rememberUpdatedState(clampedTab)
     val latestOnTabChange by rememberUpdatedState(onActiveTabChange)
     val latestOnPagerProgress by rememberUpdatedState(onPagerProgress)
 
     LaunchedEffect(pagerState) {
-        snapshotFlow { (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 2f) }
+        snapshotFlow { (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, MealPage.entries.lastIndex.toFloat()) }
             .collect { progress -> latestOnPagerProgress(progress) }
     }
     LaunchedEffect(pagerState) {
@@ -149,31 +169,25 @@ internal fun MealsScreenContent(
             beyondViewportPageCount = 1,
             modifier = Modifier.fillMaxSize(),
         ) { page ->
+            val destination = MealPage.entries[page]
+            if (destination != MealPage.RECORDS && destination != MealPage.RISKS) {
+                if (ui != null) DietCollection(destination, ui, bottomPadding)
+                return@HorizontalPager
+            }
             LazyColumn(
                 modifier = Modifier.fillMaxSize().imePadding(),
                 contentPadding = TodoPageLayout.padding(bottomPadding, top = TodoPageLayout.top),
                 verticalArrangement = Arrangement.spacedBy(TodoPageLayout.gap),
             ) {
-                when (page) {
-                    1 -> dietMenuLibraryItems(
-                        guide = dietGuideData,
-                        section = menuSection,
-                        onSectionChange = { menuSection = it },
-                        query = menuQuery,
-                        onQueryChange = { menuQuery = it },
-                        onCopyMenu = { onCopyDietMenu(buildCopyableDietMenu(dietGuideData)) },
-                        onOpenRecipeEditor = onOpenDietRecipeEditor,
-                        onOpenItemEditor = onOpenDietItemEditor,
-                    )
-
-                    2 -> dietMinefieldItems(
+                when (destination) {
+                    MealPage.RISKS -> dietMinefieldItems(
                         guide = dietGuideData,
                         severityFilter = minefieldSeverity,
                         onSeverityFilterChange = { minefieldSeverity = it },
                         query = minefieldQuery,
                         onQueryChange = { minefieldQuery = it },
                         onQuickAdd = onQuickAddMinefield,
-                        onOpenItemEditor = onOpenDietItemEditor,
+                        onOpenItemEditor = { item, kind -> ui?.edit(item, kind) },
                     )
 
                     else -> {
@@ -186,6 +200,7 @@ internal fun MealsScreenContent(
                             )
                         }
 
+                        if (ui != null && isToday && ui.data.pendingDiet(now).isNotEmpty()) item(key = "timed_notices") { NoticePrompt(ui) }
                         item(key = "meals_action_bar") {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -260,8 +275,12 @@ internal fun MealsScreenContent(
                                     isToday = isToday,
                                     resolveImageFile = resolveImageFile,
                                     onSetReminderTime = { onSetMealReminder(mealType, it) },
-                                    onCaptureCamera = { onCaptureCamera(mealType) },
-                                    onPickGallery = { onPickGallery(mealType) },
+                                    onCaptureCamera = {
+                                        if (record.isTextCard()) onAttachCardPhoto(record, true) else onCaptureCamera(mealType)
+                                    },
+                                    onPickGallery = {
+                                        if (record.isTextCard()) onAttachCardPhoto(record, false) else onPickGallery(mealType)
+                                    },
                                     onRetrySync = { onSyncNow(selectedDateKey) },
                                     onEditNote = { editingNoteRecord = it },
                                     onDeleteRecord = { pendingDeleteRecord = it },
@@ -284,22 +303,31 @@ internal fun MealsScreenContent(
             editing = null
         }, close = { editing = null })
     }
-    if (choosingMeal) AlertDialog(
-        onDismissRequest = { choosingMeal = false },
-        title = { Text("记饮食 · $selectedDateKey") },
-        text = {
-            Column {
-                (MealType.MAIN_MEALS + MealType.SNACK).forEach { type ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(type.label, Modifier.weight(1f))
-                        TextButton(onClick = { choosingMeal = false; kind = "全部"; onCaptureCamera(type) }) { Text("拍照") }
-                        TextButton(onClick = { choosingMeal = false; kind = "全部"; onPickGallery(type) }) { Text("相册") }
-                    }
-                }
+    if (ui != null) DietOverlays(ui, routes, services.meals, selectedDateKey, services.capturedAt) { day ->
+        kind = "全部"
+        onSelectDateKey(day)
+        onActiveTabChange(MealPage.RECORDS.ordinal)
+    }
+    if (choosingMeal && ui != null) {
+        var selected by rememberSaveable { mutableStateOf(mealAt(now.toLocalTime())) }
+        var foods by rememberSaveable { mutableStateOf(listOf<String>()) }
+        var selecting by remember { mutableStateOf(false) }
+        DietSheet("记饮食 · $selectedDateKey", { choosingMeal = false }) {
+            MealTypeChoices(selected) { selected = it }
+            if (isToday) NoticePrompt(ui, DietContext("record", selected, itemIds = foods.filter { it in ui.library.items }.toSet()))
+            DietStrip {
+                Button({ choosingMeal = false; kind = "全部"; onCaptureCamera(selected) }) { Text("拍照") }
+                OutlinedButton({ choosingMeal = false; kind = "全部"; onPickGallery(selected) }) { Text("相册") }
             }
-        },
-        confirmButton = { TextButton(onClick = { choosingMeal = false }) { Text("取消") } },
-    )
+            TextButton({ selecting = true }) { Text("选择用料查看关联提醒") }
+            DietHint(foods.mapNotNull { ui.library.items[it]?.name }.joinToString("、"))
+            TextButton({ choosingMeal = false; onActiveTabChange(MealPage.RECIPES.ordinal) }) { Text("从食谱记录") }
+        }
+        if (selecting) FoodPicker(ui, "选择用料", foods.toSet(), close = { selecting = false }) {
+            foods = it.toList()
+            selecting = false
+        }
+    }
 
     editingNoteRecord?.let { target ->
         var noteText by remember(target.id) { mutableStateOf(target.note) }
@@ -309,9 +337,9 @@ internal fun MealsScreenContent(
             text = {
                 OutlinedTextField(
                     value = noteText,
-                    onValueChange = { if (it.length <= 240 || it.length < noteText.length) noteText = it },
+                    onValueChange = { noteText = it },
                     supportingText = {
-                        Text(if (noteText.length > 240) "原备注超过 240 字，可逐步删减。" else "${noteText.length} / 240")
+                        Text("${noteText.length} 字")
                     },
                     placeholder = { Text("例如：少油无蒜、加了一个水煮蛋…") },
                     minLines = 2,
@@ -515,7 +543,7 @@ private fun MealRecordBody(
                 if (thumbnail != null) {
                     Image(
                         bitmap = thumbnail!!.asImageBitmap(),
-                        contentDescription = "${record.resolvedMealType().label}照片",
+                        contentDescription = if (record.isTextCard()) "文字记餐，未附餐照" else "${record.resolvedMealType().label}照片",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -566,7 +594,8 @@ private fun MealRecordBody(
                 }
 
                 if (showAddActions) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (record.isTextCard()) DietHint("补照将更新这条记录")
+                    DietStrip {
                         MealChip(
                             label = "补拍",
                             icon = Icons.Rounded.CameraAlt,

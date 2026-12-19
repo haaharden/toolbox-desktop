@@ -108,8 +108,6 @@ import com.self.phonetodo.domain.editedField
 import com.self.phonetodo.domain.isReflectionPromptDueNow
 import com.self.phonetodo.domain.reflectionPending
 import com.self.phonetodo.domain.ReminderCalculator
-import com.self.phonetodo.model.DietItem
-import com.self.phonetodo.model.DietRecipe
 import com.self.phonetodo.model.MainTab
 import com.self.phonetodo.model.RewardRule
 import com.self.phonetodo.model.MealType
@@ -139,8 +137,8 @@ import com.self.phonetodo.ui.components.LocalEditorDraftFlushRegistry
 import com.self.phonetodo.ui.components.StudioSlidingSegmentedBar
 import com.self.phonetodo.ui.components.TodoHaptics
 import com.self.phonetodo.ui.importer.ImportScreen
-import com.self.phonetodo.ui.meals.DietItemEditorSheet
-import com.self.phonetodo.ui.meals.DietRecipeEditorSheet
+import com.self.phonetodo.ui.meals.DietDeviceActions
+import com.self.phonetodo.ui.meals.DietServices
 import com.self.phonetodo.ui.meals.MealSettingsSheet
 import com.self.phonetodo.ui.meals.MealsScreenContent
 import com.self.phonetodo.ui.plan.PlanDeleteConfirmDialog
@@ -225,6 +223,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         validate("thoughts.json", com.self.phonetodo.model.ThoughtData.serializer())
         validate("journals.json", com.self.phonetodo.model.JournalData.serializer())
         validate("symptoms/symptoms.json", com.self.phonetodo.model.SymptomData.serializer())
+        validate("diet/diet-guide.json", com.self.phonetodo.model.DietGuideData.serializer())
         validate("meals/meals.json", com.self.phonetodo.model.MealData.serializer())
         validate("articles/articles.json", com.self.phonetodo.model.ArticleData.serializer())
     }
@@ -365,6 +364,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
 
     private var hasOverlayPermState by mutableStateOf(false)
     private var requestedReflectionDay by mutableStateOf<String?>(null)
+    private var requestedNotices by mutableStateOf(false)
     private var requestedTabState by mutableStateOf<MainTab?>(null)
     private var requestedOverlayState by mutableStateOf<OverlayPage?>(null)
     private var requestedTodoIdState by mutableStateOf<String?>(null)
@@ -462,7 +462,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         dietGuideRepository = DietGuideRepository(app)
         usageRepository = UsageRepository(app)
         focus = FocusRepository(app, rewardRepository, usageRepository, settingsRepository)
-        reminderScheduler = ReminderScheduler(app, todoRepository, journalRepository, settingsRepository, mealRepository) { runtime.active }
+        reminderScheduler = ReminderScheduler(app, todoRepository, journalRepository, settingsRepository, mealRepository, dietGuideRepository) { runtime.active }
         unlockBannerController = UnlockBannerController(
             context = app,
             usageRepository = usageRepository,
@@ -509,6 +509,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         }
         dietGuideRepository.onDataMutated = changed@{ triggerSync ->
             if (!runtime.active) return@changed
+            reminderScheduler.rescheduleDaily()
             if (triggerSync) cloud?.edited("diet")
         }
 
@@ -593,7 +594,8 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
                 requestedTabState = MainTab.PLANS
                 matched = true
             }
-            "meals", "diet" -> {
+            "meals", "diet", "dietNotices" -> {
+                requestedNotices = tabExtra == "dietNotices"
                 requestedTabState = MainTab.MEALS
                 matched = true
             }
@@ -849,7 +851,8 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
                 requestedTab = requestedTabState,
                 requestedReflectionDay = requestedReflectionDay,
                 onReflectionDayConsumed = { day -> if (requestedReflectionDay == day) requestedReflectionDay = null },
-                onRequestedTabConsumed = { requestedTabState = null },
+                requestedNotices = requestedNotices,
+                onRequestedTabConsumed = { requestedTabState = null; requestedNotices = false },
                 requestedOverlay = requestedOverlayState,
                 onRequestedOverlayConsumed = { requestedOverlayState = null },
                 requestedTodoId = requestedTodoIdState,
@@ -877,6 +880,7 @@ private fun TodoPluginRoot(
     requestedTab: MainTab?,
     requestedReflectionDay: String?,
     onReflectionDayConsumed: (String) -> Unit,
+    requestedNotices: Boolean,
     onRequestedTabConsumed: () -> Unit,
     requestedOverlay: OverlayPage?,
     onRequestedOverlayConsumed: () -> Unit,
@@ -921,6 +925,7 @@ private fun TodoPluginRoot(
     var articleReaderOpen by remember { mutableStateOf(false) }
     var selectedMealDate by rememberSaveable { mutableStateOf(PlannerEngine.todayDayKey()) }
     var lastObservedMealToday by remember { mutableStateOf(PlannerEngine.todayDayKey()) }
+    var pendingCaptureCardId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCaptureMealKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCaptureFilePath by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCaptureDateKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -951,11 +956,6 @@ private fun TodoPluginRoot(
     var pendingDeletePlan by remember { mutableStateOf<Plan?>(null) }
 
     var showMealSettingsSheet by remember { mutableStateOf(false) }
-    var showDietRecipeSheet by remember { mutableStateOf(false) }
-    var editingDietRecipe by remember { mutableStateOf<DietRecipe?>(null) }
-    var showDietItemSheet by remember { mutableStateOf(false) }
-    var editingDietItem by remember { mutableStateOf<DietItem?>(null) }
-    var defaultDietItemKind by remember { mutableStateOf("ingredient") }
     var showBotCommandSheet by remember { mutableStateOf(false) }
 
     var activeViewedDay by remember { mutableStateOf(PlannerEngine.todayDayKey()) }
@@ -1067,13 +1067,15 @@ private fun TodoPluginRoot(
         type: MealType,
         targetDate: String,
         fallbackError: String,
+        cardId: String?,
         onSavedCleanup: (() -> Unit)? = null,
         compress: () -> Result<ByteArray>,
     ) {
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 compress().mapCatching { bytes ->
-                    plugin.mealRepository.addCapturedMeal(
+                    if (cardId != null) plugin.mealRepository.attachCardPhoto(cardId, bytes)
+                    else plugin.mealRepository.addCapturedMeal(
                         mealType = type,
                         jpegBytes = bytes,
                         capturedAt = resolveMealCapturedAt(targetDate),
@@ -1095,6 +1097,8 @@ private fun TodoPluginRoot(
         val path = pendingCaptureFilePath
         val type = MealType.fromKey(pendingCaptureMealKey) ?: MealType.SNACK
         val targetDate = pendingCaptureDateKey ?: todayKey
+        val cardId = pendingCaptureCardId
+        pendingCaptureCardId = null
         pendingCaptureFilePath = null
         pendingCaptureMealKey = null
         pendingCaptureDateKey = null
@@ -1103,7 +1107,8 @@ private fun TodoPluginRoot(
             saveMealCapture(
                 type = type,
                 targetDate = targetDate,
-                fallbackError = "处理照片失败",
+                fallbackError = if (cardId == null) "处理照片失败" else "补照失败，请检查原记录后重试",
+                cardId = cardId,
                 onSavedCleanup = { runCatching { file.delete() } },
             ) {
                 MealImageProcessor.compressFile(file)
@@ -1118,16 +1123,18 @@ private fun TodoPluginRoot(
     ) { uri ->
         val type = MealType.fromKey(pendingCaptureMealKey) ?: MealType.SNACK
         val targetDate = pendingCaptureDateKey ?: todayKey
+        val cardId = pendingCaptureCardId
+        pendingCaptureCardId = null
         pendingCaptureMealKey = null
         pendingCaptureDateKey = null
         if (uri != null) {
-            saveMealCapture(type, targetDate, "读取相册照片失败") {
+            saveMealCapture(type, targetDate, if (cardId == null) "读取相册照片失败" else "补照失败，请检查原记录后重试", cardId) {
                 MealImageProcessor.compressUri(activity, uri)
             }
         }
     }
 
-    fun launchMealCamera(mealType: MealType, targetDateKey: String = selectedMealDate) {
+    fun launchMealCamera(mealType: MealType, targetDateKey: String = selectedMealDate, cardId: String? = null) {
         val dir = File(activity.cacheDir, "camera").apply { mkdirs() }
         val file = File(dir, "meal_${mealType.key}_${System.currentTimeMillis()}.jpg")
         val uriResult = runCatching {
@@ -1138,6 +1145,7 @@ private fun TodoPluginRoot(
             Toast.makeText(activity, "无法初始化相机缓存路径，请改用相册选择", Toast.LENGTH_SHORT).show()
             return
         }
+        pendingCaptureCardId = cardId
         pendingCaptureMealKey = mealType.key
         pendingCaptureFilePath = file.absolutePath
         pendingCaptureDateKey = targetDateKey
@@ -1145,6 +1153,7 @@ private fun TodoPluginRoot(
             mealCameraLauncher.launch(uri)
         }.onFailure {
             pendingCaptureMealKey = null
+            pendingCaptureCardId = null
             pendingCaptureFilePath = null
             pendingCaptureDateKey = null
             runCatching { file.delete() }
@@ -1152,13 +1161,15 @@ private fun TodoPluginRoot(
         }
     }
 
-    fun launchMealGallery(mealType: MealType, targetDateKey: String = selectedMealDate) {
+    fun launchMealGallery(mealType: MealType, targetDateKey: String = selectedMealDate, cardId: String? = null) {
+        pendingCaptureCardId = cardId
         pendingCaptureMealKey = mealType.key
         pendingCaptureDateKey = targetDateKey
         runCatching {
             mealGalleryLauncher.launch("image/*")
         }.onFailure {
             pendingCaptureMealKey = null
+            pendingCaptureCardId = null
             pendingCaptureDateKey = null
             Toast.makeText(activity, "无法打开系统相册", Toast.LENGTH_SHORT).show()
         }
@@ -1200,8 +1211,6 @@ private fun TodoPluginRoot(
         editingPlanDraft = null
         pendingDeletePlan = null
         showMealSettingsSheet = false
-        showDietRecipeSheet = false
-        showDietItemSheet = false
         showBotCommandSheet = false
         reschedulingTodo = null
         if (!keepActiveTodo) {
@@ -1215,6 +1224,7 @@ private fun TodoPluginRoot(
         if (requestedTab != null) {
             flushAndDismissEditors()
             currentTab = requestedTab
+            if (requestedTab == MainTab.MEALS) mealsActiveTab = if (requestedNotices) com.self.phonetodo.ui.meals.MealPage.NOTICES.ordinal else 0
             if (requestedTab == MainTab.THOUGHTS) thoughtSubTab = 0
             overlayPage = OverlayPage.NONE
             if (requestedTab == MainTab.TODOS) {
@@ -1231,6 +1241,7 @@ private fun TodoPluginRoot(
             flushAndDismissEditors()
             currentTab = MainTab.MEALS
             overlayPage = OverlayPage.NONE
+            mealsActiveTab = 0
             selectedMealDate = todayKey
             val targetType = requestedMealCapture
             onRequestedMealCaptureConsumed()
@@ -1276,7 +1287,7 @@ private fun TodoPluginRoot(
         }
     }
 
-    val anyEditorOpen = showTodoEditor || showThoughtEditor || showRewardEditor || showMealSettingsSheet || showDietRecipeSheet || showDietItemSheet || showBotCommandSheet || editingPlanDraft != null
+    val anyEditorOpen = showTodoEditor || showThoughtEditor || showRewardEditor || showMealSettingsSheet || showBotCommandSheet || editingPlanDraft != null
     BackHandler(enabled = overlayPage == OverlayPage.NONE && !anyEditorOpen && currentTab != MainTab.TODOS) {
         currentTab = MainTab.TODOS
     }
@@ -1339,10 +1350,6 @@ private fun TodoPluginRoot(
                     direct != null && direct in weekSet
                 }
             }
-            val menuTotalCount = remember(dietGuideData) {
-                dietGuideData.activeRecipes().size + dietGuideData.activeIngredients().size + dietGuideData.activeSeasonings().size
-            }
-            val minefieldTotalCount = remember(dietGuideData) { dietGuideData.activeMinefields().size }
             val selectedDayMealCount = remember(mealData, symptomData, selectedMealDate) {
                 mealData.recordsForDate(selectedMealDate).size + symptomData.records.count { it.deletedAt == null && it.occurredAt.take(10) == selectedMealDate }
             }
@@ -1362,9 +1369,12 @@ private fun TodoPluginRoot(
                     todoPagerProgress = todoPagerProgress,
                     leafPlanCount = leafPlanCount,
                     canAddPlanLeaf = true,
-                    selectedDayMealCount = selectedDayMealCount,
-                    menuTotalCount = menuTotalCount,
-                    minefieldTotalCount = minefieldTotalCount,
+                    mealCounts = remember(dietGuideData, selectedDayMealCount) {
+                        with(dietGuideData) {
+                            listOf(selectedDayMealCount, activeIngredients().size, activeSeasonings().size,
+                                activeRecipes().size, activeNotices().size, activeMinefields().size)
+                        }
+                    },
                     mealsPagerProgress = mealsPagerProgress,
                     activeThoughtCount = activeThoughts.size,
                     activeArticleCount = activeArticles.size,
@@ -1518,6 +1528,10 @@ private fun TodoPluginRoot(
                         resolveImageFile = { plugin.mealRepository.imageFileFor(it) },
                         onCaptureCamera = { mealType -> launchMealCamera(mealType, selectedMealDate) },
                         onPickGallery = { mealType -> launchMealGallery(mealType, selectedMealDate) },
+                        onAttachCardPhoto = { record, camera ->
+                            if (camera) launchMealCamera(record.resolvedMealType(), record.dateKey, record.id)
+                            else launchMealGallery(record.resolvedMealType(), record.dateKey, record.id)
+                        },
                         onUpdateNote = { mealId, note ->
                             plugin.mealRepository.updateNote(mealId, note)
                         },
@@ -1527,36 +1541,38 @@ private fun TodoPluginRoot(
                         onSetMealReminder = ::setMealReminderTime,
                         onOpenSettings = { showMealSettingsSheet = true },
                         onSyncNow = {
-                            if (drive?.active("meals") != true) host.openToolboxSettings()
-                            else if (!isMealSyncing) scope.launch {
+                            if (listOf("meals", "diet", "symptoms").none { drive?.active(it) == true }) host.openToolboxSettings()
+                            else if (!isMealSyncing && drive != null) scope.launch {
                                 isMealSyncing = true
                                 try { drive.sync() } finally { isMealSyncing = false }
                             }
                         },
                         onCopyDietMenu = { text ->
                             val clipboard = activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("安全饮食菜单", text))
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("饮食清单", text))
                             Toast.makeText(activity, "已复制", Toast.LENGTH_SHORT).show()
                         },
                         onQuickAddMinefield = { name, reaction, severity ->
                             plugin.dietGuideRepository.saveItem(
-                                kind = "minefield",
-                                name = name,
-                                safety = "avoid",
-                                severity = severity,
-                                reaction = reaction,
+                                com.self.phonetodo.model.DietItem(
+                                    id = com.self.phonetodo.data.newDietId("dit"), kind = "minefield",
+                                    name = name, safety = "avoid", severity = severity, reaction = reaction,
+                                ),
                             )
                             Toast.makeText(activity, "已保存", Toast.LENGTH_SHORT).show()
                         },
-                        onOpenDietRecipeEditor = { target ->
-                            editingDietRecipe = target
-                            showDietRecipeSheet = true
+                        services = remember(plugin, coordinator) {
+                            val device = requireNotNull(plugin.reminderScheduler.dietNotifications)
+                            DietServices(
+                                plugin.dietGuideRepository, plugin.mealRepository,
+                                DietDeviceActions(device::enabled, { id, enabled ->
+                                    device.setEnabled(id, enabled)
+                                    plugin.reminderScheduler.rescheduleDaily()
+                                }, device::event),
+                                { date -> coordinator.resolveMealCapturedAt(date) },
+                            )
                         },
-                        onOpenDietItemEditor = { target, kind ->
-                            editingDietItem = target
-                            defaultDietItemKind = kind
-                            showDietItemSheet = true
-                        },
+                        nowMillis = nowMillis,
                     )
 
                     MainTab.REFLECTIONS -> com.self.phonetodo.ui.journal.ReflectionsScreen(
@@ -2260,51 +2276,6 @@ private fun TodoPluginRoot(
                 openCloud = host::openToolboxSettings,
                 onSetMealReminder = ::setMealReminderTime,
                 onDismiss = { showMealSettingsSheet = false },
-            )
-        }
-
-        if (showDietRecipeSheet) {
-            DietRecipeEditorSheet(
-                recipe = editingDietRecipe,
-                onDismiss = { showDietRecipeSheet = false },
-                onSave = { id, name, mealTags, safety, safePortion, ingredients, seasonings, steps, note, pinned ->
-                    plugin.dietGuideRepository.saveRecipe(
-                        id = id,
-                        name = name,
-                        mealTags = mealTags,
-                        safety = safety,
-                        safePortion = safePortion,
-                        ingredients = ingredients,
-                        seasonings = seasonings,
-                        steps = steps,
-                        note = note,
-                        pinned = pinned,
-                    )
-                },
-                onDelete = { plugin.dietGuideRepository.deleteRecipe(it) },
-            )
-        }
-
-        if (showDietItemSheet) {
-            DietItemEditorSheet(
-                item = editingDietItem,
-                defaultKind = defaultDietItemKind,
-                onDismiss = { showDietItemSheet = false },
-                onSave = { id, kind, name, category, safety, safeAmount, reaction, severity, note, pinned ->
-                    plugin.dietGuideRepository.saveItem(
-                        id = id,
-                        kind = kind,
-                        name = name,
-                        category = category,
-                        safety = safety,
-                        safeAmount = safeAmount,
-                        reaction = reaction,
-                        severity = severity,
-                        note = note,
-                        pinned = pinned,
-                    )
-                },
-                onDelete = { plugin.dietGuideRepository.deleteItem(it) },
             )
         }
 

@@ -12,4 +12,5 @@ dependencies {
 
 tasks.withType<Test>().configureEach {
   inputs.dir(layout.projectDirectory.dir("contract/golden")).withPathSensitivity(PathSensitivity.RELATIVE)
+  inputs.file(layout.projectDirectory.file("contract/drive/diet.json")).withPathSensitivity(PathSensitivity.RELATIVE)
 }

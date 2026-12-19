@@ -1,9 +1,7 @@
 package com.self.phonetodo.data
 
 import android.content.Context
-import com.self.phonetodo.model.DietGuideData
-import com.self.phonetodo.model.DietItem
-import com.self.phonetodo.model.DietRecipe
+import com.self.phonetodo.model.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,144 +43,83 @@ class DietGuideRepository internal constructor(private val dietDir: File) {
         onDataMutated?.invoke(false)
     }
 
-    fun saveRecipe(
-        id: String? = null,
-        name: String,
-        mealTags: List<String>,
-        safety: String,
-        safePortion: String,
-        ingredients: List<String>,
-        seasonings: List<String>,
-        steps: String,
-        note: String,
-        pinned: Boolean,
-        now: Long = System.currentTimeMillis(),
-    ): DietRecipe {
-        val cleanName = name.trim()
-        require(cleanName.isNotEmpty()) { "请填写菜谱名称" }
-        val cleanTags = mealTags.filter { it in setOf("breakfast", "lunch", "dinner", "snack") }.distinct()
-        val cleanSafety = if (safety == "caution") "caution" else "safe"
-        val saved = synchronized(lock) {
+    // Editors carry the version they displayed. A sync during editing must not silently undo a deletion.
+    private fun <T> mutate(block: (DietGuideData) -> Pair<DietGuideData, T>): T {
+        val result = synchronized(lock) {
             val current = _data.value
-            val existing = id?.let { target -> current.recipes.firstOrNull { it.id == target && it.deletedAt == null } }
-            val stamp = maxOf(now, (existing?.updatedAt ?: 0L) + 1L)
-            val row = DietRecipe(
-                id = existing?.id ?: ("rcp_" + UUID.randomUUID().toString().replace("-", "").take(16)),
-                name = cleanName,
-                mealTags = cleanTags,
-                safety = cleanSafety,
-                safePortion = safePortion.trim(),
-                ingredients = ingredients.map { it.trim() }.filter { it.isNotEmpty() },
-                seasonings = seasonings.map { it.trim() }.filter { it.isNotEmpty() },
-                steps = steps.replace("\r\n", "\n").trim(),
-                note = note.replace("\r\n", "\n").trim(),
-                pinned = pinned,
-                createdAt = existing?.createdAt ?: stamp,
-                updatedAt = stamp,
-                deletedAt = null,
-            )
-            val nextList = if (existing != null) {
-                current.recipes.map { if (it.id == existing.id) row else it }
-            } else {
-                listOf(row) + current.recipes
-            }
-            val next = current.copy(recipes = nextList)
+            val (next, value) = block(current)
+            if (current == next) return value
             store.write(next)
             _data.value = next
-            row
+            value
         }
         onDataMutated?.invoke(true)
-        return saved
+        return result
     }
 
-    fun deleteRecipe(recipeId: String, now: Long = System.currentTimeMillis()): Boolean {
-        val changed = synchronized(lock) {
-            val current = _data.value
-            val existing = current.recipes.firstOrNull { it.id == recipeId && it.deletedAt == null } ?: return false
-            val stamp = maxOf(now, existing.updatedAt + 1L)
-            val next = current.copy(
-                recipes = current.recipes.map {
-                    if (it.id == recipeId) it.copy(updatedAt = stamp, deletedAt = stamp) else it
-                },
-            )
-            store.write(next)
-            _data.value = next
-            true
-        }
-        if (changed) onDataMutated?.invoke(true)
-        return changed
+    private fun <T : DietEntity> List<T>.upsert(
+        draft: T, now: Long, stamp: (created: Long, updated: Long) -> T,
+    ): Pair<List<T>, T> {
+        val old = firstOrNull { it.id == draft.id }
+        check(old?.deletedAt == null && (old?.updatedAt ?: 0) == draft.updatedAt && draft.deletedAt == null)
+        val updated = maxOf(now, draft.updatedAt + 1)
+        val row = stamp(old?.createdAt ?: updated, updated)
+        row.checkValid()
+        return (if (old == null) this + row else map { if (it.id == row.id) row else it }) to row
     }
 
-    fun saveItem(
-        id: String? = null,
-        kind: String,
-        name: String,
-        category: String = "",
-        safety: String = "safe",
-        safeAmount: String = "",
-        reaction: String = "",
-        severity: String = "low",
-        note: String = "",
-        pinned: Boolean = false,
-        now: Long = System.currentTimeMillis(),
-    ): DietItem {
-        val cleanName = name.trim()
-        require(cleanName.isNotEmpty()) { "请填写名称" }
-        val cleanKind = if (kind in setOf("ingredient", "seasoning", "minefield")) kind else "ingredient"
-        val cleanSafety = when {
-            cleanKind == "minefield" -> "avoid"
-            safety in setOf("safe", "caution", "avoid") -> safety
-            else -> "safe"
+    fun saveRecipe(draft: DietRecipe, now: Long = System.currentTimeMillis()): DietRecipe = mutate { data ->
+        require(draft.name.isNotBlank())
+        val (rows, saved) = data.recipes.upsert(draft, now) { created, updated ->
+            draft.copy(name = draft.name.trim(), createdAt = created, updatedAt = updated)
         }
-        val cleanSeverity = if (severity in setOf("high", "medium", "low")) severity else if (cleanKind == "minefield") "high" else "low"
-        val saved = synchronized(lock) {
-            val current = _data.value
-            val existing = id?.let { target -> current.items.firstOrNull { it.id == target && it.deletedAt == null } }
-            val stamp = maxOf(now, (existing?.updatedAt ?: 0L) + 1L)
-            val row = DietItem(
-                id = existing?.id ?: ("dit_" + UUID.randomUUID().toString().replace("-", "").take(16)),
-                kind = cleanKind,
-                name = cleanName,
-                category = category.trim(),
-                safety = cleanSafety,
-                safeAmount = safeAmount.trim(),
-                reaction = reaction.replace("\r\n", "\n").trim(),
-                severity = cleanSeverity,
-                note = note.replace("\r\n", "\n").trim(),
-                pinned = pinned,
-                createdAt = existing?.createdAt ?: stamp,
-                updatedAt = stamp,
-                deletedAt = null,
-            )
-            val nextList = if (existing != null) {
-                current.items.map { if (it.id == existing.id) row else it }
-            } else {
-                listOf(row) + current.items
+        data.copy(recipes = rows) to saved
+    }
+
+    fun saveItem(draft: DietItem, now: Long = System.currentTimeMillis()): DietItem = mutate { data ->
+        require(draft.name.isNotBlank())
+        val (rows, saved) = data.items.upsert(draft, now) { created, updated ->
+            draft.copy(name = draft.name.trim(), safety = if (draft.kind == "minefield") "avoid" else draft.safety,
+                createdAt = created, updatedAt = updated)
+        }
+        data.copy(items = rows) to saved
+    }
+
+    fun saveNotice(draft: DietNotice, now: Long = System.currentTimeMillis()): DietNotice = mutate { data ->
+        val (rows, saved) = data.notices.upsert(draft, now) { created, updated ->
+            draft.copy(text = draft.text.trim(), createdAt = created, updatedAt = updated)
+        }
+        data.copy(notices = rows) to saved
+    }
+
+    fun delete(target: DietEntity, now: Long = System.currentTimeMillis()) = mutate { data ->
+        val stamp = maxOf(now, target.updatedAt + 1)
+        val next = when (target) {
+            is DietItem -> {
+                check(target in data.items)
+                data.copy(items = data.items.map { if (it == target) it.copy(deletedAt = stamp, updatedAt = stamp) else it })
             }
-            val next = current.copy(items = nextList)
-            store.write(next)
-            _data.value = next
-            row
+            is DietRecipe -> {
+                check(target in data.recipes)
+                data.copy(recipes = data.recipes.map { if (it == target) it.copy(deletedAt = stamp, updatedAt = stamp) else it })
+            }
+            is DietNotice -> {
+                check(target in data.notices)
+                data.copy(notices = data.notices.map { if (it == target) it.copy(deletedAt = stamp, updatedAt = stamp) else it })
+            }
+            else -> error("只读")
         }
-        onDataMutated?.invoke(true)
-        return saved
+        next to Unit
     }
 
-    fun deleteItem(itemId: String, now: Long = System.currentTimeMillis()): Boolean {
-        val changed = synchronized(lock) {
-            val current = _data.value
-            val existing = current.items.firstOrNull { it.id == itemId && it.deletedAt == null } ?: return false
-            val stamp = maxOf(now, existing.updatedAt + 1L)
-            val next = current.copy(
-                items = current.items.map {
-                    if (it.id == itemId) it.copy(updatedAt = stamp, deletedAt = stamp) else it
-                },
-            )
-            store.write(next)
-            _data.value = next
-            true
-        }
-        if (changed) onDataMutated?.invoke(true)
-        return changed
+    fun confirm(notice: DietNotice, dateKey: String, type: MealType, now: Long = System.currentTimeMillis()) = mutate { data ->
+        check(notice in data.notices && notice.enabled && notice.deletedAt == null)
+        require(notice.frequency != "selected" || type.key in notice.mealTags)
+        val row = DietCheck(notice.id, dateKey, notice.checkMeal(type), now)
+        row.checkValid()
+        if (data.isConfirmed(notice, dateKey, type)) data to false
+        else data.copy(checks = data.checks + row) to true
     }
 }
+
+internal fun newDietId(prefix: String) = prefix + "_" + UUID.randomUUID().toString().replace("-", "")

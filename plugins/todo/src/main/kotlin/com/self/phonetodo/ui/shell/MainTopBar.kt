@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import com.self.phonetodo.ui.meals.MealPageTabs
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,9 +46,7 @@ internal data class TopBarState(
     val todoPagerProgress: Float,
     val leafPlanCount: Int,
     val canAddPlanLeaf: Boolean,
-    val selectedDayMealCount: Int,
-    val menuTotalCount: Int,
-    val minefieldTotalCount: Int,
+    val mealCounts: List<Int>,
     val mealsPagerProgress: Float,
     val activeThoughtCount: Int,
     val activeArticleCount: Int,
@@ -77,7 +77,7 @@ internal fun TodoMainTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .then(if (state.currentTab == MainTab.MEALS) Modifier.heightIn(min = 44.dp) else Modifier.height(44.dp))
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -204,20 +204,10 @@ internal fun TodoMainTopBar(
             }
 
             MainTab.MEALS -> {
-                StudioSlidingSegmentedBar(
-                    progress = state.mealsPagerProgress,
-                    tabs = listOf(
-                        "记录" to state.selectedDayMealCount,
-                        "菜单" to state.menuTotalCount,
-                        "雷区" to state.minefieldTotalCount,
-                    ),
-                    onSelectTab = { idx ->
-                        TodoHaptics.tick(view)
-                        onSelectMealsTab(idx)
-                    },
-                    compact = true,
-                    modifier = Modifier.weight(1f),
-                )
+                MealPageTabs(state.mealsPagerProgress, state.mealCounts, Modifier.weight(1f)) { idx ->
+                    TodoHaptics.tick(view)
+                    onSelectMealsTab(idx)
+                }
             }
 
             MainTab.THOUGHTS -> {

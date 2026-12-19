@@ -6,7 +6,7 @@ const val DIET_GUIDE_VERSION = 1
 
 @Serializable
 data class DietRecipe(
-    val id: String,
+    override val id: String,
     val name: String,
     val mealTags: List<String> = emptyList(),
     val safety: String = "safe",
@@ -16,14 +16,15 @@ data class DietRecipe(
     val steps: String = "",
     val note: String = "",
     val pinned: Boolean = false,
-    val createdAt: Long = 0L,
-    val updatedAt: Long = createdAt,
-    val deletedAt: Long? = null,
-)
+    override val createdAt: Long = 0L,
+    override val updatedAt: Long = createdAt,
+    override val deletedAt: Long? = null,
+    val extra: DietRecipeExtra? = null,
+) : DietEntity
 
 @Serializable
 data class DietItem(
-    val id: String,
+    override val id: String,
     val kind: String = "ingredient", // "ingredient" | "seasoning" | "minefield"
     val name: String,
     val category: String = "",
@@ -33,17 +34,27 @@ data class DietItem(
     val severity: String = "low", // "high" | "medium" | "low"
     val note: String = "",
     val pinned: Boolean = false,
-    val createdAt: Long = 0L,
-    val updatedAt: Long = createdAt,
-    val deletedAt: Long? = null,
-)
+    override val createdAt: Long = 0L,
+    override val updatedAt: Long = createdAt,
+    override val deletedAt: Long? = null,
+    val extra: DietItemExtra? = null,
+) : DietEntity
 
 @Serializable
 data class DietGuideData(
     val version: Int = DIET_GUIDE_VERSION,
     val recipes: List<DietRecipe> = emptyList(),
     val items: List<DietItem> = emptyList(),
+    val notices: List<DietNotice> = emptyList(),
+    val checks: List<DietCheck> = emptyList(),
+    val manuals: List<DietManual> = emptyList(),
 ) {
+    fun activeNotices(): List<DietNotice> = notices.filter { it.deletedAt == null }
+        .sortedWith(compareByDescending<DietNotice> { it.pinned }.thenByDescending { it.important }
+            .thenByDescending { it.updatedAt }.thenBy { it.id })
+
+    fun activeManuals() = manuals.filter { it.deletedAt == null }.sortedByDescending { it.updatedAt }
+
     fun activeRecipes(): List<DietRecipe> = recipes
         .filter { it.deletedAt == null }
         .sortedWith(compareByDescending<DietRecipe> { it.pinned }.thenByDescending { it.updatedAt })
@@ -80,9 +91,10 @@ internal fun dietMealTagLabel(tag: String): String = when (tag) {
 }
 
 internal fun dietSafetyLabel(safety: String): String = when (safety) {
-    "safe" -> "安全常吃"
-    "caution" -> "限量尝试"
-    "avoid" -> "雷区避开"
+    "pending" -> "待确认"
+    "safe" -> "耐受"
+    "caution" -> "谨慎"
+    "avoid" -> "避免"
     else -> safety
 }
 
@@ -92,4 +104,5 @@ internal fun dietSeverityLabel(severity: String): String = when (severity) {
     else -> "轻度注意"
 }
 
-internal fun isValidDietId(id: String): Boolean = id.matches(Regex("^[a-zA-Z0-9_-]{1,64}$"))
+private val dietIdPattern = Regex("^[a-zA-Z0-9_-]{1,64}$")
+internal fun isValidDietId(id: String): Boolean = id.matches(dietIdPattern)
