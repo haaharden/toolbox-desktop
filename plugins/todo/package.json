@@ -1,6 +1,6 @@
 {
   "name": "@toolbox/plugin-todo",
-  "version": "0.1.35",
+  "version": "0.1.36",
   "private": true,
   "type": "module",
   "exports": {
@@ -9,8 +9,8 @@
     "./ui": "./src/ui/index.tsx"
   },
   "dependencies": {
-    "@toolbox/sdk": "0.1.35",
-    "@toolbox/ui": "0.1.35"
+    "@toolbox/sdk": "0.1.36",
+    "@toolbox/ui": "0.1.36"
   },
   "peerDependencies": { "react": "^19.0.0" }
 }

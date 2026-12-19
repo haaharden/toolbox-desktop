@@ -92,6 +92,7 @@ if (cmd === 'pending') {
   const idx = doc.records.findIndex(r => r.id === mealId && r.deletedAt === null)
   if (idx < 0) throw Error(`Active meal not found: ${mealId}`)
   const rec = doc.records[idx]
+  if (!rec.hash || rec.fileStem?.startsWith('card-')) throw Error('请先补充餐照')
   const now = Date.now()
   const analysis = {
     version: 1,

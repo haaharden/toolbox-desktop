@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { CloudFiles, PluginHostContext } from '@toolbox/sdk'
+import { MealReminders } from '../plugins/todo/src/meals/main/reminders'
+import { pendingPhoto } from '../plugins/todo/src/meals/shared'
 import { MealStore } from '../plugins/todo/src/meals/main'
 import { decode, details, merge } from '../plugins/todo/src/meals/main/model'
 import type { Meal, MealData } from '../plugins/todo/src/meals/shared'
@@ -204,6 +206,7 @@ it('deduplicates a confirmed text card, keeps it out of photo analysis and resum
       expect(JSON.parse(result.stdout).map((m:Meal) => m.id)).toEqual(pending ? [card.requestId] : [])
     }
     expect(run('tools/toolbox-ctl.mjs','precheck-all').status).toEqual(pending ? 0 : 1)
+    expect(JSON.parse(run('tools/toolbox-ctl.mjs','summary').stdout).meals.pendingCount).toBe(pending ? 1 : 0)
   }
   checkQueue(false)
   expect(post).not.toHaveBeenCalled()
@@ -267,3 +270,115 @@ if (exchange) it('round trips production Android card, attached photo and stale 
     console.log('Android card → photo → stale card: 1 meal, 2 hashes verified, pending 0 → 1 → 1 in both CLIs, one mocked Webhook')
   } finally { await a.store.stop() }
 }, 30_000)
+
+it('offers only the current three meals, ignores deleted or card rows, and requires an explicit choice', async () => {
+  const a = await device()
+  vi.useFakeTimers({toFake:['Date']})
+  try {
+    const at = (hour:number) => new Date(2026,11,11,hour)
+    vi.setSystemTime(at(12))
+    for (const [hour,kind] of [[4,null],[5,'breakfast'],[10,'breakfast'],[11,'lunch'],[15,'lunch'],
+      [16,'dinner'],[20,'dinner'],[21,null],[23,null]] as const)
+      expect(pendingPhoto([], '', at(hour))?.meal ?? null).toBe(kind)
+    const token = '2026-12-11:lunch'
+    const base = {...capture,capturedAt:at(12).getTime(),mealType:'lunch',card:true}
+    await a.store.save(base)
+    await a.store.save({...base,note:'另一条'})
+    const rows = await a.list()
+    expect(pendingPhoto(rows,'',at(12))?.cards).toHaveLength(2)
+    expect(pendingPhoto(rows,token,at(12))).toBeNull()
+    const jpeg = Buffer.from([255,216,3,255,217]).toString('base64')
+    const edit = { ...base,card:false,jpeg,photoKey:token }
+    a.store.canAttach = () => true
+    await expect(a.store.save(edit)).rejects.toThrow(/状态已变化/)
+    const selected = { ...rows[1],jpeg,photoKey:token }
+    a.store.canAttach = () => false
+    await expect(a.store.save(selected)).rejects.toThrow(/状态已变化/)
+    a.store.canAttach = () => true
+    vi.setSystemTime(at(16))
+    await expect(a.store.save(selected)).rejects.toThrow(/状态已变化/)
+    vi.setSystemTime(at(13))
+    await a.store.save(selected)
+    const after = await a.list()
+    expect(after).toHaveLength(2)
+    expect(pendingPhoto(after,'',at(13))).toBeNull()
+    expect(after.find(m => m.id === selected.id)).toMatchObject({note:selected.note,capturedAt:selected.capturedAt})
+    expect(pendingPhoto(after.map(m => ({...m,deletedAt:2})),'',at(13))?.cards).toHaveLength(0)
+    expect(pendingPhoto(after,token,new Date(2026,11,12,13))?.cards).toHaveLength(0)
+    await expect(a.store.save({...rows[0],jpeg,photoKey:token})).rejects.toThrow(/状态已变化/)
+  } finally { vi.useRealTimers(); await a.store.stop() }
+})
+
+it('keeps notification opt-in and skip local, de-duplicates, rechecks late clicks, sync, work mode and restart', async () => {
+  const a = await device(), b = await device(), cloud = drive()
+  const at = (day:number,hour:number) => new Date(2026,11,day,hour)
+  let now = at(11,8), work = false
+  const notify = vi.fn<PluginHostContext['notify']>(), dismiss = vi.fn(), focus = vi.fn()
+  const pickImage = vi.fn(async () => ({ type:'image/jpeg',bytes: new Uint8Array([1,2,3]) }))
+  const ctx = {...a.ctx, notify, dismissNotifications:dismiss, window:{focusPlugin:focus, pickImage}} as unknown as PluginHostContext
+  const file = join(a.dataDir,'photo-local.json')
+  const make = () => new MealReminders(ctx,file,a.list,()=>work,()=>now)
+  let alerts = make()
+  try {
+    await alerts.start()
+    expect(notify).not.toHaveBeenCalled()
+    await alerts.set(true)
+    alerts.refresh()
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledOnce())
+    expect(focus).not.toHaveBeenCalled()
+    expect(notify.mock.calls[0]![0].body).toBe('该记录这一餐了，点击选择餐照。')
+    await alerts.skip('2026-12-11:breakfast')
+    notify.mock.calls[0]![0].onClick!()
+    expect(dismiss).toHaveBeenCalledWith(new Set(['meals:photo:2026-12-11:breakfast']))
+    await alerts.stop()
+    expect(focus).not.toHaveBeenCalled()
+    alerts = make()
+    await alerts.start()
+    expect((await alerts.current())?.due).toBeNull()
+    now = at(11,12)
+    work = true
+    alerts.refresh()
+    expect(await alerts.current()).toBeNull()
+    work = false
+    alerts.refresh()
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(2))
+    expect(focus).not.toHaveBeenCalled()
+    const before = dismiss.mock.calls.length
+    a.store.onChange = () => alerts.refresh()
+    await b.store.save({...capture,capturedAt:now.getTime(),mealType:'lunch'})
+    const remote = await b.sync([],cloud)
+    await a.sync([remote],cloud)
+    await vi.waitFor(() => expect(dismiss.mock.calls.length).toBeGreaterThan(before))
+    notify.mock.calls[1]![0].onClick!()
+    expect((await alerts.current())?.due).toBeNull()
+    now = at(11,18)
+    alerts.refresh()
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(3))
+    now = at(12,8)
+    notify.mock.calls[2]![0].onClick!()
+    alerts.refresh()
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(4))
+    expect(focus).not.toHaveBeenCalled()
+    notify.mock.calls[3]![0].onClick!()
+    await vi.waitFor(() => expect(focus).toHaveBeenCalledOnce())
+    const pick = (key:string, notes = false) => alerts.pickPhoto(key, async () => notes)
+    expect(await pick('2026-12-11:dinner')).toBeNull()
+    const key = '2026-12-12:breakfast'
+    expect(await pick(key)).toMatchObject({type:'image/jpeg'})
+    expect(await pick(key)).toBeNull()
+    expect(pickImage).toHaveBeenCalledOnce()
+    now = at(12,12)
+    alerts.refresh()
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(5))
+    notify.mock.calls[4]![0].onClick!()
+    await vi.waitFor(() => expect(focus).toHaveBeenCalledTimes(2))
+    expect(await pick('2026-12-12:lunch',true)).toBeNull()
+    expect(pickImage).toHaveBeenCalledOnce()
+    await alerts.stop()
+    alerts = make()
+    await alerts.start()
+    await alerts.set(false)
+    expect(notify).toHaveBeenCalledTimes(5)
+    expect(JSON.stringify(await a.adapter.snapshot())).not.toMatch(/skipped|sent|enabled/)
+  } finally { await alerts.stop(); await a.store.stop(); await b.store.stop() }
+})

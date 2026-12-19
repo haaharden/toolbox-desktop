@@ -11,16 +11,12 @@ import {
   dietSeverityLabels,
   type DietGuideData,
   type DietItem,
-  type DietItemKind,
   type DietMealTag,
   type DietRecipe, type RecipeExtra, type Part, type DietView, recipeParts, partLabel, tolerance,
-  type DietSafety,
   type DietSeverity,
 } from '../shared'
 
 const MEAL_TAGS: DietMealTag[] = ['breakfast', 'lunch', 'dinner', 'snack']
-const INGREDIENT_CATS = ['主食', '蛋白', '蔬菜', '水果', '饮品'] as const
-const SEASONING_CATS = ['油类', '基础咸鲜', '香料/葱姜', '酱汁'] as const
 const MINEFIELD_CATS = ['高硫', '高FODMAP', '辛辣刺激', '重油重盐', '发酵/酱料', '乳糖/麸质', '习惯'] as const
 
 const pillBtn = 'cursor-pointer rounded-full border border-solid px-2.5 py-0.5 font-[inherit] text-[12px] transition-colors'
@@ -260,23 +256,17 @@ function RecipeDialog({
 
 function DietItemDialog({
   item,
-  defaultKind,
   invoke,
   close,
   onSaved,
 }: Pick<PluginUIProps, 'invoke'> & {
   item?: DietItem
-  defaultKind: DietItemKind
   close: () => void
   onSaved: () => void
 }) {
-  const kind = item?.kind ?? defaultKind
-  const [pending, setPending] = useState(item ? tolerance(item) === '待确认' : kind !== 'minefield')
-  const [pairing, setPairing] = useState(item?.extra?.pairing ?? '')
-  const [usage, setUsage] = useState(item?.extra?.usage ?? '')
+  const kind = 'minefield'
   const [name, setName] = useState(item?.name ?? '')
   const [category, setCategory] = useState(item?.category ?? '')
-  const [safety, setSafety] = useState<DietSafety>(item?.safety ?? (defaultKind === 'minefield' ? 'avoid' : 'caution'))
   const [severity, setSeverity] = useState<DietSeverity>(item?.severity ?? 'high')
   const [safeAmount, setSafeAmount] = useState(item?.safeAmount ?? '')
   const [reaction, setReaction] = useState(item?.reaction ?? '')
@@ -286,7 +276,7 @@ function DietItemDialog({
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [error, setError] = useState('')
 
-  const catPresets = kind === 'ingredient' ? INGREDIENT_CATS : kind === 'seasoning' ? SEASONING_CATS : MINEFIELD_CATS
+  const catPresets = MINEFIELD_CATS
 
   async function submit() {
     if (!name.trim() || busy) return
@@ -298,9 +288,8 @@ function DietItemDialog({
         kind,
         name: name.trim(),
         category: category.trim(),
-        safety: kind === 'minefield' ? 'avoid' : safety,
-        severity: kind === 'minefield' ? severity : item?.severity ?? 'low',
-        extra: kind === 'minefield' ? item?.extra : {pending,pairing,usage,base:item?.extra?.base ?? ''},
+        safety: 'avoid',
+        severity,
         safeAmount: safeAmount.trim(),
         reaction: reaction.trim(),
         note: note.trim(),
@@ -332,7 +321,7 @@ function DietItemDialog({
 
   const title = item
     ? `编辑${dietItemKindLabels[kind]}`
-    : kind === 'minefield' ? '记录饮食雷区' : `新增${dietItemKindLabels[kind]}`
+    : '记录饮食雷区'
 
   return <>
     <Dialog open size="md" title={title} onClose={() => { if (!busy) close() }}
@@ -355,12 +344,12 @@ function DietItemDialog({
         <div className="grid gap-3 min-[460px]:grid-cols-[minmax(0,1fr)_170px]">
           <label className="grid gap-1 text-[12.5px] font-semibold text-[var(--tb-text)]">名称
             <Input autoFocus required value={name} onChange={e => setName(e.currentTarget.value)}
-              placeholder={kind === 'minefield' ? '如：大白菜、深色酱油、辣椒' : kind === 'seasoning' ? '如：茶油、细盐、姜片' : '如：白米饭、鲈鱼、胡萝卜'} />
+              placeholder={'如：大白菜、深色酱油、辣椒'} />
           </label>
           <label className="grid gap-1 text-[12.5px] font-semibold text-[var(--tb-text)]">
-            {kind === 'minefield' ? '耐受上限（可选）' : '参考量'}
+            {'耐受上限（可选）'}
             <Textarea rows={1} autoGrow value={safeAmount} onChange={e => setSafeAmount(e.currentTarget.value)}
-              placeholder={kind === 'minefield' ? '如：0（完全禁食）' : '如：150g / 1茶匙'} />
+              placeholder={'如：0（完全禁食）'} />
           </label>
         </div>
 
@@ -376,44 +365,27 @@ function DietItemDialog({
           </div>
         </div>
 
-        {kind === 'minefield' ? <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-[12px] font-semibold text-[var(--tb-muted)]">风险等级</span>
           {(['high', 'medium', 'low'] as const).map(sv => <button key={sv} type="button" onClick={() => setSeverity(sv)}
             className={pillBtn + ' ' + (severity === sv ? severityStyle(sv) + ' font-semibold' : chipIdle)}>
             {dietSeverityLabels[sv]}
           </button>)}
         </div>
-          : <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[12px] font-semibold text-[var(--tb-muted)]">个人耐受</span>
-            {(['pending','safe','caution','avoid'] as const).map(sf => <button key={sf} type="button"
-              onClick={() => { setPending(sf === 'pending'); setSafety(sf === 'pending' ? 'caution' : sf) }}
-              className={pillBtn + ' ' + ((pending ? 'pending' : safety) === sf ? chipActive : chipIdle)}>
-              {sf === 'pending' ? '待确认' : dietSafetyLabels[sf]}
-            </button>)}
-          </div>}
-        {kind !== 'minefield' && <>
-          <label className="grid gap-1 text-[13px]">原文搭配与可选条件
-            <Textarea rows={2} autoGrow value={pairing} onChange={e => setPairing(e.currentTarget.value)} />
-          </label>
-          <label className="grid gap-1 text-[13px]">用法
-            <Textarea rows={2} autoGrow value={usage} onChange={e => setUsage(e.currentTarget.value)} />
-          </label>
-        </>}
-
-        {(kind === 'minefield' || safety !== 'safe' || reaction) && <label className="grid gap-1 text-[12.5px] font-semibold text-[var(--tb-text)]">
-          {kind === 'minefield' ? '触发反应 / 雷区原因' : '过量提示 / 反应'}
+        <label className="grid gap-1 text-[12.5px] font-semibold text-[var(--tb-text)]">
+          {'触发反应 / 雷区原因'}
           <Textarea rows={2} autoGrow value={reaction} onChange={e => setReaction(e.currentTarget.value)}
-            placeholder={kind === 'minefield' ? '记录自己的体验或需要留意的情形' : '如：超过半碗容易反流'} />
-        </label>}
+            placeholder={'记录自己的体验或需要留意的情形'} />
+        </label>
 
         <label className="grid gap-1 text-[12.5px] font-semibold text-[var(--tb-text)]">
-          {kind === 'minefield' ? '替代方案 / 备注' : '备注'}
+          {'替代方案 / 备注'}
           <Textarea rows={1} autoGrow value={note} onChange={e => setNote(e.currentTarget.value)}
-            placeholder={kind === 'minefield' ? '如：用冬瓜/胡萝卜替代；用白灼替代红烧' : '购买/处理注意'} />
+            placeholder={'如：用冬瓜/胡萝卜替代；用白灼替代红烧'} />
         </label>
 
         <Checkbox checked={pinned} onChange={e => setPinned(e.currentTarget.checked)}>
-          {kind === 'minefield' ? '置顶为首要红线' : '收藏'}
+          {'置顶为首要红线'}
         </Checkbox>
       </div>
     </Dialog>
@@ -431,17 +403,14 @@ export function DietMenuLibrary(props: Pick<PluginUIProps, 'invoke'> & {
 }) {
   const { guide, invoke, toast, onChanged } = props
   const [recipe, setRecipe] = useState<DietRecipe | 'new'>()
-  const [item, setItem] = useState<{ item?: DietItem; kind: DietItemKind }>()
   async function copy() {
     try { await navigator.clipboard.writeText(buildCopyableMenu(guide)); toast?.('已复制菜单与个人雷区') }
     catch { toast?.('请检查剪贴板权限') }
   }
   return <>
-    <Library {...props} editRecipe={setRecipe} editItem={setItem} copy={copy} />
+    <Library {...props} editRecipe={setRecipe} copy={copy} />
     {recipe && <RecipeDialog recipe={recipe === 'new' ? undefined : recipe} guide={guide}
       invoke={invoke} close={() => setRecipe(undefined)} onSaved={onChanged} />}
-    {item && <DietItemDialog item={item.item} defaultKind={item.kind}
-      invoke={invoke} close={() => setItem(undefined)} onSaved={onChanged} />}
   </>
 }
 
@@ -556,7 +525,7 @@ export function DietMinefieldView({
         </button>)}
       </div>}
 
-    {editing && <DietItemDialog item={editing === 'new' ? undefined : editing} defaultKind="minefield"
+    {editing && <DietItemDialog item={editing === 'new' ? undefined : editing}
       invoke={invoke} close={() => setEditing(null)} onSaved={onChanged} />}
   </div>
 }

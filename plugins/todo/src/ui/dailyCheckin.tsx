@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import type { MutableRefObject } from 'react'
 import { Button, Input } from '@toolbox/ui'
 import {
@@ -12,7 +12,8 @@ import {
   STRENGTH_TARGET_DAYS,
 } from '../contracts/dailyCheckins'
 import type { ExerciseDayOverride, WeeklyExerciseProgress } from '../contracts/dailyCheckins'
-import type { Snapshot } from '../model'
+import type { DailyReflectionCheckin, Snapshot } from '../model'
+import { useWritingDraft, WritingStatus } from './writing'
 import { Icon } from './icons'
 import { formatMonthDay, muted, quiet } from './shared'
 import type { Call } from './shared'
@@ -185,16 +186,17 @@ export function WeeklyExerciseHint({ state, onOpenReflection }: { state: Snapsho
   )
 }
 
-export interface DailyCheckinDraft {
-  breathSeverity: number | null
-  aerobicMinutes: number | null
-  strengthDone: boolean | null
+export interface DailyCheckinController {
+  saveDraft: (ensureRecord?: boolean) => Promise<boolean>
 }
 
-export interface DailyCheckinController {
-  getDraft: () => DailyCheckinDraft
-  saveDraft: () => Promise<void>
-}
+const checkinFields = (row?: DailyReflectionCheckin | null) => ({
+  breathSeverity: row?.breathSeverity ?? null,
+  aerobicText: row?.aerobicMinutes?.toString() ?? '',
+  strengthDone: row?.strengthDone ?? null,
+})
+const minutes = (text: string) => text.trim() && Number.isFinite(Number(text))
+  ? Math.max(0, Math.min(1440, Math.round(Number(text)))) : null
 
 export function DailyCheckinCard({
   state,
@@ -214,42 +216,16 @@ export function DailyCheckinCard({
   controllerRef?: MutableRefObject<DailyCheckinController | null>
 }) {
   const stored = activeCheckinForDate(state.docs.journals.dailyCheckins, date)
-  const stamp = stored ? `${stored.id}:${stored.updatedAt}:${stored.completedAt ?? ''}` : 'none'
-  const [breath, setBreath] = useState<number | null>(stored?.breathSeverity ?? null)
-  const [aerobicText, setAerobicText] = useState<string>(
-    stored?.aerobicMinutes !== null && stored?.aerobicMinutes !== undefined ? String(stored.aerobicMinutes) : '',
-  )
-  const [strength, setStrength] = useState<boolean | null>(stored?.strengthDone ?? null)
   const [completing, setCompleting] = useState(false)
-  const [syncedDate, setSyncedDate] = useState(date)
-  const [syncedStamp, setSyncedStamp] = useState(stamp)
-  const pendingWrites = useRef(0)
-
-  if (date !== syncedDate) {
-    pendingWrites.current = 0
-    setSyncedDate(date)
-    setSyncedStamp(stamp)
-    setBreath(stored?.breathSeverity ?? null)
-    setAerobicText(stored?.aerobicMinutes !== null && stored?.aerobicMinutes !== undefined ? String(stored.aerobicMinutes) : '')
-    setStrength(stored?.strengthDone ?? null)
-  } else if (stamp !== syncedStamp && pendingWrites.current === 0) {
-    setSyncedStamp(stamp)
-    setBreath(stored?.breathSeverity ?? null)
-    setAerobicText(stored?.aerobicMinutes !== null && stored?.aerobicMinutes !== undefined ? String(stored.aerobicMinutes) : '')
-    setStrength(stored?.strengthDone ?? null)
-  }
-
-  useEffect(() => {
-    setCompleting(false)
-  }, [date])
-
-  const parsedAerobic: number | null = (() => {
-    const trimmed = aerobicText.trim()
-    if (!trimmed) return null
-    const n = Number(trimmed)
-    if (!Number.isFinite(n) || n < 0) return null
-    return Math.max(0, Math.min(1440, Math.round(n)))
-  })()
+  const writing = useWritingDraft('checkin:' + date, { stamp: stored?.updatedAt ?? 0, value: checkinFields(stored) }, async patch => {
+    const { aerobicText, ...fields } = patch
+    const saved = await call('saveDailyCheckin', {
+      dateKey: date, ...fields, ...(aerobicText === undefined ? {} : { aerobicMinutes: minutes(aerobicText) }),
+    }, 'inline') as DailyReflectionCheckin
+    return { value: checkinFields(saved), stamp: saved.updatedAt }
+  })
+  const { breathSeverity: breath, aerobicText, strengthDone: strength } = writing.value
+  const parsedAerobic = minutes(aerobicText)
 
   const liveOverride: ExerciseDayOverride = {
     dateKey: date,
@@ -260,68 +236,28 @@ export function DailyCheckinCard({
   const isToday = date === state.today
   const completed = isDailyReflectionCompleted(state.docs.journals, date)
 
-  const commit = async (
-    next: { breathSeverity: number | null; aerobicMinutes: number | null; strengthDone: boolean | null; complete?: boolean },
-    message?: string,
-  ) => {
-    pendingWrites.current += 1
-    if (next.complete) setCompleting(true)
-    try {
-      await call('saveDailyCheckin', { dateKey: date, ...next })
-      if (message) toast?.(message)
-    } catch { /* RPC wrapper displays toast */ }
-    finally {
-      pendingWrites.current = Math.max(0, pendingWrites.current - 1)
-      if (next.complete) setCompleting(false)
-    }
+  const commit = (patch: Partial<ReturnType<typeof checkinFields>>) => {
+    writing.change(patch, false)
+    void writing.flush()
   }
-
-  const pickBreath = (level: number | null) => {
-    setBreath(level)
-    void commit({ breathSeverity: level, aerobicMinutes: parsedAerobic, strengthDone: strength })
-  }
-
-  const adjustAerobic = (delta: number) => {
-    const base = parsedAerobic ?? 0
-    const next = Math.max(0, Math.min(1440, base + delta))
-    setAerobicText(String(next))
-    void commit({ breathSeverity: breath, aerobicMinutes: next, strengthDone: strength })
-  }
-
-  const setAerobicExact = (value: number | null) => {
-    setAerobicText(value === null ? '' : String(value))
-    void commit({ breathSeverity: breath, aerobicMinutes: value, strengthDone: strength })
-  }
-
-  const pickStrength = (value: boolean | null) => {
-    setStrength(value)
-    void commit({ breathSeverity: breath, aerobicMinutes: parsedAerobic, strengthDone: value })
-  }
-
+  const pickBreath = (breathSeverity: number | null) => commit({ breathSeverity })
+  const setAerobicExact = (value: number | null) => commit({ aerobicText: value?.toString() ?? '' })
+  const adjustAerobic = (delta: number) => setAerobicExact(Math.max(0, Math.min(1440, (parsedAerobic ?? 0) + delta)))
+  const pickStrength = (strengthDone: boolean | null) => commit({ strengthDone })
   const flushAerobicInput = () => {
-    const trimmed = aerobicText.trim()
-    if (!trimmed) {
-      if (stored?.aerobicMinutes !== null && stored?.aerobicMinutes !== undefined) {
-        void commit({ breathSeverity: breath, aerobicMinutes: null, strengthDone: strength })
-      }
-      return
-    }
-    const n = Math.max(0, Math.min(1440, Math.round(Number(trimmed))))
-    if (!Number.isFinite(n)) {
-      setAerobicText(stored?.aerobicMinutes != null ? String(stored.aerobicMinutes) : '')
-      return
-    }
-    setAerobicText(String(n))
-    if (stored?.aerobicMinutes !== n) {
-      void commit({ breathSeverity: breath, aerobicMinutes: n, strengthDone: strength })
-    }
+    const current = writing.value.aerobicText
+    const normalized = minutes(current)?.toString() ?? ''
+    if (normalized !== current) writing.change({ aerobicText: normalized }, false)
+    return writing.flush()
   }
-
-  const completeToday = () => {
-    void commit(
-      { breathSeverity: breath, aerobicMinutes: parsedAerobic, strengthDone: strength, complete: true },
-      completed ? '已保存今日反思修改' : '已完成今日反思',
-    )
+  const completeToday = async () => {
+    setCompleting(true)
+    try {
+      if (!await flushAerobicInput()) return
+      await call('saveDailyCheckin', { dateKey: date, complete: true })
+      toast?.(completed ? '已保存今日反思修改' : '已完成今日反思')
+    } catch { /* The RPC reports explicit completion errors. */ }
+    finally { setCompleting(false) }
   }
 
   const snoozeToday = () => {
@@ -331,23 +267,16 @@ export function DailyCheckinCard({
       .finally(() => setCompleting(false))
   }
 
-  if (controllerRef) {
-    controllerRef.current = {
-      getDraft: () => ({
-        breathSeverity: breath,
-        aerobicMinutes: parsedAerobic,
-        strengthDone: strength,
-      }),
-      saveDraft: async () => {
-        const nextText = parsedAerobic === null ? '' : String(parsedAerobic)
-        if (nextText !== aerobicText) setAerobicText(nextText)
-        await commit({
-          breathSeverity: breath,
-          aerobicMinutes: parsedAerobic,
-          strengthDone: strength,
-        })
-      },
-    }
+  if (controllerRef) controllerRef.current = {
+    saveDraft: async ensureRecord => {
+      if (!await flushAerobicInput()) return false
+      // The unanswered-topics guard also used to persist a blank, unfinished check-in.
+      if (ensureRecord && !writing.source.stamp) {
+        try { await call('saveDailyCheckin', { dateKey: date }) }
+        catch { return false }
+      }
+      return true
+    },
   }
 
   const pillClass = (active: boolean, tone: 'default' | 'success' = 'default') =>
@@ -360,11 +289,13 @@ export function DailyCheckinCard({
 
   return (
     <section
+      {...writing.composition}
       data-daily-checkin={date}
       aria-label="每日状态与运动记录"
       className={'grid min-w-0 gap-3 ' + (compact ? 'px-0 py-1' : 'px-5 py-4')}
     >
       <WeeklyExerciseBar progress={progress} compact={compact} />
+      <WritingStatus draft={writing} />
 
       <div className="grid min-w-0 gap-3 rounded-[11px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)]/55 p-3.5">
         {/* Breath severity */}
@@ -448,9 +379,9 @@ export function DailyCheckinCard({
                 placeholder="未填"
                 value={aerobicText}
                 className="!w-[78px] !py-1 text-center !text-[13px] tabular-nums"
-                onChange={e => setAerobicText(e.currentTarget.value)}
+                onChange={e => writing.change({ aerobicText: e.currentTarget.value }, false)}
                 onBlur={flushAerobicInput}
-                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); flushAerobicInput() } }}
+                onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void flushAerobicInput() } }}
               />
               <Button tone="neutral" data-aerobic-inc-15 disabled={completing} className="!min-h-7 !px-2 !text-[12px] tabular-nums" onClick={() => adjustAerobic(15)}>
                 +15

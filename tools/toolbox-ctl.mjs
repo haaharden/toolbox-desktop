@@ -17,6 +17,10 @@ const journalsFile = join(dataDir, 'journals.json')
 const thoughtsFile = join(dataDir, 'thoughts.json')
 const rewardsFile = join(dataDir, 'rewards.json')
 const mealsDir = join(dataDir, 'meals')
+function pendingMeal(row) {
+  return row.deletedAt === null && !row.fileStem?.startsWith('card-') && !row.analysis &&
+    row.hash && existsSync(join(mealsDir, row.hash + '.jpg'))
+}
 const mealsFile = join(mealsDir, 'meals.json')
 const dietDir = join(dataDir, 'diet')
 const dietFile = join(dietDir, 'diet-guide.json')
@@ -479,7 +483,7 @@ if (domain === 'focus') {
     else stageCounts.draft++
   }
   const activeMeals = (mealsDoc.records || []).filter(m => m.deletedAt === null)
-  const pendingMeals = activeMeals.filter(m => !m.analysis && m.hash)
+  const pendingMeals = activeMeals.filter(pendingMeal)
   const activeRecipes = (dietDoc.recipes || []).filter(r => r.deletedAt === null)
   const activeDietItems = (dietDoc.items || []).filter(i => i.deletedAt === null)
   const activeArticles = (articlesDoc.articles || []).filter(a => a.deletedAt === null)
@@ -595,7 +599,7 @@ if (domain === 'focus') {
   const doc = await readJson(mealsFile, { version: 1, records: [] })
   if (subcmd === 'pending') {
     const pending = (doc.records || [])
-      .filter(r => r.deletedAt === null && !r.fileStem?.startsWith('card-') && r.hash && existsSync(join(mealsDir, `${r.hash}.jpg`)) && !r.analysis)
+      .filter(pendingMeal)
       .sort((a, b) => a.capturedAt - b.capturedAt)
       .map(r => ({ id: r.id, dateKey: r.dateKey, mealType: r.mealType, note: r.note || '', photoPath: join(mealsDir, `${r.hash}.jpg`) }))
     console.log(JSON.stringify(pending, null, 2))
@@ -613,6 +617,7 @@ if (domain === 'focus') {
     const idx = doc.records.findIndex(r => r.id === mealId && r.deletedAt === null)
     if (idx < 0) throw Error(`Active meal not found: ${mealId}`)
     const rec = doc.records[idx]
+    if (!rec.hash || rec.fileStem?.startsWith('card-')) throw Error('请先补充餐照')
     const now = Date.now()
     const analysis = {
       version: 1,
@@ -669,7 +674,7 @@ if (domain === 'focus') {
     topics: (doc.reflectionTopics || []).filter(t => !t.deletedAt && !t.archived),
     recentEntries: entries,
   }, null, 2))
-} else if (domain === 'diet' && ['import', 'restore', 'status', 'verify', 'unstage'].includes(subcmd)) {
+} else if (domain === 'diet' && ['import', 'restore', 'status', 'verify', 'unstage', 'prune-notices', 'prune-status', 'prune-verify', 'prune-unstage'].includes(subcmd)) {
   try {
     const { runDietImport } = await import('./diet-import.mjs')
     await runDietImport(subcmd, rest, dietFile)
@@ -679,6 +684,7 @@ if (domain === 'focus') {
     process.exitCode = 2
   }
 } else if (domain === 'diet') {
+  const { orderedNotices, portion } = await import('../plugins/todo/src/diet/shared.ts')
   await mkdir(dietDir, { recursive: true })
   const expected = existsSync(dietFile) ? await readFile(dietFile,'utf8') : null
   const doc = expected === null ? { version:1, recipes:[], items:[] } : JSON.parse(expected)
@@ -689,7 +695,7 @@ if (domain === 'focus') {
       recipes: doc.recipes.filter(r => r.deletedAt === null),
       ingredients: doc.items.filter(i => i.deletedAt === null && i.kind === 'ingredient'),
       seasonings: doc.items.filter(i => i.deletedAt === null && i.kind === 'seasoning'),
-      notices: (doc.notices ?? []).filter(n => n.deletedAt === null),
+      notices: orderedNotices({ ...doc, notices: doc.notices ?? [] }),
       checks: doc.checks ?? [],
       minefields: doc.items.filter(i => i.deletedAt === null && i.kind === 'minefield'),
     }, null, 2))
@@ -727,7 +733,7 @@ if (domain === 'focus') {
       name,
       category: (getFlag(rest, '--category') || '').trim(),
       safety: kind === 'minefield' ? 'avoid' : (getFlag(rest, '--safety') === 'caution' ? 'caution' : 'safe'),
-      safeAmount: (getFlag(rest, '--amount') || '').trim(),
+      safeAmount: kind === 'minefield' ? (getFlag(rest, '--amount') || '').trim() : portion(getFlag(rest, '--amount') || ''),
       reaction: (getFlag(rest, '--reaction') || '').trim(),
       severity: ['high', 'medium', 'low'].includes(getFlag(rest, '--severity') || '') ? getFlag(rest, '--severity') : (kind === 'minefield' ? 'high' : 'low'),
       note: (getFlag(rest, '--note') || '').trim(),
@@ -978,7 +984,7 @@ if (domain === 'focus') {
   const mealsDoc = await readJson(mealsFile, { version: 1, records: [] })
   const articlesDoc = await readJson(articlesFile, { version: 1, articles: [], commands: [] })
   const pendingMeals = (mealsDoc.records || [])
-    .filter(r => r.deletedAt === null && !r.fileStem?.startsWith('card-') && r.hash && existsSync(join(mealsDir, `${r.hash}.jpg`)) && !r.analysis)
+    .filter(pendingMeal)
   const pendingCommands = (articlesDoc.commands || [])
     .filter(c => c.deletedAt === null && c.status === 'pending')
   if (pendingMeals.length === 0 && pendingCommands.length === 0) {
@@ -994,6 +1000,8 @@ if (domain === 'focus') {
   console.error([
     'Usage: node toolbox-ctl.mjs <command> [args]',
     '  summary',
+    '  diet prune-notices --file <selection.json> [--preview|--stage|--apply]',
+    '  diet prune-status | prune-verify --file <selection.json> | prune-unstage --ticket <ticket>',
     '  precheck-all',
     '  focus <precheck|pending|save [--json-file path]>',
     '  todos <list|add|done>',

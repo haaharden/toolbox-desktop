@@ -1,103 +1,124 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useLayoutEffect, useReducer, useState } from 'react'
 import { Button } from '@toolbox/ui'
 import { errorText } from './shared'
 
-const quiet = '!min-h-7 !gap-1 !px-2 !text-[12px]'
-type SavePhase = 'idle' | 'dirty' | 'saving' | 'saved' | 'error'
 type Revision<T> = { value: T; stamp: number }
+type Save<T> = (patch: Partial<T>) => Promise<Revision<T>>
 
-// Keep pending and in-flight edits over the last confirmed snapshot.
-export function useWritingDraft<T extends object>(source: Revision<T>, save: (patch: Partial<T>) => Promise<Revision<T> | undefined>, validate?: (value: T) => string) {
-  const [value, setValue] = useState(source.value)
-  const [phase, setPhase] = useState<SavePhase>('idle')
-  const [error, setError] = useState('')
-  const sourceRef = useRef(source)
-  const dirty = useRef<Partial<T>>({})
-  const inflight = useRef<Partial<T> | null>(null)
-  const inflightPromise = useRef<Promise<void> | null>(null)
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const mounted = useRef(false)
-  const saver = useRef(save)
-  saver.current = save
-  const validator = useRef(validate)
-  validator.current = validate
-  const updateValue = useCallback(() => {
-    if (mounted.current) setValue({ ...sourceRef.current.value, ...inflight.current, ...dirty.current })
-  }, [])
+// Entries live only inside this plugin instance. A quick return to the same
+// date/topic rejoins the outstanding write, including a failed draft.
+export const WritingSession = createContext<Map<string, object> | null>(null)
 
-  const flush = useCallback(async function flush(): Promise<void> {
-    clearTimeout(timer.current)
-    timer.current = undefined
-    if (inflightPromise.current) {
-      await inflightPromise.current
-      if (Object.keys(dirty.current).length === 0) return
-    }
-    if (inflight.current || Object.keys(dirty.current).length === 0) return
-    const patch = dirty.current
-    if ((Object.keys(patch) as (keyof T)[]).every(key => patch[key] === sourceRef.current.value[key])) {
-      dirty.current = {}
-      if (mounted.current) { setPhase('idle'); setError(''); updateValue() }
-      return
-    }
-    const validation = validator.current?.({ ...sourceRef.current.value, ...patch })
-    if (validation) {
-      if (mounted.current) { setError(validation); setPhase('dirty') }
-      return
-    }
-    dirty.current = {}
-    inflight.current = patch
-    if (mounted.current) { setPhase('saving'); setError('') }
-    const run = (async () => {
-      try {
-        const saved = await saver.current(patch)
-        if (saved && saved.stamp >= sourceRef.current.stamp) sourceRef.current = saved
-      } catch (reason) {
-        dirty.current = { ...patch, ...dirty.current }
-        inflight.current = null
-        if (mounted.current) { setError(errorText(reason)); setPhase('error') }
-        return
-      }
-      inflight.current = null
-      updateValue()
-      if (!Object.keys(dirty.current).length && mounted.current) setPhase('saved')
-    })()
-    inflightPromise.current = run
-    await run
-    if (inflightPromise.current === run) inflightPromise.current = null
-    if (Object.keys(dirty.current).length) {
-      await flush()
-    }
-  }, [updateValue])
+class Draft<T extends object> {
+  dirty: Partial<T> = {}
+  sending: Partial<T> | null = null
+  pending?: Promise<boolean>
+  timer?: ReturnType<typeof setTimeout>
+  composing = false
+  error = ''
+  render?: () => void
+  validate?: (value: T) => string
 
-  useEffect(() => {
-    mounted.current = true
-    return () => { mounted.current = false; void flush() }
-  }, [flush])
-  useEffect(() => {
-    if (source.stamp <= sourceRef.current.stamp) return
-    sourceRef.current = source
-    updateValue()
-  }, [source, updateValue])
+  constructor(readonly key: string, readonly session: Map<string, object> | null,
+    public source: Revision<T>, public save: Save<T>) {}
 
-  function change(patch: Partial<T>, debounce = true) {
-    dirty.current = { ...dirty.current, ...patch }
-    updateValue()
-    setPhase('dirty')
-    setError('')
-    if (debounce) {
-      clearTimeout(timer.current)
-      timer.current = setTimeout(() => { void flush() }, 400)
+  get value(): T { return { ...this.source.value, ...this.sending, ...this.dirty } }
+
+  schedule = () => {
+    clearTimeout(this.timer)
+    if (!this.composing && Object.keys(this.dirty).length) {
+      this.timer = setTimeout(() => { void this.flush() }, 400)
     }
   }
-  return { value, phase, error, change, flush }
+
+  change = (patch: Partial<T>, debounce = true) => {
+    this.session?.set(this.key, this)
+    this.dirty = { ...this.dirty, ...patch }
+    this.render?.()
+    if (debounce) this.schedule()
+  }
+
+  flush = async (): Promise<boolean> => {
+    clearTimeout(this.timer)
+    if (this.composing) return false
+    if (this.pending) {
+      if (!await this.pending) return false
+      return this.flush()
+    }
+    const patch = this.dirty
+    const keys = Object.keys(patch) as (keyof T)[]
+    if (!keys.length) return true
+    const invalid = this.validate?.(this.value)
+    if (invalid) {
+      this.error = invalid
+      this.render?.()
+      return false
+    }
+    this.dirty = {}
+    this.sending = patch
+    const run = async () => {
+      try {
+        if (keys.some(key => patch[key] !== this.source.value[key])) {
+          const saved = await this.save(patch)
+          if (saved.stamp >= this.source.stamp) this.source = saved
+          else if (keys.some(key => saved.value[key] !== this.source.value[key])) {
+            throw Error('同步时内容已变化，草稿已保留')
+          }
+        }
+        this.error = ''
+        return true
+      } catch (reason) {
+        const changed = Object.keys(this.dirty).length > 0
+        this.dirty = { ...patch, ...this.dirty }
+        if (!changed) this.error = errorText(reason)
+        return changed
+      } finally {
+        this.sending = null
+        if (!Object.keys(this.dirty).length) this.session?.delete(this.key)
+        this.render?.()
+      }
+    }
+    this.pending = run()
+    const ok = await this.pending
+    this.pending = undefined
+    // A failed patch stays available for explicit retry. Never spin on it.
+    return ok && Object.keys(this.dirty).length ? this.flush() : ok
+  }
+
+  composition = {
+    onCompositionStart: () => { this.composing = true; clearTimeout(this.timer) },
+    onCompositionEnd: () => { this.composing = false; this.schedule() },
+  }
 }
 
-export function WritingStatus({ phase, error, flush }: { phase: SavePhase; error: string; flush: () => Promise<void> }) {
-  return <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-    <span role="status" className={'inline-flex items-center gap-1.5 text-[12px] ' + (error ? 'text-[var(--tb-danger)]' : phase === 'saved' ? 'text-[var(--tb-success)]' : 'text-[var(--tb-muted)]')}>
-      {!error && <span aria-hidden="true" className={'size-1.5 rounded-full ' + (phase === 'saved' ? 'bg-[var(--tb-success)]' : phase === 'saving' || phase === 'dirty' ? 'bg-[var(--tb-warm)]' : 'bg-[var(--tb-subtle)]/60')} />}
-      {error || (phase === 'dirty' ? '编辑中' : phase === 'saving' ? '保存中…' : phase === 'saved' ? '已保存' : '自动保存')}
-    </span>
-    {phase === 'error' && <Button tone="quiet" className={quiet} onClick={() => { void flush() }}>重试</Button>}
+export function useWritingDraft<T extends object>(key: string, source: Revision<T>, save: Save<T>, validate?: (value: T) => string) {
+  const session = useContext(WritingSession)
+  const [draft] = useState(() => (session?.get(key) as Draft<T> | undefined) ?? new Draft(key, session, source, save))
+  const [, render] = useReducer(n => n + 1, 0)
+  useLayoutEffect(() => {
+    draft.render = render
+    return () => {
+      draft.render = undefined
+      draft.composing = false
+      if (!draft.error || draft.pending) void draft.flush()
+      else clearTimeout(draft.timer)
+    }
+  }, [draft])
+  useLayoutEffect(() => {
+    draft.save = save
+    draft.validate = validate
+    if (source.stamp > draft.source.stamp) {
+      draft.source = source
+      render()
+    }
+  })
+  return draft
+}
+
+export function WritingStatus({ draft }: { draft: { error: string; flush: () => Promise<boolean> } }) {
+  if (!draft.error) return null
+  return <div data-writing-error className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-[var(--tb-danger)]">
+    <span role="alert">尚未保存，{draft.error}</span>
+    <Button tone="quiet" className="!min-h-7 !px-2 !text-[12px]" onClick={() => { void draft.flush() }}>重试</Button>
   </div>
 }

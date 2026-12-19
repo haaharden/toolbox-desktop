@@ -1,227 +1,181 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { PluginUIProps } from '@toolbox/sdk'
-import { Button, Checkbox, ConfirmDialog, Dialog, Input, Select, Textarea } from '@toolbox/ui'
-import { errorText, muted } from '../../ui/shared'
+import { Button, IconButton, Input } from '@toolbox/ui'
 import { Icon } from '../../ui/icons'
-import {
-  confirmed, dietMealTagLabels, linkedItem, localSlot, matches, mealAt, recipeParts, type Check, type DietMealTag,
-  type DietRecipe, type DietView, type Frequency, type Notice, type Trigger,
-} from '../shared'
+import { errorText, muted } from '../../ui/shared'
+import { dietItemKindLabels, type DietItem, type DietView, type Notice } from '../shared'
 
-type Invoke = Pick<PluginUIProps, 'invoke'>
-const frequencyLabels = { meal: '每餐', daily: '每天', selected: '指定餐别', manual: '按需' }
-const triggerLabels = { recipe: '打开食谱', record: '记饮食', time: '指定时间' }
-const mealTags = Object.keys(dietMealTagLabels) as DietMealTag[]
-const line = 'flex min-w-0 flex-wrap items-center gap-2'
-const field = 'grid min-w-0 gap-1.5 text-[13px]'
-function toggle<T>(xs: T[], value: T) { return xs.includes(value) ? xs.filter(x => x !== value) : [...xs, value] }
+type Invoke = Pick<PluginUIProps,'invoke'> & { toast?: (message: string) => void }
+type ListProps = Invoke & { guide: DietView }
+type Section = 'ingredient' | 'seasoning' | 'notices'
+type Row = DietItem | Notice
+const caption = (r: Row) => 'name' in r ? r.name : r.text
+const cell = 'min-w-0 cursor-text border-0 bg-transparent px-2 py-2 text-left font-[inherit] text-[var(--tb-text)] [overflow-wrap:anywhere] hover:text-[var(--tb-warm)] focus-visible:outline-2 focus-visible:outline-[var(--tb-warm)]'
 
-function useSlot() {
-  const [slot, setSlot] = useState(() => localSlot(new Date()))
-  useEffect(() => {
-    const update = () => setSlot(localSlot(new Date()))
-    const timer = window.setInterval(update, 15_000)
-    window.addEventListener('focus', update)
-    return () => { clearInterval(timer); window.removeEventListener('focus', update) }
-  }, [])
-  return slot
-}
-
-function Deck({ rows, checks, invoke, meal, day, timed = false }: Invoke & {
-  rows: Notice[]; checks: Check[]; meal: DietMealTag; day: string; timed?: boolean
+export function RowForm({ section, invoke, row, amountFirst, close }: Invoke & {
+  section: Section; row?: Row; amountFirst?: boolean; close?: () => void
 }) {
-  const [skipped, setSkipped] = useState<string[]>([])
-  const [expanded, setExpanded] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const notice = section === 'notices'
+  const noun = notice ? '注意事项' : dietItemKindLabels[section]
+  const first = useRef<HTMLInputElement>(null)
+  const amount = useRef<HTMLInputElement>(null)
+  const [name, setName] = useState(row ? caption(row) : '')
+  const [qty, setQty] = useState(row && 'safeAmount' in row ? row.safeAmount : '')
   const [error, setError] = useState('')
-  const done = (n: Notice) => confirmed(checks, n, day, meal)
-  const pending = rows.filter(n => !done(n))
-  const current = pending.find(n => !skipped.includes(n.id))
-  if (!rows.length || (timed && !pending.length)) return null
-  async function confirm(n: Notice) {
-    if (busy) return
-    setBusy(true); setError('')
-    try { await invoke('confirmDietNotice', { id:n.id, updatedAt:n.updatedAt, dateKey:day, meal }) }
-    catch (err) { setError(errorText(err)) }
-    finally { setBusy(false) }
-  }
-  return <section data-diet-deck className="mb-2 grid min-w-0 gap-2 rounded-[12px] border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] px-3.5 py-2.5 text-[13px] leading-relaxed [overflow-wrap:anywhere]">
-    <div className={line}>
-      <Icon name="bell" className="size-4 text-[var(--tb-warm)]" /><strong>注意事项</strong>
-      <span className={muted}>已确认 {rows.length - pending.length} / {rows.length}</span>
-      <Button tone="quiet" className="ml-auto !min-h-6 !py-0 !text-xs" onClick={() => setExpanded(!expanded)}>
-        {expanded ? '收起' : '展开全部'}
-      </Button>
-    </div>
-    {(expanded ? rows : current ? [current] : []).map(n =>
-      <div key={n.id} className={line}>
-        <span className="min-w-0 flex-[1_1_160px] whitespace-pre-wrap">
-          {n.important && <b className="mr-2 text-[var(--tb-danger)]">重要</b>}{n.text}
-        </span>
-        {done(n) ? <span className={muted}>已确认</span> : <>
-          {!expanded && <Button tone="quiet" disabled={busy} onClick={() => setSkipped([...skipped,n.id])}>
-            {pending.some(x => x !== n && !skipped.includes(x.id)) ? '下一条' : '跳过'}
-          </Button>}
-          <Button data-diet-confirm tone="warm" disabled={busy} onClick={() => void confirm(n)}>已确认</Button>
-        </>}
-      </div>)}
-    {!expanded && !current && !!pending.length && <div className={line}>还有 {pending.length} 条未确认
-      <Button tone="quiet" onClick={() => setSkipped([])}>重新查看</Button></div>}
-    {error && <p role="alert" className="m-0 text-[var(--tb-danger)]">{error}</p>}
-  </section>
-}
-
-export function ContextNotices({ guide, invoke, recipe, trigger, meal, note }: Invoke & {
-  guide: DietView; recipe?: DietRecipe; trigger: 'recipe' | 'record'; meal?: DietMealTag; note?: string
-}) {
-  const slot = useSlot()
-  const selected = meal ?? slot.meal
-  const itemIds = recipe ? recipeParts(recipe, guide.items).flatMap(p =>
-    !p.substitute && linkedItem(p, guide.items) ? [p.itemId] : []) : []
-  if (note) {
-    const entries = note.split(/[、，,；;\n]/).map(v => v.trim())
-    for (const i of guide.items) if (entries.includes(i.name) && guide.items.filter(v => v.name === i.name).length === 1) itemIds.push(i.id)
-  }
-  const rows = guide.notices.filter(n => matches(n, trigger, selected, recipe?.id, itemIds))
-  return <Deck key={slot.day + selected} rows={rows} checks={guide.checks} day={slot.day} meal={selected} invoke={invoke} />
-}
-
-export function TimedNotices({ invoke, onEvent }: Pick<PluginUIProps,'invoke' | 'onEvent'>) {
-  const slot = useSlot()
-  const [due, setDue] = useState<{ rows: Notice[]; checks: Check[] }>()
+  const [busy, setBusy] = useState(false)
+  const saving = useRef(false)
+  const valid = !!name.trim() && (notice || !!qty.trim() || !!row)
   useEffect(() => {
-    let live = true, seq = 0
-    const reload = () => {
-      const token = ++seq
-      void invoke('getDietDue').then(res => {
-        if (live && seq === token) setDue(res as typeof due)
-      }, () => { if (live && seq === token) setDue(undefined) })
+    if (row) {
+      const input = (amountFirst ? amount : first).current
+      input?.focus()
+      input?.select()
     }
-    reload()
-    const off = onEvent('dietChanged', reload)
-    return () => { live = false; off() }
-  }, [invoke, onEvent, slot.time, slot.day])
-  return due && <Deck key={slot.day + slot.meal} timed rows={due.rows} checks={due.checks} day={slot.day} meal={slot.meal} invoke={invoke} />
-}
+  }, [amountFirst,row])
 
-function MultiLink({ label, options, ids, change }: {
-  label: string; options: { id: string; name: string }[]; ids: string[]; change: (ids: string[]) => void
-}) {
-  return <div className={field}>
-    <Select aria-label={label} value="" onValueChange={id => { if (id) change(toggle(ids,id)) }}>
-      <option value="">{label}</option>
-      {options.filter(o => !ids.includes(o.id)).map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
-    </Select>
-    {!!ids.length && <div className={line}>{ids.map(id => <Button key={id} onClick={() => change(toggle(ids,id))}>
-      {options.find(i => i.id === id)?.name ?? '已删除的关联'} ×</Button>)}</div>}
-  </div>
-}
-
-function NoticeEditor({ guide, initial, invoke, close }: Invoke & { guide: DietView; initial?: Notice; close: () => void }) {
-  const [n, set] = useState<Notice>(initial ?? { id:'', text:'', category:'', important:false, pinned:false, enabled:true,
-    frequency:'meal', mealTags:[], triggers:['record'], time:'', recipeIds:[], itemIds:[], base:'', createdAt:0, updatedAt:0, deletedAt:null })
-  const [error, setError] = useState('')
-  const [deleting, setDeleting] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const linked = !!(n.itemIds.length || n.recipeIds.length)
-  async function save(remove = false) {
-    if (busy) return
+  async function save() {
+    if (saving.current || !valid) return
+    saving.current = true
     setBusy(true)
+    setError('')
+    const revision = row && { id:row.id, updatedAt:row.updatedAt }
     try {
-      if (remove) await invoke('deleteDietNotice', n)
-      else {
-        if (!linked && n.frequency === 'selected' && n.triggers.includes('time') && n.time &&
-          !n.mealTags.includes(mealAt(Number(n.time.slice(0, 2))))) throw Error('指定时间与所选餐别不一致。早餐 05–10 时，午餐 11–15 时，晚餐 16–20 时，其余为加餐。')
-        if (linked && n.frequency !== 'manual' && !n.triggers.some(t => t !== 'time')) throw Error('关联事项请选择打开食谱或记饮食')
-        await invoke('saveDietNotice', { ...n, text: n.text.trim(), category: n.category.trim(),
-          triggers: n.frequency === 'manual' ? [] : n.triggers, time: n.triggers.includes('time') && n.frequency !== 'manual' ? n.time : '' })
-      }
-      close()
-    } catch (err) { setError(errorText(err)); setDeleting(false) }
-    finally { setBusy(false) }
+      if (notice) await invoke('saveDietNotice', { ...revision, text:name })
+      else await invoke('saveDietItem', { ...revision, name, kind:section, safeAmount:qty,
+        ...(!row && { safety:'caution', extra:{ pending:true, pairing:'', usage:'', base:'' } }) })
+      if (row) close?.()
+      else { setName(''); setQty(''); close?.(); first.current?.focus() }
+    } catch (e) { setError(errorText(e)) }
+    finally { saving.current = false; setBusy(false) }
   }
-  return <>
-    <Dialog open title={initial ? '编辑注意事项' : '新增注意事项'} onClose={() => { if (!busy) close() }}
-      footer={<div className="grid gap-2">
-        {error && <span role="alert" className="text-sm text-[var(--tb-danger)]">{error}</span>}
-        <div className={line}>
-          {initial && <Button disabled={busy} tone="danger" onClick={() => setDeleting(true)}>删除</Button>}
-          <Button className="ml-auto" disabled={busy} onClick={close}>取消</Button>
-          <Button data-notice-save disabled={busy || !n.text.trim()} tone="primary" onClick={() => void save()}>保存</Button>
-        </div>
-      </div>}>
-      <div className="grid min-w-0 gap-3 text-[13px]">
-        <label className={field}>提醒内容<Textarea rows={2} value={n.text} onChange={e => set({...n,text:e.currentTarget.value})} /></label>
-        <label className={field}>场景<Input value={n.category} placeholder="如备料、用餐时" onChange={e => set({...n,category:e.currentTarget.value})} /></label>
-        <div className={line}>{(['enabled','important','pinned'] as const).map((k,i) =>
-          <Checkbox key={k} checked={n[k]} onChange={() => set({...n,[k]:!n[k]})}>{['启用','重要','置顶'][i]}</Checkbox>)}</div>
-        <div className={line}>{(Object.keys(frequencyLabels) as Frequency[]).map(f =>
-          <Button key={f} tone={f === n.frequency ? 'warm' : 'neutral'} aria-pressed={f === n.frequency}
-            onClick={() => set({...n,frequency:f})}>{frequencyLabels[f]}</Button>)}</div>
-        {n.frequency === 'selected' && <div className={line}>{mealTags.map(m =>
-          <Checkbox key={m} checked={n.mealTags.includes(m)} onChange={() => set({...n,mealTags:toggle(n.mealTags,m)})}>{dietMealTagLabels[m]}餐</Checkbox>)}</div>}
-        {n.frequency !== 'manual' && <div className={line}>{(Object.keys(triggerLabels) as Trigger[]).map(t =>
-          <Checkbox key={t} checked={n.triggers.includes(t)} onChange={() => set({...n,triggers:toggle(n.triggers,t)})}>{triggerLabels[t]}</Checkbox>)}
-          {n.triggers.includes('time') && <Input aria-label="指定时间" type="time" className="!w-32" value={n.time} onChange={e => set({...n,time:e.currentTarget.value})} />}
-        </div>}
-        <MultiLink label="关联食谱" options={guide.recipes} ids={n.recipeIds} change={recipeIds => set({...n,recipeIds})} />
-        <MultiLink label="关联食材或调味料" options={guide.items.filter(i => i.kind !== 'minefield').map(i => ({id:i.id,name:[i.name,i.category].filter(Boolean).join(' · ')}))}
-          ids={n.itemIds} change={itemIds => set({...n,itemIds})} />
-        <span className={muted}>{linked ? '仅在匹配任一关联时展示。无关联上下文时不会定时通知。' : '定时事项可在列表中单独开启本机系统通知。'}</span>
-      </div>
-    </Dialog>
-    {deleting && <ConfirmDialog open title="删除这条注意事项？" description={n.text} confirmLabel="删除" cancelLabel="取消" onClose={() => setDeleting(false)} onConfirm={() => void save(true)} />}
-  </>
+
+  return <form data-diet-form={row?.id ?? 'add'} autoComplete="off"
+    className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5"
+    onKeyDown={e => {
+      if (e.key === 'Escape' && !e.nativeEvent.isComposing && !busy) {
+        e.stopPropagation()
+        if (row) close?.()
+        else { setName(''); setQty(''); setError('') }
+      }
+    }} onSubmit={e => { e.preventDefault(); void save() }}>
+    <Input ref={first} required data-diet-name readOnly={busy} className="!w-0 !min-w-0 flex-1"
+      aria-label={notice ? noun : noun + '名称'} placeholder={notice ? '写一条注意事项' : noun + '名称'}
+      value={name} onChange={e => setName(e.currentTarget.value)} />
+    {!notice && <Input ref={amount} required={!row} data-diet-amount readOnly={busy}
+      className="!w-0 !min-w-0 flex-1 tabular-nums" aria-label="我的单餐安全量，数字默认克"
+      placeholder="单餐安全量（克）" value={qty} onChange={e => setQty(e.currentTarget.value)} />}
+    <IconButton type="submit" tone={row ? 'warm' : 'primary'} label={row ? '保存修改' : '添加' + noun}
+      data-diet-save disabled={!valid || busy} className="!size-9"><Icon name={row ? 'check' : 'plus'} className="size-4" /></IconButton>
+    {row && <IconButton label="取消修改" onClick={close} disabled={busy}><Icon name="close" /></IconButton>}
+    {error && <span className="basis-full text-[13px] text-[var(--tb-danger)]" role="alert">{error}</span>}
+  </form>
 }
 
-export function Notices({ guide, invoke, toast }: Invoke & { guide: DietView; toast?: (s: string) => void }) {
-  const [editing, setEditing] = useState<Notice | 'new'>()
-  const [category, setCategory] = useState('')
-  const [query, setQuery] = useState('')
-  const slot = useSlot()
-  const [choice, setMeal] = useState<DietMealTag>()
-  const meal = choice ?? slot.meal
-  const rows = guide.notices.filter(n => (!category || n.category === category) && (n.text + n.category).includes(query.trim()))
-  const run = (action: string, payload: unknown) => void invoke(action,payload).catch(e => toast?.(errorText(e)))
-  return <div className="grid min-w-0 gap-3 text-[13px]">
-    <div className={line}>
-      <Input className="min-w-36 flex-1" aria-label="搜索注意事项" placeholder="搜索提醒或场景" value={query} onChange={e => setQuery(e.currentTarget.value)} />
-      <Select aria-label="场景" className="!w-32" value={category} onValueChange={setCategory}>
-        <option value="">全部场景</option>
-        {[...new Set(guide.notices.map(n => n.category).filter(Boolean))].map(c => <option key={c} value={c}>{c}</option>)}
-      </Select>
-      <Button data-add-notice tone="warm" onClick={() => setEditing('new')}><Icon name="plus" />新增注意事项</Button>
-    </div>
-    <div className={line}>
-      <span className={muted}>今日确认</span>
-      {mealTags.map(m => <Button key={m} tone={meal === m ? 'warm' : 'quiet'} aria-pressed={meal === m} onClick={() => setMeal(m)}>{dietMealTagLabels[m]}餐</Button>)}
-    </div>
-    {guide.denied && <span role="alert" className="text-[var(--tb-warning)]">系统通知不可用，请检查 Windows 通知权限。应用内仍会显示提醒。</span>}
-    {!rows.length && <p className={muted}>{query || category ? '没有匹配的注意事项' : '添加一条注意事项，选择何时提醒自己。'}</p>}
-    <div className="divide-y divide-[var(--tb-border)] rounded-xl bg-[var(--tb-surface)]">
-      {rows.map(n => {
-        const done = confirmed(guide.checks,n,slot.day,meal)
-        const canConfirm = n.enabled && (n.frequency !== 'selected' || n.mealTags.includes(meal))
-        const canNotify = n.enabled && !n.itemIds.length && !n.recipeIds.length && n.triggers.includes('time') && n.frequency !== 'manual'
-        const alerts = guide.alerts.includes(n.id)
-        return <div key={n.id} data-notice={n.id} className={line + ' px-4 py-3'}>
-          <button className="grid min-w-0 flex-[1_1_250px] cursor-pointer gap-1 border-0 bg-transparent p-0 text-left font-[inherit] text-[var(--tb-text)] [overflow-wrap:anywhere]"
-            onClick={() => setEditing(n)}>
-            <span className="whitespace-pre-wrap text-[14px]">{n.important && <b className="mr-2 text-[var(--tb-danger)]">重要</b>}{n.text}</span>
-            <span className={muted}>{[n.category,n.frequency === 'selected' ? n.mealTags.map(t => dietMealTagLabels[t]).join('/') : frequencyLabels[n.frequency],
-              ...n.triggers.map(t => t === 'time' ? n.time : triggerLabels[t]), ...n.recipeIds.map(id => guide.recipes.find(r => r.id === id)?.name ?? '已删除食谱'),
-              ...n.itemIds.map(id => guide.items.find(i => i.id === id)?.name ?? '已删除条目')].filter(Boolean).join(' · ')}</span>
-          </button>
-          <div className={line}>
-            {canNotify && <Checkbox checked={alerts} onChange={() => run('setDietAlert',{id:n.id,enabled:!alerts})}>本机通知</Checkbox>}
-            <Button tone={n.pinned ? 'warm' : 'quiet'} onClick={() => run('saveDietNotice',{...n,pinned:!n.pinned})}>{n.pinned ? '取消置顶' : '置顶'}</Button>
-            <Button tone="quiet" onClick={() => run('saveDietNotice',{...n,enabled:!n.enabled})}>{n.enabled ? '停用' : '启用'}</Button>
-            <Button onClick={() => setEditing(n)}>编辑</Button>
-            {canConfirm && <Button disabled={done} tone="warm" onClick={() => run('confirmDietNotice',{id:n.id,updatedAt:n.updatedAt,dateKey:slot.day,meal})}>{done ? '已确认' : '确认'}</Button>}
-          </div>
+export function QuickList({ section, guide, invoke, toast, manual }: ListProps & {
+  section: Section; manual?: () => void
+}) {
+  const notice = section === 'notices'
+  const [query,setQuery] = useState('')
+  const [editing,edit] = useState<{row: Row; amount?: boolean}>()
+  const [drag,setDrag] = useState<{from:number; to:number; previous:string[]}>()
+  const noun = notice ? '注意事项' : dietItemKindLabels[section]
+  const q = query.trim().toLowerCase()
+  const rows: Row[] = notice ? guide.notices : guide.items.filter(i => i.kind === section &&
+    (!q || [i.name,i.safeAmount].join(' ').toLowerCase().includes(q)))
+  const run = (method:string, payload:unknown) => void invoke(method,payload).catch(e => toast?.(errorText(e)))
+  function move(from:number, to:number, previous:string[]) {
+    if (from === to || to < 0 || to >= previous.length) return
+    const ids = [...previous]
+    ids.splice(to,0,...ids.splice(from,1))
+    run('reorderDietNotices',{ids,previous})
+  }
+  return <div className="mx-auto grid min-w-0 max-w-[760px] gap-3 text-[14px] text-[var(--tb-text)]">
+    {!notice && <div className="flex min-w-0 items-center gap-2">
+      <Input type="search" className="!min-w-0 flex-1" aria-label={'搜索' + noun}
+        placeholder={'搜索' + noun + '或单餐量'} value={query} onChange={e => setQuery(e.currentTarget.value)} />
+      {manual && <Button data-read-manual onClick={manual}><Icon name="journal" />离线手册</Button>}
+    </div>}
+    <RowForm section={section} invoke={invoke} close={() => setQuery('')} />
+    {!rows.length && <p className={muted + ' m-0 py-5 text-center'}>{q ? '没有匹配的' + noun : notice
+      ? '写下第一条，拍餐时一起看。' : '填写名称和自己的单餐安全量。'}</p>}
+    <div className="min-w-0 rounded-[12px] bg-[var(--tb-surface)]" role="list" aria-label={noun}>
+      {rows.map((r,index) => {
+        const name = caption(r)
+        const remove = () => run('removeDietRow',{id:r.id,updatedAt:r.updatedAt,collection:notice ? 'notices' : 'items'})
+        const active = editing?.row.id === r.id
+        const target = drag?.to === index && drag.from !== index
+        return <div key={r.id} role="listitem" data-notice={notice ? r.id : undefined} data-item={!notice ? r.id : undefined}
+          className={'flex min-h-12 min-w-0 items-center gap-1 border-0 border-b border-solid border-[var(--tb-border)] px-2 py-1 last:border-b-0 focus-within:bg-[var(--tb-surface-elevated)] hover:bg-[var(--tb-surface-elevated)] ' +
+            (target ? 'outline-2 outline-[var(--tb-warm)]' : drag?.from === index ? 'opacity-50' : '')}
+          onKeyDown={e => {
+            if (!active && !e.repeat && !e.nativeEvent.isComposing && e.key === 'Delete' &&
+              e.target instanceof HTMLButtonElement && !e.target.isContentEditable) {
+              e.preventDefault(); e.stopPropagation(); remove()
+            }
+          }}>
+          {active ? <RowForm section={section} invoke={invoke} row={editing.row} amountFirst={editing.amount}
+            close={() => edit(undefined)} /> : <>
+            {notice && <button type="button" data-grip aria-label={'拖动排序 ' + name} title="拖动排序，也可使用上下方向键"
+              className="grid size-8 shrink-0 touch-none cursor-grab place-items-center border-0 bg-transparent text-[var(--tb-muted)] select-none hover:text-[var(--tb-text)] active:cursor-grabbing"
+              onKeyDown={e => {
+                if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+                e.preventDefault()
+                move(index,index + (e.key === 'ArrowUp' ? -1 : 1),rows.map(n => n.id))
+              }}
+              onPointerDown={e => {
+                if (e.button !== 0 || !e.isPrimary) return
+                e.currentTarget.setPointerCapture(e.pointerId)
+                setDrag({from:index,to:index,previous:rows.map(n => n.id)})
+              }}
+              onPointerMove={e => {
+                if (!drag || !e.currentTarget.hasPointerCapture(e.pointerId)) return
+                const list = e.currentTarget.closest('[role=list]')!
+                const area = list.closest('[data-todo-workspace]')
+                const box = area?.getBoundingClientRect()
+                if (box && (e.clientY < box.top + 36 || e.clientY > box.bottom - 36))
+                  area?.scrollBy({top:e.clientY < box.top + 36 ? -18 : 18,behavior:'instant'})
+                const hit = [...list.querySelectorAll('[data-notice]')].findIndex(el => e.clientY < el.getBoundingClientRect().bottom)
+                const to = hit < 0 ? rows.length - 1 : hit
+                if (to !== drag.to) setDrag({...drag,to})
+              }}
+              onPointerUp={() => { if (drag) move(drag.from,drag.to,drag.previous); setDrag(undefined) }}
+              onLostPointerCapture={() => setDrag(undefined)}><Icon name="grip" className="size-5" /></button>}
+            <button type="button" className={cell + ' flex-1 whitespace-pre-wrap'} aria-label={'修改' + name}
+              onClick={() => edit({row:r})}>{name}</button>
+            {'safeAmount' in r && <button type="button" className={cell + ' flex-1 !text-right font-medium whitespace-pre-wrap tabular-nums'}
+              aria-label={'修改' + name + '用量'} onClick={() => edit({row:r,amount:true})}>{r.safeAmount || '填单餐量'}</button>}
+            <IconButton className="ml-1 !size-8 hover:!text-[var(--tb-danger)]" data-remove label={'删除' + name}
+              onClick={remove}><Icon name="trash" className="size-4" /></IconButton>
+          </>}
         </div>
       })}
     </div>
-    {editing && <NoticeEditor guide={guide} invoke={invoke} initial={editing === 'new' ? undefined : editing} close={() => setEditing(undefined)} />}
   </div>
+}
+
+export function UndoRows({ guide, invoke, toast }: ListProps) {
+  const [now, tick] = useState(Date.now)
+  useEffect(() => {
+    if (!guide.undo.length) return
+    tick(Date.now())
+    const timer = window.setInterval(() => tick(Date.now()),200)
+    return () => clearInterval(timer)
+  },[guide.undo])
+  if (!guide.undo.length) return null
+  return <div aria-live="polite" className="sticky bottom-2 z-20 ml-auto grid max-h-[26vh] w-fit max-w-full gap-1 overflow-y-auto">
+    {[...guide.undo].reverse().map(r => r.until > now && <Button key={r.collection + r.id} tone="warm"
+      className="!min-w-0 shadow-[var(--tb-shadow-xs)]" aria-label={'撤销删除' + r.label} data-undo={r.id}
+      onClick={() => void invoke('undoDietRow',r).catch(e => toast?.(errorText(e)))}>
+      <span className="min-w-0 truncate">已删除 {r.label}</span>
+      <Icon name="undo" /><strong className="shrink-0 tabular-nums">撤销 {Math.ceil((r.until - now)/1000)}s</strong>
+    </Button>)}
+  </div>
+}
+
+export function MealNotes({ rows }: { rows: Pick<Notice,'id'|'text'>[] }) {
+  if (!rows.length) return null
+  return <ol aria-label="注意事项" data-meal-notes tabIndex={0}
+    className="m-0 max-h-[min(22vh,12rem)] min-w-0 list-decimal overflow-y-auto overscroll-contain rounded-xl bg-[var(--tb-warm-surface)] py-2 pr-3 pl-9 text-[14px] leading-6 whitespace-pre-wrap text-[var(--tb-text)] marker:text-[var(--tb-warm)] [overflow-wrap:anywhere]">
+    {rows.map(r => <li key={r.id} className="pl-1">{r.text}</li>)}
+  </ol>
 }

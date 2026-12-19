@@ -5,7 +5,7 @@ import { Button, Card } from '@toolbox/ui'
 import { live, planDone } from '../model'
 import type { Snapshot } from '../model'
 import { Articles } from '../articles/ui'
-import { TimedNotices } from '../diet/ui/notices'
+import { MealPrompt } from '../meals/ui/prompt'
 import { Meals } from '../meals/ui'
 import { LocalScore } from './Balance'
 import { CommandPalette } from './commandPalette'
@@ -19,6 +19,7 @@ import { ModeSwitch, type Mode } from './ModeSwitch'
 import { available, domains, type Domain } from './navigation'
 import { Plans } from './plans'
 import { hiddenIds, visibleState } from '../contracts/visibility'
+import { WritingSession } from './writing'
 import { Reflections } from './reflections'
 import { errorText } from './shared'
 import type { Call, DrawerTarget, Editor } from './shared'
@@ -222,10 +223,13 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
     if (activeMode.current === mode) notify(...args)
   }, [mode, notify])
   const domain = available(requested, state?.settings) ? requested : 'tasks'
+  const [writing] = useState(() => new Map<string, object>())
   const drafts = useRef(new Map<Mode, { text: string; reminder?: QuickReminder }>())
   const [range, setRange] = useState<TaskRange>('today')
   const [planSelected, setPlanSelected] = useState('')
   const [thoughtSelected, setThoughtSelected] = useState('')
+  const [photoRequest, openPhotos] = useState<string>()
+  const handledPhoto = useCallback(() => openPhotos(undefined), [])
   const [reflectionFocusTick, setReflectionFocusTick] = useState(0)
   const [editor, setEditor] = useState<Editor>()
   const [drawer, setDrawer] = useState<DrawerTarget | null>(null)
@@ -364,12 +368,13 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
 
   useEffect(() => onEvent('navigate', payload => {
     if (!payload || typeof payload !== 'object') return
-    const target = payload as { domain?: unknown; range?: unknown }
+    const target = payload as { domain?: unknown; range?: unknown; photoKey?: unknown }
     if (typeof target.domain === 'string' && domains.some(item => item.id === target.domain)) {
       closeEditor()
       closeDrawer()
       setPaletteOpen(false)
       choose(target.domain as Domain)
+      if (target.domain === 'meals' && typeof target.photoKey === 'string') openPhotos(target.photoKey)
       if (target.domain === 'reflections') setReflectionFocusTick(v => v + 1)
     }
     if (target.range === 'today' || target.range === 'week' || target.range === 'future') {
@@ -401,7 +406,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
     focusQuickCapture()
   }, [quickAdd, focusQuickCapture])
 
-  const call = useCallback<Call>((method, payload) => {
+  const call = useCallback<Call>((method, payload, feedback) => {
     const request = invoke(method, payload)
     if (['earn', 'revoke', 'redeem', 'adjustPoints', 'toggleTodo', 'undoTodo'].includes(method)) {
       // The service publishes before resolving. Tie feedback to that revision
@@ -423,7 +428,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
         }
       }, () => {})
     }
-    void request.catch(reason => toast(errorText(reason)))
+    if (feedback !== 'inline') void request.catch(reason => toast(errorText(reason)))
     return request
   }, [invoke, toast])
 
@@ -552,6 +557,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
       onResizeStart, onResizeReset, onResizeStep,
     }} onOpenPalette={() => setPaletteOpen(true)} />
 
+    <WritingSession.Provider value={writing}>
     <LocalScore value={pendingScoreWrites.current > 0 || scoreRevision.current === state?.revision}>
     <section key={mode} ref={workspace} data-todo-workspace={domain}
       onScroll={event => { scrollByDomain.current[domain] = event.currentTarget.scrollTop }}
@@ -568,8 +574,8 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
         </Button>
       </Card>}
       {!error && !state && <p role="status" className="text-sm text-[var(--tb-muted)]">正在读取待办…</p>}
-      {state && confirmed !== 'work' && !state.settings.tasksFolded && <TimedNotices invoke={invoke} onEvent={onEvent} />}
-      {state && state.dueAlerts.reflection && !state.settings.tasksFolded && domain !== 'reflections' && (
+      {state && confirmed !== 'work' && !state.settings.tasksFolded && domain === 'tasks' && <MealPrompt invoke={invoke} onEvent={onEvent} />}
+      {state && state.dueAlerts.reflection && !state.settings.tasksFolded && domain === 'tasks' && (
         <div
           data-reflection-due-banner
           role="region"
@@ -622,7 +628,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
         <div role="status" className="pointer-events-none fixed bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-elevated)] px-3 py-1.5 text-[12px] text-[var(--tb-muted)] shadow-[var(--tb-shadow-sm)]">
           {moveNotice.message}
         </div>}
-      {state && domain === 'meals' && <Meals invoke={invoke} onEvent={onEvent} toast={toast} />}
+      {state && domain === 'meals' && <Meals request={photoRequest} onHandled={handledPhoto} invoke={invoke} onEvent={onEvent} toast={toast} />}
       {state && domain === 'reflections' && <Reflections {...{ state, call, toast }} focusTodayTick={reflectionFocusTick} open={setEditor} />}
       {state && domain === 'thinking' && <Thinking {...{ state, call, toast }} open={setEditor} selected={thoughtSelected} onSelect={setThoughtSelected} />}
       {state && domain === 'articles' && <Articles invoke={invoke} onEvent={onEvent} toast={toast} />}
@@ -630,6 +636,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
       </div>
     </section>
     </LocalScore>
+    </WritingSession.Provider>
 
     {state && drawer?.kind === 'todo' && <TodoDrawer key={'todo:' + drawer.id} todoId={drawer.id} state={state} call={call}
       onClose={closeDrawer} open={setEditor} openDrawer={setDrawer} />}

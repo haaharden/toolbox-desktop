@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { CloudAdapter, CloudFiles, PluginHostContext } from '@toolbox/sdk'
 import { computeMealInputDigest } from '../../core/envelope'
-import { mealLabels, type Meal, type MealData, type MealType } from '../shared'
+import { mealLabels, pendingPhoto, textOnly, type Meal, type MealData, type MealType } from '../shared'
 import { data, decode, details, isHash, merge } from './model'
 
 const maxBytes = 24 * 1024 * 1024
@@ -52,12 +52,14 @@ function parseWebhookUrl(raw: unknown): string {
   return url.toString()
 }
 
-type Edit = { requestId?: string; card?: boolean; id?: string; updatedAt?: number; capturedAt?: number; mealType: MealType; note: string; jpeg?: string }
+type Edit = { photoKey?: string; requestId?: string; card?: boolean; id?: string; updatedAt?: number; capturedAt?: number; mealType: MealType; note: string; jpeg?: string }
 
 export class MealStore {
   private tail = Promise.resolve()
   private stopped = false
   private readonly file: string
+  onChange?: () => void
+  canAttach?: (key: string) => boolean
   private readonly notified = new Set<string>()
   private cache?: { ino: number; mtimeMs: number; size: number; doc: MealData; body: string }
   constructor(
@@ -111,6 +113,7 @@ export class MealStore {
         const info = await stat(this.file).catch(() => undefined)
         this.cache = info ? { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, doc: next, body } : undefined
         if (!check && this.ctx.cloud?.active('meals')) this.ctx.cloud.edited()
+        this.onChange?.()
         this.ctx.emit('mealsChanged', null)
       }
       return next
@@ -166,7 +169,7 @@ export class MealStore {
   async triggerWebhook() {
     const url = (await this.ctx.secrets.get(webhookKey))?.trim()
     if (!url) throw Error('请先保存 Webhook URL')
-    const pending = (await this.load()).records.filter(r => active(r) && !r.fileStem.startsWith('card-') && !r.analysis && r.hash)
+    const pending = (await this.load()).records.filter(r => active(r) && !textOnly(r) && !r.analysis && r.hash)
     const response = await this.post(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -183,7 +186,7 @@ export class MealStore {
     const list = records ?? (await this.load().catch(() => undefined))?.records ?? []
     const candidates: { meal: Meal; key: string }[] = []
     for (const meal of list) {
-      if (!active(meal) || meal.fileStem.startsWith('card-') || meal.analysis || !meal.hash) continue
+      if (!active(meal) || textOnly(meal) || meal.analysis || !meal.hash) continue
       const key = `${meal.id}:${meal.hash}:${meal.note}`
       if (this.notified.has(key)) continue
       if (await this.cached(meal.hash).catch(() => undefined)) candidates.push({ meal, key })
@@ -223,11 +226,22 @@ export class MealStore {
       const { mealType, capturedAt = Date.now() } = input
       if (typeof mealType !== 'string' || !Object.hasOwn(mealLabels, mealType) || typeof input.note !== 'string' ||
           !Number.isSafeInteger(capturedAt) || capturedAt < 0 || capturedAt >= 253402214400000) throw Error('请检查用餐时间、餐次和备注')
+      const validatePhoto = () => {
+        if (input.photoKey === undefined) return
+        const due = pendingPhoto(current.records, '', new Date())
+        const local = new Date(capturedAt)
+        const day = [local.getFullYear(),pad(local.getMonth()+1),pad(local.getDate())].join('-')
+        if (!due || due.key !== input.photoKey || !this.canAttach?.(due.key) || input.card || !input.jpeg ||
+          due.meal !== mealType || (old ? !due.cards.includes(old) : day !== due.day || due.cards.length))
+          throw Error('本餐状态已变化，请返回记录页查看')
+      }
+      validatePhoto()
       const note = input.note.trim()
       const hash = input.jpeg === undefined ? old?.hash : await this.storePhoto(input.jpeg)
+      validatePhoto()
       if (!hash) throw Error('请添加餐照')
       if (old) {
-        if (old.note === note && old.mealType === mealType && old.hash === hash) return current
+        if (old.note === note && old.mealType === mealType && old.hash === hash && !(input.jpeg && textOnly(old))) return current
         const a = old.analysis
         const nextDigest = computeMealInputDigest(hash, note)
         const digestMatches = !a?.inputVersion || a.inputVersion === nextDigest

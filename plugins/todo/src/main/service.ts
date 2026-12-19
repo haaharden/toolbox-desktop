@@ -53,6 +53,7 @@ export class TodoService {
   private focusGuard?: FocusGuardHandle
   private sedentary?: SedentaryHandle
   private reflectionPrompt?: ReflectionPromptHandle
+  private deliveredReflection?: string
   private sedentaryStatus: SedentaryStatus | null = null
   private focusHudHidden = false
   private today = ''
@@ -134,6 +135,8 @@ export class TodoService {
         this.dismissAlert('reflection')
       },
     })
+    this.deliveredReflection = this.settings.reflectionRemindedOn ?? undefined
+    this.reconcileReflection(this.today, true)
     this.updateFocusHud()
     this.updateFocusGuard()
     this.updateSedentary()
@@ -281,9 +284,8 @@ export class TodoService {
 
   snapshot(): Snapshot { return structuredClone(this.state()) }
 
-  onWorkMode?: () => void
+  onWorkMode?: (work: boolean) => void
   private updatePrivacy(settings: Settings) {
-    if (settings.tasksFolded) this.onWorkMode?.()
     this.ctx.cloud?.setHistoryDetailHidden?.(['todo', 'habits', 'articles'], settings.tasksFolded || !!settings.lifeOnly)
     this.ctx.cloud?.setHistoryDetailHidden?.(['meals', 'diet', 'symptoms', 'focus'], settings.tasksFolded)
   }
@@ -346,8 +348,7 @@ export class TodoService {
       }
       for (const key of documentKeys) await mergeKey(key)
       if (!Object.keys(changes).length) return
-      await this.storage.commit(changes)
-      this.docs = { ...this.docs, ...changes }
+      await this.write({ ...this.docs, ...changes }, this.settings, 'preferences', now)
       this.publish()
       if (this.ctx.cloud?.active('todo') || this.ctx.cloud?.active('habits')) this.ctx.cloud.edited()
     }).catch(() => { /* ignore transient external read errors */ })
@@ -367,9 +368,15 @@ export class TodoService {
       if (origin !== 'local' || !isDeepStrictEqual(previous, value)) changes[key] = value
     }
     for (const key of documentKeys) await writeDocument(key)
+    const journals = changes.journals ?? this.docs.journals
+    if (settings.reflectionSnoozeDate && (!effectiveReflectionReminderTime(journals) ||
+        isDailyReflectionCompleted(journals, settings.reflectionSnoozeDate))) {
+      settings = { ...settings, reflectionSnoozeDate: null, reflectionSnoozeUntil: null }
+    }
     if (!isDeepStrictEqual(this.settings, settings)) changes.settings = settings
     if (!Object.keys(changes).length) return false
     await this.storage.commit(changes)
+    const wasComplete = isDailyReflectionCompleted(this.docs.journals, dayKey(now, this.zone))
     const { settings: savedSettings, ...documents } = changes
     this.docs = { ...this.docs, ...documents }
     const scheduleSettingsChanged = savedSettings !== undefined && (
@@ -381,6 +388,7 @@ export class TodoService {
     if (savedSettings) {
       if (savedSettings.tasksFolded !== this.settings.tasksFolded || savedSettings.lifeOnly !== this.settings.lifeOnly) {
         this.updatePrivacy(savedSettings)
+        this.onWorkMode?.(savedSettings.tasksFolded)
       }
       this.settings = savedSettings
     }
@@ -402,25 +410,8 @@ export class TodoService {
         if (this.settings.habitRemindedOn[row.id] !== today) return []
         return [{ ...alert, name: row.name }]
       })
-      const hadReflectionAlert = this.dueAlerts.reflection !== null
-      let nextReflection = this.dueAlerts.reflection
-      if (nextReflection) {
-        const status = reflectionStatus(this.docs.journals, nextReflection.date)
-        const reminderTime = effectiveReflectionReminderTime(this.docs.journals)
-        if (!reminderTime || nextReflection.date !== today || this.settings.reflectionRemindedOn !== nextReflection.date || status.complete) {
-          nextReflection = null
-        } else {
-          nextReflection = { ...nextReflection, time: reminderTime, pendingCount: status.pendingCount, totalCount: status.totalCount }
-        }
-      }
-      if (hadReflectionAlert && !nextReflection) {
-        this.reflectionPrompt?.hide()
-        this.ctx.dismissNotifications?.(new Set(['reflection']))
-      } else if (isDailyReflectionCompleted(this.docs.journals, today)) {
-        this.reflectionPrompt?.hide()
-        this.ctx.dismissNotifications?.(new Set(['reflection']))
-      }
-      this.dueAlerts = { todos: nextTodos, habits: nextHabits, reflection: nextReflection }
+      this.dueAlerts = { ...this.dueAlerts, todos: nextTodos, habits: nextHabits }
+      this.reconcileReflection(today, !wasComplete)
     }
     if (documents.todos || documents.journals || scheduleSettingsChanged ||
         (changes.focus && this.zone !== DEFAULT_ZONE)) this.scheduleReminder()
@@ -480,7 +471,6 @@ export class TodoService {
   async configure(patch: Partial<Settings>) {
     await this.locked(async () => {
       const now = this.clock()
-      const today = dayKey(now, this.zone)
       const nextPatch: Partial<Settings> = { ...patch }
       if (patch.lifeOnly === true) nextPatch.tasksFolded = false
       else if (patch.tasksFolded !== undefined) nextPatch.lifeOnly = false
@@ -507,12 +497,6 @@ export class TodoService {
           }
           nextPatch.reflectionSnoozeDate = null
           nextPatch.reflectionSnoozeUntil = null
-          if (normalized !== null) {
-            const scheduledAt = wallToEpoch(today, normalized, this.zone)
-            if (scheduledAt !== null && scheduledAt > now && this.settings.reflectionRemindedOn === today) {
-              nextPatch.reflectionRemindedOn = null
-            }
-          }
         }
       }
       if (Object.hasOwn(nextPatch, 'sedentary')) {
@@ -525,6 +509,28 @@ export class TodoService {
     })
     if (!this.workOnly) await this.receiveFocusReviews()
     return structuredClone(this.view())
+  }
+
+  private retractReflection(date: string) {
+    if (this.deliveredReflection === date) this.deliveredReflection = undefined
+    if (this.dueAlerts.reflection?.date === date) this.dueAlerts = { ...this.dueAlerts, reflection: null }
+    this.reflectionPrompt?.hide()
+    this.ctx.dismissNotifications?.(new Set(['reflection', 'reflection:' + date]))
+  }
+
+  private reconcileReflection(today: string, checkCompletion: boolean) {
+    const last = this.deliveredReflection ?? this.dueAlerts.reflection?.date
+    if (last && last !== today) this.retractReflection(last)
+    const active = this.dueAlerts.reflection
+    const time = effectiveReflectionReminderTime(this.docs.journals)
+    const status = reflectionStatus(this.docs.journals, today)
+    if (!time || status.complete || this.settings.reflectionSnoozeDate === today || this.settings.reflectionRemindedOn !== today) {
+      if (active || this.deliveredReflection || (checkCompletion && status.complete)) this.retractReflection(today)
+    } else if (this.workOnly && this.deliveredReflection) {
+      this.retractReflection(today)
+    } else if (active) {
+      this.dueAlerts = { ...this.dueAlerts, reflection: { ...active, time, pendingCount: status.pendingCount, totalCount: status.totalCount } }
+    }
   }
 
   async snoozeReflection(minutes = 30) {
@@ -542,19 +548,15 @@ export class TodoService {
         reflectionSnoozeUntil: sameDay && !completed ? until : null,
       })
       await this.write(this.docs, nextSettings, 'preferences', now)
-      this.dueAlerts = { ...this.dueAlerts, reflection: null }
-      this.reflectionPrompt?.hide()
-      this.ctx.dismissNotifications?.(new Set(['reflection']))
+      if (this.dueAlerts.reflection) this.retractReflection(today)
       this.publish()
     })
   }
 
   dismissAlert(kind: 'todo' | 'habit' | 'reflection', id?: string) {
     if (kind === 'reflection') {
-      this.reflectionPrompt?.hide()
-      this.ctx.dismissNotifications?.(new Set(['reflection']))
       if (!this.dueAlerts.reflection) return
-      this.dueAlerts = { ...this.dueAlerts, reflection: null }
+      this.retractReflection(this.dueAlerts.reflection.date)
       this.publish()
       return
     }
@@ -652,12 +654,12 @@ export class TodoService {
           changed = await this.write(docs, settings, 'local', now)
         }
         this.rewardDay = rewardDay
+        // A disk change merged during the scheduler commit may already have completed today.
+        if (due.reflection && (isDailyReflectionCompleted(this.docs.journals, date) ||
+            !effectiveReflectionReminderTime(this.docs.journals))) due.reflection = null
         if (due.todos.length || due.habits.length || due.reflection) this.dueAlerts = enqueueDueAlerts(this.dueAlerts, due, now)
         if (date !== this.today) {
-          if (this.dueAlerts.reflection && this.dueAlerts.reflection.date !== date) {
-            this.reflectionPrompt?.hide()
-            this.ctx.dismissNotifications?.(new Set(['reflection']))
-          }
+          this.reconcileReflection(date, false)
           this.dueAlerts = {
             ...this.dueAlerts,
             habits: this.dueAlerts.habits.filter(alert => dayKey(alert.firedAt, this.zone) === date),
@@ -678,8 +680,28 @@ export class TodoService {
           const body = due.reflection.totalCount > 0 && due.reflection.pendingCount > 0
             ? `还有 ${due.reflection.pendingCount} 个反思主题待记录，点击直接进入今日反思`
             : '花几分钟完成今天的反思吧，点击直接进入今日表单'
-          this.notify('今晚反思提醒', body, { domain: 'reflections' }, 'reflection')
-          this.reflectionPrompt?.show({ ...due.reflection, firedAt: this.clock() })
+          const alert = this.dueAlerts.reflection
+          if (!alert || alert.date !== due.reflection.date) return
+          this.deliveredReflection = alert.date
+          const current = () => !this.stopping && this.ready && !this.workOnly &&
+            this.deliveredReflection === alert.date && this.dueAlerts.reflection?.firedAt === alert.firedAt &&
+            dayKey(this.clock(), this.zone) === alert.date
+          let fallbackShown = false
+          const onFailed = () => {
+            if (fallbackShown || !current()) return
+            fallbackShown = true
+            this.reflectionPrompt?.show(alert)
+          }
+          try {
+            this.ctx.notify({
+              key: 'reflection:' + alert.date, title: '今晚反思提醒', body, silent: false, onFailed,
+              onClick: () => {
+                if (!current() || fallbackShown) return
+                this.ctx.window.focusPlugin(this.ctx.pluginId)
+                this.ctx.emit('navigate', { domain: 'reflections' })
+              },
+            })
+          } catch { onFailed() }
         }
       }
     } catch (error) {

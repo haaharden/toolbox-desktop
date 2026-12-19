@@ -4,10 +4,10 @@ import { Button, Dialog, Input, Select } from '@toolbox/ui'
 import { Icon } from '../../ui/icons'
 import { errorText, muted } from '../../ui/shared'
 import {
-  dietItemKindLabels, dietMealTagLabels, dietSafetyLabels, linkedItem, partLabel, recipeParts, tolerance,
-  warnings, type DietItem, type DietItemKind, type DietRecipe, type DietView, type Part,
+  dietItemKindLabels, dietMealTagLabels, dietSafetyLabels, linkedItem, partLabel, recipeParts,
+  warnings, type DietItem, type DietRecipe, type DietView, type Part,
 } from '../shared'
-import { ContextNotices } from './notices'
+import { QuickList } from './notices'
 
 type LibraryProps = Pick<PluginUIProps,'invoke'> & {
   guide: DietView
@@ -15,7 +15,6 @@ type LibraryProps = Pick<PluginUIProps,'invoke'> & {
   toast?: (text: string) => void
   record: (recipe: DietRecipe) => void
   editRecipe: (r: DietRecipe | 'new') => void
-  editItem: (entry: { item?: DietItem; kind: DietItemKind }) => void
   copy: () => void
 }
 type Selection = { recipe: string } | { item: string }
@@ -59,7 +58,7 @@ function Warning({ recipe, items }: { recipe: DietRecipe; items: DietItem[] }) {
   return flagged.length ? <span className={danger}>个人雷区或避免项 · {flagged.map(p => (p.substitute ? '替换项 ' : '') + p.name).join('、')}</span> : null
 }
 
-function RecipePage({ r, guide, invoke, open }: Pick<LibraryProps,'guide'|'invoke'> & { r: DietRecipe; open: (s: Selection) => void }) {
+function RecipePage({ r, guide, open }: Pick<LibraryProps,'guide'> & { r: DietRecipe; open: (s: Selection) => void }) {
   const parts = recipeParts(r, guide.items)
   const extra = r.extra
   const [checked, setChecked] = useState<number[]>([])
@@ -75,7 +74,6 @@ function RecipePage({ r, guide, invoke, open }: Pick<LibraryProps,'guide'|'invok
       <span className={muted}>{[extra?.servings,r.mealTags.map(t => dietMealTagLabels[t]).join('/'),dietSafetyLabels[r.safety],r.safePortion].filter(Boolean).join(' · ')}</span>
     </div>
     <Warning recipe={r} items={guide.items} />
-    <ContextNotices guide={guide} invoke={invoke} recipe={r} trigger="recipe" />
     {(extra?.intro || extra?.groupNote) && <div className="whitespace-pre-wrap text-[13px] text-[var(--tb-muted)]">{[extra.intro,extra.groupNote].filter(Boolean).join('\n')}</div>}
     {parts.some(p => !p.substitute) && <section className="grid min-w-0 gap-1">
       <strong>备料　<span className={muted}>{checked.length} / {parts.filter(p => !p.substitute).length}</span></strong>
@@ -107,25 +105,17 @@ function ItemPage({ item, guide, open }: { item: DietItem; guide: DietView; open
   const links = guide.recipes.flatMap(r => recipeParts(r,guide.items)
     .filter(part => linkedItem(part,guide.items)?.id === item.id).map(part => ({ r, part })))
   return <div data-item-detail className={detail}>
-    <div className={row}>
-      <span className={tag}>{item.category || dietItemKindLabels[item.kind]}</span>
-      <strong className={item.safety === 'avoid' ? danger : ''}>{tolerance(item)}</strong>
-      {guide.items.some(i => i.kind === 'minefield' && i.name === item.name) && <span className={danger}>个人雷区</span>}
-    </div>
-    {[['参考量',item.safeAmount],['原文搭配',item.extra?.pairing],['用法',item.extra?.usage],['个人反应',item.reaction],['个人备注',item.note]].map(([k,v]) =>
-      v && <div key={k} className="grid min-w-0 grid-cols-[5em_minmax(0,1fr)]"><span className={muted}>{k}</span><span className="whitespace-pre-wrap">{v}</span></div>)}
+    <div>单餐安全量　{item.safeAmount || '未填'}</div>
     <strong>关联食谱 · {links.length}</strong>
     {links.map(({r,part},i) => <div className={row} key={i}>
       <span className={tag}>{part.substitute ? '可替换' : '原料'}</span>
       <button className={jump} onClick={() => open({recipe:r.id})}>{label(r)}</button>
       <span className="ml-auto">{part.amount}{part.optional && ' · 可省'}</span>
     </div>)}
-    {guide.notices.filter(n => n.enabled && n.itemIds.includes(item.id)).map(n =>
-      <span className={n.important ? danger : muted} key={n.id}>注意事项 · {n.text}</span>)}
   </div>
 }
 
-export function Library({ guide, section, invoke, toast, record, editRecipe, editItem, copy }: LibraryProps) {
+export function Library({ guide, section, invoke, toast, record, editRecipe, copy }: LibraryProps) {
   const [query,setQuery] = useState('')
   const [category,setCategory] = useState('')
   const [favorites,setFavorites] = useState(false)
@@ -137,14 +127,9 @@ export function Library({ guide, section, invoke, toast, record, editRecipe, edi
   const item = current && 'item' in current ? guide.items.find(i => i.id === current.item) : undefined
   const open = (s:Selection) => setHistory([...history,s])
   const close = () => setHistory([])
-  const isRecipe = section === 'recipe'
-  const group = isRecipe ? '食谱' : dietItemKindLabels[section]
+  const group = '食谱'
   const q = query.trim().toLowerCase()
-  const contains = (values: unknown[]) => values.join(' ').toLowerCase().includes(q)
-  const entries = guide.items.filter(i => i.kind === section)
-  const categories = [...new Set((isRecipe ? guide.recipes.map(r => r.extra?.group) : entries.map(i => i.category)).filter(Boolean))]
-  const items = entries.filter(i => (!favorites || i.pinned) && (!category || category === i.category) &&
-    contains([i.name,i.category,i.safeAmount,i.extra?.usage,i.extra?.pairing,i.reaction,i.note,tolerance(i)]))
+  const categories = [...new Set(guide.recipes.map(r => r.extra?.group).filter(Boolean))]
   const recipes = useMemo(() => guide.recipes.filter(r => {
     if ((favorites && !r.pinned) || (category && r.extra?.group !== category)) return false
     const parts = recipeParts(r,guide.items)
@@ -154,12 +139,17 @@ export function Library({ guide, section, invoke, toast, record, editRecipe, edi
   }).sort((a,b) => Number(b.pinned) - Number(a.pinned) || (a.extra?.number || '~').localeCompare(b.extra?.number || '~')),
   [favorites,category,ingredients,q,guide])
   const choices = recipes.filter(r => !warnings(r, guide.items).length)
-  const bookmark = (r: DietRecipe | DietItem) => <Button tone="quiet" aria-pressed={r.pinned}
+  if (section !== 'recipe') return <>
+    <QuickList section={section} guide={guide} invoke={invoke} toast={toast}
+      manual={guide.manuals.length ? () => setManual(true) : undefined} />
+    {manual && <ManualReader guide={guide} close={() => setManual(false)} />}
+  </>
+  const bookmark = (r: DietRecipe) => <Button tone="quiet" aria-pressed={r.pinned}
     aria-label={(r.pinned ? '取消收藏' : '收藏') + r.name} className={r.pinned ? '!text-[var(--tb-warm)]' : '!text-[var(--tb-muted)]'}
-    onClick={() => void ('kind' in r ? invoke('saveDietItem',{...r,pinned:!r.pinned}) : invoke('saveDietRecipe',{...r,pinned:!r.pinned})).catch(e => toast?.(errorText(e)))}>
+    onClick={() => void invoke('saveDietRecipe',{...r,pinned:!r.pinned}).catch(e => toast?.(errorText(e)))}>
     <Icon name="pin" className="size-3.5" />{r.pinned ? '已收藏' : '收藏'}
   </Button>
-  const count = isRecipe ? recipes.length : items.length
+  const count = recipes.length
   return <div className="grid min-w-0 gap-3 text-[13px]">
     <div className={row}>
       <Input className="min-w-36 flex-[1_1_220px]" placeholder={'搜索' + group + '、分类或备注'} aria-label={'搜索' + group}
@@ -169,12 +159,11 @@ export function Library({ guide, section, invoke, toast, record, editRecipe, edi
         {categories.map(c => <option key={c} value={c}>{c}</option>)}
       </Select>
       <Button data-favorites tone={favorites ? 'warm' : 'neutral'} aria-pressed={favorites} onClick={() => setFavorites(!favorites)}>只看收藏</Button>
-      <Button tone="warm" data-add-diet onClick={() => isRecipe ? editRecipe('new') : editItem({kind:section})}><Icon name="plus" />新增{group}</Button>
+      <Button tone="warm" data-add-diet onClick={() => editRecipe('new')}><Icon name="plus" />新增{group}</Button>
       {!!guide.manuals.length && <Button className="ml-auto" data-read-manual onClick={() => setManual(true)}>离线手册</Button>}
-      {isRecipe && <Button tone="quiet" onClick={copy}>复制菜单</Button>}
+      <Button tone="quiet" onClick={copy}>复制菜单</Button>
     </div>
     <div className={row}>
-      {isRecipe && <>
         <Select aria-label="按现有食材筛选" className="!w-40" value="" onValueChange={id => { if (id) setIngredients([...ingredients,id]) }}>
           <option value="">按现有食材筛选</option>
           {guide.items.filter(i => i.kind === 'ingredient' && !ingredients.includes(i.id)).map(i =>
@@ -183,11 +172,10 @@ export function Library({ guide, section, invoke, toast, record, editRecipe, edi
         {ingredients.map(id => <Button key={id} onClick={() => setIngredients(ingredients.filter(x => x !== id))}>
           {guide.items.find(i => i.id === id)?.name ?? '已删除'} ×</Button>)}
         <Button data-random-recipe disabled={!choices.length} onClick={() => open({ recipe:choices[Math.floor(Math.random()*choices.length)]!.id })}>随机推荐一道</Button>
-      </>}
-      <span className={muted + ' mr-auto'}>{count} {isRecipe ? '道' : '项'}</span>
+      <span className={muted + ' mr-auto'}>{count} 道</span>
 
     </div>
-    {isRecipe && recipes.length > choices.length && <span role="status" className={muted}>
+    {recipes.length > choices.length && <span role="status" className={muted}>
       随机推荐已排除 {recipes.length - choices.length} 道含雷区或避免项的食谱{!choices.length && '，当前没有可推荐的食谱'}。
     </span>}
     {!count && <div className="grid justify-items-center gap-2 py-10 text-[var(--tb-muted)]">
@@ -197,7 +185,7 @@ export function Library({ guide, section, invoke, toast, record, editRecipe, edi
       </> : '还没有' + group + '，点击上方按钮新增。'}
     </div>}
     <div className="min-w-0 overflow-hidden rounded-xl bg-[var(--tb-surface)]">
-      {isRecipe ? recipes.map(r => <div className={entry} key={r.id}>
+      {recipes.map(r => <div className={entry} key={r.id}>
         <button data-recipe={r.id} className={recordButton} onClick={() => open({recipe:r.id})}>
           <span className={row}>
             <strong className={title}>{label(r)}</strong>
@@ -208,27 +196,16 @@ export function Library({ guide, section, invoke, toast, record, editRecipe, edi
           <Warning recipe={r} items={guide.items} />
         </button>
         {bookmark(r)}
-      </div>) : items.map(i => <div className={entry} key={i.id}>
-        <button data-item={i.id} className={recordButton} onClick={() => open({item:i.id})}>
-          <span className={row}>
-            <strong className={title}>{i.name}</strong>{i.category && <span className={tag}>{i.category}</span>}
-            <span className={i.safety === 'avoid' ? danger : muted}>{tolerance(i)}</span>
-            {guide.items.some(m => m.kind === 'minefield' && m.name === i.name) && <span className={danger}>个人雷区</span>}
-          </span>
-          {i.safeAmount && <span className="whitespace-pre-wrap">{i.safeAmount}</span>}
-          <span className={'line-clamp-2 ' + muted}>{[i.extra?.usage,i.note].filter(Boolean).join(' · ')}</span>
-        </button>
-        {bookmark(i)}
       </div>)}
     </div>
     {(recipe || item) && <Dialog open size="md" title={recipe ? label(recipe) : item!.name} onClose={close}
       footer={<div className={row}>
         {history.length > 1 && <Button tone="quiet" onClick={() => setHistory(history.slice(0,-1))}>返回</Button>}
         <Button className="ml-auto" onClick={close}>关闭</Button>
-        <Button data-diet-edit onClick={() => { close(); if (recipe) editRecipe(recipe); else if (item) editItem({item,kind:item.kind}) }}>编辑</Button>
+        {recipe && <Button data-diet-edit onClick={() => { close(); editRecipe(recipe) }}>编辑</Button>}
         {recipe && <Button data-record-recipe tone="primary" onClick={() => { close(); record(recipe) }}>记录这一餐</Button>}
       </div>}>
-      {recipe ? <RecipePage key={recipe.id} r={recipe} guide={guide} invoke={invoke} open={open} />
+      {recipe ? <RecipePage key={recipe.id} r={recipe} guide={guide} open={open} />
         : <ItemPage item={item!} guide={guide} open={open} />}
     </Dialog>}
     {manual && <ManualReader guide={guide} close={() => setManual(false)} />}

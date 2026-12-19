@@ -18,6 +18,7 @@ export type TaskRange = keyof typeof ranges
 // Undefined follows the clock, null disables the reminder, and a selection holds both fields.
 export type QuickReminder = ReturnType<typeof defaultTodoReminder> | null | undefined
 const quickDays = { today: 0, week: 0, future: 0 } as const
+const dateHeader = 'rounded-t-[calc(var(--tb-radius)-1px)] border-0 border-solid border-[var(--tb-border-subtle)]'
 const WEEKDAY_NAMES_MON = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'] as const
 
 function weekMondayOf(date: string): string {
@@ -569,7 +570,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
         </div>}
 
         {completed.length > 0 && <details className="group/done min-w-0 overflow-hidden rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)]">
-          <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-2.5 text-[12.5px] font-medium text-[var(--tb-muted)] select-none transition-colors hover:text-[var(--tb-text)]">
+          <summary className="flex cursor-pointer list-none items-center gap-2 rounded-[calc(var(--tb-radius)-1px)] group-open/done:rounded-b-none hover:bg-[var(--tb-surface-subtle)]/50 active:bg-[var(--tb-surface-2)] focus-visible:-outline-offset-2 px-4 py-2.5 text-[12.5px] font-medium text-[var(--tb-muted)] select-none transition-colors hover:text-[var(--tb-text)]">
             <Icon name="chevron" className="size-3.5 text-[var(--tb-subtle)] transition-transform duration-150 group-open/done:rotate-90" />
             <span>今日已完成</span>
             <span className="rounded-full bg-[var(--tb-surface-2)] px-1.5 py-0.5 text-[11px] leading-none tabular-nums text-[var(--tb-muted)]">{completed.length}</span>
@@ -609,9 +610,9 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
           return <div key={day} data-week-day={day}
             className={'min-w-0 overflow-hidden rounded-[var(--tb-radius)] border border-solid bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)] ' +
               (isTodayDay ? 'border-[var(--tb-warm-border)]' : 'border-[var(--tb-border)]')}>
-            <div className={'flex items-center justify-between gap-2 px-4 py-2 ' +
-              (isTodayDay ? 'bg-[var(--tb-warm-surface)]/55' : 'bg-[var(--tb-surface-subtle)]/70') +
-              (tasks.length > 0 || addingHere ? ' border-0 border-b border-solid border-[var(--tb-border-subtle)]' : '')}>
+            <div className={dateHeader + ' flex items-center justify-between gap-2 px-4 py-2 ' +
+              (isTodayDay ? 'bg-[var(--tb-warm-surface)]/55' : 'bg-[var(--tb-surface-subtle)]/40') +
+              (tasks.length > 0 || addingHere ? ' border-b' : ' rounded-b-[calc(var(--tb-radius)-1px)]')}>
               <div className="flex min-w-0 items-center gap-2">
                 <span className={'font-[family-name:var(--tb-display)] text-[13.5px] font-semibold ' +
                   (isTodayDay ? 'text-[var(--tb-warm)]' : isPast ? 'text-[var(--tb-muted)]' : 'text-[var(--tb-text)]')}>
@@ -658,7 +659,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
         <Button tone="neutral" className="!min-h-7 !px-2.5 !text-[12px]" onClick={openComposer}><Icon name="plus" className="size-3.5" />添加待办</Button>
       </div> : <div data-task-sections className="grid min-w-0 gap-3.5">
         {[...sections].map(([label, tasks]) => <div key={label} className={listCard}>
-          <div className="flex w-full items-center justify-between gap-2 border-b border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/70 px-4 py-2.5 text-left font-[inherit]">
+          <div className={dateHeader + ' flex w-full items-center justify-between gap-2 border-b bg-[var(--tb-surface-subtle)]/40 px-4 py-2.5 text-left font-[inherit]'}>
             <h3 className="m-0 font-[family-name:var(--tb-display)] text-[13px] font-semibold tracking-[-0.005em] text-[var(--tb-text)]">{label}</h3>
             <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[2px] text-[11px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{tasks.length}</span>
           </div>

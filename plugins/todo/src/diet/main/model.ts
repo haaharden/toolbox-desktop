@@ -192,6 +192,7 @@ export function data(recipes: DietRecipe[], items: DietItem[], rest: Partial<Die
     notices: [...(rest.notices ?? [])].sort((a, b) => compare(a.id, b.id)),
     checks: unionChecks(rest.checks ?? []),
     manuals: [...(rest.manuals ?? [])].sort((a, b) => compare(a.id, b.id)),
+    ...(rest.noticeOrder && { noticeOrder: rest.noticeOrder }),
   }
 }
 
@@ -200,8 +201,15 @@ export function decode(value: unknown): DietGuideData {
   const d = value as Record<string, unknown>
   requireValue(d.version === 1)
   const rows = <T,>(key: string, parse: (x: unknown) => T) => list(d[key] === undefined ? [] : d[key], parse)
+  let noticeOrder: DietGuideData['noticeOrder']
+  if (d.noticeOrder != null) {
+    const order = obj(d.noticeOrder)
+    const ids = list(order.ids, id)
+    requireValue(new Set(ids).size === ids.length)
+    noticeOrder = { ids, updatedAt: ms(order.updatedAt) }
+  }
   return data(rows('recipes', parseRecipe), rows('items', parseItem), {
-    notices: rows('notices', parseNotice), checks: rows('checks', check), manuals: rows('manuals', manual),
+    notices: rows('notices', parseNotice), checks: rows('checks', check), manuals: rows('manuals', manual), noticeOrder,
   })
 }
 
@@ -231,11 +239,13 @@ function mergeList<T extends { id: string; updatedAt: number; deletedAt: number 
 }
 
 export function merge(documents: DietGuideData[]): DietGuideData {
+  const noticeOrder = documents.flatMap(d => d.noticeOrder ?? []).sort((a, b) =>
+    a.updatedAt - b.updatedAt || compare(JSON.stringify(a.ids), JSON.stringify(b.ids))).at(-1)
   return data(
     mergeList(documents.map(d => d.recipes)),
     mergeList(documents.map(d => d.items)),
     { notices: mergeList(documents.map(d => d.notices)), checks: documents.flatMap(d => d.checks),
-      manuals: mergeList(documents.map(d => d.manuals)) },
+      manuals: mergeList(documents.map(d => d.manuals)), noticeOrder },
   )
 }
 

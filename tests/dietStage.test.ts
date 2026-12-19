@@ -225,3 +225,92 @@ describe.runIf(process.platform === 'win32')('private one-shot Windows diet impo
     expect(await readdir(backups)).toHaveLength(1)
   },45_000)
 })
+
+describe.runIf(process.platform === 'win32')('explicit versioned notice removal', () => {
+  it('requires an exact local selection and preserves the legacy active-writer gate', async () => {
+    const {run, file, path, cfg, marker, backups} = await isolated()
+    run(0,'import',...cfg,'--apply')
+    const before = await readFile(path,'utf8')
+    const {id,updatedAt} = JSON.parse(before).notices[0]
+    const args = ['prune-notices','--file',file]
+    for (const bad of [[],{},[id],[{id,updatedAt:String(updatedAt)}],[{id,updatedAt,text:'no'}],
+      [{id,updatedAt},{id,updatedAt}],[{id:'*',updatedAt}],[{id,updatedAt:1.2}]]) {
+      await writeFile(file,JSON.stringify(bad))
+      run(2,...args,'--apply')
+    }
+    await writeFile(file,JSON.stringify([{id,updatedAt}]))
+    run(2,...args,'--stage','--apply')
+    run(2,...args,'--source','x')
+    await writeFile(marker,JSON.stringify({format:1,pid:process.pid}))
+    run(2,...args,'--apply')
+    expect(run(0,...args)).toMatchObject({written:false,mode:'preview',counts:{matched:1}})
+    expect(await readFile(path,'utf8')).toBe(before)
+    await writeFile(marker,JSON.stringify({format:1,pid:null,noticePrune:1}))
+    const applied = run(0,...args,'--apply')
+    expect(applied.written).toBe(true)
+    expect(run(0,...args,'--apply')).toMatchObject({written:false,counts:{matched:0,alreadyDeleted:1}})
+    expect(await readdir(backups)).toHaveLength(2)
+    const after = await readFile(path,'utf8')
+    const original = JSON.parse(before), tomb = JSON.parse(after).notices[0]
+    expect(tomb.updatedAt).toBeGreaterThan(updatedAt)
+    expect(tomb.deletedAt).toBe(tomb.updatedAt)
+    expect(JSON.parse(after)).toEqual({...original,notices:[{...original.notices[0],updatedAt:tomb.updatedAt,deletedAt:tomb.updatedAt}]})
+    await writeFile(path,after+'\n')
+    run(2,'restore','--file',applied.backup,'--apply')
+    await writeFile(path,after)
+    run(0,'restore','--file',applied.backup,'--apply')
+    expect(await readFile(path,'utf8')).toBe(before)
+  },45_000)
+  it('isolates encrypted cleanup from imports, checks each live version, recovers, and resists import replay', async () => {
+    const {run, file, path, cfg, marker, pending, backups, launch, input, diet} = await isolated()
+    run(0,'import',...cfg,'--apply')
+    const doc = JSON.parse(await readFile(path,'utf8'))
+    const {id, updatedAt} = doc.notices[0]
+    const row = {...doc.notices[0], id:'keep'}
+    doc.notices.push(row)
+    doc.checks.push({noticeId:id,dateKey:'2026-12-12',meal:'',confirmedAt:100})
+    doc.noticeOrder = {ids:[id,'keep'],updatedAt:200}
+    doc.other = {keep:true}
+    await writeFile(path,JSON.stringify(doc))
+    const args = ['prune-notices','--file',file]
+    await writeFile(marker,JSON.stringify({format:1,pid:process.pid}))
+    const imp = run(0,'import',...cfg,'--stage')
+    const initial = await readFile(pending)
+    const selected = JSON.stringify([{id,updatedAt},{id:'keep',updatedAt},{id:'missing',updatedAt}])
+    await writeFile(file,selected)
+    expect(run(0,...args,'--preview').counts).toMatchObject({matched:2,missing:1})
+    const staged = run(0,...args,'--stage')
+    const blob = join(diet,'..','.diet-prune-notices-v1','pending.dpapi')
+    expect((await readFile(blob)).includes(Buffer.from(id))).toBe(false)
+    expect(run(0,...args,'--stage')).toMatchObject({ticket:staged.ticket,written:false})
+    await writeFile(file,JSON.stringify([{id,updatedAt}]))
+    run(2,...args,'--stage')
+    expect(await readFile(pending)).toEqual(initial)
+    expect(run(0,'status').ticket).toBe(imp.ticket)
+    run(2,'unstage','--ticket',staged.ticket)
+    run(2,'prune-unstage','--ticket',imp.ticket)
+    await writeFile(file,selected)
+    expect(run(0,'prune-verify','--file',file)).toMatchObject({state:'staged',matches:true})
+    row.updatedAt++
+    row.text = '虚构并发'
+    doc.notices.push({...row,id:'new'})
+    const latest = JSON.stringify(doc)
+    await writeFile(path,latest)
+    await launch()
+    const receipt = run(0,'prune-verify','--file',file)
+    expect(receipt).toMatchObject({state:'applied',ticket:staged.ticket,matches:true,
+      counts:{selected:3,matched:1,changed:1,missing:1,alreadyDeleted:0}})
+    expect(JSON.parse(await readFile(join(backups,receipt.backup),'utf8')).before).toBe(latest)
+    const after = await readFile(path,'utf8')
+    const result = JSON.parse(after)
+    expect(result.notices[0].deletedAt).toBeGreaterThan(updatedAt)
+    expect(result).toEqual({...doc,notices:[result.notices[0],row,doc.notices[2]]})
+    expect(run(0,...args,'--stage')).toMatchObject({state:'applied',written:false})
+    await writeFile(file,input)
+    const replay = run(0,'import',...cfg,'--apply')
+    expect(replay).toMatchObject({written:false,counts:{deletedKept:1}})
+    await launch()
+    expect(await readFile(path,'utf8')).toBe(after)
+    expect(await readdir(backups)).toHaveLength(2)
+  },90_000)
+})

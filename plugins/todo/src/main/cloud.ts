@@ -80,13 +80,8 @@ export function todoScope(id: Scope, service: TodoService): CloudAdapter {
             const at = wallToEpoch(today, time, service.zone)
             return at !== null && at > now
           }
-          const prevReminder = effectiveReflectionReminderTime(draft.journals)
           const nextReminder = effectiveReflectionReminderTime(next.journals)
           if (isDailyReflectionCompleted(next.journals, today) || !nextReminder) {
-            settings.reflectionSnoozeDate = null
-            settings.reflectionSnoozeUntil = null
-          } else if (prevReminder !== nextReminder && isFutureToday(nextReminder)) {
-            settings.reflectionRemindedOn = null
             settings.reflectionSnoozeDate = null
             settings.reflectionSnoozeUntil = null
           }

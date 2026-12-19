@@ -3,18 +3,19 @@ import { mkdir, open, rm, writeFile } from 'node:fs/promises'
 import { dirname, extname, join, resolve } from 'node:path'
 import {
   digest, parse, read, withoutBom, fromDisk, localEntry, mergeImport, saveImport, structuredInput,
-  validSource, requireInput as check,
+  validSource, requireInput as check, selection, pruneNotices,
 } from '../plugins/todo/src/diet/main/importData.mjs'
 import { stageDiet, stageStatus, cancelStage } from '../plugins/todo/src/diet/main/staged.mjs'
 import { parseMarkdown } from './diet-markdown.mjs'
 
-async function ensureOffline(path) {
+async function ensureOffline(path, prune) {
   const dir = dirname(path)
   const marker = await read(join(dir, 'diet-reader.json'), true)
   const info = marker && parse(marker)
   const standard = join(process.env.APPDATA || '', 'ToolboxNext', 'plugins', 'todo', 'data', 'diet', 'diet-guide.json')
   if (resolve(path).toLowerCase() === resolve(standard).toLowerCase()) {
     check(process.env.APPDATA && info?.format === 1, '安装版须先升级至 0.1.35 或更高版本，启动并完全退出一次')
+    if (prune) check(info.noticePrune === 1, '请用 --stage 暂存，或待 0.1.36 或更高版本正常启动并退出后执行')
     const running = execFileSync('tasklist.exe', ['/FI', 'IMAGENAME eq ToolboxNext.exe', '/NH', '/FO', 'CSV'], { windowsHide: true })
     check(!/ToolboxNext\.exe/i.test(running.toString()), '请先完全退出 ToolboxNext，包括托盘')
   }
@@ -37,20 +38,27 @@ function args(rest) {
 }
 
 export async function runDietImport(command, rest, path) {
+  const prune = command.startsWith('prune-')
+  if (prune) command = command.slice(6)
   if (['status','unstage','verify'].includes(command) || rest.includes('--stage')) {
     check((process.env.TOOLBOX_DATA_DIR || process.env.APPDATA) && /^[A-Za-z]:\\/.test(resolve(path)), '暂存需要本机 Windows 配置目录')
   }
   if (command === 'status' || command === 'unstage') {
     if (command === 'status') check(!rest.length, 'diet status 不接受参数')
     else check(rest.length === 2 && rest[0] === '--ticket', '撤销需要 --ticket')
-    const status = command === 'status' ? await stageStatus(path) : await cancelStage(path,rest[1])
+    const status = command === 'status' ? await stageStatus(path,undefined,prune) : await cancelStage(path,rest[1],prune)
     console.log(JSON.stringify(status))
     if (!status.ok) process.exitCode = 2
     return
   }
   const options = args(rest)
   const staging = !!options['--stage']
-  if (staging || command === 'verify') {
+  if (prune) {
+    const flags = command === 'verify' ? ['--file'] : ['--file','--preview','--apply','--stage']
+    check((command === 'notices' || command === 'verify') && Object.keys(options).every(k => flags.includes(k)) &&
+      extname(options['--file']).toLowerCase() === '.json' && /^[A-Za-z]:\\/.test(resolve(options['--file'])),
+      '仅支持本机独立 JSON 文件及明确的清理操作')
+  } else if (staging || command === 'verify') {
     check((command === 'import' || command === 'verify' && !staging) &&
       Object.keys(options).every(k => ['--file','--source','--stage'].includes(k)) &&
       extname(options['--file']).toLowerCase() === '.json' && /^[A-Za-z]:\\/.test(resolve(options['--file'])),
@@ -62,14 +70,22 @@ export async function runDietImport(command, rest, path) {
   check(!reportFile || (!apply && !restoring), '仅导入预览时可生成逐条明细')
   check(!reportFile || resolve(reportFile).toLowerCase() !== resolve(path).toLowerCase(), '明细文件不可覆盖本机数据')
   check(![file, supplement].some(f => f && resolve(f).toLowerCase() === resolve(path).toLowerCase()), '输入与本机数据不能相同')
-  if (staging || command === 'verify') {
+  if (prune || staging || command === 'verify') {
     const info = await localEntry(file)
     check(info && info.size <= 32 * 1024 * 1024, '请检查本机 JSON 文件及大小')
   }
   const raw = await read(file)
   const input = withoutBom(raw)
   let parsed, backup
-  if (restoring) {
+  if (prune) {
+    parsed = selection(parse(input))
+    if (staging || command === 'verify') {
+      const result = staging ? await stageDiet(path,null,parsed,true) : await stageStatus(path,{source:null,input:parsed},true)
+      console.log(JSON.stringify(result))
+      if (!result.ok) process.exitCode = 2
+      return
+    }
+  } else if (restoring) {
     check(!source && !supplement, '回退仅需备份路径')
     backup = parse(input)
     check(backup.version === 1 && (backup.before === null || typeof backup.before === 'string') &&
@@ -103,9 +119,10 @@ export async function runDietImport(command, rest, path) {
     }
   }
   const dir = dirname(path)
+  if (prune) { await localEntry(dir,true); await localEntry(path) }
   let lock
   if (apply) {
-    await ensureOffline(path)
+    await ensureOffline(path,prune)
     await mkdir(dir, { recursive: true })
     lock = await open(path + '.lock', 'wx').catch(() => { throw Error('已有写入锁，请先核实其他写入进程') })
   }
@@ -113,10 +130,11 @@ export async function runDietImport(command, rest, path) {
     const before = await read(path, true)
     const current = fromDisk(before)
     if (restoring) check(digest(before ?? '') === backup.afterHash, '备份后有新改动，拒绝覆盖')
-    const { body, counts, warnings } = restoring ? { body: backup.before } : mergeImport(current, parsed, source)
+    const { body, counts, warnings } = restoring ? { body: backup.before }
+      : prune ? pruneNotices(before,parsed) : mergeImport(current, parsed, source)
     const report = { ok: true, mode: apply ? 'apply' : 'preview', written: false, counts, warnings }
     if (apply && (restoring || body !== null) && body !== before) {
-      report.backup = await saveImport(path, body, before, () => ensureOffline(path))
+      report.backup = await saveImport(path, body, before, () => ensureOffline(path,prune))
       report.written = true
     }
     console.log(JSON.stringify(report, null, 2))

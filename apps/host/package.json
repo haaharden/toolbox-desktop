@@ -1,13 +1,13 @@
 {
   "name": "@toolbox/next",
-  "version": "0.1.35",
+  "version": "0.1.36",
   "private": true,
   "type": "module",
   "main": "dist/main.mjs",
   "devDependencies": {
-    "@toolbox/plugin-todo": "0.1.35",
-    "@toolbox/sdk": "0.1.35",
-    "@toolbox/ui": "0.1.35",
+    "@toolbox/plugin-todo": "0.1.36",
+    "@toolbox/sdk": "0.1.36",
+    "@toolbox/ui": "0.1.36",
     "@types/js-yaml": "^4.0.9",
     "js-yaml": "^4.3.3",
     "react": "^19.2.0",

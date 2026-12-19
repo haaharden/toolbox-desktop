@@ -50,6 +50,43 @@ export const fromDisk = raw => {
   return { notices: [], manuals: [], checks: [], ...doc }
 }
 
+// A cleanup request has no query language, wildcard, import source, or fallback to
+// "all". Keep the original JSON document intact except for the two tombstone stamps.
+export function selection(input) {
+  check(Array.isArray(input) && input.length > 0, '需要非空的事项版本数组')
+  const seen = new Set()
+  return input.map(row => {
+    object(row,['id','updatedAt'],'事项版本')
+    const {id,updatedAt} = row
+    check(typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id) && !seen.has(id) &&
+      Number.isSafeInteger(updatedAt) && updatedAt >= 0 && updatedAt < Number.MAX_SAFE_INTEGER,
+      '事项 ID 或数字版本无效，或存在重复 ID')
+    seen.add(id)
+    return {id,updatedAt}
+  })
+}
+
+export function pruneNotices(before,input) {
+  const current = fromDisk(before)
+  const byId = new Map(current.notices.map(row => [row.id,row]))
+  const counts = { selected:input.length, matched:0, changed:0, alreadyDeleted:0, missing:0 }
+  const now = Date.now()
+  for (const {id,updatedAt} of selection(input)) {
+    const row = byId.get(id)
+    if (!row) counts.missing++
+    else if (row.deletedAt != null) counts.alreadyDeleted++
+    else if (row.updatedAt !== updatedAt) counts.changed++
+    else {
+      row.deletedAt = row.updatedAt = Math.max(now,updatedAt + 1)
+      counts.matched++
+    }
+  }
+  if (!counts.matched) return {counts,body:null}
+  const body = JSON.stringify({...parse(withoutBom(before)), notices:current.notices})
+  fromDisk(body)
+  return {counts,body}
+}
+
 export function mergeImport(current, input, source) {
   const now = Date.now()
   const idFor = (type, key) => 'imp_' + type + '_' + digest(JSON.stringify([source, type, key])).slice(0, 32)

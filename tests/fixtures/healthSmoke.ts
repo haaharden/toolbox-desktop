@@ -8,6 +8,7 @@ import { silent } from '../../apps/host/src/main/runMode'
 import { addDays, dayKey } from '../../plugins/todo/src/dates'
 import { weekMondayOf } from '../../plugins/todo/src/contracts/dailyCheckins'
 import type { Snapshot } from '../../plugins/todo/src/model'
+import { writingSmoke } from './writingSmoke'
 import { assertSilent } from './silentWindows'
 
 async function until(check: () => unknown | Promise<unknown>, label: string, timeoutMs = 8000) {
@@ -176,6 +177,8 @@ export async function healthSmoke() {
   main.setSize(1280, 760)
   await mainJS('window.toolboxHost.updateSettings({ theme: "dark" })')
   await until(() => mainJS('document.documentElement.dataset.theme === "dark"'), 'dark theme restored')
+
+  await writingSmoke(host.manager, today, peerDay, topic1.id, todoRpc, mainJS, until, screenshot)
 
   // Work mode hides home weekly hint and reflections
   await todoRpc('configure', { tasksFolded: true })

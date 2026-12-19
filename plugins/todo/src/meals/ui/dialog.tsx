@@ -1,14 +1,14 @@
 import { useRef, useState } from 'react'
 import type { PluginUIProps } from '@toolbox/sdk'
-import { Button, Dialog, Input, Textarea } from '@toolbox/ui'
+import { Button, Dialog, Input, Select, Textarea } from '@toolbox/ui'
 import { Icon } from '../../ui/icons'
 import { errorText, muted } from '../../ui/shared'
-import { mealLabels, type Analysis, type Meal, type MealType } from '../shared'
+import { mealLabels, textOnly, type Analysis, type Meal, type MealType } from '../shared'
 import { localDay, localTime, mealTime } from './format'
 import { MealPhoto, PhotoPicker, resizePhoto, Thumbnail } from './photo'
 
-import { mealPrefill, warnings, type DietRecipe, type DietView } from '../../diet/shared'
-import { ContextNotices } from '../../diet/ui/notices'
+import { mealPrefill, warnings, type DietRecipe, type DietView, type Notice } from '../../diet/shared'
+import { MealNotes } from '../../diet/ui/notices'
 
 // All existing meals clients require a valid JPEG for a live record. A text
 // attachment is explicit in the UI and excluded from the photo analysis queue.
@@ -46,15 +46,17 @@ function AnalysisDetails({ analysis }: { analysis: Analysis }) {
   </section>
 }
 
-export type Entry = { recipe?: DietRecipe; meal?: Meal; day: string; mode: 'view' | 'edit' | 'delete' }
+export type Entry = { candidates?: Meal[]; recipe?: DietRecipe; meal?: Meal; day: string; mode: 'view' | 'edit' | 'delete' }
 type Props = Entry & Pick<PluginUIProps, 'invoke'> & {
-  guide: DietView
+  guide: Pick<DietView,'items'> & { notices: Pick<Notice,'id'|'text'>[] }
+  photoKey?: string
+  initialPhoto?: string
   setMode: (mode: Entry['mode']) => void
   close: () => void
   saved: (day: string) => void
 }
 
-export function MealDialog({ meal, day, mode, setMode, invoke, close, saved, recipe, guide }: Props) {
+export function MealDialog({ meal: original, day, mode, setMode, invoke, close, saved, recipe, guide, candidates, photoKey, initialPhoto }: Props) {
   const [when, setWhen] = useState(() => {
     const now = new Date()
     const today = localDay(now)
@@ -62,14 +64,21 @@ export function MealDialog({ meal, day, mode, setMode, invoke, close, saved, rec
   })
   const [kind, setKind] = useState<MealType>(() => {
     const hour = new Date().getHours()
-    return meal?.mealType ?? (hour < 5 || hour >= 21 ? 'snack' : hour < 11 ? 'breakfast' : hour < 16 ? 'lunch' : 'dinner')
+    return original?.mealType ?? (hour < 5 || hour >= 21 ? 'snack' : hour < 11 ? 'breakfast' : hour < 16 ? 'lunch' : 'dinner')
   })
-  const [note, setNote] = useState(() => meal?.note ?? (recipe ? mealPrefill(recipe,guide.items) : ''))
+  const [selected,select] = useState('')
+  const options = candidates?.filter(r => r.dateKey === when.slice(0,10) && r.mealType === kind && textOnly(r)) ?? []
+  const meal = original ?? (options.length === 1 ? options[0] : options.find(r => r.id === selected))
+  const needsChoice = options.length > 1 && !meal
+  const [drafts,setDrafts] = useState<Record<string,string>>({})
+  const noteKey = meal?.id ?? ''
+  const note = Object.hasOwn(drafts,noteKey) ? drafts[noteKey]! : meal?.note ?? (recipe ? mealPrefill(recipe,guide.items) : '')
+  const setNote = (value:string) => setDrafts({ ...drafts, [noteKey]:value })
   const noteLimit = recipe || meal?.fileStem.startsWith('card-') ? 4096 : 240
   const [requestId] = useState(() => crypto.randomUUID().replaceAll('-', ''))
   const submitting = useRef(false)
   const risks = recipe ? warnings(recipe,guide.items) : []
-  const [jpeg, setJpeg] = useState<string>()
+  const [jpeg, setJpeg] = useState(initialPhoto)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const edit = mode === 'edit'
@@ -91,7 +100,7 @@ export function MealDialog({ meal, day, mode, setMode, invoke, close, saved, rec
         if (!meal && !Number.isFinite(capturedAt)) throw Error('请填写有效的用餐时间。')
         if (capturedAt !== undefined && capturedAt >= new Date().setHours(24, 0, 0, 0)) throw Error('用餐日期不能晚于今天。')
         const card = !!recipe && !jpeg
-        await invoke('saveMeal', { ...current, capturedAt, mealType: kind, note, jpeg: card ? textCard() : jpeg,
+        await invoke('saveMeal', { ...current, photoKey, capturedAt, mealType: kind, note, jpeg: card ? textCard() : jpeg,
           card, requestId: !meal ? requestId : undefined })
       }
       saved(meal?.dateKey ?? when.slice(0, 10))
@@ -99,11 +108,11 @@ export function MealDialog({ meal, day, mode, setMode, invoke, close, saved, rec
   }
   return <Dialog open size={remove ? 'sm' : split ? 'lg' : 'md'} onClose={() => { if (!busy) close() }}
     leading={<Icon name={remove ? 'trash' : 'meals'} className={'size-[18px] ' + (remove ? 'text-[var(--tb-danger)]' : 'text-[var(--tb-warm)]')} />}
-    title={remove ? '删除这条饮食记录？' : edit ? meal ? '编辑餐次' : '记录一餐' : mealLabels[meal?.mealType ?? kind]}
+    title={remove ? '删除这条饮食记录？' : edit ? meal && textOnly(meal) ? '补充餐照' : meal ? '编辑餐次' : '记录一餐' : mealLabels[meal?.mealType ?? kind]}
     footer={<div className="flex flex-wrap items-center justify-end gap-2">
       {edit || remove ? <>
         <Button data-autofocus={remove || undefined} disabled={busy} onClick={close}>取消</Button>
-        <Button tone={remove ? 'danger' : 'primary'} data-meal-submit disabled={busy || (!meal && !jpeg && (!recipe || !note.trim()))} onClick={submit}>
+        <Button tone={remove ? 'danger' : 'primary'} data-meal-submit disabled={busy || needsChoice || (!!(photoKey || candidates) && !jpeg) || (!meal && !jpeg && (!recipe || !note.trim()))} onClick={submit}>
           {busy ? '处理中…' : remove ? '确认删除' : recipe ? '确认记录' : '保存'}
         </Button>
       </> : <>
@@ -123,19 +132,24 @@ export function MealDialog({ meal, day, mode, setMode, invoke, close, saved, rec
         </div>
         <p className="m-0">开启同步后，其他设备也会删除这条记录。云盘中的原图会保留。</p>
       </> : edit ? <>
-        {!meal && <ContextNotices guide={guide} invoke={invoke} recipe={guide.recipes.find(r => r.id === recipe?.id)} trigger="record" meal={kind} note={note} />}
+        <MealNotes rows={guide.notices} />
         {!!risks.length && <strong className="text-[var(--tb-danger)]">含个人雷区或避免项 · {risks.map(p => p.name).join('、')}</strong>}
         {recipe && !jpeg && <div className={muted}>未添加餐照时保存为文字餐卡，不触发照片分析。可稍后补照。</div>}
-        <PhotoPicker hash={meal?.hash ?? null} invoke={invoke} jpeg={jpeg} busy={busy}
+        {options.length > 1 && <Select aria-label="选择补照记录" value={selected} onValueChange={select}>
+          <option value="">选择要补照的文字记录</option>
+          {options.map((m,i) => <option key={m.id} value={m.id}>{i+1}. {mealTime(m)}　{m.note}</option>)}
+        </Select>}
+        {meal && textOnly(meal) && <span className={muted}>补到原记录　{stamp(meal)}</span>}
+        <PhotoPicker hash={meal && !textOnly(meal) ? meal.hash : null} invoke={invoke} jpeg={jpeg} busy={busy}
           select={file => void run(async () => setJpeg(await resizePhoto(file)))}
           reset={() => { setJpeg(undefined); setError('') }} />
         {meal?.analysis && jpeg && <div className={muted}>换成新照片后，原照片的分析将不再显示。</div>}
-        {meal ? <div className={muted}>用餐时间　{stamp(meal)}</div>
+        {original ? !textOnly(original) && <div className={muted}>用餐时间　{stamp(original)}</div>
           : <label className="grid min-w-0 gap-1.5 text-[13px] font-medium">用餐时间
             <Input type="datetime-local" max={localDay(new Date()) + 'T23:59'} value={when} disabled={busy}
               onChange={event => setWhen(event.currentTarget.value)} />
           </label>}
-        <div role="group" aria-label="餐次" className="grid grid-cols-4 gap-1 rounded-[11px] bg-[var(--tb-surface-2)] p-1">
+        {!photoKey && <div role="group" aria-label="餐次" className="grid grid-cols-4 gap-1 rounded-[11px] bg-[var(--tb-surface-2)] p-1">
           {(Object.keys(mealLabels) as MealType[]).map(key => <button key={key} type="button" disabled={busy}
             aria-pressed={key === kind} onClick={() => setKind(key)}
             className={'cursor-pointer rounded-[8px] border-0 px-1 py-1.5 font-[inherit] text-[13px] transition-colors ' +
@@ -143,7 +157,7 @@ export function MealDialog({ meal, day, mode, setMode, invoke, close, saved, rec
                 : 'bg-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
             {mealLabels[key]}
           </button>)}
-        </div>
+        </div>}
         <label className="grid min-w-0 gap-1.5">
           <span className="flex flex-wrap items-center justify-between gap-1 text-[13px] font-medium">备注
             <span className="text-[12px] font-normal text-[var(--tb-muted)] tabular-nums">

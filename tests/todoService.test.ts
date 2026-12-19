@@ -1108,7 +1108,7 @@ it('decodes legacy settings.json without reflection reminder fields while preser
   })
 })
 
-it('manages evening reflection reminders: save, clear, fire once, DND when complete, and re-arm when rescheduled later', async () => {
+it('manages evening reflection reminders: save, clear, fire once, DND when complete, and stay quiet when rescheduled later', async () => {
   let tick = Date.parse('2026-12-06T21:00:00Z')
   await withService(async (svc, rpc, { ctx }) => {
     const today = '2026-12-06'
@@ -1149,17 +1149,17 @@ it('manages evening reflection reminders: save, clear, fire once, DND when compl
     await svc.reminderTick()
     expect(ctx.notify).toHaveBeenCalledTimes(1)
 
-    // Rescheduling to a later time today clears reflectionRemindedOn so it fires again at the new time.
+    // Only an explicit snooze can trigger another interruption today.
     await rpc.configure({ reflectionReminderTime: '22:00' })
     expect(svc.snapshot().docs.journals.reflectionReminderTime).toBe('22:00')
-    expect(svc.snapshot().settings.reflectionRemindedOn).toBeNull()
+    expect(svc.snapshot().settings.reflectionRemindedOn).toBe(today)
     tick = Date.parse('2026-12-06T21:59:00Z')
     await svc.reminderTick()
     expect(ctx.notify).toHaveBeenCalledTimes(1)
     tick = Date.parse('2026-12-06T22:00:00Z')
     await svc.reminderTick()
-    expect(ctx.notify).toHaveBeenCalledTimes(2)
-    expect(svc.snapshot().dueAlerts.reflection).toMatchObject({ date: today, time: '22:00', pendingCount: 1, totalCount: 2 })
+    expect(ctx.notify).toHaveBeenCalledTimes(1)
+    expect(svc.snapshot().dueAlerts.reflection).toBeNull()
 
     // Completing the remaining topic automatically clears the active reflection alert.
     await rpc.saveReflectionEntry({ dateKey: today, topicId: t2.id, content: '完成了核心功能' })
@@ -1168,10 +1168,10 @@ it('manages evening reflection reminders: save, clear, fire once, DND when compl
     // DND when all active topics are already completed before the reminder time.
     tick = Date.parse('2026-12-06T22:10:00Z')
     await rpc.configure({ reflectionReminderTime: '22:30' })
-    expect(svc.snapshot().settings.reflectionRemindedOn).toBeNull()
+    expect(svc.snapshot().settings.reflectionRemindedOn).toBe(today)
     tick = Date.parse('2026-12-06T22:35:00Z')
     await svc.reminderTick()
-    expect(ctx.notify).toHaveBeenCalledTimes(2)
+    expect(ctx.notify).toHaveBeenCalledTimes(1)
     expect(svc.snapshot().dueAlerts.reflection).toBeNull()
 
     // Clearing removes reminder time cleanly.
@@ -1332,7 +1332,7 @@ it('migrates legacy local reflectionReminderTime into journals.json, preserves l
     const local = await adapter.snapshot()
     await adapter.apply(local,{...local as object,journals:remoteJournals},()=>{})
     expect(svc.snapshot().docs.journals).toMatchObject({ reflectionReminderTime: '22:15', reflectionReminderUpdatedAt: tick + 500 })
-    expect(svc.snapshot().settings.reflectionRemindedOn).toBeNull()
+    expect(svc.snapshot().settings.reflectionRemindedOn).toBe('2026-12-06')
 
     // Clearing on desktop uses monotonic timestamp above remote and syncs null to cloud.
     await svc.rpc.configure({ reflectionReminderTime: null })

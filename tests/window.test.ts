@@ -10,7 +10,7 @@ import {
   buildWindowsAumidRegArgs,
   registerWindowsAumid,
   resolveAppIconPath,
-  showHostNotification,
+  showHostNotification, notificationIdentity, removeNotificationHistory,
 } from '../apps/host/src/main/host'
 import { restoreBounds } from '../apps/host/src/main/window'
 import { scratch } from './support'
@@ -115,6 +115,22 @@ it('registers Windows AUMID only outside test/silent modes and swallows registry
   // Silently handles reg.exe failures without throwing.
   const failing = vi.fn(async () => { throw new Error('registry denied') })
   expect(await registerWindowsAumid(dist, { platform: 'win32', env: {}, argv: ['ToolboxDesktop.exe'], run: failing })).toBe(false)
+})
+
+it('targets only one dated Windows reflection even after losing live handles', async () => {
+  const key = 'reflection:2026-12-19'
+  const run = vi.fn(async (_file: string, _args: readonly string[]) => {})
+  const options = { platform: 'win32' as const, env: {}, argv: [], run }
+  expect(notificationIdentity('todo', 'meals:photo:2026-12-19:breakfast')).toEqual({ id: 'p20261219b', groupId: 'todo-photo' })
+  expect(notificationIdentity('todo', key)).toEqual({ id: 'r20261219', groupId: 'todo-reflection' })
+  for (const invalid of ['reflection', 'todo:' + key, 'habit:' + key, key + "'"]) {
+    expect(await removeNotificationHistory('todo', invalid, options)).toBe(false)
+  }
+  expect(await removeNotificationHistory('other', key, options)).toBe(false)
+  expect(await removeNotificationHistory('todo', key, { ...options, argv: ['--toolbox-smoke'] })).toBe(false)
+  expect(await removeNotificationHistory('todo', key, options)).toBe(true)
+  expect(run).toHaveBeenCalledTimes(1)
+  expect(run.mock.calls[0]![1].at(-1)).toContain("::History.Remove('r20261219','todo-reflection','com.self.toolbox.next')")
 })
 
 it('shows OS notifications without injecting a content icon and skips them when disabled', async () => {

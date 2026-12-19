@@ -212,6 +212,7 @@ export interface ReflectionPromptHandle {
 }
 
 export interface PluginWindow {
+  pickImage?(): Promise<{ bytes: Uint8Array; type: string } | null>
   attachFocusHud?(controls: FocusHudControls): FocusHudHandle
   attachFocusGuard?(controls: FocusGuardControls): FocusGuardHandle
   attachSedentary?(controls: SedentaryControls): SedentaryHandle
@@ -265,7 +266,7 @@ export interface PluginHostContext {
   emit(event: string, payload: unknown): void
 }
 
-export type HostActivity = 'focus' | 'suspend' | 'resume'
+export type HostActivity = 'focus' | 'suspend' | 'resume' | 'unlock'
 
 export interface DesktopPluginMain {
   cloud?: (ctx: PluginHostContext) => CloudAdapter[]

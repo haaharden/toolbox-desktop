@@ -18,3 +18,10 @@
 
 - 除 checks 外各数组独立按 id 归并、升序输出。updatedAt 大者优先，同值 deletedAt 非 null 优先，仍相同以示例字段顺序含默认值和 null 的紧凑 JSON（UTF-8 中文不转义，斜线不转义）UTF-16 字典序较大者优先。数组内部保留顺序。删除保留整行并同步 updatedAt 与 deletedAt。普通同步不裁剪墓碑。若获胜的旧记录 extra=null，继承同 ID 最新非空 extra（同样规则），显式清空须写非空对象。旧端可能省略新增字段及数组，缺失不表示删除。显式版本恢复仍仅使用指定快照。
 - checks 按 (noticeId,dateKey,meal) 三元组归并，取最大 confirmedAt，按同一三元组逐字段升序输出，保留历史记录，删除或停用的提醒不展示。缺少关联目标时保留原引用，不能退化成全局提醒。
+
+## 自填清单与顺序（兼容增量）
+
+- 新建事项只填写 text。category 固定为「注意事项」，important 和 pinned 为 false，enabled 为 true，frequency 为 meal，triggers 为 ["record"]，mealTags、itemIds、recipeIds 为空数组，time、base 为空串。编辑只改变文字和 updatedAt，保留旧字段和 checks。新版将所有未删除事项作为一个清单，每餐按相同顺序展示，不再按旧触发规则推送或写确认。
+- 唯一新增字段为顶层 manuals 后的可选 noticeOrder。缺省或 null 都表示没有排序记录，写出时可省略或写 null。非空对象依次为 ids（互不重复的合法 ID 数组）和 updatedAt（同上）。只有显式拖动才写新的排序记录，写入拖动后的完整可见 ID 序列，时间至少比上一条排序记录大 1 毫秒。排序不修改任何事项内容或行时间。新增、编辑、删除、撤销不改已存顺序。
+- 单独合并非空排序记录，取 updatedAt 最大者，同值取 ids 紧凑 JSON 的 UTF-16 字典序较大者。旧端忽略或缺失该字段不清除其他快照中的排序。显式恢复仍只取指定快照。传输 notices 仍按 id 升序。展示时先按 ids 列出存在且未删除的事项，再追加未列出的未删除事项，追加部分按 createdAt 升序、同值 id 的 ASCII 升序。找不到的 ID 不展示，不改快照，不复活已删除行。见 [排序样本](drive/diet-order.json)，展示顺序为 n3、n1、n4、n5。
+- 新输入的个人单餐安全量去除首尾空白后，纯十进制数字（含小数）追加「克」，已有单位和其他文本原样保留。未改动的旧量不转换。

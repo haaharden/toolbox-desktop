@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import type { MutableRefObject, ReactNode } from 'react'
 import { Button, Card, Checkbox, IconButton, Input, pressFeedback, SegmentTrack, Textarea } from '@toolbox/ui'
 import { live } from '../model'
@@ -111,8 +111,8 @@ function ThoughtDetail({ item, call, open, activeBlockIndex, appendSubRef }: {
 }) {
   const [mode, setMode] = useState<'edit' | 'raw' | 'preview'>('edit')
   const fields = (row: Thought) => ({ title: row.title, content: row.content })
-  const writing = useWritingDraft({ value: fields(item), stamp: item.updatedAt }, async patch => {
-    const saved = await call('saveThought', { id: item.id, ...patch }) as Thought
+  const writing = useWritingDraft('thought:' + item.id, { value: fields(item), stamp: item.updatedAt }, async patch => {
+    const saved = await call('saveThought', { id: item.id, ...patch }, 'inline') as Thought
     return { value: fields(saved), stamp: saved.updatedAt }
   }, next => next.title.trim() ? '' : '标题不能为空')
   const [structured, setStructured] = useState<ParsedThought>(() => parseThoughtBlocks(item.content))
@@ -141,7 +141,7 @@ function ThoughtDetail({ item, call, open, activeBlockIndex, appendSubRef }: {
     const nextBlocks: ThoughtBlock[] = [...currentParsed.blocks, { level: 2, title, body: '' }]
     const nextIndex = currentParsed.blocks.length
     commitStructured({ intro: currentParsed.intro, blocks: nextBlocks })
-    await writing.flush()
+    if (!await writing.flush()) throw Error('请先保存思考草稿')
     return nextIndex
   }
 
@@ -163,7 +163,7 @@ function ThoughtDetail({ item, call, open, activeBlockIndex, appendSubRef }: {
     commitStructured({ intro: parsed.intro, blocks: nextBlocks })
   }
 
-  return <article data-thought-detail className="min-w-0 overflow-hidden rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)]">
+  return <article {...writing.composition} data-thought-detail className="min-w-0 overflow-clip rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)]">
     <header className="grid min-w-0 gap-1.5 border-0 border-b border-solid border-[var(--tb-border-subtle)] px-5 pt-4 pb-3.5 @min-[700px]/workspace:px-6 @min-[700px]/workspace:pt-5 @min-[700px]/workspace:pb-3.5">
       <div className="flex min-w-0 items-center gap-2">
         <Input aria-label="思考标题" value={writing.value.title}
@@ -184,7 +184,6 @@ function ThoughtDetail({ item, call, open, activeBlockIndex, appendSubRef }: {
         {hasBlocks && <span className="tabular-nums text-[var(--tb-muted)]">{parsed.blocks.length} 个子主题</span>}
         <span className="tabular-nums">{charCount} 字</span>
         {item.updatedAt > 0 && <span className="tabular-nums">更新于 {localDateTime.format(item.updatedAt)}</span>}
-        <div className="ml-auto"><WritingStatus {...writing} /></div>
       </div>
     </header>
 
@@ -231,12 +230,19 @@ function ThoughtDetail({ item, call, open, activeBlockIndex, appendSubRef }: {
         className="block w-full min-w-0 !rounded-none !border-0 !bg-transparent !px-5 !py-4 !text-[15px] !leading-[1.8] !shadow-none !ring-0 focus:!border-transparent focus:!bg-transparent @min-[700px]/workspace:!px-6 @min-[700px]/workspace:!py-5"
         onChange={event => writing.change({ content: event.currentTarget.value })}
         onBlur={() => { void writing.flush() }} />}
+    {writing.error && <div className="sticky bottom-2 mx-3 mb-2 rounded-lg border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-elevated)] px-3 py-1 shadow-[var(--tb-shadow-sm)]">
+      <WritingStatus draft={writing} />
+    </div>}
   </article>
 }
 
 export function Thinking({ state, call, open, toast, selected, onSelect }: ViewProps & { selected: string; onSelect: (id: string) => void }) {
   const entries = [...state.docs.thoughts.thoughts.filter(live)].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt)
   const item = entries.find(row => row.id === selected) ?? entries[0]
+  // Keep the initially visible editor selected if a sync reorders the sidebar.
+  useEffect(() => {
+    if (item && item.id !== selected) onSelect(item.id)
+  }, [item?.id, selected, onSelect])
   const [addingSub, setAddingSub] = useState(false)
   const [subTitleDraft, setSubTitleDraft] = useState('')
   const [activeBlockIndex, setActiveBlockIndex] = useState<number | null>(null)
@@ -245,6 +251,8 @@ export function Thinking({ state, call, open, toast, selected, onSelect }: ViewP
   const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null)
   const [editingQuestionDraft, setEditingQuestionDraft] = useState('')
   const skipQuestionBlurRef = useRef(false)
+  const questionDrafts = useRef(new Map<string, string>())
+  const [failedQuestions, setFailedQuestions] = useState<string[]>([])
   const appendSubRef = useRef<((title: string) => Promise<number>) | null>(null)
 
   const liveQuestions = state.docs.todos.memos.filter(live)
@@ -265,11 +273,13 @@ export function Thinking({ state, call, open, toast, selected, onSelect }: ViewP
   function startEditQuestion(q: { id: string; content: string }) {
     skipQuestionBlurRef.current = false
     setEditingQuestionId(q.id)
-    setEditingQuestionDraft(q.content)
+    setFailedQuestions(ids => ids.filter(id => id !== q.id))
+    setEditingQuestionDraft(questionDrafts.current.get(q.id) ?? q.content)
   }
 
   function cancelEditQuestion(id: string) {
     skipQuestionBlurRef.current = true
+    questionDrafts.current.delete(id)
     setEditingQuestionId(curr => (curr === id ? null : curr))
     setEditingQuestionDraft('')
   }
@@ -283,8 +293,16 @@ export function Thinking({ state, call, open, toast, selected, onSelect }: ViewP
     const trimmed = editingQuestionDraft.trim()
     setEditingQuestionId(curr => (curr === q.id ? null : curr))
     setEditingQuestionDraft('')
-    if (!trimmed || trimmed === q.content.trim()) return
-    void call('saveMemo', { id: q.id, content: trimmed }).catch(() => {})
+    if (!trimmed || trimmed === q.content.trim()) {
+      questionDrafts.current.delete(q.id)
+      return
+    }
+    questionDrafts.current.set(q.id, trimmed)
+    void call('saveMemo', { id: q.id, content: trimmed }).then(() => {
+      if (questionDrafts.current.get(q.id) === trimmed) questionDrafts.current.delete(q.id)
+    }, () => {
+      if (questionDrafts.current.get(q.id) === trimmed) setFailedQuestions(ids => [...ids, q.id])
+    })
   }
 
   async function createSubTopic() {
@@ -444,7 +462,7 @@ export function Thinking({ state, call, open, toast, selected, onSelect }: ViewP
                 ) : (
                   <button type="button" onClick={() => startEditQuestion(q)}
                     className="min-w-0 flex-1 cursor-text border-0 bg-transparent p-0 text-left font-[inherit] text-[14px] leading-[1.55] text-[var(--tb-text)] whitespace-pre-wrap [overflow-wrap:anywhere]">
-                    {q.content}
+                    {failedQuestions.includes(q.id) ? <><span className="text-[var(--tb-danger)]">未保存，点击重试　</span>{questionDrafts.current.get(q.id)}</> : q.content}
                   </button>
                 )}
                 {!isEditing && (

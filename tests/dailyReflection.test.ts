@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { PluginActionBus } from '@toolbox/sdk'
 import type { PluginHostContext, ReflectionPromptState } from '@toolbox/sdk'
@@ -160,12 +161,12 @@ describe('evening reflection reminder, default 21:00, snooze, explicit completio
       expect(host.ctx.notify).not.toHaveBeenCalled()
       expect(host.shownPrompts).toHaveLength(0)
 
-      // At 21:00 -> fires OS notification (privacy-safe) + floating direct-entry prompt
+      // At 21:00 -> only the direct-entry OS notification fires when available
       tick = Date.parse('2026-12-19T21:00:00Z')
       await svc.reminderTick()
       await svc.reminderTick() // no duplicate firing
       expect(host.ctx.notify).toHaveBeenCalledTimes(1)
-      expect(host.shownPrompts).toHaveLength(1)
+      expect(host.shownPrompts).toHaveLength(0)
       const notifyArg = vi.mocked(host.ctx.notify).mock.calls[0]![0]
       expect(notifyArg.body).not.toContain('私密复盘主题')
       expect(notifyArg.body).not.toContain('口气')
@@ -195,7 +196,7 @@ describe('evening reflection reminder, default 21:00, snooze, explicit completio
       await svc.reminderTick()
       await svc.reminderTick() // fires once
       expect(host.ctx.notify).toHaveBeenCalledTimes(2)
-      expect(host.shownPrompts).toHaveLength(2)
+      expect(host.shownPrompts).toHaveLength(0)
 
       // Filling reflection topic awards points once; explicit completion cancels remaining reminder & does NOT duplicate points.
       await svc.rpc.saveReflectionEntry({ dateKey: '2026-12-19', topicId: topic.id, content: '今天的复盘内容' })
@@ -290,6 +291,99 @@ describe('evening reflection reminder, default 21:00, snooze, explicit completio
       expect(JSON.stringify(details)).not.toContain('daily-checkin:')
     } finally {
       await svc.stop()
+    }
+  })
+
+  it('discards late clicks and failed deliveries after completion and on day rollover without touching unrelated reminders', async () => {
+    let now = Date.parse('2026-12-19T21:05:00Z')
+    const host = makeHost(await scratch())
+    const svc = new TodoService(host.ctx, () => now, 'UTC')
+    await svc.start()
+    try {
+      await svc.reminderTick()
+      const [first] = vi.mocked(host.ctx.notify).mock.calls[0]!
+      first.onFailed?.()
+      expect(host.shownPrompts).toHaveLength(1)
+      const hidden = host.getHideCount()
+      const adapter = todoScope('habits', svc)
+      const before = await adapter.snapshot()
+      const journals = structuredClone(svc.snapshot().docs.journals)
+      journals.dailyCheckins.push(dailyCheckin({
+        id: 'daily-checkin:2026-12-19', dateKey: '2026-12-19', completedAt: now, createdAt: now, updatedAt: now,
+      }))
+      await adapter.apply(before, { ...before as object, journals }, () => {})
+      expect(host.getHideCount()).toBeGreaterThan(hidden)
+      first.onClick?.()
+      expect(host.ctx.window.focusPlugin).not.toHaveBeenCalled()
+      now += 86_400_000
+      await svc.reminderTick()
+      const [next] = vi.mocked(host.ctx.notify).mock.calls[1]!
+      expect(next.key).toBe('reflection:2026-12-20')
+      now += 3 * 3_600_000
+      await svc.reminderTick()
+      next.onFailed?.()
+      next.onClick?.()
+      expect(host.ctx.window.focusPlugin).not.toHaveBeenCalled()
+      expect(host.shownPrompts).toHaveLength(1)
+      for (const [keys] of vi.mocked(host.ctx.dismissNotifications!).mock.calls) {
+        expect([...keys].every(key => /^reflection(:2026-12-(19|20))?$/.test(key))).toBe(true)
+      }
+      expect(host.ctx.dismissNotifications).toHaveBeenCalledWith(new Set(['reflection', 'reflection:2026-12-20']))
+    } finally { await svc.stop() }
+  })
+
+  it('exports the production habits completion and retracts a delivered reminder on peer completion, replay and restart', async () => {
+    const exchange = process.env.TOOLBOX_REFLECTION_EXCHANGE
+    const dateKey = '2026-12-19'
+    let tick = Date.parse(dateKey + 'T21:01:00Z')
+    const sender = new TodoService(makeHost(await scratch()).ctx, () => tick, 'UTC')
+    await sender.start()
+    let wire: unknown
+    try {
+      await sender.rpc.saveDailyCheckin({ dateKey, breathSeverity: 0, aerobicMinutes: 30, strengthDone: false, complete: true })
+      wire = await todoScope('habits', sender).snapshot()
+      if (exchange) writeFileSync(join(exchange, 'desktop-reflection.json'), JSON.stringify(wire, null, 2) + '\n')
+    } finally { await sender.stop() }
+    if (exchange && existsSync(join(exchange, 'mobile-reflection.json'))) {
+      const mobile = JSON.parse(readFileSync(join(exchange, 'mobile-reflection.json'), 'utf8'))
+      wire = mobile.data ?? mobile
+      console.info('mobile-reflection.json received')
+    }
+    const dir = await scratch()
+    for (const restart of [false, true]) {
+      const host = makeHost(dir)
+      const svc = new TodoService(host.ctx, () => tick, 'UTC')
+      await svc.start()
+      try {
+        await Promise.all([svc.reminderTick(), svc.reminderTick()])
+        const adapter = todoScope('habits', svc)
+        if (!restart) {
+          expect(host.ctx.notify).toHaveBeenCalledTimes(1)
+          const toast = vi.mocked(host.ctx.notify).mock.calls[0]![0]
+          expect(toast.key).toBe('reflection:' + dateKey)
+          toast.onFailed?.()
+          toast.onFailed?.()
+          expect(host.shownPrompts).toHaveLength(1)
+          await svc.rpc.snoozeReflection({ minutes: 30 })
+          vi.mocked(host.ctx.dismissNotifications!).mockClear()
+          for (let i = 0; i < 2; i++) {
+            const before = await adapter.snapshot()
+            await adapter.apply(before, reconcile('habits', before, [wire], tick), () => {})
+          }
+          toast.onFailed?.()
+          expect(host.shownPrompts).toHaveLength(1)
+          expect(svc.snapshot().settings.reflectionSnoozeUntil).toBeNull()
+          tick += 31 * 60_000
+          await svc.reminderTick()
+          expect(host.ctx.notify).toHaveBeenCalledTimes(1)
+        } else {
+          expect(host.ctx.notify).not.toHaveBeenCalled()
+        }
+        expect(isDailyReflectionCompleted(svc.snapshot().docs.journals, dateKey)).toBe(true)
+        expect(svc.snapshot().dueAlerts.reflection).toBeNull()
+        expect(host.ctx.dismissNotifications).toHaveBeenCalledWith(new Set(['reflection', 'reflection:' + dateKey]))
+        expect(host.getHideCount()).toBeGreaterThan(0)
+      } finally { await svc.stop() }
     }
   })
 

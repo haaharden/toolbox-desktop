@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PluginUIProps } from '@toolbox/sdk'
 import { Button, DatePicker, Dialog, EmptyState, Input, SegmentTrack } from '@toolbox/ui'
 import { DietMenuLibrary, DietMinefieldView } from '../../diet/ui'
-import { Notices } from '../../diet/ui/notices'
+import { QuickList, UndoRows } from '../../diet/ui/notices'
 import type { DietView } from '../../diet/shared'
 import { Icon } from '../../ui/icons'
 import { errorText, muted } from '../../ui/shared'
 import { mealLabels, type Meal } from '../shared'
+import { MealPrompt } from './prompt'
 import { MealDialog, type Entry } from './dialog'
 import { dateLabel, localDay } from './format'
 import { newSymptom, SymptomDialog, timeline } from './Symptoms'
@@ -95,10 +96,11 @@ function WebhookDialog({ invoke, close }: Pick<PluginUIProps, 'invoke'> & { clos
   </Dialog>
 }
 
-export function Meals({ invoke, onEvent, toast }: Pick<PluginUIProps, 'invoke' | 'onEvent'> & { toast?: (text: string) => void }) {
+export function Meals({ invoke, onEvent, toast, request, onHandled }: Pick<PluginUIProps, 'invoke' | 'onEvent'> & { toast?: (text: string) => void; request?:string; onHandled?: () => void }) {
   const [tab, setTab] = useState<'log' | 'ingredient' | 'seasoning' | 'recipe' | 'notices' | 'minefield'>('log')
+  useEffect(() => { if (request) setTab('log') },[request])
   const [items, setItems] = useState<Meal[]>()
-  const [guide, setGuide] = useState<DietView>({ version: 1, recipes: [], items: [], notices: [], checks: [], manuals: [], alerts: [], denied:false })
+  const [guide, setGuide] = useState<DietView>({ version: 1, recipes: [], items: [], notices: [], checks: [], manuals: [], undo: [] })
   const [dietError, setDietError] = useState('')
   const [dietRev, refreshDiet] = useState(0)
   const [error, setError] = useState('')
@@ -182,7 +184,7 @@ export function Meals({ invoke, onEvent, toast }: Pick<PluginUIProps, 'invoke' |
 
       {tab === 'log' && <>
         <Button tone="quiet" data-meal-webhook title="饮食分析 Webhook" aria-label="饮食分析 Webhook" onClick={() => setWebhookOpen(true)}><Icon name="spark" /></Button>
-        <Button data-add-meal disabled={day > today} onClick={() => setEntry({ day: selectedDay ?? '', mode: 'edit' })}><Icon name="meals" />记饮食</Button>
+        <Button data-add-meal disabled={day > today || !items} onClick={() => setEntry({ day: selectedDay ?? '', mode: 'edit', candidates:items })}><Icon name="meals" />记饮食</Button>
         <Button tone="warm" data-add-symptom onClick={() => setSymptom(newSymptom(selectedDay ?? ''))}><Icon name="pulse" />记症状</Button>
         <div className="flex basis-full flex-wrap items-center gap-2">
           <Button tone="quiet" aria-label="前一天" onClick={() => step(-1)}><Icon name="back" /></Button>
@@ -199,12 +201,13 @@ export function Meals({ invoke, onEvent, toast }: Pick<PluginUIProps, 'invoke' |
       </>}
     </header>
 
+    {tab === 'log' && !entry && <MealPrompt invoke={invoke} onEvent={onEvent} journal request={request} onHandled={onHandled} />}
     {dietError && <div role="alert" className="mb-3 text-sm text-[var(--tb-danger)]">{dietError}
       <Button onClick={() => refreshDiet(n => n + 1)}>重试</Button></div>}
     {tab === 'ingredient' || tab === 'seasoning' || tab === 'recipe'
       ? <DietMenuLibrary key={tab} section={tab} guide={guide} invoke={invoke} toast={toast} onChanged={() => refreshDiet(n => n + 1)}
           record={recipe => setEntry({ day: '', mode: 'edit', recipe })} />
-      : tab === 'notices' ? <Notices guide={guide} invoke={invoke} toast={toast} />
+      : tab === 'notices' ? <QuickList section="notices" guide={guide} invoke={invoke} toast={toast} />
       : tab === 'minefield' ? <DietMinefieldView guide={guide} invoke={invoke} toast={toast} onChanged={() => refreshDiet(n => n + 1)} />
       : <>
         {error ? <div role="alert" className="flex items-center gap-2 text-sm text-[var(--tb-danger)]">
@@ -244,6 +247,7 @@ export function Meals({ invoke, onEvent, toast }: Pick<PluginUIProps, 'invoke' |
           <Button disabled={current + 1 >= pages} onClick={() => changePage(current + 1)}>下一页</Button>
         </div>}
       </>}
+    <UndoRows guide={guide} invoke={invoke} toast={toast} />
     {symptom && <SymptomDialog initial={symptom} invoke={invoke} close={() => setSymptom(undefined)}
       saved={date => { setSymptom(undefined); filter(date); setKind('全部'); refresh(n => n + 1) }} />}
     {entry && <MealDialog guide={guide} key={entry.mode} {...entry} setMode={mode => setEntry({ ...entry, mode })} invoke={invoke} close={() => setEntry(undefined)}

@@ -74,7 +74,7 @@ function serializeStructuredContent(subTopics: string[], extraOrder: string[], s
 
 export interface ReflectionFieldHandle {
   getContent: () => string
-  flush: () => Promise<void>
+  flush: () => Promise<boolean>
   focus: () => void
 }
 
@@ -91,8 +91,8 @@ export function ReflectionField({ state, call, topic, date, compact, onEditTopic
 }) {
   const articleRef = useRef<HTMLElement>(null)
   const entry = reflectionEntries(state).find(row => row.topicId === topic.id && row.dateKey === date)
-  const writing = useWritingDraft({ value: { content: entry?.content ?? '' }, stamp: entry?.updatedAt ?? 0 }, async patch => {
-    const saved = await call('saveReflectionEntry', { dateKey: date, topicId: topic.id, content: patch.content ?? '' }) as Journal
+  const writing = useWritingDraft('reflection:' + date + ':' + topic.id, { value: { content: entry?.content ?? '' }, stamp: entry?.updatedAt ?? 0 }, async patch => {
+    const saved = await call('saveReflectionEntry', { dateKey: date, topicId: topic.id, content: patch.content ?? '' }, 'inline') as Journal
     return { value: { content: saved.content }, stamp: saved.updatedAt }
   })
   const latestContentRef = useRef(writing.value.content)
@@ -150,7 +150,7 @@ export function ReflectionField({ state, call, topic, date, compact, onEditTopic
   }
 
   if (compact) {
-    return <article data-reflection-topic={topic.id}
+    return <article {...writing.composition} data-reflection-topic={topic.id}
       className={'grid min-w-0 gap-2 rounded-[10px] border border-solid p-2.5 transition-[border-color,background-color] duration-150 ' +
         (filled
           ? 'border-[var(--tb-success-border)] bg-[var(--tb-success-surface)]/40'
@@ -194,11 +194,11 @@ export function ReflectionField({ state, call, topic, date, compact, onEditTopic
           placeholder="写下今天的记录…" value={writing.value.content}
           onChange={e => changeDraft(e.currentTarget.value)} onBlur={() => { void writing.flush() }} />
       </>}
-      {writing.phase === 'error' && <WritingStatus {...writing} />}
+      <WritingStatus draft={writing} />
     </article>
   }
 
-  return <article ref={articleRef} data-reflection-topic={topic.id} data-highlighted={highlighted || undefined}
+  return <article {...writing.composition} ref={articleRef} data-reflection-topic={topic.id} data-highlighted={highlighted || undefined}
     className={'grid min-w-0 gap-3 px-5 py-4 transition-colors duration-150 ' + (highlighted ? 'bg-[var(--tb-warm-surface)]/35' : '')}>
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
@@ -210,7 +210,7 @@ export function ReflectionField({ state, call, topic, date, compact, onEditTopic
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         <PointBadge points={settled?.pointsDelta ?? topic.points} />
-        <span className={'inline-flex items-center gap-1 rounded-full px-2 py-[3px] text-[11.5px] leading-none font-medium ' +
+        <span className={'inline-flex min-w-[68px] items-center justify-center gap-1 rounded-full px-2 py-[3px] text-[11.5px] leading-none font-medium ' +
           (settled
             ? 'bg-[var(--tb-success-surface)] text-[var(--tb-success)]'
             : filled
@@ -265,7 +265,7 @@ export function ReflectionField({ state, call, topic, date, compact, onEditTopic
         placeholder="写下今天的想法、观察或一件值得记住的事…" value={writing.value.content}
         onChange={e => changeDraft(e.currentTarget.value)} onBlur={() => { void writing.flush() }} />
     </>}
-    {(writing.phase === 'error' || writing.phase === 'saving' || writing.phase === 'saved') && <WritingStatus {...writing} />}
+    <WritingStatus draft={writing} />
   </article>
 }
 
@@ -447,7 +447,7 @@ export function Reflections({ state, call, open, toast, focusTodayTick = 0 }: Vi
     if (!allowSkipTopics && shouldWarnBeforeCompletingReflection(topics.length, answered, todayCompleted)) {
       setFooterBusy(true)
       try {
-        await checkinRef.current?.saveDraft()
+        if (!await checkinRef.current?.saveDraft(true)) return
       } finally {
         setFooterBusy(false)
       }
@@ -457,9 +457,10 @@ export function Reflections({ state, call, open, toast, focusTodayTick = 0 }: Vi
     setUnansweredHint(false)
     setFooterBusy(true)
     try {
-      await Promise.all([...fieldHandles.current.values()].map(handle => handle.flush()))
-      const draft = checkinRef.current?.getDraft() ?? { breathSeverity: null, aerobicMinutes: null, strengthDone: null }
-      await call('saveDailyCheckin', { dateKey: state.today, ...draft, complete: true })
+      const checkin = checkinRef.current
+      const results = await Promise.all([...fieldHandles.current.values()].map(handle => handle.flush()))
+      if (!checkin || results.includes(false) || !await checkin.saveDraft()) return
+      await call('saveDailyCheckin', { dateKey: state.today, complete: true })
       toast?.(todayCompleted ? '已保存今日反思修改' : '已完成今日反思')
     } catch { /* RPC wrapper displays toast */ }
     finally { setFooterBusy(false) }
@@ -595,7 +596,7 @@ export function Reflections({ state, call, open, toast, focusTodayTick = 0 }: Vi
 
       <div className="px-4 pt-3"><FocusSummary state={state} date={selected} /></div>
       <div className="border-0 border-b border-solid border-[var(--tb-border-subtle)]">
-        <DailyCheckinCard state={state} call={call} date={selected} toast={toast} controllerRef={checkinRef} hideFooter />
+        <DailyCheckinCard key={selected} state={state} call={call} date={selected} toast={toast} controllerRef={checkinRef} hideFooter />
       </div>
       {!shownTopics.length && !missing.length ? <div className="flex min-w-0 flex-wrap items-center justify-between gap-4 px-5 py-7">
         <div className="grid gap-1">

@@ -107,9 +107,24 @@ export interface DietGuideData {
   notices: Notice[]
   checks: Check[]
   manuals: Manual[]
+  noticeOrder?: { ids: string[]; updatedAt: number }
 }
 
-export type DietView = DietGuideData & { alerts: string[]; denied: boolean }
+export type Removal = { id: string; collection: 'items' | 'notices'; updatedAt: number; until: number }
+export type DietView = DietGuideData & { undo: (Removal & { label: string })[] }
+
+export function orderedNotices(doc: DietGuideData) {
+  const indexes = new Map(doc.noticeOrder?.ids.map((id, i) => [id, i]))
+  const rank = (n: Notice) => indexes.get(n.id) ?? indexes.size
+  return doc.notices.filter(n => n.deletedAt == null).sort((a, b) =>
+    rank(a) - rank(b) || a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+}
+
+export function portion(value: string) {
+  const amount = value.trim()
+  return /^\d+(?:\.\d+)?$/.test(amount) ? amount + '克' : amount
+}
+
 export const tolerance = (item: DietItem) =>
   item.safety === 'caution' && item.extra?.pending ? '待确认' : dietSafetyLabels[item.safety]
 

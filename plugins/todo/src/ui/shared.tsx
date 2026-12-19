@@ -4,7 +4,7 @@ import { Button, ConfirmDialog, Dialog, Input, Select, Textarea } from '@toolbox
 import type { DialogSize } from '@toolbox/ui'
 import type { Snapshot } from '../model'
 
-export type Call = (method: string, payload?: unknown) => Promise<unknown>
+export type Call = (method: string, payload?: unknown, feedback?: 'inline') => Promise<unknown>
 export type Editor = {
   type: 'todo' | 'habit' | 'plan' | 'thought' | 'topic' | 'rule' | 'reward' | 'focusRate' | 'adjustPoints'
   id?: string

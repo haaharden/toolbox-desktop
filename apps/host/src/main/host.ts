@@ -1,9 +1,9 @@
 import { isolated } from './runMode'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { stat } from 'node:fs/promises'
-import { isAbsolute, join, resolve } from 'node:path'
-import { app, globalShortcut, ipcMain, nativeTheme, Notification, powerMonitor, safeStorage, session, shell } from 'electron'
+import { readFile, stat } from 'node:fs/promises'
+import { extname, isAbsolute, join, resolve } from 'node:path'
+import { app, dialog, globalShortcut, ipcMain, nativeTheme, Notification, powerMonitor, safeStorage, session, shell } from 'electron'
 import type { IpcMainInvokeEvent, NotificationConstructorOptions } from 'electron'
 import { FocusHud, readFocusHudBounds } from './focusHud'
 import { FocusGuard } from './focusGuard'
@@ -98,7 +98,28 @@ export async function registerWindowsAumid(
   }
 }
 
+// Electron exposes Tag and Group on Windows, but Notification.remove is macOS-only.
+export function notificationIdentity(plugin: string, key?: string) {
+  if (plugin !== 'todo' || !key) return
+  const reflection = /^reflection:(\d{4}-\d{2}-\d{2})$/.exec(key)
+  if (reflection) return { id: 'r' + reflection[1]!.replaceAll('-', ''), groupId: 'todo-reflection' }
+  const photo = /^meals:photo:(\d{4}-\d{2}-\d{2}):(breakfast|lunch|dinner)$/.exec(key)
+  if (photo) return { id: 'p' + photo[1]!.replaceAll('-', '') + photo[2]![0], groupId: 'todo-photo' }
+}
+
+export async function removeNotificationHistory(plugin: string, key: string, options?: Parameters<typeof registerWindowsAumid>[1]) {
+  const identity = notificationIdentity(plugin, key)
+  if (!identity || !shouldRegisterWindowsAumid(options)) return false
+  const command = `[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]::History.Remove('${identity.id}','${identity.groupId}','${APP_USER_MODEL_ID}')`
+  try {
+    const shellPath = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    await (options?.run ?? defaultRegRunner)(shellPath, ['-NoProfile', '-NonInteractive', '-Command', command])
+    return true
+  } catch { return false }
+}
+
 export interface HostNotificationOptions {
+  key?: string
   onFailed?: () => void
   title: string
   body: string
@@ -109,6 +130,7 @@ export interface HostNotificationOptions {
 export function showHostNotification(
   options: HostNotificationOptions,
   deps: {
+    plugin?: string
     NotificationCtor?: typeof Notification
     notifications?: Set<Notification>
     canInvokeClick?: () => boolean
@@ -124,6 +146,7 @@ export function showHostNotification(
   const notificationOptions: NotificationConstructorOptions = {
     title,
     body,
+    ...notificationIdentity(deps.plugin ?? '', options.key),
     ...(silent !== undefined ? { silent } : {}),
   }
   const notification = new NotificationCtor(notificationOptions)
@@ -140,7 +163,11 @@ export function showHostNotification(
       }
     })
   }
-  if (options.onFailed) notification.once('failed', options.onFailed)
+  if (options.onFailed) {
+    const failed = options.onFailed
+    notification.once('failed', failed)
+    notification.once('show', () => notification.removeListener('failed', failed))
+  }
   notification.show()
   return notification
 }
@@ -255,12 +282,17 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
         if (isolated) return
         const revision = manager.list().find(plugin => plugin.id === id)?.revision
         const notification = showHostNotification(options, {
+          plugin: id,
           notifications,
           canInvokeClick: () => manager.list().some(plugin => plugin.id === id && plugin.enabled && plugin.revision === revision),
         })
         if (notification && options.key) notificationKeys.set(notification, { plugin: id, key: options.key })
       },
       dismissNotifications: keys => {
+        if (isolated) return
+        for (const key of keys) {
+          if (notificationIdentity(id, key)) void removeNotificationHistory(id, key)
+        }
         for (const notification of notifications) {
           const owner = notificationKeys.get(notification)
           if (owner?.plugin === id && keys.has(owner.key)) notification.close()
@@ -271,6 +303,20 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
       }),
       unregisterHotkeys: () => hotkeys.unregister(id),
       window: { show, hide: win.minimize, toggle, focusPlugin: focus,
+        pickImage: id === 'todo' && !isolated ? async () => {
+          if (!win.window.isFocused()) return null
+          const choice = await dialog.showOpenDialog(win.window, {
+            title: '选择餐照', properties: ['openFile', 'dontAddToRecent'],
+            filters: [{ name: '照片', extensions: ['jpg', 'jpeg', 'png', 'webp'] }],
+          })
+          const path = choice.filePaths[0]
+          if (!path || choice.canceled) return null
+          const type = new Map([['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'], ['.png', 'image/png'], ['.webp', 'image/webp']])
+            .get(extname(path).toLowerCase())
+          const info = await stat(path)
+          if (!type || !info.isFile() || info.size > 24 * 1024 * 1024) throw Error('请选择 24 MB 以内的 JPG、PNG 或 WebP 照片。')
+          return { bytes: await readFile(path), type }
+        } : undefined,
         attachFocusHud: id === 'todo' ? controls => hud.attach(controls) : undefined,
         attachFocusGuard: id === 'todo' ? controls => guard.attach(controls) : undefined,
         attachSedentary: id === 'todo' ? controls => healthPrompt.attachSedentary(controls) : undefined,
@@ -385,9 +431,11 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   }
 
   const focusPlugins = () => { manager.hostActivity('focus'); void cloud.sync() }
+  const unlockPlugins = () => manager.hostActivity('unlock')
   const suspendPlugins = () => manager.hostActivity('suspend')
   const resumePlugins = () => { manager.hostActivity('resume'); guard.resync(); void cloud.sync() }
   win.window.on('focus', focusPlugins)
+  powerMonitor.on('unlock-screen', unlockPlugins)
   powerMonitor.on('suspend', suspendPlugins)
   powerMonitor.on('resume', resumePlugins)
 
@@ -405,6 +453,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     guard.shutdown()
     healthPrompt.shutdown()
     win.window.off('focus', focusPlugins)
+    powerMonitor.off('unlock-screen', unlockPlugins)
     powerMonitor.off('suspend', suspendPlugins)
     powerMonitor.off('resume', resumePlugins)
     clearTimeout(updateTimer)
