@@ -1,6 +1,7 @@
 package com.self.phonetodo.focus
 
 import android.app.*
+import com.self.phonetodo.reminder.ReminderEntry
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -21,13 +22,13 @@ internal class FocusAlarm(private val context: Context) {
     private val channel = "focus.clock"
     var initialized = false
         private set
-    private fun notification() = NotificationCompat.Builder(context, channel)
+    private fun notification(entryId: Int = 6302) = NotificationCompat.Builder(context, channel)
         .setSmallIcon(com.self.phonetodo.R.drawable.ic_stat_todo_alarm).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-        .setContentIntent(PendingIntent.getActivity(context, 6302, Intent().apply {
+        .setContentIntent(PendingIntent.getActivity(context, entryId, Intent().apply {
             setClassName(context.packageName, PhoneTodoComponentNames.MAIN_ACTIVITY)
             putExtra(PhoneTodoComponentNames.EXTRA_OPEN_TAB, "focus")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        }, flags)).setOnlyAlertOnce(true).setSilent(true)
+        }.also { ReminderEntry.issue(context, it, entryId) }, flags)).setOnlyAlertOnce(true).setSilent(true)
 
     private fun post(id: Int, builder: NotificationCompat.Builder) {
         runCatching {
@@ -42,17 +43,10 @@ internal class FocusAlarm(private val context: Context) {
         manager.cancel(6303)
     }
 
-    fun reminder(count: Int) = post(6303, notification().setContentTitle("先想一想要做什么")
-        .setContentText("近 10 分钟已解锁 $count 次，可以先放下手机。").setTimeoutAfter(30_000).setAutoCancel(true))
+    fun dismissLight() = manager.cancel(6303)
 
-    fun unlockGuardFallback(unlocks: Int, funMs: Long) = post(
-        6303,
-        notification()
-            .setContentTitle("刚打开手机，现在要看什么？")
-            .setContentText("今日已解锁 $unlocks 次 · 娱乐已用 ${duration(funMs)}（授悬浮窗与专注提醒权限后可弹出大提醒卡）")
-            .setTimeoutAfter(45_000)
-            .setAutoCancel(true),
-    )
+    fun reminder(count: Int) = post(6303, notification(6303).setContentTitle("先想一想要做什么")
+        .setContentText("近 10 分钟已解锁 $count 次，可以先放下手机。").setTimeoutAfter(30_000).setAutoCancel(true))
 
     fun update(round: Round?, book: FocusBook, closed: Boolean) {
         initialized = true

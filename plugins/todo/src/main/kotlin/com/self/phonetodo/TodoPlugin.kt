@@ -105,7 +105,6 @@ import com.self.phonetodo.domain.PlannerEngine
 import com.self.phonetodo.domain.JournalEngine
 import com.self.phonetodo.domain.effectiveReflectionReminderTime
 import com.self.phonetodo.domain.editedField
-import com.self.phonetodo.domain.isReflectionPromptDueNow
 import com.self.phonetodo.domain.reflectionPending
 import com.self.phonetodo.domain.ReminderCalculator
 import com.self.phonetodo.model.MainTab
@@ -125,6 +124,12 @@ import com.self.phonetodo.model.UsageOverview
 import com.self.phonetodo.overlay.UnlockBannerController
 import com.self.phonetodo.permission.XiaomiPermissionHelper
 import com.self.phonetodo.reminder.NotificationHelper
+import com.self.phonetodo.reminder.ReminderEntry
+import com.self.phonetodo.reminder.Interruptions
+import com.self.phonetodo.domain.MealRequest
+import com.self.phonetodo.domain.textCards
+import com.self.phonetodo.ui.meals.CaptureReview
+import com.self.phonetodo.ui.meals.ReviewPhoto
 import com.self.phonetodo.domain.AlarmDelivery
 import com.self.phonetodo.reminder.ReminderBroadcastDelegate
 import com.self.phonetodo.reminder.ReminderIntentConstants
@@ -137,7 +142,6 @@ import com.self.phonetodo.ui.components.LocalEditorDraftFlushRegistry
 import com.self.phonetodo.ui.components.StudioSlidingSegmentedBar
 import com.self.phonetodo.ui.components.TodoHaptics
 import com.self.phonetodo.ui.importer.ImportScreen
-import com.self.phonetodo.ui.meals.DietDeviceActions
 import com.self.phonetodo.ui.meals.DietServices
 import com.self.phonetodo.ui.meals.MealSettingsSheet
 import com.self.phonetodo.ui.meals.MealsScreenContent
@@ -321,6 +325,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
 
     override val actions: List<PluginAction> by lazy { createTodoPluginActions(this) }
 
+    private var deleteJob: Job? = null
     private val pluginScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @Volatile
@@ -363,12 +368,15 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
     private var lastReminderPullAt: Long? = null
 
     private var hasOverlayPermState by mutableStateOf(false)
+    // Retain only outstanding edits across tab changes and configuration recreation.
+    internal val reflectionDrafts = mutableStateMapOf<String, String>()
+    internal val checkinDrafts = mutableStateMapOf<String, com.self.phonetodo.ui.journal.CheckinDraft>()
     private var requestedReflectionDay by mutableStateOf<String?>(null)
     private var requestedNotices by mutableStateOf(false)
     private var requestedTabState by mutableStateOf<MainTab?>(null)
     private var requestedOverlayState by mutableStateOf<OverlayPage?>(null)
     private var requestedTodoIdState by mutableStateOf<String?>(null)
-    private var requestedMealCaptureState by mutableStateOf<MealType?>(null)
+    private var requestedMealCaptureState by mutableStateOf<Pair<MealRequest, Boolean>?>(null)
     private var resumeTickState by mutableIntStateOf(0)
 
     internal fun requireTodoRepository(): TodoRepository {
@@ -486,21 +494,26 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
             if (triggerSync) cloud?.edited("todo")
         }
         var lastKnownReflectionTime = effectiveReflectionReminderTime(journalRepository.data.value, settingsRepository.settings.value)
+        var lastPendingDay: Pair<String, Boolean>? = null
         journalRepository.onDataMutated = changed@{ updatedJournal, triggerSync ->
             if (!runtime.active) return@changed
             val prevReflectionTime = lastKnownReflectionTime
             lastKnownReflectionTime = effectiveReflectionReminderTime(updatedJournal, settingsRepository.settings.value)
-            settingsRepository.rearmReflectionIfFuture(prevReflectionTime, lastKnownReflectionTime)
-            reminderScheduler.syncAll(fireMissed = false)
+            if (prevReflectionTime != lastKnownReflectionTime) {
+                settingsRepository.rearmReflectionIfFuture(prevReflectionTime, lastKnownReflectionTime)
+            }
+            val day = java.time.LocalDate.now().toString()
+            val pending = reflectionPending(updatedJournal, day)
+            if (!triggerSync || !pending || lastPendingDay != (day to pending) || prevReflectionTime != lastKnownReflectionTime) {
+                reminderScheduler.rescheduleDaily()
+            }
+            lastPendingDay = day to pending
 
             if (triggerSync) cloud?.edited("habits")
         }
         mealRepository.onDataMutated = changed@{ record, triggerSync ->
             if (record != null) cloud?.edited("meals")
             if (!runtime.active) return@changed
-            if (record != null) {
-                NotificationHelper.cancelMealReminderNotification(app, record.resolvedMealType())
-            }
             reminderScheduler.syncAll(fireMissed = false)
         }
         articleRepository.onDataMutated = changed@{ triggerSync ->
@@ -516,12 +529,15 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
 
         usageRepository.refresh()
         runtime.activate()
+        NotificationHelper.retireDietNotices(app)
+        deleteJob = pluginScope.launch(Dispatchers.IO) { dietGuideRepository.runDeleteQueue() }
         val legacyReflectionTime = settingsRepository.settings.value.reflectionReminderTime
         if (journalRepository.data.value.reflectionReminderUpdatedAt == 0L && legacyReflectionTime != null) {
             journalRepository.migrateLegacyReflectionReminder(legacyReflectionTime)
             val migrated = settingsRepository.update { it.copy(reflectionReminderTime = null) }
             lastKnownReflectionTime = effectiveReflectionReminderTime(journalRepository.data.value, migrated)
         }
+        focus.reminders = ReminderCoordinator(focus, settingsRepository, reminderScheduler, unlockBannerController, this).also { it.start() }
         focus.activate()
         syncIfStale(minIntervalMs = 0L)
         settleYesterdayPhoneRewards(force = false)
@@ -540,6 +556,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         } else {
             if (::focus.isInitialized) focus.disable()
             runtime.disable(cancelNetwork = {
+                deleteJob?.cancel()
                 reminderSyncJob?.cancel()
                 reminderSyncJob = null
             }, cancelReminders = {
@@ -558,8 +575,13 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         }
     }
 
+    override fun onActivityPause(activity: ComponentActivity) {
+        if (runtime.active) focus.reminders?.activity(false)
+    }
+
     override fun onActivityResume(activity: ComponentActivity) {
         if (!activatedFlag || !enabledFlag) return
+        focus.reminders?.activity(true)
         hasOverlayPermState = XiaomiPermissionHelper.hasOverlayPermission(activity)
         resumeTickState++
         focus.refresh(true)
@@ -577,6 +599,15 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
     }
 
     override fun handleIntent(app: Application, intent: Intent): Boolean {
+        val fromReminder = ReminderEntry.consume(app, intent)
+        if (fromReminder) {
+            onActivate(app)
+            focus.reminders?.entry()
+            requestedOverlayState = null
+            requestedTabState = null
+            requestedTodoIdState = null
+            requestedMealCaptureState = null
+        }
         var matched = false
         val tabExtra = intent.getStringExtra(PhoneTodoComponentNames.EXTRA_OPEN_TAB)
             ?: intent.getStringExtra(LEGACY_EXTRA_OPEN_TAB)
@@ -624,7 +655,14 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         )
         if (mealCaptureType != null) {
             requestedTabState = MainTab.MEALS
-            requestedMealCaptureState = mealCaptureType
+            if (fromReminder) {
+                val request = reminderScheduler.mealRequest(System.currentTimeMillis(), automatic = false)
+                if (request != null && request.slot.key == intent.getStringExtra(ReminderEntry.SLOT) &&
+                    request.slot.type == mealCaptureType) {
+                    requestedMealCaptureState = request to intent.getBooleanExtra(ReminderEntry.PREVIEWED, false)
+                }
+            }
+            intent.removeExtra(PhoneTodoComponentNames.EXTRA_MEAL_CAPTURE_TYPE)
             matched = true
         }
         val todoId = intent.getStringExtra(PhoneTodoComponentNames.EXTRA_TODO_ID)
@@ -663,9 +701,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
 
     override fun snoozeReflectionReminder(minutes: Long) {
         if (!runtime.active) return
-        settingsRepository.snoozeReflectionReminder(minutes = minutes)
-        appRef?.let { NotificationHelper.cancelReminderNotification(it, NotificationHelper.REFLECTION_ID) }
-        reminderScheduler.syncAll(fireMissed = false)
+        reminderScheduler.snoozeReflection(minutes)
     }
 
     override fun advanceReminderAfterFired(todoId: String, firedAt: Long): Todo? =
@@ -684,7 +720,6 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         if (!activatedFlag || !enabledFlag) return
         focus.screenOff()
         usageRepository.recordScreenOff()
-        unlockBannerController.dismissAnimated()
         refreshWidgetAsync()
     }
 
@@ -692,7 +727,6 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         if (!activatedFlag || !enabledFlag) return
         usageRepository.recordUnlock(nowMs)
         focus.unlock(nowMs)
-        unlockBannerController.onPhoneUnlocked(forcePreview = false)
         refreshWidgetAsync()
     }
 
@@ -886,7 +920,7 @@ private fun TodoPluginRoot(
     onRequestedOverlayConsumed: () -> Unit,
     requestedTodoId: String?,
     onRequestedTodoIdConsumed: () -> Unit,
-    requestedMealCapture: MealType?,
+    requestedMealCapture: Pair<MealRequest, Boolean>?,
     onRequestedMealCaptureConsumed: () -> Unit,
 ) {
     val todoData by plugin.todoRepository.data.collectAsState()
@@ -925,12 +959,12 @@ private fun TodoPluginRoot(
     var articleReaderOpen by remember { mutableStateOf(false) }
     var selectedMealDate by rememberSaveable { mutableStateOf(PlannerEngine.todayDayKey()) }
     var lastObservedMealToday by remember { mutableStateOf(PlannerEngine.todayDayKey()) }
+    var review by remember { mutableStateOf<CaptureReview?>(null) }
     var pendingCaptureCardId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCaptureMealKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCaptureFilePath by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCaptureDateKey by rememberSaveable { mutableStateOf<String?>(null) }
     var measuredDockHeightDp by remember { mutableStateOf(80.dp) }
-    val reflectionDrafts = remember { mutableStateMapOf<String, String>() }
     var overlayPage by remember { mutableStateOf(OverlayPage.NONE) }
     var habitsReturnPage by remember { mutableStateOf(OverlayPage.NONE) }
     var pendingRuleCreateKind by remember { mutableStateOf<RewardTriggerKind?>(null) }
@@ -1044,13 +1078,12 @@ private fun TodoPluginRoot(
         val endOfDay = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         val target = com.self.phonetodo.domain.computeReflectionSnoozeUntil(now, zone = zone)
         coordinator.snoozeReflectionReminder(nowMs = now)
-        NotificationHelper.cancelReminderNotification(activity, NotificationHelper.REFLECTION_ID)
         val msg = if (target < endOfDay) "已延后 30 分钟提醒（今日仍待完成）" else "今晚不再提醒（今日仍待完成）"
         Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
     }
 
     fun handleOpenTodayReflection() {
-        NotificationHelper.cancelReminderNotification(activity, NotificationHelper.REFLECTION_ID)
+        NotificationHelper.cancelReflection(activity)
         localRequestedReflectionDay = todayKey
         currentTab = MainTab.REFLECTIONS
         overlayPage = OverlayPage.NONE
@@ -1094,6 +1127,7 @@ private fun TodoPluginRoot(
     val mealCameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture(),
     ) { success ->
+        plugin.focus.reminders?.returned()
         val path = pendingCaptureFilePath
         val type = MealType.fromKey(pendingCaptureMealKey) ?: MealType.SNACK
         val targetDate = pendingCaptureDateKey ?: todayKey
@@ -1121,6 +1155,7 @@ private fun TodoPluginRoot(
     val mealGalleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
     ) { uri ->
+        plugin.focus.reminders?.returned()
         val type = MealType.fromKey(pendingCaptureMealKey) ?: MealType.SNACK
         val targetDate = pendingCaptureDateKey ?: todayKey
         val cardId = pendingCaptureCardId
@@ -1150,8 +1185,10 @@ private fun TodoPluginRoot(
         pendingCaptureFilePath = file.absolutePath
         pendingCaptureDateKey = targetDateKey
         runCatching {
+            plugin.focus.reminders?.media(true)
             mealCameraLauncher.launch(uri)
         }.onFailure {
+            plugin.focus.reminders?.returned()
             pendingCaptureMealKey = null
             pendingCaptureCardId = null
             pendingCaptureFilePath = null
@@ -1166,8 +1203,10 @@ private fun TodoPluginRoot(
         pendingCaptureMealKey = mealType.key
         pendingCaptureDateKey = targetDateKey
         runCatching {
+            plugin.focus.reminders?.media(false)
             mealGalleryLauncher.launch("image/*")
         }.onFailure {
+            plugin.focus.reminders?.returned()
             pendingCaptureMealKey = null
             pendingCaptureCardId = null
             pendingCaptureDateKey = null
@@ -1175,6 +1214,26 @@ private fun TodoPluginRoot(
         }
     }
 
+
+    fun take(type: MealType, day: String, camera: Boolean, id: String?) {
+        if (Interruptions.inCall(activity)) return
+        if (camera) launchMealCamera(type, day, id) else launchMealGallery(type, day, id)
+    }
+
+    fun reviewPhoto(
+        type: MealType, day: String, camera: Boolean, previewed: Boolean,
+        explicit: String? = null, request: MealRequest? = null,
+    ) {
+        if (Interruptions.inCall(activity)) return
+        val cards = (request?.cards ?: plugin.mealRepository.data.value.textCards(day, type))
+            .filter { explicit == null || explicit == it.id }
+        if (explicit != null && cards.isEmpty()) return
+        val notes = if (previewed) emptyList() else plugin.dietGuideRepository.data.value.activeNotices().map { it.text }
+        if (notes.isEmpty() && cards.size <= 1) {
+            if (request != null) plugin.reminderScheduler.markMeal(request)
+            take(type, day, camera, cards.singleOrNull()?.id)
+        } else review = CaptureReview(type, day, camera, cards, notes, request)
+    }
 
     LaunchedEffect(todayKey) {
         if (selectedMealDate == lastObservedMealToday || selectedMealDate > todayKey) {
@@ -1199,11 +1258,17 @@ private fun TodoPluginRoot(
         }
     }
 
-    fun flushAndDismissEditors(keepTodoId: String? = null) {
+    fun flushAndDismissEditors(keepTodoId: String? = null): Boolean {
         val keepActiveTodo = keepTodoId != null && showTodoEditor && editingTodo?.id == keepTodoId
         // Strict invariant: every flushed editor is immediately dismissed/unmounted below;
         // any editor intentionally kept mounted (keepActiveTodo) is excluded from flushing.
-        editorFlushRegistry.flushAll(excludeKey = if (keepActiveTodo) keepTodoId else null)
+        try {
+            editorFlushRegistry.flushAll(excludeKey = if (keepActiveTodo) keepTodoId else null)
+        } catch (_: Exception) {
+            Toast.makeText(activity, "未保存，草稿已保留，请重试", Toast.LENGTH_LONG).show()
+            return false
+        }
+        review = null
         showThoughtEditor = false
         editingThought = null
         showRewardEditor = false
@@ -1218,11 +1283,12 @@ private fun TodoPluginRoot(
             editingTodo = null
             returnToParentTodoId = null
         }
+        return true
     }
 
     LaunchedEffect(requestedTab) {
         if (requestedTab != null) {
-            flushAndDismissEditors()
+            if (!flushAndDismissEditors()) return@LaunchedEffect
             currentTab = requestedTab
             if (requestedTab == MainTab.MEALS) mealsActiveTab = if (requestedNotices) com.self.phonetodo.ui.meals.MealPage.NOTICES.ordinal else 0
             if (requestedTab == MainTab.THOUGHTS) thoughtSubTab = 0
@@ -1238,20 +1304,39 @@ private fun TodoPluginRoot(
 
     LaunchedEffect(requestedMealCapture) {
         if (requestedMealCapture != null) {
-            flushAndDismissEditors()
+            if (!flushAndDismissEditors()) return@LaunchedEffect
             currentTab = MainTab.MEALS
             overlayPage = OverlayPage.NONE
             mealsActiveTab = 0
-            selectedMealDate = todayKey
-            val targetType = requestedMealCapture
+            val (request, previewed) = requestedMealCapture
+            selectedMealDate = request.slot.day
             onRequestedMealCaptureConsumed()
-            launchMealCamera(targetType, todayKey)
+            if (plugin.reminderScheduler.mealRequest(System.currentTimeMillis(), false) == request) {
+                reviewPhoto(request.slot.type, request.slot.day, true, previewed, request = request)
+            }
+        }
+    }
+
+    review?.let { capture ->
+        fun valid(): Boolean = !Interruptions.inCall(activity) && (capture.request == null ||
+            plugin.reminderScheduler.mealRequest(System.currentTimeMillis(), false) == capture.request)
+        LaunchedEffect(capture) {
+            if (valid()) capture.request?.let { plugin.reminderScheduler.markMeal(it) }
+            while (valid()) delay(250)
+            if (review == capture) review = null
+        }
+        ReviewPhoto(capture, close = {
+            review = null
+            capture.request?.let { plugin.reminderScheduler.markMeal(it, skipped = true) }
+        }) { id ->
+            review = null
+            if (valid()) take(capture.type, capture.day, capture.camera, id)
         }
     }
 
     LaunchedEffect(requestedOverlay) {
         if (requestedOverlay != null) {
-            flushAndDismissEditors()
+            if (!flushAndDismissEditors()) return@LaunchedEffect
             when (requestedOverlay) {
                 OverlayPage.HABITS -> openHabits()
                 OverlayPage.FOCUS -> overlayPage = OverlayPage.FOCUS
@@ -1264,7 +1349,7 @@ private fun TodoPluginRoot(
     LaunchedEffect(requestedTodoId, todoData) {
         if (requestedTodoId != null) {
             val alreadyEditingTarget = showTodoEditor && editingTodo?.id == requestedTodoId
-            flushAndDismissEditors(keepTodoId = if (alreadyEditingTarget) requestedTodoId else null)
+            if (!flushAndDismissEditors(keepTodoId = if (alreadyEditingTarget) requestedTodoId else null)) return@LaunchedEffect
             val latestTodos = plugin.requireTodoRepository().data.value.activeTodos()
             val target = latestTodos.firstOrNull { it.id == requestedTodoId }
                 ?: todoData.activeTodos().firstOrNull { it.id == requestedTodoId }
@@ -1409,18 +1494,6 @@ private fun TodoPluginRoot(
                 onOpenSettings = { overlayPage = OverlayPage.SETTINGS },
             )
 
-            val reflectionPromptDue = remember(journalData, settings, nowMillis, currentTab, overlayPage) {
-                overlayPage == OverlayPage.NONE &&
-                    currentTab != MainTab.REFLECTIONS &&
-                    isReflectionPromptDueNow(journalData, settings, nowMillis)
-            }
-            if (reflectionPromptDue) {
-                com.self.phonetodo.ui.journal.ForegroundReflectionPromptBanner(
-                    onOpenTodayReflection = ::handleOpenTodayReflection,
-                    onSnooze = ::handleSnoozeReflection,
-                )
-            }
-
             val pageBottomPadding = measuredDockHeightDp + 16.dp
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (currentTab) {
@@ -1526,11 +1599,10 @@ private fun TodoPluginRoot(
                         isSyncing = isMealSyncing,
                         bottomPadding = pageBottomPadding,
                         resolveImageFile = { plugin.mealRepository.imageFileFor(it) },
-                        onCaptureCamera = { mealType -> launchMealCamera(mealType, selectedMealDate) },
-                        onPickGallery = { mealType -> launchMealGallery(mealType, selectedMealDate) },
+                        onCaptureCamera = { mealType -> reviewPhoto(mealType, selectedMealDate, true, previewed = false) },
+                        onPickGallery = { mealType -> reviewPhoto(mealType, selectedMealDate, false, previewed = false) },
                         onAttachCardPhoto = { record, camera ->
-                            if (camera) launchMealCamera(record.resolvedMealType(), record.dateKey, record.id)
-                            else launchMealGallery(record.resolvedMealType(), record.dateKey, record.id)
+                            reviewPhoto(record.resolvedMealType(), record.dateKey, camera, false, record.id)
                         },
                         onUpdateNote = { mealId, note ->
                             plugin.mealRepository.updateNote(mealId, note)
@@ -1561,15 +1633,12 @@ private fun TodoPluginRoot(
                             )
                             Toast.makeText(activity, "已保存", Toast.LENGTH_SHORT).show()
                         },
-                        services = remember(plugin, coordinator) {
-                            val device = requireNotNull(plugin.reminderScheduler.dietNotifications)
+                        services = remember(plugin, coordinator, selectedMealDate) {
                             DietServices(
                                 plugin.dietGuideRepository, plugin.mealRepository,
-                                DietDeviceActions(device::enabled, { id, enabled ->
-                                    device.setEnabled(id, enabled)
-                                    plugin.reminderScheduler.rescheduleDaily()
-                                }, device::event),
                                 { date -> coordinator.resolveMealCapturedAt(date) },
+                                { type, camera -> reviewPhoto(type, selectedMealDate, camera, true) },
+                                { camera -> if (camera == null) plugin.focus.reminders?.returned() else plugin.focus.reminders?.media(camera) },
                             )
                         },
                         nowMillis = nowMillis,
@@ -1594,7 +1663,8 @@ private fun TodoPluginRoot(
                             host.showToast(if (posted) "已提交通知，请查看通知栏" else "未能提交通知，请检查通知设置")
                         },
                         bottomPadding = pageBottomPadding,
-                        drafts = reflectionDrafts,
+                        drafts = plugin.reflectionDrafts,
+                        checkinDrafts = plugin.checkinDrafts,
                         focusSummary = { if (!privacyPeek) FocusSummary(plugin.focus, it) },
                         setTime = ::setReflectionTime,
                         onSaveDailyCheckin = { day, breath, aerobic, strength, markCompleted ->
@@ -1606,10 +1676,8 @@ private fun TodoPluginRoot(
                                 strengthDone = strength,
                                 markCompleted = markCompleted,
                             )
-                            if (saved != null) {
-                                if (markCompleted) {
-                                    NotificationHelper.cancelReminderNotification(activity, NotificationHelper.REFLECTION_ID)
-                                }
+                            checkNotNull(saved)
+                            run {
                                 val msg = when {
                                     markCompleted && !wasCompleted -> "已完成今日反思"
                                     markCompleted -> "已更新今日反思"
@@ -1822,9 +1890,9 @@ private fun TodoPluginRoot(
                             habits = todoData.activeHabits(),
                             initialCreateKind = pendingRuleCreateKind,
                             onInitialCreateConsumed = { pendingRuleCreateKind = null },
-                            onSaveRule = { initial, rule ->
+                            onSaveRule = { initial, rule, autoSaved ->
                                 val saved = plugin.rewardRepository.saveRule(initial, rule)
-                                if (saved != null) {
+                                if (saved != null && !autoSaved) {
                                     Toast.makeText(activity, "已保存", Toast.LENGTH_SHORT).show()
                                 }
                             },
@@ -2044,7 +2112,7 @@ private fun TodoPluginRoot(
                     showTodoEditor = false
                     returnToParentTodoId = null
                 },
-                onSave = { text, catId, reminder, strongAlert, pinned, pScope, pTarget, pId, points, autoSaved ->
+                onSave = { text, catId, reminder, strongAlert, pinned, pScope, pTarget, pId, points, _ ->
                     plugin.todoRepository.addTodo(
                         text = text,
                         categoryId = catId,
@@ -2056,14 +2124,11 @@ private fun TodoPluginRoot(
                         planId = pId,
                         rewardPoints = points,
                     )
-                    if (autoSaved) Toast.makeText(activity, "已自动保存", Toast.LENGTH_SHORT).show()
                 },
-                onEdit = { todoId, autoSaved, edit ->
+                onEdit = { todoId, _, edit ->
                     val saved = plugin.todoRepository.updateTodo(todoId, edit = edit)
                     if (!saved) {
                         Toast.makeText(activity, "该待办已删除", Toast.LENGTH_SHORT).show()
-                    } else if (autoSaved) {
-                        Toast.makeText(activity, "已自动保存", Toast.LENGTH_SHORT).show()
                     }
                 },
                 onDelete = liveEditing?.let { target ->
@@ -2140,7 +2205,7 @@ private fun TodoPluginRoot(
                     showThoughtEditor = false
                     editingThought = null
                 },
-                onSave = { title, content, pinned, autoSaved, closeSheet ->
+                onSave = { title, content, pinned, _, closeSheet ->
                     val initial = editingThought
                     var savedAsNew = false
                     if (initial == null) {
@@ -2172,8 +2237,6 @@ private fun TodoPluginRoot(
                     }
                     if (savedAsNew) {
                         Toast.makeText(activity, "原思考已被其他设备删除，已另存为新思考", Toast.LENGTH_SHORT).show()
-                    } else if (autoSaved) {
-                        Toast.makeText(activity, "已自动保存", Toast.LENGTH_SHORT).show()
                     }
                 },
             )
@@ -2191,10 +2254,7 @@ private fun TodoPluginRoot(
                 },
                 onSave = { initial, draft, autoSaved ->
                     val saved = plugin.rewardRepository.saveRewardItem(initial, draft)
-                    if (saved != null) {
-                        val msg = if (autoSaved) "已自动保存" else "已保存"
-                        Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
-                    }
+                    if (saved != null && !autoSaved) Toast.makeText(activity, "已保存", Toast.LENGTH_SHORT).show()
                 },
                 onDelete = liveReward?.let { target ->
                     {

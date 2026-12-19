@@ -60,6 +60,8 @@ data class AppSettings(
     val mealLunchTime: String? = "12:00",
     val mealDinnerTime: String? = "18:30",
     val mealRemindedOn: Map<String, String> = emptyMap(),
+    val mealCardsShown: Map<String, String> = emptyMap(),
+    val mealSkippedOn: Map<String, String> = emptyMap(),
 ) {
     fun mealReminderTime(type: MealType): String? = when (type) {
         MealType.BREAKFAST -> mealBreakfastTime

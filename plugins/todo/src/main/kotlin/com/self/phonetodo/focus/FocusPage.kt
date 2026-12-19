@@ -142,7 +142,7 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
             val stillPeace = now < book.data.settings.peaceUntil
             if (wasPeace && !stillPeace) {
                 repo.tick()
-                GuardService.instance?.onPeaceEnded()
+                repo.reminders?.renew()
             }
             wasPeace = stillPeace
         }

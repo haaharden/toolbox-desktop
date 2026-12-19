@@ -784,11 +784,11 @@ fun RewardItemEditorSheet(
 
     fun flushPendingDraft() {
         if (draftResolved) return
-        draftResolved = true
         val item = buildItemOrNull()
         if (item != null && (editing == null || hasChanges())) {
             onSave(initial, item, true)
         }
+        draftResolved = true
     }
 
     fun autoSaveAndClose(controller: EditorSheetController) {

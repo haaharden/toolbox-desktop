@@ -92,7 +92,7 @@ internal fun sensitive(pkg: String): Boolean {
             "safety", "health", "taxi", "didi", "accessibility").any(lower::contains)
 }
 
-private val CHAT_APP_PACKAGES = setOf("com.tencent.mm", "com.tencent.mobileqq")
+internal val CHAT_APP_PACKAGES = setOf("com.tencent.mm", "com.tencent.mobileqq")
 private val PAYMENT_OR_SAFETY_CLASS_TOKENS = listOf(
     "wallet", "pay", "offline", "remittance", "luckymoney",
     ".collect.", "collectmainui", "collectcreateqrcode",
@@ -112,6 +112,7 @@ private val PAYMENT_OR_SAFETY_SIMPLE_NAMES = setOf(
  */
 internal fun isPaymentOrSafetyClass(pkg: String, className: String?): Boolean {
     if (pkg.trim().lowercase() !in CHAT_APP_PACKAGES) return false
+    if (isCallWindow(pkg, className)) return true
     val cls = className?.trim()?.lowercase().orEmpty()
     if (cls.isBlank()) return false
     val simpleName = cls.substringAfterLast('.').substringAfterLast('$')

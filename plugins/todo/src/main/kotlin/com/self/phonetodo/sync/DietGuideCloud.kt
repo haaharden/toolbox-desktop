@@ -38,6 +38,9 @@ private fun mergeDiet(docs: List<DietGuideData>) = DietGuideData(
     checks = docs.flatMap { it.checks }.groupBy { Triple(it.noticeId, it.dateKey, it.meal) }
         .values.map { it.maxBy(DietCheck::confirmedAt) }.sortedWith(compareBy({ it.noticeId }, { it.dateKey }, { it.meal })),
     manuals = chooseRows(docs.flatMap { it.manuals }),
+    noticeOrder = docs.mapNotNull { it.noticeOrder }.maxWithOrNull(
+        compareBy({ it.updatedAt }, { dietCodec.encodeToJsonElement(it.ids).toString() }),
+    ),
 )
 
 private fun DietGuideData.validated(): DietGuideData {
@@ -47,6 +50,10 @@ private fun DietGuideData.validated(): DietGuideData {
     notices.forEach { it.checkValid() }
     checks.forEach { it.checkValid() }
     manuals.forEach { it.checkValid() }
+    noticeOrder?.let {
+        require(it.updatedAt in 0..9_007_199_254_740_991L)
+        require(it.ids.all(::isValidDietId) && it.ids.distinct().size == it.ids.size)
+    }
     return copy(items = items.map { if (it.kind == "minefield") it.copy(safety = "avoid") else it })
 }
 
@@ -55,7 +62,10 @@ internal class DietGuideCloud(store: () -> DietGuideRepository) : CloudScope {
     override val id = "diet"
     override val title = "饮食手册与雷区"
 
-    private fun encode(doc: DietGuideData): JsonObject = dietCodec.encodeToJsonElement(doc).jsonObject
+    private fun encode(doc: DietGuideData): JsonObject {
+        val fields = dietCodec.encodeToJsonElement(doc).jsonObject
+        return if (doc.noticeOrder == null) JsonObject(fields - "noticeOrder") else fields
+    }
 
     private fun decode(doc: JsonObject): DietGuideData {
         require(doc["version"] == JsonPrimitive(DIET_GUIDE_VERSION))
@@ -64,7 +74,7 @@ internal class DietGuideCloud(store: () -> DietGuideRepository) : CloudScope {
         return data.validated()
     }
 
-    override fun snapshot(): JsonObject = encode(mergeDiet(listOf(repo.data.value.validated())))
+    override fun snapshot(): JsonObject = encode(mergeDiet(listOf(repo.replica().validated())))
 
     override fun details(data: JsonObject): List<CloudDetail> {
         val doc = decode(data)
@@ -116,7 +126,7 @@ internal class DietGuideCloud(store: () -> DietGuideRepository) : CloudScope {
     }
 
     override fun apply(before: JsonObject, result: JsonObject, checkActive: () -> Unit): JsonObject {
-        val current = repo.data.value
+        val current = repo.replica()
         check(before == encode(mergeDiet(listOf(current.validated()))))
         val next = decode(result)
         checkActive()

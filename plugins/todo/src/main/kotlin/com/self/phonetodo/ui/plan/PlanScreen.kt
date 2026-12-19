@@ -754,7 +754,7 @@ internal fun PlanEditorSheet(
     val flushKey = remember(initial) { Any() }
     val latestFlush by rememberUpdatedState(::flushPendingDraft)
     DisposableEffect(flushRegistry, flushKey) {
-        flushRegistry?.register(flushKey) { latestFlush() }
+        flushRegistry?.register(flushKey) { check(latestFlush()) }
         onDispose { flushRegistry?.unregister(flushKey) }
     }
 

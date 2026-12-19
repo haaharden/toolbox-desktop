@@ -91,7 +91,7 @@ fun ThoughtEditorSheet(
     var pinned by rememberSaveable(editingThought?.id) { mutableStateOf(editingThought?.pinned ?: false) }
     var rawMode by rememberSaveable(editingThought?.id) { mutableStateOf(false) }
     var structured by remember(editingThought?.id) {
-        mutableStateOf(ThoughtEngine.parseStructuredThought(editingThought?.content.orEmpty()))
+        mutableStateOf(ThoughtEngine.parseStructuredThought(contentValue.text))
     }
     var newSectionTitle by remember(editingThought?.id) { mutableStateOf("") }
     var showDiscardDialog by remember { mutableStateOf(false) }
@@ -130,13 +130,13 @@ fun ThoughtEditorSheet(
 
     fun flushPendingDraft() {
         if (draftResolved) return
-        draftResolved = true
         val cleanTitle = resolvedTitle()
         val cleanContent = contentValue.text.trimEnd()
         val shouldSave = (cleanTitle.isNotEmpty() || (editingThought != null && cleanContent.isNotBlank())) && hasChanges()
         if (shouldSave) {
             onSave(cleanTitle, cleanContent, pinned, true, false)
         }
+        draftResolved = true
     }
 
     fun autoSaveAndClose(controller: EditorSheetController) {

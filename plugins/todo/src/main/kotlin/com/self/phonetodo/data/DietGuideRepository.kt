@@ -6,8 +6,26 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.Serializable
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collectLatest
 import java.io.File
 import java.util.UUID
+
+@Serializable
+internal data class PendingDietDelete(
+    val id: String, val kind: String, val name: String, val revision: Long, val expires: Long,
+) {
+    fun matches(row: DietEntity): Boolean = row.id == id && row.deletedAt == null && row.updatedAt == revision &&
+        when (row) {
+            is DietItem -> row.kind == kind
+            is DietNotice -> kind == "notice"
+            else -> false
+        }
+}
+
+@Serializable
+private data class DeleteQueue(val rows: List<PendingDietDelete>)
 
 class DietGuideRepository internal constructor(private val dietDir: File) {
     constructor(context: Context) : this(File(File(context.filesDir, "phone-todo-data"), "diet"))
@@ -25,7 +43,89 @@ class DietGuideRepository internal constructor(private val dietDir: File) {
         DietGuideData.serializer(),
     )
 
-    private val _data = MutableStateFlow(loadInitial())
+    // Keep the tombstone out of Drive until the undo deadline, including across process death.
+    private val queue = DurableJsonFile(File(dietDir, "undo.json"), json, DeleteQueue.serializer())
+    private var saved = loadInitial()
+    private val pending = MutableStateFlow(queue.load()?.rows.orEmpty())
+    internal val undoable = pending.asStateFlow()
+    private val _data = MutableStateFlow(visible())
+    internal fun replica() = synchronized(lock) { saved }
+
+    private fun visible(): DietGuideData {
+        val hidden = pending.value
+        if (hidden.isEmpty()) return saved
+        return saved.copy(
+            items = saved.items.filterNot { row -> hidden.any { it.matches(row) } },
+            notices = saved.notices.filterNot { row -> hidden.any { it.matches(row) } },
+        )
+    }
+
+    private fun setPending(rows: List<PendingDietDelete>) {
+        if (rows != pending.value) queue.write(DeleteQueue(rows))
+        pending.value = rows
+        _data.value = visible()
+    }
+
+    private fun accept(next: DietGuideData) {
+        // A remote edit or deletion supersedes a pending local gesture.
+        val keep = pending.value.filter { entry ->
+            next.items.any(entry::matches) || next.notices.any(entry::matches)
+        }
+        if (keep == pending.value) store.write(next) else store.writePair(next, queue, DeleteQueue(keep))
+        saved = next
+        pending.value = keep
+        _data.value = visible()
+    }
+
+    internal fun deferDelete(row: DietEntity, now: Long = System.currentTimeMillis()) = synchronized(lock) {
+        val entry = when (row) {
+            is DietItem -> {
+                require(row.kind != "minefield" && row in data.value.items)
+                PendingDietDelete(row.id, row.kind, row.name, row.updatedAt, now + 5_000)
+            }
+            is DietNotice -> {
+                require(row in data.value.notices)
+                PendingDietDelete(row.id, "notice", row.text, row.updatedAt, now + 5_000)
+            }
+            else -> error("只读")
+        }
+        require(row.deletedAt == null)
+        setPending(pending.value + entry)
+    }
+
+    internal fun undo(entry: PendingDietDelete, now: Long = System.currentTimeMillis()) = synchronized(lock) {
+        if (entry in pending.value && now < entry.expires) setPending(pending.value - entry)
+    }
+
+    internal fun expireDeletes(now: Long = System.currentTimeMillis()) = mutate { current ->
+        val due = pending.value.filter { it.expires <= now }
+        if (due.isEmpty()) return@mutate current to Unit
+        fun stamp(row: DietEntity) = due.firstOrNull { it.matches(row) }?.let { maxOf(it.expires, row.updatedAt + 1) }
+        val next = current.copy(
+            items = current.items.map { row -> stamp(row)?.let { row.copy(updatedAt = it, deletedAt = it) } ?: row },
+            notices = current.notices.map { row -> stamp(row)?.let { row.copy(updatedAt = it, deletedAt = it) } ?: row },
+        )
+        if (next == current) setPending(pending.value - due.toSet())
+        next to Unit
+    }
+
+    internal suspend fun runDeleteQueue() = pending.collectLatest { rows ->
+        val at = rows.minOfOrNull { it.expires } ?: return@collectLatest
+        while (currentCoroutineContext().isActive) {
+            delay((at - System.currentTimeMillis()).coerceIn(0, 5_000))
+            if (runCatching { expireDeletes() }.isSuccess && rows != pending.value) break
+            delay(1_000)
+        }
+    }
+
+    internal fun orderNotices(ids: List<String>, now: Long = System.currentTimeMillis()) = mutate { current ->
+        val shown = visible().activeNotices().map { it.id }
+        check(ids.size == shown.size && ids.toSet() == shown.toSet())
+        if (ids == shown) current to Unit else current.copy(
+            noticeOrder = NoticeOrder(ids.toList(), maxOf(now, (current.noticeOrder?.updatedAt ?: 0) + 1)),
+        ) to Unit
+    }
+
     val data: StateFlow<DietGuideData> = _data.asStateFlow()
 
     @Volatile
@@ -36,9 +136,8 @@ class DietGuideRepository internal constructor(private val dietDir: File) {
     internal fun driveReplace(expected: DietGuideData, next: DietGuideData) {
         if (expected == next) return
         synchronized(lock) {
-            check(_data.value == expected)
-            store.write(next)
-            _data.value = next
+            check(saved == expected)
+            accept(next)
         }
         onDataMutated?.invoke(false)
     }
@@ -46,11 +145,10 @@ class DietGuideRepository internal constructor(private val dietDir: File) {
     // Editors carry the version they displayed. A sync during editing must not silently undo a deletion.
     private fun <T> mutate(block: (DietGuideData) -> Pair<DietGuideData, T>): T {
         val result = synchronized(lock) {
-            val current = _data.value
+            val current = saved
             val (next, value) = block(current)
             if (current == next) return value
-            store.write(next)
-            _data.value = next
+            accept(next)
             value
         }
         onDataMutated?.invoke(true)

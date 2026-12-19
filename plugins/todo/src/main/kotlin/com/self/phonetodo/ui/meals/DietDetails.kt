@@ -13,24 +13,6 @@ import com.self.phonetodo.domain.*
 import com.self.phonetodo.model.*
 
 @Composable
-internal fun ItemRow(ui: DietWorkspace, item: DietItem) {
-    val risk = ui.library.risk(item)
-    DietPanel({ ui.item(item.id) }, risk) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                DietHeading(item.name)
-                DietHint(listOf(item.category, dietSafetyLabel(item.tolerance)).filter(String::isNotBlank).joinToString(" · "))
-            }
-            FavoriteButton(item.pinned) { ui.attempt { ui.repo.saveItem(item.copy(pinned = !item.pinned)) } }
-        }
-        if (risk) DietHint("个人雷区或标记为避免", MaterialTheme.colorScheme.error)
-        if (item.safeAmount.isNotBlank()) Text(item.safeAmount, style = MaterialTheme.typography.bodyMedium)
-        val summary = item.note.ifBlank { item.extra?.pairing.orEmpty() }
-        if (summary.isNotBlank()) Text(summary, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-    }
-}
-
-@Composable
 private fun Section(label: String, text: String?) {
     if (!text.isNullOrBlank()) {
         DietHeading(label)
@@ -41,7 +23,6 @@ private fun Section(label: String, text: String?) {
 @Composable
 internal fun ItemDetails(ui: DietWorkspace, item: DietItem) {
     DietSheet(item.name, ui.close, action = "编辑", save = { ui.edit(item, item.kind) }) {
-        DietHint(listOf(item.category, dietSafetyLabel(item.tolerance)).filter(String::isNotBlank).joinToString(" · "))
         if (ui.library.risk(item)) DietHint("个人雷区或标记为避免", MaterialTheme.colorScheme.error)
         Section("参考量", item.safeAmount)
         Section("搭配与条件", item.extra?.pairing)
@@ -54,11 +35,6 @@ internal fun ItemDetails(ui: DietWorkspace, item: DietItem) {
         using.forEach { RecipeRow(ui, it) }
         DietHeading("作为替换项 · ${swaps.size}")
         swaps.forEach { RecipeRow(ui, it) }
-        val related = ui.data.activeNotices().filter { it.enabled && item.id in it.itemIds }
-        if (related.isNotEmpty()) {
-            DietHeading("关联注意事项")
-            related.forEach { DietHint(it.text) }
-        }
     }
 }
 
@@ -66,17 +42,18 @@ internal fun ItemDetails(ui: DietWorkspace, item: DietItem) {
 internal fun ItemEditor(ui: DietWorkspace, original: DietItem) {
     var row by remember { mutableStateOf(original) }
     val mine = row.kind == "minefield"
-    val extra = row.extra ?: DietItemExtra()
-    val label = when (row.kind) {
-        "seasoning" -> "调味料"
-        "minefield" -> "雷区"
-        else -> "食材"
+    if (!mine) {
+        DietSheet("编辑用量", ui.close, save = {
+            ui.repo.saveItem(row.copy(safeAmount = personalAmount(row.safeAmount, original.safeAmount)))
+            ui.close()
+        }, enabled = row.name.isNotBlank()) {
+            DietField("名称", row.name) { row = row.copy(name = it) }
+            DietField("单餐安全量", row.safeAmount) { row = row.copy(safeAmount = it) }
+        }
+        return
     }
-    val groups = when (row.kind) {
-        "seasoning" -> SEASONING_PRESETS
-        "minefield" -> MINEFIELD_PRESETS
-        else -> INGREDIENT_PRESETS
-    }
+    val label = "雷区"
+    val groups = MINEFIELD_PRESETS
     val existing = ui.data.items.any { it.id == original.id }
     DietSheet((if (existing) "编辑" else "新增") + label, ui.close,
         enabled = row.name.isNotBlank(), save = { ui.repo.saveItem(row); ui.close() },
@@ -86,30 +63,15 @@ internal fun ItemEditor(ui: DietWorkspace, original: DietItem) {
         DietStrip {
             groups.forEach { value -> DietPillChip(value, row.category == value, { row = row.copy(category = value) }) }
         }
-        if (mine) {
-            DietStrip {
-                listOf("high", "medium", "low").forEach { level ->
-                    DietPillChip(dietSeverityLabel(level), row.severity == level, { row = row.copy(severity = level) })
-                }
-            }
-        } else {
-            DietHeading("个人耐受")
-            DietStrip {
-                listOf("pending", "safe", "caution", "avoid").forEach { state ->
-                    DietPillChip(dietSafetyLabel(state), row.tolerance == state, {
-                        row = row.copy(safety = if (state == "pending") "caution" else state, extra = extra.copy(pending = state == "pending"))
-                    })
-                }
+        DietStrip {
+            listOf("high", "medium", "low").forEach { level ->
+                DietPillChip(dietSeverityLabel(level), row.severity == level, { row = row.copy(severity = level) })
             }
         }
-        DietField(if (mine) "耐受上限" else "参考量（生重、熟重、干重等）", row.safeAmount, 2) { row = row.copy(safeAmount = it) }
-        if (!mine) {
-            DietField("搭配、组合与可选条件", extra.pairing, 2) { row = row.copy(extra = extra.copy(pairing = it)) }
-            DietField("用法", extra.usage, 2) { row = row.copy(extra = extra.copy(usage = it)) }
-        }
+        DietField("耐受上限", row.safeAmount, 2) { row = row.copy(safeAmount = it) }
         DietField("个人反应", row.reaction, 2) { row = row.copy(reaction = it) }
-        DietField(if (mine) "替代方案与备注" else "个人备注", row.note, 2) { row = row.copy(note = it) }
-        DietToggle(if (mine) "置顶" else "收藏", row.pinned) { row = row.copy(pinned = it) }
+        DietField("替代方案与备注", row.note, 2) { row = row.copy(note = it) }
+        DietToggle("置顶", row.pinned) { row = row.copy(pinned = it) }
     }
 }
 
@@ -152,7 +114,6 @@ internal fun RecipeDetails(ui: DietWorkspace, recipe: DietRecipe) {
         RiskLine(ui.library.warnings(recipe))
         Section("个人份量", recipe.safePortion)
         MealTypeChoices(type) { type = it }
-        NoticePrompt(ui, DietContext("recipe", type, recipe.id, ui.library.linked(recipe)))
         Button({ ui.open("record:${recipe.id}:${type.key}") }, Modifier.fillMaxWidth()) { Text("记录这一餐") }
         Section("通用说明", recipe.extra?.intro)
         Section("分组说明", recipe.extra?.groupNote)
@@ -187,14 +148,6 @@ internal fun RecipeDetails(ui: DietWorkspace, recipe: DietRecipe) {
             Section("原文调味料", recipe.seasonings.joinToString("\n"))
         }
         Section("个人备注", recipe.note)
-        val linked = ui.library.linkedNotices(recipe)
-        if (linked.isNotEmpty()) {
-            var showRelated by remember { mutableStateOf(false) }
-            TextButton({ showRelated = !showRelated }) {
-                Text(if (showRelated) "收起关联注意事项" else "查看关联注意事项 · ${linked.size}")
-            }
-            if (showRelated) linked.forEach { row -> DietHint(row.text) }
-        }
     }
 }
 

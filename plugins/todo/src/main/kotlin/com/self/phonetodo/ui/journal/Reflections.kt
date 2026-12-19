@@ -13,6 +13,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,6 +47,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,12 +88,29 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
 
+/** Keep growing fields above the keyboard without scrolling on a repository acknowledgement. */
+@Composable
+private fun Modifier.keepEditorVisible(): Modifier {
+    val requester = remember { BringIntoViewRequester() }
+    var focused by remember { mutableStateOf(false) }
+    var height by remember { mutableStateOf(0) }
+    val ime = WindowInsets.ime.getBottom(LocalDensity.current)
+    LaunchedEffect(focused, height, ime) {
+        if (focused && ime > 0) {
+            androidx.compose.runtime.withFrameNanos { }
+            requester.bringIntoView()
+        }
+    }
+    return this.bringIntoViewRequester(requester)
+        .onFocusChanged { focused = it.isFocused }.onSizeChanged { height = it.height }
+}
+
 @Composable
 internal fun ReflectionInput(
     topic: ReflectionTopic,
     day: String,
     entry: JournalEntry?,
-    drafts: MutableMap<String, String> = remember { mutableMapOf() },
+    drafts: MutableMap<String, String> = remember { androidx.compose.runtime.mutableStateMapOf() },
     readOnly: Boolean = false,
     save: (String) -> Unit,
 ) {
@@ -110,26 +138,35 @@ internal fun ReflectionInput(
         }
     }
 
-    // Switching days or scrolling an editor offscreen can cancel the debounce.
-    DisposableEffect(draftKey, readOnly) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val latestSave by rememberUpdatedState(save)
+    var failed by remember(draftKey) { mutableStateOf(false) }
+    var showFreeText by remember(draftKey) { mutableStateOf(structured.freeText.isNotBlank()) }
+    fun flush(value: String? = drafts[draftKey]) {
+        if (!readOnly) failed = !flushReflectionDraft(drafts, draftKey, value, latestSave)
+    }
+    DisposableEffect(draftKey, readOnly, lifecycle) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) flush() }
+        lifecycle.addObserver(observer)
         onDispose {
-            if (!readOnly) drafts.remove(draftKey)?.let(save)
+            lifecycle.removeObserver(observer)
+            flush()
         }
     }
-
-    // Auto-debounce save so typing in-line never silently drops unsaved thoughts
-    LaunchedEffect(draft, saved, readOnly) {
-        if (!readOnly && draft != saved) {
+    // Only user input schedules writes. A remote update must never schedule a stale write back.
+    val pending = drafts[draftKey]
+    LaunchedEffect(draftKey, pending, readOnly) {
+        if (!readOnly && pending != null) {
             delay(900L)
-            if (draft != saved) {
-                save(draft)
-                drafts.remove(draftKey)
-            }
+            if (drafts[draftKey] == pending) flush(pending)
+        } else if (pending == null) {
+            failed = false
         }
     }
+    LaunchedEffect(structured.freeText.isNotBlank()) {
+        if (structured.freeText.isNotBlank()) showFreeText = true
+    }
 
-    val isRecorded = saved.isNotBlank()
-    val isDirty = draft != saved
     val allSubSections = remember(subTopics, structured.extraOrder) { subTopics + structured.extraOrder }
     val filledSubCount = remember(allSubSections, structured.sections) {
         allSubSections.count { !structured.sections[it].isNullOrBlank() }
@@ -141,7 +178,7 @@ internal fun ReflectionInput(
         contentColor = colors.onSurface,
         border = BorderStroke(
             width = 0.5.dp,
-            color = if (isDirty) colors.primary.copy(alpha = 0.45f) else colors.outlineVariant,
+            color = if (failed) colors.error else colors.outlineVariant,
         ),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -175,67 +212,25 @@ internal fun ReflectionInput(
                     )
                 }
 
-                if (isDirty && !readOnly) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = colors.primary,
-                        contentColor = colors.onPrimary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable {
-                                save(draft)
-                                drafts.remove(draftKey)
-                            },
+                if (topic.points != 0 && !failed) {
+                    Text(
+                        text = (if (topic.points > 0) "+" else "") + "${topic.points} 分",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (topic.points > 0) studio.success else studio.danger,
+                        maxLines = 1,
+                    )
+                }
+                if (!readOnly) {
+                    androidx.compose.material3.TextButton(
+                        onClick = { flush() },
+                        modifier = Modifier.width(if (failed) 104.dp else 56.dp).height(40.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                     ) {
                         Text(
-                            text = "保存",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.onPrimary,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
-                    }
-                } else if (isRecorded) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = studio.success.copy(alpha = if (studio.isDark) 0.18f else 0.11f),
-                        contentColor = studio.success,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = studio.success,
-                                modifier = Modifier.size(12.dp),
-                            )
-                            Text(
-                                text = if (topic.points != 0) {
-                                    "已记录 " + (if (topic.points > 0) "+${topic.points}" else "${topic.points}") + "分"
-                                } else {
-                                    "已记录"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = studio.success,
-                            )
-                        }
-                    }
-                } else if (topic.points != 0) {
-                    val ptColor = if (topic.points > 0) studio.success else studio.danger
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = ptColor.copy(alpha = if (studio.isDark) 0.16f else 0.09f),
-                    ) {
-                        Text(
-                            text = (if (topic.points > 0) "+" else "") + "${topic.points} 分",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = ptColor,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            if (failed) "未保存 · 重试" else "保存",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (failed) colors.error else colors.primary,
+                            maxLines = 1,
                         )
                     }
                 }
@@ -261,7 +256,7 @@ internal fun ReflectionInput(
                     placeholder = { Text("写下今天的思考与复盘…") },
                     colors = warmStudioTextFieldColors(),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().keepEditorVisible(),
                     minLines = 2,
                     maxLines = 6,
                 )
@@ -279,7 +274,7 @@ internal fun ReflectionInput(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (structured.freeText.isNotBlank()) {
+                    if (showFreeText) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = studio.surfaceSubtle,
@@ -307,7 +302,7 @@ internal fun ReflectionInput(
                                     placeholder = { Text("历史未分栏记录…") },
                                     colors = warmStudioTextFieldColors(),
                                     shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().keepEditorVisible(),
                                     minLines = 1,
                                     maxLines = 4,
                                 )
@@ -369,7 +364,7 @@ internal fun ReflectionInput(
                                     placeholder = { Text("写下关于「$heading」的复盘…") },
                                     colors = warmStudioTextFieldColors(),
                                     shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().keepEditorVisible(),
                                     minLines = 1,
                                     maxLines = 5,
                                 )
@@ -393,7 +388,8 @@ internal fun ReflectionsScreen(
     retrySchedule: () -> Unit,
     testReminder: () -> Unit,
     bottomPadding: Dp = 108.dp,
-    drafts: MutableMap<String, String> = remember { mutableMapOf() },
+    drafts: MutableMap<String, String> = remember { androidx.compose.runtime.mutableStateMapOf() },
+    checkinDrafts: MutableMap<String, CheckinDraft> = remember { androidx.compose.runtime.mutableStateMapOf() },
     focusSummary: @Composable (String) -> Unit = {},
     setTime: (String?) -> Unit,
     onSaveDailyCheckin: (day: String, breathSeverity: Int?, aerobicMinutes: Int?, strengthDone: Boolean?, markCompleted: Boolean) -> Unit = { day, breath, aerobic, strength, markCompleted ->
@@ -412,16 +408,17 @@ internal fun ReflectionsScreen(
         testReminder = testReminder,
         bottomPadding = bottomPadding,
         drafts = drafts,
+        checkinDrafts = checkinDrafts,
         setTime = setTime,
         focusSummary = focusSummary,
         onSaveReflection = { topicId, day, content ->
-            repository.saveReflection(
+            check(repository.saveReflection(
                 topicId = topicId,
                 day = day,
                 content = content,
                 rewards = rewards,
                 markDraftCheckin = day == todayKey,
-            )
+            ))
         },
         onSaveDailyCheckin = onSaveDailyCheckin,
         onSnoozeReminder = onSnoozeReminder,
@@ -454,7 +451,8 @@ internal fun ReflectionsScreenContent(
     retrySchedule: () -> Unit = {},
     testReminder: (() -> Unit)? = null,
     bottomPadding: Dp = 108.dp,
-    drafts: MutableMap<String, String> = remember { mutableMapOf() },
+    drafts: MutableMap<String, String> = remember { androidx.compose.runtime.mutableStateMapOf() },
+    checkinDrafts: MutableMap<String, CheckinDraft> = remember { androidx.compose.runtime.mutableStateMapOf() },
     focusSummary: @Composable (String) -> Unit = {},
     setTime: (String?) -> Unit,
     onSaveReflection: (topicId: String, day: String, content: String) -> Unit,
@@ -522,21 +520,14 @@ internal fun ReflectionsScreenContent(
     val isDayCompleted = remember(data, editingDay) { isReflectionCompleted(data, editingDay) }
     val reminderEnabled = remember(data) { effectiveReflectionReminderTime(data) != null }
 
-    var draftBreath by remember(editingDay) { mutableStateOf(savedCheckin?.breathSeverity) }
-    var draftAerobic by remember(editingDay) { mutableStateOf(savedCheckin?.aerobicMinutes) }
-    var draftAerobicText by remember(editingDay) { mutableStateOf(savedCheckin?.aerobicMinutes?.toString().orEmpty()) }
-    var draftStrength by remember(editingDay) { mutableStateOf(savedCheckin?.strengthDone) }
-    var checkinDirty by remember(editingDay) { mutableStateOf(false) }
+    // Unsubmitted check-in values stay with their date, even across tabs and a remote completion.
+    val form = checkinDrafts[editingDay] ?: CheckinDraft(
+        savedCheckin?.breathSeverity, savedCheckin?.aerobicMinutes,
+        savedCheckin?.aerobicMinutes?.toString().orEmpty(), savedCheckin?.strengthDone,
+    )
+    val (draftBreath, draftAerobic, draftAerobicText, draftStrength) = form
     var missingTopicNotice by remember(editingDay) { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(savedCheckin, editingDay) {
-        if (!checkinDirty) {
-            draftBreath = savedCheckin?.breathSeverity
-            draftAerobic = savedCheckin?.aerobicMinutes
-            draftAerobicText = savedCheckin?.aerobicMinutes?.toString().orEmpty()
-            draftStrength = savedCheckin?.strengthDone
-        }
-    }
+    var submitError by remember(editingDay) { mutableStateOf<String?>(null) }
 
     val hasCheckinChanges = draftBreath != savedCheckin?.breathSeverity ||
         draftAerobic != savedCheckin?.aerobicMinutes ||
@@ -568,13 +559,21 @@ internal fun ReflectionsScreenContent(
         )
     }
 
-    fun flushTopicDraftsForDay(targetDay: String) {
-        val prefix = "$targetDay:"
-        val keys = drafts.keys.filter { it.startsWith(prefix) }.toList()
-        for (draftKey in keys) {
-            val content = drafts.remove(draftKey) ?: continue
-            val topicId = draftKey.removePrefix(prefix)
-            onSaveReflection(topicId, targetDay, content)
+    fun submit(complete: Boolean) {
+        val prefix = "$editingDay:"
+        for (key in drafts.keys.filter { it.startsWith(prefix) }) {
+            val saved = flushReflectionDraft(drafts, key) { onSaveReflection(key.removePrefix(prefix), editingDay, it) }
+            if (!saved || key in drafts) {
+                submitError = "反思未保存，草稿已保留。请重试。"
+                return
+            }
+        }
+        try {
+            onSaveDailyCheckin(editingDay, draftBreath, draftAerobic, draftStrength, complete)
+            checkinDrafts.remove(editingDay)
+            submitError = null
+        } catch (_: Exception) {
+            submitError = "当日记录未保存，草稿已保留。请重试。"
         }
     }
 
@@ -831,7 +830,7 @@ internal fun ReflectionsScreenContent(
                 aerobicText = draftAerobicText,
                 strengthDone = draftStrength,
                 weeklyPreview = weeklyPreview,
-                missingTopicNotice = missingTopicNotice,
+                missingTopicNotice = submitError ?: missingTopicNotice,
                 onJumpToTopics = if (visibleTopics.isNotEmpty()) {
                     {
                         coroutineScope.launch {
@@ -839,25 +838,16 @@ internal fun ReflectionsScreenContent(
                         }
                     }
                 } else null,
-                onSelectBreath = { next ->
-                    draftBreath = next
-                    checkinDirty = true
-                },
+                onSelectBreath = { checkinDrafts[editingDay] = form.copy(breath = it) },
                 onChangeAerobicMinutes = { nextMinutes, nextText ->
-                    draftAerobic = nextMinutes
-                    draftAerobicText = nextText
-                    checkinDirty = true
+                    checkinDrafts[editingDay] = form.copy(aerobic = nextMinutes, aerobicText = nextText)
                 },
-                onSelectStrength = { next ->
-                    draftStrength = next
-                    checkinDirty = true
-                },
+                onSelectStrength = { checkinDrafts[editingDay] = form.copy(strength = it) },
                 onCompleteOrSave = {
                     if (isToday && !isDayCompleted && !canCompleteTopics) {
                         // Preserve filled status/exercise draft without marking today completed or stopping reminders.
                         if (hasCheckinChanges) {
-                            onSaveDailyCheckin(editingDay, draftBreath, draftAerobic, draftStrength, false)
-                            checkinDirty = false
+                            submit(false)
                         }
                         missingTopicNotice = "还有固定反思题未填，请至少在下方填写 1 道反思题（不限字数）后再完成；当前草稿已保留。"
                         if (visibleTopics.isNotEmpty()) {
@@ -867,9 +857,7 @@ internal fun ReflectionsScreenContent(
                         }
                     } else {
                         missingTopicNotice = null
-                        flushTopicDraftsForDay(editingDay)
-                        onSaveDailyCheckin(editingDay, draftBreath, draftAerobic, draftStrength, isToday)
-                        checkinDirty = false
+                        submit(isToday)
                     }
                 },
                 onSnoozeReminder = onSnoozeReminder,

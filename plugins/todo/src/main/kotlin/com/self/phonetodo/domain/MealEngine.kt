@@ -31,7 +31,7 @@ object MealEngine {
     }
 
     fun hasRecordedMeal(data: MealData, dateKey: String, mealType: MealType): Boolean =
-        data.activeRecords().any { it.dateKey == dateKey && it.mealType == mealType.key }
+        data.activeRecords().any { it.dateKey == dateKey && it.mealType == mealType.key && !it.isTextCard() }
 
     fun computeScaledDimensions(width: Int, height: Int, maxEdge: Int = 1280): Pair<Int, Int> {
         if (width <= 0 || height <= 0 || maxEdge <= 0) return width.coerceAtLeast(1) to height.coerceAtLeast(1)

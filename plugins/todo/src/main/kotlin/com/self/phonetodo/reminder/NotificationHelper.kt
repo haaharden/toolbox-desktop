@@ -114,7 +114,8 @@ object NotificationHelper {
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as PowerManager
         val notifId = notificationIdFor(todo.id)
-        val triggerStrong = shouldTriggerStrongAlert(todo.strongAlert, delayMs)
+        val duringCall = Interruptions.inCall(appCtx)
+        val triggerStrong = !duringCall && shouldTriggerStrongAlert(todo.strongAlert, delayMs)
         val late = delayMs > 90_000L
         val channel = if (triggerStrong) CHANNEL_STRONG_ALERT else CHANNEL_REMINDER
         if (!XiaomiPermissionHelper.hasNotificationPermission(appCtx) ||
@@ -130,7 +131,7 @@ object NotificationHelper {
                 setClassName(appCtx.packageName, PhoneTodoComponentNames.MAIN_ACTIVITY)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
                 putExtra(PhoneTodoComponentNames.EXTRA_TODO_ID, todo.id)
-            },
+            }.also { ReminderEntry.issue(appCtx, it, notifId) },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
@@ -177,6 +178,7 @@ object NotificationHelper {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setLocalOnly(false)
             .setOngoing(isStrongAlertNotificationOngoing())
+            .apply { if (duringCall) setSilent(true) }
             .setAutoCancel(true)
             .setContentIntent(openAppIntent)
         if (!test) {
@@ -226,12 +228,12 @@ object NotificationHelper {
             if (!allowFullScreen) return true
             val launchDelayMs = if (wasScreenOn) 0L else 250L
             val launchAction = {
-                if (StrongAlertAudioController.isActiveFor(todo.id)) {
+                if (!Interruptions.inCall(appCtx) && StrongAlertAudioController.isActiveFor(todo.id)) {
                     StrongAlertAudioController.wakeScreenBriefly(appCtx)
                     runCatching { appCtx.startActivity(strongActivityIntent) }
                     mainHandler.postDelayed(
                         {
-                            if (!HostStrongAlertState.isVisibleFor(todo.id) &&
+                            if (!Interruptions.inCall(appCtx) && !HostStrongAlertState.isVisibleFor(todo.id) &&
                                 StrongAlertAudioController.isActiveFor(todo.id)
                             ) {
                                 StrongAlertOverlayController.show(
@@ -270,20 +272,37 @@ object NotificationHelper {
             addReflectionSnooze = !test,
         )
 
+    internal fun cancelReflection(context: Context, includeTest: Boolean = false) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.cancel(REFLECTION_ID)
+        if (includeTest) manager.cancel(REFLECTION_TEST_ID)
+        HostComponentBridge.getOrNull()?.let { bridge ->
+            PendingIntent.getBroadcast(
+                context, REFLECTION_SNOOZE_REQ_CODE,
+                bridge.reminderReceiverIntent(context, ReminderIntentConstants.ACTION_SNOOZE_REFLECTION),
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+            )?.cancel()
+        }
+    }
+
     private const val DIET_NOTICE_ID = 1110
 
-    internal fun showDiet(context: Context, noticeId: String): Boolean =
-        postDaily(context, "饮食提醒", "打开注意事项查看", DIET_NOTICE_ID, "dietNotices", tag = "diet:$noticeId")
-
-    internal fun cancelDiet(context: Context, noticeId: String) {
-        context.getSystemService(NotificationManager::class.java).cancel("diet:$noticeId", DIET_NOTICE_ID)
+    internal fun retireDietNotices(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val prefs = context.getSharedPreferences("diet-notices", Context.MODE_PRIVATE)
+        val posted = prefs.getStringSet("posted", emptySet()).orEmpty()
+        val tags = posted.mapNotNull { it.split('|').getOrNull(1)?.let { id -> "diet:$id" } }.toMutableSet()
+        runCatching { manager.activeNotifications }.getOrNull()?.forEach {
+            if (it.id == DIET_NOTICE_ID && it.tag?.startsWith("diet:") == true) tags += it.tag
+        }
+        tags.forEach { manager.cancel(it, DIET_NOTICE_ID) }
+        prefs.edit().remove("posted").remove("sent").apply()
     }
 
     private fun postDaily(
         context: Context, title: String, body: String, id: Int, tab: String,
         reflectionDay: java.time.LocalDate? = null,
         addReflectionSnooze: Boolean = false,
-        tag: String? = null,
     ): Boolean {
         val appCtx = context.applicationContext
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -300,10 +319,11 @@ object NotificationHelper {
                     data = android.net.Uri.parse("toolbox-todo://reflection/$reflectionDay")
                     putExtra(PhoneTodoComponentNames.EXTRA_REFLECTION_DAY, reflectionDay.toString())
                 }
-            },
+            }.also { ReminderEntry.issue(appCtx, it, id) },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val builder = NotificationCompat.Builder(appCtx, CHANNEL_REMINDER)
+            .apply { if (Interruptions.inCall(appCtx)) setSilent(true) }
             .setSmallIcon(smallIconRes())
             .setColor(BRAND_COLOR)
             .setContentTitle(title)
@@ -311,58 +331,55 @@ object NotificationHelper {
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
-            .setVisibility(if (reflectionDay == null && tag == null) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
+            .setVisibility(if (reflectionDay == null) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
             .setLocalOnly(false)
             .setAutoCancel(true)
             .setContentIntent(openIntent)
+        if (reflectionDay != null) {
+            val midnight = reflectionDay.plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            builder.setOnlyAlertOnce(true).setTimeoutAfter((midnight - System.currentTimeMillis()).coerceAtLeast(1L))
+        }
         if (addReflectionSnooze) {
             HostComponentBridge.getOrNull()?.let { bridge ->
                 val snoozeIntent = PendingIntent.getBroadcast(
                     appCtx,
                     REFLECTION_SNOOZE_REQ_CODE,
-                    bridge.reminderReceiverIntent(appCtx, ReminderIntentConstants.ACTION_SNOOZE_REFLECTION),
+                    bridge.reminderReceiverIntent(appCtx, ReminderIntentConstants.ACTION_SNOOZE_REFLECTION)
+                        .putExtra(PhoneTodoComponentNames.EXTRA_REFLECTION_DAY, reflectionDay.toString()),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
                 builder.addAction(0, "稍后提醒", snoozeIntent)
             }
         }
-        return runCatching { nm.notify(tag, id, builder.build()) }.isSuccess
+        return runCatching { nm.notify(id, builder.build()) }.isSuccess
     }
 
-    fun showMealReminderNotification(
-        context: Context,
-        mealType: MealType,
-    ): Boolean {
+    internal fun showMealReminderNotification(context: Context, request: com.self.phonetodo.domain.MealRequest): Boolean {
         val appCtx = context.applicationContext
-        val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (!nm.areNotificationsEnabled()) return false
-        val channel = nm.getNotificationChannel(CHANNEL_REMINDER)
-        if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) return false
-
+        val nm = appCtx.getSystemService(NotificationManager::class.java)
+        if (!nm.areNotificationsEnabled() ||
+            nm.getNotificationChannel(CHANNEL_REMINDER)?.importance == NotificationManager.IMPORTANCE_NONE) return false
+        val mealType = request.slot.type
         val notifId = notificationIdForMeal(mealType)
         val openIntent = PendingIntent.getActivity(
-            appCtx,
-            notifId,
-            Intent().apply {
-                setClassName(appCtx.packageName, PhoneTodoComponentNames.MAIN_ACTIVITY)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                putExtra("toolbox_plugin", "todo")
-                putExtra(PhoneTodoComponentNames.EXTRA_OPEN_TAB, "meals")
-                putExtra(PhoneTodoComponentNames.EXTRA_MEAL_CAPTURE_TYPE, mealType.key)
-            },
+            appCtx, notifId,
+            ReminderEntry.issue(appCtx, ReminderEntry.capture(appCtx, request, false), notifId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val title = "${mealType.label}拍照提醒 · 点击直接拍照记录"
-        val body = "拍一张${mealType.label}照片，自动压缩并同步至饮食记录"
+        val title = "${mealType.label}拍照提醒"
+        val body = "轻触打开饮食记录"
         val builder = NotificationCompat.Builder(appCtx, CHANNEL_REMINDER)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setTimeoutAfter((request.slot.end - System.currentTimeMillis()).coerceAtLeast(1))
             .setSmallIcon(smallIconRes())
             .setColor(BRAND_COLOR)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setLocalOnly(false)
             .setAutoCancel(true)
             .setContentIntent(openIntent)
@@ -457,5 +474,9 @@ object NotificationHelper {
         }
     }
 
-    fun notificationIdFor(todoId: String): Int = (todoId.hashCode() and 0x0FFFFFFF) + 2000
+    fun notificationIdFor(todoId: String): Int {
+        val id = (todoId.hashCode() and 0x0FFFFFFF) + 2000
+        // Keep the two historical, untagged reflection IDs exclusive to reflections.
+        return if (id == REFLECTION_ID || id == REFLECTION_TEST_ID) -id else id
+    }
 }

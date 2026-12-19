@@ -11,7 +11,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.telephony.TelephonyManager
+import com.self.phonetodo.reminder.Interruptions
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -45,24 +45,26 @@ class UnlockBannerController(
     @Volatile
     private var lastShownAt: Long = 0L
 
+    internal val visible get() = currentView != null
+
     fun onPhoneUnlocked(forcePreview: Boolean = false) {
+        if (Interruptions.inCall(context)) return
         val settings = settingsRepository.settings.value
         if (!forcePreview) {
-            if (!settings.unlockBannerEnabled || isInQuietHours(settings) || isInPhoneCall()) return
+            if (!settings.unlockBannerEnabled || isInQuietHours(settings)) return
             val cooldownMs = settings.unlockBannerCooldownSeconds * 1000L
             if (cooldownMs > 0 && System.currentTimeMillis() - lastShownAt < cooldownMs) return
         }
 
         if (!Settings.canDrawOverlays(context)) return
 
-        val delayMs = if (forcePreview) 0L else 320L
-        mainHandler.postDelayed({ showCapsuleInternal(settings, forcePreview) }, delayMs)
+        showCapsuleInternal(settings, forcePreview)
     }
 
     private fun showCapsuleInternal(settings: AppSettings, forcePreview: Boolean) {
         removeCurrentViewImmediate()
 
-        val overview = usageRepository.refresh()
+        val overview = if (forcePreview) usageRepository.refresh() else usageRepository.overview.value
         lastShownAt = System.currentTimeMillis()
 
         val dp = context.resources.displayMetrics.density
@@ -184,9 +186,10 @@ class UnlockBannerController(
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_SECURE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply {
+            title = "Toolbox · BANNER"
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = getStatusBarHeightPx() + 12.dp()
         }
@@ -221,12 +224,6 @@ class UnlockBannerController(
         }
     }
 
-    private fun isInPhoneCall(): Boolean = runCatching {
-        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
-        @Suppress("DEPRECATION")
-        (tm?.callState ?: TelephonyManager.CALL_STATE_IDLE) != TelephonyManager.CALL_STATE_IDLE
-    }.getOrDefault(false)
-
     private fun scheduleAutoDismiss(seconds: Int) {
         cancelAutoDismiss()
         val r = Runnable { dismissAnimated() }
@@ -260,7 +257,7 @@ class UnlockBannerController(
             .start()
     }
 
-    private fun removeCurrentViewImmediate() {
+    internal fun removeCurrentViewImmediate() {
         cancelAutoDismiss()
         val v = currentView ?: return
         currentView = null

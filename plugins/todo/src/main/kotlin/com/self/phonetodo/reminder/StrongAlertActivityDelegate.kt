@@ -73,6 +73,10 @@ class StrongAlertActivityDelegate : PluginActivityDelegate {
     private var isRecurringState by mutableStateOf(false)
 
     override fun onCreate(activity: ComponentActivity, savedInstanceState: Bundle?) {
+        if (Interruptions.inCall(activity)) {
+            activity.finish()
+            return
+        }
         activity.setShowWhenLocked(true)
         activity.setTurnScreenOn(true)
         activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

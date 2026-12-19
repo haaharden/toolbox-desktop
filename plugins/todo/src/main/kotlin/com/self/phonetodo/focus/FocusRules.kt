@@ -42,7 +42,7 @@ import kotlinx.coroutines.withContext
         item {
             val guardOn = b.data.settings.guardEnabled || p.guard
             Panel("手机统计与防沉迷") {
-                Note("只使用应用标识和时间。原始事件留在手机，不读取界面、聊天、网址、键盘或截图。拒绝授权仍可计时。")
+                Note("使用应用标识和时间，依据窗口类型和音频模式避让通话及必要操作。原始事件留在手机，不读取界面、聊天、网址、键盘或截图。拒绝授权仍可计时。")
                 Toggle("本机应用统计", p.collect) { value ->
                     if (!value && guardOn) repo.setGlobalGuard(false)
                     repo.preferences { it.copy(collect = value, guard = value && it.guard) }

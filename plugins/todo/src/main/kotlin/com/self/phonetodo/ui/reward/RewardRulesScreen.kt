@@ -86,7 +86,7 @@ fun RewardRulesScreen(
     habits: List<Habit>,
     initialCreateKind: RewardTriggerKind? = null,
     onInitialCreateConsumed: () -> Unit = {},
-    onSaveRule: (initial: RewardRule?, draft: RewardRule) -> Unit,
+    onSaveRule: (initial: RewardRule?, draft: RewardRule, autoSaved: Boolean) -> Unit,
     onToggleRuleEnabled: (String, Boolean) -> Unit,
     onDeleteRule: (String) -> Unit,
     onBack: () -> Unit,
@@ -318,7 +318,7 @@ private fun RewardRuleEditorSheet(
     plans: List<Plan>,
     habits: List<Habit>,
     onDismiss: () -> Unit,
-    onSave: (initial: RewardRule?, draft: RewardRule) -> Unit,
+    onSave: (initial: RewardRule?, draft: RewardRule, autoSaved: Boolean) -> Unit,
     onDelete: (() -> Unit)?,
 ) {
     val view = LocalView.current
@@ -398,11 +398,11 @@ private fun RewardRuleEditorSheet(
 
     fun flushPendingDraft() {
         if (draftResolved) return
-        draftResolved = true
         val built = buildRuleOrNull()
         if (built != null && (initial == null || hasChanges())) {
-            onSave(initial, built)
+            onSave(initial, built, true)
         }
+        draftResolved = true
     }
 
     fun autoSaveAndClose(controller: EditorSheetController) {
@@ -823,7 +823,7 @@ private fun RewardRuleEditorSheet(
                     val built = buildRuleOrNull() ?: return@Button
                     draftResolved = true
                     TodoHaptics.confirm(view)
-                    if (initial == null || hasChanges()) onSave(initial, built)
+                    if (initial == null || hasChanges()) onSave(initial, built, false)
                     controller.closeWithAnimation(onDismiss)
                 },
                 shape = RoundedCornerShape(14.dp),

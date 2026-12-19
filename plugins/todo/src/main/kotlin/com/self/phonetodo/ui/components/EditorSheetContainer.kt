@@ -88,7 +88,12 @@ class EditorDraftFlushRegistry {
             .map { it.key to it.value }
         snapshot.forEach { (key, flusher) ->
             flushers.remove(key)
-            flusher()
+            try {
+                flusher()
+            } catch (e: Exception) {
+                if (key !in flushers) flushers[key] = flusher
+                throw e
+            }
         }
     }
 }
@@ -197,11 +202,18 @@ fun EditorSheetContainer(
     }
 
     val latestAutoSave by rememberUpdatedState(onAutoSaveAndClose)
-    val latestBack by rememberUpdatedState(onBack ?: { latestAutoSave(controller) })
-
-    BackHandler(enabled = !isClosing) {
-        latestBack()
+    val latestBack by rememberUpdatedState(onBack)
+    var saveFailed by remember { mutableStateOf(false) }
+    fun tryDismiss(back: Boolean = false) {
+        if (isClosing) return
+        try {
+            if (back && latestBack != null) latestBack?.invoke() else latestAutoSave(controller)
+        } catch (_: Exception) {
+            currentDragPx = 0f
+            saveFailed = true
+        }
     }
+    BackHandler(enabled = !isClosing) { tryDismiss(back = true) }
 
     val dismissThresholdPx = with(density) { 105.dp.toPx() }
     val handleDragState = rememberDraggableState { delta ->
@@ -226,7 +238,7 @@ fun EditorSheetContainer(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     enabled = !isClosing,
-                    onClick = { latestAutoSave(controller) },
+                    onClick = { tryDismiss() },
                 ),
         )
 
@@ -272,7 +284,7 @@ fun EditorSheetContainer(
                             },
                             onDragStopped = { velocity ->
                                 if (currentDragPx > dismissThresholdPx || velocity > 900f) {
-                                    latestAutoSave(controller)
+                                    tryDismiss()
                                 } else if (currentDragPx > 0f) {
                                     val start = currentDragPx
                                     bounceJob?.cancel()
@@ -306,6 +318,11 @@ fun EditorSheetContainer(
                     headerContent(controller)
                 }
 
+                if (saveFailed) {
+                    androidx.compose.material3.TextButton(onClick = { tryDismiss() }) {
+                        androidx.compose.material3.Text("未保存，草稿已保留 · 重试", color = MaterialTheme.colorScheme.error)
+                    }
+                }
                 if (footerContent != null) {
                     Column(
                         modifier = Modifier

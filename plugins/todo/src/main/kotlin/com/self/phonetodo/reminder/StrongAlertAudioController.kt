@@ -75,6 +75,7 @@ object StrongAlertAudioController {
     }
 
     fun start(context: Context, todoId: String) {
+        if (Interruptions.inCall(context)) return
         val appCtx = context.applicationContext
         synchronized(lock) {
             // Avoid restarting audio if this exact todo is already ringing

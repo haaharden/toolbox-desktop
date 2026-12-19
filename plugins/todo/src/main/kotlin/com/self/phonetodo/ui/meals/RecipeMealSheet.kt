@@ -18,7 +18,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.self.phonetodo.data.MealImageProcessor
 import com.self.phonetodo.data.MealRepository
-import com.self.phonetodo.domain.DietContext
 import com.self.phonetodo.domain.mealNote
 import com.self.phonetodo.model.DietRecipe
 import com.self.phonetodo.model.MealType
@@ -67,9 +66,11 @@ internal fun RecipeMealSheet(
         }
     }
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        ui.media(null)
         if (uri != null) attach { MealImageProcessor.compressUri(ctx, uri) }
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        ui.media(null)
         if (ok) attach { MealImageProcessor.compressFile(cameraFile) } else cameraFile.delete()
     }
     fun confirm() {
@@ -102,19 +103,18 @@ internal fun RecipeMealSheet(
             today = ui.now.toLocalDate(), maxDay = ui.now.toLocalDate())
         MealTypeChoices(type) { type = it }
         RiskLine(ui.library.warnings(recipe))
-        if (day == ui.now.toLocalDate().toString()) {
-            NoticePrompt(ui, DietContext("record", type, recipe.id, ui.library.linked(recipe)))
-        }
+        Checklist(ui.data.activeNotices().map { it.text }, Modifier.heightIn(max = 180.dp))
         DietField("菜名、用料与实际用量", note, 5) { note = it }
         photo?.let { Image(it.asImageBitmap(), "待保存的餐照", Modifier.fillMaxWidth().height(160.dp)) }
         DietStrip {
             OutlinedButton({
                 runCatching {
+                    ui.media(true)
                     camera.launch(FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", cameraFile))
-                }.onFailure { ui.message("无法打开相机") }
+                }.onFailure { ui.media(null); ui.message("无法打开相机") }
             }, enabled = !busy) { Text("拍照") }
             OutlinedButton({
-                runCatching { gallery.launch("image/*") }.onFailure { ui.message("无法打开相册") }
+                runCatching { ui.media(false); gallery.launch("image/*") }.onFailure { ui.media(null); ui.message("无法打开相册") }
             }, enabled = !busy) { Text("相册") }
             if (revision > 0) TextButton({ photoFile.delete(); revision = 0 }, enabled = !busy) { Text("移除照片") }
         }

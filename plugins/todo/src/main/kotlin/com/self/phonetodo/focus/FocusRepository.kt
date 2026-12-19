@@ -77,6 +77,7 @@ internal class FocusRepository(
         Json { encodeDefaults = true; ignoreUnknownKeys = true }, FocusBook.serializer())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val clock = FocusAlarm(app)
+    @Volatile var reminders: ReminderCoordinator? = null
     val state = MutableStateFlow(store.load() ?: FocusBook())
     val permissions = MutableStateFlow(readPermissions())
     val rewardData get() = rewards.data
@@ -91,7 +92,7 @@ internal class FocusRepository(
     @Synchronized fun guardInterrupted() { guardSince = 0 }
     private val listener = AppOpsManager.OnOpChangedListener { _, _ ->
         guardInterrupted()
-        GuardService.instance?.clearPrompt()
+        reminders?.lostPermission()
         refresh(true)
     }
     @Volatile private var stopped = false
@@ -125,7 +126,8 @@ internal class FocusRepository(
         peaceTimer?.cancel()
         peaceTimer = null
         scope.cancel()
-        GuardService.instance?.onScreenOff()
+        reminders?.stop()
+        reminders = null
     }
 
     private fun save(next: FocusBook, publish: Boolean = true) {
@@ -203,7 +205,7 @@ internal class FocusRepository(
             nextPeaceUntil = nextSettings.peaceUntil
             b.copy(data = b.data.copy(settings = nextSettings))
         }
-        GuardService.instance?.clearPrompt(resetForeground = false)
+        reminders?.clearGuard()
         return Result.success(nextPeaceUntil)
     }
 
@@ -212,7 +214,7 @@ internal class FocusRepository(
             if (b.data.settings.peaceUntil <= 0L) b
             else b.copy(data = b.data.copy(settings = b.data.settings.withPeaceEnded(now)))
         }
-        GuardService.instance?.onPeaceEnded()
+        reminders?.renew()
     }
 
     fun grantUnlockPass(nowMs: Long = System.currentTimeMillis()) = mutate { b, now ->
@@ -333,13 +335,13 @@ internal class FocusRepository(
                 peaceTimer = scope.launch {
                     delay((peaceUntil - now + 200L).coerceAtLeast(250L))
                     tick()
-                    GuardService.instance?.onPeaceEnded()
+                    reminders?.renew()
                 }
             }
         }
         if (old.prefs != p || old.executing != next.executing || newOperation ||
-            old.passes != next.passes || old.data.settings != next.data.settings)
-            GuardService.instance?.reevaluate()
+            old.passes != next.passes || old.unlockPassUntil != next.unlockPassUntil || old.data.settings != next.data.settings)
+            reminders?.rulesChanged()
     }
 
     private val sampling = Any()
@@ -375,46 +377,34 @@ internal class FocusRepository(
 
     private val unlocks = ArrayDeque<Long>()
     private var briefCount = 0
-    fun unlock(now: Long) {
-        cloud?.checkFocus()
+
+    fun lightReminder(now: Long) {
         val b = state.value
-        val activeRound = b.current(now)
-        val guardActive = b.prefs.guardActive(b.data.settings, now)
-        if (shouldPromptOnUnlock(b.prefs, b.data.settings, now, activeRound, b.unlockPassUntil, b.lastUnlockPromptAt)) {
-            mutate { book, _ -> book.copy(lastUnlockPromptAt = now) }
-            val perm = readPermissions()
-            if (perm.overlay && perm.connected) {
-                GuardService.instance?.showUnlockReminder(renewal = false)
-            } else {
-                val (unlocksCount, funMs) = todayGuardStats(now)
-                clock.unlockGuardFallback(maxOf(unlocksCount, 1), funMs)
-            }
-        } else if (guardActive && b.unlockPassUntil > now) {
-            GuardService.instance?.scheduleUnlockRecheck(b.unlockPassUntil)
+        if (b.prefs.shouldRemind(now, unlocks, briefCount, b.lastReminder)) {
+            clock.reminder(unlocks.size)
+            mutate { book, _ -> book.copy(lastReminder = now) }
+            briefCount = 0
         }
-        if (b.prefs.collect) {
+    }
+    fun dismissLight() = clock.dismissLight()
+
+    fun unlock(now: Long) {
+        if (state.value.prefs.collect) {
             unlocks.add(now)
             while (unlocks.isNotEmpty() && unlocks.first() < now - 10 * MINUTE) unlocks.removeFirst()
-            if (!guardActive && b.prefs.remind && activeRound?.resting != true &&
-                b.prefs.shouldRemind(now, unlocks, briefCount, b.lastReminder)
-            ) {
-                clock.reminder(unlocks.size)
-                mutate { book, _ -> book.copy(lastReminder = now) }
-                briefCount = 0
-            }
         }
+        cloud?.checkFocus()
         refresh()
     }
 
+    fun shown(now: Long) = mutate { book, _ -> book.copy(lastUnlockPromptAt = now) }
+
     fun screenOff() {
-        GuardService.instance?.onScreenOff()
         mutate { b, _ -> b.clearedForScreenOff() }
         val now = System.currentTimeMillis()
         val last = unlocks.lastOrNull() ?: return
-        if (now - last in 0..15_000 && readPermissions().usage) {
-            val events = app.usageMarks(last, now)
-            if (events != null && events.none { it.signal == Signal.RESUME && !sensitive(it.pkg) }) briefCount++ else briefCount = 0
-        } else briefCount = 0
+        val marks = if (now - last in 0..15_000 && readPermissions().usage) app.usageMarks(last, now) else null
+        briefCount = if (marks != null && marks.none { it.signal == Signal.RESUME && !sensitive(it.pkg) }) briefCount + 1 else 0
     }
 
     @Synchronized fun receive(before: JsonObject, result: FocusData, check: () -> Unit): JsonObject {
@@ -435,7 +425,7 @@ internal class FocusRepository(
             b.prefs
         }
         save(b.copy(data = merged, prefs = syncedPrefs), publish = false)
-        if (merged.settings.peaceActive(now)) GuardService.instance?.clearPrompt()
+        if (merged.settings.peaceActive(now)) reminders?.clearGuard()
         // An ack is a new local operation. Never mark it as uploaded with the incoming head.
         scope.launch { delay(150); tick() }
         return state.value.projection().wire()

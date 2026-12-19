@@ -5,8 +5,8 @@ import android.app.usage.UsageStatsManager
 import android.content.Context
 import com.self.phonetodo.domain.focus.*
 
-// Do not retrieve class names, shortcuts, notification details or UI content.
-internal fun Context.usageMarks(from: Long, until: Long): List<Mark>? = runCatching {
+// Class hints are used only during a live safety check. Never inspect content or store them.
+internal fun Context.usageMarks(from: Long, until: Long, safety: Boolean = false): List<Mark>? = runCatching {
     val manager = getSystemService(UsageStatsManager::class.java) ?: return null
     val events = manager.queryEvents(from, until) ?: return null
     val event = UsageEvents.Event()
@@ -23,7 +23,8 @@ internal fun Context.usageMarks(from: Long, until: Long): List<Mark>? = runCatch
                 UsageEvents.Event.DEVICE_STARTUP, UsageEvents.Event.DEVICE_SHUTDOWN -> Signal.REBOOT
                 else -> continue
             }
-            add(Mark(event.timeStamp, type, if (type == Signal.RESUME || type == Signal.PAUSE) event.packageName.orEmpty() else ""))
+            add(Mark(event.timeStamp, type, if (type == Signal.RESUME || type == Signal.PAUSE) event.packageName.orEmpty() else "",
+                if (safety && type == Signal.RESUME) event.className else null))
         }
     }
 }.getOrNull()

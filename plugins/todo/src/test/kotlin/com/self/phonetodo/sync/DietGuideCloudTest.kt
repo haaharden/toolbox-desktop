@@ -67,6 +67,58 @@ class DietGuideCloudTest {
         File(dir, "mobile-export.json").writeText(export.toString() + "\n")
     }
 
+    @Test fun sharedSequenceIsIndependentOfRowsAndSurvivesLegacyReplay() {
+        val ordered = Json.parseToJsonElement(File("contract/drive/diet-order.json").readText()).jsonObject
+        receive(ordered)
+        assertEquals(ordered.toString(), cloud.snapshot().toString())
+        assertEquals(listOf("n3","n1","n4","n5"), repo.data.value.activeNotices().map { it.id })
+        val old = JsonObject(ordered - "noticeOrder")
+        val other = Json.parseToJsonElement(ordered.toString().replace("\"n2\",\"n3\"", "\"n3\",\"n2\"")).jsonObject
+        assertEquals(other, merge(ordered, other, old))
+        assertEquals(other, merge(other, old, ordered))
+        assertEquals(ordered, merge(old, ordered, old))
+        assertEquals(old, cloud.reconcile(ordered, emptyList(), false, files, old))
+        val invalid = other.toString().replace("\"n3\",\"n2\"", "\"n3\",\"n3\"")
+        assertTrue(runCatching { merge(Json.parseToJsonElement(invalid).jsonObject) }.isFailure)
+    }
+
+    @Test fun exportQuickEditsOrderDeleteAndUndo() {
+        receive(fixture)
+        val first = repo.saveItem(DietItem("m_food", name = "合成食材", safeAmount = personalAmount("12")), 701)
+        repo.saveItem(DietItem("m_season", "seasoning", "合成调味料", safeAmount = personalAmount("少许")), 702)
+        val second = repo.saveNotice(DietNotice("m_note", "合成短句二", category = "注意事项"), 703)
+        val removed = repo.saveNotice(DietNotice("m_removed", "待删除短句", category = "注意事项"), 704)
+        val dir = File("build/quick-diet").apply { mkdirs() }
+        val before = cloud.snapshot()
+        File(dir, "mobile-before.json").writeText(before.toString() + "\n")
+        repo.saveItem(first.copy(safeAmount = personalAmount("12.5")), 705)
+        repo.orderNotices(repo.data.value.activeNotices().map { it.id }.reversed(), 706)
+        repo.deferDelete(second, 707)
+        repo.deferDelete(removed, 708)
+        repo.undo(repo.undoable.value.first(), 709)
+        repo.expireDeletes(5708)
+        val after = cloud.snapshot()
+        assertEquals(after, merge(before, after, before))
+        assertEquals(after, merge(after, before))
+        assertEquals(second, repo.data.value.activeNotices().first())
+        assertEquals(5708L, repo.data.value.notices.single { it.id == removed.id }.deletedAt)
+        File(dir, "mobile-export.json").writeText(after.toString() + "\n")
+    }
+
+    @Test fun quickDesktopRoundTrip() {
+        val dir = File("build/quick-diet")
+        val sample = File(dir, "desktop-export.json")
+        val doc = Json.parseToJsonElement((if (sample.isFile) sample else File("contract/drive/diet-order.json")).readText()).jsonObject
+        receive(doc)
+        val result = cloud.snapshot()
+        assertEquals(doc.toString(), result.toString())
+        val legacy = JsonObject(doc - "noticeOrder")
+        assertEquals(result, merge(legacy, result, legacy))
+        val before = File(dir, "desktop-before.json")
+        if (before.isFile) assertEquals(result, merge(Json.parseToJsonElement(before.readText()).jsonObject, result))
+        if (sample.isFile) File(dir, "desktop-readback.json").writeText(result.toString() + "\n")
+    }
+
     @Test fun productionReplicaReadsOptionalDesktopExchange() {
         val dir = File("build/diet-evidence")
         val sample = File(dir, "desktop-export.json")

@@ -401,6 +401,47 @@ class DailyReflectionCheckinTests {
     }
 
     @Test
+    fun completedMobileCheckinAndDesktopReplayThroughHabitsProjection() {
+        val date = LocalDate.parse("2026-12-19")
+        val now = at(date, 21, 12)
+        fun stores(): com.self.phonetodo.sync.TodoStores {
+            val dir = temp.newFolder()
+            val rewards = RewardRepository(dir)
+            return com.self.phonetodo.sync.TodoStores(
+                com.self.phonetodo.data.TodoRepository(dir, rewards), JournalRepository(dir),
+                com.self.phonetodo.data.ThoughtRepository(dir), rewards,
+            )
+        }
+        val source = stores()
+        source.journalRepository.saveDailyCheckin(date.toString(), 0, 0, false, markCompleted = true, now = now)
+        val local = TodoCloud({ source }, habits = true).snapshot()
+        val bridge = File("build/quick-diet").apply { mkdirs() }
+        File(bridge, "mobile-reflection.json").writeText(local.toString())
+        val desktop = File(bridge, "desktop-reflection.json")
+        val incoming = if (desktop.isFile) Json.parseToJsonElement(desktop.readText()).jsonObject else local
+        val target = stores()
+        val journal = target.journalRepository
+        journal.saveDailyCheckin(date.toString(), null, null, null, markCompleted = false, now = at(date, 19, 30))
+        assertTrue(reflectionPending(journal.data.value, date.toString()))
+        val cloud = TodoCloud({ target }, habits = true)
+        val offline = cloud.snapshot()
+        repeat(2) {
+            val before = cloud.snapshot()
+            cloud.apply(before, mergeProjection(true, before, listOf(incoming, offline), now + it)) {}
+            val checkin = journal.data.value.dailyCheckins.single()
+            assertEquals(0, checkin.breathSeverity)
+            assertEquals(if (desktop.isFile) 30 else 0, checkin.aerobicMinutes)
+            assertEquals(false, checkin.strengthDone)
+            assertEquals(if (desktop.isFile) 1797714060000L else now, checkin.completedAt)
+            assertTrue(isReflectionCompleted(journal.data.value, date.toString()))
+            val snoozed = AppSettings(reflectionReminderTime = "20:00", reflectionSnoozedDay = date.toString(),
+                reflectionSnoozedUntilMs = now - 1)
+            assertTrue(dailyReminders(TodoData(), journal.data.value, snoozed, date, zone).isEmpty())
+        }
+        File(bridge, "reflection-readback.json").writeText(cloud.snapshot().toString())
+    }
+
+    @Test
     fun productionSerializerRoundTripAndOptionalBridgeExport() {
         val dir = temp.newFolder()
         val rewards = RewardRepository(dir)

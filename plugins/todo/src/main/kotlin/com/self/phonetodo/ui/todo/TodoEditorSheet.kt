@@ -407,10 +407,10 @@ fun TodoEditorSheet(
 
     fun flushPendingDraft() {
         if (draftResolved) return
-        draftResolved = true
         commitSubtaskDraftIfAny()
         val trimmed = textFieldState.text.toString().trim()
         if (trimmed.isNotEmpty()) saveDraft(trimmed, autoSaved = true)
+        draftResolved = true
     }
 
     fun autoSaveAndClose(controller: EditorSheetController) {

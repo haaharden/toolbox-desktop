@@ -38,9 +38,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.self.phonetodo.data.MealImageProcessor
 import com.self.phonetodo.domain.MealEngine
-import com.self.phonetodo.domain.DietContext
 import com.self.phonetodo.domain.mealAt
-import com.self.phonetodo.domain.pendingDiet
 import com.self.phonetodo.data.MealRepository
 import com.self.phonetodo.data.DietGuideRepository
 import com.self.phonetodo.model.*
@@ -63,17 +61,12 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-internal class DietDeviceActions(
-    val enabled: (String) -> Boolean,
-    val setEnabled: (String, Boolean) -> Unit,
-    val event: (DietContext) -> Unit,
-)
-
 internal class DietServices(
     val repo: DietGuideRepository,
     val meals: MealRepository,
-    val device: DietDeviceActions,
     val capturedAt: (String) -> Long,
+    val capture: (MealType, Boolean) -> Unit,
+    val media: (Boolean?) -> Unit,
 )
 
 private data class TimelineItem(val clock: String, val stamp: Long, val meal: MealRecord? = null, val symptom: Symptom? = null)
@@ -113,7 +106,7 @@ internal fun MealsScreenContent(
 
     val routes = rememberSaveable { mutableStateOf(listOf<String>()) }
     val now = Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault())
-    val ui = services?.let { rememberDietWorkspace(dietGuideData, it.repo, it.device, now, routes, onCopyDietMenu) }
+    val ui = services?.let { rememberDietWorkspace(dietGuideData, it.repo, now, routes, onCopyDietMenu, it.media) }
     var minefieldSeverity by rememberSaveable { mutableStateOf("all") }
     var minefieldQuery by rememberSaveable { mutableStateOf("") }
 
@@ -200,7 +193,6 @@ internal fun MealsScreenContent(
                             )
                         }
 
-                        if (ui != null && isToday && ui.data.pendingDiet(now).isNotEmpty()) item(key = "timed_notices") { NoticePrompt(ui) }
                         item(key = "meals_action_bar") {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -310,22 +302,14 @@ internal fun MealsScreenContent(
     }
     if (choosingMeal && ui != null) {
         var selected by rememberSaveable { mutableStateOf(mealAt(now.toLocalTime())) }
-        var foods by rememberSaveable { mutableStateOf(listOf<String>()) }
-        var selecting by remember { mutableStateOf(false) }
-        DietSheet("记饮食 · $selectedDateKey", { choosingMeal = false }) {
+        DietSheet("记饮食 · $selectedDateKey", { choosingMeal = false }, scroll = false) {
             MealTypeChoices(selected) { selected = it }
-            if (isToday) NoticePrompt(ui, DietContext("record", selected, itemIds = foods.filter { it in ui.library.items }.toSet()))
-            DietStrip {
-                Button({ choosingMeal = false; kind = "全部"; onCaptureCamera(selected) }) { Text("拍照") }
-                OutlinedButton({ choosingMeal = false; kind = "全部"; onPickGallery(selected) }) { Text("相册") }
+            Checklist(ui.data.activeNotices().map { it.text }, Modifier.weight(1f, fill = false))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button({ choosingMeal = false; kind = "全部"; services.capture(selected, true) }, Modifier.weight(1f)) { Text("拍照") }
+                OutlinedButton({ choosingMeal = false; kind = "全部"; services.capture(selected, false) }, Modifier.weight(1f)) { Text("相册") }
             }
-            TextButton({ selecting = true }) { Text("选择用料查看关联提醒") }
-            DietHint(foods.mapNotNull { ui.library.items[it]?.name }.joinToString("、"))
             TextButton({ choosingMeal = false; onActiveTabChange(MealPage.RECIPES.ordinal) }) { Text("从食谱记录") }
-        }
-        if (selecting) FoodPicker(ui, "选择用料", foods.toSet(), close = { selecting = false }) {
-            foods = it.toList()
-            selecting = false
         }
     }
 
@@ -811,6 +795,7 @@ internal fun MealSettingsSheet(
                         }
                     }
                 }
+                DietHint("通知只显示拍照入口。允许显示在上层和使用情况访问后，解锁时可查看整份注意事项。")
                 HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
                 Button(onClick = { ctrl.closeWithAnimation { onDismiss(); openCloud() } }) { Text("全局云同步 · Google Drive") }
             }

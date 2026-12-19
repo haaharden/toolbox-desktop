@@ -41,6 +41,9 @@ data class DietItem(
 ) : DietEntity
 
 @Serializable
+data class NoticeOrder(val ids: List<String>, val updatedAt: Long)
+
+@Serializable
 data class DietGuideData(
     val version: Int = DIET_GUIDE_VERSION,
     val recipes: List<DietRecipe> = emptyList(),
@@ -48,10 +51,14 @@ data class DietGuideData(
     val notices: List<DietNotice> = emptyList(),
     val checks: List<DietCheck> = emptyList(),
     val manuals: List<DietManual> = emptyList(),
+    val noticeOrder: NoticeOrder? = null,
 ) {
-    fun activeNotices(): List<DietNotice> = notices.filter { it.deletedAt == null }
-        .sortedWith(compareByDescending<DietNotice> { it.pinned }.thenByDescending { it.important }
-            .thenByDescending { it.updatedAt }.thenBy { it.id })
+    fun activeNotices(): List<DietNotice> {
+        val positions = noticeOrder?.ids.orEmpty().withIndex().associate { it.value to it.index }
+        return notices.filter { it.deletedAt == null }.sortedWith(
+            compareBy({ positions[it.id] ?: Int.MAX_VALUE }, { it.createdAt }, { it.id }),
+        )
+    }
 
     fun activeManuals() = manuals.filter { it.deletedAt == null }.sortedByDescending { it.updatedAt }
 

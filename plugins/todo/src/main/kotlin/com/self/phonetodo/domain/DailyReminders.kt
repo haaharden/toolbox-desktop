@@ -57,6 +57,7 @@ internal fun mealDailyReminders(
         val rawTime = settings.mealReminderTime(mealType)?.trim()?.takeIf { it.isNotEmpty() } ?: continue
         val clock = runCatching { LocalTime.parse(rawTime) }.getOrNull() ?: continue
         if (MealEngine.hasRecordedMeal(meals, key, mealType)) continue
+        if (settings.mealSkippedOn[mealType.key] == key) continue
         if (settings.mealRemindedOn[mealType.key]?.substringBefore('@') == key) continue
         add(
             DailyReminder(
@@ -121,11 +122,7 @@ internal fun computeReflectionSnoozeUntil(
     return minOf(target, endOfDay)
 }
 
-/**
- * Returns true when an active in-app prompt for today's reflection should be shown right now
- * (foreground non-locking prompt). Respects explicit off, completion (local or synced),
- * active snooze, and midnight rollover.
- */
+/** Recheck the device-local delivery marker and latest journal immediately before posting. */
 internal fun isReflectionPromptDueNow(
     journals: JournalData,
     settings: AppSettings,
@@ -142,6 +139,7 @@ internal fun isReflectionPromptDueNow(
         val snoozedUntil = settings.reflectionSnoozedUntilMs
         return snoozedUntil < endOfDay && nowMs >= snoozedUntil
     }
+    if (settings.reflectionRemindedOn == key) return false
     val clock = runCatching { LocalTime.parse(configured) }.getOrNull() ?: return false
     val dueAt = day.atTime(clock).atZone(zone).toInstant().toEpochMilli()
     return nowMs >= dueAt

@@ -18,7 +18,11 @@
 
 手机只认可同一轮、同一操作并且新鲜的执行回执。首次收到超过 120 秒的限制操作不追锁。运行中每约 45 秒续报，超过 90 秒降级。提前结束先写本机；同一轮终态优先，不回退到已被替代的旧轮。断网不妨碍结束。定时通知采用系统计时器和[闹钟](https://developer.android.com/develop/background-work/services/alarms)，系统不允许精确闹钟时退回非精确调度。强停期间系统不执行提醒，重新打开时限时轮按原截止补结算。正计时继续累计，过期的手机限制不会恢复。
 
-[专注提醒服务](https://developer.android.com/guide/topics/ui/accessibility/service)只订阅窗口状态变化并取包名，禁用窗口内容、截图和手势。结合[使用情况事件](https://developer.android.com/reference/android/app/usage/UsageEvents.Event)二次核验，仅显示普通、可由系统隐藏的非全屏提示，保留系统导航和紧急退出。系统应用、桌面、电话、地图、相机、支付等处理程序与已知敏感应用跳过。用户点放弃才执行返回桌面。前台不确定、[多窗口同时恢复](https://developer.android.com/develop/ui/compose/layouts/adaptive/support-multi-window-mode)、锁屏、撤权或服务不可用时放行。只凭包名无法识别所有第三方应用内部的支付页，不应选择有重要业务的多用途应用。提示发生在系统报告打开后，无法先于应用首帧。
+[专注提醒服务](https://developer.android.com/guide/topics/ui/accessibility/service)只订阅窗口状态变化。包名和窗口类名用于即时判定，不读取窗口内容、截图或执行手势。结合[使用情况事件](https://developer.android.com/reference/android/app/usage/UsageEvents.Event)核验前台。总开关开启时，应用提醒优先于解锁提醒。餐卡和事项合入同一窗口，原有放弃、锁屏、通行、积分兑换和紧急退出仍可用。总开关关闭且无餐卡时才按原设置显示顶部胶囊。没有使用情况访问或悬浮权限时保留获授权的通知和应用内入口。
+
+息屏结束本轮。亮屏须等解锁信号和锁屏状态核验。点提醒进入应用、打开相机或相册、处理权限窗口时暂停干预。确认离开后按原规则重评，回桌面需短暂稳定，重新锁屏取消。通知栏中的直接操作不会获得通行时间。
+
+通话、支付扫码、导航、前台不明和[多窗口同时恢复](https://developer.android.com/develop/ui/compose/layouts/adaptive/support-multi-window-mode)时避让。结合[通信音频模式](https://developer.android.com/reference/android/media/AudioManager#getMode())、窗口类型和已有权限允许的[通话状态](https://developer.android.com/reference/android/telecom/TelecomManager#isInCall())判断。挂断不会主动弹出提醒。机型、系统限制与第三方窗口实现会影响识别，无法保证识别每种小窗或支付页。
 
 应用时长归给最后恢复的单个应用。相同包的 Activity 切换、分屏已有窗格恢复和不足 750 毫秒的跳转不新增打开。亮屏不等于解锁。按采集地实际小时和午夜切分。设备缺少解锁证据时保留缺失值。部分日与缺失日期不推算改善。规则、授权或服务变化会缩短可确认的观察区间。睡前达标需从当日首段保护开始至核算时都有连续的服务和权限证据，中断、重启、休息或缺失证据时不补发。原始系统事件仅在本机内存归并，持久化文件位于应用私有 noBackupFilesDir，包含规则、通行时间、应用分日汇总和已处理来源键。
 

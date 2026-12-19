@@ -514,7 +514,7 @@ internal fun DailyReflectionCheckinCard(
                         Text(
                             text = when {
                                 isToday && !isCompleted -> "完成今日反思"
-                                isToday -> if (hasUnsavedChanges) "保存修改" else "已保存 · 再次确认"
+                                isToday -> "保存修改"
                                 else -> "保存当日记录"
                             },
                             style = MaterialTheme.typography.labelLarge,
@@ -705,98 +705,6 @@ internal fun HomeWeeklyExerciseStrip(
                 CompactProgressTag(
                     text = formatHomeStrengthChip(progress),
                     met = progress.strengthTargetMet,
-                )
-            }
-        }
-    }
-}
-
-/**
- * Calm, non-locking foreground prompt shown when today's evening reflection reminder is due
- * and the user is actively using Toolbox on another tab. Never leaks health details.
- */
-@Composable
-internal fun ForegroundReflectionPromptBanner(
-    onOpenTodayReflection: () -> Unit,
-    onSnooze: () -> Unit,
-) {
-    val view = LocalView.current
-    val colors = MaterialTheme.colorScheme
-    val studio = MaterialTheme.studioColors
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = colors.primaryContainer,
-        contentColor = colors.onPrimaryContainer,
-        border = BorderStroke(0.5.dp, colors.primary.copy(alpha = 0.35f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.NotificationsActive,
-                contentDescription = null,
-                tint = colors.primary,
-                modifier = Modifier.size(18.dp),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "今日反思待完成",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.onPrimaryContainer,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "点此直接进入今天可填的反思表",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onPrimaryContainer.copy(alpha = 0.8f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = studio.surfaceSubtle,
-                contentColor = colors.onSurfaceVariant,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable {
-                        TodoHaptics.tick(view)
-                        onSnooze()
-                    },
-            ) {
-                Text(
-                    text = "稍后",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = colors.primary,
-                contentColor = colors.onPrimary,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable {
-                        TodoHaptics.confirm(view)
-                        onOpenTodayReflection()
-                    },
-            ) {
-                Text(
-                    text = "去填写",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }
         }

@@ -495,17 +495,17 @@ internal fun TodoScreen(
                         }
                     }
 
-                    // Monday -> Sunday 7 Day Sections (single-layer rounded card, zero nested borders!)
+                    // The header and its rows share one clipped surface, including empty days.
                     weekTasksByDay.forEach { (dk, wdName, dayTasks) ->
                         item(key = "week_day_$dk") {
                             val d = PlannerEngine.parseDayKey(dk)
                             val isTodayDay = dk == today
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 color = colors.surface,
                                 contentColor = colors.onSurface,
                                 border = BorderStroke(
-                                    if (isTodayDay) 0.9.dp else 0.5.dp,
+                                    0.5.dp,
                                     if (isTodayDay) studio.terracotta.copy(alpha = 0.45f) else colors.outlineVariant,
                                 ),
                                 modifier = Modifier.fillMaxWidth(),
@@ -515,7 +515,6 @@ internal fun TodoScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .background(if (isTodayDay) studio.terracotta.copy(alpha = if (studio.isDark) 0.12f else 0.06f) else androidx.compose.ui.graphics.Color.Transparent)
                                             .padding(start = 13.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -567,7 +566,6 @@ internal fun TodoScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .background(if (isTodayDay) studio.terracotta.copy(alpha = if (studio.isDark) 0.14f else 0.08f) else studio.surfaceSubtle)
                                                 .padding(start = 13.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(7.dp),

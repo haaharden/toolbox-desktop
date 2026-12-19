@@ -24,12 +24,12 @@ import java.time.ZonedDateTime
 internal class DietWorkspace(
     val library: DietLibrary,
     val repo: DietGuideRepository,
-    val device: DietDeviceActions,
     val now: ZonedDateTime,
     val open: (String) -> Unit,
     val close: () -> Unit,
     val copy: (String) -> Unit,
     val message: (String) -> Unit,
+    val media: (Boolean?) -> Unit,
 ) {
     val data get() = library.guide
     fun attempt(block: () -> Unit) {
@@ -39,18 +39,17 @@ internal class DietWorkspace(
     fun item(id: String) = open("item:$id")
     fun edit(item: DietItem?, kind: String) = open("edit-$kind:${item?.id.orEmpty()}")
     fun editRecipe(recipe: DietRecipe?) = open("edit-recipe:${recipe?.id.orEmpty()}")
-    fun editNotice(notice: DietNotice?) = open("edit-notice:${notice?.id.orEmpty()}")
 }
 
 @Composable
 internal fun rememberDietWorkspace(
-    guide: DietGuideData, repo: DietGuideRepository, device: DietDeviceActions,
-    now: ZonedDateTime, stack: MutableState<List<String>>, copy: (String) -> Unit,
+    guide: DietGuideData, repo: DietGuideRepository,
+    now: ZonedDateTime, stack: MutableState<List<String>>, copy: (String) -> Unit, media: (Boolean?) -> Unit,
 ): DietWorkspace {
     val ctx = LocalContext.current
-    return DietWorkspace(remember(guide) { DietLibrary(guide) }, repo, device, now,
+    return DietWorkspace(remember(guide) { DietLibrary(guide) }, repo, now,
         open = { if (stack.value.lastOrNull() != it) stack.value = stack.value + it },
-        close = { stack.value = stack.value.dropLast(1) }, copy = copy,
+        close = { stack.value = stack.value.dropLast(1) }, copy = copy, media = media,
         message = { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() })
 }
 
@@ -64,7 +63,6 @@ internal fun DietOverlays(
     val id = route.substringAfter(':', "").substringBefore(':')
     val recipe = ui.library.recipes.find { it.id == id }
     val item = ui.data.items.find { it.id == id && it.deletedAt == null }
-    val notice = ui.data.activeNotices().find { it.id == id }
     val manual = ui.data.activeManuals().find { it.id == id }
     key(route) {
         when {
@@ -77,8 +75,6 @@ internal fun DietOverlays(
                 stack.value = emptyList()
                 recorded(it)
             }
-            destination == "edit-notice" && (id.isEmpty() || notice != null) ->
-                NoticeEditor(ui, remember { notice ?: DietNotice(newDietId("dnt"), "") })
             destination == "edit-recipe" && (id.isEmpty() || recipe != null) ->
                 RecipeEditor(ui, remember { recipe ?: DietRecipe(newDietId("rcp"), "") })
             destination.startsWith("edit-") && destination.removePrefix("edit-") in listOf("ingredient", "seasoning", "minefield") &&
@@ -94,51 +90,29 @@ internal fun DietOverlays(
 
 @Composable
 internal fun DietCollection(page: MealPage, ui: DietWorkspace, bottom: Dp) {
+    if (page != MealPage.RECIPES) return QuickDietList(page, ui, bottom)
     var query by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     var favorites by rememberSaveable { mutableStateOf(false) }
     var pantry by rememberSaveable { mutableStateOf(listOf<String>()) }
     var picking by rememberSaveable { mutableStateOf(false) }
-    val isRecipe = page == MealPage.RECIPES
-    val isNotice = page == MealPage.NOTICES
-    val kind = if (page == MealPage.SEASONINGS) "seasoning" else "ingredient"
-    val foods = ui.library.foods.filter { it.kind == kind }
-    val categories = when {
-        isRecipe -> ui.library.recipes.map { it.extra?.group.orEmpty() }
-        isNotice -> ui.data.activeNotices().map { it.category }
-        else -> foods.map { it.category }
-    }.distinct().sorted()
+    val categories = ui.library.recipes.map { it.extra?.group.orEmpty() }.distinct().sorted()
     val selected = pantry.filter { it in ui.library.items }.toSet()
-    val recipes = if (isRecipe) ui.library.availableRecipes(query, category, favorites, selected) else emptyList()
-    val filtered = foods.filter { (!favorites || it.pinned) && (category == null || it.category == category) && it.matches(query) }
-    val notices = ui.data.activeNotices().filter {
-        (category == null || category == it.category) && (it.text.contains(query.trim(), true) || it.category.contains(query.trim(), true))
-    }
-    val count = when {
-        isNotice -> notices.size
-        isRecipe -> recipes.size
-        else -> filtered.size
-    }
+    val recipes = ui.library.availableRecipes(query, category, favorites, selected)
+    val count = recipes.size
     LazyColumn(
         modifier = Modifier.fillMaxSize().imePadding(),
         contentPadding = TodoPageLayout.padding(bottom, top = TodoPageLayout.top),
         verticalArrangement = Arrangement.spacedBy(TodoPageLayout.gap),
     ) {
-        if (isNotice && ui.data.pendingDiet(ui.now).isNotEmpty()) item("today") { NoticePrompt(ui) }
         item("filters") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 DietSearch("搜索${page.label}", query) { query = it }
                 DietStrip {
-                    DietPillChip("＋ ${page.label}", true, {
-                        when {
-                            isRecipe -> ui.editRecipe(null)
-                            isNotice -> ui.editNotice(null)
-                            else -> ui.edit(null, kind)
-                        }
-                    })
-                    if (!isNotice) DietPillChip("仅收藏", favorites, { favorites = !favorites })
+                    DietPillChip("＋ 食谱", true, { ui.editRecipe(null) })
+                    DietPillChip("仅收藏", favorites, { favorites = !favorites })
                     DietPillChip("手册原文", false, { ui.open("manuals") })
-                    if (isRecipe) DietPillChip("复制清单", false, { ui.copy(buildCopyableDietMenu(ui.data)) })
+                    DietPillChip("复制清单", false, { ui.copy(buildCopyableDietMenu(ui.data)) })
                 }
                 if (categories.isNotEmpty() || category != null) DietStrip {
                     DietPillChip("全部", category == null, { category = null })
@@ -146,30 +120,24 @@ internal fun DietCollection(page: MealPage, ui: DietWorkspace, bottom: Dp) {
                         DietPillChip(value.ifBlank { "未分类" }, value == category, { category = value })
                     }
                 }
-                if (isRecipe) {
-                    DietStrip {
-                        DietPillChip(if (selected.isEmpty()) "现有食材" else "已选 ${selected.size} 项", selected.isNotEmpty(), { picking = true })
-                        DietPillChip("随机推荐一道", true, {
-                            ui.library.recommend(recipes)?.let { ui.recipe(it.id) }
-                                ?: ui.message("没有可推荐的食谱，已排除雷区和标为避免的用料。")
-                        })
-                        if (pantry.isNotEmpty()) DietPillChip("清空", false, { pantry = emptyList() })
-                    }
-                    if (selected.isNotEmpty()) DietHint("同时包含 " + selected.mapNotNull { ui.library.items[it]?.name }.joinToString("、"))
-                    DietHint("随机推荐会排除个人雷区和标为避免的用料。")
+                DietStrip {
+                    DietPillChip(if (selected.isEmpty()) "现有食材" else "已选 ${selected.size} 项", selected.isNotEmpty(), { picking = true })
+                    DietPillChip("随机推荐一道", true, {
+                        ui.library.recommend(recipes)?.let { ui.recipe(it.id) }
+                            ?: ui.message("没有可推荐的食谱，已排除雷区和标为避免的用料。")
+                    })
+                    if (pantry.isNotEmpty()) DietPillChip("清空", false, { pantry = emptyList() })
                 }
-                DietHint("共 $count ${if (isRecipe) "道" else "条"}")
+                if (selected.isNotEmpty()) DietHint("同时包含 " + selected.mapNotNull { ui.library.items[it]?.name }.joinToString("、"))
+                DietHint("随机推荐会排除个人雷区和标为避免的用料。")
+                DietHint("共 $count 道")
             }
         }
         if (count == 0) item("empty") {
             DietEmptyCard(if (query.isNotEmpty() || category != null || favorites || selected.isNotEmpty())
                 "没有匹配结果，试试调整筛选条件。" else "暂无${page.label}，可手动新增或通过饮食同步接收。")
         }
-        when {
-            isNotice -> items(notices, key = { "notice-" + it.id }) { NoticeRow(ui, it) }
-            isRecipe -> items(recipes, key = { "recipe-" + it.id }) { RecipeRow(ui, it) }
-            else -> items(filtered, key = { "food-" + it.id }) { ItemRow(ui, it) }
-        }
+        items(recipes, key = { "recipe-" + it.id }) { RecipeRow(ui, it) }
     }
     if (picking) FoodPicker(ui, "现有食材与调味料", selected, close = { picking = false }) {
         pantry = it.toList()
@@ -183,7 +151,7 @@ internal fun FoodPicker(
     single: Boolean = false, close: () -> Unit, apply: (Set<String>) -> Unit,
 ) {
     val foods = ui.library.foods.filter { kind == null || it.kind == kind }
-    ChoiceList(title, foods.map { it.id to listOf(it.name, it.category, if (it.kind == "seasoning") "调味料" else "食材")
+    ChoiceList(title, foods.map { it.id to listOf(it.name, it.safeAmount, if (it.kind == "seasoning") "调味料" else "食材")
         .filter(String::isNotBlank).joinToString(" · ") }, current, single, close, apply)
 }
 

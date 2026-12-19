@@ -89,8 +89,7 @@ class TodoCoordinator(
         minutes: Long = com.self.phonetodo.domain.REFLECTION_SNOOZE_MINUTES,
         nowMs: Long = System.currentTimeMillis(),
     ) {
-        settingsRepository.snoozeReflectionReminder(minutes = minutes, nowMs = nowMs)
-        reminderScheduler.syncAll(fireMissed = false)
+        reminderScheduler.snoozeReflection(minutes, nowMs)
     }
 
     fun saveDailyReflectionCheckin(
@@ -109,10 +108,7 @@ class TodoCoordinator(
             markCompleted = markCompleted,
             now = nowMs,
         )
-        if (saved != null && markCompleted) {
-            settingsRepository.clearReflectionSnooze()
-            reminderScheduler.syncAll(fireMissed = false)
-        }
+        // Local writes and remote applies share the journal's daily scheduling callback.
         return saved
     }
 

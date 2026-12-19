@@ -106,9 +106,9 @@ internal class DurableJsonFile<T>(
 
         fun finish(dir: File, pair: Map<String, String>) {
             require(
-                pair.size == 2 &&
-                    "rewards.json" in pair &&
-                    pair.keys.all { it in setOf("data.json", "journals.json", "rewards.json") }
+                pair.keys == setOf("data.json", "rewards.json") ||
+                    pair.keys == setOf("journals.json", "rewards.json") ||
+                    pair.keys == setOf("diet-guide.json", "undo.json")
             )
             pair.forEach { (name, document) ->
                 replaceDurably(File(dir, name), document.toByteArray(Charsets.UTF_8))

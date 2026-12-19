@@ -42,7 +42,7 @@ object StrongAlertOverlayController {
 
         mainHandler.post {
             // If StrongAlertActivity already made it to the foreground, skip duplicate overlay
-            if (HostStrongAlertState.isVisibleFor(todoId) || !StrongAlertAudioController.isActiveFor(todoId)) return@post
+            if (Interruptions.inCall(appCtx) || HostStrongAlertState.isVisibleFor(todoId) || !StrongAlertAudioController.isActiveFor(todoId)) return@post
             dismissImmediateLocked()
 
             val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager

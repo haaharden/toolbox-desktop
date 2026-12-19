@@ -34,8 +34,8 @@ class ReminderBroadcastDelegate : TodoReminderBroadcastHandler {
                 return
             }
             ReminderIntentConstants.ACTION_SNOOZE_REFLECTION -> {
-                host.snoozeReflectionReminder()
-                NotificationHelper.cancelReminderNotification(context, NotificationHelper.REFLECTION_ID)
+                val day = intent.getStringExtra(com.self.phonetodo.model.PhoneTodoComponentNames.EXTRA_REFLECTION_DAY)
+                if (day == java.time.LocalDate.now().toString()) host.snoozeReflectionReminder()
                 return
             }
             ReminderIntentConstants.ACTION_TEST_STRONG_ALERT -> {

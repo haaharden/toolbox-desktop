@@ -106,7 +106,6 @@ fun JournalEditorSheet(
 
     fun flushPendingDraft() {
         if (draftResolved) return
-        draftResolved = true
         val cleanTitle = title.trim()
         val cleanContent = contentValue.text.trimEnd()
         val shouldSave = (cleanTitle.isNotEmpty() || cleanContent.trim().isNotEmpty()) &&
@@ -114,6 +113,7 @@ fun JournalEditorSheet(
         if (shouldSave) {
             onSave(dateKey, cleanTitle, cleanContent, selectedMood, true, false)
         }
+        draftResolved = true
     }
 
     fun autoSaveAndClose(controller: EditorSheetController) {

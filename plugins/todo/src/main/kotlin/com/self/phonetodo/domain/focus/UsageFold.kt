@@ -6,7 +6,7 @@ import java.time.temporal.ChronoUnit
 import kotlinx.serialization.Serializable
 
 internal enum class Signal { RESUME, PAUSE, UNLOCK, LOCK, ON, OFF, REBOOT }
-internal data class Mark(val at: Long, val signal: Signal, val pkg: String = "")
+internal data class Mark(val at: Long, val signal: Signal, val pkg: String = "", val windowClass: String? = null)
 @Serializable internal data class Usage(
     val millis: Long = 0, val opens: Int = 0, val gives: Int = 0, val distractions: Int = 0,
 )
