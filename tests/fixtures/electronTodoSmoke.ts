@@ -34,7 +34,8 @@ export async function todoSmoke() {
   if (!relaunch && !gestures) {
     const example = structuredClone(dietExample)
     example.notices[0]!.frequency = 'daily'
-    example.manuals[0]!.markdown += '\n<img src=x onerror=alert(1)>'
+    if (process.platform === 'win32') example.manuals = [] // provided by the Node CLI staging fixture
+    else example.manuals[0]!.markdown = '1. [示例](https://example.org/)\n<img src=x onerror=alert(1)>'
     mkdirSync(join(pluginData,'diet'),{recursive:true})
     writeFileSync(join(pluginData,'diet','diet-guide.json'),JSON.stringify(example))
     const sample = focusExample.data.days[0]!
@@ -510,6 +511,8 @@ export async function todoSmoke() {
   assert(await evaluate('document.querySelector("[data-item-detail]").innerText.includes("待确认")'))
   await chooseButton('01　星豆小碗')
   await wait('[data-recipe-detail]')
+  assert.equal(await evaluate('document.querySelectorAll("[data-recipe-detail] input[type=checkbox]").length'), 2)
+  assert(await evaluate('!document.querySelector("[aria-label=备好月豆]")'))
   await click('[aria-label=备好星豆]')
   assert(await evaluate('document.querySelector("[aria-label=备好星豆]").checked'))
   await chooseButton('跳过')
@@ -520,6 +523,7 @@ export async function todoSmoke() {
   await screenshot('diet-recipe')
   await click('[data-record-recipe]')
   await until('document.querySelector("dialog textarea")?.value.includes("星豆 15 克")')
+  assert(await evaluate('!document.querySelector("dialog textarea").value.includes("月豆")'))
   assert.equal((await todoRpc<unknown[]>('listMeals')).length,1)
   await chooseButton('取消')
   await click('[data-diet-tab=seasoning]')
@@ -533,6 +537,8 @@ export async function todoSmoke() {
   assert(await evaluate('document.querySelector("[data-random-recipe]").disabled'))
   await click('[data-read-manual]')
   await wait('[data-manual]')
+  assert(await evaluate('document.querySelector("[data-manual]").innerText.includes("1. [示例](https://example.org/)")'))
+  assert(await evaluate('document.querySelector("dialog summary").innerText.includes("参考链接 · 1")'))
   assert(await evaluate('!document.querySelector("[data-manual] img") && document.querySelector("[data-manual]").innerText.includes("<img")'))
   await chooseButton('关闭')
   window.setSize(440,760)

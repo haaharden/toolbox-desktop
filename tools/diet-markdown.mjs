@@ -1,14 +1,6 @@
 // Parsing is deliberately conservative. A warning blocks the whole write until the
 // source is disambiguated in the private sidecar. Never evaluate Markdown or URLs.
-export function requireInput(condition, description) {
-  if (!condition) throw Error(description)
-}
-const check = requireInput
-export function object(value, keys, where) {
-  check(value && typeof value === 'object' && !Array.isArray(value) &&
-    Object.keys(value).every(k => keys.includes(k)), '无效或未知字段 · ' + where)
-  return value
-}
+import { requireInput as check, object } from '../plugins/todo/src/diet/main/importData.mjs'
 
 function split(text, separator) {
   const pieces = []

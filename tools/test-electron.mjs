@@ -60,8 +60,34 @@ try {
     await cp('apps/host/dist/renderer', renderer, { recursive: true })
   }
   if (!plansOnly) {
+    // Stage via a separate Node process. The production Electron plugin must
+    // import before the first RPC, even if an older writer created data later.
+    const file = join(work, 'manual.json')
+    const cli = focused ? resolve('tools/toolbox-ctl.mjs') : resolve('apps/host/build/tools/toolbox-ctl.mjs')
+    const ctl = async (...args) => {
+      const { stdout } = await promisify(execFile)(process.execPath, [cli, 'diet', ...args], {
+        windowsHide: true, env: { ...process.env, TOOLBOX_DATA_DIR:join(work, 'todo-userdata', 'plugins', 'todo', 'data') },
+      })
+      return JSON.parse(stdout)
+    }
+    const input = ['--source', 'smoke', '--file', file]
+    let staged
+    if (process.platform === 'win32') {
+      await writeFile(file, JSON.stringify({
+        title:'虚构手册', markdown:'# 虚构手册\n## 参考资料\n1. [示例](https://example.org/)\n<img src=x onerror=alert(1)>',
+        items:[{kind:'ingredient', name:'虚构试验豆'}],
+      }))
+      staged = await ctl('import', ...input, '--stage')
+      if (staged.state !== 'staged') throw Error('Failed to stage isolated manual')
+    }
     await smoke('--todo-smoke')
     for (const mode of ['legacy', 'life', 'both']) await smoke('--todo-smoke', '--relaunch=' + mode)
+    if (staged) {
+      const result = await ctl('verify', ...input)
+      if (!result.matches || result.state !== 'applied' || result.ticket !== staged.ticket || result.counts.inserted !== 2)
+        throw Error('Staged manual was not received')
+      console.log('Diet | encrypted CLI stage, Electron startup receipt and three restarts verified')
+    }
   }
   if (!focused) await smoke('--focus-hud-smoke')
   if (!focused && !native) await smoke('--guard-smoke')

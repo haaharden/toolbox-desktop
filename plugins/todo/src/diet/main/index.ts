@@ -19,6 +19,7 @@ import {
 } from '../shared'
 import { data, decode, details, merge, parseNotice, recipeExtra, itemExtra } from './model'
 import { DietAlerts } from './alerts'
+import { receiveStagedDiet } from './staged.mjs'
 
 const stale = () => { throw Error('记录已变更，请重新打开后再试') }
 function checkRevision(p: Record<string, unknown>, row?: { updatedAt: number }) {
@@ -78,11 +79,14 @@ export class DietGuideStore {
 
   async start() {
     await mkdir(this.dataDir, { recursive: true })
-    this.alerts.load((await read(join(this.dataDir, 'diet-local.json')))?.toString('utf8'))
     await replace(join(this.dataDir, 'diet-reader.json'), JSON.stringify({ format: 1, pid: process.pid }))
     // A concurrent CLI import rechecks this marker immediately before renaming.
     // Let a transaction already past that check finish before the first read.
-    for (let retry = 0; retry < 20 && await read(this.file + '.lock'); retry++) await delay(50)
+    for (let retry = 0; retry < 20 && await stat(this.file + '.lock').catch(() => null); retry++) await delay(50)
+    // Host holds the profile's single-instance lock. Finish any one-shot import
+    // before the first diet read, watcher, renderer RPC or cloud snapshot.
+    await receiveStagedDiet(this.file)
+    this.alerts.load((await read(join(this.dataDir, 'diet-local.json')))?.toString('utf8'))
     try {
       this.watcher = watch(this.dataDir, { persistent: false }, (_event, filename) => {
         if (this.stopped) return

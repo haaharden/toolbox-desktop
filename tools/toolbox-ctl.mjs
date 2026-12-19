@@ -669,7 +669,7 @@ if (domain === 'focus') {
     topics: (doc.reflectionTopics || []).filter(t => !t.deletedAt && !t.archived),
     recentEntries: entries,
   }, null, 2))
-} else if (domain === 'diet' && ['import', 'restore'].includes(subcmd)) {
+} else if (domain === 'diet' && ['import', 'restore', 'status', 'verify', 'unstage'].includes(subcmd)) {
   try {
     const { runDietImport } = await import('./diet-import.mjs')
     await runDietImport(subcmd, rest, dietFile)
@@ -741,7 +741,7 @@ if (domain === 'focus') {
     await writeAtomic(dietFile, JSON.stringify(doc), expected)
     console.log(JSON.stringify({ ok: true, item: row }))
   } else {
-    throw Error('Usage: toolbox-ctl diet <list|add-recipe|add-item|add-minefield|import|restore>')
+    throw Error('Usage: toolbox-ctl diet <list|add-recipe|add-item|add-minefield|import|restore|status|verify|unstage>')
   }
 } else if (domain === 'articles') {
   await mkdir(articlesDir, { recursive: true })
@@ -999,7 +999,7 @@ if (domain === 'focus') {
     '  todos <list|add|done>',
     '  plans <list|stage>',
     '  meals <pending|list|save>',
-    '  diet <list|add-recipe|add-item|add-minefield|import|restore>',
+    '  diet <list|add-recipe|add-item|add-minefield|import|restore|status|verify|unstage>',
     '  reflections [--days 7]',
     '  thoughts <list|get|append>',
     '  articles <list|add|import-x|set-zh|read|delete>',

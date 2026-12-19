@@ -10,11 +10,46 @@
 
 使用 Node 24，在桌面仓库根目录运行下列 PowerShell 示例。所有文件路径均为示意，请放在仅本人可读、仓库和同步盘以外的私密目录。输入按 UTF-8 读取，绝不原地修改。批量命令默认只预览，不访问 Drive、不启动应用、不选择同步分组。手册、关联、注意事项和确认随原有可选 `diet` 分组同步，已勾选的设备下次同步时会上传至该组。新扩展不会加入可读明细，原有食材、食谱和个人备注仍在旧明细范围内。只有最终管家应当处理私有数据。
 
-- 本机目标为 `%APPDATA%\ToolboxNext\plugins\todo\data\diet\diet-guide.json`。先更新到 Windows 0.1.35 或兼容新版，正常启动一次并从托盘退出。安装版写入检查 `diet-reader.json` 能力标记、退出状态与进程。其他同步端也应升级到支持 [diet 增量](../contract/diet-v1.md) 的版本。旧客户端能读取 v1 核心字段，但可能在写回时忽略新字段。不要在同一目录重新运行旧版。
+- 本机目标为 `%APPDATA%\ToolboxNext\plugins\todo\data\diet\diet-guide.json`。旧应用运行时可先暂存完整 JSON，安装本次 Windows 0.1.35 或兼容新版后首次正常启动自动接收。直接 `--apply` 和回退仍要求兼容新版启动过并已完全退出，安装版检查 `diet-reader.json` 能力标记、退出状态与进程。其他同步端也应升级到支持 [diet 增量](../contract/diet-v1.md) 的版本。旧客户端能读取 v1 核心字段，但可能在写回时忽略新字段。不要在同一目录重新运行旧版。
 - `TOOLBOX_DATA_DIR` 可明确指向独立测试配置的 `data` 目录，测试时只放合成数据。自定义目录仍检查占用标记，不执行标准安装路径的版本与进程检测。正式操作前确认这个变量未指向其他目录。
 - `--source` 取固定 ASCII 名称（1–64 位字母、数字、短横线或下划线），以后更新、补充都用相同值。稳定 ID 由来源、实体种类、条目键／编号生成，与路径、行序和导入时间无关。重命名条目时用原 `key`。不得把同一编号挪给另一道菜。
 
-## 预览、执行与回退
+## 旧版运行时暂存一次 JSON
+
+用本次候选的仓库 CLI，或候选安装包内的 `resources\tools\toolbox-ctl.mjs`，在同一 Windows 用户下运行。请复用已经预览通过的独立 JSON 和原有来源标识。以下路径和来源只作示例。没有指定 `--stage` 时不会暂存。
+
+```powershell
+$json = 'D:\Private\guide.json'
+$source = 'home'
+node tools/toolbox-ctl.mjs diet import --source $source --file $json --stage
+node tools/toolbox-ctl.mjs diet status
+node tools/toolbox-ctl.mjs diet verify --source $source --file $json
+```
+
+- 暂存只接受本机 UTF-8 JSON。所有关联目标须包含在输入里，`title` 和 `markdown` 同时提供或同时省略。不能混用 `--supplement`、`--report`、`--apply`、`--preview`。加密前后包体各限 32 MiB。手册里的编号、链接原文和完整正文都可离线查看，外部网页内容不会下载。带 `substitute:true` 的替换项只用于替换说明和关联，排除在默认备料与记餐之外。
+- 命令独立校验数据，只在本机 `%APPDATA%\ToolboxNext\plugins\todo\data\.diet-import-v1\` 存放暂存和回执。包体用当前用户 DPAPI 加密，整包认证并绑定配置路径。暂存时不打开饮食库，不修改输入、应用设置或同步选择。旧版可继续使用。只有显式指定的文件会作为输入，正文中的路径、网址、命令都作为普通文字处理。
+- 记录返回的 `ticket`。同一份数据重复暂存返回原票据和 `written:false`。只允许一份待接收的包，已有不同包会拒绝替换。核验按来源和解析后的 JSON 比较，保留原文件及字段顺序。状态和核验均不返回正文、来源、输入路径或明文摘要。
+- 新版正常启动取得单实例锁后，在首次读库和同步前重新校验，以当时最新数据为准合并。沿用直接导入的备份、个人字段保护和回读校验。接收后仅留下加密的最近一次回执，无需再执行导入。没有额外常驻任务。原有同步范围不变，已启用饮食同步时，接收后的条目仍按原设置同步。
+
+| 状态 | 处理 |
+| --- | --- |
+| `empty` | 没有暂存或回执。 |
+| `staged` | 核对 `ticket`、`totals` 和 `verify` 的 `matches:true`，等待兼容新版正常启动。 |
+| `retry` | 接收未完成，原包保留。核查本机库格式、写入占用、备份目录和可用空间，排除问题后下次正常启动再试。 |
+| `finishing` | 已进入提交。下次正常启动核对提交记录并完成回执，不要重复导入。 |
+| `invalid` | 无法验证。检查 Windows 用户、目录和文件完整性，保留原输入。确认包已损坏时可按当前票据撤销。 |
+| `applied` | 最近一次已接收。核对原票据、`matches:true` 和 `counts`。已接收后的 `verify` 另返回 `unchangedSinceImport`，后续编辑或同步可使它变为 `false`，请勿强行覆盖。 |
+
+如需撤销尚未接收的暂存，先核对票据，再单独执行以下命令。撤销只移除指定待接收包，已提交的写入不能靠撤销回退。核验不匹配或包无效时命令退出码为 2。
+
+```powershell
+$ticket = '这里填写核对过的完整64位票据'
+node tools/toolbox-ctl.mjs diet unstage --ticket $ticket
+```
+
+接收回执的 `backup` 是 `%APPDATA%\ToolboxNext\plugins\todo\data\diet\backups\` 下的文件名。无需写入时为 `null`。回退方法与下方相同，先预览，并确认没有后续编辑或同步。
+
+## 直接预览、执行与回退
 
 ```powershell
 $book = 'D:\Private\guide.md'
@@ -27,7 +62,7 @@ node tools/toolbox-ctl.mjs diet import --source home --file $book --supplement $
 
 没有校正文件时可省略 `--supplement`。预览默认只输出汇总、错误行号和原因。可选 `--report` 仅在预览时独占创建一个包含逐项用量、来源、关联和未识别原句的私密报告，使用新路径，检查后妥善保存或移除，不要发送或粘贴进日志。逐项检查名称、原始行、精确分量、未绑定项、替换目标和提醒餐别。退出码 2 表示拒绝，先按报告消除歧义。未知字段、编号重复、失效映射、无效 UTF-8、损坏文档和并发写入均会中止。
 
-仅 `--apply` 写入。先完整解析并由生产解码器校验，在同目录加锁，生成并核对 `diet/backups/diet-*.json`，再写临时文件、刷盘、回读、复查原数据和应用状态，最后以同目录改名替换。返回 `backup` 绝对路径。相同输入再次预览应有 `inserted=0`、`updated=0`，再执行时 `written=false`，不产生新备份。上次导入基线保存在 `base`，更新仅替换与基线相同的字段，个人耐受、收藏、备注、反应、启停、置顶、确认与删除均保留。缺少的新来源行保留原记录，不自动删除。初次导入的食材和调味料均为待确认。核查 `editedKept`、`deletedKept` 和 `warnings` 后再打开新版应用检查。
+直接修改本机库须使用 `--apply`。先完整解析并由生产解码器校验，在同目录加锁，生成并核对 `diet/backups/diet-*.json`，再写临时文件、刷盘、回读、复查原数据和应用状态，最后以同目录改名替换。返回 `backup` 绝对路径。相同输入再次预览应有 `inserted=0`、`updated=0`，再执行时 `written=false`，不产生新备份。上次导入基线保存在 `base`，更新仅替换与基线相同的字段，个人耐受、收藏、备注、反应、启停、置顶、确认与删除均保留。缺少的新来源行保留原记录，不自动删除。初次导入的食材和调味料均为待确认。核查 `editedKept`、`deletedKept` 和 `warnings` 后再打开新版应用检查。
 
 ```powershell
 $backup = 'D:\Private\example-backup.json' # 使用本次 apply 返回的 backup 路径
@@ -35,7 +70,7 @@ node tools/toolbox-ctl.mjs diet restore --file $backup --preview
 node tools/toolbox-ctl.mjs diet restore --file $backup --apply
 ```
 
-回退仅在目标内容仍与本次写入的摘要一致时执行，保存一份反向备份并恢复写入前字节。原来无文件时恢复为无文件。不覆盖后续个人改动，不撤销其他设备或云端已发生的同步。建议导入后先在应用关闭状态完成核验。
+回退仅在目标内容仍与本次写入的摘要一致时执行，保存一份反向备份并恢复写入前字节。原来无文件时恢复为无文件。不覆盖后续个人改动，不撤销其他设备或云端已发生的同步。直接写入后建议先在应用关闭状态完成核验。
 
 ## Markdown 与补充数据
 
