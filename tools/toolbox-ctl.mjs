@@ -67,8 +67,12 @@ async function withFileLock(targetPath, fn) {
   }
 }
 
-async function writeAtomic(path, body) {
+async function writeAtomic(path, body, expected) {
   await withFileLock(path, async () => {
+    if (expected !== undefined && (await readFile(path, 'utf8').catch(err => {
+      if (err.code === 'ENOENT') return null
+      throw err
+    })) !== expected) throw Error('数据已由其他进程更新，请重试')
     const temp = `${path}.${randomUUID()}.tmp`
     try {
       await writeFile(temp, body, { flush: true })
@@ -591,7 +595,7 @@ if (domain === 'focus') {
   const doc = await readJson(mealsFile, { version: 1, records: [] })
   if (subcmd === 'pending') {
     const pending = (doc.records || [])
-      .filter(r => r.deletedAt === null && r.hash && existsSync(join(mealsDir, `${r.hash}.jpg`)) && !r.analysis)
+      .filter(r => r.deletedAt === null && !r.fileStem?.startsWith('card-') && r.hash && existsSync(join(mealsDir, `${r.hash}.jpg`)) && !r.analysis)
       .sort((a, b) => a.capturedAt - b.capturedAt)
       .map(r => ({ id: r.id, dateKey: r.dateKey, mealType: r.mealType, note: r.note || '', photoPath: join(mealsDir, `${r.hash}.jpg`) }))
     console.log(JSON.stringify(pending, null, 2))
@@ -665,17 +669,28 @@ if (domain === 'focus') {
     topics: (doc.reflectionTopics || []).filter(t => !t.deletedAt && !t.archived),
     recentEntries: entries,
   }, null, 2))
+} else if (domain === 'diet' && ['import', 'restore'].includes(subcmd)) {
+  try {
+    const { runDietImport } = await import('./diet-import.mjs')
+    await runDietImport(subcmd, rest, dietFile)
+  } catch (error) {
+    const reason = error.code || error instanceof TypeError ? '请检查文件、字段类型及 Node 版本（需要 Node 24）' : error.message
+    console.error(JSON.stringify({ ok: false, error: reason }))
+    process.exitCode = 2
+  }
 } else if (domain === 'diet') {
   await mkdir(dietDir, { recursive: true })
-  const doc = await readJson(dietFile, { version: 1, recipes: [], items: [] })
-  if (!Array.isArray(doc.recipes)) doc.recipes = []
-  if (!Array.isArray(doc.items)) doc.items = []
+  const expected = existsSync(dietFile) ? await readFile(dietFile,'utf8') : null
+  const doc = expected === null ? { version:1, recipes:[], items:[] } : JSON.parse(expected)
+  if (doc.version !== 1 || !Array.isArray(doc.recipes) || !Array.isArray(doc.items)) throw Error('饮食文档格式无效')
   const splitList = s => (s || '').split(/[,，、\n]+/).map(x => x.trim()).filter(Boolean)
   if (subcmd === 'list') {
     console.log(JSON.stringify({
       recipes: doc.recipes.filter(r => r.deletedAt === null),
       ingredients: doc.items.filter(i => i.deletedAt === null && i.kind === 'ingredient'),
       seasonings: doc.items.filter(i => i.deletedAt === null && i.kind === 'seasoning'),
+      notices: (doc.notices ?? []).filter(n => n.deletedAt === null),
+      checks: doc.checks ?? [],
       minefields: doc.items.filter(i => i.deletedAt === null && i.kind === 'minefield'),
     }, null, 2))
   } else if (subcmd === 'add-recipe') {
@@ -699,7 +714,7 @@ if (domain === 'focus') {
     }
     doc.recipes.push(row)
     doc.recipes.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    await writeAtomic(dietFile, JSON.stringify(doc))
+    await writeAtomic(dietFile, JSON.stringify(doc), expected)
     console.log(JSON.stringify({ ok: true, recipe: row }))
   } else if (subcmd === 'add-item' || subcmd === 'add-minefield') {
     const name = (getFlag(rest, '--name') || '').trim()
@@ -723,10 +738,10 @@ if (domain === 'focus') {
     }
     doc.items.push(row)
     doc.items.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    await writeAtomic(dietFile, JSON.stringify(doc))
+    await writeAtomic(dietFile, JSON.stringify(doc), expected)
     console.log(JSON.stringify({ ok: true, item: row }))
   } else {
-    throw Error('Usage: toolbox-ctl diet <list|add-recipe|add-item|add-minefield>')
+    throw Error('Usage: toolbox-ctl diet <list|add-recipe|add-item|add-minefield|import|restore>')
   }
 } else if (domain === 'articles') {
   await mkdir(articlesDir, { recursive: true })
@@ -963,7 +978,7 @@ if (domain === 'focus') {
   const mealsDoc = await readJson(mealsFile, { version: 1, records: [] })
   const articlesDoc = await readJson(articlesFile, { version: 1, articles: [], commands: [] })
   const pendingMeals = (mealsDoc.records || [])
-    .filter(r => r.deletedAt === null && r.hash && existsSync(join(mealsDir, `${r.hash}.jpg`)) && !r.analysis)
+    .filter(r => r.deletedAt === null && !r.fileStem?.startsWith('card-') && r.hash && existsSync(join(mealsDir, `${r.hash}.jpg`)) && !r.analysis)
   const pendingCommands = (articlesDoc.commands || [])
     .filter(c => c.deletedAt === null && c.status === 'pending')
   if (pendingMeals.length === 0 && pendingCommands.length === 0) {
@@ -984,7 +999,7 @@ if (domain === 'focus') {
     '  todos <list|add|done>',
     '  plans <list|stage>',
     '  meals <pending|list|save>',
-    '  diet <list|add-recipe|add-item|add-minefield>',
+    '  diet <list|add-recipe|add-item|add-minefield|import|restore>',
     '  reflections [--days 7]',
     '  thoughts <list|get|append>',
     '  articles <list|add|import-x|set-zh|read|delete>',

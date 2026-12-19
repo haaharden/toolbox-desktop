@@ -255,7 +255,7 @@ export interface PluginHostContext {
   hostApiLevel: number
   dataDir: string
   secrets: SecretAccess
-  notify(options: { title: string; body: string; silent?: boolean; onClick?: () => void; key?: string }): void
+  notify(options: { title: string; body: string; silent?: boolean; onClick?: () => void; onFailed?: () => void; key?: string }): void
   dismissNotifications?(keys: Set<string>): void
   registerHotkey(key: string, accelerator: string, handler: () => void): boolean
   unregisterHotkeys(): void

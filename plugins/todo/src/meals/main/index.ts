@@ -52,7 +52,7 @@ function parseWebhookUrl(raw: unknown): string {
   return url.toString()
 }
 
-type Edit = { id?: string; updatedAt?: number; capturedAt?: number; mealType: MealType; note: string; jpeg?: string }
+type Edit = { requestId?: string; card?: boolean; id?: string; updatedAt?: number; capturedAt?: number; mealType: MealType; note: string; jpeg?: string }
 
 export class MealStore {
   private tail = Promise.resolve()
@@ -166,7 +166,7 @@ export class MealStore {
   async triggerWebhook() {
     const url = (await this.ctx.secrets.get(webhookKey))?.trim()
     if (!url) throw Error('请先保存 Webhook URL')
-    const pending = (await this.load()).records.filter(r => active(r) && !r.analysis && r.hash)
+    const pending = (await this.load()).records.filter(r => active(r) && !r.fileStem.startsWith('card-') && !r.analysis && r.hash)
     const response = await this.post(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -183,7 +183,7 @@ export class MealStore {
     const list = records ?? (await this.load().catch(() => undefined))?.records ?? []
     const candidates: { meal: Meal; key: string }[] = []
     for (const meal of list) {
-      if (!active(meal) || meal.analysis || !meal.hash) continue
+      if (!active(meal) || meal.fileStem.startsWith('card-') || meal.analysis || !meal.hash) continue
       const key = `${meal.id}:${meal.hash}:${meal.note}`
       if (this.notified.has(key)) continue
       if (await this.cached(meal.hash).catch(() => undefined)) candidates.push({ meal, key })
@@ -212,6 +212,10 @@ export class MealStore {
       const old = current.records.find(r => active(r) && r.id === input.id)
       if ((remove || input.id !== undefined) && (!old || old.updatedAt !== input.updatedAt))
         throw Error('这条饮食记录已更改，请重新打开后再试')
+      if (!old && input.requestId !== undefined) {
+        if (typeof input.requestId !== 'string' || !/^[a-f0-9]{32}$/.test(input.requestId)) throw Error('无效的记录标识')
+        if (current.records.some(r => r.id === input.requestId)) return current
+      }
       const updatedAt = Math.max(Date.now(), (old?.updatedAt ?? 0) + 1)
       if (remove && old) return data(current.records.map(r => r.id === old.id ?
         { ...r, updatedAt, deletedAt: updatedAt, hash: null } : r))
@@ -228,12 +232,13 @@ export class MealStore {
         const nextDigest = computeMealInputDigest(hash, note)
         const digestMatches = !a?.inputVersion || a.inputVersion === nextDigest
         const analysis = hash === old.hash && (note === old.note || digestMatches || a?.confirmed) ? a : null
-        return data(current.records.map(r => r.id === old.id ? { ...old, note, mealType, hash, analysis, updatedAt } : r))
+        const fileStem = input.jpeg ? old.fileStem.replace(/^card-/, '') : old.fileStem
+        return data(current.records.map(r => r.id === old.id ? { ...old, note, mealType, hash, fileStem, analysis, updatedAt } : r))
       }
-      const id = randomUUID().replaceAll('-', '')
+      const id = input.requestId ?? randomUUID().replaceAll('-', '')
       const time = new Date(capturedAt)
       const dateKey = [time.getFullYear(), pad(time.getMonth() + 1), pad(time.getDate())].join('-')
-      const fileStem = mealType + '-' + pad(time.getHours()) + pad(time.getMinutes()) + '-' + id
+      const fileStem = (input.card ? 'card-' : '') + mealType + '-' + pad(time.getHours()) + pad(time.getMinutes()) + '-' + id
       const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
       return data([...current.records, { id, dateKey, mealType, capturedAt, fileStem, hash, note,
         analysis: null, updatedAt, deletedAt: null, zone }])

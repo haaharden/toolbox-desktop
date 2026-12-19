@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PluginUIProps } from '@toolbox/sdk'
 import { Button, DatePicker, Dialog, EmptyState, Input, SegmentTrack } from '@toolbox/ui'
 import { DietMenuLibrary, DietMinefieldView } from '../../diet/ui'
-import type { DietGuideData } from '../../diet/shared'
+import { Notices } from '../../diet/ui/notices'
+import type { DietView } from '../../diet/shared'
 import { Icon } from '../../ui/icons'
 import { errorText, muted } from '../../ui/shared'
 import { mealLabels, type Meal } from '../shared'
@@ -95,9 +96,10 @@ function WebhookDialog({ invoke, close }: Pick<PluginUIProps, 'invoke'> & { clos
 }
 
 export function Meals({ invoke, onEvent, toast }: Pick<PluginUIProps, 'invoke' | 'onEvent'> & { toast?: (text: string) => void }) {
-  const [tab, setTab] = useState<'log' | 'menu' | 'minefield'>('log')
+  const [tab, setTab] = useState<'log' | 'ingredient' | 'seasoning' | 'recipe' | 'notices' | 'minefield'>('log')
   const [items, setItems] = useState<Meal[]>()
-  const [guide, setGuide] = useState<DietGuideData>({ version: 1, recipes: [], items: [] })
+  const [guide, setGuide] = useState<DietView>({ version: 1, recipes: [], items: [], notices: [], checks: [], manuals: [], alerts: [], denied:false })
+  const [dietError, setDietError] = useState('')
   const [dietRev, refreshDiet] = useState(0)
   const [error, setError] = useState('')
   const [selectedDay, setDay] = useState<string>()
@@ -123,8 +125,8 @@ export function Meals({ invoke, onEvent, toast }: Pick<PluginUIProps, 'invoke' |
   useEffect(() => {
     let live = true
     void invoke('getDietGuide').then(res => {
-      if (live) setGuide(res as DietGuideData)
-    }, () => {})
+      if (live) { setGuide(res as DietView); setDietError('') }
+    }, err => { if (live) setDietError(errorText(err)) })
     return () => { live = false }
   }, [invoke, dietRev])
   useEffect(() => {
@@ -159,19 +161,20 @@ export function Meals({ invoke, onEvent, toast }: Pick<PluginUIProps, 'invoke' |
     top.current?.scrollIntoView({ block: 'start', behavior: 'instant' })
   }
   function filter(date: string) { setDay(date === localDay(new Date()) ? undefined : date); changePage(0) }
-  const menuCount = guide.recipes.length + guide.items.filter(i => i.kind !== 'minefield').length
-  const minefieldCount = guide.items.filter(i => i.kind === 'minefield').length
   return <div data-meals-view ref={top} className="mx-auto w-full min-w-0 max-w-[1100px] text-[var(--tb-text)]">
     <header className="sticky top-0 z-10 mb-3 flex flex-wrap items-center gap-x-3 gap-y-2.5 bg-[var(--tb-bg)] pt-1 pb-3">
       <div className="mr-auto flex flex-wrap items-center gap-3">
         <h1 className="m-0 font-[family-name:var(--tb-display)] text-[19px] font-semibold tracking-[-0.015em]">SIBO</h1>
-        <SegmentTrack value={tab} variant="surface" role="tablist" aria-label="SIBO 视图" className="inline-flex gap-0.5 rounded-[9px] bg-[var(--tb-surface-2)] p-0.5">
+        <SegmentTrack value={tab} variant="surface" role="tablist" aria-label="SIBO 视图" className="inline-flex min-w-0 flex-wrap gap-0.5 rounded-[9px] bg-[var(--tb-surface-2)] p-0.5">
           {([
             ['log', '记录'],
-            ['menu', menuCount > 0 ? `菜单库 ${menuCount}` : '菜单库'],
-            ['minefield', minefieldCount > 0 ? `雷区 ${minefieldCount}` : '雷区'],
+            ['ingredient', '食材'],
+            ['seasoning', '调味料'],
+            ['recipe', '食谱'],
+            ['notices', '注意事项'],
+            ['minefield', '雷区'],
           ] as const).map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={tab === key}
-            aria-pressed={tab === key} onClick={() => setTab(key)} className={filterButton}>
+            data-diet-tab={key} aria-pressed={tab === key} onClick={() => { setTab(key); top.current?.scrollIntoView({block:"start",behavior:"instant"}) }} className={filterButton}>
             {label}
           </button>)}
         </SegmentTrack>
@@ -196,7 +199,12 @@ export function Meals({ invoke, onEvent, toast }: Pick<PluginUIProps, 'invoke' |
       </>}
     </header>
 
-    {tab === 'menu' ? <DietMenuLibrary guide={guide} invoke={invoke} toast={toast} onChanged={() => refreshDiet(n => n + 1)} />
+    {dietError && <div role="alert" className="mb-3 text-sm text-[var(--tb-danger)]">{dietError}
+      <Button onClick={() => refreshDiet(n => n + 1)}>重试</Button></div>}
+    {tab === 'ingredient' || tab === 'seasoning' || tab === 'recipe'
+      ? <DietMenuLibrary key={tab} section={tab} guide={guide} invoke={invoke} toast={toast} onChanged={() => refreshDiet(n => n + 1)}
+          record={recipe => setEntry({ day: '', mode: 'edit', recipe })} />
+      : tab === 'notices' ? <Notices guide={guide} invoke={invoke} toast={toast} />
       : tab === 'minefield' ? <DietMinefieldView guide={guide} invoke={invoke} toast={toast} onChanged={() => refreshDiet(n => n + 1)} />
       : <>
         {error ? <div role="alert" className="flex items-center gap-2 text-sm text-[var(--tb-danger)]">
@@ -238,9 +246,10 @@ export function Meals({ invoke, onEvent, toast }: Pick<PluginUIProps, 'invoke' |
       </>}
     {symptom && <SymptomDialog initial={symptom} invoke={invoke} close={() => setSymptom(undefined)}
       saved={date => { setSymptom(undefined); filter(date); setKind('全部'); refresh(n => n + 1) }} />}
-    {entry && <MealDialog key={entry.mode} {...entry} setMode={mode => setEntry({ ...entry, mode })} invoke={invoke} close={() => setEntry(undefined)}
+    {entry && <MealDialog guide={guide} key={entry.mode} {...entry} setMode={mode => setEntry({ ...entry, mode })} invoke={invoke} close={() => setEntry(undefined)}
       saved={date => {
         setEntry(undefined)
+        setTab('log')
         setKind('全部')
         if (!entry.meal) filter(day || date !== today ? date : '')
         refresh(n => n + 1)

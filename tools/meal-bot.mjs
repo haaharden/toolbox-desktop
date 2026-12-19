@@ -56,7 +56,7 @@ if (cmd === 'pending') {
   }
   const doc = await loadMeals()
   const pending = doc.records
-    .filter(r => r.deletedAt === null && r.hash && existsSync(join(mealsDir, `${r.hash}.jpg`)) &&
+    .filter(r => r.deletedAt === null && !r.fileStem?.startsWith('card-') && r.hash && existsSync(join(mealsDir, `${r.hash}.jpg`)) &&
       (!r.analysis || (includeUnknown && r.analysis.riskLevel === 'unknown')))
     .sort((a, b) => a.capturedAt - b.capturedAt)
     .map(r => ({

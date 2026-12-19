@@ -281,7 +281,9 @@ export class TodoService {
 
   snapshot(): Snapshot { return structuredClone(this.state()) }
 
+  onWorkMode?: () => void
   private updatePrivacy(settings: Settings) {
+    if (settings.tasksFolded) this.onWorkMode?.()
     this.ctx.cloud?.setHistoryDetailHidden?.(['todo', 'habits', 'articles'], settings.tasksFolded || !!settings.lifeOnly)
     this.ctx.cloud?.setHistoryDetailHidden?.(['meals', 'diet', 'symptoms', 'focus'], settings.tasksFolded)
   }

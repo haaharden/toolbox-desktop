@@ -99,6 +99,7 @@ export async function registerWindowsAumid(
 }
 
 export interface HostNotificationOptions {
+  onFailed?: () => void
   title: string
   body: string
   silent?: boolean
@@ -115,7 +116,10 @@ export function showHostNotification(
   } = {},
 ): Notification | undefined {
   const NotificationCtor = deps.NotificationCtor ?? Notification
-  if (areOsNotificationsDisabled(deps.env) || !NotificationCtor.isSupported()) return undefined
+  if (areOsNotificationsDisabled(deps.env) || !NotificationCtor.isSupported()) {
+    options.onFailed?.()
+    return undefined
+  }
   const { onClick, title, body, silent } = options
   const notificationOptions: NotificationConstructorOptions = {
     title,
@@ -136,6 +140,7 @@ export function showHostNotification(
       }
     })
   }
+  if (options.onFailed) notification.once('failed', options.onFailed)
   notification.show()
   return notification
 }

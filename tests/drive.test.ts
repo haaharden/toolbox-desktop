@@ -15,6 +15,8 @@ import { planColumn } from '../plugins/todo/src/contracts/planMoves'
 import { todoScope } from '../plugins/todo/src/main/cloud'
 import { scratch } from './support'
 import { SymptomStore } from '../plugins/todo/src/symptoms/main'
+import dietExample from '../contract/drive/diet.json'
+import { DietGuideStore } from '../plugins/todo/src/diet/main'
 import { MealStore } from '../plugins/todo/src/meals/main'
 import { Storage } from '../plugins/todo/src/main/storage'
 
@@ -417,6 +419,38 @@ it('exchanges photos, metadata and offline meal changes through the same Drive w
     expect(server.records.filter(r=>r.name.startsWith('Toolbox-v1-meals-b-'))).toHaveLength(1)
   } finally {server.close()}
 })
+it('preserves diet associations, personal edits, checks and tombstones through paginated replica replay', async () => {
+  const cloud = await mockDrive()
+  async function device() {
+    const root = await scratch()
+    const store = new DietGuideStore({ emit: vi.fn() } as unknown as PluginHostContext, root)
+    await store.start()
+    const scope = store.adapter(), replica = new Replica(join(root, 'cloud'),scope)
+    return { store, scope, sync: () => replica.run(cloud.drive) }
+  }
+  const a = await device(), b = await device()
+  try {
+    const exchange = process.env.TOOLBOX_DIET_EXCHANGE
+    const example = exchange ? JSON.parse(await readFile(join(exchange, 'mobile-export.json'),'utf8')) : dietExample
+    await a.scope.apply(await a.scope.snapshot(), example, () => {})
+    await a.sync(); await b.sync()
+    expect(await b.scope.snapshot()).toEqual(example)
+    const left = await a.store.get(), right = await b.store.get()
+    await a.store.saveRecipe({...left.recipes[0], note: '端 A 修改'})
+    await b.store.deleteItem(right.items.find(it => it.id === 's1'))
+    await b.store.saveItem({...right.items.find(it => it.id === 'i2'), pinned:false, safety:'avoid'})
+    await b.sync(); await a.sync(); await b.sync()
+    const merged = await b.scope.snapshot()
+    expect(merged).toEqual(await a.scope.snapshot())
+    expect(merged).toMatchObject({checks:example.checks, manuals:example.manuals, notices:example.notices,
+      recipes:[{note:'端 A 修改',extra:example.recipes[0].extra}]})
+    expect((await a.store.get()).items.map(i => i.id)).not.toContain('s1')
+    expect((await a.store.get()).items.find(i => i.id === 'i2')).toMatchObject({safety:'avoid',pinned:false})
+    await a.sync()
+    expect(await a.scope.snapshot()).toEqual(merged)
+  } finally { await Promise.all([a.store.stop(),b.store.stop()]); cloud.close() }
+})
+
 const mobile = process.env.TOOLBOX_INTEROP_MOBILE
 // Opt-in direct JUnit execution. Stream synthetic requests through the same
 // fixture as loopback HTTP, without opening a listener or forwarding credentials.

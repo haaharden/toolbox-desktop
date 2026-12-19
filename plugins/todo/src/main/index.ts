@@ -15,7 +15,8 @@ function createServices(ctx: PluginHostContext) {
   const webhook = new BotWebhookCoordinator(ctx)
   const symptoms = new SymptomStore(ctx, join(ctx.dataDir, 'symptoms'))
   const meals = new MealStore(ctx, join(ctx.dataDir, 'meals'))
-  const diet = new DietGuideStore(ctx, join(ctx.dataDir, 'diet'))
+  const diet = new DietGuideStore(ctx, join(ctx.dataDir, 'diet'), () => todo.workOnly)
+  todo.onWorkMode = () => diet.alerts.cancel()
   const articles = new ArticleStore(ctx, join(ctx.dataDir, 'articles'), fetch, webhook)
   function privateRead<T>(run: () => T, all = false) {
     if (todo.workOnly || (all && todo.lifeOnly)) throw Error('当前视图不可用')
@@ -34,6 +35,11 @@ function createServices(ctx: PluginHostContext) {
     saveMealWebhook: (url: unknown) => privateRead(() => meals.saveWebhook(url)),
     testMealWebhook: () => privateRead(() => meals.triggerWebhook()),
     getDietGuide: () => privateRead(() => diet.get()),
+    getDietDue: () => privateRead(() => diet.due()),
+    saveDietNotice: (input: unknown) => privateRead(() => diet.notice(input)),
+    deleteDietNotice: (input: unknown) => privateRead(() => diet.notice(input, true)),
+    confirmDietNotice: (input: unknown) => privateRead(() => diet.confirm(input)),
+    setDietAlert: (input: unknown) => privateRead(() => diet.setAlert(input)),
     saveDietRecipe: (input: unknown) => privateRead(() => diet.saveRecipe(input)),
     deleteDietRecipe: (input: unknown) => privateRead(() => diet.deleteRecipe(input)),
     saveDietItem: (input: unknown) => privateRead(() => diet.saveItem(input)),
@@ -66,6 +72,7 @@ const entry: DesktopPluginMain = {
     await Promise.all([services.symptoms.start(), services.meals.start(), services.diet.start(), services.articles.start()])
     service = services
     await services.todo.start()
+    services.diet.schedule()
   },
   async onDeactivate() {
     const active = service
