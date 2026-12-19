@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { MutableRefObject } from 'react'
 import { Button, Input } from '@toolbox/ui'
 import {
   AEROBIC_IDEAL_MINUTES,
@@ -184,18 +185,33 @@ export function WeeklyExerciseHint({ state, onOpenReflection }: { state: Snapsho
   )
 }
 
+export interface DailyCheckinDraft {
+  breathSeverity: number | null
+  aerobicMinutes: number | null
+  strengthDone: boolean | null
+}
+
+export interface DailyCheckinController {
+  getDraft: () => DailyCheckinDraft
+  saveDraft: () => Promise<void>
+}
+
 export function DailyCheckinCard({
   state,
   call,
   date,
   toast,
   compact = false,
+  hideFooter = false,
+  controllerRef,
 }: {
   state: Snapshot
   call: Call
   date: string
   toast?: (text: string) => void
   compact?: boolean
+  hideFooter?: boolean
+  controllerRef?: MutableRefObject<DailyCheckinController | null>
 }) {
   const stored = activeCheckinForDate(state.docs.journals.dailyCheckins, date)
   const stamp = stored ? `${stored.id}:${stored.updatedAt}:${stored.completedAt ?? ''}` : 'none'
@@ -231,8 +247,8 @@ export function DailyCheckinCard({
     const trimmed = aerobicText.trim()
     if (!trimmed) return null
     const n = Number(trimmed)
-    if (!Number.isInteger(n) || n < 0) return null
-    return Math.min(1440, n)
+    if (!Number.isFinite(n) || n < 0) return null
+    return Math.max(0, Math.min(1440, Math.round(n)))
   })()
 
   const liveOverride: ExerciseDayOverride = {
@@ -313,6 +329,25 @@ export function DailyCheckinCard({
     void call('snoozeReflection', { minutes: 30 })
       .then(() => toast?.('已延后 30 分钟提醒（仅限今日）'), () => {})
       .finally(() => setCompleting(false))
+  }
+
+  if (controllerRef) {
+    controllerRef.current = {
+      getDraft: () => ({
+        breathSeverity: breath,
+        aerobicMinutes: parsedAerobic,
+        strengthDone: strength,
+      }),
+      saveDraft: async () => {
+        const nextText = parsedAerobic === null ? '' : String(parsedAerobic)
+        if (nextText !== aerobicText) setAerobicText(nextText)
+        await commit({
+          breathSeverity: breath,
+          aerobicMinutes: parsedAerobic,
+          strengthDone: strength,
+        })
+      },
+    }
   }
 
   const pillClass = (active: boolean, tone: 'default' | 'success' = 'default') =>
@@ -504,7 +539,7 @@ export function DailyCheckinCard({
         </div>
 
         {/* Completion / Snooze action bar */}
-        {isToday && (
+        {isToday && !hideFooter && (
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-2.5">
             <span
               data-reflection-status={completed ? 'completed' : 'pending'}

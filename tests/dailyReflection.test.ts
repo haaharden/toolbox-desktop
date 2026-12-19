@@ -6,6 +6,7 @@ import {
   computeWeeklyExerciseProgress,
   effectiveReflectionReminderTime,
   isDailyReflectionCompleted,
+  shouldWarnBeforeCompletingReflection,
   weekRangeOf,
 } from '../plugins/todo/src/contracts/dailyCheckins'
 import { dailyCheckin, decodeDocument } from '../plugins/todo/src/model'
@@ -123,6 +124,19 @@ describe('weekly exercise progress (Mon–Sun natural week)', () => {
     expect(nextWeek.strengthDays).toBe(0)
     expect(nextWeek.aerobicRemaining).toBe(150)
     expect(nextWeek.strengthRemaining).toBe(2)
+  })
+
+  it('guards accidental completion only when active fixed topics exist and all are unanswered', () => {
+    // Active topics exist, none answered, not yet completed -> warn & block single-click complete
+    expect(shouldWarnBeforeCompletingReflection(1, 0, false)).toBe(true)
+    expect(shouldWarnBeforeCompletingReflection(3, 0, false)).toBe(true)
+    // At least one topic answered (no requirement to fill every topic) -> allow complete
+    expect(shouldWarnBeforeCompletingReflection(1, 1, false)).toBe(false)
+    expect(shouldWarnBeforeCompletingReflection(3, 1, false)).toBe(false)
+    // No active fixed topics -> never block
+    expect(shouldWarnBeforeCompletingReflection(0, 0, false)).toBe(false)
+    // Already completed today (re-opening to edit) -> never block
+    expect(shouldWarnBeforeCompletingReflection(2, 0, true)).toBe(false)
   })
 })
 

@@ -1,10 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button, IconButton, motionEnabled, Textarea, TimePicker } from '@toolbox/ui'
-import { effectiveReflectionReminderTime, isDailyReflectionCompleted } from '../contracts/dailyCheckins'
+import {
+  effectiveReflectionReminderTime,
+  isDailyReflectionCompleted,
+  shouldWarnBeforeCompletingReflection,
+} from '../contracts/dailyCheckins'
 import { addDays } from '../dates'
 import { live } from '../model'
 import type { Journal, ReflectionTopic, Snapshot } from '../model'
 import { DailyCheckinCard } from './dailyCheckin'
+import type { DailyCheckinController } from './dailyCheckin'
 import { DragGrip, DropLine, useSortableList } from './dnd'
 import { FocusSummary } from './focusSummary'
 import { Icon } from './icons'
@@ -67,14 +72,52 @@ function serializeStructuredContent(subTopics: string[], extraOrder: string[], s
   return blocks.join('\n\n')
 }
 
-export function ReflectionField({ state, call, topic, date, compact, onEditTopic }: {
-  state: Snapshot; call: Call; topic: ReflectionTopic; date: string; compact?: boolean; onEditTopic?: () => void
+export interface ReflectionFieldHandle {
+  getContent: () => string
+  flush: () => Promise<void>
+  focus: () => void
+}
+
+export function ReflectionField({ state, call, topic, date, compact, onEditTopic, registerHandle, onDraftChange, highlighted }: {
+  state: Snapshot
+  call: Call
+  topic: ReflectionTopic
+  date: string
+  compact?: boolean
+  onEditTopic?: () => void
+  registerHandle?: (topicId: string, handle: ReflectionFieldHandle | null) => void
+  onDraftChange?: (topicId: string, content: string) => void
+  highlighted?: boolean
 }) {
+  const articleRef = useRef<HTMLElement>(null)
   const entry = reflectionEntries(state).find(row => row.topicId === topic.id && row.dateKey === date)
   const writing = useWritingDraft({ value: { content: entry?.content ?? '' }, stamp: entry?.updatedAt ?? 0 }, async patch => {
     const saved = await call('saveReflectionEntry', { dateKey: date, topicId: topic.id, content: patch.content ?? '' }) as Journal
     return { value: { content: saved.content }, stamp: saved.updatedAt }
   })
+  const latestContentRef = useRef(writing.value.content)
+  latestContentRef.current = writing.value.content
+  const flushRef = useRef(writing.flush)
+  flushRef.current = writing.flush
+  const changeDraft = (nextContent: string, debounce = true) => {
+    latestContentRef.current = nextContent
+    onDraftChange?.(topic.id, nextContent)
+    writing.change({ content: nextContent }, debounce)
+  }
+  useEffect(() => {
+    if (!registerHandle) return
+    registerHandle(topic.id, {
+      getContent: () => latestContentRef.current,
+      flush: () => flushRef.current(),
+      focus: () => {
+        const node = articleRef.current
+        if (!node) return
+        node.scrollIntoView({ behavior: motionEnabled() ? 'smooth' : 'auto', block: 'center' })
+        node.querySelector<HTMLTextAreaElement>('textarea')?.focus()
+      },
+    })
+    return () => registerHandle(topic.id, null)
+  }, [registerHandle, topic.id])
   const filled = Boolean(writing.value.content.trim())
   const settled = state.docs.rewards.ledger.find(row => row.revokedAt === null && row.sourceKey === 'reflection:' + topic.id + ':' + date + ':custom')
   const prompt = parsePromptCue(topic.prompt.trim())
@@ -95,7 +138,7 @@ export function ReflectionField({ state, call, topic, date, compact, onEditTopic
     const nextContent = serializeStructuredContent(prompt.subTopics, parsed.extraOrder, nextSections, parsed.freeText)
     setStructured(nextParsed)
     setSyncedContent(nextContent)
-    writing.change({ content: nextContent })
+    changeDraft(nextContent)
   }
   const updateFreeText = (nextVal: string) => {
     if (!parsed) return
@@ -103,7 +146,7 @@ export function ReflectionField({ state, call, topic, date, compact, onEditTopic
     const nextContent = serializeStructuredContent(prompt.subTopics, parsed.extraOrder, parsed.sections, nextVal)
     setStructured(nextParsed)
     setSyncedContent(nextContent)
-    writing.change({ content: nextContent })
+    changeDraft(nextContent)
   }
 
   if (compact) {
@@ -120,7 +163,7 @@ export function ReflectionField({ state, call, topic, date, compact, onEditTopic
           <Icon name="check" className="size-3" />
           {settled ? '已计分' : '已记录'}
         </span> : <IconButton label={'标记已完成 ' + topic.name} title="标记已完成" className="!size-6 !min-h-6 !p-0" onClick={() => {
-          writing.change({ content: hasSubTopics ? `### ${prompt.subTopics[0]}\n今日已复盘` : '今日已复盘' }, false)
+          changeDraft(hasSubTopics ? `### ${prompt.subTopics[0]}\n今日已复盘` : '今日已复盘', false)
           void writing.flush()
         }}><span aria-hidden="true" className="size-3.5 shrink-0 rounded-full border-[1.5px] border-solid border-[var(--tb-checkbox-border)] transition-colors hover:border-[var(--tb-success)]" /></IconButton>}
       </div>
@@ -149,14 +192,14 @@ export function ReflectionField({ state, call, topic, date, compact, onEditTopic
         <Textarea aria-label={topic.name + ' 反思正文'} autoGrow rows={2} maxHeight={260}
           className="w-full min-w-0 !border-[var(--tb-border)] !bg-[var(--tb-surface)] !px-2.5 !py-1.5 !text-[13px] !leading-[1.55]"
           placeholder="写下今天的记录…" value={writing.value.content}
-          onChange={e => writing.change({ content: e.currentTarget.value })} onBlur={() => { void writing.flush() }} />
+          onChange={e => changeDraft(e.currentTarget.value)} onBlur={() => { void writing.flush() }} />
       </>}
       {writing.phase === 'error' && <WritingStatus {...writing} />}
     </article>
   }
 
-  return <article data-reflection-topic={topic.id}
-    className="grid min-w-0 gap-3 px-5 py-4 transition-colors duration-150">
+  return <article ref={articleRef} data-reflection-topic={topic.id} data-highlighted={highlighted || undefined}
+    className={'grid min-w-0 gap-3 px-5 py-4 transition-colors duration-150 ' + (highlighted ? 'bg-[var(--tb-warm-surface)]/35' : '')}>
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
         <span aria-hidden="true" className={'size-2 shrink-0 rounded-full ' + (filled ? 'bg-[var(--tb-success)]' : 'bg-[var(--tb-border-strong)]')} />
@@ -180,7 +223,7 @@ export function ReflectionField({ state, call, topic, date, compact, onEditTopic
           <Icon name="edit" className="size-3.5" />
         </IconButton>}
         {!filled && <IconButton label={'标记已完成 ' + topic.name} title="标记已完成" className="!size-6.5 !min-h-6.5 !p-0" onClick={() => {
-          writing.change({ content: hasSubTopics ? `### ${prompt.subTopics[0]}\n今日已复盘` : '今日已复盘' }, false)
+          changeDraft(hasSubTopics ? `### ${prompt.subTopics[0]}\n今日已复盘` : '今日已复盘', false)
           void writing.flush()
         }}><span aria-hidden="true" className="size-3.5 shrink-0 rounded-full border-[1.5px] border-solid border-[var(--tb-checkbox-border)] transition-colors hover:border-[var(--tb-success)]" /></IconButton>}
       </div>
@@ -220,7 +263,7 @@ export function ReflectionField({ state, call, topic, date, compact, onEditTopic
       <Textarea aria-label={topic.name + ' 反思正文'} autoGrow rows={2} maxHeight={420}
         className="w-full min-w-0 !rounded-[10px] !border-[var(--tb-border)] !bg-[var(--tb-surface-subtle)]/80 !px-3.5 !py-2.5 !text-[14px] !leading-[1.68] hover:!border-[var(--tb-border-strong)] focus:!bg-[var(--tb-surface)]"
         placeholder="写下今天的想法、观察或一件值得记住的事…" value={writing.value.content}
-        onChange={e => writing.change({ content: e.currentTarget.value })} onBlur={() => { void writing.flush() }} />
+        onChange={e => changeDraft(e.currentTarget.value)} onBlur={() => { void writing.flush() }} />
     </>}
     {(writing.phase === 'error' || writing.phase === 'saving' || writing.phase === 'saved') && <WritingStatus {...writing} />}
   </article>
@@ -339,9 +382,22 @@ function formatDate(date: string) {
 
 export function Reflections({ state, call, open, toast, focusTodayTick = 0 }: ViewProps & { focusTodayTick?: number }) {
   const [selection, setSelection] = useState<string>()
+  const [unansweredHint, setUnansweredHint] = useState(false)
+  const [footerBusy, setFooterBusy] = useState(false)
+  const [liveDrafts, setLiveDrafts] = useState<Record<string, string>>({})
+  const fieldHandles = useRef(new Map<string, ReflectionFieldHandle>())
+  const checkinRef = useRef<DailyCheckinController | null>(null)
   useEffect(() => {
     if (focusTodayTick > 0) setSelection(state.today)
   }, [focusTodayTick, state.today])
+  const registerHandle = useCallback((topicId: string, handle: ReflectionFieldHandle | null) => {
+    if (handle) fieldHandles.current.set(topicId, handle)
+    else fieldHandles.current.delete(topicId)
+  }, [])
+  const handleDraftChange = useCallback((topicId: string, content: string) => {
+    setLiveDrafts(prev => (prev[topicId] === content ? prev : { ...prev, [topicId]: content }))
+    if (content.trim()) setUnansweredHint(false)
+  }, [])
   const allTopics = state.docs.journals.reflectionTopics.filter(live)
   const topics = activeTopics(state)
   const topicSortable = useSortableList('topic:all', allTopics.map(t => t.id), nextIds => {
@@ -357,6 +413,11 @@ export function Reflections({ state, call, open, toast, focusTodayTick = 0 }: Vi
     if (!byDay.has(day)) byDay.set(day, [])
   }
   const selected = selection && byDay.has(selection) ? selection : state.today
+  useEffect(() => {
+    setUnansweredHint(false)
+    setLiveDrafts({})
+    setFooterBusy(false)
+  }, [selected])
   const months = new Map<string, string[]>()
   for (const date of [...byDay.keys()].filter(day => day !== state.today).sort().reverse()) appendGroup(months, date.slice(0, 7), date)
   const earned = state.docs.rewards.ledger.filter(row => row.revokedAt === null && row.dayKey === selected && row.sourceKey?.startsWith('reflection:'))
@@ -368,6 +429,54 @@ export function Reflections({ state, call, open, toast, focusTodayTick = 0 }: Vi
   const filledCountFor = (date: string) => new Set(
     byDay.get(date)?.filter(row => row.content.trim() && topics.some(topic => topic.id === row.topicId)).map(row => row.topicId)
   ).size
+
+  const liveContentForTopic = (topicId: string) => {
+    const handle = fieldHandles.current.get(topicId)
+    if (handle) return handle.getContent()
+    if (Object.hasOwn(liveDrafts, topicId)) return liveDrafts[topicId]!
+    return selectedEntries.find(row => row.topicId === topicId)?.content ?? ''
+  }
+
+  const liveAnsweredTopicCount = topics.filter(topic => liveContentForTopic(topic.id).trim().length > 0).length
+  const selectedIsToday = selected === state.today
+  const todayCompleted = isDailyReflectionCompleted(state.docs.journals, state.today)
+
+  const handleCompleteToday = async (allowSkipTopics = false) => {
+    if (footerBusy) return
+    const answered = topics.filter(topic => liveContentForTopic(topic.id).trim().length > 0).length
+    if (!allowSkipTopics && shouldWarnBeforeCompletingReflection(topics.length, answered, todayCompleted)) {
+      setFooterBusy(true)
+      try {
+        await checkinRef.current?.saveDraft()
+      } finally {
+        setFooterBusy(false)
+      }
+      setUnansweredHint(true)
+      return
+    }
+    setUnansweredHint(false)
+    setFooterBusy(true)
+    try {
+      await Promise.all([...fieldHandles.current.values()].map(handle => handle.flush()))
+      const draft = checkinRef.current?.getDraft() ?? { breathSeverity: null, aerobicMinutes: null, strengthDone: null }
+      await call('saveDailyCheckin', { dateKey: state.today, ...draft, complete: true })
+      toast?.(todayCompleted ? '已保存今日反思修改' : '已完成今日反思')
+    } catch { /* RPC wrapper displays toast */ }
+    finally { setFooterBusy(false) }
+  }
+
+  const handleSnoozeToday = () => {
+    if (footerBusy) return
+    setFooterBusy(true)
+    void call('snoozeReflection', { minutes: 30 })
+      .then(() => toast?.('已延后 30 分钟提醒（仅限今日）'), () => {})
+      .finally(() => setFooterBusy(false))
+  }
+
+  const jumpToFirstUnanswered = () => {
+    const target = topics.find(topic => !liveContentForTopic(topic.id).trim()) ?? topics[0]
+    if (target) fieldHandles.current.get(target.id)?.focus()
+  }
 
   const recent14 = Array.from({ length: 14 }, (_, i) => addDays(state.today, -(13 - i)))
 
@@ -486,7 +595,7 @@ export function Reflections({ state, call, open, toast, focusTodayTick = 0 }: Vi
 
       <div className="px-4 pt-3"><FocusSummary state={state} date={selected} /></div>
       <div className="border-0 border-b border-solid border-[var(--tb-border-subtle)]">
-        <DailyCheckinCard state={state} call={call} date={selected} toast={toast} />
+        <DailyCheckinCard state={state} call={call} date={selected} toast={toast} controllerRef={checkinRef} hideFooter />
       </div>
       {!shownTopics.length && !missing.length ? <div className="flex min-w-0 flex-wrap items-center justify-between gap-4 px-5 py-7">
         <div className="grid gap-1">
@@ -495,12 +604,107 @@ export function Reflections({ state, call, open, toast, focusTodayTick = 0 }: Vi
         </div>
         <Button tone="primary" onClick={() => open({ type: 'topic' })}><Icon name="plus" />新建主题</Button>
       </div> : <div className="min-w-0 [&>*+*]:border-0 [&>*+*]:border-t [&>*+*]:border-solid [&>*+*]:border-[var(--tb-border-subtle)]">
-        {shownTopics.map(topic => <ReflectionField key={selected + topic.id} {...{ state, call, topic }} date={selected} onEditTopic={() => open({ type: 'topic', id: topic.id })} />)}
+        {shownTopics.map((topic, index) => (
+          <ReflectionField
+            key={selected + topic.id}
+            {...{ state, call, topic }}
+            date={selected}
+            registerHandle={selectedIsToday ? registerHandle : undefined}
+            onDraftChange={selectedIsToday ? handleDraftChange : undefined}
+            highlighted={selectedIsToday && unansweredHint && index === 0}
+            onEditTopic={() => open({ type: 'topic', id: topic.id })}
+          />
+        ))}
         {missing.map(entry => <article key={entry.id} className="grid min-w-0 gap-2 px-5 py-4">
           <h3 className="m-0 text-[14.5px] font-semibold [overflow-wrap:anywhere]">{entry.title}</h3>
           <p className={muted + ' whitespace-pre-wrap [overflow-wrap:anywhere]'}>{entry.content}</p>
         </article>)}
       </div>}
+
+      {selectedIsToday && (
+        <footer
+          data-today-reflection-footer
+          className="grid min-w-0 gap-2.5 border-0 border-t border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/75 px-5 py-3.5"
+        >
+          {unansweredHint && (
+            <div
+              data-reflection-unanswered-hint
+              role="status"
+              className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-[9px] border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)]/80 px-3 py-2 text-[12.5px] text-[var(--tb-text)]"
+            >
+              <span className="flex min-w-0 items-center gap-1.5 font-medium">
+                <Icon name="alert" className="size-3.5 shrink-0 text-[var(--tb-warm)]" />
+                <span>还有 {topics.length} 个固定反思题未填，请先填写任意一题后再完成（口气与运动草稿已保留）。</span>
+              </span>
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <Button
+                  tone="neutral"
+                  data-jump-first-topic
+                  disabled={footerBusy}
+                  className="!min-h-7 !rounded-[7px] !px-2.5 !text-[12px]"
+                  onClick={jumpToFirstUnanswered}
+                >
+                  去填写反思题
+                </Button>
+                <Button
+                  tone="quiet"
+                  data-complete-skip-topics
+                  disabled={footerBusy}
+                  className="!min-h-7 !rounded-[7px] !px-2 !text-[12px]"
+                  onClick={() => void handleCompleteToday(true)}
+                >
+                  今天跳过固定题，直接完成
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <span
+                data-reflection-status={todayCompleted ? 'completed' : 'pending'}
+                className={'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-semibold ' +
+                  (todayCompleted
+                    ? 'bg-[var(--tb-success-surface)] text-[var(--tb-success)]'
+                    : 'bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]')}
+              >
+                <Icon name={todayCompleted ? 'check' : 'clock'} className="size-3.5" />
+                {todayCompleted ? '今日反思已完成（可随时修改）' : '今日反思待完成'}
+              </span>
+              {topics.length > 0 && (
+                <span
+                  data-reflection-topic-progress
+                  className="text-[12px] tabular-nums text-[var(--tb-muted)]"
+                >
+                  固定反思题已答 {liveAnsweredTopicCount}/{topics.length}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {!todayCompleted && (
+                <Button
+                  tone="neutral"
+                  data-snooze-reflection
+                  disabled={footerBusy}
+                  className="!min-h-8 !rounded-[8px] !px-3 !text-[12.5px]"
+                  onClick={handleSnoozeToday}
+                >
+                  稍后提醒
+                </Button>
+              )}
+              <Button
+                tone={todayCompleted ? 'neutral' : 'primary'}
+                data-complete-reflection
+                disabled={footerBusy}
+                className="!min-h-8 !rounded-[8px] !px-3.5 !text-[12.5px]"
+                onClick={() => void handleCompleteToday(false)}
+              >
+                {todayCompleted ? '保存修改' : '完成今日反思'}
+              </Button>
+            </div>
+          </div>
+        </footer>
+      )}
     </section>
   </div>
 }

@@ -84,23 +84,35 @@ export async function healthSmoke() {
   await until(() => mainJS('!!document.querySelector("[data-home-weekly-exercise]")'), 'home weekly exercise hint')
   await assertNoOverflow()
 
-  // Seed one reflection topic & one earlier day in the same week (if today is Monday, seed Tuesday isn't needed; pick another day in same Mon-Sun week)
+  // Seed two fixed reflection topics & one earlier day in the same week
   const today = dayKey(Date.now())
   const monday = weekMondayOf(today)
   const peerDay = today === monday ? addDays(monday, 1) : monday
-  await todoRpc('saveReflectionTopic', { name: '今日复盘', prompt: '今天最值得记住的一件事', points: 5 })
+  const topic1 = await todoRpc<{ id: string }>('saveReflectionTopic', { name: '今日复盘', prompt: '今天最值得记住的一件事', points: 5 })
+  await todoRpc('saveReflectionTopic', { name: '明日一句', prompt: '明天最想做好的一件事', points: 3 })
   await todoRpc('saveDailyCheckin', { dateKey: peerDay, breathSeverity: 0, aerobicMinutes: 60, strengthDone: true, complete: true })
 
   await until(() => mainJS('document.querySelector("[data-home-weekly-exercise]").textContent.includes("60 分")'), 'home hint shows 60 min')
   await screenshot('home-weekly-hint-dark')
 
-  // Open Reflections page via home hint CTA -> check unfilled vs 0/false, live preview, and completion
+  // Open Reflections page -> check unfilled vs 0/false, live preview, footer placement, and unanswered-topics guard
   await mainJS('document.querySelector("[data-domain=reflections]").click()')
   await until(() => mainJS('!!document.querySelector("[data-daily-checkin]")'), 'daily checkin card')
   assert.equal(await mainJS('document.querySelector("[data-breath-status]").dataset.breathStatus'), 'unfilled')
   assert.equal(await mainJS('document.querySelector("[data-aerobic-status]").dataset.aerobicStatus'), 'unfilled')
   assert.equal(await mainJS('document.querySelector("[data-strength-status]").dataset.strengthStatus'), 'unfilled')
   assert.equal(await mainJS('document.querySelector("[data-reflection-status]").dataset.reflectionStatus'), 'pending')
+
+  // Completion footer MUST sit below all fixed reflection topics.
+  const layoutOrder = await mainJS<{ footerTop: number; lastTopicBottom: number }>(`(() => {
+    const topics = [...document.querySelectorAll('[data-reflection-topic]')];
+    const footer = document.querySelector('[data-today-reflection-footer]');
+    return {
+      lastTopicBottom: topics.at(-1)?.getBoundingClientRect().bottom ?? -1,
+      footerTop: footer?.getBoundingClientRect().top ?? -1,
+    };
+  })()`)
+  assert(layoutOrder.lastTopicBottom > 0 && layoutOrder.footerTop >= layoutOrder.lastTopicBottom - 1, JSON.stringify(layoutOrder))
 
   // Select breath=0 ("无") -> clearly distinct from unfilled
   await mainJS('document.querySelector("[data-breath-level=\\"0\\"]").click()')
@@ -123,14 +135,36 @@ export async function healthSmoke() {
   const strengthNote = await mainJS<string>('document.querySelector("[data-weekly-strength-note]").textContent')
   assert(aerobicNote.includes('已达标') && !aerobicNote.includes('还差') && !aerobicNote.includes('-'), aerobicNote)
   assert(strengthNote.includes('已达标') && !strengthNote.includes('还差') && !strengthNote.includes('-'), strengthNote)
-  await screenshot('reflections-checkin-dark')
 
-  // Complete today's reflection explicitly
+  // Clicking complete with 0/2 fixed topics answered MUST warn inline, NOT complete today, keep health draft & snooze!
   await mainJS('document.querySelector("[data-complete-reflection]").click()')
-  await until(() => mainJS('document.querySelector("[data-reflection-status]").dataset.reflectionStatus === "completed"'), 'reflection completed')
+  await until(() => mainJS('!!document.querySelector("[data-reflection-unanswered-hint]")'), 'unanswered fixed topics hint')
+  assert.equal(await mainJS('document.querySelector("[data-reflection-status]").dataset.reflectionStatus'), 'pending')
+  assert.equal(await mainJS('!!document.querySelector("[data-snooze-reflection]")'), true)
+  assert.equal(await mainJS('!!document.querySelector("[data-complete-skip-topics]")'), true)
+  const draftBeforeTopic = (await snapshot()).docs.journals.dailyCheckins.find(c => c.dateKey === today)
+  assert(draftBeforeTopic && draftBeforeTopic.completedAt === null && draftBeforeTopic.breathSeverity === 0 && draftBeforeTopic.aerobicMinutes === 90 && draftBeforeTopic.strengthDone === true)
+  await screenshot('reflections-unanswered-warn-dark')
+
+  // Click "去填写反思题" -> focuses first topic's textarea; type a short answer WITHOUT blurring -> immediately click complete!
+  await mainJS('document.querySelector("[data-jump-first-topic]").click()')
+  await until(() => mainJS(`document.activeElement?.closest('[data-reflection-topic]')?.dataset.reflectionTopic === ${JSON.stringify(topic1.id)}`), 'focused first reflection topic textarea')
+  await mainJS(`(() => {
+    const field = document.activeElement;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, '好');
+    field.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+  })()`)
+  await until(() => mainJS('!document.querySelector("[data-reflection-unanswered-hint]")'), 'inline hint clears as soon as topic has text')
+  // Intentionally do NOT blur textarea before clicking complete to verify unblurred draft is flushed without data loss.
+  await mainJS('document.querySelector("[data-complete-reflection]").click()')
+  await until(() => mainJS('document.querySelector("[data-reflection-status]").dataset.reflectionStatus === "completed"'), 'reflection completed after answering 1/2 topics')
   const afterComplete = await snapshot()
   const todayRec = afterComplete.docs.journals.dailyCheckins.find(c => c.dateKey === today)
+  const savedTopic1 = afterComplete.docs.journals.entries.find(e => e.dateKey === today && e.topicId === topic1.id && e.deletedAt === null)
   assert(todayRec && todayRec.completedAt !== null && todayRec.breathSeverity === 0 && todayRec.aerobicMinutes === 90 && todayRec.strengthDone === true)
+  assert(savedTopic1 && savedTopic1.content.includes('好'), 'unblurred topic answer must be flushed and saved')
+  assert.equal(await mainJS(`document.querySelector('[data-reflection-date=${JSON.stringify(today)}]').textContent.includes('1/2')`), true)
+  await screenshot('reflections-checkin-dark')
 
   // Check narrow width + light theme (no horizontal overflow!)
   await mainJS('window.toolboxHost.updateSettings({ theme: "light" })')

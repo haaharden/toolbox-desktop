@@ -14,6 +14,7 @@ export function useWritingDraft<T extends object>(source: Revision<T>, save: (pa
   const sourceRef = useRef(source)
   const dirty = useRef<Partial<T>>({})
   const inflight = useRef<Partial<T> | null>(null)
+  const inflightPromise = useRef<Promise<void> | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const mounted = useRef(false)
   const saver = useRef(save)
@@ -24,9 +25,13 @@ export function useWritingDraft<T extends object>(source: Revision<T>, save: (pa
     if (mounted.current) setValue({ ...sourceRef.current.value, ...inflight.current, ...dirty.current })
   }, [])
 
-  const flush = useCallback(async function flush() {
+  const flush = useCallback(async function flush(): Promise<void> {
     clearTimeout(timer.current)
     timer.current = undefined
+    if (inflightPromise.current) {
+      await inflightPromise.current
+      if (Object.keys(dirty.current).length === 0) return
+    }
     if (inflight.current || Object.keys(dirty.current).length === 0) return
     const patch = dirty.current
     if ((Object.keys(patch) as (keyof T)[]).every(key => patch[key] === sourceRef.current.value[key])) {
@@ -42,20 +47,26 @@ export function useWritingDraft<T extends object>(source: Revision<T>, save: (pa
     dirty.current = {}
     inflight.current = patch
     if (mounted.current) { setPhase('saving'); setError('') }
-    try {
-      const saved = await saver.current(patch)
-      if (saved && saved.stamp >= sourceRef.current.stamp) sourceRef.current = saved
-    } catch (reason) {
-      dirty.current = { ...patch, ...dirty.current }
+    const run = (async () => {
+      try {
+        const saved = await saver.current(patch)
+        if (saved && saved.stamp >= sourceRef.current.stamp) sourceRef.current = saved
+      } catch (reason) {
+        dirty.current = { ...patch, ...dirty.current }
+        inflight.current = null
+        if (mounted.current) { setError(errorText(reason)); setPhase('error') }
+        return
+      }
       inflight.current = null
-      if (mounted.current) { setError(errorText(reason)); setPhase('error') }
-      return
-    }
-    inflight.current = null
-    updateValue()
+      updateValue()
+      if (!Object.keys(dirty.current).length && mounted.current) setPhase('saved')
+    })()
+    inflightPromise.current = run
+    await run
+    if (inflightPromise.current === run) inflightPromise.current = null
     if (Object.keys(dirty.current).length) {
-      if (!timer.current) void flush()
-    } else if (mounted.current) setPhase('saved')
+      await flush()
+    }
   }, [updateValue])
 
   useEffect(() => {

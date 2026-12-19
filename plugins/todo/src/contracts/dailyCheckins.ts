@@ -157,3 +157,11 @@ export function isDailyReflectionCompleted(journals: Documents['journals'], date
     row.content.trim() || row.title.trim() || row.mood || row.energyLevel !== null || row.tomorrowOneThing.trim(),
   ))
 }
+
+export function shouldWarnBeforeCompletingReflection(
+  activeTopicCount: number,
+  answeredTopicCount: number,
+  alreadyCompleted: boolean,
+): boolean {
+  return !alreadyCompleted && activeTopicCount > 0 && answeredTopicCount === 0
+}
