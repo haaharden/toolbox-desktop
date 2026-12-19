@@ -13,6 +13,7 @@ interface Fixture extends MergeCase {
   journals: MergeCase
   todos: MergeCase
   reflectionReminderCases?: (MergeCase & { name: string })[]
+  cases?: (MergeCase & { name: string })[]
   ledgerSeries: { idPrefix: string; idDigits: number; entry: object; left: number[]; right: number[]; expected: number[] }
   expectedBalance: number
   deliveryOrder: { earlier: unknown; later: unknown; undo: unknown; expected: unknown; expectedBalance: number }
@@ -42,7 +43,7 @@ function expand(fixture: Fixture, key: keyof MergeCase) {
 }
 
 describe('shared mobile/Desktop Todo goldens', () => {
-  it('runs all nine checked-in JSON fixtures', () => expect(names).toHaveLength(9))
+  it('runs all ten checked-in JSON fixtures', () => expect(names).toHaveLength(10))
   it.each(names)('%s', name => {
     const fixture: Fixture = JSON.parse(readFileSync(new URL(name, directory), 'utf8'))
     const now = fixture.nowMs
@@ -55,6 +56,9 @@ describe('shared mobile/Desktop Todo goldens', () => {
         expect(docs.todos.completions.some(e=>e.todoId==='parent' && !e.revokedAt)).toBe(true)
         expect(docs.todos.todos.find(item => item.id === fixture.manualToggleId)?.reminder?.nextAt).toBe(fixture.expectedNextAt)
       }
+    } else if (name === 'daily-reflection-checkins.json') {
+      check('journals', fixture.journals, now)
+      for (const subcase of fixture.cases ?? []) check('journals', subcase, now)
     } else if (name === 'ergonomic-fields-merge.json' || name === 'custom-points-reflections.json') {
       for (const key of ['todos', 'journals'] as const) check(key, fixture[key], now)
       for (const reminderCase of fixture.reflectionReminderCases ?? []) check('journals', reminderCase, now)

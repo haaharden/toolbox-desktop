@@ -1,4 +1,5 @@
 import { addDays, nextOccurrence, wallToEpoch } from '../dates'
+import { effectiveReflectionReminderTime, isDailyReflectionCompleted } from '../contracts/dailyCheckins'
 import { live } from '../model'
 import type { Documents, DueAlerts, Habit, Settings, Todo } from '../model'
 import { habitDueOn } from './state'
@@ -23,25 +24,27 @@ function habitReminderAt(date: string, zone: string, settings: Settings) {
 export function reflectionStatus(journals: Documents['journals'], date: string) {
   const topics = journals.reflectionTopics.filter(topic => live(topic) && !topic.archived)
   const todayEntries = journals.entries.filter(row => live(row) && row.dateKey === date)
+  const complete = isDailyReflectionCompleted(journals, date)
   if (topics.length > 0) {
     const filledIds = new Set(
       todayEntries.filter(row => row.topicId !== null && row.content.trim().length > 0).map(row => row.topicId)
     )
     const filledCount = topics.filter(topic => filledIds.has(topic.id)).length
-    const pendingCount = topics.length - filledCount
-    return { complete: pendingCount === 0, pendingCount, totalCount: topics.length }
+    const pendingCount = complete ? 0 : topics.length - filledCount
+    return { complete, pendingCount, totalCount: topics.length }
   }
-  const hasAny = todayEntries.some(row => Boolean(
-    row.content.trim() || row.title.trim() || row.mood || row.energyLevel !== null || row.tomorrowOneThing.trim()
-  ))
-  return { complete: hasAny, pendingCount: 0, totalCount: 0 }
+  return { complete, pendingCount: 0, totalCount: 0 }
 }
 
 function reflectionReminderAt(journals: Documents['journals'], settings: Settings, date: string, zone: string) {
-  const time = journals.reflectionReminderTime
-  if (!time || settings.reflectionRemindedOn === date) return null
+  const time = effectiveReflectionReminderTime(journals)
+  if (!time) return null
   const status = reflectionStatus(journals, date)
   if (status.complete) return null
+  if (settings.reflectionSnoozeDate === date && settings.reflectionSnoozeUntil !== null) {
+    return { at: settings.reflectionSnoozeUntil, date, time, pendingCount: status.pendingCount, totalCount: status.totalCount }
+  }
+  if (settings.reflectionRemindedOn === date) return null
   const at = wallToEpoch(date, time, zone)
   return at === null ? null : { at, date, time, pendingCount: status.pendingCount, totalCount: status.totalCount }
 }

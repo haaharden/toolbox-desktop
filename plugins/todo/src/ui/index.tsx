@@ -225,6 +225,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
   const [range, setRange] = useState<TaskRange>('today')
   const [planSelected, setPlanSelected] = useState('')
   const [thoughtSelected, setThoughtSelected] = useState('')
+  const [reflectionFocusTick, setReflectionFocusTick] = useState(0)
   const [editor, setEditor] = useState<Editor>()
   const [drawer, setDrawer] = useState<DrawerTarget | null>(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -368,6 +369,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
       closeDrawer()
       setPaletteOpen(false)
       choose(target.domain as Domain)
+      if (target.domain === 'reflections') setReflectionFocusTick(v => v + 1)
     }
     if (target.range === 'today' || target.range === 'week' || target.range === 'future') {
       setRange(target.range)
@@ -565,8 +567,53 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
         </Button>
       </Card>}
       {!error && !state && <p role="status" className="text-sm text-[var(--tb-muted)]">正在读取待办…</p>}
+      {state && state.dueAlerts.reflection && !state.settings.tasksFolded && domain !== 'reflections' && (
+        <div
+          data-reflection-due-banner
+          role="region"
+          aria-label="今晚反思提醒"
+          className="mb-3.5 flex min-w-0 flex-wrap items-center justify-between gap-2.5 rounded-[11px] border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)]/80 px-3.5 py-2.5 text-[13px] text-[var(--tb-text)]"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <Icon name="bell" className="size-4 shrink-0 text-[var(--tb-warm)]" />
+            <span className="font-medium">
+              今日反思待完成（{state.dueAlerts.reflection.time}）
+            </span>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            <Button
+              tone="primary"
+              data-banner-open-reflection
+              className="!min-h-7 !rounded-[7px] !px-2.5 !text-[12px]"
+              onClick={() => {
+                setReflectionFocusTick(v => v + 1)
+                choose('reflections')
+              }}
+            >
+              立即填写今日反思
+            </Button>
+            <Button
+              tone="neutral"
+              data-banner-snooze-reflection
+              className="!min-h-7 !rounded-[7px] !px-2.5 !text-[12px]"
+              onClick={() => void call('snoozeReflection', { minutes: 30 }).then(() => toast('已延后 30 分钟提醒（仅限今日）'), () => {})}
+            >
+              稍后提醒
+            </Button>
+            <Button
+              tone="quiet"
+              data-banner-dismiss-reflection
+              className="!min-h-7 !rounded-[7px] !px-2 !text-[12px]"
+              onClick={() => void call('dismissAlert', { kind: 'reflection' })}
+            >
+              知道了
+            </Button>
+          </div>
+        </div>
+      )}
       {state && domain === 'tasks' && <Tasks {...{ state, call, input, toast, draft, range, focusRequest }} open={setEditor} openDrawer={setDrawer}
-        onRange={setRange} onDraft={setDraft} selection={quickReminder} onReminder={setQuickReminder} manageReflections={() => choose('reflections')} manageRules={() => choose('points')} />}
+        onRange={setRange} onDraft={setDraft} selection={quickReminder} onReminder={setQuickReminder}
+        manageReflections={() => { setReflectionFocusTick(v => v + 1); choose('reflections') }} manageRules={() => choose('points')} />}
       {state && domain === 'focus' && <FocusPage {...{ state, call, toast }} />}
       {state && domain === 'plans' && <Plans {...{ state, call, toast }} hideFocus={confirmed === 'work'} selected={planSelected} onSelect={setPlanSelected} open={setEditor} openDrawer={setDrawer} />}
       {domain === 'plans' && moveNotice && !drawer && !editor && !paletteOpen &&
@@ -574,7 +621,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
           {moveNotice.message}
         </div>}
       {state && domain === 'meals' && <Meals invoke={invoke} onEvent={onEvent} toast={toast} />}
-      {state && domain === 'reflections' && <Reflections {...{ state, call, toast }} open={setEditor} />}
+      {state && domain === 'reflections' && <Reflections {...{ state, call, toast }} focusTodayTick={reflectionFocusTick} open={setEditor} />}
       {state && domain === 'thinking' && <Thinking {...{ state, call, toast }} open={setEditor} selected={thoughtSelected} onSelect={setThoughtSelected} />}
       {state && domain === 'articles' && <Articles invoke={invoke} onEvent={onEvent} toast={toast} />}
       {state && domain === 'points' && <Points {...{ state, call, toast }} open={setEditor} />}

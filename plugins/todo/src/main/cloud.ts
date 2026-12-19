@@ -1,4 +1,5 @@
 import type { CloudAdapter } from '@toolbox/sdk'
+import { effectiveReflectionReminderTime, isDailyReflectionCompleted } from '../contracts/dailyCheckins'
 import { dayKey, wallToEpoch } from '../dates'
 import { decodeDocument, focusDocument, record } from '../model'
 import type { Documents } from '../model'
@@ -79,9 +80,15 @@ export function todoScope(id: Scope, service: TodoService): CloudAdapter {
             const at = wallToEpoch(today, time, service.zone)
             return at !== null && at > now
           }
-          if (draft.journals.reflectionReminderTime !== next.journals.reflectionReminderTime &&
-            isFutureToday(next.journals.reflectionReminderTime)) {
+          const prevReminder = effectiveReflectionReminderTime(draft.journals)
+          const nextReminder = effectiveReflectionReminderTime(next.journals)
+          if (isDailyReflectionCompleted(next.journals, today) || !nextReminder) {
+            settings.reflectionSnoozeDate = null
+            settings.reflectionSnoozeUntil = null
+          } else if (prevReminder !== nextReminder && isFutureToday(nextReminder)) {
             settings.reflectionRemindedOn = null
+            settings.reflectionSnoozeDate = null
+            settings.reflectionSnoozeUntil = null
           }
           const previous = new Map(draft.todos.habits.map(h => [h.id, h.reminderTime]))
           for (const h of next.todos.habits) {

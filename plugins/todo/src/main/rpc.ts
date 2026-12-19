@@ -11,7 +11,8 @@ import { awardPoints, manualEarn, redeem, revoke } from './rewards'
 import { roundCommand } from './focusRounds'
 import { running } from '../contracts/focus'
 import { rolloverFocus, stopFocus } from './focus'
-import { saveReflection } from './reflections'
+import { saveDailyCheckin, saveReflection } from './reflections'
+import type { DailyCheckinPatch } from './reflections'
 import { active, checkHabit, migrateLegacy, postpone, sendPlanToTodayTodo, setPlanDone, toggleTodo } from './state'
 import type { TodoService } from './service'
 import { categoryEffectiveTs, effectiveTs, memoEffectiveTs, monotonicTs, todoEffectiveTs } from './timestamps'
@@ -580,6 +581,56 @@ export function handlers(service: TodoService) {
       const existing = docs.journals.entries.find(row => live(row) && row.dateKey === date && row.topicId === topic.id)
       return existing?.content.trim() ? existing : saveReflection(docs, topic, date, '今日已复盘', now)
     }),
+    saveDailyCheckin: (value: unknown) => service.change((docs, settings, now) => {
+      const p = args(value)
+      const date = dateKey(p.dateKey ?? dayKey(now, service.zone))
+      const patch: DailyCheckinPatch = {}
+      if (Object.hasOwn(p, 'breathSeverity')) {
+        if (p.breathSeverity === null) patch.breathSeverity = null
+        else {
+          const level = integer(p.breathSeverity, '口气严重程度')
+          if (level < 0 || level > 4) throw new Error('口气严重程度需在 0 至 4 之间')
+          patch.breathSeverity = level
+        }
+      }
+      if (Object.hasOwn(p, 'aerobicMinutes')) {
+        if (p.aerobicMinutes === null) patch.aerobicMinutes = null
+        else {
+          const mins = integer(p.aerobicMinutes, '有氧分钟')
+          if (mins < 0 || mins > 1440) throw new Error('有氧分钟需在 0 至 1440 之间')
+          patch.aerobicMinutes = mins
+        }
+      }
+      if (Object.hasOwn(p, 'strengthDone')) {
+        if (p.strengthDone === null) patch.strengthDone = null
+        else patch.strengthDone = boolean(p.strengthDone, '力量训练')
+      }
+      if (p.complete === true) patch.complete = true
+      if (Array.isArray(p.entries)) {
+        for (const raw of p.entries) {
+          const item = args(raw)
+          const topic = active(docs.journals.reflectionTopics, string(item.topicId, '主题 ID'))
+          saveReflection(docs, topic, date, normalizeText(string(item.content, '正文')), now)
+        }
+      }
+      const saved = saveDailyCheckin(docs, date, patch, now)
+      if (saved.completedAt !== null && date === dayKey(now, service.zone)) {
+        settings.reflectionRemindedOn = date
+        settings.reflectionSnoozeDate = null
+        settings.reflectionSnoozeUntil = null
+      }
+      return saved
+    }),
+    snoozeReflection: (value?: unknown) => {
+      const p = args(value)
+      const minutes = p.minutes === undefined ? 30 : integer(p.minutes, '延后分钟')
+      return service.snoozeReflection(minutes)
+    },
+    sedentaryAction: (value: unknown) => {
+      const p = args(value)
+      const action = enumOf('startRest', 'finishRest', 'snooze', 'markActive')(p.action)
+      service.sedentaryAction(action)
+    },
     saveRule: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
       const patch = fields(p, ['id', 'name', 'points', 'triggerKind', 'enabled', 'dailyLimit', 'iconKey', 'todoScope',
@@ -613,7 +664,7 @@ export function handlers(service: TodoService) {
     revoke: (value: unknown) => service.change((docs, _settings, now) => revoke(docs.rewards, row => row.id === id(args(value)), now)),
     configure: (value: unknown) => {
       const p = args(value)
-      return service.configure(fields(p, ['showDone', 'tasksFolded', 'lifeOnly', 'reflectionReminderTime']) as Partial<Settings>)
+      return service.configure(fields(p, ['showDone', 'tasksFolded', 'lifeOnly', 'reflectionReminderTime', 'sedentary']) as Partial<Settings>)
     },
     sync: () => service.syncNow(),
   } satisfies DesktopPluginMain['rpc']

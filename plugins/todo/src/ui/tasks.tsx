@@ -6,6 +6,7 @@ import { live } from '../model'
 import type { Snapshot, Todo } from '../model'
 import { DragGrip, DropLine, useSortableList } from './dnd'
 import { Icon } from './icons'
+import { WeeklyExerciseHint } from './dailyCheckin'
 import { FocusWidget } from './focusTimer'
 import { QuickPoints } from './quickPoints'
 import { TodayReflections } from './reflections'
@@ -669,6 +670,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
       {range === 'today' && <aside className="grid min-w-0 gap-3.5">
         <FocusWidget {...{ state, call }} />
         {!tasksFolded && <QuickPoints {...{ state, call, open, toast, manageRules }} />}
+        {!tasksFolded && <WeeklyExerciseHint state={state} onOpenReflection={manageReflections} />}
         {!tasksFolded && <div className="grid min-w-0 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-3.5 shadow-[var(--tb-shadow-sm)]">
           <TodayReflections {...{ state, call, open, toast }} manage={manageReflections} />
         </div>}

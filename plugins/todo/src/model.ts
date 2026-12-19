@@ -1,3 +1,5 @@
+import type { SedentaryStatus } from '@toolbox/sdk'
+
 export type Extensions = Record<string, unknown>
 export type Decoder<T> = (value: unknown, path?: string, knownOnly?: boolean) => T
 export type Decoded<D> = D extends Decoder<infer T> ? T : never
@@ -116,6 +118,13 @@ export const moodLabels = { fulfilled: '充实', calm: '平静', happy: '开心'
 export const journal = timestamped({ dateKey: string, title: text, content: text, mood: optional(enumOf(...moods)),
   energyLevel: optional((v, p) => Math.max(1, Math.min(5, integer(v, p)))), tomorrowOneThing: text, topicId: nullableString })
 export const reflectionTopic = timestamped({ name: string, prompt: text, points: zero, order: zero, archived: flag })
+export const dailyCheckin = timestamped({
+  dateKey: string,
+  breathSeverity: optional((v, p) => Math.max(0, Math.min(4, integer(v, p)))),
+  aerobicMinutes: optional((v, p) => Math.max(0, Math.min(2147483647, integer(v, p)))),
+  strengthDone: optional(boolean),
+  completedAt: nullableInt,
+})
 export const triggers = ['manual_action', 'todo_complete', 'habit_checkin', 'plan_complete', 'phone_usage'] as const
 export const todoScopes = ['any', 'top_level', 'subtask', 'pinned'] as const
 export const planScopes = ['any', 'top_level', 'subplan'] as const
@@ -187,6 +196,7 @@ export const documents = {
     plans: unique(plan), stageFocus: defaultTo(stageFocus, () => stageFocus({})), inboxCollapsed: flag, memoLastTidiedAt: nullableInt }),
   thoughts: object({ version: version(1), thoughts: unique(thought) }),
   journals: object({ version: version(1), entries: unique(journal), reflectionTopics: unique(reflectionTopic),
+    dailyCheckins: unique(dailyCheckin),
     reflectionReminderTime: nullableString, reflectionReminderUpdatedAt: zero }),
   rewards: object({ version: version(1), rules: unique(rewardRule), rewards: unique(rewardItem), ledger: unique(ledgerEntry), settledUsageDays: dates }),
 }
@@ -199,6 +209,7 @@ export type Reminder = Decoded<typeof reminder>
 export type Thought = Decoded<typeof thought>
 export type Journal = Decoded<typeof journal>
 export type ReflectionTopic = Decoded<typeof reflectionTopic>
+export type DailyReflectionCheckin = Decoded<typeof dailyCheckin>
 export type RewardRule = Decoded<typeof rewardRule>
 export type RewardItem = Decoded<typeof rewardItem>
 export type LedgerEntry = Decoded<typeof ledgerEntry>
@@ -217,10 +228,14 @@ export interface Settings {
   habitRemindedOn: Record<string, string>
   reflectionReminderTime: string | null
   reflectionRemindedOn: string | null
+  reflectionSnoozeDate: string | null
+  reflectionSnoozeUntil: number | null
   morningResetDate: string | null
+  sedentary: Decoded<typeof sedentaryLocal>
   focusLocal: Decoded<typeof focusLocal>
   focusTracker: Decoded<typeof focusTracker>
 }
+const sedentaryLocal = object({ enabled: yes, intervalMinutes: defaultTo(bounded(10, 180), 50) })
 const focusLocal = object({ lastMinutes: defaultTo(optional(bounded(1,720)), 25), restrict: flag, ai: flag,
   paid: array(string), lastResult: optional(object({ id: string, points: integer, at: timestamp })),
   guardX: yes, guardBilibili: yes, guardKeywords: array(string) })
@@ -230,7 +245,9 @@ export const settingsDecoder: Decoder<Settings> = (v, p) => object({ tasksFolded
   collapsedTasks: dates, habitRemindedOn: defaultTo((value, path) => Object.fromEntries(
     Object.entries(record(value, path)).map(([id, day]) => [id, string(day, path)])), () => ({})),
   reflectionReminderTime: nullableString, reflectionRemindedOn: nullableString,
+  reflectionSnoozeDate: nullableString, reflectionSnoozeUntil: nullableInt,
   morningResetDate: nullableString,
+  sedentary: defaultTo(sedentaryLocal, () => sedentaryLocal({})),
   focusLocal: defaultTo(focusLocal, () => focusLocal({})),
   focusTracker: defaultTo(focusTracker, () => focusTracker({})) })(v, p, true)
 export interface DueAlerts {
@@ -241,4 +258,5 @@ export interface DueAlerts {
 export interface Snapshot {
   docs: Documents; settings: Settings; canUndo: boolean; focusSync?: boolean
   today: string; quickAdd: number; revision: number; focusHudHidden: boolean; dueAlerts: DueAlerts
+  sedentaryStatus?: SedentaryStatus | null
 }

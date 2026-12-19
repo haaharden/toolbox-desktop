@@ -1,0 +1,203 @@
+import assert from 'node:assert/strict'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { app, BrowserWindow } from 'electron'
+import { launch } from '../../apps/host/src/main/host'
+import { silent } from '../../apps/host/src/main/runMode'
+import { addDays, dayKey } from '../../plugins/todo/src/dates'
+import { weekMondayOf } from '../../plugins/todo/src/contracts/dailyCheckins'
+import type { Snapshot } from '../../plugins/todo/src/model'
+import { assertSilent } from './silentWindows'
+
+async function until(check: () => unknown | Promise<unknown>, label: string, timeoutMs = 8000) {
+  const start = Date.now()
+  while (Date.now() - start < timeoutMs) {
+    if (await check()) return
+    await delay(40)
+  }
+  assert.fail('Health smoke timed out: ' + label)
+}
+
+export async function healthSmoke() {
+  process.env.TOOLBOX_DISABLE_OS_NOTIFICATIONS = '1'
+  const data = join(import.meta.dirname, 'health-userdata')
+  const pluginData = join(data, 'plugins', 'todo', 'data')
+  mkdirSync(pluginData, { recursive: true })
+  writeFileSync(join(data, 'settings.json'), JSON.stringify({ theme: 'dark', accelerator: 'Ctrl+Alt+Shift+F7' }))
+  app.setPath('userData', data)
+  app.setPath('sessionData', data)
+
+  let fakeNow = Date.now()
+  let fakeIdleSec = 0
+
+  const host = await launch(undefined, undefined, {
+    healthPrompt: {
+      clock: () => fakeNow,
+      getSystemIdleTime: () => fakeIdleSec,
+      pollMs: 50,
+      restMs: 800,
+      snoozeMs: 300,
+      maxFocusDelayMs: 600,
+      sleepGapMs: null,
+    },
+  })
+  assert(host)
+  const main = host.win.window
+  main.webContents.setBackgroundThrottling(false)
+  const errors: string[] = []
+  main.webContents.on('console-message', ({ level, message }) => { if (level === 'error') errors.push(message) })
+  const mainJS = <T = unknown>(script: string) => main.webContents.executeJavaScript(script) as Promise<T>
+  const painted = () => mainJS('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
+  const activeTodo = () => {
+    const plugin = host.manager.list().find(item => item.id === 'todo' && item.status === 'active')
+    assert(plugin)
+    return plugin
+  }
+  const todoRpc = <T = unknown>(method: string, payload?: unknown) => {
+    const plugin = activeTodo()
+    return host.manager.invoke(plugin.id, plugin.revision, method, payload) as Promise<T>
+  }
+  const snapshot = () => todoRpc<Snapshot>('state')
+
+  const screenshot = async (filename: string, target: BrowserWindow = main) => {
+    const out = process.env.TOOLBOX_SMOKE_SCREENSHOT_DIR
+    if (!out) return
+    mkdirSync(out, { recursive: true })
+    await target.webContents.executeJavaScript('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))')
+    await delay(160)
+    const image = await target.webContents.capturePage()
+    assert(!image.isEmpty(), filename)
+    writeFileSync(join(out, filename + '.png'), image.toPNG())
+    console.log('Captured', filename, image.getSize())
+  }
+
+  async function assertNoOverflow() {
+    const widths = await mainJS<{ name: string; excess: number }[]>(
+      `['html', 'main', '[data-desk-todo]', '[data-todo-workspace]']
+        .flatMap(name => [...document.querySelectorAll(name)].map(node => ({ name, excess: node.scrollWidth - node.clientWidth })));`,
+    )
+    assert(widths.every(({ excess }) => excess === 0), JSON.stringify(widths))
+  }
+
+  main.setSize(1280, 760)
+  await until(() => mainJS('!!document.querySelector("[data-home-weekly-exercise]")'), 'home weekly exercise hint')
+  await assertNoOverflow()
+
+  // Seed one reflection topic & one earlier day in the same week (if today is Monday, seed Tuesday isn't needed; pick another day in same Mon-Sun week)
+  const today = dayKey(Date.now())
+  const monday = weekMondayOf(today)
+  const peerDay = today === monday ? addDays(monday, 1) : monday
+  await todoRpc('saveReflectionTopic', { name: '今日复盘', prompt: '今天最值得记住的一件事', points: 5 })
+  await todoRpc('saveDailyCheckin', { dateKey: peerDay, breathSeverity: 0, aerobicMinutes: 60, strengthDone: true, complete: true })
+
+  await until(() => mainJS('document.querySelector("[data-home-weekly-exercise]").textContent.includes("60 分")'), 'home hint shows 60 min')
+  await screenshot('home-weekly-hint-dark')
+
+  // Open Reflections page via home hint CTA -> check unfilled vs 0/false, live preview, and completion
+  await mainJS('document.querySelector("[data-domain=reflections]").click()')
+  await until(() => mainJS('!!document.querySelector("[data-daily-checkin]")'), 'daily checkin card')
+  assert.equal(await mainJS('document.querySelector("[data-breath-status]").dataset.breathStatus'), 'unfilled')
+  assert.equal(await mainJS('document.querySelector("[data-aerobic-status]").dataset.aerobicStatus'), 'unfilled')
+  assert.equal(await mainJS('document.querySelector("[data-strength-status]").dataset.strengthStatus'), 'unfilled')
+  assert.equal(await mainJS('document.querySelector("[data-reflection-status]").dataset.reflectionStatus'), 'pending')
+
+  // Select breath=0 ("无") -> clearly distinct from unfilled
+  await mainJS('document.querySelector("[data-breath-level=\\"0\\"]").click()')
+  await until(() => mainJS('document.querySelector("[data-breath-status]").dataset.breathStatus === "0"'), 'breath status 0')
+
+  // Set aerobic = 0 first, then +30, +30, +30 -> 90 min -> week total 60 + 90 = 150 (met!)
+  await mainJS('document.querySelector("[data-aerobic-zero]").click()')
+  await until(() => mainJS('document.querySelector("[data-aerobic-status]").dataset.aerobicStatus === "0"'), 'aerobic 0')
+  await mainJS('document.querySelector("[data-aerobic-inc-30]").click()')
+  await until(() => mainJS('document.querySelector("[data-aerobic-status]").dataset.aerobicStatus === "30"'), 'aerobic 30')
+  await mainJS('document.querySelector("[data-aerobic-inc-30]").click()')
+  await until(() => mainJS('document.querySelector("[data-aerobic-status]").dataset.aerobicStatus === "60"'), 'aerobic 60')
+  await mainJS('document.querySelector("[data-aerobic-inc-30]").click()')
+  await until(() => mainJS('document.querySelector("[data-aerobic-status]").dataset.aerobicStatus === "90"'), 'aerobic 90')
+
+  // Select strength = true -> week total 2 -> both met!
+  await mainJS('document.querySelector("[data-strength-option=\\"true\\"]").click()')
+  await until(() => mainJS('!!document.querySelector("[data-weekly-both-met]")'), 'weekly both met badge')
+  const aerobicNote = await mainJS<string>('document.querySelector("[data-weekly-aerobic-note]").textContent')
+  const strengthNote = await mainJS<string>('document.querySelector("[data-weekly-strength-note]").textContent')
+  assert(aerobicNote.includes('已达标') && !aerobicNote.includes('还差') && !aerobicNote.includes('-'), aerobicNote)
+  assert(strengthNote.includes('已达标') && !strengthNote.includes('还差') && !strengthNote.includes('-'), strengthNote)
+  await screenshot('reflections-checkin-dark')
+
+  // Complete today's reflection explicitly
+  await mainJS('document.querySelector("[data-complete-reflection]").click()')
+  await until(() => mainJS('document.querySelector("[data-reflection-status]").dataset.reflectionStatus === "completed"'), 'reflection completed')
+  const afterComplete = await snapshot()
+  const todayRec = afterComplete.docs.journals.dailyCheckins.find(c => c.dateKey === today)
+  assert(todayRec && todayRec.completedAt !== null && todayRec.breathSeverity === 0 && todayRec.aerobicMinutes === 90 && todayRec.strengthDone === true)
+
+  // Check narrow width + light theme (no horizontal overflow!)
+  await mainJS('window.toolboxHost.updateSettings({ theme: "light" })')
+  await until(() => mainJS('document.documentElement.dataset.theme === "light"'), 'light theme')
+  main.setSize(560, 760)
+  await painted()
+  await assertNoOverflow()
+  await screenshot('reflections-narrow-light')
+  main.setSize(1280, 760)
+  await mainJS('window.toolboxHost.updateSettings({ theme: "dark" })')
+  await until(() => mainJS('document.documentElement.dataset.theme === "dark"'), 'dark theme restored')
+
+  // Work mode hides home weekly hint and reflections
+  await todoRpc('configure', { tasksFolded: true })
+  await mainJS('document.querySelector("[data-domain=focus]").click()')
+  await until(() => mainJS('!!document.querySelector("[data-sedentary-card]")'), 'sedentary card visible in work mode')
+  assert.equal((await snapshot()).docs.journals.dailyCheckins.length, 0)
+  await todoRpc('configure', { tasksFolded: false })
+  await screenshot('focus-sedentary-dark')
+
+  // Anti-sedentary reminder flow via offscreen HealthPromptWindow
+  const getHealthWin = () => BrowserWindow.getAllWindows().find(w => w !== main && (silent ? !w.webContents.isLoading() : w.isVisible()))
+  async function waitHealthPrompt(expectedKind: string) {
+    await until(async () => {
+      const w = getHealthWin()
+      return w && await w.webContents.executeJavaScript(`document.querySelector("[data-health-prompt]")?.dataset.healthPrompt === ${JSON.stringify(expectedKind)}`)
+    }, 'health prompt ' + expectedKind)
+    const w = getHealthWin()!
+    if (silent) assertSilent(w)
+    return w
+  }
+
+  // Advance fake clock by 50 minutes -> triggers sedentary prompt without stealing focus!
+  fakeNow += 50 * 60_000
+  host.healthPrompt.evaluate()
+  let promptWin = await waitHealthPrompt('sedentary')
+  assert.equal(promptWin.isFocusable(), false, 'health prompt must not be focusable / steal keyboard focus')
+  await screenshot('prompt-sedentary-dark', promptWin)
+
+  // Click "5 分钟后" -> closes prompt, then advances fake clock -> re-opens!
+  await promptWin.webContents.executeJavaScript('setTimeout(() => document.querySelector("[data-sedentary-snooze]").click(), 0)')
+  await until(() => promptWin.isDestroyed(), 'sedentary prompt closed after snooze')
+  fakeNow += 400
+  host.healthPrompt.evaluate()
+  promptWin = await waitHealthPrompt('sedentary')
+
+  // Click "开始休息 3 分钟" -> transitions to live countdown, then finishes to rest_done!
+  await promptWin.webContents.executeJavaScript('setTimeout(() => document.querySelector("[data-sedentary-rest]").click(), 0)')
+  promptWin = await waitHealthPrompt('sedentary-resting')
+  assert.match(await promptWin.webContents.executeJavaScript('document.querySelector("[data-sedentary-countdown]").textContent'), /^\d{2}:\d{2}$/)
+
+  fakeNow += 900
+  fakeIdleSec = 180 // simulate user stepped away during rest
+  host.healthPrompt.evaluate()
+  promptWin = await waitHealthPrompt('sedentary-rest-done')
+  assert(await promptWin.webContents.executeJavaScript('document.querySelector("[data-health-title]").textContent.includes("休息完成")'))
+
+  fakeIdleSec = 0
+  await promptWin.webContents.executeJavaScript('setTimeout(() => document.querySelector("[data-sedentary-finish-rest]").click(), 0)')
+  await until(() => promptWin.isDestroyed(), 'rest done closed and sitting reset')
+
+  // Toggle sedentary off via Focus page UI
+  await mainJS('document.querySelector("[data-sedentary-toggle]").click()')
+  await until(() => mainJS('document.querySelector("[data-sedentary-status]").textContent.includes("已关闭")'), 'sedentary disabled')
+  assert.equal((await snapshot()).settings.sedentary.enabled, false)
+
+  assert.deepEqual(errors, [])
+  console.log('Health & Daily Reflection | offscreen weekly progress, breath/exercise checkin, completion, privacy, and non-focus-stealing sedentary prompt passed')
+  app.quit()
+}

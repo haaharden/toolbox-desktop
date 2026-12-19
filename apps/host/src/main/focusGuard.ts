@@ -36,6 +36,7 @@ export interface FocusGuardOptions {
   pollMs?: number
   recheckDelayMs?: number
   clock?: () => number
+  onPromptStateChange?: (open: boolean) => void
 }
 
 export class FocusGuard {
@@ -44,6 +45,7 @@ export class FocusGuard {
   private readonly pollMs: number
   private readonly recheckDelayMs: number
   private readonly clock: () => number
+  private readonly onPromptStateChange?: (open: boolean) => void
   private readonly machine = new GuardStateMachine()
   private readonly channels: string[] = []
   private window?: BrowserWindow
@@ -59,6 +61,7 @@ export class FocusGuard {
     this.clock = options.clock ?? Date.now
     this.pollMs = options.pollMs ?? DEFAULT_POLL_MS
     this.recheckDelayMs = options.recheckDelayMs ?? DEFAULT_RECHECK_DELAY_MS
+    this.onPromptStateChange = options.onPromptStateChange
     if (options.probe) {
       this.probe = options.probe
       this.ownsProbe = false
@@ -294,6 +297,7 @@ export class FocusGuard {
       },
     })
     this.window = win
+    this.onPromptStateChange?.(true)
     if (!silent) win.setAlwaysOnTop(true, 'screen-saver')
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     win.webContents.on('will-navigate', event => event.preventDefault())
@@ -375,10 +379,15 @@ export class FocusGuard {
     }
   }
 
+  get isPromptOpen(): boolean {
+    return Boolean(this.machine.activePrompt || (this.window && !this.window.isDestroyed()))
+  }
+
   private destroyWindow() {
     const win = this.window
     this.window = undefined
     if (win && !win.isDestroyed()) win.destroy()
+    this.onPromptStateChange?.(false)
   }
 
   resync() {

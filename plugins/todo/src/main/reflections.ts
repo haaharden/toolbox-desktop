@@ -1,7 +1,8 @@
-import { journal, live } from '../model'
-import type { Documents, Journal, ReflectionTopic } from '../model'
+import { dailyCheckinId } from '../contracts/dailyCheckins'
+import { dailyCheckin, journal, live } from '../model'
+import type { DailyReflectionCheckin, Documents, Journal, ReflectionTopic } from '../model'
 import { awardPoints, revokeSource } from './rewards'
-import { effectiveTs, monotonicTs } from './timestamps'
+import { dailyCheckinEffectiveTs, effectiveTs, monotonicTs } from './timestamps'
 
 export function settleReflection(rewards: Documents['rewards'], topic: ReflectionTopic, date: string, content: string, now: number, wasFilled = false) {
   if (!content.trim()) {
@@ -26,4 +27,68 @@ export function saveReflection(docs: Documents, topic: ReflectionTopic, date: st
   if (previous) entries[entries.indexOf(previous)] = entry
   else entries.unshift(entry)
   return entry
+}
+
+export interface DailyCheckinPatch {
+  breathSeverity?: number | null
+  aerobicMinutes?: number | null
+  strengthDone?: boolean | null
+  complete?: boolean
+}
+
+export function saveDailyCheckin(docs: Documents, date: string, patch: DailyCheckinPatch, now: number): DailyReflectionCheckin {
+  const checkins = docs.journals.dailyCheckins
+  const canonicalId = dailyCheckinId(date)
+  const matches = checkins.filter(row => row.dateKey === date || row.id === canonicalId)
+  const previous = matches.sort((a, b) => dailyCheckinEffectiveTs(b) - dailyCheckinEffectiveTs(a))[0]
+  const wasLive = Boolean(previous && live(previous))
+
+  const breathSeverity = Object.hasOwn(patch, 'breathSeverity')
+    ? patch.breathSeverity ?? null
+    : wasLive ? previous!.breathSeverity : null
+  const aerobicMinutes = Object.hasOwn(patch, 'aerobicMinutes')
+    ? patch.aerobicMinutes ?? null
+    : wasLive ? previous!.aerobicMinutes : null
+  const strengthDone = Object.hasOwn(patch, 'strengthDone')
+    ? patch.strengthDone ?? null
+    : wasLive ? previous!.strengthDone : null
+
+  const prevTs = previous ? dailyCheckinEffectiveTs(previous) : 0
+  const nextUpdatedAt = previous ? monotonicTs(now, prevTs) : now
+  const nextCompletedAt = patch.complete === true
+    ? (wasLive && previous!.completedAt !== null ? previous!.completedAt : nextUpdatedAt)
+    : (wasLive ? previous!.completedAt : null)
+
+  if (
+    wasLive &&
+    previous!.id === canonicalId &&
+    previous!.breathSeverity === breathSeverity &&
+    previous!.aerobicMinutes === aerobicMinutes &&
+    previous!.strengthDone === strengthDone &&
+    previous!.completedAt === nextCompletedAt &&
+    matches.length === 1
+  ) {
+    return previous!
+  }
+
+  const next = dailyCheckin({
+    ...(previous ?? {}),
+    id: canonicalId,
+    dateKey: date,
+    breathSeverity,
+    aerobicMinutes,
+    strengthDone,
+    completedAt: nextCompletedAt,
+    createdAt: previous?.createdAt ?? now,
+    updatedAt: nextUpdatedAt,
+    deletedAt: null,
+  })
+  // Replace any duplicate entries for the same dateKey so only the canonical record remains.
+  for (let i = checkins.length - 1; i >= 0; i--) {
+    if (checkins[i]!.dateKey === date || checkins[i]!.id === canonicalId) {
+      checkins.splice(i, 1)
+    }
+  }
+  checkins.unshift(next)
+  return next
 }

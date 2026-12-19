@@ -90,7 +90,7 @@ export function visibleState(state: Snapshot, hidden: ReturnType<typeof hiddenId
         habits,
       },
       thoughts: { version: 1, thoughts: [] },
-      journals: work ? { version: 1, entries: [], reflectionTopics: [], reflectionReminderTime: null, reflectionReminderUpdatedAt: 0 } : docs.journals,
+      journals: work ? { version: 1, entries: [], reflectionTopics: [], dailyCheckins: [], reflectionReminderTime: null, reflectionReminderUpdatedAt: 0 } : docs.journals,
       rewards: work ? { version: 1, rules: [], ledger: [], rewards: [], settledUsageDays: [] }
         : personalRewards(docs.rewards, { todos: visibleTodos, plans, habits }, hidden),
     },

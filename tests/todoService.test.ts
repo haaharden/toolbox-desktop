@@ -580,6 +580,7 @@ it('reschedules for a new reminder, the next habit, and midnight without waiting
   vi.setSystemTime(new Date('2026-12-05T23:57:00Z'))
   try {
     await svc.start()
+    await svc.rpc.configure({ reflectionReminderTime: null })
     let notify!: () => void
     host.ctx.notify.mockImplementation(() => notify())
     const task = new Promise<void>(resolve => { notify = resolve })
@@ -643,6 +644,7 @@ it('normalizes CRLF and standalone CR in next steps and guardrails without disca
 it('commits due reminders once, fires quick-add and reverses repeating parent and child rewards together', async () => {
   let tick = now
   await withService(async (svc, rpc, { ctx }) => {
+    await rpc.configure({ reflectionReminderTime: null })
     const parent = await rpc.saveTodo({ text: 'Habitual task', rewardPoints: 5, strongAlert: true, reminder: { date: '2026-12-06', time: '00:00', timeZone: 'UTC', repeat: { kind: 'daily' } } })
     const child = await rpc.saveTodo({ text: 'Child task', rewardPoints: 2, parentId: parent.id })
     tick = Date.parse('2026-12-06T00:01:00Z')
@@ -1096,10 +1098,13 @@ it('decodes legacy settings.json without reflection reminder fields while preser
   const { lastSyncAt: _retiredTime, vaultEnabled: _ve, vaultPath: _vp, ...preserved } = legacy
   expect(loaded.settings).toEqual({
     ...preserved,
+    sedentary: { enabled: true, intervalMinutes: 50 },
     focusLocal: { ai: false, lastMinutes: 25, restrict: false, paid: [], lastResult: null, guardX: true, guardBilibili: true, guardKeywords: [] },
     tasksFolded: false,
     reflectionReminderTime: null,
     reflectionRemindedOn: null,
+    reflectionSnoozeDate: null,
+    reflectionSnoozeUntil: null,
   })
 })
 
@@ -1179,7 +1184,7 @@ it('manages evening reflection reminders: save, clear, fire once, DND when compl
 })
 
 it('applies reflection reminder DND when no active topics exist if today already has a journal record', async () => {
-  let tick = Date.parse('2026-12-06T21:00:00Z')
+  let tick = Date.parse('2026-12-06T20:55:00Z')
   await withService(async (svc, rpc, { ctx }) => {
     await rpc.configure({ reflectionReminderTime: '21:30' })
     tick = Date.parse('2026-12-06T21:35:00Z')
@@ -1265,7 +1270,7 @@ it('handles habit reminders by frequency, DND on check-in or weekly target, aler
 })
 
 it('sends audible notifications, keeps reflection body private, and emits navigate events on click', async () => {
-  let tick = Date.parse('2026-12-06T21:00:00Z')
+  let tick = Date.parse('2026-12-06T20:55:00Z')
   await withService(async (svc, rpc, { ctx }) => {
     const task = await rpc.saveTodo({ text: 'Normal reminder', reminder: { date: '2026-12-06', time: '21:30', timeZone: 'UTC' } })
     const habit = await rpc.saveHabit({ name: 'Drink water', reminderTime: '21:30' })

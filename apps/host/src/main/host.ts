@@ -8,6 +8,8 @@ import type { IpcMainInvokeEvent, NotificationConstructorOptions } from 'electro
 import { FocusHud, readFocusHudBounds } from './focusHud'
 import { FocusGuard } from './focusGuard'
 import type { FocusGuardOptions } from './focusGuard'
+import { HealthPromptManager } from './healthPrompt'
+import type { HealthPromptOptions } from './healthPrompt'
 import { Cloud } from './cloud'
 import { Hotkeys } from './hotkeys'
 import { PluginManager } from './pluginManager'
@@ -152,6 +154,7 @@ function configureLeanChromium() {
 
 export interface LaunchOptions {
   guard?: FocusGuardOptions
+  healthPrompt?: HealthPromptOptions
 }
 
 export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins, dist = import.meta.dirname, options?: LaunchOptions) {
@@ -187,10 +190,29 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   const show = () => { if (launched) win.show() }
   const toggle = () => { if (launched) win.toggle() }
   const hud = new FocusHud(dist, root, savedHud, win.window, show)
-  const guard = new FocusGuard(dist, win.window, options?.guard)
+  let healthPrompt!: HealthPromptManager
+  const guard = new FocusGuard(dist, win.window, {
+    ...options?.guard,
+    onPromptStateChange: open => {
+      options?.guard?.onPromptStateChange?.(open)
+      healthPrompt?.resync()
+    },
+  })
   const secrets = new SecretStore(join(root, 'secrets'), desktopCipher)
   const notifications = new Set<Notification>()
   const notificationKeys = new WeakMap<Notification, { plugin: string; key: string }>()
+  healthPrompt = new HealthPromptManager(dist, win.window, {
+    ...options?.healthPrompt,
+    isGuardPromptOpen: () => options?.healthPrompt?.isGuardPromptOpen?.() ?? guard.isPromptOpen,
+    notifyRestDone: () => {
+      if (isolated) return
+      showHostNotification({
+        title: '防久坐休息结束',
+        body: '3 分钟休息完成，可以继续工作了',
+        silent: false,
+      }, { notifications })
+    },
+  })
   const maskedHistory = new Set<string>()
   const hotkeys = new Hotkeys(isolated ? { register: () => true, unregister: () => {} } : globalShortcut)
   const select = (target: Destination) => {
@@ -245,7 +267,9 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
       unregisterHotkeys: () => hotkeys.unregister(id),
       window: { show, hide: win.minimize, toggle, focusPlugin: focus,
         attachFocusHud: id === 'todo' ? controls => hud.attach(controls) : undefined,
-        attachFocusGuard: id === 'todo' ? controls => guard.attach(controls) : undefined },
+        attachFocusGuard: id === 'todo' ? controls => guard.attach(controls) : undefined,
+        attachSedentary: id === 'todo' ? controls => healthPrompt.attachSedentary(controls) : undefined,
+        attachReflectionPrompt: id === 'todo' ? controls => healthPrompt.attachReflectionPrompt(controls) : undefined },
       emit: (event, payload) => {
         if (!win.window.isDestroyed()) win.window.webContents.send('tb:event', id, event, payload)
       },
@@ -374,6 +398,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     cloud.stop()
     hud.shutdown()
     guard.shutdown()
+    healthPrompt.shutdown()
     win.window.off('focus', focusPlugins)
     powerMonitor.off('suspend', suspendPlugins)
     powerMonitor.off('resume', resumePlugins)
@@ -411,5 +436,5 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   if (!exiting && !isolated) {
     updateTimer = setTimeout(() => { void updater.checkUpdates().catch(() => {}) }, 4_000)
   }
-  return { manager, win, focus, guard }
+  return { manager, win, focus, guard, healthPrompt }
 }

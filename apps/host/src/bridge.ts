@@ -123,6 +123,50 @@ export interface GuardPromptBridge {
   redeemPeace(): Promise<void>
 }
 
+export type HealthPromptSnapshot =
+  | {
+      kind: 'sedentary_prompt'
+      intervalMinutes: number
+      sittingSeconds: number
+      theme: ResolvedTheme
+    }
+  | {
+      kind: 'sedentary_resting'
+      restStartedAt: number
+      restEndsAt: number
+      theme: ResolvedTheme
+    }
+  | {
+      kind: 'sedentary_rest_done'
+      theme: ResolvedTheme
+    }
+  | {
+      kind: 'reflection_prompt'
+      date: string
+      time: string
+      pendingCount: number
+      totalCount: number
+      theme: ResolvedTheme
+    }
+
+export interface HealthPromptBridge {
+  snapshot(): Promise<HealthPromptSnapshot | null>
+  subscribe(listener: (state: HealthPromptSnapshot) => void): () => void
+  ready(): Promise<void>
+  sedentaryRest(): Promise<void>
+  sedentarySnooze(): Promise<void>
+  sedentaryActive(): Promise<void>
+  sedentaryFinishRest(): Promise<void>
+  reflectionOpen(): Promise<void>
+  reflectionSnooze(): Promise<void>
+  reflectionDismiss(): Promise<void>
+}
+
 declare global {
-  interface Window { toolboxHost: ToolboxHost; focusHud: FocusHudBridge; guardPrompt: GuardPromptBridge }
+  interface Window {
+    toolboxHost: ToolboxHost
+    focusHud: FocusHudBridge
+    guardPrompt: GuardPromptBridge
+    healthPrompt: HealthPromptBridge
+  }
 }

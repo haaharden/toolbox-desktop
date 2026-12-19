@@ -1,6 +1,15 @@
 import { watch, type FSWatcher } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
-import type { FocusGuardHandle, FocusHudHandle, HostActivity, PluginHostContext } from '@toolbox/sdk'
+import type {
+  FocusGuardHandle,
+  FocusHudHandle,
+  HostActivity,
+  PluginHostContext,
+  ReflectionPromptHandle,
+  SedentaryHandle,
+  SedentaryStatus,
+} from '@toolbox/sdk'
+import { effectiveReflectionReminderTime, isDailyReflectionCompleted } from '../contracts/dailyCheckins'
 import { addDays, dayKey, isClockTime, localZone, wallToEpoch } from '../dates'
 import { hiddenIds, visibleState } from '../contracts/visibility'
 import { DEFAULT_ZONE, documentKeys, live, settingsDecoder, validZone } from '../model'
@@ -42,6 +51,9 @@ export class TodoService {
   private quickAdd = 0
   private focusHud?: FocusHudHandle
   private focusGuard?: FocusGuardHandle
+  private sedentary?: SedentaryHandle
+  private reflectionPrompt?: ReflectionPromptHandle
+  private sedentaryStatus: SedentaryStatus | null = null
   private focusHudHidden = false
   private today = ''
   private rewardDay = ''
@@ -103,8 +115,28 @@ export class TodoService {
     this.focusGuard = this.ctx.window.attachFocusGuard?.({
       redeemPeace: async () => await this.rpc.focusRound({ action: 'redeemPeace' }) as { peaceUntil: number; balance: number },
     })
+    this.sedentary = this.ctx.window.attachSedentary?.({
+      onStatus: status => {
+        this.sedentaryStatus = status
+        this.publish()
+      },
+    })
+    this.reflectionPrompt = this.ctx.window.attachReflectionPrompt?.({
+      openToday: () => {
+        this.ctx.window.focusPlugin(this.ctx.pluginId)
+        this.ctx.window.show()
+        this.ctx.emit('navigate', { domain: 'reflections' })
+      },
+      snooze: async () => {
+        await this.snoozeReflection(30)
+      },
+      dismiss: () => {
+        this.dismissAlert('reflection')
+      },
+    })
     this.updateFocusHud()
     this.updateFocusGuard()
+    this.updateSedentary()
     if (this.stopping) return
     try {
       this.externalWatcher = watch(this.ctx.dataDir, { persistent: false }, (_event, name) => {
@@ -132,6 +164,10 @@ export class TodoService {
     this.focusHud = undefined
     this.focusGuard?.dispose()
     this.focusGuard = undefined
+    this.sedentary?.dispose()
+    this.sedentary = undefined
+    this.reflectionPrompt?.dispose()
+    this.reflectionPrompt = undefined
     clearTimeout(this.reminderTimer)
     clearTimeout(this.backupTimer)
     clearTimeout(this.focusTimer)
@@ -178,6 +214,7 @@ export class TodoService {
               this.ctx.emit('navigate', {domain:'focus'})
             } })
         }
+        this.updateSedentary()
       }
       this.scheduleFocus()
     } catch {
@@ -218,9 +255,27 @@ export class TodoService {
     })
   }
 
+  private updateSedentary() {
+    if (!this.sedentary) return
+    const focusActive = Boolean(
+      running(this.docs.focus, this.clock())?.kind === 'focus' || this.settings.focusTracker.runningStartedAt !== null,
+    )
+    this.sedentary.update({
+      enabled: this.settings.sedentary.enabled,
+      intervalMinutes: this.settings.sedentary.intervalMinutes,
+      focusActive,
+    })
+  }
+
+  sedentaryAction(action: 'startRest' | 'finishRest' | 'snooze' | 'markActive') {
+    if (!this.sedentary) return
+    this.sedentary[action]()
+  }
+
   private state(): Snapshot {
     return { docs: this.docs, settings: this.settings, focusSync: this.focusConnected(),
       today: this.today, quickAdd: this.quickAdd, focusHudHidden: this.focusHudHidden, revision: this.revision, canUndo: Boolean(this.undo), dueAlerts: this.dueAlerts,
+      sedentaryStatus: this.sedentaryStatus,
     }
   }
 
@@ -244,6 +299,7 @@ export class TodoService {
     if (!this.ready || this.stopping) return
     const hidden = this.hidden()
     this.ctx.emit('state', visibleState(this.state(), hidden, this.undo?.todoId))
+    if (this.workOnly) this.reflectionPrompt?.hide()
     if (hidden && this.ctx.dismissNotifications) {
       this.ctx.dismissNotifications(new Set([
         ...(this.workOnly ? ['reflection', 'focus-round'] : []),
@@ -316,7 +372,9 @@ export class TodoService {
     this.docs = { ...this.docs, ...documents }
     const scheduleSettingsChanged = savedSettings !== undefined && (
       !isDeepStrictEqual(this.settings.habitRemindedOn, savedSettings.habitRemindedOn) ||
-      this.settings.reflectionRemindedOn !== savedSettings.reflectionRemindedOn
+      this.settings.reflectionRemindedOn !== savedSettings.reflectionRemindedOn ||
+      this.settings.reflectionSnoozeDate !== savedSettings.reflectionSnoozeDate ||
+      this.settings.reflectionSnoozeUntil !== savedSettings.reflectionSnoozeUntil
     )
     if (savedSettings) {
       if (savedSettings.tasksFolded !== this.settings.tasksFolded || savedSettings.lifeOnly !== this.settings.lifeOnly) {
@@ -327,6 +385,7 @@ export class TodoService {
     if (savedSettings || changes.focus) {
       this.updateFocusHud()
       this.scheduleFocus()
+      this.updateSedentary()
     }
     if (savedSettings || changes.focus || changes.rewards) {
       this.updateFocusGuard()
@@ -341,15 +400,23 @@ export class TodoService {
         if (this.settings.habitRemindedOn[row.id] !== today) return []
         return [{ ...alert, name: row.name }]
       })
+      const hadReflectionAlert = this.dueAlerts.reflection !== null
       let nextReflection = this.dueAlerts.reflection
       if (nextReflection) {
         const status = reflectionStatus(this.docs.journals, nextReflection.date)
-        const reminderTime = this.docs.journals.reflectionReminderTime
+        const reminderTime = effectiveReflectionReminderTime(this.docs.journals)
         if (!reminderTime || nextReflection.date !== today || this.settings.reflectionRemindedOn !== nextReflection.date || status.complete) {
           nextReflection = null
         } else {
           nextReflection = { ...nextReflection, time: reminderTime, pendingCount: status.pendingCount, totalCount: status.totalCount }
         }
+      }
+      if (hadReflectionAlert && !nextReflection) {
+        this.reflectionPrompt?.hide()
+        this.ctx.dismissNotifications?.(new Set(['reflection']))
+      } else if (isDailyReflectionCompleted(this.docs.journals, today)) {
+        this.reflectionPrompt?.hide()
+        this.ctx.dismissNotifications?.(new Set(['reflection']))
       }
       this.dueAlerts = { todos: nextTodos, habits: nextHabits, reflection: nextReflection }
     }
@@ -425,7 +492,8 @@ export class TodoService {
         }
         nextPatch.reflectionReminderTime = null
         const previousTime = this.docs.journals.reflectionReminderTime
-        if (normalized !== previousTime) {
+        const explicitClearFromDefault = normalized === null && this.docs.journals.reflectionReminderUpdatedAt === 0
+        if (normalized !== previousTime || explicitClearFromDefault) {
           reflectionReminderChanged = true
           draftDocs = {
             ...this.docs,
@@ -435,6 +503,8 @@ export class TodoService {
               reflectionReminderUpdatedAt: monotonicTs(now, this.docs.journals.reflectionReminderUpdatedAt),
             },
           }
+          nextPatch.reflectionSnoozeDate = null
+          nextPatch.reflectionSnoozeUntil = null
           if (normalized !== null) {
             const scheduledAt = wallToEpoch(today, normalized, this.zone)
             if (scheduledAt !== null && scheduledAt > now && this.settings.reflectionRemindedOn === today) {
@@ -442,6 +512,10 @@ export class TodoService {
             }
           }
         }
+      }
+      if (Object.hasOwn(nextPatch, 'sedentary')) {
+        const incoming = nextPatch.sedentary && typeof nextPatch.sedentary === 'object' ? nextPatch.sedentary : {}
+        nextPatch.sedentary = { ...this.settings.sedentary, ...incoming }
       }
       const settings = settingsDecoder({ ...this.settings, ...nextPatch })
       await this.write(draftDocs, settings, reflectionReminderChanged ? 'local' : 'preferences', now)
@@ -451,8 +525,32 @@ export class TodoService {
     return structuredClone(this.view())
   }
 
+  async snoozeReflection(minutes = 30) {
+    if (!Number.isSafeInteger(minutes) || minutes < 5 || minutes > 180) throw new Error('延后时长无效')
+    await this.locked(async () => {
+      const now = this.clock()
+      const today = dayKey(now, this.zone)
+      const until = now + minutes * 60_000
+      const sameDay = dayKey(until, this.zone) === today
+      const completed = isDailyReflectionCompleted(this.docs.journals, today)
+      const nextSettings = settingsDecoder({
+        ...this.settings,
+        reflectionRemindedOn: today,
+        reflectionSnoozeDate: sameDay && !completed ? today : null,
+        reflectionSnoozeUntil: sameDay && !completed ? until : null,
+      })
+      await this.write(this.docs, nextSettings, 'preferences', now)
+      this.dueAlerts = { ...this.dueAlerts, reflection: null }
+      this.reflectionPrompt?.hide()
+      this.ctx.dismissNotifications?.(new Set(['reflection']))
+      this.publish()
+    })
+  }
+
   dismissAlert(kind: 'todo' | 'habit' | 'reflection', id?: string) {
     if (kind === 'reflection') {
+      this.reflectionPrompt?.hide()
+      this.ctx.dismissNotifications?.(new Set(['reflection']))
       if (!this.dueAlerts.reflection) return
       this.dueAlerts = { ...this.dueAlerts, reflection: null }
       this.publish()
@@ -476,7 +574,7 @@ export class TodoService {
       clearTimeout(this.reminderTimer)
       return
     }
-    if (activity === 'resume') { this.suspended = false; void this.focusTick(); this.updateFocusGuard() }
+    if (activity === 'resume') { this.suspended = false; void this.focusTick(); this.updateFocusGuard(); this.updateSedentary() }
     if (this.suspended || this.reminderSync) return
     const run = this.managed ? this.ctx.cloud?.sync() : undefined
     if (!run) {
@@ -525,9 +623,14 @@ export class TodoService {
         const rollover = date !== this.settings.focusTracker.dayKey
         const rewardDay = dayKey(now, DEFAULT_ZONE)
         const settle = rollover || (rewardDay !== this.rewardDay && running(this.docs.focus, now)?.minutes === null)
-        if (settle || due.todos.length || due.habits.length || due.reflection) {
+        const staleSnooze = this.settings.reflectionSnoozeDate !== null && this.settings.reflectionSnoozeDate !== date
+        if (settle || staleSnooze || due.todos.length || due.habits.length || due.reflection) {
           const docs = { ...this.docs, todos: advanceReminders(this.docs.todos, due.todos, now) }
           const settings = { ...this.settings }
+          if (staleSnooze) {
+            settings.reflectionSnoozeDate = null
+            settings.reflectionSnoozeUntil = null
+          }
           if (settle) {
             docs.rewards = structuredClone(docs.rewards)
             if (rollover) {
@@ -539,12 +642,20 @@ export class TodoService {
           }
           if (due.habits.length) settings.habitRemindedOn = { ...settings.habitRemindedOn,
             ...Object.fromEntries(due.habits.map(habit => [habit.id, date])) }
-          if (due.reflection) settings.reflectionRemindedOn = date
+          if (due.reflection) {
+            settings.reflectionRemindedOn = date
+            settings.reflectionSnoozeDate = null
+            settings.reflectionSnoozeUntil = null
+          }
           changed = await this.write(docs, settings, 'local', now)
         }
         this.rewardDay = rewardDay
         if (due.todos.length || due.habits.length || due.reflection) this.dueAlerts = enqueueDueAlerts(this.dueAlerts, due, now)
         if (date !== this.today) {
+          if (this.dueAlerts.reflection && this.dueAlerts.reflection.date !== date) {
+            this.reflectionPrompt?.hide()
+            this.ctx.dismissNotifications?.(new Set(['reflection']))
+          }
           this.dueAlerts = {
             ...this.dueAlerts,
             habits: this.dueAlerts.habits.filter(alert => dayKey(alert.firedAt, this.zone) === date),
@@ -562,10 +673,11 @@ export class TodoService {
         for (const task of due.todos) if (!hidden?.todos.has(task.id)) this.notify('待办提醒', task.text, { domain: 'tasks' }, 'todo:' + task.id)
         for (const habit of due.habits) if (!hidden?.habits.has(habit.id)) this.notify('习惯提醒', habit.name, { domain: 'tasks', range: 'today' }, 'habit:' + habit.id)
         if (due.reflection && !this.workOnly) {
-          const body = due.reflection.totalCount > 0
-            ? `还有 ${due.reflection.pendingCount} 个反思主题待记录，花几分钟复盘今天`
-            : '花几分钟记录今天的反思吧'
+          const body = due.reflection.totalCount > 0 && due.reflection.pendingCount > 0
+            ? `还有 ${due.reflection.pendingCount} 个反思主题待记录，点击直接进入今日反思`
+            : '花几分钟完成今天的反思吧，点击直接进入今日表单'
           this.notify('今晚反思提醒', body, { domain: 'reflections' }, 'reflection')
+          this.reflectionPrompt?.show({ ...due.reflection, firedAt: this.clock() })
         }
       }
     } catch (error) {

@@ -24,6 +24,7 @@ try {
   await Promise.all([
     preload('focusHudPreload'),
     preload('guardPromptPreload'),
+    preload('healthPromptPreload'),
     preload('preload'),
     writeFile(join(work, 'package.json'), JSON.stringify({ name: 'toolbox-electron-smoke', version: '0.3.0', main: 'main.mjs' })),
     build({ bundle: true, entryPoints: ['tests/fixtures/electronSmoke.ts'], outfile: join(work, 'main.mjs'),
@@ -64,6 +65,7 @@ try {
   }
   if (!focused) await smoke('--focus-hud-smoke')
   if (!focused && !native) await smoke('--guard-smoke')
+  if (!focused && !native) await smoke('--health-smoke')
   if (!native) await smoke('--todo-smoke', '--plan-gestures')
 } catch (error) {
   if (error.stdout) process.stdout.write(error.stdout)

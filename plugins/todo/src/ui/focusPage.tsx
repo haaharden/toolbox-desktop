@@ -15,6 +15,193 @@ const group = 'flex flex-wrap items-center gap-2'
 const line = 'flex min-w-0 flex-wrap items-center justify-between gap-2'
 const tab = 'cursor-pointer rounded-[7px] border-0 bg-transparent px-2.5 py-1 font-[inherit] text-[12.5px] text-[var(--tb-muted)] aria-pressed:font-semibold aria-pressed:text-[var(--tb-text)]'
 
+const SEDENTARY_PRESETS = [30, 45, 50, 60, 90] as const
+
+function SedentaryCard({ state, call, toast, now }: Props & { now: number }) {
+  const cfg = state.settings.sedentary
+  const status = state.sedentaryStatus
+  const [intervalInput, setIntervalInput] = useState(String(cfg.intervalMinutes))
+  const [syncedInterval, setSyncedInterval] = useState(cfg.intervalMinutes)
+  const [pending, setPending] = useState(false)
+  if (cfg.intervalMinutes !== syncedInterval) {
+    setSyncedInterval(cfg.intervalMinutes)
+    setIntervalInput(String(cfg.intervalMinutes))
+  }
+
+  const saveConfig = (patch: { enabled?: boolean; intervalMinutes?: number }, message?: string) => {
+    if (pending) return
+    setPending(true)
+    void call('configure', { sedentary: { ...cfg, ...patch } })
+      .then(() => { if (message) toast?.(message) }, () => {})
+      .finally(() => setPending(false))
+  }
+
+  const runAction = (action: 'startRest' | 'finishRest' | 'snooze' | 'markActive', message?: string) => {
+    if (pending) return
+    setPending(true)
+    void call('sedentaryAction', { action })
+      .then(() => { if (message) toast?.(message) }, () => {})
+      .finally(() => setPending(false))
+  }
+
+  const restRemainingSec = status?.phase === 'resting' && status.restEndsAt !== null
+    ? Math.max(0, Math.ceil((status.restEndsAt - now) / 1000))
+    : 0
+  const sittingMinutes = status?.sittingStartedAt !== null && status && (status.phase === 'sitting' || status.phase === 'deferred' || status.phase === 'prompt')
+    ? Math.max(0, Math.floor((now - status.sittingStartedAt) / 60_000))
+    : 0
+
+  const badgeText = !cfg.enabled
+    ? '已关闭'
+    : !status || status.phase === 'away'
+      ? '离开或锁屏暂停'
+      : status.phase === 'resting'
+        ? `休息倒计时 ${formatElapsedTime(restRemainingSec)}`
+        : status.phase === 'rest_done'
+          ? '3 分钟休息结束'
+          : status.phase === 'deferred'
+            ? '专注中，等待本轮结束（最多延迟 10 分钟）'
+            : status.phase === 'snoozed'
+              ? '已延后 5 分钟提醒'
+              : status.phase === 'prompt'
+                ? '提醒中，建议起身活动'
+                : `已连续使用电脑 ${sittingMinutes} / ${cfg.intervalMinutes} 分钟`
+
+  const badgeTone = !cfg.enabled || !status || status.phase === 'away'
+    ? 'muted'
+    : status.phase === 'resting' || status.phase === 'rest_done'
+      ? 'success'
+      : status.phase === 'prompt' || status.phase === 'deferred' || status.phase === 'snoozed'
+        ? 'warm'
+        : 'accent'
+
+  return (
+    <section data-sedentary-card aria-label="电脑防久坐提醒" className={box}>
+      <div className={line}>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Icon name="clock" className="size-4 text-[var(--tb-warm)]" />
+          <h2 className="m-0 font-[family-name:var(--tb-display)] text-[15px] font-semibold">电脑防久坐提醒</h2>
+          <Badge tone={badgeTone} className="max-w-full truncate">
+            <span data-sedentary-status>{badgeText}</span>
+          </Badge>
+        </div>
+        <Checkbox
+          data-sedentary-toggle
+          checked={cfg.enabled}
+          disabled={pending}
+          onChange={e => saveConfig({ enabled: e.currentTarget.checked }, e.currentTarget.checked ? '已开启防久坐提醒' : '已关闭防久坐提醒')}
+        >
+          开启防久坐提醒
+        </Checkbox>
+      </div>
+
+      <div className={line}>
+        <div className={group}>
+          <span className={muted}>提醒间隔</span>
+          {SEDENTARY_PRESETS.map(mins => (
+            <button
+              key={mins}
+              type="button"
+              data-sedentary-preset={mins}
+              aria-pressed={cfg.intervalMinutes === mins}
+              disabled={pending}
+              onClick={() => saveConfig({ intervalMinutes: mins }, `防久坐间隔已设为 ${mins} 分钟`)}
+              className={'inline-flex h-7 cursor-pointer items-center rounded-[7px] border border-solid px-2 font-[inherit] text-[12px] tabular-nums transition-colors disabled:opacity-50 ' +
+                (cfg.intervalMinutes === mins
+                  ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-warm)]'
+                  : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}
+            >
+              {mins} 分
+            </button>
+          ))}
+          <form
+            className="inline-flex items-center gap-1"
+            onSubmit={e => {
+              e.preventDefault()
+              const parsed = Math.round(Number(intervalInput))
+              if (Number.isFinite(parsed) && parsed >= 10 && parsed <= 180) {
+                saveConfig({ intervalMinutes: parsed }, `防久坐间隔已设为 ${parsed} 分钟`)
+              } else {
+                setIntervalInput(String(cfg.intervalMinutes))
+                toast?.('防久坐间隔需在 10 至 180 分钟之间')
+              }
+            }}
+          >
+            <Input
+              aria-label="自定义防久坐间隔（分钟）"
+              data-sedentary-interval
+              type="number"
+              min={10}
+              max={180}
+              value={intervalInput}
+              disabled={pending}
+              className="!w-[68px] !py-1 text-center !text-[12.5px] tabular-nums"
+              onChange={e => setIntervalInput(e.currentTarget.value)}
+            />
+            <span className={muted}>分钟</span>
+            {Number(intervalInput) !== cfg.intervalMinutes && (
+              <Button type="submit" tone="neutral" disabled={pending} className="!min-h-7 !px-2 !text-[12px]">
+                应用
+              </Button>
+            )}
+          </form>
+        </div>
+
+        {cfg.enabled && (
+          <div className={group}>
+            {status?.phase === 'resting' ? (
+              <Button
+                tone="neutral"
+                data-sedentary-finish-rest-btn
+                disabled={pending}
+                className="!min-h-7 !px-2.5 !text-[12px]"
+                onClick={() => runAction('finishRest', '已结束休息并重新计时')}
+              >
+                提前结束休息
+              </Button>
+            ) : status?.phase === 'rest_done' ? (
+              <Button
+                tone="primary"
+                data-sedentary-finish-rest-btn
+                disabled={pending}
+                className="!min-h-7 !px-2.5 !text-[12px]"
+                onClick={() => runAction('finishRest', '已重新开始久坐计时')}
+              >
+                继续工作
+              </Button>
+            ) : (
+              <>
+                <Button
+                  tone="primary"
+                  data-sedentary-start-rest-btn
+                  disabled={pending}
+                  className="!min-h-7 !px-2.5 !text-[12px]"
+                  onClick={() => runAction('startRest', '开始 3 分钟休息倒计时')}
+                >
+                  开始休息 3 分钟
+                </Button>
+                <Button
+                  tone="neutral"
+                  data-sedentary-active-btn
+                  disabled={pending}
+                  className="!min-h-7 !px-2.5 !text-[12px]"
+                  onClick={() => runAction('markActive', '已重置防久坐计时')}
+                >
+                  刚活动过
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
+      <p className={muted + ' !text-[12px]'}>
+        仅基于本机系统空闲、锁屏与休眠状态计时，不采集输入内容、摄像头或窗口历史，不写入云端或手机。专注时优先等本轮自然结束（最多延迟 10 分钟）。
+      </p>
+    </section>
+  )
+}
+
 function GlobalGuardCard({ state, call, toast, now }: Props & { now: number }) {
   const { guardEnabled, peaceUntil, peaceCost } = state.docs.focus.settings
   const { guardX, guardBilibili, guardKeywords } = state.settings.focusLocal
@@ -227,7 +414,8 @@ export function FocusPage(props:Props) {
   const from = period ? addDays(today,1-period) : start
   const to = period ? today : end
   const active = running(data,Date.now())
-  const now = useClock(!!active || data.settings.peaceUntil > Date.now())
+  const sedentaryTicking = state.sedentaryStatus?.phase === 'resting' || state.sedentaryStatus?.phase === 'sitting' || state.sedentaryStatus?.phase === 'deferred'
+  const now = useClock(!!active || data.settings.peaceUntil > Date.now() || sedentaryTicking)
   const report = useMemo(() => to <= today && focusReport(data,from,to,now), [data,from,to,today,now])
   const history = intervals(data,now).filter(r => dayKey(r.s.startedAt) <= to && dayKey(r.end-1) >= from).reverse()
   const metric = (key:'screenSec'|'funSec'|'longestSec'|'unlocks'|'giveUps'|'focusOpens') => {
@@ -252,7 +440,8 @@ export function FocusPage(props:Props) {
       </SegmentTrack>}
     </div>
     <FocusWidget state={state} call={call} />
-    {state.settings.tasksFolded ? <p className={muted}>工作档只显示当前计时。切换到生活或全部可查看个人记录。</p> : <>
+    <SedentaryCard {...props} now={now} />
+    {state.settings.tasksFolded ? <p className={muted}>工作档只显示当前计时与本机防久坐提醒。切换到生活或全部可查看个人记录。</p> : <>
       <GlobalGuardCard {...props} now={now} />
       {!period && <div className={group}>
         <Input aria-label="开始日期" type="date" max={today} value={start} className="!w-40" onChange={e => setStart(e.target.value)} />

@@ -1,7 +1,7 @@
-import { category, decodeDocument, habit, journal, ledgerEntry, memo, plan, reflectionTopic, rewardItem, rewardRule, stageFocus, thought, todo } from '../model'
+import { category, dailyCheckin, decodeDocument, habit, journal, ledgerEntry, memo, plan, reflectionTopic, rewardItem, rewardRule, stageFocus, thought, todo } from '../model'
 import type { Decoder, DocumentKey, Documents, Extensions, Habit, LedgerEntry, Plan, Todo } from '../model'
 import { planContentTime } from '../contracts/planMoves'
-import { categoryEffectiveTs, effectiveTs, memoEffectiveTs, todoEffectiveTs } from './timestamps'
+import { categoryEffectiveTs, dailyCheckinEffectiveTs, effectiveTs, memoEffectiveTs, todoEffectiveTs } from './timestamps'
 
 const dayMs = 86_400_000
 export const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
@@ -54,6 +54,16 @@ function union<T extends Identified>(left: T[], right: T[], combine: (a: T, b: T
   return [...byId.values()]
 }
 
+function unionByKey<T>(left: T[], right: T[], keyOf: (item: T) => string, combine: (a: T, b: T) => T) {
+  const byKey = new Map<string, T>()
+  for (const item of [...left, ...right]) {
+    const key = keyOf(item)
+    const previous = byKey.get(key)
+    byKey.set(key, previous ? combine(previous, item) : item)
+  }
+  return [...byKey.values()]
+}
+
 const tombstoneOrder = (a: Stamped, b: Stamped) => Number(a.deletedAt !== null) - Number(b.deletedAt !== null)
 
 function lww<T extends Stamped>(decode: Decoder<T>, project: (value: T) => T = value => value, effective: (value: T) => number = effectiveTs) {
@@ -65,6 +75,7 @@ const recent = <T extends Stamped>(items: T[], now: number) => items.filter(item
 const pickCategory = lww(category, value => ({ ...value, collapsed: false }), categoryEffectiveTs)
 const pickHabit = lww(habit, value => ({ ...value, completedDates: [], checkUpdatedAt: {} }))
 const pickMemo = lww(memo, undefined, memoEffectiveTs)
+const pickDailyCheckin = lww(dailyCheckin, undefined, dailyCheckinEffectiveTs)
 const legacyPlan = lww(plan)
 const contentTime = (row: Plan) => Math.max(row.createdAt, row.deletedAt ?? 0, planContentTime(row))
 const taskOrderKey = (row: Plan) => canonical({ parentId: row.parentId, stage: row.stage, sortOrder: row.sortOrder ?? null })
@@ -234,6 +245,8 @@ const mergers: { [K in DocumentKey]: (a: Documents[K], b: Documents[K], now: num
     .sort((l, r) => compare(r.dateKey, l.dateKey) || r.createdAt - l.createdAt || r.updatedAt - l.updatedAt || idOrder(l, r)),
     reflectionTopics: recent(union(a.reflectionTopics, b.reflectionTopics, lww(reflectionTopic)), now)
       .sort((l, r) => l.order - r.order || oldest(l, r)),
+    dailyCheckins: recent(unionByKey(a.dailyCheckins, b.dailyCheckins, item => item.dateKey, pickDailyCheckin), now)
+      .sort((l, r) => compare(r.dateKey, l.dateKey) || idOrder(l, r)),
     ...mergeReflectionReminder(a, b) }),
   rewards: (a, b, now) => ({ version: 1, rules: recent(union(a.rules, b.rules, lww(rewardRule)), now).sort(oldest),
     rewards: recent(union(a.rewards, b.rewards, lww(rewardItem)), now).sort(oldest), ledger: mergeLedger(a.ledger, b.ledger),

@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `sync-data.json` | 6 | `categories`、`todos`、`habits`、`memos`、`plans`、`stageFocus`、`inboxCollapsed`、`memoLastTidiedAt`、`completions` |
 | `thoughts.json` | 1 | `thoughts` |
-| `journals.json` | 1 | `entries`、`reflectionTopics`、`reflectionReminderTime`、`reflectionReminderUpdatedAt` |
+| `journals.json` | 1 | `entries`、`reflectionTopics`、`dailyCheckins`、`reflectionReminderTime`、`reflectionReminderUpdatedAt` |
 | `rewards.json` | 1 | `rules`、`rewards`、`ledger`、`settledUsageDays` |
 
 使用 UTF-8 JSON 对象及表中的 camelCase 键。顶层数组缺省为 `[]`，`stageFocus` 缺省为 `{"text":"","updatedAt":0,"guardrails":[]}`，`inboxCollapsed` 缺省为 `false`，`memoLastTidiedAt` 缺省为 `null`，`reflectionReminderTime` 缺省为 `null`（`HH:mm` 或 `null`），`reflectionReminderUpdatedAt` 缺省为 `0`。省略版本时按当前文件版本读取。`sync-data.json` 接受 v1–v6，合并输出 v6。其余文件接受并输出 v1。时间戳均为 Unix 毫秒整数，日期键为 `YYYY-MM-DD`，钟点为 `HH:mm`，时区使用 IANA ID。ID 为区分大小写的字符串，每个数组内唯一。`deletedAt`、可选 ID 和可选时间戳缺省为 `null`。旧云记录缺少 `createdAt` 时取 `0`，其 `updatedAt` 缺省为 `createdAt`。Category 的 `updatedAt` 缺省为 `0`。
@@ -23,6 +23,7 @@
 | Thought | `id`、`title`、`content=""`、`pinned=false`、`createdAt`、`updatedAt`、`deletedAt` |
 | Journal | `id`、`dateKey`、`title=""`、`content=""`、`mood=null`（`fulfilled/calm/happy/tired/lost`）、`energyLevel=null`（非空整数限制在 `1..5`）、`tomorrowOneThing=""`、`topicId=null`、`createdAt`、`updatedAt`、`deletedAt` |
 | ReflectionTopic | `id`、`name`、`prompt=""`、`points=0`（有符号整数）、`order=0`、`archived=false`、`createdAt`、`updatedAt`、`deletedAt` |
+| DailyReflectionCheckin | `id`（写入固定为 `daily-checkin:<dateKey>`）、`dateKey`、`breathSeverity=null`（非空整数限制在 `0..4`：`0`=无、`1`=轻微、`2`=中等、`3`=严重、`4`=非常严重）、`aerobicMinutes=null`（非空整数限制在 `0..2147483647`，允许 `0`）、`strengthDone=null`（可空布尔：`null`=未填、`false`=未进行、`true`=已进行）、`completedAt=null`（明确提交完成时的 Unix 毫秒时间戳，`null`=未完成）、`createdAt`、`updatedAt`、`deletedAt` |
 | RewardRule | `id`、`name`、`points`、`triggerKind`（`manual_action/todo_complete/habit_checkin/plan_complete/phone_usage`）、`enabled=true`、`dailyLimit=null`、`iconKey="bolt"`、`todoScope="any"`（`any/top_level/subtask/pinned`）、`categoryId`、`planId`、`keyword=""`、`habitId`、`planScope="any"`（`any/top_level/subplan`）、`usageMetric="unlocks_under"`（`unlocks_under/screen_minutes_under/both_under`）、`maxUnlocks=25`、`maxScreenMinutes=120`、`tierGroup=true`、`createdAt`、`updatedAt`、`deletedAt` |
 | RewardItem | `id`、`name`、`cost`、`note=""`、`iconKey="gift"`、`enabled=true`、`createdAt`、`updatedAt`、`deletedAt` |
 | LedgerEntry | `id`、`kind`（`earn/redeem/adjust`）、`pointsDelta`、`title`、`detail=""`、`ruleId`、`rewardItemId`、`dayKey`、`sourceKey=null`、`createdAt`、`revokedAt=null` |
@@ -43,11 +44,12 @@ Todo 的 `planScope` 取 `day/backlog/week/month` 或 `null`。DAY 的 `planTarg
 | Todo | `max(createdAt, updatedAt, doneAt, deletedAt)` |
 | Memo | `max(createdAt, updatedAt, archivedAt, deletedAt)` |
 | Habit 元数据、Plan、Thought、Journal、ReflectionTopic、RewardRule、RewardItem | `max(createdAt, updatedAt, deletedAt)` |
+| DailyReflectionCheckin | `max(createdAt, updatedAt, completedAt, deletedAt)` |
 | StageFocus | `updatedAt` |
 | `journals.reflectionReminderTime` | `reflectionReminderUpdatedAt` |
 | LedgerEntry | `createdAt` 用于选内容，`revokedAt` 独立取最大值 |
 
-1. 选 `effectiveTs` 较大的记录。同时间戳时，`deletedAt != null` 的记录优先。两者同为活记录或同为墓碑时，对活 `Todo` 若除 `reminder.lastFiredAt` 与 `reminder.nextAt` 外其余已知字段完全一致（均含非空 `reminder` 且 `date`/`time`/`timeZone`/`repeat` 相同），优先选 `reminder.lastFiredAt` 较大者（`null` 视为 `-1`），若 `lastFiredAt` 相同再比较 `reminder.nextAt`（一次性提醒 `repeat.kind == "none"` 时 `null` 优先；重复提醒较大值优先）。其余平局选规范 JSON 字典序较大的记录。StageFocus 同样按时间戳及规范 JSON 破平。`journals.reflectionReminderTime` 按 `reflectionReminderUpdatedAt` 执行 LWW 合并：时间戳较大者胜（允许新时间戳的 `null` 清除旧提醒时间）；时间戳相等时非空字符串优先于 `null`，两者均非空时按 UTF-16 码元字典序较大者胜。
+1. 选 `effectiveTs` 较大的记录（`dailyCheckins` 按 `dateKey` 合并去重，其余集合按 `id` 合并；合并 `dailyCheckins` 前先将非空 `breathSeverity` 限制在 `0..4`、非空 `aerobicMinutes` 限制在 `0..2147483647`）。同时间戳时，`deletedAt != null` 的记录优先。两者同为活记录或同为墓碑时，对活 `Todo` 若除 `reminder.lastFiredAt` 与 `reminder.nextAt` 外其余已知字段完全一致（均含非空 `reminder` 且 `date`/`time`/`timeZone`/`repeat` 相同），优先选 `reminder.lastFiredAt` 较大者（`null` 视为 `-1`），若 `lastFiredAt` 相同再比较 `reminder.nextAt`（一次性提醒 `repeat.kind == "none"` 时 `null` 优先；重复提醒较大值优先）。其余平局选规范 JSON 字典序较大的记录。StageFocus 同样按时间戳及规范 JSON 破平。`journals.reflectionReminderTime` 按 `reflectionReminderUpdatedAt` 执行 LWW 合并：时间戳较大者胜（允许新时间戳的 `null` 清除旧提醒时间）；时间戳相等时非空字符串优先于 `null`，两者均非空时按 UTF-16 码元字典序较大者胜。
 2. 构造破平键时先填已知字段的缺省值，包含 `null`，递归按 UTF-16 码元升序排列对象键，保留数组顺序。序列化为紧凑 JSON，未转义的 Unicode 原样输出，标准短转义用于引号、反斜杠、退格、换页、换行、回车和制表符，其余 U+0000–U+001F 用小写 `\u00xx`。整数用十进制。比较序列化结果的 UTF-16 码元序列。未知字段仅透传。比较 Category 时将 `collapsed` 置为 `false`，比较 Habit 元数据时将 `completedDates` 和 `checkUpdatedAt` 置空，比较 LedgerEntry 内容时将 `revokedAt` 置为 `null`。
 3. 先裁决，再清理 `deletedAt < nowMs - 30 × 86400000` 的墓碑。保留截点上的墓碑。`memoLastTidiedAt` 取最大非空值。只有一端懂 v6 时，先用 v6 同 ID 记录的 `planId` 补齐旧端 Todo/Habit 的空链接，再参与裁决。两个 v6 客户端按正常裁决传递主动清空 `planId`。
 4. `collapsed` 和 `inboxCollapsed` 是本地 UI 状态。为使纯合并结果可交换，兼容字段按 OR 合成，其中分类按 ID。套用到设备时保留本机已有的值，新分类默认展开。折叠操作只写本地状态，上传等价判断忽略这两个字段；写云时沿用原远端的兼容值，缺省为 `false`。
@@ -61,6 +63,7 @@ Todo 的 `planScope` 取 `day/backlog/week/month` 或 `null`。DAY 的 `planTarg
 | `thoughts` | `pinned`、`updatedAt`、`createdAt` 降序，`id` 升序 |
 | Journal `entries` | `dateKey`、`createdAt`、`updatedAt` 降序，`id` 升序 |
 | `reflectionTopics` | `order`、`createdAt`、`id` 升序 |
+| `dailyCheckins` | `dateKey` 降序，`id` 升序 |
 | `rules`、`rewards` | `createdAt` 升序，`id` 升序 |
 | `ledger` | `createdAt` 降序，`id` 升序，保留前 600 条 |
 | `settledUsageDays` | 取并集并按日期升序，保留最后 180 天键 |
@@ -99,6 +102,9 @@ v6 的可选扩展 completions 默认为空数组。每项含 id、todoId、text
 
 - `reflectionTopics` 与 `entries` 各自按 ID 合并。旧日记的 `topicId=null`，不参与每日反思。反思按 `dateKey + topicId` 写入同一活记录，新记录使用稳定 ID `reflection:<topicId>:<dateKey>`，标题采用主题名称。
 - `journals.json` 顶层的 `reflectionReminderTime`（`HH:mm` 或 `null`）与 `reflectionReminderUpdatedAt`（默认 `0`）随云文档跨端同步，文档 `version` 保持 `1` 以兼容旧客户端；当日已提醒去重标记 `reflectionRemindedOn` 仅保存在各设备本地设置。
+- `journals.json` 顶层的 `dailyCheckins`（默认 `[]`）按 `dateKey` 存储每日统一反思记录（症状、运动与明确完成状态），不全量改写原有 `entries`，文档 `version` 保持 `1`，旧客户端读入忽略并在写回时按未知顶层字段透传。写入时使用稳定 ID `daily-checkin:<dateKey>`。
+- `breathSeverity`（`0..4` 或 `null`）、`aerobicMinutes`（非负整数或 `null`）、`strengthDone`（布尔或 `null`）严格区分未填（`null`/缺失）与显式零值（`0`/`false`）。`completedAt` 非空表示用户明确提交完成该日反思，同步后两端均视为已完成并取消当日残余提醒；存在 `completedAt == null` 的活记录时视为未完成草稿；仅当该日无任何活 `dailyCheckins` 记录时，为兼容旧客户端回退至“全部活跃主题均有非空正文（无活跃主题时至少一篇非空日记）”判定。
+- 本周运动统计按设备本地自然周（周一至周日）聚合该周内活的 `dailyCheckins` 记录（按 `dateKey` 去重）：有氧分钟累加非空 `aerobicMinutes`（150 分钟达标、180 分钟理想）；力量训练按 `strengthDone == true` 的不同日期计数，每天最多计 1 次（2 次达标、3 次理想）。`dailyCheckins` 随现有 `habits` 分组同步，不扩大授权、不导出额外纯文本明细、不向其他模块或外部通知泄露具体健康内容。
 - 非空（去首尾空白后）内容按主题的 `points` 当日记分一次。来源键为 `reflection:<topicId>:<dateKey>:custom`，使用与待办相同的正负类型及去重规则。清空内容按 `reflection:<topicId>:<dateKey>:` 前缀撤销。归档或删除主题不删除历史记录。
 
 ## 文件级容错和扩展
@@ -109,7 +115,7 @@ v6 的可选扩展 completions 默认为空数组。每项含 id、todoId、text
 
 ## Golden Fixtures
 
-合并用例提供 `nowMs` 及 `left`、`right`、`expected` 云文档。`thought-journal-merge.json` 在 `thoughts`、`journals` 下各含一组。比较两个输入方向与 `expected`，再检查 `expected` 与自身合并结果相等。省略字段按上文缺省值补齐。`reward-ledger-cap.json` 的 `ledgerSeries` 为紧凑数据表，按各输入的闭区间升序生成 ID，将数字补零至 `idDigits` 位后接在 `idPrefix` 后，把 `id` 写入 `entry` 并附到该文档的 `ledger`。`ergonomic-fields-merge.json` 在 `todos`、`journals` 下各含一组，验证新增字段的默认值、合并和日记能量值限制。`custom-points-reflections.json` 在 `todos`、`journals` 下验证有符号自定义积分、旧内容缺省、主题与反思合并、主题排序及墓碑清理，并在 `reflectionReminderCases` 下验证 `journals.reflectionReminderTime` 的 LWW 合并（修改、清除、同时间戳非空优先与字典序破平及旧文档缺省兼容）。积分夹具的 `deliveryOrder` 用 `earlier`、`later`、`undo` 验证不同抵达顺序均得到 `expected` 和 `expectedBalance`。状态机用例提供设备时区、初始文档及两种触发入口，各自从同一初始状态得到同一预期文档。
+合并用例提供 `nowMs` 及 `left`、`right`、`expected` 云文档。`thought-journal-merge.json` 在 `thoughts`、`journals` 下各含一组。比较两个输入方向与 `expected`，再检查 `expected` 与自身合并结果相等。省略字段按上文缺省值补齐。`reward-ledger-cap.json` 的 `ledgerSeries` 为紧凑数据表，按各输入的闭区间升序生成 ID，将数字补零至 `idDigits` 位后接在 `idPrefix` 后，把 `id` 写入 `entry` 并附到该文档的 `ledger`。`ergonomic-fields-merge.json` 在 `todos`、`journals` 下各含一组，验证新增字段的默认值、合并和日记能量值限制。`custom-points-reflections.json` 在 `todos`、`journals` 下验证有符号自定义积分、旧内容缺省、主题与反思合并、主题排序及墓碑清理，并在 `reflectionReminderCases` 下验证 `journals.reflectionReminderTime` 的 LWW 合并（修改、清除、同时间戳非空优先与字典序破平及旧文档缺省兼容）。`daily-reflection-checkins.json` 在 `journals` 与 `cases` 下验证 `journals.dailyCheckins` 的旧文档缺省兼容、`null` 与 `0`/`false` 区分、范围限制（`breathSeverity` `0..4`、`aerobicMinutes` 非负）、按 `dateKey` 去重、`completedAt` 参与 `effectiveTs`、同时间戳墓碑优先、30 天墓碑清理及 `dateKey` 降序输出。积分夹具的 `deliveryOrder` 用 `earlier`、`later`、`undo` 验证不同抵达顺序均得到 `expected` 和 `expectedBalance`。状态机用例提供设备时区、初始文档及两种触发入口，各自从同一初始状态得到同一预期文档。
 
 ## SIBO 症状和设备视图
 
