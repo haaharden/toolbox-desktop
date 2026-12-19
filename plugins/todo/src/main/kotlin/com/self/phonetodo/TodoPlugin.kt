@@ -102,8 +102,11 @@ import com.self.phonetodo.data.ThoughtRepository
 import com.self.phonetodo.data.TodoRepository
 import com.self.phonetodo.data.UsageRepository
 import com.self.phonetodo.domain.PlannerEngine
+import com.self.phonetodo.domain.JournalEngine
 import com.self.phonetodo.domain.effectiveReflectionReminderTime
 import com.self.phonetodo.domain.editedField
+import com.self.phonetodo.domain.isReflectionPromptDueNow
+import com.self.phonetodo.domain.reflectionPending
 import com.self.phonetodo.domain.ReminderCalculator
 import com.self.phonetodo.model.DietItem
 import com.self.phonetodo.model.DietRecipe
@@ -656,6 +659,13 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         if (findActiveTodo(todoId) != null) todoRepository.snoozeReminder(todoId, minutes)
     }
 
+    override fun snoozeReflectionReminder(minutes: Long) {
+        if (!runtime.active) return
+        settingsRepository.snoozeReflectionReminder(minutes = minutes)
+        appRef?.let { NotificationHelper.cancelReminderNotification(it, NotificationHelper.REFLECTION_ID) }
+        reminderScheduler.syncAll(fireMissed = false)
+    }
+
     override fun advanceReminderAfterFired(todoId: String, firedAt: Long): Todo? =
         if (runtime.active) todoRepository.advanceReminderAfterFired(todoId, firedAt) else null
 
@@ -876,6 +886,7 @@ private fun TodoPluginRoot(
     onRequestedMealCaptureConsumed: () -> Unit,
 ) {
     val todoData by plugin.todoRepository.data.collectAsState()
+    val journalData by plugin.journalRepository.data.collectAsState()
     val rewardData by plugin.rewardRepository.data.collectAsState()
     // Tag the specific ledger revision produced by a gesture. Never retain an old ledger.
     var localScore by remember { mutableStateOf(WeakReference(rewardData)) }
@@ -948,6 +959,7 @@ private fun TodoPluginRoot(
     var showBotCommandSheet by remember { mutableStateOf(false) }
 
     var activeViewedDay by remember { mutableStateOf(PlannerEngine.todayDayKey()) }
+    var localRequestedReflectionDay by remember { mutableStateOf<String?>(null) }
 
     val todayKey = remember(nowMillis) { PlannerEngine.todayDayKey(nowMillis) }
     val yesterdayKey = remember(todayKey) { PlannerEngine.shiftDayKey(todayKey, -1L) }
@@ -1024,6 +1036,24 @@ private fun TodoPluginRoot(
 
     fun setReflectionTime(time: String?) {
         coordinator.setReflectionTime(time)
+    }
+
+    fun handleSnoozeReflection() {
+        val now = System.currentTimeMillis()
+        val zone = ZoneId.systemDefault()
+        val endOfDay = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val target = com.self.phonetodo.domain.computeReflectionSnoozeUntil(now, zone = zone)
+        coordinator.snoozeReflectionReminder(nowMs = now)
+        NotificationHelper.cancelReminderNotification(activity, NotificationHelper.REFLECTION_ID)
+        val msg = if (target < endOfDay) "已延后 30 分钟提醒（今日仍待完成）" else "今晚不再提醒（今日仍待完成）"
+        Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    fun handleOpenTodayReflection() {
+        NotificationHelper.cancelReminderNotification(activity, NotificationHelper.REFLECTION_ID)
+        localRequestedReflectionDay = todayKey
+        currentTab = MainTab.REFLECTIONS
+        overlayPage = OverlayPage.NONE
     }
 
     fun setMealReminderTime(mealType: MealType, time: String?) {
@@ -1369,6 +1399,18 @@ private fun TodoPluginRoot(
                 onOpenSettings = { overlayPage = OverlayPage.SETTINGS },
             )
 
+            val reflectionPromptDue = remember(journalData, settings, nowMillis, currentTab, overlayPage) {
+                overlayPage == OverlayPage.NONE &&
+                    currentTab != MainTab.REFLECTIONS &&
+                    isReflectionPromptDueNow(journalData, settings, nowMillis)
+            }
+            if (reflectionPromptDue) {
+                com.self.phonetodo.ui.journal.ForegroundReflectionPromptBanner(
+                    onOpenTodayReflection = ::handleOpenTodayReflection,
+                    onSnooze = ::handleSnoozeReflection,
+                )
+            }
+
             val pageBottomPadding = measuredDockHeightDp + 16.dp
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (currentTab) {
@@ -1409,6 +1451,19 @@ private fun TodoPluginRoot(
                         },
                         focusContent = {
                             FocusCard(plugin.focus, settings.focusTracker, privacyPeek) { overlayPage = OverlayPage.FOCUS }
+                        },
+                        weeklyExerciseContent = {
+                            val weekly = remember(journalData.dailyCheckins, todayKey) {
+                                JournalEngine.weeklyExerciseProgress(journalData.dailyCheckins, todayKey)
+                            }
+                            val pendingToday = remember(journalData, todayKey) {
+                                reflectionPending(journalData, todayKey)
+                            }
+                            com.self.phonetodo.ui.journal.HomeWeeklyExerciseStrip(
+                                progress = weekly,
+                                todayReflectionPending = pendingToday,
+                                onOpenTodayReflection = ::handleOpenTodayReflection,
+                            )
                         },
                         onAddCustomEntry = ::addCustomEntry,
                         onTriggerManualRule = ::triggerManualRule,
@@ -1508,8 +1563,14 @@ private fun TodoPluginRoot(
                         repository = plugin.journalRepository,
                         rewards = plugin.rewardRepository,
                         todayKey = todayKey,
-                        requestedDay = requestedReflectionDay,
-                        onDayConsumed = { requestedReflectionDay?.let(onReflectionDayConsumed) },
+                        requestedDay = localRequestedReflectionDay ?: requestedReflectionDay,
+                        onDayConsumed = {
+                            if (localRequestedReflectionDay != null) {
+                                localRequestedReflectionDay = null
+                            } else {
+                                requestedReflectionDay?.let(onReflectionDayConsumed)
+                            }
+                        },
                         schedule = plugin.reminderScheduler.dailySchedule.collectAsState().value,
                         retrySchedule = plugin.reminderScheduler::refreshDaily,
                         testReminder = {
@@ -1520,6 +1581,29 @@ private fun TodoPluginRoot(
                         drafts = reflectionDrafts,
                         focusSummary = { if (!privacyPeek) FocusSummary(plugin.focus, it) },
                         setTime = ::setReflectionTime,
+                        onSaveDailyCheckin = { day, breath, aerobic, strength, markCompleted ->
+                            val wasCompleted = com.self.phonetodo.domain.isReflectionCompleted(journalData, day)
+                            val saved = coordinator.saveDailyReflectionCheckin(
+                                dateKey = day,
+                                breathSeverity = breath,
+                                aerobicMinutes = aerobic,
+                                strengthDone = strength,
+                                markCompleted = markCompleted,
+                            )
+                            if (saved != null) {
+                                if (markCompleted) {
+                                    NotificationHelper.cancelReminderNotification(activity, NotificationHelper.REFLECTION_ID)
+                                }
+                                val msg = when {
+                                    markCompleted && !wasCompleted -> "已完成今日反思"
+                                    markCompleted -> "已更新今日反思"
+                                    day == todayKey -> "已保留状态与运动草稿，请先填写固定反思题"
+                                    else -> "已保存当日记录"
+                                }
+                                Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onSnoozeReminder = ::handleSnoozeReflection,
                     )
 
                     MainTab.THOUGHTS -> {

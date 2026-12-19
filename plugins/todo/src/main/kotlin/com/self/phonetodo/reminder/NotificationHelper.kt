@@ -32,6 +32,7 @@ object NotificationHelper {
     const val NOTIFICATION_ID_UNLOCK_FALLBACK = 1002
     internal const val REFLECTION_ID = 9993
     private const val REFLECTION_TEST_ID = 9994
+    private const val REFLECTION_SNOOZE_REQ_CODE = 9995
     const val NOTIFICATION_ID_MEMO_TIDY = 1004
     private const val NOTIFICATION_ID_MEAL_BASE = 1100
     private const val BRAND_COLOR = 0xFF0F6B5B.toInt()
@@ -261,16 +262,18 @@ object NotificationHelper {
     internal fun showReflection(context: Context, day: java.time.LocalDate, test: Boolean = false): Boolean =
         postDaily(
             context,
-            if (test) "每日反思 · 测试" else "每日反思",
-            "点击记录反思",
+            if (test) "今日反思 · 测试" else "今日反思",
+            "点击进入今日反思，记录今天的状态与复盘",
             if (test) REFLECTION_TEST_ID else REFLECTION_ID,
             "reflections",
             day,
+            addReflectionSnooze = !test,
         )
 
     private fun postDaily(
         context: Context, title: String, body: String, id: Int, tab: String,
         reflectionDay: java.time.LocalDate? = null,
+        addReflectionSnooze: Boolean = false,
     ): Boolean {
         val appCtx = context.applicationContext
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -302,6 +305,17 @@ object NotificationHelper {
             .setLocalOnly(false)
             .setAutoCancel(true)
             .setContentIntent(openIntent)
+        if (addReflectionSnooze) {
+            HostComponentBridge.getOrNull()?.let { bridge ->
+                val snoozeIntent = PendingIntent.getBroadcast(
+                    appCtx,
+                    REFLECTION_SNOOZE_REQ_CODE,
+                    bridge.reminderReceiverIntent(appCtx, ReminderIntentConstants.ACTION_SNOOZE_REFLECTION),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                builder.addAction(0, "稍后提醒", snoozeIntent)
+            }
+        }
         return runCatching { nm.notify(id, builder.build()) }.isSuccess
     }
 

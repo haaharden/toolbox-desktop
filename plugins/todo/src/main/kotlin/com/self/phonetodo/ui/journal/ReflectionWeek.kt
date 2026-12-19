@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.self.phonetodo.domain.PlannerEngine
+import com.self.phonetodo.model.DailyReflectionCheckin
 import com.self.phonetodo.model.JournalEntry
 import com.self.phonetodo.model.ReflectionTopic
 import com.self.phonetodo.ui.components.TodoPageLayout
@@ -43,7 +46,11 @@ import com.self.phonetodo.ui.components.applePress
 import com.self.phonetodo.ui.theme.studioColors
 import java.time.LocalDate
 
-internal class ReflectionDay(topics: List<ReflectionTopic>, entries: List<JournalEntry>) {
+internal class ReflectionDay(
+    topics: List<ReflectionTopic>,
+    entries: List<JournalEntry>,
+    val checkin: DailyReflectionCheckin? = null,
+) {
     val latest = entries.filter { it.topicId != null }.groupBy { it.topicId }
         .mapValues { (_, revisions) -> revisions.maxBy { it.updatedAt } }
     val visibleTopics = topics.filter { !it.archived || it.id in latest }
@@ -53,6 +60,10 @@ internal class ReflectionDay(topics: List<ReflectionTopic>, entries: List<Journa
     val snippets = visibleTopics.mapNotNull { topic ->
         latest[topic.id]?.content?.trim()?.takeIf { it.isNotEmpty() }?.lineSequence()?.first()?.take(64)
     }
+    val exerciseBadge: String? = buildList {
+        checkin?.aerobicMinutes?.let { add("有氧${it}分") }
+        if (checkin?.strengthDone == true) add("力量")
+    }.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
 @Composable
@@ -115,15 +126,35 @@ internal fun ReflectionWeekOverview(days: Map<String, ReflectionDay>, selectedDa
                         if (day.snippets.isEmpty()) {
                             Text(when {
                                 isFuture -> "—"
+                                day.exerciseBadge != null -> day.exerciseBadge
                                 day.history.isNotEmpty() -> "有历史记录"
+                                day.checkin?.completedAt != null -> "已完成反思"
                                 else -> "未记录"
                             }, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                        } else day.snippets.forEach { line ->
-                            Text(line, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        } else {
+                            day.snippets.forEach { line ->
+                                Text(line, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            day.exerciseBadge?.let { badge ->
+                                Text(badge, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                            }
                         }
                     }
-                    Text("${day.snippets.size}/${day.visibleTopics.size}", style = MaterialTheme.typography.labelMedium,
-                        color = if (day.snippets.isEmpty()) colors.onSurfaceVariant else studio.success)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (day.checkin?.completedAt != null) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = "已完成反思",
+                                tint = studio.success,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                        Text("${day.snippets.size}/${day.visibleTopics.size}", style = MaterialTheme.typography.labelMedium,
+                            color = if (day.snippets.isEmpty() && day.checkin?.completedAt == null) colors.onSurfaceVariant else studio.success)
+                    }
                 }
             }
         }

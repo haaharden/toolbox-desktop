@@ -1,5 +1,6 @@
 package com.self.phonetodo.domain
 
+import com.self.phonetodo.model.DailyReflectionCheckin
 import com.self.phonetodo.model.ReflectionTopic
 import com.self.phonetodo.model.JournalData
 import com.self.phonetodo.model.JournalEntry
@@ -27,6 +28,44 @@ data class JournalMonthGroup(
     val entries: List<JournalEntry>,
 )
 
+data class WeeklyExerciseProgress(
+    val weekKey: String,
+    val weekStartDay: String,
+    val weekEndDay: String,
+    val aerobicMinutes: Int,
+    val aerobicTargetMinutes: Int = AEROBIC_TARGET_MINUTES,
+    val aerobicIdealMinutes: Int = AEROBIC_IDEAL_MINUTES,
+    val strengthSessions: Int,
+    val strengthTargetSessions: Int = STRENGTH_TARGET_SESSIONS,
+    val strengthIdealSessions: Int = STRENGTH_IDEAL_SESSIONS,
+) {
+    val aerobicRemainingToTarget: Int get() = (aerobicTargetMinutes - aerobicMinutes).coerceAtLeast(0)
+    val aerobicRemainingToIdeal: Int get() = (aerobicIdealMinutes - aerobicMinutes).coerceAtLeast(0)
+    val aerobicTargetMet: Boolean get() = aerobicMinutes >= aerobicTargetMinutes
+    val aerobicIdealMet: Boolean get() = aerobicMinutes >= aerobicIdealMinutes
+
+    val strengthRemainingToTarget: Int get() = (strengthTargetSessions - strengthSessions).coerceAtLeast(0)
+    val strengthRemainingToIdeal: Int get() = (strengthIdealSessions - strengthSessions).coerceAtLeast(0)
+    val strengthTargetMet: Boolean get() = strengthSessions >= strengthTargetSessions
+    val strengthIdealMet: Boolean get() = strengthSessions >= strengthIdealSessions
+
+    val bothTargetsMet: Boolean get() = aerobicTargetMet && strengthTargetMet
+    val bothIdealsMet: Boolean get() = aerobicIdealMet && strengthIdealMet
+
+    companion object {
+        const val AEROBIC_TARGET_MINUTES = 150
+        const val AEROBIC_IDEAL_MINUTES = 180
+        const val STRENGTH_TARGET_SESSIONS = 2
+        const val STRENGTH_IDEAL_SESSIONS = 3
+    }
+}
+
+data class DailyCheckinDraftOverride(
+    val dateKey: String,
+    val aerobicMinutes: Int?,
+    val strengthDone: Boolean?,
+)
+
 /**
  * Pure domain helpers and LWW tombstone merge engine for Journal ("日记").
  */
@@ -35,6 +74,12 @@ object JournalEngine {
     const val TOMBSTONE_TTL_MS = SyncMerger.TOMBSTONE_TTL_MS
     private val recordOrder = syncRecordOrder(JournalEntry.serializer(), JournalEntry::deletedAt) {
         maxOf(it.createdAt, it.updatedAt, it.deletedAt ?: 0L)
+    }
+    private val checkinRecordOrder = syncRecordOrder(
+        DailyReflectionCheckin.serializer(),
+        DailyReflectionCheckin::deletedAt,
+    ) {
+        maxOf(it.createdAt, it.updatedAt, it.completedAt ?: 0L, it.deletedAt ?: 0L)
     }
 
     private val DAY_KEY_REGEX = Regex("""^\d{4}-\d{2}-\d{2}$""")
@@ -230,6 +275,57 @@ object JournalEngine {
 
     fun isSemanticallyEqual(a: JournalData, b: JournalData): Boolean = a == b
 
+    fun sortDailyCheckins(checkins: List<DailyReflectionCheckin>): List<DailyReflectionCheckin> =
+        checkins.sortedWith(
+            compareByDescending<DailyReflectionCheckin> { it.dateKey }
+                .thenBy { it.id },
+        )
+
+    /**
+     * Computes Monday-to-Sunday weekly aerobic minutes and strength sessions for the local week
+     * containing [referenceDayKey]. Deduplicates by `dateKey` (at most 1 strength session per day),
+     * and when [draftOverride] is provided for a day in this week, replaces that day's stored
+     * values with the draft values without double-counting.
+     */
+    fun weeklyExerciseProgress(
+        checkins: List<DailyReflectionCheckin>,
+        referenceDayKey: String,
+        draftOverride: DailyCheckinDraftOverride? = null,
+    ): WeeklyExerciseProgress {
+        val weekKey = PlannerEngine.weekKeyOfDay(referenceDayKey)
+        val range = PlannerEngine.weekDateRange(weekKey)
+        val daysInWeek = PlannerEngine.daysOfWeek(weekKey).toSet()
+        val liveByDay = mutableMapOf<String, DailyReflectionCheckin>()
+        for (raw in checkins) {
+            if (raw.deletedAt != null || raw.dateKey !in daysInWeek) continue
+            val normalized = withNormalizedCheckin(raw)
+            val prev = liveByDay[normalized.dateKey]
+            if (prev == null || checkinRecordOrder.compare(normalized, prev) > 0) {
+                liveByDay[normalized.dateKey] = normalized
+            }
+        }
+        var totalAerobic = 0
+        var totalStrength = 0
+        for (day in daysInWeek) {
+            if (draftOverride != null && draftOverride.dateKey == day) {
+                val mins = draftOverride.aerobicMinutes?.coerceAtLeast(0) ?: 0
+                totalAerobic += mins
+                if (draftOverride.strengthDone == true) totalStrength += 1
+            } else {
+                val item = liveByDay[day] ?: continue
+                totalAerobic += item.aerobicMinutes?.coerceAtLeast(0) ?: 0
+                if (item.strengthDone == true) totalStrength += 1
+            }
+        }
+        return WeeklyExerciseProgress(
+            weekKey = weekKey,
+            weekStartDay = range.startDay,
+            weekEndDay = range.endDay,
+            aerobicMinutes = totalAerobic,
+            strengthSessions = totalStrength,
+        )
+    }
+
     /** Deterministic per-entry LWW + deletedAt tombstone merge with 30-day pruning. */
     fun merge(
         local: JournalData,
@@ -246,10 +342,19 @@ object JournalEngine {
                 maxOf(it.createdAt, it.updatedAt, it.deletedAt ?: 0L)
             },
         ).sortedWith(compareBy(ReflectionTopic::order, ReflectionTopic::createdAt, ReflectionTopic::id))
+        val mergedCheckins = mergeSyncRecords(
+            local.dailyCheckins.map(::withNormalizedCheckin),
+            remote.dailyCheckins.map(::withNormalizedCheckin),
+            DailyReflectionCheckin::dateKey,
+            DailyReflectionCheckin::deletedAt,
+            nowMs - TOMBSTONE_TTL_MS,
+            checkinRecordOrder,
+        )
         val (reminderTime, reminderUpdatedAt) = mergeReflectionReminder(local, remote)
         return JournalData(
             entries = sortEntries(merged),
             reflectionTopics = topics,
+            dailyCheckins = sortDailyCheckins(mergedCheckins),
             reflectionReminderTime = reminderTime,
             reflectionReminderUpdatedAt = reminderUpdatedAt,
         )
@@ -284,5 +389,15 @@ object JournalEngine {
     private fun withClampedEnergy(entry: JournalEntry): JournalEntry {
         val energy = entry.energyLevel ?: return entry
         return if (energy in 1..5) entry else entry.copy(energyLevel = energy.coerceIn(1, 5))
+    }
+
+    private fun withNormalizedCheckin(checkin: DailyReflectionCheckin): DailyReflectionCheckin {
+        val breath = checkin.breathSeverity?.coerceIn(0, 4)
+        val aerobic = checkin.aerobicMinutes?.coerceAtLeast(0)
+        return if (breath == checkin.breathSeverity && aerobic == checkin.aerobicMinutes) {
+            checkin
+        } else {
+            checkin.copy(breathSeverity = breath, aerobicMinutes = aerobic)
+        }
     }
 }

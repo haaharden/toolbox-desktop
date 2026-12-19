@@ -8,6 +8,7 @@ import com.self.toolbox.pluginapi.findToolboxService
 
 object ReminderIntentConstants {
     const val ACTION_DAILY = "com.self.phonetodo.ACTION_DAILY"
+    const val ACTION_SNOOZE_REFLECTION = "com.self.phonetodo.ACTION_SNOOZE_REFLECTION"
     const val ACTION_FIRE_REMINDER = "com.self.phonetodo.ACTION_FIRE_REMINDER"
     const val ACTION_MARK_DONE = "com.self.phonetodo.ACTION_MARK_DONE"
     const val ACTION_SNOOZE_10M = "com.self.phonetodo.ACTION_SNOOZE_10M"
@@ -30,6 +31,11 @@ class ReminderBroadcastDelegate : TodoReminderBroadcastHandler {
             ReminderIntentConstants.ACTION_DAILY -> {
                 StrongAlertAudioController.acquireCpuWakeLockBriefly(context)
                 host.onDailyAlarm()
+                return
+            }
+            ReminderIntentConstants.ACTION_SNOOZE_REFLECTION -> {
+                host.snoozeReflectionReminder()
+                NotificationHelper.cancelReminderNotification(context, NotificationHelper.REFLECTION_ID)
                 return
             }
             ReminderIntentConstants.ACTION_TEST_STRONG_ALERT -> {

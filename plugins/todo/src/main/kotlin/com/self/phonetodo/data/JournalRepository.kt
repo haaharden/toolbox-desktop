@@ -5,11 +5,13 @@ import com.self.phonetodo.domain.effectiveTs
 import com.self.phonetodo.domain.monotonicTs
 import com.self.phonetodo.domain.JournalEngine
 import com.self.phonetodo.domain.PlannerEngine
+import com.self.phonetodo.model.DailyReflectionCheckin
 import com.self.phonetodo.model.JOURNAL_DATA_VERSION
 import com.self.phonetodo.model.JournalData
 import com.self.phonetodo.model.JournalEntry
 import com.self.phonetodo.model.ReflectionTopic
 import com.self.phonetodo.model.JournalMood
+import com.self.phonetodo.model.dailyCheckinId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -211,6 +213,7 @@ class JournalRepository internal constructor(private val dataDir: File) {
         content: String,
         rewards: RewardRepository,
         now: Long = System.currentTimeMillis(),
+        markDraftCheckin: Boolean = false,
     ): Boolean {
         val parsedDay = LocalDate.parse(day)
         if (now >= REAL_EPOCH_THRESHOLD_MS) {
@@ -236,7 +239,7 @@ class JournalRepository internal constructor(private val dataDir: File) {
                         content = content,
                         deletedAt = null,
                     )
-                val updated =
+                var updated =
                     if (old == entry) cur
                     else
                         cur.copy(
@@ -250,6 +253,23 @@ class JournalRepository internal constructor(private val dataDir: File) {
                                         )
                                 )
                         )
+                if (markDraftCheckin && updated.activeDailyCheckin(day) == null) {
+                    val existingForDay = updated.dailyCheckins.filter { it.dateKey == day }
+                    val prevTs = existingForDay.maxOfOrNull { it.effectiveTimestamp() } ?: 0L
+                    val at = monotonicTs(now, prevTs)
+                    val draft = DailyReflectionCheckin(
+                        id = dailyCheckinId(day),
+                        dateKey = day,
+                        createdAt = existingForDay.minOfOrNull { it.createdAt }?.takeIf { it > 0L } ?: at,
+                        updatedAt = at,
+                        deletedAt = null,
+                    )
+                    updated = updated.copy(
+                        dailyCheckins = JournalEngine.sortDailyCheckins(
+                            updated.dailyCheckins.filterNot { it.dateKey == day } + draft,
+                        ),
+                    )
+                }
                 val event =
                     PointEvent(
                         "$id:",
@@ -266,6 +286,91 @@ class JournalRepository internal constructor(private val dataDir: File) {
             }
         onDataMutated?.invoke(next, true)
         return true
+    }
+
+    /**
+     * Saves or explicitly completes the per-day unified reflection check-in (symptom + exercise + completion).
+     * Strictly preserves `null` (unanswered) vs `0`/`false`. Deduplicates by `dateKey` using canonical ID
+     * `daily-checkin:<dateKey>`. Rejects future dates.
+     */
+    fun saveDailyCheckin(
+        dateKey: String,
+        breathSeverity: Int?,
+        aerobicMinutes: Int?,
+        strengthDone: Boolean?,
+        markCompleted: Boolean = false,
+        now: Long = System.currentTimeMillis(),
+    ): DailyReflectionCheckin? {
+        val parsedDay = runCatching { LocalDate.parse(dateKey) }.getOrNull() ?: return null
+        if (now >= REAL_EPOCH_THRESHOLD_MS) {
+            val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
+            if (parsedDay.isAfter(today)) return null
+        }
+        val normalizedBreath = breathSeverity?.coerceIn(0, 4)
+        val normalizedAerobic = aerobicMinutes?.coerceAtLeast(0)
+        var saved: DailyReflectionCheckin? = null
+        mutate { cur ->
+            val existingForDay = cur.dailyCheckins.filter { it.dateKey == dateKey }
+            val existingActive = cur.activeDailyCheckin(dateKey)
+            val prevTs = existingForDay.maxOfOrNull { it.effectiveTimestamp() } ?: 0L
+            val at = monotonicTs(now, prevTs)
+            val nextCompletedAt = if (markCompleted) {
+                existingActive?.completedAt ?: at
+            } else {
+                existingActive?.completedAt
+            }
+            val canonicalId = dailyCheckinId(dateKey)
+            val createdAt = existingActive?.createdAt?.takeIf { it > 0L }
+                ?: existingForDay.firstOrNull { it.id == canonicalId }?.createdAt?.takeIf { it > 0L }
+                ?: at
+            val candidate = DailyReflectionCheckin(
+                id = canonicalId,
+                dateKey = dateKey,
+                breathSeverity = normalizedBreath,
+                aerobicMinutes = normalizedAerobic,
+                strengthDone = strengthDone,
+                completedAt = nextCompletedAt,
+                createdAt = createdAt,
+                updatedAt = existingActive?.updatedAt ?: at,
+                deletedAt = null,
+            )
+            if (existingActive != null && existingForDay.size == 1 && existingActive == candidate) {
+                saved = existingActive
+                return@mutate cur
+            }
+            val updated = candidate.copy(updatedAt = at)
+            saved = updated
+            cur.copy(
+                dailyCheckins = JournalEngine.sortDailyCheckins(
+                    cur.dailyCheckins.filterNot { it.dateKey == dateKey } + updated,
+                ),
+            )
+        }
+        return saved
+    }
+
+    fun deleteDailyCheckin(
+        dateKey: String,
+        now: Long = System.currentTimeMillis(),
+    ): DailyReflectionCheckin? {
+        var deleted: DailyReflectionCheckin? = null
+        mutate { cur ->
+            val existingActive = cur.activeDailyCheckin(dateKey) ?: return@mutate cur
+            val prevTs = cur.dailyCheckins.filter { it.dateKey == dateKey }.maxOf { it.effectiveTimestamp() }
+            val at = monotonicTs(now, prevTs)
+            val tombstone = existingActive.copy(
+                id = dailyCheckinId(dateKey),
+                updatedAt = at,
+                deletedAt = at,
+            )
+            deleted = tombstone
+            cur.copy(
+                dailyCheckins = JournalEngine.sortDailyCheckins(
+                    cur.dailyCheckins.filterNot { it.dateKey == dateKey } + tombstone,
+                ),
+            )
+        }
+        return deleted
     }
 
     fun addEntry(

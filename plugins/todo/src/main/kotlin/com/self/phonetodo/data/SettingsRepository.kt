@@ -51,7 +51,8 @@ class SettingsRepository internal constructor(dataDir: File) {
 
     /**
      * Rearms device-local `reflectionRemindedOn` when `journals.reflectionReminderTime` changes
-     * (either locally or via Drive sync) to a new, still-future time today.
+     * (either locally or via Drive sync) to a new, still-future time today, and clears stale snooze
+     * when the reminder time changes or is turned off.
      */
     fun rearmReflectionIfFuture(
         previousTime: String?,
@@ -62,8 +63,33 @@ class SettingsRepository internal constructor(dataDir: File) {
         val future = nextTime?.let {
             runCatching { java.time.LocalTime.parse(it) > now.toLocalTime() }.getOrDefault(false)
         } ?: false
-        val rearm = previousTime != nextTime && future && current.reflectionRemindedOn == today
-        if (rearm) current.copy(reflectionRemindedOn = null) else current
+        val changed = previousTime != nextTime
+        val rearm = changed && future && current.reflectionRemindedOn == today
+        val clearSnooze = changed || nextTime == null
+        current.copy(
+            reflectionRemindedOn = if (rearm) null else current.reflectionRemindedOn,
+            reflectionSnoozedUntilMs = if (clearSnooze) null else current.reflectionSnoozedUntilMs,
+            reflectionSnoozedDay = if (clearSnooze) null else current.reflectionSnoozedDay,
+        )
+    }
+
+    fun snoozeReflectionReminder(
+        minutes: Long = com.self.phonetodo.domain.REFLECTION_SNOOZE_MINUTES,
+        nowMs: Long = System.currentTimeMillis(),
+        zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    ) = update { current ->
+        val today = java.time.Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate().toString()
+        val until = com.self.phonetodo.domain.computeReflectionSnoozeUntil(nowMs, minutes, zone)
+        current.copy(
+            reflectionRemindedOn = today,
+            reflectionSnoozedDay = today,
+            reflectionSnoozedUntilMs = until,
+        )
+    }
+
+    fun clearReflectionSnooze() = update { current ->
+        if (current.reflectionSnoozedDay == null && current.reflectionSnoozedUntilMs == null) current
+        else current.copy(reflectionSnoozedDay = null, reflectionSnoozedUntilMs = null)
     }
 
     fun setMealReminder(

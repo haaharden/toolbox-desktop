@@ -57,7 +57,9 @@ import androidx.compose.ui.unit.dp
 import com.self.phonetodo.data.JournalRepository
 import com.self.phonetodo.data.RewardRepository
 import com.self.phonetodo.domain.AlarmDelivery
+import com.self.phonetodo.domain.DailyCheckinDraftOverride
 import com.self.phonetodo.domain.effectiveReflectionReminderTime
+import com.self.phonetodo.domain.isReflectionCompleted
 import com.self.phonetodo.domain.JournalEngine
 import com.self.phonetodo.domain.PlannerEngine
 import com.self.phonetodo.domain.editedField
@@ -72,6 +74,7 @@ import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import com.self.phonetodo.ui.theme.studioColors
 import com.self.phonetodo.ui.theme.warmStudioTextFieldColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 @Composable
@@ -393,6 +396,10 @@ internal fun ReflectionsScreen(
     drafts: MutableMap<String, String> = remember { mutableMapOf() },
     focusSummary: @Composable (String) -> Unit = {},
     setTime: (String?) -> Unit,
+    onSaveDailyCheckin: (day: String, breathSeverity: Int?, aerobicMinutes: Int?, strengthDone: Boolean?, markCompleted: Boolean) -> Unit = { day, breath, aerobic, strength, markCompleted ->
+        repository.saveDailyCheckin(day, breath, aerobic, strength, markCompleted)
+    },
+    onSnoozeReminder: () -> Unit = {},
 ) {
     val data by repository.data.collectAsState()
     ReflectionsScreenContent(
@@ -408,8 +415,16 @@ internal fun ReflectionsScreen(
         setTime = setTime,
         focusSummary = focusSummary,
         onSaveReflection = { topicId, day, content ->
-            repository.saveReflection(topicId, day, content, rewards)
+            repository.saveReflection(
+                topicId = topicId,
+                day = day,
+                content = content,
+                rewards = rewards,
+                markDraftCheckin = day == todayKey,
+            )
         },
+        onSaveDailyCheckin = onSaveDailyCheckin,
+        onSnoozeReminder = onSnoozeReminder,
         onAddTopic = { draft -> repository.saveTopic(draft) },
         onUpdateTopic = { initial, name, prompt, points ->
             repository.updateTopic(initial.id) { current ->
@@ -443,6 +458,8 @@ internal fun ReflectionsScreenContent(
     focusSummary: @Composable (String) -> Unit = {},
     setTime: (String?) -> Unit,
     onSaveReflection: (topicId: String, day: String, content: String) -> Unit,
+    onSaveDailyCheckin: (day: String, breathSeverity: Int?, aerobicMinutes: Int?, strengthDone: Boolean?, markCompleted: Boolean) -> Unit = { _, _, _, _, _ -> },
+    onSnoozeReminder: () -> Unit = {},
     onAddTopic: (ReflectionTopic) -> Unit,
     onUpdateTopic: (initial: ReflectionTopic, name: String, prompt: String, points: Int) -> Unit,
     onToggleArchiveTopic: (ReflectionTopic) -> Unit,
@@ -492,13 +509,74 @@ internal fun ReflectionsScreenContent(
     val week = remember(data, topics, weekKey) {
         val days = PlannerEngine.daysOfWeek(weekKey)
         val entries = data.activeEntries().filter { it.dateKey in days }.groupBy { it.dateKey }
-        days.associateWith { ReflectionDay(topics, entries[it].orEmpty()) }
+        val checkins = data.activeDailyCheckins().filter { it.dateKey in days }.associateBy { it.dateKey }
+        days.associateWith { ReflectionDay(topics, entries[it].orEmpty(), checkins[it]) }
     }
     val editingDay = dayKey
     val selectedDay = week.getValue(editingDay)
     val visibleTopics = selectedDay.visibleTopics
     val orphanedEntries = selectedDay.history
     val isFutureDay = PlannerEngine.parseDayKey(dayKey).isAfter(todayDate)
+    val isToday = editingDay == todayKey
+    val savedCheckin = remember(data, editingDay) { data.activeDailyCheckin(editingDay) }
+    val isDayCompleted = remember(data, editingDay) { isReflectionCompleted(data, editingDay) }
+    val reminderEnabled = remember(data) { effectiveReflectionReminderTime(data) != null }
+
+    var draftBreath by remember(editingDay) { mutableStateOf(savedCheckin?.breathSeverity) }
+    var draftAerobic by remember(editingDay) { mutableStateOf(savedCheckin?.aerobicMinutes) }
+    var draftAerobicText by remember(editingDay) { mutableStateOf(savedCheckin?.aerobicMinutes?.toString().orEmpty()) }
+    var draftStrength by remember(editingDay) { mutableStateOf(savedCheckin?.strengthDone) }
+    var checkinDirty by remember(editingDay) { mutableStateOf(false) }
+    var missingTopicNotice by remember(editingDay) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(savedCheckin, editingDay) {
+        if (!checkinDirty) {
+            draftBreath = savedCheckin?.breathSeverity
+            draftAerobic = savedCheckin?.aerobicMinutes
+            draftAerobicText = savedCheckin?.aerobicMinutes?.toString().orEmpty()
+            draftStrength = savedCheckin?.strengthDone
+        }
+    }
+
+    val hasCheckinChanges = draftBreath != savedCheckin?.breathSeverity ||
+        draftAerobic != savedCheckin?.aerobicMinutes ||
+        draftStrength != savedCheckin?.strengthDone
+
+    val canCompleteTopics = hasRequiredFixedTopicAnswer(
+        topics = topics,
+        dayKey = editingDay,
+        savedByTopicId = selectedDay.latest,
+        drafts = drafts,
+    )
+    LaunchedEffect(canCompleteTopics, isDayCompleted) {
+        if (canCompleteTopics || isDayCompleted) {
+            missingTopicNotice = null
+        }
+    }
+    val firstTopicIndex = if (managing) editorIndex + 3 else editorIndex + 2
+    val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
+
+    val weeklyPreview = remember(data.dailyCheckins, editingDay, draftAerobic, draftStrength, isFutureDay) {
+        JournalEngine.weeklyExerciseProgress(
+            checkins = data.dailyCheckins,
+            referenceDayKey = editingDay,
+            draftOverride = if (isFutureDay) null else DailyCheckinDraftOverride(
+                dateKey = editingDay,
+                aerobicMinutes = draftAerobic,
+                strengthDone = draftStrength,
+            ),
+        )
+    }
+
+    fun flushTopicDraftsForDay(targetDay: String) {
+        val prefix = "$targetDay:"
+        val keys = drafts.keys.filter { it.startsWith(prefix) }.toList()
+        for (draftKey in keys) {
+            val content = drafts.remove(draftKey) ?: continue
+            val topicId = draftKey.removePrefix(prefix)
+            onSaveReflection(topicId, targetDay, content)
+        }
+    }
 
     LazyColumn(
         state = listState,
@@ -739,6 +817,63 @@ internal fun ReflectionsScreenContent(
                     }
                 }
             }
+        }
+
+        item(key = "daily_checkin_card:$editingDay") {
+            DailyReflectionCheckinCard(
+                isToday = isToday,
+                isFutureDay = isFutureDay,
+                isCompleted = isDayCompleted,
+                hasUnsavedChanges = hasCheckinChanges,
+                reminderEnabled = reminderEnabled,
+                breathSeverity = draftBreath,
+                aerobicMinutes = draftAerobic,
+                aerobicText = draftAerobicText,
+                strengthDone = draftStrength,
+                weeklyPreview = weeklyPreview,
+                missingTopicNotice = missingTopicNotice,
+                onJumpToTopics = if (visibleTopics.isNotEmpty()) {
+                    {
+                        coroutineScope.launch {
+                            listState.animateScrollToItem(firstTopicIndex)
+                        }
+                    }
+                } else null,
+                onSelectBreath = { next ->
+                    draftBreath = next
+                    checkinDirty = true
+                },
+                onChangeAerobicMinutes = { nextMinutes, nextText ->
+                    draftAerobic = nextMinutes
+                    draftAerobicText = nextText
+                    checkinDirty = true
+                },
+                onSelectStrength = { next ->
+                    draftStrength = next
+                    checkinDirty = true
+                },
+                onCompleteOrSave = {
+                    if (isToday && !isDayCompleted && !canCompleteTopics) {
+                        // Preserve filled status/exercise draft without marking today completed or stopping reminders.
+                        if (hasCheckinChanges) {
+                            onSaveDailyCheckin(editingDay, draftBreath, draftAerobic, draftStrength, false)
+                            checkinDirty = false
+                        }
+                        missingTopicNotice = "还有固定反思题未填，请至少在下方填写 1 道反思题（不限字数）后再完成；当前草稿已保留。"
+                        if (visibleTopics.isNotEmpty()) {
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(firstTopicIndex)
+                            }
+                        }
+                    } else {
+                        missingTopicNotice = null
+                        flushTopicDraftsForDay(editingDay)
+                        onSaveDailyCheckin(editingDay, draftBreath, draftAerobic, draftStrength, isToday)
+                        checkinDirty = false
+                    }
+                },
+                onSnoozeReminder = onSnoozeReminder,
+            )
         }
 
         if (visibleTopics.isEmpty() && orphanedEntries.isEmpty()) {

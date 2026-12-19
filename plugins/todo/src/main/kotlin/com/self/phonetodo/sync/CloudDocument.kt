@@ -9,7 +9,7 @@ import kotlinx.serialization.descriptors.StructureKind
 import kotlinx.serialization.json.*
 
 internal val todoCodec = Json { encodeDefaults = true; ignoreUnknownKeys = true }
-private val timestampedCollections = setOf("todos", "habits", "memos", "plans", "thoughts", "entries", "reflectionTopics", "rules", "rewards", "ledger")
+private val timestampedCollections = setOf("todos", "habits", "memos", "plans", "thoughts", "entries", "reflectionTopics", "dailyCheckins", "rules", "rewards", "ledger")
 
 @OptIn(ExperimentalSerializationApi::class)
 private fun checkKnownTypes(value: JsonElement, schema: SerialDescriptor) {

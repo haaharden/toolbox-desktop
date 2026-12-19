@@ -154,6 +154,7 @@ internal fun TodoScreen(
     checkHabit: (String, String) -> Unit,
     updateHabitReminder: (Habit, String?) -> Unit,
     focusContent: @Composable () -> Unit,
+    weeklyExerciseContent: @Composable () -> Unit = {},
     onAddCustomEntry: (String, Int, String) -> Unit,
     onTriggerManualRule: (RewardRule) -> Unit,
     onOpenRewards: () -> Unit,
@@ -396,6 +397,10 @@ internal fun TodoScreen(
                                 onReschedule = reschedule,
                             )
                         }
+                    }
+
+                    item(key = "weekly_exercise_strip") {
+                        weeklyExerciseContent()
                     }
 
                     item(key = "habits_section") {

@@ -89,6 +89,17 @@ class SyncContractGoldenTests {
         }
     }
 
+    @Test fun dailyReflectionCheckinsMerge() {
+        val fixture = fixture("daily-reflection-checkins")
+        val now = fixture.timestamp("nowMs")
+        checkCloudMerge(fixture.document("journals"), now, JournalData.serializer(), JournalData(), JournalEngine::merge)
+        val cases = fixture.getValue("cases").jsonArray
+        assertTrue("Expected cases in daily-reflection-checkins golden fixture", cases.isNotEmpty())
+        for (caseEl in cases) {
+            checkCloudMerge(caseEl.jsonObject, now, JournalData.serializer(), JournalData(), JournalEngine::merge)
+        }
+    }
+
     @Test fun ergonomicFieldsParticipateInCanonicalTies() {
         val first = TodoData(
             todos = listOf(Todo("t", "Todo", createdAt = 1, priority = "p0")),

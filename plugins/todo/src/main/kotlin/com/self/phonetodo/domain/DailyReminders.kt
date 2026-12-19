@@ -94,6 +94,7 @@ internal fun rearmHabits(
 
 // A default is a local scheduling decision. Never write it into the synced LWW register.
 internal const val DEFAULT_REFLECTION_TIME = "21:00"
+internal const val REFLECTION_SNOOZE_MINUTES = 30L
 
 internal fun effectiveReflectionReminderTime(
     journals: JournalData,
@@ -104,6 +105,47 @@ internal fun effectiveReflectionReminderTime(
     } else {
         settings.reflectionReminderTime ?: DEFAULT_REFLECTION_TIME
     }
+
+/**
+ * Computes a same-day snooze target clamped to the start of the next local day so snoozing
+ * late at night never spills over or chases across midnight.
+ */
+internal fun computeReflectionSnoozeUntil(
+    nowMs: Long,
+    minutes: Long = REFLECTION_SNOOZE_MINUTES,
+    zone: ZoneId = ZoneId.systemDefault(),
+): Long {
+    val zdt = java.time.Instant.ofEpochMilli(nowMs).atZone(zone)
+    val endOfDay = zdt.toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    val target = nowMs + minutes.coerceAtLeast(1L) * 60_000L
+    return minOf(target, endOfDay)
+}
+
+/**
+ * Returns true when an active in-app prompt for today's reflection should be shown right now
+ * (foreground non-locking prompt). Respects explicit off, completion (local or synced),
+ * active snooze, and midnight rollover.
+ */
+internal fun isReflectionPromptDueNow(
+    journals: JournalData,
+    settings: AppSettings,
+    nowMs: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+): Boolean {
+    val zdt = java.time.Instant.ofEpochMilli(nowMs).atZone(zone)
+    val day = zdt.toLocalDate()
+    val key = day.toString()
+    val configured = effectiveReflectionReminderTime(journals, settings) ?: return false
+    if (!reflectionPending(journals, key)) return false
+    val endOfDay = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    if (settings.reflectionSnoozedDay == key && settings.reflectionSnoozedUntilMs != null) {
+        val snoozedUntil = settings.reflectionSnoozedUntilMs
+        return snoozedUntil < endOfDay && nowMs >= snoozedUntil
+    }
+    val clock = runCatching { LocalTime.parse(configured) }.getOrNull() ?: return false
+    val dueAt = day.atTime(clock).atZone(zone).toInstant().toEpochMilli()
+    return nowMs >= dueAt
+}
 
 internal fun dailyReminders(
     data: TodoData,
@@ -159,18 +201,43 @@ internal fun dailyReminders(
             }
         if (due) reminder(habit.id, habit.name, habit.reminderTime, habit.strongAlert)
     }
-    if (settings.reflectionRemindedOn != key && reflectionPending(journals, key)) {
-        reminder(null, "今晚反思", effectiveReflectionReminderTime(journals, settings))
+    val reflectionTime = effectiveReflectionReminderTime(journals, settings)
+    if (reflectionTime != null && reflectionPending(journals, key)) {
+        val endOfDay = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val snoozedUntil = if (settings.reflectionSnoozedDay == key) settings.reflectionSnoozedUntilMs else null
+        if (snoozedUntil != null) {
+            if (snoozedUntil < endOfDay) {
+                val snoozeClock = java.time.Instant.ofEpochMilli(snoozedUntil).atZone(zone).toLocalTime()
+                    .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm", java.util.Locale.ROOT))
+                add(
+                    DailyReminder(
+                        habitId = null,
+                        title = "今晚反思",
+                        time = snoozeClock,
+                        at = snoozedUntil,
+                    ),
+                )
+            }
+        } else if (settings.reflectionRemindedOn != key) {
+            reminder(null, "今晚反思", reflectionTime)
+        }
     }
 }
 
-internal fun reflectionPending(journals: JournalData, key: String): Boolean {
+internal fun isReflectionCompleted(journals: JournalData, key: String): Boolean {
+    val activeCheckin = journals.activeDailyCheckin(key)
+    if (activeCheckin != null) {
+        return activeCheckin.completedAt != null
+    }
     val activeTopics = journals.reflectionTopics.filter { !it.archived && it.deletedAt == null }
     val todayEntries = journals.activeEntries().filter { it.dateKey == key && it.content.isNotBlank() }
     return if (activeTopics.isEmpty()) {
-        todayEntries.isEmpty()
+        todayEntries.isNotEmpty()
     } else {
         val completed = todayEntries.mapNotNull { it.topicId }.toSet()
-        activeTopics.any { it.id !in completed }
+        activeTopics.all { it.id in completed }
     }
 }
+
+internal fun reflectionPending(journals: JournalData, key: String): Boolean =
+    !isReflectionCompleted(journals, key)

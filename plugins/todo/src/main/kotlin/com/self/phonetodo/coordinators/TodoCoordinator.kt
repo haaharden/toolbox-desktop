@@ -85,6 +85,37 @@ class TodoCoordinator(
         reminderScheduler.refreshDaily()
     }
 
+    fun snoozeReflectionReminder(
+        minutes: Long = com.self.phonetodo.domain.REFLECTION_SNOOZE_MINUTES,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        settingsRepository.snoozeReflectionReminder(minutes = minutes, nowMs = nowMs)
+        reminderScheduler.syncAll(fireMissed = false)
+    }
+
+    fun saveDailyReflectionCheckin(
+        dateKey: String,
+        breathSeverity: Int?,
+        aerobicMinutes: Int?,
+        strengthDone: Boolean?,
+        markCompleted: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+    ): com.self.phonetodo.model.DailyReflectionCheckin? {
+        val saved = journalRepository.saveDailyCheckin(
+            dateKey = dateKey,
+            breathSeverity = breathSeverity,
+            aerobicMinutes = aerobicMinutes,
+            strengthDone = strengthDone,
+            markCompleted = markCompleted,
+            now = nowMs,
+        )
+        if (saved != null && markCompleted) {
+            settingsRepository.clearReflectionSnooze()
+            reminderScheduler.syncAll(fireMissed = false)
+        }
+        return saved
+    }
+
     fun setMealReminderTime(mealType: MealType, time: String?) {
         settingsRepository.setMealReminder(mealType, time)
         reminderScheduler.syncAll(fireMissed = false)

@@ -21,7 +21,7 @@ Windows 和 Android 的待办插件均提供下列三组。Windows 饮食数据�
 | scope | 内容 | 合并与边界 |
 | --- | --- | --- |
 | `todo` | `todos` 去掉 habits，另有 `thoughts`、`rewards` | 含分类、待办、备忘、规划、想法、积分规则及流水。保留删除标记、提醒时钟、积分去重及撤销语义。收件箱和分类折叠状态留在本机。 |
-| `habits` | `todos` 只取 version、habits，另有 `journals` | 含习惯、逐日打卡及取消、日记、反思主题及提醒时间。不会写回任务、规划或流水。 |
+| `habits` | `todos` 只取 version、habits，另有 `journals` | 含习惯、逐日打卡及取消、日记、反思主题、每日反思记录（`dailyCheckins`）及提醒时间。不会写回任务、规划或流水。 |
 | `meals` | `version=1`、`records` 数组和独立 JPEG | 餐次、日期、餐别、备注、原图、分析及删除状态。照片按摘要复用，恢复为本机可读文件。 |
 
 餐次按 ID 合并并按 ID 排序。记录优先取较大的 `updatedAt`，同刻优先取删除项，再按 Android `Photo.toString()` 的字段顺序和文本比较取较大者。分析只在备注和照片哈希均与胜出记录相同时参与比较，已确认优先，再取较大的 `analyzedAt`，最后按 `MealAnalysis.toString()` 文本取较大者。文本按 UTF-16 码元顺序比较。删除项保留墓碑，清空照片哈希。
@@ -60,4 +60,4 @@ Windows 和 Android 的待办插件均提供下列三组。Windows 饮食数据�
 
 ## 明细统计
 
-待办提供当前任务、逐次完成、想法和积分流水。习惯保存当前清单和按习惯 ID、日期归并的最终状态。反思保存日记和主题。饮食按餐次 ID 输出到 `饮食/YYYY-MM/YYYY-MM-DD.txt`。只统计未撤销的完成和 done 为 true 的记录。资料缺失、未同步、未记餐均须标示。跳过 `_系统`。
+待办提供当前任务、逐次完成、想法和积分流水。习惯保存当前清单和按习惯 ID、日期归并的最终状态。反思保存日记和主题（`dailyCheckins` 仅随 `journals.json` 私有记录同步，不额外导出纯文本明细）。饮食按餐次 ID 输出到 `饮食/YYYY-MM/YYYY-MM-DD.txt`。只统计未撤销的完成和 done 为 true 的记录。资料缺失、未同步、未记餐均须标示。跳过 `_系统`。

@@ -52,6 +52,8 @@ data class AppSettings(
     val focusTracker: FocusTracker = FocusTracker(),
     val reflectionReminderTime: String? = null,
     val reflectionRemindedOn: String? = null,
+    val reflectionSnoozedUntilMs: Long? = null,
+    val reflectionSnoozedDay: String? = null,
     val habitRemindedOn: Map<String, String> = emptyMap(),
     // Local meal reminders
     val mealBreakfastTime: String? = "08:00",
