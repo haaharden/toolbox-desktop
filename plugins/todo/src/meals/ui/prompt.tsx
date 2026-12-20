@@ -67,33 +67,39 @@ export function MealPrompt({ invoke, onEvent, journal, request, onHandled }: Pro
     finally { setBusy(false) }
   }
   return <section ref={panel} className="mb-3 grid min-w-0 gap-2 text-[13px]">
-    {current && <div data-meal-prompt className="grid min-w-0 gap-2 rounded-xl border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-surface)] p-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <Icon name="meals" className="size-4 text-[var(--tb-warm)]" />
-        <strong className="text-[15px]">{mealLabels[current.meal]} · {cards.length ? '补一张餐照' : '记录餐照'}</strong>
-        {rows.length > 0 && <span className={muted}>注意事项 {rows.length} 条</span>}
+    {current && <div data-meal-prompt className="grid min-w-0 gap-2 rounded-xl border border-solid border-[var(--tb-warm-border)]/80 bg-[var(--tb-surface)] px-3.5 py-2.5">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <Icon name="meals" className="size-4 shrink-0 text-[var(--tb-warm)]" />
+          <strong className="text-[14px] font-semibold">{mealLabels[current.meal]} · {cards.length ? '补一张餐照' : '记录餐照'}</strong>
+          {card && <span className={muted + ' truncate text-[12px]'}>{mealTime(card)}　{card.note}</span>}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <input type="file" accept="image/jpeg,image/png,image/webp" ref={input} hidden
+            onChange={e => {
+              const file = e.currentTarget.files?.[0]
+              e.currentTarget.value = ''
+              if (file) void run(async () => {
+                const jpeg = await resizePhoto(file)
+                setDraft({ key:current.key, jpeg, meal:card })
+              })
+            }} />
+          <Button tone="quiet" className="!min-h-7 !px-2.5 !text-[12px]" disabled={busy} data-meal-skip
+            onClick={() => void run(() => invoke('skipMealPhoto',current.key))}>跳过本餐</Button>
+          <Button tone="primary" className="!min-h-7 !px-3 !text-[12px]" data-pick-meal disabled={busy || (!!cards.length && !card)}
+            onClick={() => input.current?.click()}>{cards.length ? '补到原记录' : '选择餐照'}</Button>
+        </div>
       </div>
-      <MealNotes rows={rows} />
+      {rows.length > 0 && (
+        <div className="flex min-w-0 items-start gap-2 border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-2">
+          <span className="shrink-0 pt-[3px] text-[11.5px] font-medium text-[var(--tb-subtle)]">注意</span>
+          <MealNotes rows={rows} />
+        </div>
+      )}
       {cards.length > 1 && <Select aria-label="选择补照记录" value={selected} onValueChange={setSelected}>
         <option value="">选择要补照的文字记录</option>
         {cards.map((m,i) => <option key={m.id} value={m.id}>{i+1}. {mealTime(m)}　{m.note}</option>)}
       </Select>}
-      <div className="flex flex-wrap items-center gap-2">
-        {card && <span className={muted + ' min-w-0 flex-1 truncate'}>{mealTime(card)}　{card.note}</span>}
-        <input type="file" accept="image/jpeg,image/png,image/webp" ref={input} hidden
-          onChange={e => {
-            const file = e.currentTarget.files?.[0]
-            e.currentTarget.value = ''
-            if (file) void run(async () => {
-              const jpeg = await resizePhoto(file)
-              setDraft({ key:current.key, jpeg, meal:card })
-            })
-          }} />
-        <Button tone="quiet" className="ml-auto" disabled={busy} data-meal-skip
-          onClick={() => void run(() => invoke('skipMealPhoto',current.key))}>跳过本餐</Button>
-        <Button tone="primary" data-pick-meal disabled={busy || (!!cards.length && !card)}
-          onClick={() => input.current?.click()}>{cards.length ? '补到原记录' : '选择餐照'}</Button>
-      </div>
     </div>}
     {journal && <div className="flex flex-wrap items-center gap-2">
       <Button tone="quiet" data-meal-notify disabled={busy} aria-pressed={status.enabled}

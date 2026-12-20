@@ -174,8 +174,12 @@ export function UndoRows({ guide, invoke, toast }: ListProps) {
 
 export function MealNotes({ rows }: { rows: Pick<Notice,'id'|'text'>[] }) {
   if (!rows.length) return null
-  return <ol aria-label="注意事项" data-meal-notes tabIndex={0}
-    className="m-0 max-h-[min(22vh,12rem)] min-w-0 list-decimal overflow-y-auto overscroll-contain rounded-xl bg-[var(--tb-warm-surface)] py-2 pr-3 pl-9 text-[14px] leading-6 whitespace-pre-wrap text-[var(--tb-text)] marker:text-[var(--tb-warm)] [overflow-wrap:anywhere]">
-    {rows.map(r => <li key={r.id} className="pl-1">{r.text}</li>)}
-  </ol>
+  return <ul aria-label="注意事项" data-meal-notes tabIndex={0}
+    className="m-0 flex max-h-[5.5rem] min-w-0 list-none flex-wrap items-center gap-1.5 overflow-y-auto overscroll-contain p-0 text-[12px] leading-5 text-[var(--tb-text)]">
+    {rows.map(r => (
+      <li key={r.id} className="inline-flex max-w-full items-center rounded-full border border-solid border-[var(--tb-warm-border)]/70 bg-[var(--tb-warm-surface)]/65 px-2.5 py-[2px] text-[12px] leading-snug text-[var(--tb-text)] [overflow-wrap:anywhere]">
+        {r.text}
+      </li>
+    ))}
+  </ul>
 }

@@ -5,7 +5,6 @@ import { Button, Card } from '@toolbox/ui'
 import { live, planDone } from '../model'
 import type { Snapshot } from '../model'
 import { Articles } from '../articles/ui'
-import { MealPrompt } from '../meals/ui/prompt'
 import { Meals } from '../meals/ui'
 import { LocalScore } from './Balance'
 import { CommandPalette } from './commandPalette'
@@ -574,7 +573,6 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
         </Button>
       </Card>}
       {!error && !state && <p role="status" className="text-sm text-[var(--tb-muted)]">正在读取待办…</p>}
-      {state && confirmed !== 'work' && !state.settings.tasksFolded && domain === 'tasks' && <MealPrompt invoke={invoke} onEvent={onEvent} />}
       {state && state.dueAlerts.reflection && !state.settings.tasksFolded && domain === 'tasks' && (
         <div
           data-reflection-due-banner

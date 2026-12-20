@@ -4,7 +4,7 @@ import { Button, Card, Checkbox, IconButton, Input, pressFeedback, SegmentTrack,
 import { live } from '../model'
 import type { PointsRules, Thought } from '../model'
 import { manualPointRules, rewardBalance } from '../points'
-import { PointsOverviewCard } from './autoPoints'
+import { AutoPointsRows } from './autoPoints'
 import { Balance } from './Balance'
 import { Icon } from './icons'
 import { dividers, localDateTime, muted, PointBadge, quiet, reveal, Section, signedPoints } from './shared'
@@ -692,34 +692,55 @@ export function Points({ state, call, open, toast }: ViewProps) {
 
   return <div data-points-view className="grid min-w-0 items-start gap-5 @min-[820px]/workspace:grid-cols-[minmax(0,1fr)_344px]">
     <div className="grid min-w-0 gap-4">
-      <PointsOverviewCard
-        balance={balance}
-        todayEarned={todayEarned}
-        todaySpent={todaySpent}
-        pendingFocusPoints={pendingFocusPoints}
-        mealReward={state.docs.rewards.mealReward}
-        fitnessGoal={state.docs.rewards.fitnessGoal}
-        call={call}
-        toast={toast}
-      />
+      <Card className="relative min-w-0 overflow-hidden !bg-[linear-gradient(125deg,var(--tb-gold-surface)_0%,var(--tb-surface)_46%)] !px-5 !py-4">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
+            <span className="text-[12.5px] font-semibold text-[var(--tb-muted)]">积分余额</span>
+            <p data-point-balance className="m-0 font-[family-name:var(--tb-display)] text-[34px] leading-none font-semibold tracking-[-0.03em] text-[var(--tb-text)] tabular-nums">
+              <Balance value={balance} />
+            </p>
+            <span className="text-[12.5px] font-medium text-[var(--tb-muted)]">分</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {todayEarned > 0 && <span className="inline-flex items-center rounded-full border border-solid border-[var(--tb-gold-border)] bg-[var(--tb-surface)] px-2.5 py-0.5 text-[11.5px] font-semibold tabular-nums text-[var(--tb-gold)]">
+              今日 +{todayEarned}
+            </span>}
+            {todaySpent < 0 && <span className="inline-flex items-center rounded-full border border-solid border-[var(--tb-danger-border)] bg-[var(--tb-surface)] px-2.5 py-0.5 text-[11.5px] font-semibold tabular-nums text-[var(--tb-danger)]">
+              今日 {todaySpent}
+            </span>}
+            {pendingFocusPoints > 0 && <span className="inline-flex items-center gap-1 rounded-full border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-surface)] px-2.5 py-0.5 text-[11.5px] font-medium tabular-nums text-[var(--tb-warm)]">
+              <Icon name="clock" className="size-3" />
+              专注进行中预计 +{pendingFocusPoints} 分
+            </span>}
+          </div>
+        </div>
+      </Card>
 
-      {configuredPointRules && <Card className="min-w-0 !p-4" data-points-rules>
+      <Card className="min-w-0 !p-4" data-points-rules data-auto-points-card>
         <div className="flex min-w-0 items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setRulesOpen(v => !v)}
             className="flex cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left font-[inherit]"
           >
-            <h2 className="m-0 font-[family-name:var(--tb-display)] text-[14px] font-semibold text-[var(--tb-text)]">行为积分规则</h2>
+            <h2 className="m-0 font-[family-name:var(--tb-display)] text-[14px] font-semibold text-[var(--tb-text)]">自动与行为积分</h2>
             <span className="rounded-full bg-[var(--tb-surface-2)] px-2 py-[1px] text-[11px] font-medium tabular-nums text-[var(--tb-muted)]">
-              已开 {pointRuleMeta.filter(({ key }) => (ruleDrafts[key]?.enabled ?? configuredPointRules[key].enabled)).length}/{pointRuleMeta.length}
+              {configuredPointRules
+                ? `已开 ${pointRuleMeta.filter(({ key }) => (ruleDrafts[key]?.enabled ?? configuredPointRules[key].enabled)).length + (state.docs.rewards.mealReward?.enabled ? 1 : 0) + 1}/${pointRuleMeta.length + 2}`
+                : '配置'}
             </span>
             <span className="text-[11.5px] text-[var(--tb-subtle)]">{rulesOpen ? '收起' : '展开'}</span>
           </button>
           {rulesDirty && <Button tone="primary" disabled={savingRules} className="!min-h-7 !px-3 !text-[12px]" onClick={() => void saveAllPointRules()}>保存规则</Button>}
         </div>
         {rulesOpen && <div className="mt-2.5 divide-y divide-[var(--tb-border-subtle)] border-0 border-t border-solid border-[var(--tb-border-subtle)]">
-          {pointRuleMeta.map(({ key, label, kind, hasLimit }) => {
+          <AutoPointsRows
+            mealReward={state.docs.rewards.mealReward}
+            fitnessGoal={state.docs.rewards.fitnessGoal}
+            call={call}
+            toast={toast}
+          />
+          {configuredPointRules && pointRuleMeta.map(({ key, label, kind, hasLimit }) => {
             const draft = ruleDrafts[key] ?? {
               enabled: configuredPointRules[key].enabled,
               points: String(configuredPointRules[key].points),
@@ -766,7 +787,7 @@ export function Points({ state, call, open, toast }: ViewProps) {
             </div>
           })}
         </div>}
-      </Card>}
+      </Card>
 
       <Card className="min-w-0">
         <Section title="快捷扣分与手动记分" count={actions.length} actions={<Button tone="quiet" className={quiet} onClick={() => open({ type: 'rule' })}><Icon name="plus" />新增扣分/加分项</Button>}>
