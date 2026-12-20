@@ -224,13 +224,18 @@ describe('evening reflection reminder, default 21:00, snooze, explicit completio
       expect(edited.aerobicMinutes).toBe(60)
       expect(edited.updatedAt).toBeGreaterThan(completed.updatedAt)
       const activeLedger = svc.snapshot().docs.rewards.ledger.filter(r => r.revokedAt === null)
-      expect(activeLedger).toHaveLength(1)
-      expect(activeLedger[0]!.pointsDelta).toBe(5)
+      // Reflection keeps its original award while the unified exercise-minute
+      // ladder credits only newly crossed daily tiers.
+      expect(activeLedger).toHaveLength(3)
+      expect(activeLedger).toContainEqual(expect.objectContaining({ sourceKey: 'reflection:' + topic.id + ':2026-12-19:custom', pointsDelta: 5 }))
+      expect(activeLedger).toContainEqual(expect.objectContaining({ sourceKey: 'exercise-day:2026-12-19:tier:30', pointsDelta: 3 }))
+      expect(activeLedger).toContainEqual(expect.objectContaining({ sourceKey: 'exercise-day:2026-12-19:tier:60', pointsDelta: 5 }))
 
       // Next day (2026-12-20) at 23:45: snoozing 30 min crosses midnight -> must NOT spill to 2026-12-21!
       tick = Date.parse('2026-12-20T23:45:00Z')
       await svc.reminderTick()
-      expect(host.ctx.notify).toHaveBeenCalledTimes(3)
+      // Sunday weekly report is the fourth notification and is deduped below.
+      expect(host.ctx.notify).toHaveBeenCalledTimes(4)
       await svc.rpc.snoozeReflection({ minutes: 30 })
       expect(svc.snapshot().settings.reflectionSnoozeDate).toBeNull()
       expect(svc.snapshot().settings.reflectionSnoozeUntil).toBeNull()
@@ -238,7 +243,7 @@ describe('evening reflection reminder, default 21:00, snooze, explicit completio
       // 2026-12-21 00:20 -> no cross-day debt!
       tick = Date.parse('2026-12-21T00:20:00Z')
       await svc.reminderTick()
-      expect(host.ctx.notify).toHaveBeenCalledTimes(3)
+      expect(host.ctx.notify).toHaveBeenCalledTimes(4)
 
       // Sync completed checkin for 2026-12-21 from remote (Android) before 21:00 -> DND at 21:00!
       const adapter = todoScope('habits', svc)
@@ -257,7 +262,7 @@ describe('evening reflection reminder, default 21:00, snooze, explicit completio
       await adapter.apply(localSnap, { ...localSnap, journals: remoteJournals }, () => {})
       tick = Date.parse('2026-12-21T21:05:00Z')
       await svc.reminderTick()
-      expect(host.ctx.notify).toHaveBeenCalledTimes(3)
+      expect(host.ctx.notify).toHaveBeenCalledTimes(4)
 
       // Explicitly turn off reminder -> persists null with updatedAt > 0 across restart!
       await svc.rpc.configure({ reflectionReminderTime: null })
@@ -284,7 +289,10 @@ describe('evening reflection reminder, default 21:00, snooze, explicit completio
       const habitsCloud = JSON.stringify(project('habits', svc.snapshot().docs))
       const todoCloud = JSON.stringify(project('todo', svc.snapshot().docs))
       expect(habitsCloud).not.toContain('sedentary')
-      expect(todoCloud).not.toContain('sedentary')
+      // Sedentary settings stay private, while the frozen shared pointsRules
+      // contract intentionally carries the sedentaryRecovery rule.
+      expect(todoCloud).not.toContain('"sedentary":{"')
+      expect(todoCloud).toContain('"sedentaryRecovery"')
       // Cloud details() must NOT export dailyCheckins
       const details = todoScope('habits', svc).details!(project('habits', svc.snapshot().docs))
       expect(details.map(d => d.key)).not.toContain('journal.checkins')

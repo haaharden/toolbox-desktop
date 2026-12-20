@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { computeWeeklyExerciseProgress, weekMondayOf } from '../contracts/dailyCheckins'
 import { addDays, dayKey, isoWeekKey, isoWeekStart } from '../dates'
 import { mealLabels, type Meal } from '../meals/shared'
-import { documents, effectiveFitnessGoal, effectiveMealReward, ledgerEntry, live, normalizeSettledFitnessWeeks } from '../model'
-import type { Documents, Habit, LedgerEntry, Plan, RewardRule, Settings, Todo } from '../model'
+import { defaultPointsRules, documents, effectiveFitnessGoal, effectiveMealReward, focusSettings, ledgerEntry, live, normalizeSettledFitnessWeeks, pointsRules } from '../model'
+import type { Documents, Habit, LedgerEntry, Plan, PointsRules, RewardRule, Settings, Todo } from '../model'
 import { rewardBalance } from '../points'
 import { mergeLedger } from './merge'
 import { effectiveTs, monotonicTs } from './timestamps'
@@ -14,6 +14,16 @@ const items = [
   { id: 'reward_coffee', name: '买一杯喜欢的咖啡 / 奶茶', cost: 80, note: '给自己一点切实的仪式感', iconKey: 'coffee' },
   { id: 'reward_treat', name: '点顿好吃的 / 零食自由', cost: 120, note: '奖励认真生活的自己', iconKey: 'food' },
   { id: 'reward_game', name: '无负担畅玩半天游戏', cost: 200, note: '攒够大额积分，痛快玩一场', iconKey: 'game' },
+]
+
+// IDs are stable across devices.  Existing users retain their edited catalog;
+// callers can invoke this upsert when opening the reward directory.
+const upgradedItems = [
+  { id: 'reward_short_video', name: '短时视频 / 安心玩', cost: 30, note: '短时放松，结束后自动恢复防沉迷', iconKey: 'video', globalUnlock: true, durationMinutes: 20 },
+  { id: 'reward_interest_time', name: '兴趣时间', cost: 60, note: '把时间花在真正感兴趣的事情上', iconKey: 'sparkles', globalUnlock: true, durationMinutes: 30 },
+  { id: 'reward_movie_break', name: '电影 / 长休息', cost: 120, note: '一次完整的长休息', iconKey: 'movie', globalUnlock: true, durationMinutes: 120 },
+  { id: 'reward_project_materials', name: '项目材料 / 学习资源', cost: 80, note: '兑换项目材料或学习资源', iconKey: 'book', globalUnlock: false, durationMinutes: 0 },
+  { id: 'reward_half_day_fun', name: '半天娱乐', cost: 200, note: '半天自由娱乐时间', iconKey: 'game', globalUnlock: true, durationMinutes: 240 },
 ]
 
 type Rewards = Documents['rewards']
@@ -35,16 +45,123 @@ export function defaultRewardData(): Rewards {
       { id: 'rule_usage_screen_210', name: '屏幕时长 ≤ 210 分钟', points: 15, triggerKind: 'phone_usage', iconKey: 'timer', usageMetric: 'screen_minutes_under', maxScreenMinutes: 210, createdAt: 34 },
     ],
     rewards: items.map((fields, index) => ({ ...fields, createdAt: 1 + index })),
+    pointsRules: defaultPointsRules(),
   })
+}
+
+export function ensurePointsRules(data: Rewards): PointsRules {
+  if (!data.pointsRules) data.pointsRules = defaultPointsRules()
+  else data.pointsRules = pointsRules(data.pointsRules, undefined, true) as PointsRules
+  return data.pointsRules
+}
+
+export function upsertRewardCatalog(data: Rewards, now: number): number {
+  let count = 0
+  for (const fields of upgradedItems) {
+    const existing = data.rewards.find(row => row.id === fields.id)
+    if (existing) continue
+    data.rewards.push({ ...fields, enabled: true, oneOff: false, content: '', createdAt: now, updatedAt: now, deletedAt: null })
+    count++
+  }
+  return count
+}
+
+export const pointSourceKey = {
+  reflection: (day: string) => 'reflection:' + day,
+  dailyThought: (day: string) => 'daily-thought:' + day,
+  sedentaryRecovery: (restStartedAt: number) => 'sedentary-rest:' + restStartedAt,
+  startFive: (todoId: string, startedAt: number) => `focus-start-5m:${todoId}:${startedAt}`,
+  activeStopScrolling: (day: string) => 'behavior:active-stop-scrolling:' + day,
+  focusReturn: (day: string) => 'behavior:focus-return:' + day,
+  tomorrowPlan: (day: string) => 'tomorrow-plan:' + day,
+} as const
+
+/** Stable shared entitlement keys and the Android-compatible detail payload. */
+export function catalogRewardSourceKey(rewardItemId: string, redemptionId: string) {
+  const id = redemptionId.trim() || 'legacy'
+  return `reward-redeem:${rewardItemId.trim()}:${id}`
+}
+
+export function customRewardSourceKey(content: string, day: string) {
+  return `custom-reward:${day}:${Buffer.from(content.trim(), 'utf8').toString('base64url').slice(0, 160)}`
+}
+
+export type RewardEntitlementOptions = {
+  redemptionId?: string
+  startedAt?: number
+  expiresAt?: number
+}
+
+function rewardEntitlementDetail(content: string, cost: number, globalUnlock: boolean,
+  durationMinutes: number, startedAt: number, expiresAt: number, redemptionId: string, oneOff: boolean) {
+  // Property order is part of the cross-device contract. Do not replace this
+  // with a generic object spread or a pretty-printed JSON serializer.
+  return JSON.stringify({ content: content.trim(), cost, globalUnlock, durationMinutes,
+    startedAt, expiresAt, redemptionId, oneOff })
+}
+
+function entitlementExpiresAt(item: { globalUnlock: boolean; durationMinutes: number }, startedAt: number, override?: number) {
+  if (override !== undefined) return override
+  return item.globalUnlock && item.durationMinutes > 0 ? startedAt + rewardDurationMinutes(item.durationMinutes, true) * 60_000 : 0
+}
+
+export function rewardDurationMinutes(value: number, forUnlock = false) {
+  return forUnlock ? Math.min(24 * 60, Math.max(1, value)) : Math.min(24 * 60, Math.max(0, value))
+}
+
+// Daily exercise uses cumulative minute thresholds.  Each row is the
+// incremental reward for crossing that threshold.  Ledger source keys retain
+// the threshold so a later edit can only add a newly reached tier.
+export const EXERCISE_MINUTE_TIERS = [
+  { minutes: 30, points: 3 },
+  { minutes: 60, points: 5 },
+  { minutes: 120, points: 8 },
+  { minutes: 180, points: 10 },
+] as const
+
+export type PointRuleKey = keyof PointsRules
+
+export function awardPointRule(data: Rewards, key: PointRuleKey, sourceKey: string, day: string, now: number, title: string, detail = '') {
+  const rules = ensurePointsRules(data)
+  const cfg = rules[key]
+  if (!cfg.enabled || cfg.points <= 0) return
+  if (data.ledger.some(row => row.sourceKey === sourceKey && row.revokedAt === null)) return
+  if ('dailyLimit' in cfg && cfg.dailyLimit > 0) {
+    const prefix = sourceKey.startsWith('behavior:') ? sourceKey.slice(0, sourceKey.lastIndexOf(':') + 1)
+      : key === 'sedentaryRecovery' ? 'sedentary-rest:'
+        : key === 'procrastinationStart5m' ? 'focus-start-5m:' : null
+    const count = data.ledger.filter(row => row.revokedAt === null && row.dayKey === day &&
+      ((prefix && row.sourceKey?.startsWith(prefix)) || row.sourceKey === sourceKey)).length
+    if (count >= cfg.dailyLimit) return
+  }
+  awardPoints(data, cfg.points, title, sourceKey, day, now, detail, 'points-rule:' + key)
+}
+
+/** Credit only newly crossed daily exercise minute tiers.  The highest tier is
+ * represented by its incremental difference, so editing the check-in cannot
+ * recalculate an already settled day. */
+export function awardExerciseMinuteTier(data: Rewards, day: string, totalMinutes: number,
+  tiers: readonly { minutes: number; points: number }[], now: number) {
+  const ordered = [...tiers].filter(row => row.minutes > 0 && row.points > 0).sort((a, b) => a.minutes - b.minutes)
+  let awarded = 0
+  const reached = ordered.filter(row => totalMinutes >= row.minutes)
+  const prior = data.ledger.filter(row => row.revokedAt === null && row.dayKey === day && row.sourceKey?.startsWith('exercise-day:' + day + ':tier:')).length
+  for (const [index, tier] of reached.entries()) {
+    if (index < prior) continue
+    const source = `exercise-day:${day}:tier:${tier.minutes}`
+    if (awardPoints(data, tier.points, `运动 ${tier.minutes} 分钟`, source, day, now)) awarded += tier.points
+  }
+  return awarded
 }
 
 export function disableLegacyAutoRules(data: Rewards, now: number) {
   for (const rule of data.rules) {
-    if (live(rule) && rule.enabled && legacyTriggers.has(rule.triggerKind)) {
+    if (live(rule) && rule.enabled && (legacyTriggers.has(rule.triggerKind) || rule.id === 'rule_penalty_fingers' || rule.id === 'rule_penalty_posture')) {
       rule.enabled = false
       rule.updatedAt = monotonicTs(now, effectiveTs(rule))
     }
   }
+  ensurePointsRules(data)
 }
 
 export { rewardBalance }
@@ -95,18 +212,80 @@ export function revokeSource(data: Rewards, kind: 'plan' | 'habit' | 'reflection
   revoke(data, row => row.sourceKey?.startsWith(prefix) === true, now)
 }
 
-export function manualEarn(data: Rewards, id: string, day: string, now: number) {
+export function manualEarn(data: Rewards, id: string, day: string, now: number, sourceKey?: string) {
   const rule = data.rules.find(row => row.id === id && activeRule(row) && row.triggerKind === 'manual_action')
   if (!rule) throw new Error('手动积分规则不可用')
   if (atLimit(data, rule, day)) throw new Error('已达到今日记分上限')
-  awardPoints(data, rule.points, rule.name, null, day, now, '', rule.id)
+  awardPoints(data, rule.points, rule.name, sourceKey ?? null, day, now, '', rule.id)
 }
 
-export function redeem(data: Rewards, id: string, day: string, now: number) {
+export function redeem(data: Rewards, id: string, day: string, now: number, options: RewardEntitlementOptions = {}) {
   const item = data.rewards.find(row => row.id === id && live(row) && row.enabled)
   if (!item || item.cost <= 0) throw new Error('奖励不可用')
+  const stableRedemptionId = options.redemptionId?.trim() || String(now)
+  const sourceKey = catalogRewardSourceKey(item.id, stableRedemptionId)
+  const existing = data.ledger.find(row => row.revokedAt === null && row.sourceKey === sourceKey)
+  if (existing) return existing.id
   if (rewardBalance(data) < item.cost) throw new Error('余额不足')
-  insert(data, { kind: 'redeem', pointsDelta: -item.cost, title: item.name, detail: item.note, rewardItemId: item.id }, day, now)
+  const startedAt = options.startedAt ?? now
+  const expiresAt = entitlementExpiresAt(item, startedAt, options.expiresAt)
+  // Match Android's compatibility behavior for untouched legacy catalog items.
+  // Entitlement-bearing items carry the full shared detail payload.
+  const detail = item.globalUnlock || item.oneOff || item.content.trim()
+    ? rewardEntitlementDetail(item.content, item.cost, item.globalUnlock, Math.max(0, item.durationMinutes),
+      startedAt, expiresAt, sourceKey, item.oneOff)
+    : item.note
+  return insert(data, {
+    kind: 'redeem', pointsDelta: -item.cost, title: item.name, detail,
+    rewardItemId: item.id, sourceKey,
+  }, day, now)
+}
+
+export function redeemCustom(data: Rewards, content: string, cost: number, globalUnlock: boolean,
+  durationMinutes: number, day: string, now: number, options: RewardEntitlementOptions = {}) {
+  if (!content.trim() || !Number.isSafeInteger(cost) || cost <= 0 || !Number.isSafeInteger(durationMinutes) || durationMinutes < 0) {
+    throw new Error('一次性奖励参数无效')
+  }
+  const duration = rewardDurationMinutes(durationMinutes)
+  if (globalUnlock && duration <= 0) throw new Error('全局解除时长需大于 0')
+  const cleanContent = content.trim()
+  const sourceKey = customRewardSourceKey(cleanContent, day)
+  // Android intentionally dedupes custom rewards by day and content, even if
+  // callers retry with a different UUID. Legacy Windows rows with the same
+  // custom prefix remain idempotent as well.
+  const existing = data.ledger.find(row => row.revokedAt === null &&
+    (row.sourceKey === sourceKey || (row.sourceKey?.startsWith(`custom-reward:${day}:`) && row.title === cleanContent)))
+  if (existing) return existing.id
+  if (rewardBalance(data) < cost) throw new Error('余额不足')
+  const startedAt = options.startedAt ?? now
+  const expiresAt = entitlementExpiresAt({ globalUnlock, durationMinutes: duration }, startedAt, options.expiresAt)
+  return insert(data, {
+    kind: 'redeem', pointsDelta: -cost, title: cleanContent,
+    detail: rewardEntitlementDetail(cleanContent, cost, globalUnlock, duration,
+      startedAt, expiresAt, sourceKey, true),
+    rewardItemId: null, sourceKey,
+  }, day, now)
+}
+
+/** Restore the longest still-active shared unlock after startup or cloud replay. */
+export function reconcileRewardEntitlements(docs: Documents, now: number): number {
+  const maxUntil = docs.rewards.ledger.map(row => {
+    if (row.revokedAt !== null) return 0
+    try {
+      const detail = JSON.parse(row.detail) as Record<string, unknown>
+      if (detail.globalUnlock !== true || typeof detail.expiresAt !== 'number') return 0
+      return detail.expiresAt > now ? detail.expiresAt : 0
+    } catch {
+      return 0
+    }
+  }).reduce((max, expiresAt) => Math.max(max, expiresAt), 0)
+  if (maxUntil <= docs.focus.settings.peaceUntil) return docs.focus.settings.peaceUntil
+  docs.focus.settings = focusSettings({
+    ...docs.focus.settings,
+    peaceUntil: maxUntil,
+    updatedAt: Math.max(now, docs.focus.settings.updatedAt + 1),
+  })
+  return maxUntil
 }
 
 function recordPaidKey(settings: Settings, bucket: 'paidMeals' | 'paidExercise', key: string) {

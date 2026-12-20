@@ -23,7 +23,7 @@ export function useClock(live: boolean) {
 }
 
 type Props = { state: Snapshot; call: Call }
-const presets = [15,25,45,60,90]
+export const FOCUS_MINUTE_PRESETS = [10, 25, 45, 60] as const
 export function FocusWidget({ state, call }: Props) {
   const {focus} = state.docs
   const {focusTracker: legacy, focusLocal: prefs, tasksFolded: work} = state.settings
@@ -67,7 +67,7 @@ export function FocusWidget({ state, call }: Props) {
   const toggle = () => {
     if (activeLegacy) { void call('standaloneFocus',{action:'stop'}).catch(() => {}); return }
     setRestrict(prefs.restrict)
-    setCustom(prefs.lastMinutes && !presets.includes(prefs.lastMinutes) ? String(prefs.lastMinutes) : '')
+    setCustom(prefs.lastMinutes && !FOCUS_MINUTE_PRESETS.includes(prefs.lastMinutes as typeof FOCUS_MINUTE_PRESETS[number]) ? String(prefs.lastMinutes) : '')
     setOpen(true)
   }
   const restrictHint = (connected ? '手机确认后生效，' : '未开专注同步，') + '保护满 12 小时自动解除。'
@@ -120,7 +120,7 @@ export function FocusWidget({ state, call }: Props) {
         <Button tone="danger" data-focus-end disabled={pending} onClick={() => run('end')}>{rest ? '结束休息' : s.minutes === null ? '结束专注' : '提前结束'}</Button>
       </div> : <div className="grid gap-3">
         <div className="grid grid-cols-3 gap-2">
-          {[...presets,null].map(m => <Button key={m ?? 'up'} data-focus-minutes={m ?? 'up'} disabled={pending}
+          {[...FOCUS_MINUTE_PRESETS,null].map(m => <Button key={m ?? 'up'} data-focus-minutes={m ?? 'up'} disabled={pending}
             title={m === null ? '不限时为手动结束的正向计时。' : undefined}
             aria-description={m === null ? '不限时为手动结束的正向计时。' : undefined}
             data-autofocus={m === prefs.lastMinutes ? '' : undefined} tone={m === prefs.lastMinutes ? 'warm' : 'neutral'}

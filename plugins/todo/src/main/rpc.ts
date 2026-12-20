@@ -4,17 +4,19 @@ import { hiddenIds, personalPlans } from '../contracts/visibility'
 import { movePlan, planColumn, planContentTime, promotePlanChildren, undoPlanMove, type PlanMoveUndo } from '../contracts/planMoves'
 import { parseQuickCapture } from '../capture'
 import { addDays, dayKey, isCarryoverTodo, isClockTime, isDateKey, isoWeekKey, nextOccurrence, wallParts, wallToEpoch } from '../dates'
-import { boolean, category, effectiveFitnessGoal, effectiveMealReward, enumOf, exerciseTypes, fitnessGoal, habit, integer, journal, live, mealReward, memo, plan, planDone, record, reflectionTopic, reminder, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
+import { boolean, category, effectiveFitnessGoal, effectiveMealReward, enumOf, exerciseTypes, fitnessGoal, focusSettings, habit, integer, journal, live, mealReward, memo, plan, planDone, pointsRules, record, reflectionTopic, reminder, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
 import type { Decoder, Documents, Extensions, Settings, Todo } from '../model'
 import { canonical } from './merge'
-import { awardPoints, manualEarn, redeem, rememberRevokedPointSource, revoke, settleFitnessWeeks } from './rewards'
+import { awardExerciseMinuteTier, awardPointRule, awardPoints, catalogRewardSourceKey, customRewardSourceKey, ensurePointsRules, EXERCISE_MINUTE_TIERS, manualEarn, pointSourceKey, redeem, redeemCustom, rememberRevokedPointSource, rewardDurationMinutes, revoke, settleFitnessWeeks, upsertRewardCatalog } from './rewards'
 import { roundCommand } from './focusRounds'
 import { running } from '../contracts/focus'
+import { dailyThoughtAnswers, dailyThoughtQuestion } from '../contracts/dailyThought'
 import { rolloverFocus, stopFocus } from './focus'
-import { saveDailyCheckin, saveReflection } from './reflections'
+import { saveDailyCheckin, saveDailyThought, saveReflection } from './reflections'
 import type { DailyCheckinPatch } from './reflections'
 import { active, checkHabit, migrateLegacy, postpone, sendPlanToTodayTodo, setPlanDone, toggleTodo } from './state'
 import type { TodoService } from './service'
+import { beginStartFive, finishStartFive, settleExpiredStartFive } from './startFive'
 import { categoryEffectiveTs, effectiveTs, memoEffectiveTs, monotonicTs, todoEffectiveTs } from './timestamps'
 
 const normalizeText = (value: string) => value.replace(/\r\n?/g, '\n')
@@ -328,6 +330,17 @@ export function handlers(service: TodoService) {
       if (typeof p.done === 'boolean' && (task.done === p.done || !p.done && terminal)) return task
       return toggleTodo(docs, task.id, now, service.zone, terminal)
     }, item => item.id),
+    startTodoFive: (value: unknown) => service.change((docs, settings, now) => {
+      settleExpiredStartFive(docs, settings, now, service.zone)
+      const task = active(docs.todos.todos, id(args(value)))
+      return beginStartFive(settings, task, now)
+    }),
+    finishTodoFive: (value: unknown) => service.change((docs, settings, now) => {
+      const p = args(value)
+      const outcome = enumOf('formal', 'end', 'failed', 'cancel')(p.outcome, '启动结果')
+      const sessionId = string(p.sessionId, '启动记录 ID')
+      return finishStartFive(docs, settings, sessionId, outcome, now, service.zone)
+    }),
     undoTodo: (value?: unknown) => {
       const { todoId } = args(value)
       return service.undoTodo(todoId === undefined ? undefined : string(todoId, '待办 ID'))
@@ -559,13 +572,15 @@ export function handlers(service: TodoService) {
       const content = normalizeText(string(p.content ?? existing?.content ?? ''))
       const patch = fields(p, ['title', 'mood', 'energyLevel', 'tomorrowOneThing'])
       if (Object.hasOwn(patch, 'title')) patch.title = optional(patch.title, '标题')
-      return save(entries, { ...patch, id: existing?.id, content, dateKey: date }, value => {
+      const saved = save(entries, { ...patch, id: existing?.id, content, dateKey: date }, value => {
         const entry = journal(value)
         if (!entry.content.trim() && !entry.title.trim() && !entry.mood && entry.energyLevel === null && !entry.tomorrowOneThing.trim()) {
           throw new Error('请填写至少一项日记内容')
         }
         return entry
       }, now)
+      if (saved.tomorrowOneThing.trim()) awardPointRule(docs.rewards, 'tomorrowPlan', pointSourceKey.tomorrowPlan(date), date, now, '做出明天计划', saved.tomorrowOneThing)
+      return saved
     }),
     deleteJournal: (value: unknown) => service.change((docs, _settings, now) => remove(active(docs.journals.entries, id(args(value))), now)),
     saveReflectionTopic: (value: unknown) => service.change((docs, _settings, now) => {
@@ -631,6 +646,12 @@ export function handlers(service: TodoService) {
         }
       }
       const saved = saveDailyCheckin(docs, date, patch, now)
+      if (saved.completedAt !== null && docs.journals.reflectionTopics.filter(topic => live(topic) && !topic.archived).length === 0) {
+        awardPointRule(docs.rewards, 'reflection', pointSourceKey.reflection(date), date, now, '每日反思完成')
+      }
+      if (saved.completedAt !== null) {
+        awardExerciseMinuteTier(docs.rewards, date, (saved.aerobicMinutes ?? 0) + (saved.anaerobicMinutes ?? 0), EXERCISE_MINUTE_TIERS, now)
+      }
       settleFitnessWeeks(docs, settings, now, service.zone)
       if (saved.completedAt !== null && date === dayKey(now, service.zone)) {
         settings.reflectionRemindedOn = date
@@ -638,6 +659,13 @@ export function handlers(service: TodoService) {
         settings.reflectionSnoozeUntil = null
       }
       return saved
+    }),
+    saveDailyThought: (value: unknown) => service.change((docs, _settings, now) => {
+      const p = args(value)
+      const date = p.dateKey === undefined ? dayKey(now, service.zone) : dateKey(p.dateKey)
+      const answer = enumOf(...dailyThoughtAnswers)(p.answer ?? 'draft', '每日思考回答')
+      const question = p.question === undefined ? dailyThoughtQuestion(date) : required(p.question, '问题')
+      return saveDailyThought(docs, date, answer, now, question)
     }),
     snoozeReflection: (value?: unknown) => {
       const p = args(value)
@@ -649,6 +677,16 @@ export function handlers(service: TodoService) {
       const action = enumOf('startRest', 'finishRest', 'snooze', 'markActive')(p.action)
       service.sedentaryAction(action)
     },
+    activeStopScrolling: (value?: unknown) => service.change((docs, _settings, now) => {
+      const p = args(value)
+      const day = p.dateKey === undefined ? dayKey(now, service.zone) : dateKey(p.dateKey)
+      awardPointRule(docs.rewards, 'activeStopScrolling', pointSourceKey.activeStopScrolling(day), day, now, '主动结束刷屏')
+    }),
+    focusReturn: (value?: unknown) => service.change((docs, _settings, now) => {
+      const p = args(value)
+      const day = p.dateKey === undefined ? dayKey(now, service.zone) : dateKey(p.dateKey)
+      awardPointRule(docs.rewards, 'focusReturn', pointSourceKey.focusReturn(day), day, now, '分心后回到任务')
+    }),
     saveRule: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
       const patch = fields(p, ['id', 'name', 'points', 'triggerKind', 'enabled', 'dailyLimit', 'iconKey', 'todoScope',
@@ -660,15 +698,31 @@ export function handlers(service: TodoService) {
       if (rule.points === 0) throw new Error('积分不能为 0')
       return rule
     }),
+    savePointsRules: (value: unknown) => service.change((docs, _settings, now) => {
+      const p = args(value)
+      const previous = ensurePointsRules(docs.rewards)
+      const next = pointsRules(Object.fromEntries(Object.keys(previous).map(key => [key,
+        typeof p[key] === 'object' && p[key] !== null
+          ? { ...((previous as unknown as Record<string, unknown>)[key] as Record<string, unknown>), ...(p[key] as Record<string, unknown>) }
+          : (previous as unknown as Record<string, unknown>)[key]])), '积分规则')
+      docs.rewards.pointsRules = next
+      return next
+    }),
+    ensurePointsRules: () => service.change((docs) => ensurePointsRules(docs.rewards)),
     deleteRule: (value: unknown) => service.change((docs, _settings, now) => remove(active(docs.rewards.rules, id(args(value))), now)),
     saveReward: (value: unknown) => service.change((docs, _settings, now) => {
-      const patch = fields(args(value), ['id', 'name', 'cost', 'note', 'iconKey', 'enabled'])
+      upsertRewardCatalog(docs.rewards, now)
+      const patch = fields(args(value), ['id', 'name', 'cost', 'note', 'iconKey', 'enabled', 'globalUnlock', 'durationMinutes', 'oneOff', 'content'])
       if (Object.hasOwn(patch, 'name')) patch.name = required(patch.name, '奖励名称')
       if (Object.hasOwn(patch, 'note')) patch.note = optional(patch.note, '备注')
       const reward = save(docs.rewards.rewards, patch, rewardItem, now)
       required(reward.name, '奖励名称')
       if (reward.cost <= 0) throw new Error('兑换积分必须大于 0')
       return reward
+    }),
+    ensureRewardCatalog: () => service.change((docs, _settings, now) => {
+      upsertRewardCatalog(docs.rewards, now)
+      return docs.rewards.rewards
     }),
     deleteReward: (value: unknown) => service.change((docs, _settings, now) => remove(active(docs.rewards.rewards, id(args(value))), now)),
     adjustPoints: (value: unknown) => service.change((docs, _settings, now) => {
@@ -677,8 +731,54 @@ export function handlers(service: TodoService) {
       if (points === 0) throw new Error('积分不能为 0')
       return awardPoints(docs.rewards, points, required(p.title, '记分事由'), null, dayKey(now, service.zone), now)
     }),
-    earn: (value: unknown) => service.change((docs, _settings, now) => manualEarn(docs.rewards, id(args(value)), dayKey(now, service.zone), now)),
-    redeem: (value: unknown) => service.change((docs, _settings, now) => redeem(docs.rewards, id(args(value)), dayKey(now, service.zone), now)),
+    earn: (value: unknown) => service.change((docs, _settings, now) => {
+      const p = args(value)
+      const sourceKey = p.sourceKey === undefined || p.sourceKey === null ? undefined : string(p.sourceKey, 'sourceKey')
+      return manualEarn(docs.rewards, id(p), dayKey(now, service.zone), now, sourceKey)
+    }),
+    redeem: (value: unknown) => service.change((docs, _settings, now) => {
+      const p = args(value)
+      const rewardId = id(p)
+      const item = docs.rewards.rewards.find(row => row.id === rewardId && live(row))
+      const redemptionId = p.redemptionId === undefined || p.redemptionId === null ? undefined : string(p.redemptionId, 'redemptionId')
+      const sourceKey = catalogRewardSourceKey(rewardId, redemptionId?.trim() || String(now))
+      const alreadyRedeemed = docs.rewards.ledger.some(row => row.revokedAt === null && row.sourceKey === sourceKey)
+      const startedAt = Math.max(now, docs.focus.settings.peaceUntil)
+      const result = redeem(docs.rewards, rewardId, dayKey(now, service.zone), now, { redemptionId, startedAt })
+      if (item?.globalUnlock && item.durationMinutes > 0 && !alreadyRedeemed) {
+        const duration = rewardDurationMinutes(item.durationMinutes, true)
+        docs.focus.settings = focusSettings({
+          ...docs.focus.settings,
+          peaceUntil: Math.max(docs.focus.settings.peaceUntil, startedAt + duration * 60_000),
+          updatedAt: Math.max(now, docs.focus.settings.updatedAt + 1),
+        })
+      }
+      return result
+    }),
+    redeemCustom: (value: unknown) => service.change((docs, _settings, now) => {
+      const p = args(value)
+      const content = required(p.content, '奖励内容')
+      const cost = integer(p.cost, '消耗积分')
+      const globalUnlock = p.globalUnlock === undefined ? false : boolean(p.globalUnlock, '全局解除')
+      const durationMinutes = p.durationMinutes === undefined ? 0 : integer(p.durationMinutes, '时长')
+      const day = dayKey(now, service.zone)
+      const redemptionIdValue = p.redemptionId ?? p.idempotencyKey
+      const redemptionId = redemptionIdValue === undefined || redemptionIdValue === null ? undefined : string(redemptionIdValue, 'redemptionId')
+      const sourceKey = customRewardSourceKey(content, day)
+      const alreadyRedeemed = docs.rewards.ledger.some(row => row.revokedAt === null &&
+        (row.sourceKey === sourceKey || (row.sourceKey?.startsWith(`custom-reward:${day}:`) && row.title === content.trim())))
+      const startedAt = Math.max(now, docs.focus.settings.peaceUntil)
+      const result = redeemCustom(docs.rewards, content, cost, globalUnlock, durationMinutes, day, now, { redemptionId, startedAt })
+      if (globalUnlock && durationMinutes > 0 && !alreadyRedeemed) {
+        const duration = rewardDurationMinutes(durationMinutes, true)
+        docs.focus.settings = focusSettings({
+          ...docs.focus.settings,
+          peaceUntil: Math.max(docs.focus.settings.peaceUntil, startedAt + duration * 60_000),
+          updatedAt: Math.max(now, docs.focus.settings.updatedAt + 1),
+        })
+      }
+      return result
+    }),
     revoke: (value: unknown) => service.change((docs, settings, now) => {
       const targetId = id(args(value))
       rememberRevokedPointSource(settings, docs.rewards.ledger.find(row => row.id === targetId))

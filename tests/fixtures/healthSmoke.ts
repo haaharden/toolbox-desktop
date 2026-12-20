@@ -82,7 +82,9 @@ export async function healthSmoke() {
   }
 
   main.setSize(1280, 760)
-  await until(() => mainJS('!!document.querySelector("[data-home-weekly-exercise]")'), 'home weekly exercise hint')
+  // The todo page no longer carries a weekly-exercise card. Progress remains
+  // available from the reflection entry point below.
+  await until(() => mainJS('!document.querySelector("[data-home-weekly-exercise]")'), 'todo page omits weekly exercise card')
   await assertNoOverflow()
 
   // Seed two fixed reflection topics & one earlier day in the same week
@@ -93,11 +95,12 @@ export async function healthSmoke() {
   await todoRpc('saveReflectionTopic', { name: '明日一句', prompt: '明天最想做好的一件事', points: 3 })
   await todoRpc('saveDailyCheckin', { dateKey: peerDay, breathSeverity: 0, aerobicMinutes: 60, strengthDone: true, complete: true })
 
-  await until(() => mainJS('document.querySelector("[data-home-weekly-exercise]").textContent.includes("60/150 分")'), 'home hint shows 60/150 min')
-  await screenshot('home-weekly-hint-dark')
+  await mainJS('document.querySelector("[data-domain=reflections]").click()')
+  await until(() => mainJS('!!document.querySelector("[data-weekly-total]")'), 'reflection weekly total')
+  await until(() => mainJS('document.querySelector("[data-weekly-total]").textContent.includes("60") && document.querySelector("[data-weekly-total]").textContent.includes("150")'), 'weekly total shows 60/150 min')
+  await screenshot('reflection-weekly-total-dark')
 
   // Open Reflections page -> check unfilled vs 0/false, live preview, footer placement, and unanswered-topics guard
-  await mainJS('document.querySelector("[data-domain=reflections]").click()')
   await until(() => mainJS('!!document.querySelector("[data-daily-checkin]")'), 'daily checkin card')
   assert.equal(await mainJS('document.querySelector("[data-breath-status]").dataset.breathStatus'), 'unfilled')
   assert.equal(await mainJS('document.querySelector("[data-aerobic-status]").dataset.aerobicStatus'), 'unfilled')
@@ -146,10 +149,8 @@ export async function healthSmoke() {
   // Select strength = true -> week total 2 -> both met!
   await mainJS('document.querySelector("[data-strength-option=\\"true\\"]").click()')
   await until(() => mainJS('!!document.querySelector("[data-weekly-both-met]")'), 'weekly both met badge')
-  const aerobicNote = await mainJS<string>('document.querySelector("[data-weekly-aerobic-note]").textContent')
-  const strengthNote = await mainJS<string>('document.querySelector("[data-weekly-strength-note]").textContent')
-  assert(aerobicNote.includes('已达标') && !aerobicNote.includes('还差') && !aerobicNote.includes('-'), aerobicNote)
-  assert(strengthNote.includes('已达标') && !strengthNote.includes('还差') && !strengthNote.includes('-'), strengthNote)
+  const totalNote = await mainJS<string>('document.querySelector("[data-weekly-total-note]").textContent')
+  assert(totalNote.includes('已达标') && !totalNote.includes('还差') && !totalNote.includes('-'), totalNote)
 
   // Clicking complete with 0/2 fixed topics answered MUST warn inline, NOT complete today, keep health draft & snooze!
   await mainJS('document.querySelector("[data-complete-reflection]").click()')

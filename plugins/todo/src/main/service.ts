@@ -10,21 +10,23 @@ import type {
   SedentaryStatus,
 } from '@toolbox/sdk'
 import { effectiveReflectionReminderTime, isDailyReflectionCompleted } from '../contracts/dailyCheckins'
-import { addDays, dayKey, isClockTime, localZone, wallToEpoch } from '../dates'
+import { addDays, dayKey, isClockTime, localZone, wallParts, wallToEpoch } from '../dates'
 import { hiddenIds, visibleState } from '../contracts/visibility'
+import { weeklyReport } from '../contracts/weeklyReport'
 import { DEFAULT_ZONE, documentKeys, live, settingsDecoder, validZone } from '../model'
 import type { DocumentKey, Documents, Settings, Snapshot, Todo } from '../model'
 import { rewardBalance } from '../points'
 import { canonical, merge } from './merge'
-import { awardMealLogged, reconcileDeletedMeals, revoke, revokeMealPoints, settleFitnessWeeks } from './rewards'
+import { awardMealLogged, awardPointRule, pointSourceKey, reconcileDeletedMeals, reconcileRewardEntitlements, revoke, revokeMealPoints, settleFitnessWeeks } from './rewards'
 import type { Meal } from '../meals/shared'
 import { lastRound, running } from '../contracts/focus'
 import { importFocusReviews } from './focusReviews'
-import { accountFocus, settleRounds } from './focusRounds'
+import { accountFocus, roundCommand, settleRounds } from './focusRounds'
 import { rolloverFocus } from './focus'
+import { settleExpiredStartFive } from './startFive'
 import { handlers } from './rpc'
 import { advanceReminders, dueReminders, enqueueDueAlerts, nextReminderWakeAt, reflectionStatus } from './scheduler'
-import { habitDueOn } from './state'
+import { ensureNamedPlansLater, habitDueOn } from './state'
 import { Storage } from './storage'
 import { monotonicTs, todoEffectiveTs } from './timestamps'
 
@@ -98,6 +100,8 @@ export class TodoService {
     if (this.stopping) throw new Error('待办插件已停止')
     this.ready = true
     await this.change((draft, local, time) => {
+      ensureNamedPlansLater(draft, time)
+      reconcileRewardEntitlements(draft, time)
       rolloverFocus(draft.rewards, local.focusTracker, time, this.zone)
       accountFocus(draft, local, time)
       settleFitnessWeeks(draft, local, time, this.zone)
@@ -120,7 +124,14 @@ export class TodoService {
     })
     this.sedentary = this.ctx.window.attachSedentary?.({
       onStatus: status => {
+        const previous = this.sedentaryStatus
         this.sedentaryStatus = status
+        if (status.phase === 'rest_done' && previous?.phase !== 'rest_done' && status.restStartedAt !== null) {
+          void this.change((draft, _local, now) => awardPointRule(
+            draft.rewards, 'sedentaryRecovery', pointSourceKey.sedentaryRecovery(status.restStartedAt!),
+            dayKey(now, this.zone), now, '久坐恢复', '完成有效走动/休息',
+          )).catch(() => undefined)
+        }
         this.publish()
       },
     })
@@ -211,9 +222,12 @@ export class TodoService {
       const s = lastRound(this.docs.focus)
       if (s && s.minutes !== null && s.endedAt === null && s.endsAt <= this.clock()) {
         await this.change(accountFocus)
+        if (s.kind === 'focus' && s.minutes === 60 && !running(this.docs.focus, this.clock())) {
+          await this.change((docs, settings, now) => roundCommand(docs, settings, now, { action: 'break' }, this.zone))
+        }
         const result = this.settings.focusLocal.lastResult
         if (!this.workOnly && result?.id === s.id && this.clock() - result.at < 120_000) {
-          this.ctx.notify({ key:'focus-round', silent:true, title:s.kind === 'break' ? '休息结束' : '本轮专注已结束',
+          this.ctx.notify({ key:'focus-round:' + s.id, silent:true, title:s.kind === 'break' ? '休息结束' : '本轮专注已结束',
             body:'打开专注查看本轮记录', onClick:() => {
               this.ctx.window.focusPlugin(this.ctx.pluginId)
               this.ctx.emit('navigate', {domain:'focus'})
@@ -351,7 +365,12 @@ export class TodoService {
       }
       for (const key of documentKeys) await mergeKey(key)
       if (!Object.keys(changes).length) return
-      await this.write({ ...this.docs, ...changes }, this.settings, 'preferences', now)
+      const draft = { ...this.docs, ...changes }
+      if (changes.rewards) {
+        draft.focus = structuredClone(draft.focus)
+        reconcileRewardEntitlements(draft, now)
+      }
+      await this.write(draft, this.settings, 'preferences', now)
       this.publish()
       if (this.ctx.cloud?.active('todo') || this.ctx.cloud?.active('habits')) this.ctx.cloud.edited()
     }).catch(() => { /* ignore transient external read errors */ })
@@ -416,7 +435,7 @@ export class TodoService {
       this.dueAlerts = { ...this.dueAlerts, todos: nextTodos, habits: nextHabits }
       this.reconcileReflection(today, !wasComplete)
     }
-    if (documents.todos || documents.journals || scheduleSettingsChanged ||
+    if (documents.todos || documents.journals || scheduleSettingsChanged || savedSettings?.startFiveSessions !== undefined ||
         (changes.focus && this.zone !== DEFAULT_ZONE)) this.scheduleReminder()
     const changedDocs = documentKeys.some(key => key !== 'focus' && changes[key] !== undefined)
     const cloud = this.ctx.cloud
@@ -640,6 +659,11 @@ export class TodoService {
       const midnight = wallToEpoch(addDays(this.rewardDay, 1), '00:00', DEFAULT_ZONE)
       wake = this.rewardDay !== dayKey(now, DEFAULT_ZONE) ? now : Math.min(wake, midnight ?? Infinity)
     }
+    const startFiveWake = this.settings.startFiveSessions
+      ?.filter(session => session.status === 'running' && session.endsAt > now)
+      .map(session => session.endsAt)
+      .sort((a, b) => a - b)[0]
+    if (startFiveWake !== undefined) wake = Math.min(wake, startFiveWake)
     this.reminderTimer = setTimeout(() => {
       void this.reminderTick().catch(error => console.warn('Todo reminder:', errorMessage(error)))
     }, Math.max(minimumDelay, wake - now))
@@ -649,19 +673,36 @@ export class TodoService {
     if (this.remindersPaused() || this.reminderBusy) return
     this.reminderBusy = true
     let retryDelay: number | undefined
+    let weeklyReportToNotify: ReturnType<typeof weeklyReport> | undefined
     try {
       const due = await this.locked(async () => {
         if (this.remindersPaused()) return
         const now = this.clock(), date = dayKey(now, this.zone)
         const due = dueReminders(this.docs, this.settings, now, date, this.zone)
         let changed = false
+        const draftDocs = { ...this.docs, todos: advanceReminders(this.docs.todos, due.todos, now), rewards: structuredClone(this.docs.rewards) }
+        const draftSettings = structuredClone(this.settings)
+        const startFiveChanged = settleExpiredStartFive(draftDocs, draftSettings, now, this.zone)
         const rollover = date !== this.settings.focusTracker.dayKey
         const rewardDay = dayKey(now, DEFAULT_ZONE)
         const settle = rollover || (rewardDay !== this.rewardDay && running(this.docs.focus, now)?.minutes === null)
         const staleSnooze = this.settings.reflectionSnoozeDate !== null && this.settings.reflectionSnoozeDate !== date
-        if (settle || staleSnooze || due.todos.length || due.habits.length || due.reflection) {
-          const docs = { ...this.docs, todos: advanceReminders(this.docs.todos, due.todos, now) }
-          const settings = { ...this.settings }
+        const wall = wallParts(now, this.zone)
+        const sundayAtReport = new Date(date + 'T00:00:00Z').getUTCDay() === 0 && wall.time >= '22:00'
+        const reportWeek = addDays(date, -6)
+        const reportCandidate = sundayAtReport && this.settings.weeklyReportNotifiedOn !== reportWeek
+          ? weeklyReport(draftDocs, reportWeek, this.zone) : undefined
+        const report = reportCandidate && (reportCandidate.current.focusCount > 0 || reportCandidate.current.reflectionCount > 0 ||
+          reportCandidate.current.exerciseMinutes > 0 || reportCandidate.current.phoneUnlocks > 0 || reportCandidate.current.sedentaryRecovery > 0 ||
+          reportCandidate.current.computerOpens > 0 || reportCandidate.current.computerMinutes > 0)
+          ? reportCandidate : undefined
+        if (report) {
+          weeklyReportToNotify = report
+          draftSettings.weeklyReportNotifiedOn = reportWeek
+        }
+        if (startFiveChanged || report || settle || staleSnooze || due.todos.length || due.habits.length || due.reflection) {
+          const docs = draftDocs
+          const settings = draftSettings
           if (staleSnooze) {
             settings.reflectionSnoozeDate = null
             settings.reflectionSnoozeUntil = null
@@ -704,6 +745,20 @@ export class TodoService {
         }
         return due
       })
+      if (weeklyReportToNotify && this.ready && !this.stopping) {
+        const row = weeklyReportToNotify.current
+        const delta = weeklyReportToNotify.delta
+        const signed = (value: number) => value > 0 ? '+' + value : String(value)
+        const body = [
+          `专注 ${row.focusMinutes} 分钟 / ${row.focusCount} 次（${signed(delta.focusMinutes)} 分钟）`,
+          `反思 ${row.reflectionCount} 次（${signed(delta.reflectionCount)}）`,
+          `运动 ${row.exerciseMinutes} 分钟 · 久坐恢复 ${row.sedentaryRecovery} 次`,
+          `拖延启动 ${row.startFiveCount} 次 · 正式专注 ${row.formalFocusCount} 次`,
+          `手机解锁 ${row.phoneUnlocks} 次 · 电脑 X/哔哩 ${row.computerOpens} 次 / ${row.computerMinutes} 分钟`,
+          `跨端合计 ${row.crossDeviceMinutes} 分钟（${signed(delta.crossDeviceMinutes)}）`,
+        ].join(' · ')
+        this.notify('本周效率周报', body, { domain: 'reflections' }, 'weekly-report:' + weeklyReportToNotify.weekStart)
+      }
       if (due && this.ready && !this.stopping) {
         const hidden = this.hidden()
         for (const task of due.todos) if (!hidden?.todos.has(task.id)) this.notify('待办提醒', task.text, { domain: 'tasks' }, 'todo:' + task.id)

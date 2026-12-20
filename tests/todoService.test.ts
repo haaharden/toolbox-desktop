@@ -1149,7 +1149,8 @@ it('manages evening reflection reminders: save, clear, fire once, DND when compl
     await svc.reminderTick()
     expect(ctx.notify).toHaveBeenCalledTimes(1)
 
-    // Only an explicit snooze can trigger another interruption today.
+    // Only an explicit snooze can trigger another interruption today. The
+    // Sunday 22:00 weekly report is a separate, stable notification.
     await rpc.configure({ reflectionReminderTime: '22:00' })
     expect(svc.snapshot().docs.journals.reflectionReminderTime).toBe('22:00')
     expect(svc.snapshot().settings.reflectionRemindedOn).toBe(today)
@@ -1158,7 +1159,8 @@ it('manages evening reflection reminders: save, clear, fire once, DND when compl
     expect(ctx.notify).toHaveBeenCalledTimes(1)
     tick = Date.parse('2026-12-06T22:00:00Z')
     await svc.reminderTick()
-    expect(ctx.notify).toHaveBeenCalledTimes(1)
+    expect(ctx.notify).toHaveBeenCalledTimes(2)
+    expect(ctx.notify).toHaveBeenCalledWith(expect.objectContaining({ title: '本周效率周报' }))
     expect(svc.snapshot().dueAlerts.reflection).toBeNull()
 
     // Completing the remaining topic automatically clears the active reflection alert.
@@ -1171,7 +1173,7 @@ it('manages evening reflection reminders: save, clear, fire once, DND when compl
     expect(svc.snapshot().settings.reflectionRemindedOn).toBe(today)
     tick = Date.parse('2026-12-06T22:35:00Z')
     await svc.reminderTick()
-    expect(ctx.notify).toHaveBeenCalledTimes(1)
+    expect(ctx.notify).toHaveBeenCalledTimes(2)
     expect(svc.snapshot().dueAlerts.reflection).toBeNull()
 
     // Clearing removes reminder time cleanly.

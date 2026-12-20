@@ -8,9 +8,29 @@ import type { ActiveGuardPrompt, WindowProbe } from './guardLogic'
 import { HOST_PAGE } from './protocols'
 import { silent } from './runMode'
 import { noopWindowProbe, Win32WindowProbe } from './winWindowProbe'
+import { readJson, writeAtomic } from './storage'
 
 const page = HOST_PAGE + '?mode=guard-prompt'
 export const GUARD_PROMPT_SIZE = { width: 520, height: 360 } as const
+export const GUARD_PROMPT_LIMITS = { minWidth: 360, minHeight: 240, maxWidth: 900, maxHeight: 760 } as const
+const boundsFile = 'guard-prompt.json'
+type SavedBounds = Partial<Rectangle> | null
+
+export function readGuardPromptBounds(root: string) {
+  return readJson<SavedBounds>(join(root, boundsFile), null).catch(() => null)
+}
+
+export function restoreGuardPromptBounds(saved: SavedBounds): Rectangle {
+  const valid = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && Math.abs(value) < 2 ** 30
+  const width = valid(saved?.width) ? Math.min(GUARD_PROMPT_LIMITS.maxWidth, Math.max(GUARD_PROMPT_LIMITS.minWidth, saved!.width!)) : GUARD_PROMPT_SIZE.width
+  const height = valid(saved?.height) ? Math.min(GUARD_PROMPT_LIMITS.maxHeight, Math.max(GUARD_PROMPT_LIMITS.minHeight, saved!.height!)) : GUARD_PROMPT_SIZE.height
+  const area = screen.getPrimaryDisplay().workArea
+  const x = valid(saved?.x) ? Math.max(area.x, Math.min(saved!.x!, area.x + Math.max(0, area.width - width)))
+    : area.x + Math.round((area.width - width) / 2)
+  const y = valid(saved?.y) ? Math.max(area.y, Math.min(saved!.y!, area.y + Math.max(0, area.height - height)))
+    : area.y + Math.round((area.height - height) / 2)
+  return { x, y, width: Math.min(width, area.width), height: Math.min(height, area.height) }
+}
 const DEFAULT_POLL_MS = 1_500
 const DEFAULT_RECHECK_DELAY_MS = 250
 
@@ -37,6 +57,8 @@ export interface FocusGuardOptions {
   recheckDelayMs?: number
   clock?: () => number
   onPromptStateChange?: (open: boolean) => void
+  root?: string
+  savedBounds?: SavedBounds
 }
 
 export class FocusGuard {
@@ -56,12 +78,18 @@ export class FocusGuard {
   private polling = false
   private handlingAction = false
   private stopped = false
+  private bounds: SavedBounds
+  private readonly root?: string
+  private saveTimer?: ReturnType<typeof setTimeout>
+  private writing = Promise.resolve()
 
   constructor(private readonly dist: string, main: BrowserWindow, options: FocusGuardOptions = {}) {
     this.clock = options.clock ?? Date.now
     this.pollMs = options.pollMs ?? DEFAULT_POLL_MS
     this.recheckDelayMs = options.recheckDelayMs ?? DEFAULT_RECHECK_DELAY_MS
     this.onPromptStateChange = options.onPromptStateChange
+    this.root = options.root
+    this.bounds = options.savedBounds ?? null
     if (options.probe) {
       this.probe = options.probe
       this.ownsProbe = false
@@ -256,7 +284,7 @@ export class FocusGuard {
 
   private readonly recenter = () => {
     if (this.window && !this.window.isDestroyed()) {
-      this.window.setBounds(centeredPromptBounds())
+      this.window.setBounds(restoreGuardPromptBounds(this.bounds ?? this.window.getBounds()))
     }
   }
 
@@ -270,7 +298,7 @@ export class FocusGuard {
       }
       return
     }
-    const bounds = centeredPromptBounds()
+    const bounds = restoreGuardPromptBounds(this.bounds)
     const win = new BrowserWindow({
       ...bounds,
       frame: false,
@@ -278,7 +306,12 @@ export class FocusGuard {
       show: false,
       alwaysOnTop: !silent,
       skipTaskbar: true,
-      resizable: false,
+      resizable: true,
+      thickFrame: true,
+      minWidth: GUARD_PROMPT_LIMITS.minWidth,
+      minHeight: GUARD_PROMPT_LIMITS.minHeight,
+      maxWidth: GUARD_PROMPT_LIMITS.maxWidth,
+      maxHeight: GUARD_PROMPT_LIMITS.maxHeight,
       focusable: !silent,
       minimizable: false,
       maximizable: false,
@@ -297,6 +330,8 @@ export class FocusGuard {
       },
     })
     this.window = win
+    const actual = win.getBounds?.()
+    if (actual && (actual.width !== bounds.width || actual.height !== bounds.height)) win.setBounds(bounds)
     this.onPromptStateChange?.(true)
     if (!silent) win.setAlwaysOnTop(true, 'screen-saver')
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -306,9 +341,13 @@ export class FocusGuard {
       if (this.window === win) this.destroyWindow()
     })
     win.once('closed', () => {
+      this.remember()
       if (this.window === win) this.window = undefined
       if (!this.handlingAction) this.machine.dismissWithoutPass()
     })
+    win.on('move', this.remember)
+    win.on('resize', this.remember)
+    win.on('close', this.remember)
     void win.loadURL(page).catch(error => {
       if (this.window !== win) return
       console.warn(error)
@@ -348,6 +387,17 @@ export class FocusGuard {
       this.handlingAction = false
       if (this.shouldPoll()) this.scheduleNextPoll(this.pollMs)
     }
+  }
+
+  private readonly remember = () => {
+    if (!this.window || this.window.isDestroyed() || !this.window.getBounds) return
+    this.bounds = this.window.getBounds()
+    if (!this.root) return
+    clearTimeout(this.saveTimer)
+    this.saveTimer = setTimeout(() => {
+      const bounds = this.bounds
+      this.writing = this.writing.then(() => writeAtomic(join(this.root!, boundsFile), JSON.stringify(bounds))).catch(() => undefined)
+    }, 200)
   }
 
   private async handleContinue() {

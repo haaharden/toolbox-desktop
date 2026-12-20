@@ -123,6 +123,7 @@ it('targets only one dated Windows reflection even after losing live handles', a
   const options = { platform: 'win32' as const, env: {}, argv: [], run }
   expect(notificationIdentity('todo', 'meals:photo:2026-12-19:breakfast')).toEqual({ id: 'p20261219b', groupId: 'todo-photo' })
   expect(notificationIdentity('todo', key)).toEqual({ id: 'r20261219', groupId: 'todo-reflection' })
+  expect(notificationIdentity('todo', 'sedentary-rest:1766131200000')).toEqual({ id: 's1766131200000', groupId: 'todo-sedentary' })
   for (const invalid of ['reflection', 'todo:' + key, 'habit:' + key, key + "'"]) {
     expect(await removeNotificationHistory('todo', invalid, options)).toBe(false)
   }

@@ -1,5 +1,6 @@
 import { addDays, dayMs, isDateKey } from '../dates'
 import type { FocusData, PhoneDay } from '../model'
+import type { Documents } from '../model'
 import { completeDay, focusDays } from './focus'
 
 type Metric = 'screenSec' | 'funSec' | 'unlocks' | 'giveUps' | 'longestSec' | 'focusOpens'
@@ -58,4 +59,23 @@ export function reflectionSummary(data: FocusData, date: string, now: number) {
   }
   return { report, past, unlocks:average('unlocks'), fun:average('funSec'),
     focus:past.measured === 7 ? Math.round(past.focus! / 7) : null }
+}
+
+export function reflectionMetrics(docs: Documents, date: string, now = Date.now()) {
+  const report = focusReport(docs.focus, date, date, now)!
+  const computer = report.apps.filter(app => /x|twitter|哔哩|bili/i.test(app.name))
+  const ledger = docs.rewards.ledger.filter(row => row.revokedAt === null && row.dayKey === date)
+  const sedentaryRecovery = ledger.filter(row => row.sourceKey?.startsWith('sedentary-rest:')).length
+  const startFive = ledger.filter(row => row.sourceKey?.startsWith('focus-start-5m:')).length
+  const guardTriggers = ledger.filter(row => /防沉迷|拦截|guard/i.test(row.title + row.detail)).length
+  const guardReleases = ledger.filter(row => /安心玩|解除|peace/i.test(row.title + row.detail)).length
+  const dayExerciseMinutes = docs.journals.dailyCheckins.filter(row => row.deletedAt === null && row.dateKey === date)
+    .reduce((max, row) => Math.max(max, (row.aerobicMinutes ?? 0) + (row.anaerobicMinutes ?? 0)), 0)
+  const focusMinutes = Math.round((report.focus ?? 0) / 60)
+  const computerMinutes = Math.round(computer.reduce((n, app) => n + app.seconds, 0) / 60)
+  const phoneUnlocks = report.metric('unlocks').value ?? 0
+  const totalMinutes = focusMinutes + dayExerciseMinutes + Math.round((report.metric('funSec').value ?? 0) / 60)
+  return { focusMinutes, focusCount: report.count ?? 0, sedentaryRecovery, exerciseMinutes: dayExerciseMinutes,
+    phoneUnlocks, computerOpens: computer.reduce((n, app) => n + app.opens, 0), computerMinutes,
+    totalMinutes, guardTriggers, guardReleases, startFive }
 }

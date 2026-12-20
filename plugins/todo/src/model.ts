@@ -137,7 +137,32 @@ export const rewardRule = timestamped({ name: string, points: int32, triggerKind
   dailyLimit: nullableInt, iconKey: defaultTo(string, 'bolt'), todoScope: defaultTo(enumOf(...todoScopes), 'any'),
   categoryId: nullableString, planId: nullableString, keyword: text, habitId: nullableString, planScope: defaultTo(enumOf(...planScopes), 'any'),
   usageMetric: defaultTo(enumOf(...usageMetrics), 'unlocks_under'), maxUnlocks: defaultTo(int32, 25), maxScreenMinutes: defaultTo(int32, 120), tierGroup: yes })
-export const rewardItem = timestamped({ name: string, cost: int32, note: text, iconKey: defaultTo(string, 'gift'), enabled: yes })
+// RewardItem is shared with Android. Keep its wire order identical to the
+// Kotlin @Serializable model so canonical JSON replay remains byte-for-byte
+// stable. Legacy rows may omit the four entitlement fields and receive the
+// Android defaults without changing their historical ledger entries.
+const rewardItemDecoder = object({
+  id: string,
+  name: string,
+  cost: int32,
+  note: text,
+  iconKey: defaultTo(string, 'gift'),
+  globalUnlock: flag,
+  durationMinutes: defaultTo(int32, 0),
+  enabled: yes,
+  oneOff: flag,
+  content: text,
+  createdAt: zero,
+  updatedAt: zero,
+  deletedAt: nullableInt,
+})
+export const rewardItem = (value: unknown, path?: string, known?: boolean) => {
+  const input = record(value, path)
+  return rewardItemDecoder({
+    ...input,
+    updatedAt: Object.hasOwn(input, 'updatedAt') ? input.updatedAt : input.createdAt,
+  }, path, known)
+}
 export const ledgerEntry = object({ id: string, kind: enumOf('earn', 'redeem', 'adjust'), pointsDelta: int32, title: string,
   detail: text, ruleId: nullableString, rewardItemId: nullableString, dayKey: string, sourceKey: nullableString, createdAt: zero, revokedAt: nullableInt })
 
@@ -159,6 +184,29 @@ export const mealReward = object({
   points: defaultTo(clamped(0, 1000), 5),
   updatedAt: defaultTo(clamped(0, 253402300799999), 0),
 })
+// This is the only new top-level rewards object in the v1 upgrade.  Keep the
+// property order stable because the Android client uses the same canonical
+// JSON shape for byte-for-byte contract checks.
+const rawPointsRules = object({
+  reflection: defaultTo(object({ enabled: yes, points: defaultTo(clamped(0, 10000), 15), showInReflection: flag }), () => ({ enabled: true, points: 15, showInReflection: false })),
+  dailyThought: defaultTo(object({ enabled: yes, points: defaultTo(clamped(0, 10000), 20), showInReflection: yes }), () => ({ enabled: true, points: 20, showInReflection: true })),
+  sedentaryRecovery: defaultTo(object({ enabled: yes, points: defaultTo(clamped(0, 10000), 5), dailyLimit: defaultTo(clamped(0, 1000), 2), showInReflection: flag }), () => ({ enabled: true, points: 5, dailyLimit: 2, showInReflection: false })),
+  activeStopScrolling: defaultTo(object({ enabled: yes, points: defaultTo(clamped(0, 10000), 5), dailyLimit: defaultTo(clamped(0, 1000), 1), showInReflection: yes }), () => ({ enabled: true, points: 5, dailyLimit: 1, showInReflection: true })),
+  focusReturn: defaultTo(object({ enabled: yes, points: defaultTo(clamped(0, 10000), 5), dailyLimit: defaultTo(clamped(0, 1000), 1), showInReflection: yes }), () => ({ enabled: true, points: 5, dailyLimit: 1, showInReflection: true })),
+  procrastinationStart5m: defaultTo(object({ enabled: yes, points: defaultTo(clamped(0, 10000), 5), dailyLimit: defaultTo(clamped(0, 1000), 3), showInReflection: flag }), () => ({ enabled: true, points: 5, dailyLimit: 3, showInReflection: false })),
+  tomorrowPlan: defaultTo(object({ enabled: yes, points: defaultTo(clamped(0, 10000), 3), dailyLimit: defaultTo(clamped(0, 1000), 1), showInReflection: yes }), () => ({ enabled: true, points: 3, dailyLimit: 1, showInReflection: true })),
+})
+export interface PointsRules {
+  reflection: { enabled: boolean; points: number; showInReflection: boolean }
+  dailyThought: { enabled: boolean; points: number; showInReflection: boolean }
+  sedentaryRecovery: { enabled: boolean; points: number; dailyLimit: number; showInReflection: boolean }
+  activeStopScrolling: { enabled: boolean; points: number; dailyLimit: number; showInReflection: boolean }
+  focusReturn: { enabled: boolean; points: number; dailyLimit: number; showInReflection: boolean }
+  procrastinationStart5m: { enabled: boolean; points: number; dailyLimit: number; showInReflection: boolean }
+  tomorrowPlan: { enabled: boolean; points: number; dailyLimit: number; showInReflection: boolean }
+}
+export const pointsRules: Decoder<PointsRules> = (value, path, known) => rawPointsRules(value, path, known) as unknown as PointsRules
+export const defaultPointsRules = (): PointsRules => pointsRules({}) as PointsRules
 const rawFitnessGoal = object({
   version: defaultTo(clamped(1, 2147483647), 1),
   exerciseType: defaultTo((v, p): ExerciseType => {
@@ -266,7 +314,7 @@ export const documents = {
     dailyCheckins: unique(dailyCheckin),
     reflectionReminderTime: nullableString, reflectionReminderUpdatedAt: zero }),
   rewards: object({ version: version(1), rules: unique(rewardRule), rewards: unique(rewardItem), ledger: unique(ledgerEntry), settledUsageDays: dates,
-    mealReward: omitUndefined(mealReward), fitnessGoal: omitUndefined(fitnessGoal), settledFitnessWeeks: omitUndefined(settledFitnessWeeksDecoder) }),
+    mealReward: omitUndefined(mealReward), fitnessGoal: omitUndefined(fitnessGoal), pointsRules: omitUndefined(pointsRules), settledFitnessWeeks: omitUndefined(settledFitnessWeeksDecoder) }),
 }
 export type DocumentKey = keyof typeof documents
 export type Documents = { [K in DocumentKey]: Decoded<typeof documents[K]> }
@@ -298,11 +346,13 @@ export interface Settings {
   reflectionRemindedOn: string | null
   reflectionSnoozeDate: string | null
   reflectionSnoozeUntil: number | null
+  weeklyReportNotifiedOn?: string | null
   morningResetDate: string | null
   sedentary: Decoded<typeof sedentaryLocal>
   focusLocal: Decoded<typeof focusLocal>
   focusTracker: Decoded<typeof focusTracker>
   pointsLocal?: Decoded<typeof pointsLocal>
+  startFiveSessions?: Decoded<typeof startFiveSessions>
 }
 const pointsLocal = object({ paidMeals: dates, paidExercise: dates })
 const sedentaryLocal = object({ enabled: yes, intervalMinutes: defaultTo(bounded(10, 180), 50) })
@@ -311,16 +361,20 @@ const focusLocal = object({ lastMinutes: defaultTo(optional(bounded(1,720)), 25)
   guardX: yes, guardBilibili: yes, guardKeywords: array(string) })
 const focusTracker = object({ dayKey: text, todaySeconds: zero, monthKey: text, monthSeconds: zero,
   sessionStartedAt: omitUndefined(integer), runningStartedAt: nullableInt, pointsPerMinute: defaultTo(nonnegative, 1), settledDays: dates })
+const startFiveSessions = array(object({ id: string, todoId: string, startedAt: integer, endsAt: integer,
+  status: enumOf('running', 'completed', 'failed', 'cancelled', 'formal', 'ended'), completedAt: nullableInt,
+  formalFocus: flag }))
 export const settingsDecoder: Decoder<Settings> = (v, p) => object({ tasksFolded: flag, lifeOnly: omitUndefined(boolean), showDone: yes,
   collapsedTasks: dates, habitRemindedOn: defaultTo((value, path) => Object.fromEntries(
     Object.entries(record(value, path)).map(([id, day]) => [id, string(day, path)])), () => ({})),
   reflectionReminderTime: nullableString, reflectionRemindedOn: nullableString,
-  reflectionSnoozeDate: nullableString, reflectionSnoozeUntil: nullableInt,
+  reflectionSnoozeDate: nullableString, reflectionSnoozeUntil: nullableInt, weeklyReportNotifiedOn: omitUndefined(nullableString),
   morningResetDate: nullableString,
   sedentary: defaultTo(sedentaryLocal, () => sedentaryLocal({})),
   focusLocal: defaultTo(focusLocal, () => focusLocal({})),
   focusTracker: defaultTo(focusTracker, () => focusTracker({})),
-  pointsLocal: omitUndefined(pointsLocal) })(v, p, true)
+  pointsLocal: omitUndefined(pointsLocal),
+  startFiveSessions: omitUndefined(startFiveSessions) })(v, p, true)
 export interface DueAlerts {
   todos: { id: string; text: string; priority: Todo['priority']; strongAlert: boolean; firedAt: number }[]
   habits: { id: string; name: string; firedAt: number }[]

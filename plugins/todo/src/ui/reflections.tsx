@@ -5,6 +5,7 @@ import {
   isDailyReflectionCompleted,
   shouldWarnBeforeCompletingReflection,
 } from '../contracts/dailyCheckins'
+import { dailyThoughtQuestion } from '../contracts/dailyThought'
 import { addDays } from '../dates'
 import { live } from '../model'
 import type { Journal, ReflectionTopic, Snapshot } from '../model'
@@ -440,6 +441,9 @@ export function Reflections({ state, call, open, toast, focusTodayTick = 0 }: Vi
   const liveAnsweredTopicCount = topics.filter(topic => liveContentForTopic(topic.id).trim().length > 0).length
   const selectedIsToday = selected === state.today
   const todayCompleted = isDailyReflectionCompleted(state.docs.journals, state.today)
+  const dailyThought = state.docs.journals.entries.find(row => live(row) && row.id === 'daily-thought:' + selected)
+  const thoughtQuestion = dailyThought?.title || dailyThoughtQuestion(selected)
+  const thoughtAnswer = dailyThought?.content
 
   const handleCompleteToday = async (allowSkipTopics = false) => {
     if (footerBusy) return
@@ -595,6 +599,19 @@ export function Reflections({ state, call, open, toast, focusTodayTick = 0 }: Vi
       </header>
 
       <div className="px-4 pt-3"><FocusSummary state={state} date={selected} /></div>
+      <div data-daily-thought className="mx-4 mt-3 grid gap-2 rounded-[11px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)]/70 px-3.5 py-3">
+        <div className="text-[12px] font-semibold text-[var(--tb-muted)]">每日思考</div>
+        <p className="m-0 text-[14px] font-medium leading-[1.5] text-[var(--tb-text)]">{thoughtQuestion}</p>
+        <p className="m-0 text-[12px] text-[var(--tb-muted)]">今天是否思考了这个问题？</p>
+        {selectedIsToday ? <div className="flex flex-wrap gap-2">
+          <Button tone={thoughtAnswer === 'yes' ? 'primary' : 'neutral'} disabled={false}
+            onClick={() => void call('saveDailyThought', { dateKey: selected, question: thoughtQuestion, answer: 'yes' })}>是</Button>
+          <Button tone={thoughtAnswer === 'no' ? 'primary' : 'neutral'}
+            onClick={() => void call('saveDailyThought', { dateKey: selected, question: thoughtQuestion, answer: 'no' })}>否</Button>
+          <Button tone={thoughtAnswer === 'skip' ? 'primary' : 'quiet'}
+            onClick={() => void call('saveDailyThought', { dateKey: selected, question: thoughtQuestion, answer: 'skip' })}>跳过</Button>
+        </div> : thoughtAnswer && <span className="text-[12px] text-[var(--tb-muted)]">{thoughtAnswer === 'yes' ? '已确认思考' : thoughtAnswer === 'no' ? '已选择否' : '已跳过'}</span>}
+      </div>
       <div className="border-0 border-b border-solid border-[var(--tb-border-subtle)]">
         <DailyCheckinCard key={selected} state={state} call={call} date={selected} toast={toast} controllerRef={checkinRef} hideFooter />
       </div>

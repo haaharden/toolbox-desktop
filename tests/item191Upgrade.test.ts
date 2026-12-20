@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'vitest'
+import { defaultPointsRules, decodeDocument, rewardItem, settingsDecoder, todo } from '../plugins/todo/src/model'
+import { saveDailyThought } from '../plugins/todo/src/main/reflections'
+import { awardExerciseMinuteTier, awardPoints, catalogRewardSourceKey, customRewardSourceKey, defaultRewardData, EXERCISE_MINUTE_TIERS, redeem, redeemCustom, reconcileRewardEntitlements, upsertRewardCatalog } from '../plugins/todo/src/main/rewards'
+import { beginStartFive, finishStartFive, settleExpiredStartFive } from '../plugins/todo/src/main/startFive'
+
+function docs() {
+  return {
+    todos: decodeDocument('todos', {}), thoughts: decodeDocument('thoughts', {}), journals: decodeDocument('journals', {}),
+    rewards: defaultRewardData(), focus: decodeDocument('focus', {}),
+  }
+}
+
+describe('item 191 Windows candidate primitives', () => {
+  it('keeps the frozen pointsRules JSON order and defaults', () => {
+    expect(JSON.stringify(defaultPointsRules())).toBe('{"reflection":{"enabled":true,"points":15,"showInReflection":false},"dailyThought":{"enabled":true,"points":20,"showInReflection":true},"sedentaryRecovery":{"enabled":true,"points":5,"dailyLimit":2,"showInReflection":false},"activeStopScrolling":{"enabled":true,"points":5,"dailyLimit":1,"showInReflection":true},"focusReturn":{"enabled":true,"points":5,"dailyLimit":1,"showInReflection":true},"procrastinationStart5m":{"enabled":true,"points":5,"dailyLimit":3,"showInReflection":false},"tomorrowPlan":{"enabled":true,"points":3,"dailyLimit":1,"showInReflection":true}}')
+  })
+
+  it('saves daily thought yes once and does not score no or draft', () => {
+    const data = docs()
+    saveDailyThought(data, '2026-12-20', 'yes', 1000)
+    saveDailyThought(data, '2026-12-20', 'yes', 2000)
+    expect(data.rewards.ledger.filter(row => row.sourceKey === 'daily-thought:2026-12-20' && row.revokedAt === null)).toHaveLength(1)
+    saveDailyThought(data, '2026-12-21', 'draft', 3000)
+    expect(data.rewards.ledger.filter(row => row.sourceKey === 'daily-thought:2026-12-21')).toHaveLength(0)
+  })
+
+  it('settles a five-minute start once and records formal-focus choice', () => {
+    const data = docs()
+    const settings = settingsDecoder({})
+    const task = todo({ id: 'task-1', text: '测试待办', createdAt: 1 })
+    data.todos.todos.push(task)
+    const session = beginStartFive(settings, task, 1_000)
+    settleExpiredStartFive(data, settings, 301_000, 'Asia/Shanghai')
+    settleExpiredStartFive(data, settings, 302_000, 'Asia/Shanghai')
+    expect(data.rewards.ledger.filter(row => row.sourceKey === 'focus-start-5m:task-1:1000' && row.revokedAt === null)).toHaveLength(1)
+    finishStartFive(data, settings, session.id, 'formal', 302_000, 'Asia/Shanghai')
+    expect(settings.startFiveSessions?.find(row => row.id === session.id)).toMatchObject({ status: 'formal', formalFocus: true })
+    expect(data.focus.sessions).toEqual([expect.objectContaining({ id: 'focus-start-5m:task-1:1000', minutes: 5, endedAt: 301_000 })])
+  })
+
+  it('adds only newly crossed daily exercise tiers', () => {
+    const data = docs()
+    expect(awardExerciseMinuteTier(data.rewards, '2026-12-20', 60, EXERCISE_MINUTE_TIERS, 1)).toBe(8)
+    expect(awardExerciseMinuteTier(data.rewards, '2026-12-20', 60, EXERCISE_MINUTE_TIERS, 2)).toBe(0)
+    expect(awardExerciseMinuteTier(data.rewards, '2026-12-20', 180, EXERCISE_MINUTE_TIERS, 3)).toBe(18)
+    expect(data.rewards.ledger.filter(row => row.sourceKey?.startsWith('exercise-day:2026-12-20:tier:'))).toHaveLength(4)
+  })
+
+  it('replays shared catalog and custom entitlements exactly once', () => {
+    const data = docs()
+    upsertRewardCatalog(data.rewards, 1)
+    awardPoints(data.rewards, 500, 'seed', 'test:seed', '2026-12-20', 1)
+    const item = data.rewards.rewards.find(row => row.id === 'reward_short_video')!
+    const first = redeem(data.rewards, item.id, '2026-12-20', 100, {
+      redemptionId: 'req-phone-1', startedAt: 100, expiresAt: 1_200_100,
+    })
+    const retry = redeem(data.rewards, item.id, '2026-12-20', 99_999, {
+      redemptionId: 'req-phone-1', startedAt: 99_999, expiresAt: 101_199_999,
+    })
+    expect(retry).toBe(first)
+    const catalogRow = data.rewards.ledger.find(row => row.id === first)!
+    expect(catalogRow.sourceKey).toBe('reward-redeem:reward_short_video:req-phone-1')
+    expect(JSON.parse(catalogRow.detail)).toEqual({
+      content: '', cost: 30, globalUnlock: true, durationMinutes: 20,
+      startedAt: 100, expiresAt: 1_200_100,
+      redemptionId: 'reward-redeem:reward_short_video:req-phone-1', oneOff: false,
+    })
+    expect(data.rewards.ledger.filter(row => row.sourceKey === catalogRow.sourceKey)).toHaveLength(1)
+
+    const custom = redeemCustom(data.rewards, '一次性观影', 30, true, 20, '2026-12-20', 200, {
+      redemptionId: 'old-request-id', startedAt: 200, expiresAt: 1_200_200,
+    })
+    const customRetry = redeemCustom(data.rewards, '一次性观影', 30, true, 20, '2026-12-20', 201, {
+      redemptionId: 'different-retry-id', startedAt: 201, expiresAt: 1_200_201,
+    })
+    expect(customRetry).toBe(custom)
+    expect(data.rewards.ledger.filter(row => row.sourceKey === customRewardSourceKey('一次性观影', '2026-12-20'))).toHaveLength(1)
+    expect(JSON.parse(data.rewards.ledger.find(row => row.id === custom)!.detail)).toMatchObject({
+      content: '一次性观影', globalUnlock: true, durationMinutes: 20,
+      startedAt: 200, expiresAt: 1_200_200, oneOff: true,
+    })
+
+    const localOnly = redeemCustom(data.rewards, '项目材料', 10, false, 0, '2026-12-20', 300, {
+      redemptionId: 'local-only', startedAt: 300,
+    })
+    expect(JSON.parse(data.rewards.ledger.find(row => row.id === localOnly)!.detail)).toMatchObject({
+      content: '项目材料', globalUnlock: false, durationMinutes: 0,
+      startedAt: 300, expiresAt: 0, oneOff: true,
+    })
+  })
+
+  it('keeps legacy reward defaults and restores only active unlocks', () => {
+    const legacy = rewardItem({ id: 'legacy', name: '旧奖励', cost: 10, note: '旧备注', iconKey: 'gift', enabled: true, createdAt: 1, deletedAt: null })
+    expect(legacy).toMatchObject({ globalUnlock: false, durationMinutes: 0, oneOff: false, content: '', updatedAt: 1 })
+    expect(Object.keys(legacy)).toEqual(['id', 'name', 'cost', 'note', 'iconKey', 'globalUnlock', 'durationMinutes', 'enabled', 'oneOff', 'content', 'createdAt', 'updatedAt', 'deletedAt'])
+
+    const data = docs()
+    data.rewards.ledger.push({
+      id: 'entitlement', kind: 'redeem', pointsDelta: -30, title: '短时视频 / 安心玩',
+      detail: JSON.stringify({ content: '', cost: 30, globalUnlock: true, durationMinutes: 20,
+        startedAt: 100, expiresAt: 1_200_100, redemptionId: catalogRewardSourceKey('reward_short_video', 'req-phone-1'), oneOff: false }),
+      ruleId: null, rewardItemId: 'reward_short_video', dayKey: '2026-12-20',
+      sourceKey: catalogRewardSourceKey('reward_short_video', 'req-phone-1'), createdAt: 100, revokedAt: null,
+    })
+    expect(reconcileRewardEntitlements(data, 200)).toBe(1_200_100)
+    expect(data.focus.settings.peaceUntil).toBe(1_200_100)
+    expect(reconcileRewardEntitlements(data, 1_200_101)).toBe(1_200_100)
+  })
+})

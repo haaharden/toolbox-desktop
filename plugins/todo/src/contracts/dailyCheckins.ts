@@ -1,5 +1,5 @@
 import { addDays, isoWeekKey } from '../dates'
-import { defaultFitnessGoal, live } from '../model'
+import { dailyCheckin, defaultFitnessGoal, live } from '../model'
 import type { DailyReflectionCheckin, Documents, ExerciseType, FitnessGoalConfig } from '../model'
 
 export const DEFAULT_REFLECTION_REMINDER_TIME = '21:00'
@@ -73,6 +73,45 @@ export interface WeeklyExerciseProgress {
   strengthStatus: 'below' | 'met' | 'ideal'
   bothMet: boolean
   goalMet: boolean
+}
+
+export interface UnifiedExerciseProgress {
+  weekStart: string
+  weekEnd: string
+  totalMinutes: number
+  targetMinutes: number
+  remainingMinutes: number
+  progressPercent: number
+}
+
+/** Unified weekly target used by the upgraded Windows view.  The legacy
+ * aerobic/strength fields remain readable for older clients, while this view
+ * intentionally counts all recorded movement minutes together. */
+export function computeUnifiedExerciseProgress(
+  checkins: readonly DailyReflectionCheckin[], referenceDate: string, targetMinutes = 150,
+  liveOverride?: ExerciseDayOverride | null,
+): UnifiedExerciseProgress {
+  const { weekStart, weekEnd } = weekRangeOf(referenceDate)
+  const byDate = new Map<string, DailyReflectionCheckin>()
+  for (const row of checkins) {
+    if (live(row) && row.dateKey >= weekStart && row.dateKey <= weekEnd) {
+      const prev = byDate.get(row.dateKey)
+      if (!prev || checkinEffectiveTs(row) >= checkinEffectiveTs(prev)) byDate.set(row.dateKey, row)
+    }
+  }
+  if (liveOverride && liveOverride.dateKey >= weekStart && liveOverride.dateKey <= weekEnd) {
+    byDate.set(liveOverride.dateKey, dailyCheckin({ id: dailyCheckinId(liveOverride.dateKey), dateKey: liveOverride.dateKey,
+      aerobicMinutes: liveOverride.aerobicMinutes, anaerobicMinutes: liveOverride.anaerobicMinutes ?? null,
+      strengthDone: liveOverride.strengthDone, createdAt: 0, updatedAt: Number.MAX_SAFE_INTEGER }))
+  }
+  const totalMinutes = [...byDate.values()].reduce((sum, row) => sum + (row.aerobicMinutes ?? 0) + (row.anaerobicMinutes ?? 0), 0)
+  return { weekStart, weekEnd, totalMinutes, targetMinutes: Math.max(0, targetMinutes),
+    remainingMinutes: Math.max(0, targetMinutes - totalMinutes), progressPercent: targetMinutes > 0 ? Math.min(100, Math.round(totalMinutes / targetMinutes * 100)) : 0 }
+}
+
+export function exerciseDailyTierDelta(totalMinutes: number, tiers: readonly number[], previouslyAwarded = 0) {
+  const reached = tiers.filter(value => totalMinutes >= value).length
+  return Math.max(0, reached - previouslyAwarded)
 }
 
 export function computeWeeklyExerciseProgress(
@@ -183,7 +222,7 @@ export function isDailyReflectionCompleted(journals: Documents['journals'], date
     return checkin.completedAt !== null
   }
   const topics = journals.reflectionTopics.filter(topic => live(topic) && !topic.archived)
-  const todayEntries = journals.entries.filter(row => live(row) && row.dateKey === dateKey)
+  const todayEntries = journals.entries.filter(row => live(row) && row.dateKey === dateKey && row.id !== 'daily-thought:' + dateKey)
   if (topics.length > 0) {
     const filledIds = new Set(
       todayEntries.filter(row => row.topicId !== null && row.content.trim().length > 0).map(row => row.topicId),

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import type { MutableRefObject, ReactNode } from 'react'
 import { Button, Card, Checkbox, IconButton, Input, pressFeedback, SegmentTrack, Textarea } from '@toolbox/ui'
 import { live } from '../model'
-import type { Thought } from '../model'
+import type { PointsRules, Thought } from '../model'
 import { manualPointRules, rewardBalance } from '../points'
 import { AutoPointsCard } from './autoPoints'
 import { Balance } from './Balance'
@@ -560,6 +560,15 @@ export function Points({ state, call, open, toast }: ViewProps) {
   const catalog = rewards.filter(row => live(row) && row.enabled)
   const [pending, setPending] = useState<string[]>([])
   const [hiddenRevocations, setHiddenRevocations] = useState<string[]>([])
+  const [customOpen, setCustomOpen] = useState(false)
+  const [customContent, setCustomContent] = useState('')
+  const [customCost, setCustomCost] = useState('')
+  const [customGlobalUnlock, setCustomGlobalUnlock] = useState(false)
+  const [customDuration, setCustomDuration] = useState('30')
+  const [customBusy, setCustomBusy] = useState(false)
+  const [customError, setCustomError] = useState('')
+  const redemptionIds = useRef(new Map<string, string>())
+  const customRedemptionId = useRef<string | null>(null)
   const activeLedger = ledger.filter(row => row.revokedAt === null && !hiddenRevocations.includes(row.id))
   const balance = rewardBalance({ ledger: activeLedger })
   const todayLedger = activeLedger.filter(row => row.dayKey === state.today)
@@ -567,6 +576,16 @@ export function Points({ state, call, open, toast }: ViewProps) {
   const todaySpent = todayLedger.filter(row => row.pointsDelta < 0).reduce((sum, row) => sum + row.pointsDelta, 0)
   const tracker = state.settings.focusTracker
   const pendingFocusPoints = Math.floor(tracker.todaySeconds / 60) * tracker.pointsPerMinute
+  const pointRuleLabels: Record<keyof PointsRules, string> = {
+    reflection: '每日反思', dailyThought: '每日思考完成', sedentaryRecovery: '久坐恢复',
+    activeStopScrolling: '主动结束刷屏', focusReturn: '分心后回到任务',
+    procrastinationStart5m: '拖延任务启动 5 分钟', tomorrowPlan: '做出明天计划',
+  }
+  const configuredPointRules = state.docs.rewards.pointsRules
+  useEffect(() => {
+    if (!rewards.some(row => row.id === 'reward_short_video')) void call('ensureRewardCatalog').catch(() => {})
+    if (!configuredPointRules) void call('ensurePointsRules').catch(() => {})
+  }, [call, configuredPointRules, rewards])
 
   const revoke = (id: string) => {
     setHiddenRevocations(ids => [...ids, id])
@@ -575,6 +594,47 @@ export function Points({ state, call, open, toast }: ViewProps) {
   const run = (method: string, id: string, message: string) => {
     setPending(ids => [...ids, id])
     void call(method, { id }).then(() => toast?.(message), () => {}).finally(() => setPending(ids => ids.filter(key => key !== id)))
+  }
+
+  const newRedemptionId = () => {
+    const cryptoApi = globalThis.crypto as Crypto & { randomUUID?: () => string } | undefined
+    return cryptoApi?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  }
+  const redeemCatalog = (itemId: string) => {
+    const redemptionId = redemptionIds.current.get(itemId) ?? newRedemptionId()
+    redemptionIds.current.set(itemId, redemptionId)
+    setPending(ids => ids.includes(itemId) ? ids : [...ids, itemId])
+    void call('redeem', { id: itemId, redemptionId }).then(() => {
+      redemptionIds.current.delete(itemId)
+      toast?.('已兑换')
+    }, () => {}).finally(() => setPending(ids => ids.filter(key => key !== itemId)))
+  }
+
+  const redeemOneOff = async () => {
+    const content = customContent.trim()
+    const cost = Number(customCost)
+    const durationMinutes = Number(customDuration || 0)
+    if (!content) { setCustomError('请填写奖励内容'); return }
+    if (!Number.isSafeInteger(cost) || cost <= 0) { setCustomError('消耗积分需为正整数'); return }
+    if (!Number.isSafeInteger(durationMinutes) || durationMinutes < 0) { setCustomError('时长需为非负整数'); return }
+    setCustomBusy(true)
+    setCustomError('')
+    const redemptionId = customRedemptionId.current ?? newRedemptionId()
+    customRedemptionId.current = redemptionId
+    try {
+      await call('redeemCustom', { content, cost, globalUnlock: customGlobalUnlock, durationMinutes, redemptionId })
+      toast?.('已兑换一次性奖励')
+      customRedemptionId.current = null
+      setCustomContent('')
+      setCustomCost('')
+      setCustomGlobalUnlock(false)
+      setCustomDuration('30')
+      setCustomOpen(false)
+    } catch (error) {
+      setCustomError(error instanceof Error ? error.message : '兑换失败')
+    } finally {
+      setCustomBusy(false)
+    }
   }
 
   return <div data-points-view className="grid min-w-0 items-start gap-5 @min-[820px]/workspace:grid-cols-[minmax(0,1fr)_344px]">
@@ -613,6 +673,23 @@ export function Points({ state, call, open, toast }: ViewProps) {
         toast={toast}
       />
 
+      {configuredPointRules && <Card className="min-w-0" data-points-rules>
+        <Section title="积分项目">
+          <div className="grid gap-2">
+            {(Object.keys(pointRuleLabels) as (keyof PointsRules)[]).map(key => {
+              const rule = configuredPointRules[key] as PointsRules[keyof PointsRules]
+              return <div key={key} className="flex min-w-0 flex-wrap items-center gap-2 rounded-[10px] border border-solid border-[var(--tb-border)] px-3 py-2">
+                <Checkbox checked={rule.enabled} onChange={event => void call('savePointsRules', { [key]: { enabled: event.currentTarget.checked } })}>{pointRuleLabels[key]}</Checkbox>
+                <Input aria-label={pointRuleLabels[key] + '分值'} type="number" min={0} value={rule.points}
+                  onChange={event => void call('savePointsRules', { [key]: { points: Number(event.currentTarget.value) || 0 } })} className="ml-auto w-20" />
+                {'dailyLimit' in rule && <Input aria-label={pointRuleLabels[key] + '每日上限'} type="number" min={0} value={Number(rule.dailyLimit)}
+                  onChange={event => void call('savePointsRules', { [key]: { dailyLimit: Number(event.currentTarget.value) || 0 } })} className="w-20" />}
+              </div>
+            })}
+          </div>
+        </Section>
+      </Card>}
+
       <Card className="min-w-0">
         <Section title="快捷扣分与手动记分" count={actions.length} actions={<Button tone="quiet" className={quiet} onClick={() => open({ type: 'rule' })}><Icon name="plus" />新增扣分/加分项</Button>}>
           {!actions.length && <p className={muted}>没有手动记分项。</p>}
@@ -645,7 +722,21 @@ export function Points({ state, call, open, toast }: ViewProps) {
       </Card>
 
       <Card className="min-w-0">
-        <Section title="奖励兑换" count={catalog.length} actions={<Button tone="quiet" className={quiet} onClick={() => open({ type: 'reward' })}><Icon name="plus" />新建奖励</Button>}>
+        <Section title="奖励兑换" count={catalog.length} actions={<div className="flex flex-wrap items-center gap-1.5">
+          <Button tone="quiet" className={quiet} onClick={() => setCustomOpen(value => !value)}><Icon name="spark" />一次性自定义</Button>
+          <Button tone="quiet" className={quiet} onClick={() => open({ type: 'reward' })}><Icon name="plus" />新建奖励</Button>
+        </div>}>
+          {customOpen && <div data-custom-reward-form className="mb-3 grid min-w-0 gap-2.5 rounded-[11px] border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)]/45 p-3.5">
+            <div className="text-[13px] font-semibold text-[var(--tb-text)]">一次性自定义奖励</div>
+            <Textarea data-custom-reward-content aria-label="一次性奖励内容" value={customContent} rows={2} autoGrow placeholder="填写这次想兑换的内容…" onChange={event => setCustomContent(event.currentTarget.value)} />
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <label className="flex items-center gap-1.5 text-[12.5px] text-[var(--tb-muted)]"><span>消耗</span><Input data-custom-reward-cost aria-label="一次性奖励消耗积分" type="number" min={1} step={1} value={customCost} onChange={event => setCustomCost(event.currentTarget.value)} className="!w-20" /><span>分</span></label>
+              <label className="flex items-center gap-1.5 text-[12.5px] text-[var(--tb-muted)]"><span>解除时长</span><Input data-custom-reward-duration aria-label="一次性奖励解除时长" type="number" min={0} step={1} value={customDuration} onChange={event => setCustomDuration(event.currentTarget.value)} className="!w-20" /><span>分钟</span></label>
+            </div>
+            <Checkbox data-custom-reward-global checked={customGlobalUnlock} onChange={event => setCustomGlobalUnlock(event.currentTarget.checked)}>全局解除防沉迷</Checkbox>
+            {customError && <p role="alert" data-custom-reward-error className="m-0 text-[12px] text-[var(--tb-danger)]">{customError}</p>}
+            <div className="flex flex-wrap justify-end gap-2"><Button tone="quiet" disabled={customBusy} onClick={() => setCustomOpen(false)}>取消</Button><Button tone="primary" data-custom-reward-submit disabled={customBusy} onClick={() => void redeemOneOff()}>兑换一次</Button></div>
+          </div>}
           {!catalog.length && <p className={muted}>暂无奖励</p>}
           <div className="grid min-w-0 gap-3 @min-[540px]/workspace:grid-cols-2">
             {catalog.map(item => {
@@ -682,7 +773,7 @@ export function Points({ state, call, open, toast }: ViewProps) {
                   </div>
                   <div className="flex justify-end pt-0.5">
                     <Button tone={affordable ? 'primary' : 'neutral'} className="!min-h-8 !px-3.5 !text-[12.5px]"
-                      disabled={!affordable || pending.includes(item.id)} onClick={() => run('redeem', item.id, '已兑换')}>
+                      disabled={!affordable || pending.includes(item.id)} onClick={() => redeemCatalog(item.id)}>
                       兑换
                     </Button>
                   </div>

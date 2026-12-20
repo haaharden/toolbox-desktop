@@ -4,10 +4,10 @@ import { Button, Input } from '@toolbox/ui'
 import {
   activeCheckinForDate,
   BREATH_SEVERITY_OPTIONS,
-  computeWeeklyExerciseProgress,
+  computeUnifiedExerciseProgress,
   isDailyReflectionCompleted,
 } from '../contracts/dailyCheckins'
-import type { ExerciseDayOverride, WeeklyExerciseProgress } from '../contracts/dailyCheckins'
+import type { ExerciseDayOverride, UnifiedExerciseProgress, WeeklyExerciseProgress } from '../contracts/dailyCheckins'
 import { effectiveFitnessGoal } from '../model'
 import type { DailyReflectionCheckin, FitnessGoalConfig, Snapshot } from '../model'
 import { FitnessGoalDialog } from './autoPoints'
@@ -41,15 +41,13 @@ export function WeeklyExerciseBar({
   compact = false,
   onEditGoal,
 }: {
-  progress: WeeklyExerciseProgress
+  progress: UnifiedExerciseProgress
   compact?: boolean
   onEditGoal?: () => void
 }) {
-  const showAerobic = progress.exerciseType === 'aerobic' || progress.exerciseType === 'both'
-  const showStrength = progress.exerciseType === 'strength' || progress.exerciseType === 'both'
-  const aerobicPct = progress.aerobicTarget > 0 ? Math.min(100, Math.round((progress.aerobicMinutes / progress.aerobicTarget) * 100)) : 0
-  const strengthPct = progress.strengthTarget > 0 ? Math.min(100, Math.round((progress.strengthDays / progress.strengthTarget) * 100)) : 0
   const span = `${formatMonthDay(progress.weekStart)}–${formatMonthDay(progress.weekEnd)}`
+  const target = progress.targetMinutes
+  const pct = progress.progressPercent
 
   return (
     <div
@@ -63,19 +61,14 @@ export function WeeklyExerciseBar({
             本周运动目标
           </span>
           <span className="text-[11.5px] tabular-nums text-[var(--tb-muted)]">{span}</span>
-          {progress.rewardEnabled && progress.rewardPoints > 0 && (
-            <span className="rounded-full bg-[var(--tb-gold-surface)] px-2 py-[2px] text-[11px] font-medium tabular-nums text-[var(--tb-gold)]">
-              达标 +{progress.rewardPoints} 分
-            </span>
-          )}
         </div>
         <div className="flex items-center gap-1.5">
-          {progress.goalMet && (
+          {progress.totalMinutes >= target && (
             <span
               data-weekly-both-met
               className="inline-flex items-center gap-1 rounded-full border border-solid border-[var(--tb-success-border)] bg-[var(--tb-success-surface)] px-2 py-[2px] text-[11px] font-semibold text-[var(--tb-success)]"
             >
-              <Icon name="check" className="size-3" />{progress.exerciseType === 'both' ? '两项均已达标' : '本周已达标'}
+              <Icon name="check" className="size-3" />本周已达标
             </span>
           )}
           {onEditGoal && (
@@ -86,68 +79,22 @@ export function WeeklyExerciseBar({
         </div>
       </div>
 
-      <div className={'grid min-w-0 grid-cols-1 gap-2.5 ' + (showAerobic && showStrength ? '@min-[500px]/workspace:grid-cols-2' : '')}>
-        {showAerobic && (
+      <div data-weekly-total className="grid min-w-0 gap-1.5 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-3 py-2.5">
+        <div className="flex min-w-0 items-baseline justify-between gap-2">
+          <span className="text-[12px] font-medium text-[var(--tb-muted)]">每周运动总分钟</span>
+          <span className="font-[family-name:var(--tb-display)] text-[14px] font-semibold tabular-nums text-[var(--tb-text)]">
+            {progress.totalMinutes}<span className="ml-0.5 text-[11.5px] font-normal text-[var(--tb-muted)]"> / {target} 分钟</span>
+          </span>
+        </div>
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--tb-surface-2)]">
           <div
-            data-weekly-aerobic
-            className="grid min-w-0 gap-1.5 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-3 py-2.5"
-          >
-            <div className="flex min-w-0 items-baseline justify-between gap-2">
-              <span className="text-[12px] font-medium text-[var(--tb-muted)]">有氧运动</span>
-              <span className="font-[family-name:var(--tb-display)] text-[14px] font-semibold tabular-nums text-[var(--tb-text)]">
-                {progress.aerobicMinutes}
-                <span className="ml-0.5 text-[11.5px] font-normal text-[var(--tb-muted)]">
-                  / {progress.aerobicStatus === 'below' || progress.aerobicIdeal <= progress.aerobicTarget ? progress.aerobicTarget : progress.aerobicIdeal} 分钟
-                </span>
-              </span>
-            </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--tb-surface-2)]">
-              <div
-                className={'h-full rounded-full transition-[width] duration-200 ' +
-                  (progress.aerobicStatus === 'below' ? 'bg-[var(--tb-warm)]' : 'bg-[var(--tb-success)]')}
-                style={{ width: `${aerobicPct}%` }}
-              />
-            </div>
-            <span
-              data-weekly-aerobic-note
-              className={'text-[11.5px] leading-snug tabular-nums ' +
-                (progress.aerobicStatus === 'below' ? 'text-[var(--tb-muted)]' : 'font-medium text-[var(--tb-success)]')}
-            >
-              {formatAerobicNote(progress)}
-            </span>
-          </div>
-        )}
-
-        {showStrength && (
-          <div
-            data-weekly-strength
-            className="grid min-w-0 gap-1.5 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-3 py-2.5"
-          >
-            <div className="flex min-w-0 items-baseline justify-between gap-2">
-              <span className="text-[12px] font-medium text-[var(--tb-muted)]">力量训练</span>
-              <span className="font-[family-name:var(--tb-display)] text-[14px] font-semibold tabular-nums text-[var(--tb-text)]">
-                {progress.strengthDays}
-                <span className="ml-0.5 text-[11.5px] font-normal text-[var(--tb-muted)]">
-                  / {progress.strengthStatus === 'below' || progress.strengthIdeal <= progress.strengthTarget ? progress.strengthTarget : progress.strengthIdeal} 次
-                </span>
-              </span>
-            </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--tb-surface-2)]">
-              <div
-                className={'h-full rounded-full transition-[width] duration-200 ' +
-                  (progress.strengthStatus === 'below' ? 'bg-[var(--tb-warm)]' : 'bg-[var(--tb-success)]')}
-                style={{ width: `${strengthPct}%` }}
-              />
-            </div>
-            <span
-              data-weekly-strength-note
-              className={'text-[11.5px] leading-snug tabular-nums ' +
-                (progress.strengthStatus === 'below' ? 'text-[var(--tb-muted)]' : 'font-medium text-[var(--tb-success)]')}
-            >
-              {formatStrengthNote(progress)}
-            </span>
-          </div>
-        )}
+            className={'h-full rounded-full transition-[width] duration-200 ' + (progress.totalMinutes >= target ? 'bg-[var(--tb-success)]' : 'bg-[var(--tb-warm)]')}
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+        <span data-weekly-total-note className={'text-[11.5px] leading-snug tabular-nums ' + (progress.totalMinutes >= target ? 'font-medium text-[var(--tb-success)]' : 'text-[var(--tb-muted)]')}>
+          {progress.totalMinutes >= target ? '已达标' : `还差 ${progress.remainingMinutes} 分钟达标`}
+        </span>
       </div>
     </div>
   )
@@ -155,19 +102,7 @@ export function WeeklyExerciseBar({
 
 export function WeeklyExerciseHint({ state, onOpenReflection }: { state: Snapshot; onOpenReflection: () => void }) {
   const goal: FitnessGoalConfig = effectiveFitnessGoal(state.docs.rewards)
-  const progress = computeWeeklyExerciseProgress(state.docs.journals.dailyCheckins, state.today, null, goal)
-  const showAerobic = progress.exerciseType === 'aerobic' || progress.exerciseType === 'both'
-  const showStrength = progress.exerciseType === 'strength' || progress.exerciseType === 'both'
-  const aerobicShort = progress.aerobicStatus === 'below'
-    ? `还差 ${progress.aerobicRemaining} 分`
-    : progress.aerobicStatus === 'met'
-      ? (progress.aerobicIdeal > progress.aerobicTarget ? `已达标 · +${progress.aerobicIdealRemaining}` : '已达标')
-      : '已达理想'
-  const strengthShort = progress.strengthStatus === 'below'
-    ? `还差 ${progress.strengthRemaining} 次`
-    : progress.strengthStatus === 'met'
-      ? (progress.strengthIdeal > progress.strengthTarget ? `已达标 · +${progress.strengthIdealRemaining}` : '已达标')
-      : '已达理想'
+  const progress = computeUnifiedExerciseProgress(state.docs.journals.dailyCheckins, state.today, goal.weeklyAerobicMinutes || 150)
 
   return (
     <section
@@ -189,37 +124,14 @@ export function WeeklyExerciseHint({ state, onOpenReflection }: { state: Snapsho
           记录 →
         </Button>
       </div>
-      <div className={'grid min-w-0 gap-2 text-[12px] tabular-nums ' + (showAerobic && showStrength ? 'grid-cols-2' : 'grid-cols-1')}>
-        {showAerobic && (
-          <div className="grid min-w-0 gap-0.5 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2.5 py-1.5">
-            <div className="flex items-baseline justify-between gap-1">
-              <span className="text-[11px] text-[var(--tb-muted)]">有氧</span>
-              <strong className="font-semibold text-[var(--tb-text)]">{progress.aerobicMinutes}/{progress.aerobicTarget} 分</strong>
-            </div>
-            <span
-              data-home-aerobic-status
-              className={'truncate text-[11px] ' +
-                (progress.aerobicStatus === 'below' ? 'text-[var(--tb-muted)]' : 'font-medium text-[var(--tb-success)]')}
-            >
-              {aerobicShort}
-            </span>
-          </div>
-        )}
-        {showStrength && (
-          <div className="grid min-w-0 gap-0.5 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2.5 py-1.5">
-            <div className="flex items-baseline justify-between gap-1">
-              <span className="text-[11px] text-[var(--tb-muted)]">力量</span>
-              <strong className="font-semibold text-[var(--tb-text)]">{progress.strengthDays}/{progress.strengthTarget} 次</strong>
-            </div>
-            <span
-              data-home-strength-status
-              className={'truncate text-[11px] ' +
-                (progress.strengthStatus === 'below' ? 'text-[var(--tb-muted)]' : 'font-medium text-[var(--tb-success)]')}
-            >
-              {strengthShort}
-            </span>
-          </div>
-        )}
+      <div data-home-weekly-total className="grid min-w-0 gap-0.5 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2.5 py-1.5 text-[12px] tabular-nums">
+        <div className="flex items-baseline justify-between gap-1">
+          <span className="text-[11px] text-[var(--tb-muted)]">每周总运动</span>
+          <strong className="font-semibold text-[var(--tb-text)]">{progress.totalMinutes}/{progress.targetMinutes} 分钟</strong>
+        </div>
+        <span data-home-total-status className={'truncate text-[11px] ' + (progress.totalMinutes >= progress.targetMinutes ? 'font-medium text-[var(--tb-success)]' : 'text-[var(--tb-muted)]')}>
+          {progress.totalMinutes >= progress.targetMinutes ? '已达标' : `还差 ${progress.remainingMinutes} 分钟`}
+        </span>
       </div>
     </section>
   )
@@ -281,7 +193,7 @@ export function DailyCheckinCard({
     strengthDone: strength,
   }
   const goal = effectiveFitnessGoal(state.docs.rewards)
-  const progress = computeWeeklyExerciseProgress(state.docs.journals.dailyCheckins, date, liveOverride, goal)
+  const progress = computeUnifiedExerciseProgress(state.docs.journals.dailyCheckins, date, goal.weeklyAerobicMinutes || 150, liveOverride)
   const isToday = date === state.today
   const completed = isDailyReflectionCompleted(state.docs.journals, date)
 

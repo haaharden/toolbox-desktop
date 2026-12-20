@@ -8,7 +8,8 @@ import type { IpcMainInvokeEvent, NotificationConstructorOptions } from 'electro
 import { FocusHud, readFocusHudBounds } from './focusHud'
 import { FocusGuard } from './focusGuard'
 import type { FocusGuardOptions } from './focusGuard'
-import { HealthPromptManager } from './healthPrompt'
+import { HealthPromptManager, readHealthPromptBounds } from './healthPrompt'
+import { readGuardPromptBounds } from './focusGuard'
 import type { HealthPromptOptions } from './healthPrompt'
 import { Cloud } from './cloud'
 import { Hotkeys } from './hotkeys'
@@ -105,6 +106,12 @@ export function notificationIdentity(plugin: string, key?: string) {
   if (reflection) return { id: 'r' + reflection[1]!.replaceAll('-', ''), groupId: 'todo-reflection' }
   const photo = /^meals:photo:(\d{4}-\d{2}-\d{2}):(breakfast|lunch|dinner)$/.exec(key)
   if (photo) return { id: 'p' + photo[1]!.replaceAll('-', '') + photo[2]![0], groupId: 'todo-photo' }
+  const sedentaryRest = /^sedentary-rest:(\d+)$/.exec(key)
+  if (sedentaryRest) return { id: 's' + sedentaryRest[1], groupId: 'todo-sedentary' }
+  const focusRound = /^focus-round:([\w.:-]{1,128})$/.exec(key)
+  if (focusRound) return { id: 'f' + focusRound[1], groupId: 'todo-focus' }
+  const weeklyReport = /^weekly-report:(\d{4}-\d{2}-\d{2})$/.exec(key)
+  if (weeklyReport) return { id: 'w' + weeklyReport[1]!.replaceAll('-', ''), groupId: 'todo-weekly-report' }
 }
 
 export async function removeNotificationHistory(plugin: string, key: string, options?: Parameters<typeof registerWindowsAumid>[1]) {
@@ -208,8 +215,8 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   }
   const root = app.getPath('userData')
   const file = join(root, 'settings.json')
-  const [savedSettings, savedWindow, savedHud] = await Promise.all([
-    readJson<Partial<Settings>>(file, {}).catch(() => ({})), readWindowBounds(root), readFocusHudBounds(root),
+  const [savedSettings, savedWindow, savedHud, savedHealth, savedGuard] = await Promise.all([
+    readJson<Partial<Settings>>(file, {}).catch(() => ({})), readWindowBounds(root), readFocusHudBounds(root), readHealthPromptBounds(root), readGuardPromptBounds(root),
   ])
   let settings = { ...defaults, ...savedSettings }
   if (!validUpdateRepo(settings.updateRepo)) settings.updateRepo = defaults.updateRepo
@@ -225,6 +232,8 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   let healthPrompt!: HealthPromptManager
   const guard = new FocusGuard(dist, win.window, {
     ...options?.guard,
+    root,
+    savedBounds: savedGuard,
     onPromptStateChange: open => {
       options?.guard?.onPromptStateChange?.(open)
       healthPrompt?.resync()
@@ -233,16 +242,21 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   const secrets = new SecretStore(join(root, 'secrets'), desktopCipher)
   const notifications = new Set<Notification>()
   const notificationKeys = new WeakMap<Notification, { plugin: string; key: string }>()
+  const activeNotificationKeys = new Map<string, Notification>()
   healthPrompt = new HealthPromptManager(dist, win.window, {
     ...options?.healthPrompt,
+    root,
+    savedBounds: savedHealth,
     isGuardPromptOpen: () => options?.healthPrompt?.isGuardPromptOpen?.() ?? guard.isPromptOpen,
-    notifyRestDone: () => {
+    notifyRestDone: event => {
       if (isolated) return
       showHostNotification({
+        key: event.key,
         title: '防久坐休息结束',
         body: '3 分钟休息完成，可以继续工作了',
         silent: false,
-      }, { notifications })
+        onClick: () => focus('todo'),
+      }, { plugin: 'todo', notifications })
     },
   })
   const maskedHistory = new Set<string>()
@@ -280,13 +294,21 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
       },
       notify: options => {
         if (isolated) return
+        if (options.key) {
+          const previous = activeNotificationKeys.get(id + '\u0000' + options.key)
+          if (previous && notifications.has(previous)) return
+          if (previous) activeNotificationKeys.delete(id + '\u0000' + options.key)
+        }
         const revision = manager.list().find(plugin => plugin.id === id)?.revision
         const notification = showHostNotification(options, {
           plugin: id,
           notifications,
           canInvokeClick: () => manager.list().some(plugin => plugin.id === id && plugin.enabled && plugin.revision === revision),
         })
-        if (notification && options.key) notificationKeys.set(notification, { plugin: id, key: options.key })
+        if (notification && options.key) {
+          notificationKeys.set(notification, { plugin: id, key: options.key })
+          activeNotificationKeys.set(id + '\u0000' + options.key, notification)
+        }
       },
       dismissNotifications: keys => {
         if (isolated) return

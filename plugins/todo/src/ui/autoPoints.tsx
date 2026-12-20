@@ -1,15 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Button, Card, Checkbox, Dialog, Input, SegmentTrack } from '@toolbox/ui'
-import { effectiveFitnessGoal, effectiveMealReward, type ExerciseType, type FitnessGoalConfig, type MealRewardConfig } from '../model'
+import { Button, Card, Checkbox, Dialog, Input } from '@toolbox/ui'
+import { effectiveFitnessGoal, effectiveMealReward, type FitnessGoalConfig, type MealRewardConfig } from '../model'
 import { Icon } from './icons'
 import { errorText, quiet, Section } from './shared'
 import type { Call } from './shared'
-
-const EXERCISE_TYPE_OPTIONS: readonly { value: ExerciseType; label: string }[] = [
-  { value: 'both', label: '有氧 + 力量' },
-  { value: 'aerobic', label: '仅有氧' },
-  { value: 'strength', label: '仅力量' },
-]
 
 function parseWhole(raw: string): number | null {
   const trimmed = raw.trim()
@@ -180,59 +174,38 @@ function FitnessGoalForm({
   onDone?: () => void
   compact?: boolean
 }) {
-  const [exerciseType, setExerciseType] = useState<ExerciseType>(current.exerciseType)
-  const [aerobicText, setAerobicText] = useState(String(current.weeklyAerobicMinutes))
-  const [strengthText, setStrengthText] = useState(String(current.weeklyStrengthSessions))
-  const [rewardEnabled, setRewardEnabled] = useState(current.weeklyRewardEnabled)
-  const [rewardPointsText, setRewardPointsText] = useState(String(current.weeklyRewardPoints > 0 ? current.weeklyRewardPoints : 30))
+  const [totalMinutesText, setTotalMinutesText] = useState(String(current.weeklyAerobicMinutes))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
-    setExerciseType(current.exerciseType)
-    setAerobicText(String(current.weeklyAerobicMinutes))
-    setStrengthText(String(current.weeklyStrengthSessions))
-    setRewardEnabled(current.weeklyRewardEnabled)
-    setRewardPointsText(String(current.weeklyRewardPoints > 0 ? current.weeklyRewardPoints : 30))
+    setTotalMinutesText(String(current.weeklyAerobicMinutes))
   }, [current.updatedAt, current.version])
-
-  const needAerobic = exerciseType === 'aerobic' || exerciseType === 'both'
-  const needStrength = exerciseType === 'strength' || exerciseType === 'both'
 
   async function save() {
     if (saving) return
-    const aerobic = needAerobic ? parseWhole(aerobicText) : (parseWhole(aerobicText) ?? current.weeklyAerobicMinutes)
-    const strength = needStrength ? parseWhole(strengthText) : (parseWhole(strengthText) ?? current.weeklyStrengthSessions)
-    const rewardPts = parseWhole(rewardPointsText)
-    if (needAerobic && (aerobic === null || aerobic < 1 || aerobic > 10080)) {
-      setError('每周有氧目标需为 1–10080 的整数分钟')
-      return
-    }
-    if (needStrength && (strength === null || strength < 1 || strength > 7)) {
-      setError('每周力量目标需为 1–7 的整数次')
-      return
-    }
-    if (rewardPts === null || rewardPts < 0 || rewardPts > 10000) {
-      setError('每周奖励分值需为 0–10000 的整数')
-      return
-    }
-    if (rewardEnabled && rewardPts < 1) {
-      setError('开启每周奖励时分值需至少为 1')
+    const totalMinutes = parseWhole(totalMinutesText)
+    if (totalMinutes === null || totalMinutes < 1 || totalMinutes > 10080) {
+      setError('每周运动总目标需为 1–10080 的整数分钟')
       return
     }
     setSaving(true)
     setError('')
     try {
-      const nextAerobic = Math.max(0, Math.min(10080, aerobic ?? current.weeklyAerobicMinutes))
-      const nextStrength = Math.max(0, Math.min(7, strength ?? current.weeklyStrengthSessions))
+      const nextTotalMinutes = Math.max(1, Math.min(10080, totalMinutes))
+      const nextStrength = Math.max(1, Math.min(7, current.weeklyStrengthSessions))
       await call('saveFitnessGoal', {
-        exerciseType,
-        weeklyAerobicMinutes: nextAerobic,
+        // The persisted fitnessGoal remains backward compatible, while the
+        // Windows candidate exposes one total-minutes target to users.
+        exerciseType: 'both',
+        weeklyAerobicMinutes: nextTotalMinutes,
         weeklyStrengthSessions: nextStrength,
-        weeklyAerobicIdealMinutes: Math.max(nextAerobic, Math.min(10080, current.weeklyAerobicIdealMinutes)),
+        weeklyAerobicIdealMinutes: nextTotalMinutes,
         weeklyStrengthIdealSessions: Math.max(nextStrength, Math.min(7, current.weeklyStrengthIdealSessions)),
-        weeklyRewardEnabled: rewardEnabled,
-        weeklyRewardPoints: rewardPts,
+        // Weekly exercise rewards were replaced by daily minute tiers. Keep
+        // the legacy fields in the contract, disabled, for old clients.
+        weeklyRewardEnabled: false,
+        weeklyRewardPoints: 0,
       }, 'inline')
       toast?.('运动目标已保存')
       onDone?.()
@@ -250,106 +223,28 @@ function FitnessGoalForm({
       className={'grid min-w-0 gap-3 ' + (compact ? '' : 'rounded-[11px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5')}
       onSubmit={e => { e.preventDefault(); void save() }}
     >
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-        <span className="text-[13px] font-semibold text-[var(--tb-text)]">运动目标类型</span>
-        <SegmentTrack value={exerciseType} role="group" aria-label="运动目标类型" className="inline-flex gap-0.5 rounded-[8px] bg-[var(--tb-segment-track)] p-[2px]">
-          {EXERCISE_TYPE_OPTIONS.map(opt => {
-            const active = exerciseType === opt.value
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                data-fitness-type={opt.value}
-                aria-pressed={active}
-                disabled={saving}
-                onClick={() => { setExerciseType(opt.value); setError('') }}
-                className={'cursor-pointer rounded-[6px] border-0 px-2.5 py-1 font-[inherit] text-[12px] transition-[background-color,color,box-shadow] ' +
-                  (active
-                    ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-segment-shadow)]'
-                    : 'bg-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}
-              >
-                {opt.label}
-              </button>
-            )
-          })}
-        </SegmentTrack>
-      </div>
-
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-        {needAerobic && (
-          <label className="flex items-center gap-1.5 text-[12.5px] text-[var(--tb-muted)]">
-            <span>每周有氧</span>
-            <Input
-              data-fitness-aerobic-target
-              aria-label="每周有氧目标分钟"
-              type="number"
-              min={1}
-              max={10080}
-              step={1}
-              value={aerobicText}
-              disabled={saving}
-              className="!w-[82px] !py-1 text-center !text-[13px] tabular-nums"
-              onChange={e => { setAerobicText(e.currentTarget.value); setError('') }}
-            />
-            <span>分钟</span>
-          </label>
-        )}
-        {needStrength && (
-          <label className="flex items-center gap-1.5 text-[12.5px] text-[var(--tb-muted)]">
-            <span>每周力量</span>
-            <Input
-              data-fitness-strength-target
-              aria-label="每周力量目标次数"
-              type="number"
-              min={1}
-              max={7}
-              step={1}
-              value={strengthText}
-              disabled={saving}
-              className="!w-[68px] !py-1 text-center !text-[13px] tabular-nums"
-              onChange={e => { setStrengthText(e.currentTarget.value); setError('') }}
-            />
-            <span>次</span>
-          </label>
-        )}
+        <label className="flex items-center gap-1.5 text-[12.5px] text-[var(--tb-muted)]">
+          <span>每周运动总目标</span>
+          <Input
+            data-fitness-total-target
+            aria-label="每周运动总目标分钟"
+            type="number"
+            min={1}
+            max={10080}
+            step={1}
+            value={totalMinutesText}
+            disabled={saving}
+            className="!w-[82px] !py-1 text-center !text-[13px] tabular-nums"
+            onChange={e => { setTotalMinutesText(e.currentTarget.value); setError('') }}
+          />
+          <span>分钟</span>
+        </label>
+        <span className="text-[11.5px] text-[var(--tb-muted)]">按每周累计分钟统计</span>
       </div>
 
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <Checkbox
-            data-fitness-reward-toggle
-            checked={rewardEnabled}
-            disabled={saving}
-            onChange={e => { setRewardEnabled(e.currentTarget.checked); setError('') }}
-          >
-            每周自动奖励
-          </Checkbox>
-          <label className="flex items-center gap-1.5 text-[12.5px] text-[var(--tb-muted)]">
-            <Input
-              data-fitness-reward-points
-              aria-label="每周运动奖励分值"
-              type="number"
-              min={rewardEnabled ? 1 : 0}
-              max={10000}
-              step={1}
-              value={rewardPointsText}
-              disabled={saving}
-              className="!w-[80px] !py-1 text-center !text-[13px] tabular-nums"
-              onChange={e => { setRewardPointsText(e.currentTarget.value); setError('') }}
-            />
-            <span>分/周</span>
-          </label>
-        </div>
-
-        <Button
-          type="submit"
-          tone="primary"
-          data-fitness-goal-save
-          disabled={saving}
-          className="!min-h-7 !px-3 !text-[12px]"
-        >
-          保存目标
-        </Button>
+      <div className="flex min-w-0 justify-end border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-2.5">
+        <Button type="submit" tone="primary" data-fitness-goal-save disabled={saving} className="!min-h-7 !px-3 !text-[12px]">保存目标</Button>
       </div>
 
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--tb-muted)]">
@@ -358,7 +253,6 @@ function FitnessGoalForm({
           title="仅结算已结束周，改目标不重算历史周"
           className="tabular-nums"
         >
-          v{current.version}
           {current.rewardStartWeek ? ` · 生效周 ${current.rewardStartWeek}` : ''}
           {settledCount > 0 ? ` · 已结算 ${settledCount} 周` : ''}
         </span>
@@ -386,7 +280,7 @@ export function FitnessGoalDialog({
     <Dialog
       open
       size="sm"
-      title="运动目标与每周奖励"
+      title="每周运动总分钟"
       leading={<Icon name="pulse" className="size-4 text-[var(--tb-warm)]" />}
       onClose={close}
     >

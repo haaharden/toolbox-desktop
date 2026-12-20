@@ -1,4 +1,4 @@
-import { category, dailyCheckin, decodeDocument, defaultFitnessGoal, defaultMealReward, fitnessGoal, habit, journal, ledgerEntry, mealReward, memo, normalizeSettledFitnessWeeks, plan, reflectionTopic, rewardItem, rewardRule, stageFocus, thought, todo } from '../model'
+import { category, dailyCheckin, decodeDocument, defaultFitnessGoal, defaultMealReward, fitnessGoal, habit, journal, ledgerEntry, mealReward, memo, normalizeSettledFitnessWeeks, plan, pointsRules, reflectionTopic, rewardItem, rewardRule, stageFocus, thought, todo } from '../model'
 import type { Decoder, DocumentKey, Documents, Extensions, Habit, LedgerEntry, Plan, Todo } from '../model'
 import { planContentTime } from '../contracts/planMoves'
 import { categoryEffectiveTs, dailyCheckinEffectiveTs, effectiveTs, memoEffectiveTs, todoEffectiveTs } from './timestamps'
@@ -251,6 +251,11 @@ function pickOptionalLww<T extends { updatedAt: number }>(
 function mergeRewards(a: Documents['rewards'], b: Documents['rewards'], now: number): Documents['rewards'] {
   const mr = pickOptionalLww(a.mealReward, b.mealReward, defaultMealReward, item => mealReward(item, undefined, true))
   const fg = pickOptionalLww(a.fitnessGoal, b.fitnessGoal, defaultFitnessGoal, item => fitnessGoal(item, undefined, true))
+  const pr = a.pointsRules === undefined && b.pointsRules === undefined
+    ? undefined
+    : a.pointsRules === undefined ? b.pointsRules
+      : b.pointsRules === undefined ? a.pointsRules
+        : (compare(canonical(a.pointsRules), canonical(b.pointsRules)) >= 0 ? a.pointsRules : b.pointsRules)
   const sw = a.settledFitnessWeeks === undefined && b.settledFitnessWeeks === undefined
     ? undefined
     : normalizeSettledFitnessWeeks([...(a.settledFitnessWeeks ?? []), ...(b.settledFitnessWeeks ?? [])])
@@ -263,6 +268,7 @@ function mergeRewards(a: Documents['rewards'], b: Documents['rewards'], now: num
   } as Documents['rewards']
   if (mr !== undefined) result.mealReward = mr
   if (fg !== undefined) result.fitnessGoal = fg
+  if (pr !== undefined) result.pointsRules = pointsRules(pr, undefined, true)
   if (sw !== undefined) result.settledFitnessWeeks = sw
   return result
 }

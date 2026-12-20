@@ -156,6 +156,20 @@ export function sendPlanToTodayTodo(data: Documents['todos'], id: string, now: n
   return { task, reused: false }
 }
 
+const restoredLaterPlanTitles = new Set(['勃勃的项目', 'lx 的课程'])
+export function ensureNamedPlansLater(docs: Documents, now: number) {
+  let changed = 0
+  for (const item of docs.todos.plans) {
+    if (!live(item) || !restoredLaterPlanTitles.has(item.title.trim()) || planDone(item) || item.stage === 'later') continue
+    const updatedAt = monotonicTs(now, effectiveTs(item))
+    item.stage = 'later'
+    item.updatedAt = updatedAt
+    item.laterPlacement = { ...(item.laterPlacement ?? { parentId: item.parentId, sortOrder: null, active: true, updatedAt }), sortOrder: item.laterPlacement?.sortOrder ?? null, active: true, updatedAt }
+    changed++
+  }
+  return changed
+}
+
 export function postpone(data: Documents['todos'], ids: string[], now: number, zone: string) {
   const selected = new Set(ids)
   const today = dayKey(now, zone)

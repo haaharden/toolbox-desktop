@@ -284,7 +284,10 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
       <TextField label="奖励名称" name="name" value={item?.name} required autoFocus />
       <TextField label="所需积分" name="cost" value={item?.cost} type="number" min={1} required />
       <TextField label="备注" name="note" value={item?.note} area rows={2} autoGrow />
-    </>, form => send('saveReward', { name: formText(form, 'name'), cost: formNumber(form, 'cost'), note: formText(form, 'note') }),
+      <Checkbox name="globalUnlock" defaultChecked={item?.globalUnlock}>兑换后全局解除防沉迷</Checkbox>
+      <TextField label="解除时长（分钟）" name="durationMinutes" value={item?.durationMinutes ?? 0} type="number" min={0} />
+    </>, form => send('saveReward', { name: formText(form, 'name'), cost: formNumber(form, 'cost'), note: formText(form, 'note'),
+      globalUnlock: formCheck(form, 'globalUnlock'), durationMinutes: formNumber(form, 'durationMinutes') ?? 0 }),
     item ? () => send('deleteReward', {}) : undefined)
   }
   return dialog('专注积分', <>

@@ -13,6 +13,7 @@ import type {
 import type { HealthPromptSnapshot } from '../bridge'
 import { HOST_PAGE } from './protocols'
 import { silent } from './runMode'
+import { readJson, writeAtomic } from './storage'
 import {
   DEFAULT_SEDENTARY_INTERVAL_MIN,
   SEDENTARY_LONG_IDLE_SEC,
@@ -27,6 +28,30 @@ export const HEALTH_PROMPT_SIZE = { width: 392, height: 184 } as const
 const MARGIN = 18
 const DEFAULT_POLL_MS = 15_000
 const DEFAULT_SLEEP_GAP_MS = 180_000
+export const HEALTH_PROMPT_LIMITS = { minWidth: 320, minHeight: 160, maxWidth: 720, maxHeight: 560 } as const
+const boundsFile = 'health-prompt.json'
+type SavedBounds = Partial<Rectangle> | null
+
+export function readHealthPromptBounds(root: string) {
+  return readJson<SavedBounds>(join(root, boundsFile), null).catch(() => null)
+}
+
+export function restoreHealthPromptBounds(saved: SavedBounds): Rectangle {
+  const valid = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && Math.abs(value) < 2 ** 30
+  const width = valid(saved?.width) ? Math.min(HEALTH_PROMPT_LIMITS.maxWidth, Math.max(HEALTH_PROMPT_LIMITS.minWidth, saved!.width!)) : HEALTH_PROMPT_SIZE.width
+  const height = valid(saved?.height) ? Math.min(HEALTH_PROMPT_LIMITS.maxHeight, Math.max(HEALTH_PROMPT_LIMITS.minHeight, saved!.height!)) : HEALTH_PROMPT_SIZE.height
+  const area = screen.getPrimaryDisplay().workArea
+  const x = valid(saved?.x) ? Math.max(area.x, Math.min(saved!.x!, area.x + Math.max(0, area.width - width)))
+    : area.x + Math.max(0, area.width - width - MARGIN)
+  const y = valid(saved?.y) ? Math.max(area.y, Math.min(saved!.y!, area.y + Math.max(0, area.height - height)))
+    : area.y + Math.max(0, area.height - height - MARGIN)
+  return { x, y, width: Math.min(width, area.width), height: Math.min(height, area.height) }
+}
+
+/** Stable identity for one completed sedentary rest. */
+export function sedentaryRestDoneKey(restStartedAt: number): string {
+  return 'sedentary-rest:' + restStartedAt
+}
 
 export function bottomRightPromptBounds(): Rectangle {
   const area = screen.getPrimaryDisplay().workArea
@@ -50,15 +75,19 @@ export interface HealthPromptOptions {
   maxFocusDelayMs?: number
   sleepGapMs?: number | null
   isGuardPromptOpen?: () => boolean
-  notifyRestDone?: () => void
+  root?: string
+  savedBounds?: SavedBounds
+  notifyRestDone?: (event: { key: string; restStartedAt: number; restEndedAt: number }) => void
 }
+
+type RestDoneEvent = { key: string; restStartedAt: number; restEndedAt: number }
 
 export class HealthPromptManager {
   private readonly clock: () => number
   private readonly getSystemIdleTime: () => number
   private readonly pollMs: number
   private readonly isGuardPromptOpen: () => boolean
-  private readonly notifyRestDone?: () => void
+  private readonly notifyRestDone?: (event: RestDoneEvent) => void
   private readonly machine: SedentaryStateMachine
   private readonly channels: string[] = []
 
@@ -73,9 +102,14 @@ export class HealthPromptManager {
   }
   private pendingReflection: ReflectionPromptState | null = null
   private lastSedentaryStatus: SedentaryStatus | null = null
+  private handledRestDoneKey: string | null = null
   private locked = false
   private suspended = false
   private stopped = false
+  private bounds: SavedBounds
+  private readonly root?: string
+  private saveTimer?: ReturnType<typeof setTimeout>
+  private writing = Promise.resolve()
 
   constructor(private readonly dist: string, main: BrowserWindow, options: HealthPromptOptions = {}) {
     this.clock = options.clock ?? Date.now
@@ -85,6 +119,8 @@ export class HealthPromptManager {
     this.pollMs = options.pollMs ?? DEFAULT_POLL_MS
     this.isGuardPromptOpen = options.isGuardPromptOpen ?? (() => false)
     this.notifyRestDone = options.notifyRestDone
+    this.root = options.root
+    this.bounds = options.savedBounds ?? null
     this.machine = new SedentaryStateMachine({
       longIdleSec: options.longIdleSec ?? SEDENTARY_LONG_IDLE_SEC,
       restMs: options.restMs ?? SEDENTARY_REST_MS,
@@ -229,7 +265,6 @@ export class HealthPromptManager {
   evaluate() {
     if (this.stopped) return
     const now = this.clock()
-    const prevPhase = this.lastSedentaryStatus?.phase
     const status = this.machine.evaluate({
       now,
       systemIdleSec: this.getSystemIdleTime(),
@@ -239,11 +274,34 @@ export class HealthPromptManager {
       guardPromptOpen: this.isGuardPromptOpen(),
     })
     this.publishSedentaryStatus(status)
-    if (prevPhase === 'resting' && status.phase === 'rest_done') {
-      this.notifyRestDone?.()
-    }
     this.syncWindow()
+    this.routeRestDone(status)
     this.scheduleNext(now)
+  }
+
+  /**
+   * Prefer the actionable in-app card. A system toast is a fallback for cases
+   * where the card cannot be shown, such as a guard prompt taking precedence.
+   * The event key prevents repeated timer/resume callbacks from emitting a
+   * second toast for the same completed rest.
+   */
+  private routeRestDone(status: SedentaryStatus) {
+    if (status.phase !== 'rest_done' || status.restStartedAt === null || status.restEndsAt === null) return
+    const key = sedentaryRestDoneKey(status.restStartedAt)
+    if (this.handledRestDoneKey === key) return
+    if (this.isGuardPromptOpen()) return
+    if (this.hasActionableRestDonePrompt()) {
+      this.handledRestDoneKey = key
+      return
+    }
+    this.handledRestDoneKey = key
+    this.notifyRestDone?.({ key, restStartedAt: status.restStartedAt, restEndedAt: status.restEndsAt })
+  }
+
+  private hasActionableRestDonePrompt() {
+    return Boolean(
+      this.window && !this.window.isDestroyed() && this.snapshot()?.kind === 'sedentary_rest_done',
+    )
   }
 
   private publishSedentaryStatus(status: SedentaryStatus) {
@@ -325,7 +383,7 @@ export class HealthPromptManager {
 
   private readonly reposition = () => {
     if (this.window && !this.window.isDestroyed()) {
-      this.window.setBounds(bottomRightPromptBounds())
+      this.window.setBounds(restoreHealthPromptBounds(this.bounds ?? this.window.getBounds?.() ?? null))
     }
   }
 
@@ -341,7 +399,7 @@ export class HealthPromptManager {
       if (!silent) this.window.showInactive()
       return
     }
-    const bounds = bottomRightPromptBounds()
+    const bounds = restoreHealthPromptBounds(this.bounds)
     const win = new BrowserWindow({
       ...bounds,
       frame: false,
@@ -349,7 +407,12 @@ export class HealthPromptManager {
       show: false,
       alwaysOnTop: !silent,
       skipTaskbar: true,
-      resizable: false,
+      resizable: true,
+      thickFrame: true,
+      minWidth: HEALTH_PROMPT_LIMITS.minWidth,
+      minHeight: HEALTH_PROMPT_LIMITS.minHeight,
+      maxWidth: HEALTH_PROMPT_LIMITS.maxWidth,
+      maxHeight: HEALTH_PROMPT_LIMITS.maxHeight,
       focusable: false,
       minimizable: false,
       maximizable: false,
@@ -368,6 +431,8 @@ export class HealthPromptManager {
       },
     })
     this.window = win
+    const actual = win.getBounds?.()
+    if (actual && (actual.width !== bounds.width || actual.height !== bounds.height)) win.setBounds(bounds)
     if (!silent) win.setAlwaysOnTop(true, 'floating')
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     win.webContents.on('will-navigate', event => event.preventDefault())
@@ -376,8 +441,23 @@ export class HealthPromptManager {
       if (this.window === win) this.destroyWindow()
     })
     win.once('closed', () => {
+      this.remember()
       if (this.window === win) this.window = undefined
+      // If the actionable card disappears without an action (manual close or
+      // renderer failure), retry the same stable event through the OS fallback.
+      // Normal action completion changes the state before the window closes,
+      // so it does not create a second notification.
+      if (!this.stopped) {
+        const status = this.machine.snapshot(this.clock())
+        if (status.phase === 'rest_done' && status.restStartedAt !== null && status.restEndsAt !== null) {
+          this.handledRestDoneKey = null
+          this.routeRestDone(status)
+        }
+      }
     })
+    win.on('move', this.remember)
+    win.on('resize', this.remember)
+    win.on('close', this.remember)
     void win.loadURL(page).catch(error => {
       if (this.window !== win) return
       console.warn(error)
@@ -391,9 +471,21 @@ export class HealthPromptManager {
     if (win && !win.isDestroyed()) win.destroy()
   }
 
+  private readonly remember = () => {
+    if (!this.window || this.window.isDestroyed() || !this.window.getBounds) return
+    this.bounds = this.window.getBounds()
+    if (!this.root) return
+    clearTimeout(this.saveTimer)
+    this.saveTimer = setTimeout(() => {
+      const bounds = this.bounds
+      this.writing = this.writing.then(() => writeAtomic(join(this.root!, boundsFile), JSON.stringify(bounds))).catch(() => undefined)
+    }, 200)
+  }
+
   private handleSedentaryRest() {
     const now = this.clock()
     this.machine.startRest(now)
+    this.handledRestDoneKey = null
     this.publishSedentaryStatus(this.machine.snapshot(now))
     this.syncWindow()
     this.scheduleNext(now)
@@ -457,5 +549,6 @@ export class HealthPromptManager {
     powerMonitor.off('suspend', this.handleSuspend)
     powerMonitor.off('resume', this.handleResume)
     for (const channel of this.channels) ipcMain.removeHandler(channel)
+    this.remember()
   }
 }
