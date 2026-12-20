@@ -64,6 +64,7 @@ import com.self.phonetodo.model.FitnessGoalSettings
 import com.self.phonetodo.model.Habit
 import com.self.phonetodo.model.MealRewardSettings
 import com.self.phonetodo.model.PhoneUsageMetric
+import com.self.phonetodo.model.PointsRules
 import com.self.phonetodo.model.Plan
 import com.self.phonetodo.model.PlanMatchScope
 import com.self.phonetodo.model.RewardRule
@@ -89,6 +90,7 @@ fun RewardRulesScreen(
     habits: List<Habit>,
     mealReward: MealRewardSettings = MealRewardSettings(),
     fitnessGoal: FitnessGoalSettings = FitnessGoalSettings(),
+    pointsRules: PointsRules = PointsRules(),
     onSaveMealReward: (enabled: Boolean, points: Int) -> Unit = { _, _ -> },
     onSaveFitnessGoal: (
         exerciseType: FitnessExerciseType,
@@ -97,6 +99,7 @@ fun RewardRulesScreen(
         weeklyRewardEnabled: Boolean,
         weeklyRewardPoints: Int,
     ) -> Unit = { _, _, _, _, _ -> },
+    onSavePointsRules: (PointsRules) -> Unit = {},
     initialCreateKind: RewardTriggerKind? = null,
     onInitialCreateConsumed: () -> Unit = {},
     onSaveRule: (initial: RewardRule?, draft: RewardRule, autoSaved: Boolean) -> Unit,
@@ -173,6 +176,7 @@ fun RewardRulesScreen(
                     )
                     MealAutoRewardCard(mealReward = mealReward, onSave = onSaveMealReward)
                     FitnessGoalCard(goal = fitnessGoal, onSave = onSaveFitnessGoal)
+                    PointsRulesCard(pointsRules = pointsRules, onSave = onSavePointsRules)
                 }
             }
             sections.forEach { (title, list) ->

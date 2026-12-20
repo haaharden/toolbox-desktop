@@ -81,7 +81,7 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
     return "娱乐较前 ${past.count} 天$change"
 }
 
-@Composable internal fun FocusSummary(repo: FocusRepository, day: String) {
+@Composable internal fun FocusSummary(repo: FocusRepository, day: String, exerciseMinutes: Int = 0) {
     val book by repo.state.collectAsState()
     var expanded by remember(day) { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
@@ -111,10 +111,34 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
             if (segments == null && row == null) {
                 Note("当日暂无专注与用机记录")
             } else {
+                val sedentaryRecoveries = repo.rewardData.value.activeLedger().count { entry ->
+                    entry.dayKey == day && entry.sourceKey?.startsWith("sedentary-rest:") == true
+                }
+                val x = row?.apps.orEmpty().filter { app ->
+                    app.name.equals("x", ignoreCase = true) || app.name.contains("twitter", ignoreCase = true)
+                }
+                val bilibili = row?.apps.orEmpty().filter { app ->
+                    app.name.contains("哔哩") || app.name.contains("bilibili", ignoreCase = true) || app.name.contains("b站")
+                }
+                val xOpens = x.sumOf { it.opens }
+                val xMinutes = x.sumOf { it.seconds } / 60
+                val bilibiliOpens = bilibili.sumOf { it.opens }
+                val bilibiliMinutes = bilibili.sumOf { it.seconds } / 60
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MetricTile("专注", segments?.let { duration(it.millis()) } ?: "0 分", Modifier.weight(1f), MaterialTheme.studioColors.terracotta)
                     MetricTile("娱乐", row?.funSec.time(), Modifier.weight(1f))
                     MetricTile("解锁", row?.unlocks?.let { "$it 次" } ?: "—", Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricTile("久坐恢复", "$sedentaryRecoveries 次", Modifier.weight(1f), MaterialTheme.studioColors.success)
+                    MetricTile("运动", "$exerciseMinutes 分", Modifier.weight(1f))
+                    Spacer(Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricTile("X", "$xOpens 次 · $xMinutes 分", Modifier.weight(1f))
+                    MetricTile("哔哩", "$bilibiliOpens 次 · $bilibiliMinutes 分", Modifier.weight(1f))
+                    val total = (segments?.millis() ?: 0L) / 60_000L + (row?.funSec ?: 0) / 60L
+                    MetricTile("合计", "$total 分", Modifier.weight(1f))
                 }
                 if (row != null) {
                     Note("${compareUsage(records, Span(date, date), Span(date, date).before(7))} · 高峰 ${listOf(row).peak() ?: "无"}")

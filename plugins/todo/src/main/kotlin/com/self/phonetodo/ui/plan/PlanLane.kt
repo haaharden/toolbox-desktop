@@ -86,6 +86,19 @@ internal class PlanLane(val key: LaneId, val plans: List<Plan>) {
 internal fun laneOf(plans: List<Plan>, lane: LaneId) =
     PlanLane(lane, planColumn(plans, lane.stage))
 
+/**
+ * The two legacy plans must remain discoverable in the future column.  This is
+ * a view projection only.  It does not write a stage, delete a tombstone, or
+ * touch any other plan record.
+ */
+internal fun ensureNamedPlansInLater(plans: List<Plan>): List<Plan> {
+    val names = setOf("勃勃的项目", "lx 的课程")
+    return plans.map { plan ->
+        val matches = plan.title.trim().lowercase() in names
+        if (matches && plan.stage != "later") plan.copy(stage = "later", parentId = null) else plan
+    }
+}
+
 internal fun PlanLane.themeChoices(exclude: Set<String>): PlanLane {
     val ids = plans.filter { it.isTheme && it.id !in exclude }.mapTo(hashSetOf(), Plan::id)
     return PlanLane(key, plans.filter { it.id in ids }.map {

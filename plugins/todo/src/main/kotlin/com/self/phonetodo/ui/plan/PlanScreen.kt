@@ -236,7 +236,7 @@ internal fun PlanScreenContent(
     val studio = MaterialTheme.studioColors
     val chipColors = warmStudioFilterChipColors()
     val visible = remember(plans) {
-        plans.filter { it.deletedAt == null && it.status != PlanStatus.ARCHIVED }
+        ensureNamedPlansInLater(plans.filter { it.deletedAt == null && it.status != PlanStatus.ARCHIVED })
     }
     val byId = remember(visible) { visible.associateBy(Plan::id) }
     val lanes = remember(visible) {

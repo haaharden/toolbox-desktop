@@ -56,6 +56,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -92,6 +93,7 @@ import com.self.phonetodo.ui.theme.studioColors
 import com.self.phonetodo.ui.theme.warmStudioFilterChipBorder
 import com.self.phonetodo.ui.theme.warmStudioFilterChipColors
 import com.self.phonetodo.ui.theme.warmStudioTextFieldColors
+import java.util.UUID
 
 @Composable
 fun RewardScreen(
@@ -101,7 +103,8 @@ fun RewardScreen(
     onRevoke: (String) -> Unit,
     onAddCustomEntry: (title: String, points: Int, detail: String) -> Unit,
     onTriggerManualRule: (RewardRule) -> Unit,
-    onRedeemReward: (RewardItem) -> Unit,
+    onRedeemReward: (RewardItem, redemptionId: String) -> Unit,
+    onRedeemCustomReward: (title: String, cost: Int, globalUnlock: Boolean, durationMinutes: Int, idempotencyKey: String) -> Unit = { _, _, _, _, _ -> },
     onOpenRewardEditor: (RewardItem?) -> Unit,
     onOpenRules: () -> Unit,
     onOpenAddManualRule: () -> Unit,
@@ -121,6 +124,21 @@ fun RewardScreen(
     val recentLedger = remember(rewardData) { rewardData.activeLedger().take(15) }
 
     var showQuickEntryDialog by remember { mutableStateOf(false) }
+    var showCustomRewardDialog by remember { mutableStateOf(false) }
+    var lastCatalogRewardId by remember { mutableStateOf<String?>(null) }
+    var lastCatalogRedemptionId by remember { mutableStateOf<String?>(null) }
+    var lastCatalogRedemptionAt by remember { mutableStateOf(0L) }
+
+    fun catalogRedemptionId(item: RewardItem): String {
+        val now = System.currentTimeMillis()
+        val previous = lastCatalogRedemptionId
+        val sameRapidTap = previous != null && lastCatalogRewardId == item.id && now - lastCatalogRedemptionAt < 1_500L
+        val next = if (sameRapidTap) previous else UUID.randomUUID().toString()
+        lastCatalogRewardId = item.id
+        lastCatalogRedemptionId = next
+        lastCatalogRedemptionAt = now
+        return next
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -306,6 +324,15 @@ fun RewardScreen(
                     ) {
                         Text("添加奖励", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
                     }
+                    TextButton(
+                        onClick = {
+                            TodoHaptics.tap(view)
+                            showCustomRewardDialog = true
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text("一次性奖励", style = MaterialTheme.typography.labelLarge, color = colors.primary)
+                    }
                 }
 
                 Surface(
@@ -399,7 +426,7 @@ fun RewardScreen(
                                             .clip(RoundedCornerShape(10.dp))
                                             .clickable(enabled = canAfford) {
                                                 TodoHaptics.confirm(view)
-                                                onRedeemReward(reward)
+                                                onRedeemReward(reward, catalogRedemptionId(reward))
                                             },
                                     ) {
                                         Text(
@@ -523,6 +550,79 @@ fun RewardScreen(
     if (showQuickEntryDialog) {
         ManualRewardDialog(onAddCustomEntry, onDismiss = { showQuickEntryDialog = false })
     }
+    if (showCustomRewardDialog) {
+        CustomRewardDialog(
+            onRedeem = onRedeemCustomReward,
+            onDismiss = { showCustomRewardDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun CustomRewardDialog(
+    onRedeem: (String, Int, Boolean, Int, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    var title by rememberSaveable { mutableStateOf("") }
+    var costText by rememberSaveable { mutableStateOf("30") }
+    var durationText by rememberSaveable { mutableStateOf("30") }
+    var globalUnlock by rememberSaveable { mutableStateOf(true) }
+    val cost = costText.toIntOrNull()?.takeIf { it > 0 }
+    val duration = durationText.toIntOrNull()?.coerceIn(1, 24 * 60)
+    WarmStudioAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("兑换一次性奖励", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("奖励内容") },
+                    singleLine = true,
+                    colors = warmStudioTextFieldColors(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = costText,
+                    onValueChange = { costText = it.filter(Char::isDigit).take(5) },
+                    label = { Text("消耗积分") },
+                    suffix = { Text("分") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = warmStudioTextFieldColors(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = durationText,
+                    onValueChange = { durationText = it.filter(Char::isDigit).take(4) },
+                    label = { Text("解除时长") },
+                    suffix = { Text("分钟") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = warmStudioTextFieldColors(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("全局解除双端防沉迷", modifier = Modifier.weight(1f), color = colors.onSurface)
+                    Switch(checked = globalUnlock, onCheckedChange = { globalUnlock = it })
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = title.trim().isNotEmpty() && cost != null && duration != null,
+                onClick = {
+                    onRedeem(title.trim(), cost ?: return@TextButton, globalUnlock, duration ?: return@TextButton, UUID.randomUUID().toString())
+                    onDismiss()
+                },
+            ) { Text("兑换") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -748,6 +848,9 @@ fun RewardItemEditorSheet(
     var costText by remember(editing?.id) { mutableStateOf((editing?.cost ?: 50).toString()) }
     var note by remember(editing?.id) { mutableStateOf(editing?.note.orEmpty()) }
     var iconKey by remember(editing?.id) { mutableStateOf(editing?.iconKey ?: "gift") }
+    var globalUnlock by remember(editing?.id) { mutableStateOf(editing?.globalUnlock ?: false) }
+    var durationText by remember(editing?.id) { mutableStateOf((editing?.durationMinutes ?: 0).toString()) }
+    var content by remember(editing?.id) { mutableStateOf(editing?.content.orEmpty()) }
     var draftResolved by remember(editing?.id) { mutableStateOf(false) }
 
     val iconChoices = remember {
@@ -771,6 +874,9 @@ fun RewardItemEditorSheet(
             cost = parsedCost,
             note = note.trim(),
             iconKey = iconKey,
+            globalUnlock = globalUnlock,
+            durationMinutes = (durationText.toIntOrNull() ?: 0).coerceAtLeast(0),
+            content = content.trim(),
         )
     }
 
@@ -779,7 +885,10 @@ fun RewardItemEditorSheet(
         return name.trim() != current.name.trim() ||
             (costText.toIntOrNull() ?: 0) != current.cost ||
             note.trim() != current.note.trim() ||
-            iconKey != current.iconKey
+            iconKey != current.iconKey ||
+            globalUnlock != current.globalUnlock ||
+            (durationText.toIntOrNull() ?: 0) != current.durationMinutes ||
+            content.trim() != current.content.trim()
     }
 
     fun flushPendingDraft() {
@@ -919,6 +1028,40 @@ fun RewardItemEditorSheet(
                     onValueChange = { note = it },
                     label = { Text("备注（可选）") },
                     placeholder = { Text("例如：不带愧疚感地享受") },
+                    singleLine = true,
+                    colors = warmStudioTextFieldColors(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("兑换后全局解除防沉迷", style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+                        Text("任一端兑换后共享 peaceUntil，到期自动恢复", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    }
+                    Switch(checked = globalUnlock, onCheckedChange = { globalUnlock = it })
+                }
+
+                OutlinedTextField(
+                    value = durationText,
+                    onValueChange = { s -> durationText = s.filter { it.isDigit() }.take(5) },
+                    label = { Text("全局解除时长（分钟）") },
+                    singleLine = true,
+                    enabled = globalUnlock,
+                    colors = warmStudioTextFieldColors(),
+                    shape = RoundedCornerShape(14.dp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedTextField(
+                    value = content,
+                    onValueChange = { content = it },
+                    label = { Text("奖励内容（可选）") },
                     singleLine = true,
                     colors = warmStudioTextFieldColors(),
                     shape = RoundedCornerShape(14.dp),

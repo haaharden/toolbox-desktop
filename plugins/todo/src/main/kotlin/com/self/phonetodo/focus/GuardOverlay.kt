@@ -147,6 +147,7 @@ internal class GuardOverlay(
                         finish()
                         repo.decision(pkg, false)
                         repo.end(round.id)
+                        repo.recordFocusReturn()
                     }
                 }
             } else if (gate?.limit != true) {

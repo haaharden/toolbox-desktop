@@ -7,7 +7,7 @@
 | `sync-data.json` | 6 | `categories`、`todos`、`habits`、`memos`、`plans`、`stageFocus`、`inboxCollapsed`、`memoLastTidiedAt`、`completions` |
 | `thoughts.json` | 1 | `thoughts` |
 | `journals.json` | 1 | `entries`、`reflectionTopics`、`dailyCheckins`、`reflectionReminderTime`、`reflectionReminderUpdatedAt` |
-| `rewards.json` | 1 | `rules`、`rewards`、`ledger`、`settledUsageDays`、可选 `mealReward`、`fitnessGoal`、`settledFitnessWeeks` |
+| `rewards.json` | 1 | `rules`、`rewards`、`ledger`、`settledUsageDays`、可选 `mealReward`、`fitnessGoal`、`pointsRules`、`settledFitnessWeeks` |
 
 使用 UTF-8 JSON 对象及表中的 camelCase 键。顶层数组缺省为 `[]`，`stageFocus` 缺省为 `{"text":"","updatedAt":0,"guardrails":[]}`，`inboxCollapsed` 缺省为 `false`，`memoLastTidiedAt` 缺省为 `null`，`reflectionReminderTime` 缺省为 `null`（`HH:mm` 或 `null`），`reflectionReminderUpdatedAt` 缺省为 `0`。省略版本时按当前文件版本读取。`sync-data.json` 接受 v1–v6，合并输出 v6。其余文件接受并输出 v1。时间戳均为 Unix 毫秒整数，日期键为 `YYYY-MM-DD`，钟点为 `HH:mm`，时区使用 IANA ID。ID 为区分大小写的字符串，每个数组内唯一。`deletedAt`、可选 ID 和可选时间戳缺省为 `null`。旧云记录缺少 `createdAt` 时取 `0`，其 `updatedAt` 缺省为 `createdAt`。Category 的 `updatedAt` 缺省为 `0`。
 
@@ -25,7 +25,7 @@
 | ReflectionTopic | `id`、`name`、`prompt=""`、`points=0`（有符号整数）、`order=0`、`archived=false`、`createdAt`、`updatedAt`、`deletedAt` |
 | DailyReflectionCheckin | `id`（写入固定为 `daily-checkin:<dateKey>`）、`dateKey`、`breathSeverity=null`（非空整数限制在 `0..4`：`0`=无、`1`=轻微、`2`=中等、`3`=严重、`4`=非常严重）、`aerobicMinutes=null`（非空整数限制在 `0..2147483647`，允许 `0`）、`anaerobicMinutes=null`（非空整数限制在 `0..2147483647`，允许 `0`）、`exerciseItems=""`（去首尾空白的运动项目文本）、`strengthDone=null`（可空布尔：`null`=未填、`false`=未进行、`true`=已进行）、`completedAt=null`（明确提交完成时的 Unix 毫秒时间戳，`null`=未完成）、`createdAt`、`updatedAt`、`deletedAt` |
 | RewardRule | `id`、`name`、`points`、`triggerKind`（`manual_action/todo_complete/habit_checkin/plan_complete/phone_usage`）、`enabled=true`、`dailyLimit=null`、`iconKey="bolt"`、`todoScope="any"`（`any/top_level/subtask/pinned`）、`categoryId`、`planId`、`keyword=""`、`habitId`、`planScope="any"`（`any/top_level/subplan`）、`usageMetric="unlocks_under"`（`unlocks_under/screen_minutes_under/both_under`）、`maxUnlocks=25`、`maxScreenMinutes=120`、`tierGroup=true`、`createdAt`、`updatedAt`、`deletedAt` |
-| RewardItem | `id`、`name`、`cost`、`note=""`、`iconKey="gift"`、`enabled=true`、`createdAt`、`updatedAt`、`deletedAt` |
+| RewardItem | `id`、`name`、`cost`、`note=""`、`iconKey="gift"`、`globalUnlock=false`、`durationMinutes=0`、`enabled=true`、`oneOff=false`、`content=""`、`createdAt`、`updatedAt`、`deletedAt` |
 | LedgerEntry | `id`、`kind`（`earn/redeem/adjust`）、`pointsDelta`、`title`、`detail=""`、`ruleId`、`rewardItemId`、`dayKey`、`sourceKey=null`、`createdAt`、`revokedAt=null` |
 
 本机 `tasksFolded` 不同步。收纳只影响展示，隐藏标记待办、个人规划及其关联待办和下级。阶段 `next` 与 `later` 合并展示为未来，原值保留。合并时为缺字段的旧记录补齐另一端同 ID 的 `hideable`、`planGroup`，主动取消标记用 `false`，改回公司用 `company`。
@@ -117,10 +117,6 @@ v6 的可选扩展 completions 默认为空数组。每项含 id、todoId、text
 
 合并用例提供 `nowMs` 及 `left`、`right`、`expected` 云文档。`thought-journal-merge.json` 在 `thoughts`、`journals` 下各含一组。比较两个输入方向与 `expected`，再检查 `expected` 与自身合并结果相等。省略字段按上文缺省值补齐。`reward-ledger-cap.json` 的 `ledgerSeries` 为紧凑数据表，按各输入的闭区间升序生成 ID，将数字补零至 `idDigits` 位后接在 `idPrefix` 后，把 `id` 写入 `entry` 并附到该文档的 `ledger`。`ergonomic-fields-merge.json` 在 `todos`、`journals` 下各含一组，验证新增字段的默认值、合并和日记能量值限制。`custom-points-reflections.json` 在 `todos`、`journals` 下验证有符号自定义积分、旧内容缺省、主题与反思合并、主题排序及墓碑清理，并在 `reflectionReminderCases` 下验证 `journals.reflectionReminderTime` 的 LWW 合并（修改、清除、同时间戳非空优先与字典序破平及旧文档缺省兼容）。`daily-reflection-checkins.json` 在 `journals` 与 `cases` 下验证 `journals.dailyCheckins` 的旧文档缺省兼容、`null` 与 `0`/`false` 区分、范围限制（`breathSeverity` `0..4`、`aerobicMinutes` 非负）、按 `dateKey` 去重、`completedAt` 参与 `effectiveTs`、同时间戳墓碑优先、30 天墓碑清理及 `dateKey` 降序输出。积分夹具的 `deliveryOrder` 用 `earlier`、`later`、`undo` 验证不同抵达顺序均得到 `expected` 和 `expectedBalance`。状态机用例提供设备时区、初始文档及两种触发入口，各自从同一初始状态得到同一预期文档。
 
-## 饮食自动加分、运动目标与每周自动结算
-
-`rewards.json`（保持 `version: 1`）的可选增量字段 `mealReward`、`fitnessGoal`、`settledFitnessWeeks`、合并与幂等结算语义见 [饮食与运动积分契约](points-contract-v1.md) 和 [虚构样本](golden/meal-fitness-points.json)。
-
 ## 饮食手册和注意事项
 
 独立可选分组 diet 的 v1 增量、合并与兼容规则见 [饮食契约](diet-v1.md) 和 [虚构样本](drive/diet.json)。
@@ -131,3 +127,28 @@ v6 的可选扩展 completions 默认为空数组。每项含 id、todoId、text
 - 每次打开新记录分配一个随机 UUID，独立于餐次和分钟。字段顺序为 id、occurredAt、labels、severity、note、createdAt、updatedAt、deletedAt。occurredAt 是发生地本地时间 YYYY-MM-DDTHH:mm，跨时区查看不转换。labels 为非空字符串数组，severity 为空串或轻、中、重，note 可为空串。创建、修改和删除时间使用 Unix 毫秒。存续记录 deletedAt 为 null。
 - 按 ID 合并，较大 updatedAt 胜出，相同时删除优先，仍相同时以上述字段顺序紧凑 JSON 的 UTF-16 字典序较大者为准。按 ID 排序。保留删除标记，显式恢复沿用 Drive 版本代次。编辑提交须匹配原 updatedAt，新增提交用 0。
 - tasksFolded 为真时只显示工作，否则 lifeOnly 为真时只显示生活，其余显示全部。两个偏好仅属于本机设置，不进入同步投影。个人规划的后代和关联项、可隐藏待办及其后代归生活，未关联习惯归生活。未分组规划和未标记普通待办归工作。
+
+## 饮食自动加分与每周运动结算
+
+- `rewards.json`（保持 `version=1`）新增可选顶层字段 `mealReward`、`fitnessGoal`、`settledFitnessWeeks`；缺省时按关闭自动加分、旧默认双项运动目标（有氧 150 / 理想 180，力量 2 / 理想 3，自动奖励关）与空数组读取。旧端读入忽略未知顶层字段并在写回时透传。
+- `mealReward` 含 `enabled`（默认 `false`）、`points`（默认 `5`，解码钳制 `0..1000`）、`updatedAt`。按 `updatedAt` LWW 合并，平局取紧凑规范 JSON UTF-16 字典序较大者。仅本机新建餐次且 `enabled && points > 0` 时写入 `id="meal-log:<mealId>"`、`sourceKey="meal:<mealId>:log"`、`title="记录饮食 · <餐别>"`、`detail=""`；重复保存、补照、编辑、重启和同步不得重复记分，删除餐次按前缀 `"meal:<mealId>:"` 撤销流水，手动撤销后亦不再重发。
+- `fitnessGoal` 含 `version`（`>=1`）、`exerciseType`（`both`/`aerobic`/`strength`）、`weeklyAerobicMinutes`、`weeklyStrengthSessions`、`weeklyAerobicIdealMinutes`、`weeklyStrengthIdealSessions`、`weeklyRewardEnabled`、`weeklyRewardPoints`、`rewardStartWeek`（`YYYY-Www` 或 `null`）、`updatedAt`。按 `updatedAt` LWW 合并。仅在 `weeklyRewardEnabled && weeklyRewardPoints > 0 && rewardStartWeek != null` 时对已结束历史周（`rewardStartWeek <= weekKey < currentWeekKey`）自动结算；写入 `id="fitness-week:<weekKey>:v<version>"`、`sourceKey="fitness-week:<weekKey>"`、`dayKey=<weekEnd>` 并记录 `"<weekKey>@v<version>"` 至 `settledFitnessWeeks`。`settledFitnessWeeks` 按周键去重保留最小数值版本，最多 104 周。修改目标不重算已完成或目标已变更后的历史周。
+- 跨端共享样本位于 `contract/golden/meal-fitness-points.json`。
+
+Windows item 191 uses the existing `weeklyAerobicMinutes` field as the unified weekly total-minutes target while retaining the legacy fitness fields for older clients. The visible target editor shows only the weekly total and progress, and completed daily check-ins credit newly crossed minute tiers with ledger keys `exercise-day:<dayKey>:tier:<minutes>`; existing weekly settlement records are never recalculated.
+
+### pointsRules v1
+
+`pointsRules` 是 rewards 文档唯一新增顶层对象，属性顺序固定。行为事件继续沿用 ledger 的稳定 `sourceKey`，不增加行为事件顶层数组。固定键为 `reflection:<dayKey>`、`daily-thought:<dayKey>`、`sedentary-rest:<restStartedAt>`、`focus-start-5m:<todoId>:<startedAt>`、`behavior:active-stop-scrolling:<dayKey>`、`behavior:focus-return:<dayKey>`、`tomorrow-plan:<dayKey>`。
+
+### RewardItem 与共享兑换权益
+
+`RewardItem` 的 canonical JSON 字段顺序固定为 `id`、`name`、`cost`、`note`、`iconKey`、`globalUnlock`、`durationMinutes`、`enabled`、`oneOff`、`content`、`createdAt`、`updatedAt`、`deletedAt`。字段类型依次为 string、string、integer、string、string、boolean、integer、boolean、boolean、string、Unix 毫秒整数、Unix 毫秒整数和 nullable Unix 毫秒整数。旧奖励缺失的 `globalUnlock`、`durationMinutes`、`oneOff`、`content` 读取为 `false`、`0`、`false`、`""`，不会重算历史流水。
+
+兑换流水的 `sourceKey` 使用 `reward-redeem:<rewardItemId>:<redemptionId>`，其中同一请求重试必须复用 `redemptionId`。一次性自定义奖励使用 `custom-reward:<dayKey>:<base64url(content UTF-8).slice(0,160)>`，同日同内容重放只消费一次。兑换 detail 使用紧凑 UTF-8 JSON 且字段顺序固定为 `content`、`cost`、`globalUnlock`、`durationMinutes`、`startedAt`、`expiresAt`、`redemptionId`、`oneOff`。`startedAt` 和 `expiresAt` 为 Unix 毫秒，全球解除且时长大于 0 时 `expiresAt=startedAt+durationMinutes*60000`，否则为 `0`。`redemptionId` 写完整 sourceKey。旧 detail 保留原文，缺少 entitlement metadata 时按旧记录兼容读取。
+
+每日思考保存为 `journals.entries` 中的 `id="daily-thought:<dayKey>"` 普通日记，`content` 仅取 `yes/no/skip/draft`，只有 `yes` 记 `daily-thought:<dayKey>` 一笔积分。待办 5 分钟启动状态只保存在本机 settings，完成后积分沿用 `focus-start-5m:<todoId>:<startedAt>`，用户确认进入正式专注时再写入共享 focus 记录；周报从 focus、journals、dailyCheckins、focus days 与 ledger 聚合，不持久化 `weeklyReport` 顶层对象。
+
+```json
+{"reflection":{"enabled":true,"points":15,"showInReflection":false},"dailyThought":{"enabled":true,"points":20,"showInReflection":true},"sedentaryRecovery":{"enabled":true,"points":5,"dailyLimit":2,"showInReflection":false},"activeStopScrolling":{"enabled":true,"points":5,"dailyLimit":1,"showInReflection":true},"focusReturn":{"enabled":true,"points":5,"dailyLimit":1,"showInReflection":true},"procrastinationStart5m":{"enabled":true,"points":5,"dailyLimit":3,"showInReflection":false},"tomorrowPlan":{"enabled":true,"points":3,"dailyLimit":1,"showInReflection":true}}
+```

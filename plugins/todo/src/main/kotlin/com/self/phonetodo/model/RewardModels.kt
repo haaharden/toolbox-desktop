@@ -15,6 +15,8 @@ const val MAX_MEAL_REWARD_POINTS = 1000
 const val MAX_WEEKLY_AEROBIC_MINUTES = 10080
 const val MAX_WEEKLY_STRENGTH_SESSIONS = 7
 const val MAX_WEEKLY_FITNESS_REWARD_POINTS = 10000
+const val MAX_POINTS_RULE_POINTS = 10000
+const val MAX_POINTS_RULE_DAILY_LIMIT = 1000
 
 private abstract class IntegralIntSerializer : KSerializer<Int> {
     private val wire = Long.serializer()
@@ -138,6 +140,65 @@ data class FitnessGoalSettings(
     }
 }
 
+/**
+ * User-controlled point settings shared by the phone and desktop clients.
+ *
+ * Keep the property order in these records stable.  The sync contract uses
+ * canonical JSON and the same ordering is used by the desktop sample.
+ */
+@Serializable
+data class ReflectionPointsRule(
+    val enabled: Boolean = true,
+    val points: Int = 15,
+    val showInReflection: Boolean = false,
+) {
+    fun normalized() = copy(points = points.coerceIn(0, MAX_POINTS_RULE_POINTS))
+}
+
+@Serializable
+data class DailyThoughtPointsRule(
+    val enabled: Boolean = true,
+    val points: Int = 20,
+    val showInReflection: Boolean = true,
+) {
+    fun normalized() = copy(points = points.coerceIn(0, MAX_POINTS_RULE_POINTS))
+}
+
+@Serializable
+data class LimitedPointsRule(
+    val enabled: Boolean = true,
+    val points: Int,
+    val dailyLimit: Int,
+    val showInReflection: Boolean,
+) {
+    fun normalized() = copy(
+        points = points.coerceIn(0, MAX_POINTS_RULE_POINTS),
+        dailyLimit = dailyLimit.coerceIn(0, MAX_POINTS_RULE_DAILY_LIMIT),
+    )
+}
+
+/** The only new top-level object in rewards.json for the points upgrade. */
+@Serializable
+data class PointsRules(
+    val reflection: ReflectionPointsRule = ReflectionPointsRule(),
+    val dailyThought: DailyThoughtPointsRule = DailyThoughtPointsRule(),
+    val sedentaryRecovery: LimitedPointsRule = LimitedPointsRule(true, 5, 2, false),
+    val activeStopScrolling: LimitedPointsRule = LimitedPointsRule(true, 5, 1, true),
+    val focusReturn: LimitedPointsRule = LimitedPointsRule(true, 5, 1, true),
+    val procrastinationStart5m: LimitedPointsRule = LimitedPointsRule(true, 5, 3, false),
+    val tomorrowPlan: LimitedPointsRule = LimitedPointsRule(true, 3, 1, true),
+) {
+    fun normalized() = copy(
+        reflection = reflection.normalized(),
+        dailyThought = dailyThought.normalized(),
+        sedentaryRecovery = sedentaryRecovery.normalized(),
+        activeStopScrolling = activeStopScrolling.normalized(),
+        focusReturn = focusReturn.normalized(),
+        procrastinationStart5m = procrastinationStart5m.normalized(),
+        tomorrowPlan = tomorrowPlan.normalized(),
+    )
+}
+
 @Serializable
 enum class RewardTriggerKind {
     @SerialName("manual_action") MANUAL_ACTION,
@@ -200,6 +261,10 @@ data class RewardRule(
     val deletedAt: Long? = null,
 )
 
+/**
+ * Keep this declaration order equal to Windows `rewardItem` JSON. Legacy
+ * snapshots may omit the four entitlement fields and use the defaults below.
+ */
 @Serializable
 data class RewardItem(
     val id: String,
@@ -207,7 +272,15 @@ data class RewardItem(
     val cost: Int,
     val note: String = "",
     val iconKey: String = "gift",
+    /** Windows-compatible catalog entitlement flag. */
+    val globalUnlock: Boolean = false,
+    /** Minutes granted to the shared focus peace window. */
+    val durationMinutes: Int = 0,
     val enabled: Boolean = true,
+    /** One-time item marker. One-off custom redemptions never enter the catalog. */
+    val oneOff: Boolean = false,
+    /** User-entered content for a one-off reward. */
+    val content: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt,
     val deletedAt: Long? = null,
@@ -250,6 +323,7 @@ data class RewardData(
     val fitnessGoal: FitnessGoalSettings = FitnessGoalSettings(),
     /** Settled ISO weeks formatted as "YYYY-Www@v<goalVersion>" (keeps last 104). */
     val settledFitnessWeeks: List<String> = emptyList(),
+    val pointsRules: PointsRules = PointsRules(),
 ) {
     fun activeRules(): List<RewardRule> = rules.filter { it.deletedAt == null }
     fun enabledRules(): List<RewardRule> = rules.filter { it.deletedAt == null && it.enabled }

@@ -5,10 +5,13 @@ import android.app.Application
 import android.provider.Settings
 import com.self.phonetodo.data.*
 import com.self.phonetodo.domain.focus.*
+import com.self.phonetodo.model.RewardItem
+import com.self.phonetodo.model.RewardLedgerEntry
 import com.self.toolbox.pluginapi.*
 import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
@@ -77,6 +80,7 @@ internal class FocusRepository(
         Json { encodeDefaults = true; ignoreUnknownKeys = true }, FocusBook.serializer())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val clock = FocusAlarm(app)
+    private val customUnlockPrefs = app.getSharedPreferences("custom-reward-unlocks", android.content.Context.MODE_PRIVATE)
     @Volatile var reminders: ReminderCoordinator? = null
     val state = MutableStateFlow(store.load() ?: FocusBook())
     val permissions = MutableStateFlow(readPermissions())
@@ -112,6 +116,7 @@ internal class FocusRepository(
             val book = state.value
             save(book.copy(migrated = true, data = legacy?.let { book.data.update(it) } ?: book.data))
         }
+        reconcileRewardEntitlements(now)
         // Preserve settled history and the previous day/month totals, without a second running clock.
         if (running != null) settings.update { it.copy(focusTracker = it.focusTracker.copy(runningStartedAt = null)) }
         settings.updateFocus(rewards, now)
@@ -121,6 +126,7 @@ internal class FocusRepository(
     @Synchronized fun disable() {
         end(state.value.current(System.currentTimeMillis())?.id ?: "")
         stopped = true
+        clock.clearFocusSurfaces()
         ops.stopWatchingMode(listener)
         clock.cancel()
         peaceTimer?.cancel()
@@ -146,9 +152,45 @@ internal class FocusRepository(
         }
     }
 
+    /** Called by the host activity lifecycle so terminal cards only suppress system fallback while visible. */
+    fun setActivityVisible(visible: Boolean) = clock.setActivityVisible(visible)
+
+    /** Registers an in-app card as the operation surface for focus completion events. */
+    fun registerFocusSurface(canAct: Boolean): () -> Unit = clock.registerFocusSurface(canAct)
+
     fun end(id: String) = mutate { b, now ->
         val r = b.current(now)?.takeIf { it.id == id }
         if (r == null) b else b.copy(data = b.data.update(r.finish(now)))
+    }
+
+    /**
+     * Persists the five-minute task-start block as a completed focus segment when
+     * the user explicitly chooses to continue into formal focus. The deterministic
+     * id makes retries, process recreation and sync replay harmless.
+     */
+    fun recordStartupFocus(todoId: String, startedAt: Long, endedAt: Long): Boolean {
+        if (todoId.isBlank() || startedAt <= 0L) return false
+        val id = "startup-focus:${todoId.trim()}:$startedAt"
+        var recorded = false
+        mutate { b, now ->
+            if (b.data.sessions.any { it.id == id }) return@mutate b
+            val finishAt = endedAt.coerceIn(startedAt, startedAt + 5 * MINUTE)
+            val row = Round(
+                id = id,
+                kind = "focus",
+                startedAt = startedAt,
+                minutes = 5,
+                endsAt = startedAt + 5 * MINUTE,
+                restrict = false,
+                revision = 1,
+                opId = id,
+                updatedAt = maxOf(startedAt, finishAt, now),
+                endedAt = finishAt,
+            )
+            recorded = true
+            b.copy(data = b.data.update(row))
+        }
+        return recorded
     }
 
     fun extend(id: String, opId: String, minutes: Int) = mutate { b, now ->
@@ -157,6 +199,37 @@ internal class FocusRepository(
     }
 
     fun rewardBalance(): Int = rewards.data.value.availableBalance()
+
+    /** Redeem a catalog item and apply its shared peace window exactly once. */
+    @Synchronized fun redeemCatalogReward(
+        item: RewardItem,
+        dayKey: String,
+        nowMs: Long = System.currentTimeMillis(),
+        redemptionId: String = UUID.randomUUID().toString(),
+    ): Result<RewardLedgerEntry> {
+        val stableRedemptionId = redemptionId.trim().ifBlank { nowMs.toString() }
+        val sourceKey = catalogRewardSourceKey(item.id, stableRedemptionId)
+        val alreadyRedeemed = rewards.data.value.activeLedger().any { it.sourceKey == sourceKey }
+        val duration = item.durationMinutes.coerceIn(1, 24 * 60)
+        val startsAt = maxOf(nowMs, state.value.data.settings.peaceUntil)
+        val expiresAt = startsAt + duration.toLong() * MINUTE
+        val redeemed = rewards.redeemReward(
+            item.id,
+            dayKey,
+            nowMs,
+            entitlementStartAt = startsAt,
+            entitlementExpiresAt = if (item.globalUnlock) expiresAt else null,
+            redemptionId = stableRedemptionId,
+        )
+        if (redeemed.isFailure || !item.globalUnlock || item.durationMinutes <= 0 || alreadyRedeemed) return redeemed
+        mutate { b, now ->
+            val at = maxOf(now, nowMs)
+            b.copy(data = b.data.copy(settings = b.data.settings.withPeaceExtended(at, duration)))
+        }
+        customUnlockPrefs.edit().putLong(sourceKey, nowMs).apply()
+        reminders?.clearGuard()
+        return redeemed
+    }
 
     fun todayGuardStats(now: Long = System.currentTimeMillis()): Pair<Int, Long> {
         val key = now.local(ZoneId.systemDefault()).toLocalDate().toString()
@@ -213,6 +286,56 @@ internal class FocusRepository(
         return Result.success(nextPeaceUntil)
     }
 
+    /** Redeems a catalog-free reward and applies its optional protection pass. */
+    fun redeemCustomReward(
+        title: String,
+        cost: Int,
+        globalUnlock: Boolean,
+        durationMinutes: Int,
+        idempotencyKey: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Result<com.self.phonetodo.model.RewardLedgerEntry> {
+        val dayKey = nowMs.local(ZoneId.systemDefault()).toLocalDate().toString()
+        val sourceKey = customRewardSourceKey(title, dayKey)
+        val alreadyRedeemed = rewards.data.value.activeLedger().any { it.sourceKey == sourceKey }
+        val duration = durationMinutes.coerceIn(1, 24 * 60)
+        val startsAt = maxOf(nowMs, state.value.data.settings.peaceUntil)
+        val expiresAt = startsAt + duration.toLong() * MINUTE
+        val redeemed = rewards.redeemCustomReward(
+            title = title,
+            cost = cost,
+            globalUnlock = globalUnlock,
+            durationMinutes = durationMinutes,
+            dayKey = dayKey,
+            idempotencyKey = idempotencyKey,
+            nowMs = nowMs,
+            entitlementStartAt = startsAt,
+            entitlementExpiresAt = if (globalUnlock) expiresAt else null,
+        )
+        if (redeemed.isFailure || !globalUnlock) return redeemed
+        if (alreadyRedeemed || customUnlockPrefs.contains(sourceKey)) return redeemed
+        mutate { b, now ->
+            val at = maxOf(now, nowMs)
+            b.copy(data = b.data.copy(settings = b.data.settings.withPeaceExtended(at, duration)))
+        }
+        customUnlockPrefs.edit().putLong(sourceKey, nowMs).apply()
+        reminders?.clearGuard()
+        return redeemed
+    }
+
+    /** Replays active shared entitlement details after restart, disk merge, or cloud sync. */
+    @Synchronized internal fun reconcileRewardEntitlements(nowMs: Long) {
+        val maxUntil = activeRewardEntitlementUntil(rewards.data.value, nowMs)
+        if (maxUntil <= 0L) return
+        if (state.value.data.settings.peaceUntil >= maxUntil) return
+        mutate { b, now ->
+            b.copy(data = b.data.copy(settings = b.data.settings.copy(
+                peaceUntil = maxUntil,
+                updatedAt = maxOf(now, b.data.settings.updatedAt + 1),
+            )))
+        }
+    }
+
     fun endPeacePlayEarly() {
         mutate { b, now ->
             if (b.data.settings.peaceUntil <= 0L) b
@@ -261,6 +384,16 @@ internal class FocusRepository(
         b.copy(measured = b.measured + (key to updated),
             passes = if (giveUp) b.passes - pkg else b.passes,
             data = if (b.prefs.share) b.data.withDay(report(updated, b.prefs)) else b.data)
+    }.also {
+        val dayKey = java.time.Instant.ofEpochMilli(System.currentTimeMillis())
+            .atZone(ZoneId.systemDefault()).toLocalDate().toString()
+        if (giveUp) rewards.awardActiveStopScrolling(dayKey)
+    }
+
+    /** Explicit completion of a distraction recovery action. */
+    fun recordFocusReturn(nowMs: Long = System.currentTimeMillis()) {
+        val dayKey = java.time.Instant.ofEpochMilli(nowMs).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+        rewards.awardFocusReturn(dayKey, nowMs)
     }
 
     private fun FocusData.withDay(v: PhoneDay) = copy(days = (days.filterNot { it.day == v.day } + v).sortedBy { it.day })
@@ -310,6 +443,18 @@ internal class FocusRepository(
             Finish(r.id, data.earnedIn(r, earned), now)
         } else next.finish
         next = next.copy(paid = paid + grants, finish = finish)
+        // A completed rest block is the valid sedentary recovery event. The
+        // system's automatic guard pause never creates a break round, so it
+        // cannot award this rule. The source key is the rest start timestamp.
+        if (closed && r.resting) {
+            rewards.awardSedentaryRecovery(r.startedAt, nowMs = now)
+        }
+        // A 60-minute focus round always transitions into the shared five-minute
+        // rest scheduler. The transition is written with the same mutation lock,
+        // so duplicate terminal callbacks cannot create a second rest round.
+        if (closed && !r.resting && r.minutes == 60 && next.data.latest()?.id == r.id) {
+            next = next.copy(data = next.data.update(Round.start(now, 5, false, rest = true)))
+        }
         save(next)
         cloud?.watchFocus(active != null)
         val newOperation = handled != r

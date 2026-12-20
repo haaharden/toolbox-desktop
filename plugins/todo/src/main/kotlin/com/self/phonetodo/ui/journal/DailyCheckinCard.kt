@@ -656,6 +656,8 @@ internal fun WeeklyExerciseProgressBox(
 ) {
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
+    val totalTarget = progress.aerobicTargetMinutes.coerceAtLeast(1)
+    val totalMet = progress.totalMinutes >= totalTarget
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -676,7 +678,7 @@ internal fun WeeklyExerciseProgressBox(
                 Icon(
                     imageVector = Icons.Rounded.FitnessCenter,
                     contentDescription = null,
-                    tint = if (progress.goalMet) studio.success else colors.primary,
+                    tint = if (totalMet) studio.success else colors.primary,
                     modifier = Modifier.size(15.dp),
                 )
                 Text(
@@ -695,9 +697,9 @@ internal fun WeeklyExerciseProgressBox(
                         fontWeight = FontWeight.Medium,
                         color = studio.terracotta,
                     )
-                } else if (progress.goalMet) {
+                } else if (totalMet) {
                     Text(
-                        text = if (progress.idealMet) "已达理想" else "已达标",
+                        text = "已达标",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = studio.success,
@@ -717,48 +719,21 @@ internal fun WeeklyExerciseProgressBox(
                 }
             }
 
-            if (progress.tracksAerobic) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = formatAerobicProgressLine(progress),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (progress.aerobicTargetMet) studio.success else colors.onSurface,
-                    )
-                    val aerobicTarget = progress.aerobicTargetMinutes.coerceAtLeast(1)
-                    val aerobicFraction = (progress.aerobicMinutes.toFloat() / aerobicTarget.toFloat()).coerceIn(0f, 1f)
-                    LinearProgressIndicator(
-                        progress = { aerobicFraction },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(999.dp)),
-                        color = if (progress.aerobicTargetMet) studio.success else colors.primary,
-                        trackColor = colors.outlineVariant.copy(alpha = 0.5f),
-                        strokeCap = StrokeCap.Round,
-                    )
-                }
-            }
-
-            if (progress.tracksStrength) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = formatStrengthProgressLine(progress),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (progress.strengthTargetMet) studio.success else colors.onSurface,
-                    )
-                    val strengthTarget = progress.strengthTargetSessions.coerceAtLeast(1)
-                    val strengthFraction = (progress.strengthSessions.toFloat() / strengthTarget.toFloat()).coerceIn(0f, 1f)
-                    LinearProgressIndicator(
-                        progress = { strengthFraction },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(999.dp)),
-                        color = if (progress.strengthTargetMet) studio.success else colors.primary,
-                        trackColor = colors.outlineVariant.copy(alpha = 0.5f),
-                        strokeCap = StrokeCap.Round,
-                    )
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = if (totalMet) "运动 ${progress.totalMinutes} 分钟 · 已达标"
+                    else "运动 ${progress.totalMinutes}/$totalTarget 分钟 · 还差 ${totalTarget - progress.totalMinutes} 分钟",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (totalMet) studio.success else colors.onSurface,
+                )
+                val fraction = (progress.totalMinutes.toFloat() / totalTarget.toFloat()).coerceIn(0f, 1f)
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(999.dp)),
+                    color = if (totalMet) studio.success else colors.primary,
+                    trackColor = colors.outlineVariant.copy(alpha = 0.5f),
+                    strokeCap = StrokeCap.Round,
+                )
             }
         }
     }

@@ -271,6 +271,10 @@ internal fun FocusRepository.syncLabel(now: Long): String {
     open: (() -> Unit)? = null,
 ) {
     val b by repo.state.collectAsState()
+    DisposableEffect(repo, private) {
+        val unregister = repo.registerFocusSurface(canAct = !private)
+        onDispose { unregister() }
+    }
     var dialog by remember { mutableStateOf(false) }
     val view = LocalView.current
     val latest = b.data.latest()
@@ -578,7 +582,7 @@ internal fun FocusRepository.syncLabel(now: Long): String {
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         val chipColors = warmStudioFilterChipColors()
-                        listOf(15, 25, 45, 60, 90).forEach { min ->
+                        listOf(10, 25, 45, 60).forEach { min ->
                             val lastPicked = b.prefs.minutes == min
                             FilterChip(
                                 selected = lastPicked,

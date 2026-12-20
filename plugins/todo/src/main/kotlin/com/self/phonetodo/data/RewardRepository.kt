@@ -6,6 +6,8 @@ import com.self.phonetodo.domain.effectiveTs
 import com.self.phonetodo.domain.monotonicTs
 import com.self.phonetodo.domain.FitnessSettlementResult
 import com.self.phonetodo.domain.PlannerEngine
+import com.self.phonetodo.domain.PointsRulesEngine
+import com.self.phonetodo.domain.ExerciseRewardEngine
 import com.self.phonetodo.domain.RewardEngine
 import com.self.phonetodo.model.DailyReflectionCheckin
 import com.self.phonetodo.model.FitnessExerciseType
@@ -18,6 +20,7 @@ import com.self.phonetodo.model.MAX_WEEKLY_STRENGTH_SESSIONS
 import com.self.phonetodo.model.MealRecord
 import com.self.phonetodo.model.MealRewardSettings
 import com.self.phonetodo.model.Plan
+import com.self.phonetodo.model.PointsRules
 import com.self.phonetodo.model.REWARD_DATA_VERSION
 import com.self.phonetodo.model.RewardData
 import com.self.phonetodo.model.RewardItem
@@ -32,7 +35,73 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.Base64
 import java.util.UUID
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+
+/** Stable catalog redemption keys for the cross-device ledger replay. */
+internal fun catalogRewardSourceKey(rewardItemId: String, redemptionId: String): String {
+    val id = redemptionId.trim().ifBlank { "legacy" }
+    return "reward-redeem:${rewardItemId.trim()}:$id"
+}
+
+/** Compatibility overload for callers from the pre-entitlement Android build. */
+internal fun catalogRewardSourceKey(rewardItemId: String, startedAt: Long): String =
+    catalogRewardSourceKey(rewardItemId, startedAt.toString())
+
+internal fun customRewardSourceKey(content: String, dayKey: String): String {
+    val encoded = Base64.getUrlEncoder().withoutPadding()
+        .encodeToString(content.trim().toByteArray(Charsets.UTF_8))
+        .take(160)
+    return "custom-reward:$dayKey:$encoded"
+}
+
+private fun rewardEntitlementDetail(
+    content: String,
+    cost: Int,
+    globalUnlock: Boolean,
+    durationMinutes: Int,
+    startedAt: Long,
+    redemptionId: String,
+    oneOff: Boolean,
+    expiresAtOverride: Long? = null,
+): String {
+    val expiresAt = expiresAtOverride ?: if (globalUnlock && durationMinutes > 0) {
+        startedAt + durationMinutes.toLong() * 60_000L
+    } else {
+        0L
+    }
+    return buildJsonObject {
+        put("content", content.trim())
+        put("cost", cost)
+        put("globalUnlock", globalUnlock)
+        put("durationMinutes", durationMinutes)
+        put("startedAt", startedAt)
+        put("expiresAt", expiresAt)
+        put("redemptionId", redemptionId)
+        put("oneOff", oneOff)
+    }.toString()
+}
+
+/**
+ * Returns the latest still-active shared unlock represented by the reward
+ * ledger. Windows and Android both persist the entitlement payload in detail,
+ * so a reward sync can restore the focus peace window without replaying a
+ * redemption or changing the historical ledger.
+ */
+internal fun activeRewardEntitlementUntil(data: RewardData, nowMs: Long): Long =
+    data.activeLedger().asSequence().mapNotNull { row ->
+        runCatching {
+            val detail = Json.parseToJsonElement(row.detail).jsonObject
+            if (detail["globalUnlock"]?.jsonPrimitive?.booleanOrNull != true) return@runCatching null
+            detail["expiresAt"]?.jsonPrimitive?.longOrNull
+        }.getOrNull()
+    }.filter { it > nowMs }.maxOrNull() ?: 0L
 
 internal data class PointEvent(
     val prefix: String,
@@ -98,7 +167,31 @@ class RewardRepository internal constructor(private val dataDir: File) {
     @Volatile
     var onDataMutated: ((RewardData, Boolean) -> Unit)? = null
 
-    private fun loadInitial(): RewardData = store.load() ?: RewardEngine.defaultRewardData().also(store::write)
+    private fun loadInitial(): RewardData {
+        // A paired commit journal is authoritative during restart recovery. Keep the
+        // recovered document byte-for-byte equivalent to the committed value and do
+        // catalog migration only on ordinary loads. This preserves transaction replay
+        // semantics for older or imported reward snapshots.
+        val recoveringPairedCommit = File(dataDir, "pending-commit.json").isFile
+        val loaded = store.load()
+        if (loaded == null) return RewardEngine.defaultRewardData().also(store::write)
+        if (recoveringPairedCommit) return loaded
+        val hasHistoricalPenalty = loaded.ledger.any {
+            it.ruleId in setOf("rule_penalty_fingers", "rule_penalty_posture") ||
+                it.pointsDelta < 0 && it.title in setOf("咬手指", "二郎腿")
+        }
+        val migrated = if (hasHistoricalPenalty) {
+            RewardEngine.migrateLegacyPenaltyRules(loaded, System.currentTimeMillis())
+        } else loaded
+        val known = migrated.rewards.mapTo(mutableSetOf(), RewardItem::id)
+        val missing = RewardEngine.defaultRewards().filter { it.id !in known }
+        val next = migrated.copy(
+            rewards = migrated.rewards + missing,
+            pointsRules = migrated.pointsRules.normalized(),
+        )
+        if (next == loaded) return loaded
+        return next.also(store::write)
+    }
 
     private fun writeAtomically(next: RewardData) = store.write(next)
 
@@ -393,6 +486,30 @@ class RewardRepository internal constructor(private val dataDir: File) {
         return result
     }
 
+    fun savePointsRules(
+        pointsRules: PointsRules,
+    ): PointsRules {
+        val normalized = pointsRules.normalized()
+        mutate { cur ->
+            if (cur.pointsRules.normalized() == normalized) cur else cur.copy(pointsRules = normalized)
+        }
+        return normalized
+    }
+
+    fun settleDailyExercise(
+        dayKey: String,
+        totalMinutes: Int,
+        nowMs: Long = System.currentTimeMillis(),
+    ): RewardGrantResult {
+        var created = emptyList<RewardLedgerEntry>()
+        mutate { cur ->
+            val result = ExerciseRewardEngine.settleDay(cur, dayKey, totalMinutes, nowMs)
+            created = result.newEntries
+            result.data
+        }
+        return RewardGrantResult(created.sumOf { it.pointsDelta }, created)
+    }
+
     private fun revokePrefix(prefix: String, now: Long, latestDayOnly: Boolean = false): Int {
         val before = data.value.activeLedger()
         applyEvents(listOf(PointEvent(prefix, "", "", 0, false, latestDayOnly)), now)
@@ -508,6 +625,117 @@ class RewardRepository internal constructor(private val dataDir: File) {
         return Result.success(requireNotNull(entry))
     }
 
+    /**
+     * Award one of the shared pointsRules entries.  The source key is the
+     * cross-device idempotency key and is deliberately supplied by the event
+     * owner so retries, restart recovery and sync cannot create a second row.
+     */
+    fun awardPointsRule(
+        ruleKey: String,
+        dayKey: String,
+        sourceKey: String,
+        title: String,
+        detail: String = "",
+        nowMs: Long = System.currentTimeMillis(),
+    ): RewardGrantResult {
+        var created: RewardLedgerEntry? = null
+        mutate { cur ->
+            val result = PointsRulesEngine.award(
+                data = cur,
+                ruleKey = ruleKey,
+                dayKey = dayKey,
+                sourceKey = sourceKey,
+                title = title,
+                detail = detail,
+                nowMs = nowMs,
+            )
+            created = result.entry
+            result.data
+        }
+        return RewardGrantResult(
+            totalPoints = created?.pointsDelta ?: 0,
+            entries = created?.let(::listOf).orEmpty(),
+        )
+    }
+
+    fun awardDailyThought(
+        dayKey: String,
+        affirmed: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+    ): RewardGrantResult = if (!affirmed) {
+        RewardGrantResult(0, emptyList())
+    } else {
+        awardPointsRule(
+            ruleKey = com.self.phonetodo.domain.PointsRuleKeys.DAILY_THOUGHT,
+            dayKey = dayKey,
+            sourceKey = com.self.phonetodo.domain.PointsRuleKeys.dailyThought(dayKey),
+            title = "每日思考完成",
+            detail = "$dayKey：确认已思考今日问题",
+            nowMs = nowMs,
+        )
+    }
+
+    fun awardReflection(
+        dayKey: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ) = awardPointsRule(
+        ruleKey = com.self.phonetodo.domain.PointsRuleKeys.REFLECTION,
+        dayKey = dayKey,
+        sourceKey = com.self.phonetodo.domain.PointsRuleKeys.reflection(dayKey),
+        title = "反思完成",
+        detail = "$dayKey：完成反思",
+        nowMs = nowMs,
+    )
+
+    fun awardSedentaryRecovery(
+        restStartedAt: Long,
+        dayKey: String = PlannerEngine.todayDayKey(restStartedAt),
+        nowMs: Long = System.currentTimeMillis(),
+    ) = awardPointsRule(
+        ruleKey = com.self.phonetodo.domain.PointsRuleKeys.SEDENTARY_RECOVERY,
+        dayKey = dayKey,
+        sourceKey = com.self.phonetodo.domain.PointsRuleKeys.sedentaryRest(restStartedAt),
+        title = "久坐恢复",
+        detail = "$dayKey：完成有效走动或休息",
+        nowMs = nowMs,
+    )
+
+    fun awardActiveStopScrolling(
+        dayKey: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ) = awardPointsRule(
+        ruleKey = com.self.phonetodo.domain.PointsRuleKeys.ACTIVE_STOP_SCROLLING,
+        dayKey = dayKey,
+        sourceKey = com.self.phonetodo.domain.PointsRuleKeys.activeStopScrolling(dayKey),
+        title = "主动结束刷屏",
+        detail = "$dayKey：主动结束刷屏并离开应用",
+        nowMs = nowMs,
+    )
+
+    fun awardFocusReturn(
+        dayKey: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ) = awardPointsRule(
+        ruleKey = com.self.phonetodo.domain.PointsRuleKeys.FOCUS_RETURN,
+        dayKey = dayKey,
+        sourceKey = com.self.phonetodo.domain.PointsRuleKeys.focusReturn(dayKey),
+        title = "分心后回到任务",
+        detail = "$dayKey：回到绑定任务",
+        nowMs = nowMs,
+    )
+
+    fun awardTomorrowPlan(
+        dayKey: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ) = awardPointsRule(
+        ruleKey = com.self.phonetodo.domain.PointsRuleKeys.TOMORROW_PLAN,
+        dayKey = dayKey,
+        sourceKey = com.self.phonetodo.domain.PointsRuleKeys.tomorrowPlan(dayKey),
+        title = "做出明天计划",
+        detail = "$dayKey：完成明天计划",
+        nowMs = nowMs,
+    )
+
     fun addCustomBonus(
         title: String,
         points: Int,
@@ -535,12 +763,21 @@ class RewardRepository internal constructor(private val dataDir: File) {
         rewardItemId: String,
         dayKey: String,
         nowMs: Long = System.currentTimeMillis(),
+        entitlementStartAt: Long = nowMs,
+        entitlementExpiresAt: Long? = null,
+        redemptionId: String? = null,
     ): Result<RewardLedgerEntry> {
+        val stableRedemptionId = redemptionId?.trim().takeUnless { it.isNullOrBlank() } ?: nowMs.toString()
+        val sourceKey = catalogRewardSourceKey(rewardItemId, stableRedemptionId)
         var entry: RewardLedgerEntry? = null
         mutate { cur ->
             val item =
                 cur.activeRewards().firstOrNull { it.id == rewardItemId && it.cost > 0 }
                     ?: return Result.failure(IllegalArgumentException("未找到可用奖励"))
+            cur.activeLedger().firstOrNull { it.sourceKey == sourceKey }?.let {
+                entry = it
+                return@mutate cur
+            }
             if (cur.availableBalance() < item.cost)
                 return Result.failure(IllegalStateException("积分不足"))
             val created =
@@ -549,9 +786,21 @@ class RewardRepository internal constructor(private val dataDir: File) {
                     kind = RewardLedgerKind.REDEEM,
                     pointsDelta = -item.cost,
                     title = item.name,
-                    detail = item.note,
+                    detail = if (item.globalUnlock || item.oneOff || item.content.isNotBlank()) {
+                        rewardEntitlementDetail(
+                            content = item.content,
+                            cost = item.cost,
+                            globalUnlock = item.globalUnlock,
+                            durationMinutes = item.durationMinutes.coerceAtLeast(0),
+                            startedAt = entitlementStartAt,
+                            redemptionId = sourceKey,
+                            oneOff = item.oneOff,
+                            expiresAtOverride = entitlementExpiresAt,
+                        )
+                    } else item.note,
                     rewardItemId = item.id,
                     dayKey = dayKey,
+                    sourceKey = sourceKey,
                     createdAt = nowMs,
                 )
             entry = created
@@ -566,10 +815,18 @@ class RewardRepository internal constructor(private val dataDir: File) {
         detail: String = "",
         dayKey: String,
         nowMs: Long = System.currentTimeMillis(),
+        sourceKey: String? = null,
     ): Result<RewardLedgerEntry> {
         if (cost <= 0) return Result.failure(IllegalArgumentException("兑换积分必须大于 0"))
         var entry: RewardLedgerEntry? = null
         mutate { cur ->
+            if (sourceKey != null) {
+                val existing = cur.activeLedger().firstOrNull { it.sourceKey == sourceKey }
+                if (existing != null) {
+                    entry = existing
+                    return@mutate cur
+                }
+            }
             if (cur.availableBalance() < cost) {
                 return Result.failure(IllegalStateException("积分不足"))
             }
@@ -582,7 +839,7 @@ class RewardRepository internal constructor(private val dataDir: File) {
                     detail = detail.trim(),
                     ruleId = null,
                     rewardItemId = null,
-                    sourceKey = null,
+                    sourceKey = sourceKey,
                     dayKey = dayKey,
                     createdAt = nowMs,
                 )
@@ -590,6 +847,50 @@ class RewardRepository internal constructor(private val dataDir: File) {
             cur.copy(ledger = RewardEngine.normalizeLedger(cur.ledger + created))
         }
         return Result.success(requireNotNull(entry))
+    }
+
+    /** One-time reward request. It is consumed from the ledger and never added to the catalog. */
+    fun redeemCustomReward(
+        title: String,
+        cost: Int,
+        globalUnlock: Boolean,
+        durationMinutes: Int,
+        dayKey: String,
+        idempotencyKey: String,
+        nowMs: Long = System.currentTimeMillis(),
+        entitlementStartAt: Long = nowMs,
+        entitlementExpiresAt: Long? = null,
+    ): Result<RewardLedgerEntry> {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return Result.failure(IllegalArgumentException("奖励内容不能为空"))
+        val duration = durationMinutes.coerceIn(0, 24 * 60)
+        if (globalUnlock && duration <= 0) {
+            return Result.failure(IllegalArgumentException("全局解除时长需大于 0"))
+        }
+        val sourceKey = customRewardSourceKey(cleanTitle, dayKey)
+        // Legacy Android builds keyed custom rewards by a caller UUID. Preserve
+        // their same-day/content idempotency when migrating to the Windows key.
+        data.value.activeLedger().firstOrNull {
+            it.kind == RewardLedgerKind.REDEEM && it.dayKey == dayKey && it.title == cleanTitle &&
+                it.sourceKey?.startsWith("custom-reward:") == true
+        }?.let { return Result.success(it) }
+        return redeemPoints(
+            cost = cost,
+            title = cleanTitle,
+            detail = rewardEntitlementDetail(
+                content = cleanTitle,
+                cost = cost,
+                globalUnlock = globalUnlock,
+                durationMinutes = duration,
+                startedAt = entitlementStartAt,
+                redemptionId = sourceKey,
+                oneOff = true,
+                expiresAtOverride = entitlementExpiresAt,
+            ),
+            dayKey = dayKey,
+            nowMs = nowMs,
+            sourceKey = sourceKey,
+        )
     }
 
     fun revokeEntry(entryId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
@@ -724,6 +1025,8 @@ class RewardRepository internal constructor(private val dataDir: File) {
             name = item.name.trim(),
             cost = item.cost.coerceIn(1, 99999),
             note = item.note.trim(),
+            durationMinutes = item.durationMinutes.coerceAtLeast(0),
+            content = item.content.trim(),
         )
         var saved: RewardItem? = null
         mutate { cur ->
@@ -742,6 +1045,10 @@ class RewardRepository internal constructor(private val dataDir: File) {
                     note = editedField(initial.note.trim(), clean.note, current.note),
                     iconKey = editedField(initial.iconKey, clean.iconKey, current.iconKey),
                     enabled = editedField(initial.enabled, clean.enabled, current.enabled),
+                    globalUnlock = editedField(initial.globalUnlock, clean.globalUnlock, current.globalUnlock),
+                    durationMinutes = editedField(initial.durationMinutes, clean.durationMinutes, current.durationMinutes),
+                    oneOff = editedField(initial.oneOff, clean.oneOff, current.oneOff),
+                    content = editedField(initial.content.trim(), clean.content, current.content),
                 )
             }
             val normalized = draft.copy(createdAt = current.createdAt, updatedAt = current.updatedAt, deletedAt = null)

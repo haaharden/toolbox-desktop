@@ -93,6 +93,7 @@ import androidx.compose.ui.unit.dp
 import com.self.phonetodo.coordinators.TodoCoordinator
 import com.self.phonetodo.data.ArticleRepository
 import com.self.phonetodo.data.DietGuideRepository
+import com.self.phonetodo.data.FiveMinuteStartupRepository
 import com.self.phonetodo.data.JournalRepository
 import com.self.phonetodo.data.MealImageProcessor
 import com.self.phonetodo.data.MealRepository
@@ -102,7 +103,6 @@ import com.self.phonetodo.data.ThoughtRepository
 import com.self.phonetodo.data.TodoRepository
 import com.self.phonetodo.data.UsageRepository
 import com.self.phonetodo.domain.PlannerEngine
-import com.self.phonetodo.domain.JournalEngine
 import com.self.phonetodo.domain.effectiveReflectionReminderTime
 import com.self.phonetodo.domain.editedField
 import com.self.phonetodo.domain.reflectionPending
@@ -359,6 +359,8 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         private set
     lateinit var usageRepository: UsageRepository
         private set
+    lateinit var fiveMinuteStartupRepository: FiveMinuteStartupRepository
+        private set
     lateinit var reminderScheduler: ReminderScheduler
         private set
     lateinit var unlockBannerController: UnlockBannerController
@@ -389,6 +391,12 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         val app = appRef ?: error("TodoPlugin has no Application bound")
         onActivate(app)
         return rewardRepository
+    }
+
+    internal fun requireFocusRepository(): FocusRepository {
+        val app = appRef ?: error("TodoPlugin has no Application bound")
+        onActivate(app)
+        return focus
     }
 
     internal fun requireThoughtRepository(): ThoughtRepository {
@@ -459,6 +467,10 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
 
         if (!::settingsRepository.isInitialized) settingsRepository = SettingsRepository(app)
         rewardRepository = RewardRepository(app)
+        fiveMinuteStartupRepository = FiveMinuteStartupRepository(app, rewardRepository)
+        fiveMinuteStartupRepository.onAwaitingChoice = { session ->
+            NotificationHelper.showFiveMinuteStartupChoice(app, session.todoId, session.startedAt)
+        }
         todoRepository = TodoRepository(app, rewardRepository)
         thoughtRepository = ThoughtRepository(app)
         journalRepository = JournalRepository(app)
@@ -484,6 +496,12 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
             if (triggerSync) cloud?.edited("todo", "habits")
         }
         rewardRepository.onDataMutated = changed@{ _, triggerSync ->
+            // A cloud/disk replacement can carry an entitlement minted by the
+            // other client. Rebuild only on non-local commits so a local
+            // redemption is extended exactly once by FocusRepository itself.
+            if (!triggerSync && ::focus.isInitialized) {
+                focus.reconcileRewardEntitlements(System.currentTimeMillis())
+            }
             if (!runtime.active) return@changed
 
             if (triggerSync) cloud?.edited("todo")
@@ -598,15 +616,23 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
     }
 
     override fun onActivityPause(activity: ComponentActivity) {
-        if (runtime.active) focus.reminders?.activity(false)
+        if (runtime.active) {
+            fiveMinuteStartupRepository.setAppVisible(false)
+            focus.setActivityVisible(false)
+            focus.reminders?.activity(false)
+        }
     }
 
     override fun onActivityResume(activity: ComponentActivity) {
         if (!activatedFlag || !enabledFlag) return
+        fiveMinuteStartupRepository.setAppVisible(true)
+        NotificationHelper.cancelFiveMinuteStartupChoice(activity)
+        focus.setActivityVisible(true)
         focus.reminders?.activity(true)
         hasOverlayPermState = XiaomiPermissionHelper.hasOverlayPermission(activity)
         resumeTickState++
         focus.refresh(true)
+        fiveMinuteStartupRepository.tick(java.time.LocalDate.now().toString())
         usageRepository.refresh()
         syncIfStale(minIntervalMs = 10_000L)
         settleYesterdayPhoneRewards(force = false)
@@ -771,6 +797,21 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         // while inside the alarm broadcast — never block on network I/O when screen is off!
         reminderScheduler.syncAll(fireMissed = true)
         if (driveTodo) syncIfStale(minIntervalMs = 10_000L)
+    }
+
+    override fun onWeeklyReportAlarm() {
+        if (!runtime.active) return
+        val now = System.currentTimeMillis()
+        val zone = ZoneId.systemDefault()
+        if (!com.self.phonetodo.domain.WeeklyReportEngine.shouldGenerateAt(now, zone)) return
+        val weekKey = PlannerEngine.weekKeyOfDay(Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toString())
+        val report = com.self.phonetodo.domain.WeeklyReportEngine.report(
+            currentWeekKey = weekKey,
+            journal = journalRepository.data.value,
+            focus = focus.state.value.data,
+            rewards = rewardRepository.data.value,
+        )
+        NotificationHelper.showWeeklyReport(this.appRef ?: return, report)
     }
 
     override fun onPeriodicTick() {
@@ -969,6 +1010,7 @@ private fun TodoPluginRoot(
     val todoData by plugin.todoRepository.data.collectAsState()
     val journalData by plugin.journalRepository.data.collectAsState()
     val rewardData by plugin.rewardRepository.data.collectAsState()
+    val startupSession by plugin.fiveMinuteStartupRepository.session.collectAsState()
     // Tag the specific ledger revision produced by a gesture. Never retain an old ledger.
     var localScore by remember { mutableStateOf(WeakReference(rewardData)) }
     fun noteScoreChange() {
@@ -1578,19 +1620,6 @@ private fun TodoPluginRoot(
                         focusContent = {
                             FocusCard(plugin.focus, settings.focusTracker, privacyPeek) { overlayPage = OverlayPage.FOCUS }
                         },
-                        weeklyExerciseContent = {
-                            val weekly = remember(journalData.dailyCheckins, rewardData.fitnessGoal, todayKey) {
-                                JournalEngine.weeklyExerciseProgress(journalData.dailyCheckins, todayKey, rewardData.fitnessGoal)
-                            }
-                            val pendingToday = remember(journalData, todayKey) {
-                                reflectionPending(journalData, todayKey)
-                            }
-                            com.self.phonetodo.ui.journal.HomeWeeklyExerciseStrip(
-                                progress = weekly,
-                                todayReflectionPending = pendingToday,
-                                onOpenTodayReflection = ::handleOpenTodayReflection,
-                            )
-                        },
                         onAddCustomEntry = ::addCustomEntry,
                         onTriggerManualRule = ::triggerManualRule,
                         onOpenRewards = { currentTab = MainTab.REWARDS },
@@ -1607,6 +1636,32 @@ private fun TodoPluginRoot(
                             editingTodo = null
                             todoEditorDefaultPlanId = null
                             showTodoEditor = true
+                        },
+                        onStartFiveMinute = { todo ->
+                            plugin.fiveMinuteStartupRepository.start(todo.id)
+                            Toast.makeText(activity, "已启动「${todo.text.take(18)}」的 5 分钟启动", Toast.LENGTH_SHORT).show()
+                        },
+                        startupSession = startupSession,
+                        onTickFiveMinute = { plugin.fiveMinuteStartupRepository.tick(todayKey) },
+                        onChooseFiveMinuteFormal = { enterFormal ->
+                            val startup = plugin.fiveMinuteStartupRepository.chooseFormalFocus(enterFormal)
+                            if (enterFormal && startup != null) {
+                                // Count the completed startup block only after the
+                                // user explicitly chooses formal focus, then start
+                                // the configured formal round for the bound task.
+                                plugin.focus.recordStartupFocus(
+                                    todoId = startup.todoId,
+                                    startedAt = startup.startedAt,
+                                    endedAt = startup.endsAt,
+                                )
+                                val minutes = plugin.focus.state.value.prefs.minutes ?: 25
+                                plugin.focus.start(minutes, plugin.focus.state.value.prefs.restrict)
+                                overlayPage = OverlayPage.FOCUS
+                            }
+                        },
+                        onFailFiveMinute = {
+                            plugin.fiveMinuteStartupRepository.fail()
+                            NotificationHelper.cancelFiveMinuteStartupChoice(activity)
                         },
                     )
 
@@ -1708,7 +1763,16 @@ private fun TodoPluginRoot(
                         bottomPadding = pageBottomPadding,
                         drafts = plugin.reflectionDrafts,
                         checkinDrafts = plugin.checkinDrafts,
-                        focusSummary = { if (!privacyPeek) FocusSummary(plugin.focus, it) },
+                        focusSummary = { day ->
+                            if (!privacyPeek) {
+                                val checkin = journalData.activeDailyCheckin(day)
+                                FocusSummary(
+                                    plugin.focus,
+                                    day,
+                                    (checkin?.aerobicMinutes ?: 0) + (checkin?.anaerobicMinutes ?: 0),
+                                )
+                            }
+                        },
                         setTime = ::setReflectionTime,
                         onSaveDailyCheckin = { day, breath, aerobic, anaerobic, exerciseItems, strength, markCompleted ->
                             val wasCompleted = com.self.phonetodo.domain.isReflectionCompleted(journalData, day)
@@ -1722,6 +1786,11 @@ private fun TodoPluginRoot(
                                 markCompleted = markCompleted,
                             )
                             checkNotNull(saved)
+                            if (markCompleted) plugin.rewardRepository.awardReflection(day)
+                            val exerciseMinutes = (aerobic ?: 0) + (anaerobic ?: 0)
+                            if (exerciseMinutes > 0) {
+                                plugin.rewardRepository.settleDailyExercise(day, exerciseMinutes)
+                            }
                             run {
                                 val msg = when {
                                     markCompleted && !wasCompleted -> "已完成今日反思"
@@ -1817,12 +1886,31 @@ private fun TodoPluginRoot(
                         },
                         onAddCustomEntry = ::addCustomEntry,
                         onTriggerManualRule = ::triggerManualRule,
-                        onRedeemReward = { item ->
-                            plugin.rewardRepository.redeemReward(item.id, todayKey).onSuccess { entry ->
+                        onRedeemReward = { item, redemptionId ->
+                            plugin.focus.redeemCatalogReward(item, todayKey, redemptionId = redemptionId).onSuccess { entry ->
                                 noteScoreChange()
                                 actionBanner = ActionBannerState(
                                     id = System.nanoTime(),
                                     message = "已兑换「${item.name}」-${item.cost} 分",
+                                    actionLabel = "退回",
+                                    onAction = { plugin.rewardRepository.revokeEntry(entry.id) },
+                                )
+                            }.onFailure { err ->
+                                Toast.makeText(activity, err.message ?: "积分不足", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onRedeemCustomReward = { title, cost, globalUnlock, durationMinutes, idempotencyKey ->
+                            plugin.focus.redeemCustomReward(
+                                title = title,
+                                cost = cost,
+                                globalUnlock = globalUnlock,
+                                durationMinutes = durationMinutes,
+                                idempotencyKey = idempotencyKey,
+                            ).onSuccess { entry ->
+                                noteScoreChange()
+                                actionBanner = ActionBannerState(
+                                    id = System.nanoTime(),
+                                    message = "已兑换「$title」-${-entry.pointsDelta} 分",
                                     actionLabel = "退回",
                                     onAction = { plugin.rewardRepository.revokeEntry(entry.id) },
                                 )
@@ -1935,6 +2023,7 @@ private fun TodoPluginRoot(
                             habits = todoData.activeHabits(),
                             mealReward = rewardData.mealReward,
                             fitnessGoal = rewardData.fitnessGoal,
+                            pointsRules = rewardData.pointsRules,
                             onSaveMealReward = { enabled, points ->
                                 plugin.rewardRepository.saveMealRewardSettings(enabled, points)
                                 Toast.makeText(activity, if (enabled) "已开启：每餐 +$points 分" else "已关闭饮食自动加分", Toast.LENGTH_SHORT).show()
@@ -1950,6 +2039,10 @@ private fun TodoPluginRoot(
                                 )
                                 plugin.settleCompletedFitnessWeeks()
                                 Toast.makeText(activity, "已保存运动目标", Toast.LENGTH_SHORT).show()
+                            },
+                            onSavePointsRules = { pointsRules ->
+                                plugin.rewardRepository.savePointsRules(pointsRules)
+                                Toast.makeText(activity, "已保存行为积分设置", Toast.LENGTH_SHORT).show()
                             },
                             initialCreateKind = pendingRuleCreateKind,
                             onInitialCreateConsumed = { pendingRuleCreateKind = null },

@@ -8,6 +8,7 @@ import com.self.phonetodo.model.MealRewardSettings
 import com.self.phonetodo.model.PhoneUsageMetric
 import com.self.phonetodo.model.Plan
 import com.self.phonetodo.model.PlanMatchScope
+import com.self.phonetodo.model.PointsRules
 import com.self.phonetodo.model.REWARD_DATA_VERSION
 import com.self.phonetodo.model.RewardData
 import com.self.phonetodo.model.RewardItem
@@ -43,6 +44,9 @@ object RewardEngine {
     private val fitnessGoalOrder = compareBy(FitnessGoalSettings::updatedAt).thenComparator { a, b ->
         compareSyncPayload(a.normalized(), b.normalized(), FitnessGoalSettings.serializer())
     }
+    private val pointsRulesOrder = Comparator<PointsRules> { a, b ->
+        compareSyncPayload(a.normalized(), b.normalized(), PointsRules.serializer())
+    }
     private val ruleOutputOrder = compareBy(RewardRule::createdAt).thenBy(RewardRule::id)
     private val ruleOrder = syncRecordOrder(RewardRule.serializer(), RewardRule::deletedAt) {
         maxOf(it.createdAt, it.updatedAt, it.deletedAt ?: 0L)
@@ -61,6 +65,26 @@ object RewardEngine {
             rule.copy(enabled = false, updatedAt = monotonicTs(now, rule.effectiveTs()))
         } else rule
     })
+
+    /**
+     * Upgrade helper for a caller that explicitly opts into the new behavior.
+     * It disables only the two legacy negative rules and adds positive repair
+     * actions. Existing ledger rows are copied unchanged.
+     */
+    fun migrateLegacyPenaltyRules(data: RewardData, now: Long): RewardData {
+        val replacements = listOf(
+            RewardRule("rule_repair_fingers", "发现并停下咬手指", 5, RewardTriggerKind.MANUAL_ACTION, dailyLimit = 2, iconKey = "check", createdAt = 5L),
+            RewardRule("rule_repair_posture", "完成姿势修正", 5, RewardTriggerKind.MANUAL_ACTION, dailyLimit = 2, iconKey = "check", createdAt = 6L),
+        )
+        val ids = data.rules.mapTo(mutableSetOf(), RewardRule::id)
+        val updated = data.rules.map { rule ->
+            if (rule.id in setOf("rule_penalty_fingers", "rule_penalty_posture") && rule.deletedAt == null) {
+                val at = monotonicTs(now, rule.effectiveTs())
+                rule.copy(enabled = false, updatedAt = at)
+            } else rule
+        } + replacements.filter { it.id !in ids }
+        return data.copy(rules = updated.sortedWith(ruleOutputOrder))
+    }
 
     fun mergeForSync(local: RewardData, remote: RewardData, now: Long): RewardData =
         disableLegacyAutoRules(merge(local, remote, now), now)
@@ -189,6 +213,65 @@ object RewardEngine {
             cost = 200,
             note = "攒够大额积分，痛快玩一场",
             iconKey = "game",
+        ),
+        RewardItem(
+            id = "reward_interest_time",
+            name = "兴趣时间",
+            cost = 60,
+            note = "把时间花在真正感兴趣的事情上",
+            iconKey = "sparkles",
+            globalUnlock = true,
+            durationMinutes = 30,
+        ),
+        RewardItem(
+            id = "reward_movie_long_rest",
+            name = "电影 / 长休息",
+            cost = 150,
+            note = "安排一场完整的电影或长休息",
+            iconKey = "video",
+        ),
+        RewardItem(
+            id = "reward_project_material",
+            name = "项目材料 / 学习资源",
+            cost = 100,
+            note = "购买或解锁有助于项目推进的资源",
+            iconKey = "study",
+        ),
+        // Windows item 191 catalog IDs and entitlement fields. Keep the
+        // pre-existing Android IDs above for old ledgers and user edits.
+        RewardItem(
+            id = "reward_short_video",
+            name = "短时视频 / 安心玩",
+            cost = 30,
+            note = "短时放松，结束后自动恢复防沉迷",
+            iconKey = "video",
+            globalUnlock = true,
+            durationMinutes = 20,
+        ),
+        RewardItem(
+            id = "reward_movie_break",
+            name = "电影 / 长休息",
+            cost = 120,
+            note = "一次完整的长休息",
+            iconKey = "movie",
+            globalUnlock = true,
+            durationMinutes = 120,
+        ),
+        RewardItem(
+            id = "reward_project_materials",
+            name = "项目材料 / 学习资源",
+            cost = 80,
+            note = "兑换项目材料或学习资源",
+            iconKey = "book",
+        ),
+        RewardItem(
+            id = "reward_half_day_fun",
+            name = "半天娱乐",
+            cost = 200,
+            note = "半天自由娱乐时间",
+            iconKey = "game",
+            globalUnlock = true,
+            durationMinutes = 240,
         ),
     ).mapIndexed { index, item ->
         val at = index + 1L
@@ -489,6 +572,7 @@ object RewardEngine {
         val cutoff = nowMs - SyncMerger.TOMBSTONE_TTL_MS
         val mergedMealReward = maxOf(local.mealReward.normalized(), remote.mealReward.normalized(), mealRewardOrder)
         val mergedFitnessGoal = maxOf(local.fitnessGoal.normalized(), remote.fitnessGoal.normalized(), fitnessGoalOrder)
+        val mergedPointsRules = maxOf(local.pointsRules.normalized(), remote.pointsRules.normalized(), pointsRulesOrder)
         return RewardData(
             version = REWARD_DATA_VERSION,
             rules = mergeSyncRecords(local.rules, remote.rules, RewardRule::id, RewardRule::deletedAt, cutoff, ruleOrder)
@@ -500,6 +584,7 @@ object RewardEngine {
             mealReward = mergedMealReward,
             fitnessGoal = mergedFitnessGoal,
             settledFitnessWeeks = mergeSettledFitnessWeeks(local.settledFitnessWeeks, remote.settledFitnessWeeks),
+            pointsRules = mergedPointsRules,
         )
     }
 

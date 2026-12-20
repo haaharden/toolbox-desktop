@@ -42,6 +42,8 @@ data class WeeklyExerciseProgress(
     val strengthIdealSessions: Int = STRENGTH_IDEAL_SESSIONS,
     val exerciseType: FitnessExerciseType = FitnessExerciseType.BOTH,
     val goalVersion: Int = 1,
+    /** Unified weekly movement total. Legacy aerobic/strength fields remain for sync compatibility. */
+    val totalMinutes: Int = aerobicMinutes,
 ) {
     val aerobicRemainingToTarget: Int get() = (aerobicTargetMinutes - aerobicMinutes).coerceAtLeast(0)
     val aerobicRemainingToIdeal: Int get() = (aerobicIdealMinutes - aerobicMinutes).coerceAtLeast(0)
@@ -338,17 +340,20 @@ object JournalEngine {
             }
         }
         var totalAerobic = 0
+        var totalMinutes = 0
         var totalStrength = 0
         for (day in daysInWeek) {
             if (draftOverride != null && draftOverride.dateKey == day) {
                 val mins = draftOverride.aerobicMinutes?.coerceAtLeast(0) ?: 0
                 totalAerobic += mins
+                totalMinutes += mins + (draftOverride.anaerobicMinutes?.coerceAtLeast(0) ?: 0)
                 if (draftOverride.strengthDone == true ||
                     (draftOverride.strengthDone == null && (draftOverride.anaerobicMinutes ?: 0) > 0)
                 ) totalStrength += 1
             } else {
                 val item = liveByDay[day] ?: continue
                 totalAerobic += item.aerobicMinutes?.coerceAtLeast(0) ?: 0
+                totalMinutes += (item.aerobicMinutes ?: 0).coerceAtLeast(0) + (item.anaerobicMinutes ?: 0).coerceAtLeast(0)
                 if (item.strengthDone == true ||
                     (item.strengthDone == null && (item.anaerobicMinutes ?: 0) > 0)
                 ) totalStrength += 1
@@ -366,6 +371,7 @@ object JournalEngine {
             strengthIdealSessions = g.weeklyStrengthIdealSessions,
             exerciseType = g.resolvedExerciseType(),
             goalVersion = g.version,
+            totalMinutes = totalMinutes,
         )
     }
 

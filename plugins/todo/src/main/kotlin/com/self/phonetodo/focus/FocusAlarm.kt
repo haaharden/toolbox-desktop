@@ -8,6 +8,8 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.self.phonetodo.domain.focus.*
+import com.self.phonetodo.domain.NotificationRoute
+import com.self.phonetodo.domain.focusCompletionEventKey
 import com.self.phonetodo.model.PhoneTodoComponentNames
 import com.self.toolbox.pluginapi.findToolboxService
 import java.time.ZoneId
@@ -20,8 +22,50 @@ internal class FocusAlarm(private val context: Context) {
     private val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     private val alarm = PendingIntent.getBroadcast(context, 6301, Intent(context, FocusReceiver::class.java), flags)
     private val channel = "focus.clock"
+    private val deliveryPrefs = context.getSharedPreferences("focus-notification-events", Context.MODE_PRIVATE)
+    private val surfaceLock = Any()
+    private val focusSurfaces = mutableMapOf<Long, Boolean>()
+    private var nextSurfaceToken = 0L
+    @Volatile private var activityVisible = false
     var initialized = false
         private set
+
+    /** Registers a card that is currently composed and can host the terminal action. */
+    fun registerFocusSurface(canAct: Boolean): () -> Unit {
+        val token = synchronized(surfaceLock) {
+            val id = ++nextSurfaceToken
+            focusSurfaces[id] = canAct
+            id
+        }
+        if (canAct) {
+            // If a background fallback was already posted, the newly visible card becomes
+            // the single operation surface. Keep the alarm scheduled, but remove the duplicate UI.
+            runCatching { manager.cancel(6301) }
+        }
+        return {
+            synchronized(surfaceLock) { focusSurfaces.remove(token) }
+        }
+    }
+
+    fun setActivityVisible(visible: Boolean) {
+        activityVisible = visible
+    }
+
+    fun clearFocusSurfaces() {
+        synchronized(surfaceLock) { focusSurfaces.clear() }
+        activityVisible = false
+    }
+
+    private fun appCanAct(): Boolean = activityVisible && synchronized(surfaceLock) {
+        focusSurfaces.values.any { it }
+    }
+
+    private fun alreadyDelivered(eventKey: String): Boolean = deliveryPrefs.contains(eventKey)
+
+    private fun markDelivered(eventKey: String) {
+        // This gate must survive an immediate process restart after the alarm callback.
+        deliveryPrefs.edit().putLong(eventKey, System.currentTimeMillis()).commit()
+    }
     private fun notification(entryId: Int = 6302) = NotificationCompat.Builder(context, channel)
         .setSmallIcon(com.self.phonetodo.R.drawable.ic_stat_todo_alarm).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
         .setContentIntent(PendingIntent.getActivity(context, entryId, Intent().apply {
@@ -30,11 +74,13 @@ internal class FocusAlarm(private val context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }.also { ReminderEntry.issue(context, it, entryId) }, flags)).setOnlyAlertOnce(true).setSilent(true)
 
-    private fun post(id: Int, builder: NotificationCompat.Builder) {
-        runCatching {
+    private fun post(id: Int, builder: NotificationCompat.Builder): Boolean {
+        return runCatching {
             manager.createNotificationChannel(NotificationChannel(channel, "专注计时与轻提醒", NotificationManager.IMPORTANCE_LOW))
-            if (manager.areNotificationsEnabled()) manager.notify(id, builder.build())
-        }
+            if (!manager.areNotificationsEnabled()) return false
+            manager.notify(id, builder.build())
+            true
+        }.getOrDefault(false)
     }
 
     fun cancel() {
@@ -54,10 +100,24 @@ internal class FocusAlarm(private val context: Context) {
         if (round == null) {
             val r = book.data.latest() ?: return
             if (!closed || System.currentTimeMillis() - (r.endedAt ?: 0) > 300_000) return
+            val eventKey = focusCompletionEventKey(r)
+            val route = NotificationRoute(
+                eventKey = eventKey,
+                appVisible = activityVisible,
+                appCanAct = appCanAct(),
+                alreadyDelivered = alreadyDelivered(eventKey),
+            )
+            if (!route.useSystemNotification) {
+                // The in-app completion card is the sole operation surface while it is usable.
+                // Do not persist delivery here. If the user leaves the page before acting,
+                // a later background callback still needs to provide the one system fallback.
+                return
+            }
             val message = if (r.resting) "已恢复仍有效的提醒" else
                 "本次 ${duration((r.endedAt ?: r.endsAt) - r.startedAt)} · 今日 ${duration(book.today())} · 本次入账 +${book.finish?.points ?: 0}"
-            post(6301, notification().setContentTitle(if (r.resting) "休息结束" else "专注结束")
-                .setContentText(message).setTimeoutAfter(120_000).setAutoCancel(true))
+            if (post(6301, notification().setContentTitle(if (r.resting) "休息结束" else "专注结束")
+                    .setContentText(message).setTimeoutAfter(120_000).setAutoCancel(true))
+            ) markDelivered(eventKey)
             return
         }
         val now = System.currentTimeMillis()

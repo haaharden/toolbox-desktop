@@ -183,6 +183,7 @@ class ReminderScheduler(
         if (!dailyEnabled) {
             alarmManager.cancel(alarm)
             dailyDelivery.value = null
+            scheduleWeeklyReport(now, zone)
             return
         }
         if (fireMissed) for (item in due.filter { it.at <= now }) {
@@ -231,6 +232,22 @@ class ReminderScheduler(
         val skipDue = fireMissed || !XiaomiPermissionHelper.reminderAccess(context).allowed
         val next = com.self.phonetodo.domain.nextDailyTrigger(due, now, minOf(midnight, currentMeal?.slot?.end ?: midnight), skipDue)
         dailyDelivery.value = scheduleTrigger(next, null, alarm)
+        scheduleWeeklyReport(now, zone)
+    }
+
+    private fun scheduleWeeklyReport(now: Long, zone: java.time.ZoneId) {
+        val bridge = HostComponentBridge.getOrNull() ?: return
+        val current = java.time.Instant.ofEpochMilli(now).atZone(zone)
+        var target = current.with(java.time.DayOfWeek.SUNDAY).withHour(22).withMinute(0).withSecond(0).withNano(0)
+        if (!target.isAfter(current)) target = target.plusWeeks(1)
+        val trigger = target.toInstant().toEpochMilli()
+        val intent = PendingIntent.getBroadcast(
+            context,
+            WEEKLY_REPORT_REQ_CODE,
+            bridge.reminderReceiverIntent(context, ReminderIntentConstants.ACTION_WEEKLY_REPORT),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        scheduleTrigger(trigger, null, intent)
     }
 
     fun cancelAll() = synchronized(scheduleLock) {
@@ -339,9 +356,11 @@ class ReminderScheduler(
             (persisted + data.todos.map { it.id }).forEach(cancelTodo)
             cancelBroadcast(TEST_STRONG_ALERT_REQ_CODE, ReminderIntentConstants.ACTION_TEST_STRONG_ALERT)
             cancelBroadcast(DAILY_REQ_CODE, ReminderIntentConstants.ACTION_DAILY)
+            cancelBroadcast(WEEKLY_REPORT_REQ_CODE, ReminderIntentConstants.ACTION_WEEKLY_REPORT)
         }
 
         private const val DAILY_REQ_CODE = 9993
         private const val TEST_STRONG_ALERT_REQ_CODE = 9_991
+        private const val WEEKLY_REPORT_REQ_CODE = 9_992
     }
 }

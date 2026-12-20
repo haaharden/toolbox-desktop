@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -74,6 +75,8 @@ import com.self.phonetodo.model.RewardData
 import com.self.phonetodo.model.RewardRule
 import com.self.phonetodo.model.Todo
 import com.self.phonetodo.model.TodoData
+import com.self.phonetodo.domain.FiveMinuteStartupSession
+import com.self.phonetodo.domain.FiveMinuteStartupStatus
 import com.self.phonetodo.ui.components.AnimatedTodoCheckbox
 import com.self.phonetodo.ui.components.CompactTimePill
 import com.self.phonetodo.ui.components.SubtaskCheckbox
@@ -154,13 +157,17 @@ internal fun TodoScreen(
     checkHabit: (String, String) -> Unit,
     updateHabitReminder: (Habit, String?) -> Unit,
     focusContent: @Composable () -> Unit,
-    weeklyExerciseContent: @Composable () -> Unit = {},
     onAddCustomEntry: (String, Int, String) -> Unit,
     onTriggerManualRule: (RewardRule) -> Unit,
     onOpenRewards: () -> Unit,
     selectDay: (String) -> Unit,
     onAddTodo: () -> Unit = {},
     onAddTodoForDay: (String) -> Unit = { selectDay(it); onAddTodo() },
+    onStartFiveMinute: (Todo) -> Unit = {},
+    startupSession: FiveMinuteStartupSession? = null,
+    onTickFiveMinute: () -> Unit = {},
+    onChooseFiveMinuteFormal: (Boolean) -> Unit = {},
+    onFailFiveMinute: () -> Unit = {},
 ) {
     val view = LocalView.current
     val colors = MaterialTheme.colorScheme
@@ -175,6 +182,13 @@ internal fun TodoScreen(
     val todayListState = rememberLazyListState()
     val weekListState = rememberLazyListState()
     val allListState = rememberLazyListState()
+
+    LaunchedEffect(startupSession?.todoId, startupSession?.startedAt, startupSession?.status) {
+        while (startupSession?.status == FiveMinuteStartupStatus.RUNNING) {
+            kotlinx.coroutines.delay(1000L)
+            onTickFiveMinute()
+        }
+    }
 
     val latestRange by rememberUpdatedState(clampedRange)
     val latestOnRangeChange by rememberUpdatedState(onRangeChange)
@@ -340,6 +354,17 @@ internal fun TodoScreen(
                         focusContent()
                     }
 
+                    startupSession?.let { session ->
+                        item(key = "five_minute_startup:${session.todoId}:${session.startedAt}") {
+                            FiveMinuteStartupCard(
+                                session = session,
+                                onEnterFormalFocus = { onChooseFiveMinuteFormal(true) },
+                                onFinishOnly = { onChooseFiveMinuteFormal(false) },
+                                onFail = onFailFiveMinute,
+                            )
+                        }
+                    }
+
                     if (overdueTodos.isNotEmpty()) {
                         item(key = "overdue_banner") {
                             OverdueBanner(
@@ -374,6 +399,7 @@ internal fun TodoScreen(
                                 onToggle = toggle,
                                 onReschedule = reschedule,
                                 onDelete = null,
+                                onStartFiveMinute = onStartFiveMinute,
                             )
                         }
                     }
@@ -397,10 +423,6 @@ internal fun TodoScreen(
                                 onReschedule = reschedule,
                             )
                         }
-                    }
-
-                    item(key = "weekly_exercise_strip") {
-                        weeklyExerciseContent()
                     }
 
                     item(key = "habits_section") {
@@ -627,6 +649,7 @@ internal fun TodoScreen(
                                             onToggle = toggle,
                                             onReschedule = reschedule,
                                             onDelete = deleteTodo,
+                                onStartFiveMinute = onStartFiveMinute,
                                         )
                                     }
                                 }
@@ -694,6 +717,7 @@ internal fun TodoScreen(
                                     onToggle = toggle,
                                     onReschedule = reschedule,
                                     onDelete = deleteTodo,
+                                    onStartFiveMinute = onStartFiveMinute,
                                 )
                             }
                         }
@@ -851,6 +875,7 @@ private fun TodoGroupPaperCard(
     onToggle: (String) -> Unit,
     onReschedule: (Todo) -> Unit,
     onDelete: ((Todo) -> Unit)?,
+    onStartFiveMinute: (Todo) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val inScopeIds = remember(tasks) { tasks.map { it.id }.toSet() }
@@ -904,6 +929,7 @@ private fun TodoGroupPaperCard(
                         onToggle = { onToggle(task.id) },
                         onReschedule = { onReschedule(task) },
                         onDelete = onDelete?.let { cb -> { cb(task) } },
+                        onStartFiveMinute = { onStartFiveMinute(task) },
                     )
                     children.forEach { child ->
                         key(child.id) {
@@ -926,6 +952,7 @@ private fun TodoGroupPaperCard(
                                 onToggle = { onToggle(child.id) },
                                 onReschedule = { onReschedule(child) },
                                 onDelete = onDelete?.let { cb -> { cb(child) } },
+                                onStartFiveMinute = { onStartFiveMinute(child) },
                             )
                         }
                     }
@@ -965,6 +992,7 @@ private fun TodoPaperRow(
     onToggle: () -> Unit,
     onReschedule: () -> Unit,
     onDelete: (() -> Unit)?,
+    onStartFiveMinute: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
@@ -1095,6 +1123,17 @@ private fun TodoPaperRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                IconButton(
+                    onClick = onStartFiveMinute,
+                    modifier = Modifier.size(30.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = "启动5分钟",
+                        tint = colors.primary,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
                 if (reminderInfo == null) {
                     IconButton(
                         onClick = onReschedule,

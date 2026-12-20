@@ -235,17 +235,6 @@ internal fun FitnessGoalEditorContent(
                 color = colors.onSurface,
                 modifier = Modifier.weight(1f),
             )
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = studio.surfaceSubtle,
-            ) {
-                Text(
-                    text = "v${goal.version}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                )
-            }
         }
 
         FlowRow(
@@ -410,14 +399,6 @@ internal fun FitnessGoalEditorDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text("每周运动目标", style = MaterialTheme.typography.titleMedium)
-                Surface(shape = RoundedCornerShape(999.dp), color = studio.surfaceSubtle) {
-                    Text(
-                        "v${goal.version}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                    )
-                }
             }
         },
         text = {

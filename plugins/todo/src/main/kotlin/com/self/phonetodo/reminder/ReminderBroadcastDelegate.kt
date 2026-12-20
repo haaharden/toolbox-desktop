@@ -14,6 +14,7 @@ object ReminderIntentConstants {
     const val ACTION_SNOOZE_10M = "com.self.phonetodo.ACTION_SNOOZE_10M"
     const val ACTION_DISMISS_ALARM = "com.self.phonetodo.ACTION_DISMISS_ALARM"
     const val ACTION_TEST_STRONG_ALERT = "com.self.phonetodo.ACTION_TEST_STRONG_ALERT"
+    const val ACTION_WEEKLY_REPORT = "com.self.phonetodo.ACTION_WEEKLY_REPORT"
 
     const val EXTRA_TODO_ID = "extra_todo_id"
     const val EXTRA_TODO_TEXT = "extra_todo_text"
@@ -41,6 +42,11 @@ class ReminderBroadcastDelegate : TodoReminderBroadcastHandler {
             ReminderIntentConstants.ACTION_TEST_STRONG_ALERT -> {
                 StrongAlertAudioController.acquireCpuWakeLockBriefly(context)
                 NotificationHelper.sendTestNotification(context, strong = true)
+                return
+            }
+            ReminderIntentConstants.ACTION_WEEKLY_REPORT -> {
+                StrongAlertAudioController.acquireCpuWakeLockBriefly(context)
+                host.onWeeklyReportAlarm()
                 return
             }
         }

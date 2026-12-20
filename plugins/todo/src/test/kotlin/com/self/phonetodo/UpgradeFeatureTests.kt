@@ -1,0 +1,90 @@
+package com.self.phonetodo
+
+import com.self.phonetodo.data.RewardRepository
+import com.self.phonetodo.domain.ExerciseRewardEngine
+import com.self.phonetodo.domain.FiveMinuteStartupEngine
+import com.self.phonetodo.domain.FiveMinuteStartupStatus
+import com.self.phonetodo.domain.PointsRuleKeys
+import com.self.phonetodo.domain.PointsRulesEngine
+import com.self.phonetodo.domain.RewardEngine
+import com.self.phonetodo.model.RewardData
+import java.nio.file.Files
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class UpgradeFeatureTests {
+    private val json = Json { encodeDefaults = true; prettyPrint = false; ignoreUnknownKeys = true }
+
+    @Test
+    fun pointsRules_haveFrozenDefaultsAndStableJsonShape() {
+        val data = RewardData()
+        val obj = json.encodeToString(RewardData.serializer(), data)
+        assertTrue(obj.contains("\"pointsRules\""))
+        assertEquals(20, data.pointsRules.dailyThought.points)
+        assertEquals(2, data.pointsRules.sedentaryRecovery.dailyLimit)
+        assertTrue(obj.indexOf("reflection") < obj.indexOf("dailyThought"))
+        assertTrue(obj.indexOf("dailyThought") < obj.indexOf("sedentaryRecovery"))
+    }
+
+    @Test
+    fun pointsRuleAward_isIdempotentAndHonorsDailyLimit() {
+        var data = RewardData()
+        val first = PointsRulesEngine.award(
+            data, PointsRuleKeys.DAILY_THOUGHT, "2026-12-20", PointsRuleKeys.dailyThought("2026-12-20"), "每日思考完成", nowMs = 10L,
+        )
+        data = first.data
+        assertTrue(first.awarded)
+        val retry = PointsRulesEngine.award(
+            data, PointsRuleKeys.DAILY_THOUGHT, "2026-12-20", PointsRuleKeys.dailyThought("2026-12-20"), "每日思考完成", nowMs = 11L,
+        )
+        assertFalse(retry.awarded)
+        assertEquals(1, retry.data.activeLedger().size)
+    }
+
+    @Test
+    fun fiveMinuteStartup_requiresExplicitChoiceAndStableSourceKey() {
+        val session = FiveMinuteStartupEngine.start("todo-1", 1_000L)
+        assertEquals(FiveMinuteStartupStatus.RUNNING, session.status)
+        val completed = FiveMinuteStartupEngine.tick(session, 301_000L)
+        assertEquals(FiveMinuteStartupStatus.CHOOSE_NEXT, completed.status)
+        assertTrue(FiveMinuteStartupEngine.canAwardPoints(completed, 301_000L))
+        val formal = FiveMinuteStartupEngine.chooseFormalFocus(completed, true)
+        assertEquals(FiveMinuteStartupStatus.FORMAL_FOCUS, formal.status)
+        assertTrue(formal.formalFocusCounted)
+        assertEquals("focus-start-5m:todo-1:1000", formal.sourceKey)
+    }
+
+    @Test
+    fun exerciseTiers_onlySupplementTheHighestDailyTier() {
+        var data = RewardData()
+        val first = ExerciseRewardEngine.settleDay(data, "2026-12-20", 15, 1L)
+        data = first.data
+        assertEquals(5, first.newEntries.single().pointsDelta)
+        val second = ExerciseRewardEngine.settleDay(data, "2026-12-20", 30, 2L)
+        assertEquals(5, second.newEntries.single().pointsDelta)
+        val retry = ExerciseRewardEngine.settleDay(second.data, "2026-12-20", 30, 3L)
+        assertTrue(retry.newEntries.isEmpty())
+    }
+
+    @Test
+    fun repositoryCatalogUpsert_doesNotDuplicateDefaults() {
+        val dir = Files.createTempDirectory("reward-upsert").toFile()
+        val first = RewardRepository(dir)
+        val size = first.data.value.activeRewards().size
+        val second = RewardRepository(dir)
+        assertEquals(size, second.data.value.activeRewards().size)
+        val canonical = second.data.value.activeRewards().associateBy { it.id }
+        assertEquals(true, canonical.getValue("reward_short_video").globalUnlock)
+        assertEquals(20, canonical.getValue("reward_short_video").durationMinutes)
+        assertEquals(true, canonical.getValue("reward_interest_time").globalUnlock)
+        assertEquals(30, canonical.getValue("reward_interest_time").durationMinutes)
+        assertEquals(false, canonical.getValue("reward_project_materials").globalUnlock)
+        assertEquals(0, canonical.getValue("reward_project_materials").durationMinutes)
+        assertTrue(canonical.values.all { !it.oneOff })
+        assertNotNull(canonical["reward_interest_time"])
+    }
+}

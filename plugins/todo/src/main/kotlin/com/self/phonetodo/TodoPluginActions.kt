@@ -20,6 +20,7 @@ import com.self.toolbox.pluginapi.PluginAction
 import com.self.toolbox.pluginapi.PluginActionResult
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 /**
  * Zero-coupling [PluginAction] capabilities published by [TodoPlugin] onto `PluginActionBus`.
@@ -443,7 +444,7 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
         override val title: String = "兑换积分奖励"
         override val description: String = "使用可用积分兑换无愧疚奖励池中的某项奖励。"
         override val paramsSchemaJson: String =
-            """{"type":"object","properties":{"reward_id":{"type":"string","description":"可选：奖励项 ID"},"keyword":{"type":"string","description":"可选：奖励名称关键词"}}}"""
+            """{"type":"object","properties":{"reward_id":{"type":"string","description":"可选：奖励项 ID"},"keyword":{"type":"string","description":"可选：奖励名称关键词"},"redemption_id":{"type":"string","description":"可选：重试时复用的稳定兑换 ID"}}}"""
 
         override suspend fun execute(argsJson: String): PluginActionResult {
             val rewardRepo = plugin.requireRewardRepository()
@@ -451,6 +452,7 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
                 ?: return PluginActionResult(ok = false, summary = "参数 JSON 无效")
             val rewardId = args.optString("reward_id", "").trim()
             val keyword = args.optString("keyword", "").trim()
+            val redemptionId = args.optString("redemption_id", "").trim().ifBlank { UUID.randomUUID().toString() }
             val items = rewardRepo.data.value.activeRewards()
             val target = when {
                 rewardId.isNotBlank() -> items.firstOrNull { it.id == rewardId }
@@ -459,7 +461,7 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
             } ?: return PluginActionResult(ok = false, summary = "未找到匹配的奖励项")
 
             val todayKey = PlannerEngine.todayDayKey()
-            return rewardRepo.redeemReward(target.id, todayKey).fold(
+            return plugin.requireFocusRepository().redeemCatalogReward(target, todayKey, redemptionId = redemptionId).fold(
                 onSuccess = { entry ->
                     val newBal = rewardRepo.data.value.availableBalance()
                     PluginActionResult(
@@ -469,6 +471,7 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
                             .put("entry_id", entry.id)
                             .put("cost", target.cost)
                             .put("balance", newBal)
+                            .put("redemption_id", redemptionId)
                             .toString(),
                     )
                 },
