@@ -106,7 +106,7 @@ internal fun DietCollection(page: MealPage, ui: DietWorkspace, bottom: Dp) {
         verticalArrangement = Arrangement.spacedBy(TodoPageLayout.gap),
     ) {
         item("filters") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 DietSearch("搜索${page.label}", query) { query = it }
                 DietStrip {
                     DietPillChip("＋ 食谱", true, { ui.editRecipe(null) })
@@ -129,8 +129,7 @@ internal fun DietCollection(page: MealPage, ui: DietWorkspace, bottom: Dp) {
                     if (pantry.isNotEmpty()) DietPillChip("清空", false, { pantry = emptyList() })
                 }
                 if (selected.isNotEmpty()) DietHint("同时包含 " + selected.mapNotNull { ui.library.items[it]?.name }.joinToString("、"))
-                DietHint("已排除雷区与避免项")
-                DietHint("共 $count 道")
+                DietHint("已排除雷区与避免项 · 共 $count 道")
             }
         }
         if (count == 0) item("empty") {

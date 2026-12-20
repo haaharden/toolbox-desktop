@@ -16,12 +16,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Coffee
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -31,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import com.self.phonetodo.domain.focus.*
 import com.self.phonetodo.model.FocusTracker
 import com.self.phonetodo.ui.components.FocusGlyph
+import com.self.phonetodo.ui.components.InfoHintButton
 import com.self.phonetodo.ui.components.TodoHaptics
 import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import com.self.phonetodo.ui.theme.studioColors
@@ -50,27 +54,38 @@ import kotlinx.coroutines.delay
     )
 }
 
-@Composable internal fun Panel(title: String = "", content: @Composable ColumnScope.() -> Unit) {
-    val studio = MaterialTheme.studioColors
+@Composable internal fun Panel(
+    title: String = "",
+    tooltip: String? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = if (studio.isDark) 0.dp else 0.5.dp,
+        shadowElevation = 0.dp,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (title.isNotBlank()) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (!tooltip.isNullOrBlank()) {
+                        InfoHintButton(tooltip)
+                    }
+                }
             }
             content()
         }
@@ -139,6 +154,7 @@ import kotlinx.coroutines.delay
     label: String,
     checked: Boolean,
     subtitle: String? = null,
+    tooltip: String? = null,
     change: (Boolean) -> Unit,
 ) {
     Row(
@@ -151,12 +167,20 @@ import kotlinx.coroutines.delay
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (!tooltip.isNullOrBlank()) {
+                    InfoHintButton(tooltip)
+                }
+            }
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
@@ -174,6 +198,7 @@ import kotlinx.coroutines.delay
     value: String,
     modifier: Modifier = Modifier.fillMaxWidth(),
     suffix: String? = null,
+    tooltip: String? = null,
     onChange: (String) -> Unit,
 ) {
     OutlinedTextField(
@@ -182,6 +207,7 @@ import kotlinx.coroutines.delay
         modifier = modifier,
         label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         suffix = suffix?.let { { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) } },
+        trailingIcon = tooltip?.takeIf { it.isNotBlank() }?.let { { InfoHintButton(it) } },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         colors = warmStudioTextFieldColors(),
@@ -273,132 +299,203 @@ internal fun FocusRepository.syncLabel(now: Long): String {
     val canOpen = open != null && !private
     val studio = MaterialTheme.studioColors
     val colors = MaterialTheme.colorScheme
-    val dotColor = when {
-        r == null -> colors.outlineVariant
-        r.resting -> studio.success
-        else -> studio.terracotta
+    val isFocusing = r != null && !r.resting
+    val isResting = r?.resting == true
+    val accent = when {
+        isResting -> studio.success
+        isFocusing -> studio.terracotta
+        else -> colors.onSurfaceVariant
     }
+    val cardBorder = when {
+        isResting -> studio.success.copy(alpha = if (studio.isDark) 0.42f else 0.30f)
+        isFocusing -> studio.terracotta.copy(alpha = if (studio.isDark) 0.42f else 0.30f)
+        else -> colors.outlineVariant
+    }
+    val badgeBg = when {
+        isResting -> studio.success.copy(alpha = if (studio.isDark) 0.18f else 0.11f)
+        isFocusing -> studio.terracotta.copy(alpha = if (studio.isDark) 0.18f else 0.11f)
+        else -> studio.surfaceSubtle
+    }
+    val actionBg = when {
+        isResting -> studio.success
+        isFocusing -> if (studio.isDark) studio.terracotta else lerp(studio.terracotta, colors.onSurface, 0.15f)
+        else -> studio.terracotta.copy(alpha = if (studio.isDark) 0.16f else 0.11f)
+    }
+    val actionFg = when {
+        r != null -> if (studio.isDark) Color(0xFF171715) else Color.White
+        else -> lerp(studio.terracotta, colors.onSurface, if (studio.isDark) 0.28f else 0.24f)
+    }
+    val actionBorder = if (r == null) {
+        BorderStroke(0.5.dp, studio.terracotta.copy(alpha = if (studio.isDark) 0.34f else 0.28f))
+    } else null
+    val statusText = when {
+        isResting -> if (total > 0) "今日 ${duration(total)}" else "未限应用"
+        r != null -> b.status(now)
+        total > 0 -> "今日 ${duration(total)}"
+        else -> "未开始"
+    }
+    val statusIsWarning = r != null && statusText in setOf("缺权限", "未开启或已暂停")
+    val progress = if (r != null && !r.countingUp && r.endsAt > r.startedAt) {
+        ((now - r.startedAt).toFloat() / (r.endsAt - r.startedAt).toFloat()).coerceIn(0f, 1f)
+    } else null
 
-    Panel {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Column(
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.surface,
+        contentColor = colors.onSurface,
+        border = BorderStroke(0.5.dp, cardBorder),
+        shadowElevation = 0.dp,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(enabled = canOpen, role = Role.Button, onClickLabel = "查看专注统计") { open?.invoke() },
-                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(enabled = canOpen, role = Role.Button, onClickLabel = "查看专注统计") { open?.invoke() },
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(dotColor),
-                    )
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (r != null && !r.resting) studio.terracotta else colors.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(badgeBg),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (isResting) Icons.Rounded.Coffee else Icons.Rounded.Timer,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (r != null) accent else colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (!private) {
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = when {
+                                    statusIsWarning -> studio.warning
+                                    r != null -> colors.onSurfaceVariant
+                                    total > 0 -> colors.onSurfaceVariant
+                                    else -> colors.onSurfaceVariant.copy(alpha = 0.85f)
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                     if (canOpen) {
                         Icon(
                             Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                             contentDescription = "专注统计与规则",
-                            tint = colors.onSurfaceVariant,
+                            tint = colors.onSurfaceVariant.copy(alpha = 0.72f),
                             modifier = Modifier.size(18.dp),
                         )
                     }
                 }
-                if (!private) {
-                    val subtitle = when {
-                        r != null -> b.status(now)
-                        total > 0 -> "今日 ${duration(total)}"
-                        else -> "未开始"
+
+                if (canOpen) {
+                    Box(
+                        modifier = Modifier
+                            .width(0.5.dp)
+                            .height(22.dp)
+                            .background(colors.outlineVariant),
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = actionBg,
+                    contentColor = actionFg,
+                    border = actionBorder,
+                    modifier = Modifier
+                        .heightIn(min = 34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button) { TodoHaptics.confirm(view); dialog = true },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        FocusGlyph(r != null, actionFg, size = 13.dp)
+                        Text(
+                            text = if (r == null) "开始" else countdown(if (r.minutes == null) now - r.startedAt else r.endsAt - now + 999),
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.SemiBold,
+                            color = actionFg,
+                            maxLines = 1,
+                        )
                     }
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        color = if (r != null) colors.onSurface else colors.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                }
+            }
+
+            if (progress != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp)
+                        .background(accent.copy(alpha = if (studio.isDark) 0.16f else 0.12f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress)
+                            .height(2.5.dp)
+                            .background(accent),
                     )
                 }
             }
 
-            Button(
-                onClick = { TodoHaptics.confirm(view); dialog = true },
-                shape = RoundedCornerShape(999.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = when {
-                        r == null -> colors.primary
-                        r.resting -> studio.success
-                        else -> studio.terracotta
-                    },
-                    contentColor = if (r == null) colors.onPrimary else Color.White,
-                ),
-            ) {
-                FocusGlyph(r != null, LocalContentColor.current)
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    text = if (r == null) "开始" else countdown(if (r.minutes == null) now - r.startedAt else r.endsAt - now + 999),
-                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                )
-            }
-        }
-
-        val done = b.finish
-        AnimatedVisibility(!private && r == null && done != null && latest?.id == done.id) {
-            if (done != null && latest != null) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = studio.surfaceSubtle,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            val done = b.finish
+            AnimatedVisibility(!private && r == null && done != null && latest?.id == done.id) {
+                if (done != null && latest != null) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
                         ) {
-                            Text(
-                                text = "本次 ${duration((latest.endedAt ?: latest.endsAt) - latest.startedAt)}",
-                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                fontWeight = FontWeight.Medium,
-                                color = colors.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (done.points > 0) {
-                                StatusPill("+${done.points} 分", accent = studio.success)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "本次 ${duration((latest.endedAt ?: latest.endsAt) - latest.startedAt)}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (done.points > 0) {
+                                    StatusPill("+${done.points} 分", accent = studio.success)
+                                }
                             }
-                        }
-                        Actions {
-                            FilledTonalButton(
-                                onClick = { repo.start(5, false, true) },
-                                shape = RoundedCornerShape(999.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            ) { Text("休息 5 分") }
-                            FilledTonalButton(
-                                onClick = { repo.start(b.prefs.minutes, b.prefs.restrict) },
-                                shape = RoundedCornerShape(999.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            ) { Text("再来一轮") }
-                            TextButton(onClick = repo::dismiss) { Text("收起") }
+                            Actions {
+                                FocusActionChip("休息 5 分", tonal = true) { repo.start(5, false, true) }
+                                FocusActionChip("再来一轮", tonal = true) { repo.start(b.prefs.minutes, b.prefs.restrict) }
+                                FocusActionChip("收起", tonal = false) { repo.dismiss() }
+                            }
                         }
                     }
                 }
@@ -429,7 +526,11 @@ internal fun FocusRepository.syncLabel(now: Long): String {
                             MetricTile("本月", duration(month), Modifier.weight(1f))
                         }
                     }
-                    Toggle("同时限制娱乐应用", restrict) { restrict = it }
+                    Toggle(
+                        "同时限制娱乐应用",
+                        restrict,
+                        tooltip = "正计时满 12 小时自动解除本轮手机限制。",
+                    ) { restrict = it }
                     val needsSetup = restrict && (
                         !b.prefs.guardActive(b.data.settings, now) ||
                             !repo.permissions.value.ready ||
@@ -474,7 +575,6 @@ internal fun FocusRepository.syncLabel(now: Long): String {
                             shape = RoundedCornerShape(12.dp),
                         ) { Text("开始") }
                     }
-                    Note("正计时满 12 小时自动解除本轮手机限制。")
                 } else {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -545,4 +645,35 @@ internal fun FocusRepository.syncLabel(now: Long): String {
         confirmButton = { TextButton({ dialog = false }) { Text("收起") } },
         dismissButton = { if (canOpen) TextButton({ dialog = false; open() }) { Text("统计与规则") } },
     )
+}
+
+@Composable private fun FocusActionChip(
+    label: String,
+    tonal: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val studio = MaterialTheme.studioColors
+    Surface(
+        shape = RoundedCornerShape(9.dp),
+        color = if (tonal) studio.surfaceSubtle else Color.Transparent,
+        contentColor = if (tonal) colors.onSurface else colors.onSurfaceVariant,
+        border = if (tonal) BorderStroke(0.5.dp, colors.outlineVariant) else null,
+        modifier = Modifier
+            .heightIn(min = 32.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .clickable(role = Role.Button, onClick = onClick),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (tonal) FontWeight.Medium else FontWeight.Normal,
+                maxLines = 1,
+            )
+        }
+    }
 }

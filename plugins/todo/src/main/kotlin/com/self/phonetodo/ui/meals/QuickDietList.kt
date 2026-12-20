@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,7 +33,7 @@ import com.self.phonetodo.data.newDietId
 import com.self.phonetodo.domain.personalAmount
 import com.self.phonetodo.model.*
 import com.self.phonetodo.ui.components.TodoPageLayout
-import com.self.phonetodo.ui.theme.warmStudioTextFieldColors
+import com.self.phonetodo.ui.theme.studioColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -109,105 +110,215 @@ internal fun QuickDietList(page: MealPage, ui: DietWorkspace, bottom: Dp) {
             delay(24)
         }
     }
-    Column(Modifier.fillMaxSize().imePadding().padding(TodoPageLayout.padding(bottom)),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (!notice) Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { DietSearch("搜索${page.label}", query) { query = it } }
-            TextButton({ ui.open("manuals") }) { Text("手册原文") }
+    val studio = MaterialTheme.studioColors
+    Column(
+        Modifier.fillMaxSize().imePadding().padding(TodoPageLayout.padding(bottom)),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (!notice) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(Modifier.weight(1f)) { DietSearch("搜索${page.label}", query) { query = it } }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = studio.surfaceSubtle,
+                    contentColor = colors.onSurface,
+                    border = BorderStroke(0.5.dp, colors.outlineVariant),
+                    modifier = Modifier
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button) { ui.open("manuals") },
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                    ) {
+                        Text(
+                            text = "手册原文",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
         }
-        QuickEntry(page, null, ::save)
-        if (!notice) DietHint("单餐安全量由你填写，纯数字默认克")
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            QuickEntry(page, null, ::save)
+            if (!notice) {
+                Text(
+                    text = "纯数字默认克",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 2.dp),
+                )
+            }
+        }
         val undo = pending.filter { it.kind == kind }
         if (undo.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(undo, key = { it.id }) { entry ->
-                    FilledTonalButton({ ui.attempt { ui.repo.undo(entry) } }, contentPadding = PaddingValues(horizontal = 12.dp)) {
-                        Text(entry.name, Modifier.widthIn(max = 108.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("  撤销", color = colors.primary)
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = colors.primaryContainer,
+                        contentColor = colors.onPrimaryContainer,
+                        modifier = Modifier
+                            .heightIn(min = 32.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable(role = Role.Button) { ui.attempt { ui.repo.undo(entry) } },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                entry.name,
+                                Modifier.widthIn(max = 108.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                "  撤销",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.primary,
+                            )
+                        }
                     }
                 }
             }
         }
-        if (rows.isEmpty()) Text(
-            if (query.isNotBlank()) "没有匹配结果" else if (notice) "在这里写下短句，拍餐时一起查看。" else "在上方添加${page.label}",
-            Modifier.padding(vertical = 16.dp), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
-        )
-        // Keep the gesture on the list so that the initial row may scroll off screen.
-        val reorder = if (!notice || editing != null) Modifier else Modifier.pointerInput(ids) {
-            awaitEachGesture {
-                val start = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                if (start.position.x > 44.dp.toPx()) return@awaitEachGesture
-                val item = list.layoutInfo.visibleItemsInfo.find {
-                    start.position.y.toInt() in it.offset until it.offset + it.size
-                } ?: return@awaitEachGesture
-                val id = ids.getOrNull(item.index) ?: return@awaitEachGesture
-                // Claim a vertical drag on the handle before the lazy list consumes touch slop.
-                // Ordinary rows retain native scrolling and horizontal swipe-to-delete.
-                try {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        if (event.changes.size != 1) break
-                        val change = event.changes.first()
-                        if (change.id != start.id || change.isConsumed) break
-                        if (!change.pressed) {
-                            if (drag == id) {
-                                change.consume()
-                                val end = list.layoutInfo.visibleItemsInfo.minByOrNull {
-                                    abs(it.offset + it.size / 2 - change.position.y)
-                                }?.index ?: target
-                                move(id, end)
-                            }
-                            break
-                        }
-                        if (drag == null) {
-                            val shift = change.position - start.position
-                            if (abs(shift.x) > viewConfiguration.touchSlop && abs(shift.x) > abs(shift.y)) break
-                            if (abs(shift.y) < viewConfiguration.touchSlop) continue
-                            target = item.index
-                            drag = id
-                        }
-                        y = change.position.y
-                        change.consume()
-                    }
-                } finally { drag = null }
+        if (rows.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = colors.surface,
+                contentColor = colors.onSurfaceVariant,
+                border = BorderStroke(0.5.dp, colors.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = if (query.isNotBlank()) "没有匹配结果" else if (notice) "在这里写下短句，拍餐时一起查看。" else "在上方添加${page.label}",
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
-        }
-        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)
-            .clip(RoundedCornerShape(16.dp)).then(reorder), state = list) {
-            itemsIndexed(rows, key = { _, row -> row.id }) { index, row ->
-                val editingRow = editing?.takeIf { it.id == row.id }
-                if (editingRow != null) {
-                    QuickEntry(page, editingRow, ::save)
-                    TextButton({ editing = null; focus.clearFocus() }) { Text("取消编辑") }
-                } else {
-                    val name = if (row is DietItem) row.name else (row as DietNotice).text
-                    fun remove() = ui.attempt { ui.repo.deferDelete(row) }
-                    SwipeRow(row, ::remove) {
-                        if (drag != null && index == target) HorizontalDivider(thickness = 2.dp, color = colors.primary)
-                        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                            .background(if (drag == row.id) colors.primaryContainer else colors.surface),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            if (notice) Box(Modifier.size(42.dp).semantics {
-                                customActions = buildList {
-                                    if (index > 0) add(CustomAccessibilityAction("上移") { move(row.id, index - 1); true })
-                                    if (index < rows.lastIndex) add(CustomAccessibilityAction("下移") { move(row.id, index + 1); true })
+        } else {
+            // Keep the gesture on the list so that the initial row may scroll off screen.
+            val reorder = if (!notice || editing != null) Modifier else Modifier.pointerInput(ids) {
+                awaitEachGesture {
+                    val start = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (start.position.x > 44.dp.toPx()) return@awaitEachGesture
+                    val item = list.layoutInfo.visibleItemsInfo.find {
+                        start.position.y.toInt() in it.offset until it.offset + it.size
+                    } ?: return@awaitEachGesture
+                    val id = ids.getOrNull(item.index) ?: return@awaitEachGesture
+                    // Claim a vertical drag on the handle before the lazy list consumes touch slop.
+                    // Ordinary rows retain native scrolling and horizontal swipe-to-delete.
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.changes.size != 1) break
+                            val change = event.changes.first()
+                            if (change.id != start.id || change.isConsumed) break
+                            if (!change.pressed) {
+                                if (drag == id) {
+                                    change.consume()
+                                    val end = list.layoutInfo.visibleItemsInfo.minByOrNull {
+                                        abs(it.offset + it.size / 2 - change.position.y)
+                                    }?.index ?: target
+                                    move(id, end)
                                 }
-                            }, contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.DragHandle, "拖动排序", tint = colors.onSurfaceVariant)
+                                break
                             }
-                            Row(Modifier.weight(1f).clickable { editing = row }.heightIn(min = 48.dp)
-                                .padding(horizontal = 6.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                                if (row is DietItem) Text(row.safeAmount, Modifier.weight(1f),
-                                    color = colors.primary, textAlign = TextAlign.End, style = MaterialTheme.typography.bodyMedium)
+                            if (drag == null) {
+                                val shift = change.position - start.position
+                                if (abs(shift.x) > viewConfiguration.touchSlop && abs(shift.x) > abs(shift.y)) break
+                                if (abs(shift.y) < viewConfiguration.touchSlop) continue
+                                target = item.index
+                                drag = id
                             }
-                            IconButton(::remove) {
-                                Icon(Icons.Rounded.DeleteOutline, "删除$name", Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+                            y = change.position.y
+                            change.consume()
+                        }
+                    } finally { drag = null }
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = colors.surface,
+                contentColor = colors.onSurface,
+                border = BorderStroke(0.5.dp, colors.outlineVariant),
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+            ) {
+                LazyColumn(Modifier.fillMaxWidth().then(reorder), state = list) {
+                    itemsIndexed(rows, key = { _, row -> row.id }) { index, row ->
+                        val editingRow = editing?.takeIf { it.id == row.id }
+                        if (editingRow != null) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(studio.surfaceSubtle)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                QuickEntry(page, editingRow, ::save, onCancel = { editing = null; focus.clearFocus() })
                             }
+                        } else {
+                            val name = if (row is DietItem) row.name else (row as DietNotice).text
+                            fun remove() = ui.attempt { ui.repo.deferDelete(row) }
+                            SwipeRow(row, ::remove) {
+                                if (drag != null && index == target) HorizontalDivider(thickness = 2.dp, color = colors.primary)
+                                Row(
+                                    Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                                        .background(if (drag == row.id) colors.primaryContainer else colors.surface)
+                                        .padding(start = if (notice) 2.dp else 14.dp, end = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (notice) Box(Modifier.size(38.dp).semantics {
+                                        customActions = buildList {
+                                            if (index > 0) add(CustomAccessibilityAction("上移") { move(row.id, index - 1); true })
+                                            if (index < rows.lastIndex) add(CustomAccessibilityAction("下移") { move(row.id, index + 1); true })
+                                        }
+                                    }, contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.DragHandle, "拖动排序", Modifier.size(18.dp), tint = colors.onSurfaceVariant)
+                                    }
+                                    Row(
+                                        Modifier.weight(1f).clickable { editing = row }.heightIn(min = 42.dp)
+                                            .padding(horizontal = if (notice) 4.dp else 0.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+                                        if (row is DietItem && row.safeAmount.isNotBlank()) {
+                                            Text(
+                                                row.safeAmount,
+                                                Modifier.widthIn(max = 128.dp),
+                                                color = colors.primary,
+                                                textAlign = TextAlign.End,
+                                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                            )
+                                        }
+                                    }
+                                    IconButton(::remove, modifier = Modifier.size(34.dp)) {
+                                        Icon(Icons.Rounded.DeleteOutline, "删除$name", Modifier.size(18.dp), tint = colors.onSurfaceVariant.copy(alpha = 0.78f))
+                                    }
+                                }
+                            }
+                        }
+                        if (index != rows.lastIndex) {
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = colors.outlineVariant,
+                                modifier = Modifier.padding(start = if (notice) 40.dp else 14.dp, end = 12.dp),
+                            )
                         }
                     }
                 }
-                if (index != rows.lastIndex) HorizontalDivider(thickness = 0.5.dp)
             }
         }
     }
@@ -238,8 +349,10 @@ private fun SwipeRow(row: DietEntity, remove: () -> Unit, content: @Composable C
 
 @Composable
 private fun QuickEntry(
-    page: MealPage, original: DietEntity?,
+    page: MealPage,
+    original: DietEntity?,
     save: (DietEntity?, String, String, () -> Unit) -> Unit,
+    onCancel: (() -> Unit)? = null,
 ) {
     val notice = page == MealPage.NOTICES
     val first = remember { FocusRequester() }
@@ -254,19 +367,41 @@ private fun QuickEntry(
     }
     LaunchedEffect(original?.id) { if (original != null) first.requestFocus() }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        @Composable fun Field(value: String, label: String, requester: FocusRequester, last: Boolean, set: (String) -> Unit) {
-            OutlinedTextField(value, set, Modifier.weight(1f).focusRequester(requester),
-                label = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelMedium) },
-                singleLine = true, textStyle = MaterialTheme.typography.bodyMedium, colors = warmStudioTextFieldColors(),
-                shape = RoundedCornerShape(12.dp),
-                keyboardOptions = KeyboardOptions(imeAction = if (last) ImeAction.Done else ImeAction.Next),
-                keyboardActions = KeyboardActions(onNext = { next.requestFocus() }, onDone = { submit() }))
+        CompactDietInput(
+            value = name,
+            onValueChange = { name = it },
+            placeholder = if (notice) "添加注意事项" else "名称",
+            modifier = Modifier.weight(if (notice) 1f else 1.3f),
+            height = 40.dp,
+            focusRequester = first,
+            keyboardOptions = KeyboardOptions(imeAction = if (notice) ImeAction.Done else ImeAction.Next),
+            keyboardActions = KeyboardActions(onNext = { next.requestFocus() }, onDone = { submit() }),
+        )
+        if (!notice) {
+            CompactDietInput(
+                value = quantity,
+                onValueChange = { quantity = it },
+                placeholder = "单餐量",
+                modifier = Modifier.weight(1f),
+                height = 40.dp,
+                focusRequester = next,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+            )
         }
-        Field(name, if (notice) "注意事项" else "名称", first, notice) { name = it }
-        if (!notice) Field(quantity, "单餐量", next, true) { quantity = it }
-        FilledIconButton(::submit, enabled = valid, shape = RoundedCornerShape(12.dp)) {
-            if (original == null) Icon(Icons.Rounded.Add, "添加${page.label}")
-            else Icon(Icons.Rounded.Check, "保存修改")
+        FilledIconButton(
+            onClick = ::submit,
+            enabled = valid,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.size(40.dp),
+        ) {
+            if (original == null) Icon(Icons.Rounded.Add, "添加${page.label}", modifier = Modifier.size(20.dp))
+            else Icon(Icons.Rounded.Check, "保存修改", modifier = Modifier.size(19.dp))
+        }
+        if (onCancel != null) {
+            IconButton(onClick = onCancel, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Rounded.Close, "取消编辑", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }

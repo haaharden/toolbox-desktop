@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -100,11 +101,6 @@ internal fun MealAutoRewardEditorContent(
                     fontWeight = FontWeight.SemiBold,
                     color = colors.onSurface,
                 )
-                Text(
-                    text = "按餐次去重，删餐撤销",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                )
             }
             Switch(
                 checked = enabled,
@@ -137,6 +133,7 @@ internal fun MealAutoRewardEditorContent(
                 onClick = { if (valid) onSave(enabled, parsed) },
                 enabled = valid && dirty,
                 shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.padding(top = 7.dp).height(54.dp),
             ) {
                 Text("保存")
             }
@@ -169,8 +166,8 @@ internal fun FitnessGoalCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             FitnessGoalEditorContent(goal = goal, onSave = onSave)
         }
@@ -324,11 +321,6 @@ internal fun FitnessGoalEditorContent(
                     fontWeight = FontWeight.Medium,
                     color = colors.onSurface,
                 )
-                Text(
-                    text = "周结束后结算，修改不影响历史周",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                )
             }
             Switch(
                 checked = rewardEnabled,
@@ -480,7 +472,6 @@ internal fun FitnessGoalEditorDialog(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("达标自动加分", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                        Text("周结束后结算，不重算历史", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                     }
                     Switch(checked = rewardEnabled, onCheckedChange = { rewardEnabled = it })
                 }

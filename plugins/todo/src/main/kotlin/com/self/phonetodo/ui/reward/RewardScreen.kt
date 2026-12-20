@@ -127,7 +127,7 @@ fun RewardScreen(
             .fillMaxSize()
             .imePadding(),
         contentPadding = TodoPageLayout.padding(bottomPadding, top = TodoPageLayout.top),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // 1. Hero Balance Card
         item(key = "hero_balance") {
@@ -141,8 +141,8 @@ fun RewardScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),

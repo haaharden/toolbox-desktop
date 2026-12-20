@@ -6,6 +6,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -13,9 +16,16 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -32,10 +42,14 @@ internal fun DietPanel(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = if (warning) colors.errorContainer.copy(alpha = 0.25f) else colors.surface,
-        border = BorderStroke(0.75.dp, if (warning) colors.error.copy(alpha = 0.6f) else colors.outlineVariant),
+        border = BorderStroke(0.5.dp, if (warning) colors.error.copy(alpha = 0.5f) else colors.outlineVariant),
         modifier = Modifier.fillMaxWidth().then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)),
     ) {
-        Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+        Column(
+            Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+            content = content,
+        )
     }
 }
 
@@ -69,22 +83,113 @@ internal fun DietField(label: String, value: String, lines: Int = 1, change: (St
 }
 
 @Composable
-internal fun DietSearch(label: String, query: String, change: (String) -> Unit) {
-    OutlinedTextField(
-        query, change, singleLine = true, placeholder = { Text(label, style = MaterialTheme.typography.bodyMedium) },
-        leadingIcon = { Icon(Icons.Rounded.Search, null, Modifier.size(19.dp)) },
-        trailingIcon = if (query.isEmpty()) null else {
-            { IconButton({ change("") }) { Icon(Icons.Rounded.Close, "清除搜索", Modifier.size(18.dp)) } }
+internal fun CompactDietInput(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    height: Dp = 38.dp,
+    focusRequester: FocusRequester? = null,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    val studio = MaterialTheme.studioColors
+    var focused by remember { mutableStateOf(false) }
+    val fieldMod = Modifier
+        .fillMaxWidth()
+        .heightIn(min = height)
+        .onFocusChanged { focused = it.isFocused }
+        .semantics { contentDescription = placeholder }
+        .let { if (focusRequester != null) it.focusRequester(focusRequester) else it }
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+        cursorBrush = SolidColor(colors.primary),
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        modifier = modifier.then(fieldMod),
+        decorationBox = { innerTextField ->
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = studio.surfaceSubtle,
+                border = BorderStroke(
+                    width = if (focused) 1.dp else 0.5.dp,
+                    color = if (focused) colors.primary else colors.outlineVariant,
+                ),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = height)
+                        .padding(
+                            start = if (leadingIcon != null) 9.dp else 10.dp,
+                            end = if (trailingIcon != null) 2.dp else 10.dp,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    leadingIcon?.invoke()
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (value.isEmpty()) {
+                            Text(
+                                text = placeholder,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant.copy(alpha = 0.78f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        innerTextField()
+                    }
+                    trailingIcon?.invoke()
+                }
+            }
         },
-        colors = warmStudioTextFieldColors(), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+internal fun DietSearch(label: String, query: String, change: (String) -> Unit) {
+    CompactDietInput(
+        value = query,
+        onValueChange = change,
+        placeholder = label,
+        modifier = Modifier.fillMaxWidth(),
+        height = 38.dp,
+        leadingIcon = {
+            Icon(
+                Icons.Rounded.Search,
+                null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
+        },
+        trailingIcon = if (query.isEmpty()) null else {
+            {
+                IconButton(onClick = { change("") }, modifier = Modifier.size(30.dp)) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        "清除搜索",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+        },
     )
 }
 
 @Composable
 internal fun FavoriteButton(selected: Boolean, toggle: () -> Unit) {
-    IconButton(toggle) {
+    IconButton(toggle, modifier = Modifier.size(32.dp)) {
         Icon(if (selected) Icons.Rounded.Star else Icons.Rounded.StarOutline,
             if (selected) "取消收藏" else "收藏",
+            modifier = Modifier.size(19.dp),
             tint = if (selected) MaterialTheme.studioColors.terracotta else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

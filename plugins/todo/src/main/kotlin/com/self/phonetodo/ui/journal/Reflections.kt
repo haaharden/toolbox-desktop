@@ -185,7 +185,7 @@ internal fun ReflectionInput(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
@@ -273,102 +273,87 @@ internal fun ReflectionInput(
                     if (serialized == saved) drafts.remove(draftKey) else drafts[draftKey] = serialized
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (showFreeText) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = studio.surfaceSubtle,
-                            border = BorderStroke(0.5.dp, colors.outlineVariant),
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = "原有记录（未分栏）",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = colors.onSurfaceVariant,
-                                )
-                                OutlinedTextField(
-                                    value = structured.freeText,
-                                    onValueChange = { nextFree ->
-                                        commitStructured(structured.copy(freeText = nextFree))
-                                    },
-                                    readOnly = readOnly,
-                                    placeholder = { Text("历史未分栏记录…") },
-                                    colors = warmStudioTextFieldColors(),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth().keepEditorVisible(),
-                                    minLines = 1,
-                                    maxLines = 4,
-                                )
-                            }
+                            Text(
+                                text = "原有记录（未分栏）",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.onSurfaceVariant,
+                            )
+                            OutlinedTextField(
+                                value = structured.freeText,
+                                onValueChange = { nextFree ->
+                                    commitStructured(structured.copy(freeText = nextFree))
+                                },
+                                readOnly = readOnly,
+                                placeholder = { Text("历史未分栏记录…") },
+                                colors = warmStudioTextFieldColors(),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().keepEditorVisible(),
+                                minLines = 1,
+                                maxLines = 4,
+                            )
+                        }
+                        if (allSubSections.isNotEmpty()) {
+                            HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
                         }
                     }
 
-                    allSubSections.forEach { heading ->
+                    allSubSections.forEachIndexed { idx, heading ->
+                        if (idx > 0) {
+                            HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
+                        }
                         val sectionValue = structured.sections[heading].orEmpty()
                         val filled = sectionValue.isNotBlank()
                         val isLegacySection = heading !in subTopics
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = studio.surfaceSubtle,
-                            border = BorderStroke(
-                                width = 0.5.dp,
-                                color = if (filled) studio.success.copy(alpha = 0.35f) else colors.outlineVariant,
-                            ),
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(if (filled) studio.success else colors.outlineVariant),
-                                    )
-                                    Text(
-                                        text = heading,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = colors.onSurface,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (isLegacySection) {
-                                        Text(
-                                            text = "历史子主题",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = colors.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                                OutlinedTextField(
-                                    value = sectionValue,
-                                    onValueChange = { nextVal ->
-                                        val nextMap = structured.sections.toMutableMap().apply { put(heading, nextVal) }
-                                        commitStructured(structured.copy(sections = nextMap))
-                                    },
-                                    readOnly = readOnly,
-                                    placeholder = { Text("写下关于「$heading」的复盘…") },
-                                    colors = warmStudioTextFieldColors(),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth().keepEditorVisible(),
-                                    minLines = 1,
-                                    maxLines = 5,
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (filled) studio.success else colors.outlineVariant),
                                 )
+                                Text(
+                                    text = heading,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (isLegacySection) {
+                                    Text(
+                                        text = "历史子主题",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.onSurfaceVariant,
+                                    )
+                                }
                             }
+                            OutlinedTextField(
+                                value = sectionValue,
+                                onValueChange = { nextVal ->
+                                    val nextMap = structured.sections.toMutableMap().apply { put(heading, nextVal) }
+                                    commitStructured(structured.copy(sections = nextMap))
+                                },
+                                readOnly = readOnly,
+                                placeholder = { Text("写下关于「$heading」的复盘…") },
+                                colors = warmStudioTextFieldColors(),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().keepEditorVisible(),
+                                minLines = 1,
+                                maxLines = 5,
+                            )
                         }
                     }
                 }

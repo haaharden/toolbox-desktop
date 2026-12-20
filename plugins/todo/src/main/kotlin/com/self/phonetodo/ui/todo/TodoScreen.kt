@@ -316,7 +316,7 @@ internal fun TodoScreen(
                 state = pageListState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = TodoPageLayout.padding(bottomPadding, top = TodoPageLayout.top),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(TodoPageLayout.gap),
             ) {
                 if (page == 0) {
                     item(key = "today_compact_bar") {

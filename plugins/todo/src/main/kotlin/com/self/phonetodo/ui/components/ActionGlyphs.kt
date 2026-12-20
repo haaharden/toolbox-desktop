@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.self.toolbox.coreui.GlyphCanvas
 import com.self.toolbox.coreui.drawTick
@@ -42,10 +43,10 @@ internal fun AddGlyph(
 }
 
 @Composable
-internal fun FocusGlyph(running: Boolean, tint: Color) {
+internal fun FocusGlyph(running: Boolean, tint: Color, size: Dp = 16.dp) {
     // The timer stops and records a session. Its destination is a square, never a pause symbol.
     val progress by animateFloatAsState(if (running) 1f else 0f, tween(220), label = "focus")
-    GlyphCanvas(Modifier.size(16.dp)) {
+    GlyphCanvas(Modifier.size(size)) {
         val p = progress
         val left = 6f
         val right = 20f - 2f * p

@@ -49,6 +49,7 @@ import com.self.phonetodo.domain.WeeklyExerciseProgress
 import com.self.phonetodo.model.BreathSeverityLevel
 import com.self.phonetodo.model.JournalEntry
 import com.self.phonetodo.model.ReflectionTopic
+import com.self.phonetodo.ui.components.InfoHintButton
 import com.self.phonetodo.ui.components.TodoHaptics
 import com.self.phonetodo.ui.components.applePress
 import com.self.phonetodo.ui.theme.studioColors
@@ -161,8 +162,8 @@ internal fun DailyReflectionCheckinCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // Header + completion status pill
             Row(
@@ -371,13 +372,19 @@ internal fun DailyReflectionCheckinCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = "力量训练（每天最多计 1 次）",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.onSurface,
+                    Row(
                         modifier = Modifier.weight(1f),
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "力量训练",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.onSurface,
+                        )
+                        InfoHintButton("每天最多计 1 次")
+                    }
                     Text(
                         text = when (strengthDone) {
                             null -> "未填"
@@ -429,8 +436,7 @@ internal fun DailyReflectionCheckinCard(
             if (!readOnly && !missingTopicNotice.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = studio.terracotta.copy(alpha = if (studio.isDark) 0.18f else 0.10f),
-                    border = BorderStroke(0.5.dp, studio.terracotta.copy(alpha = 0.45f)),
+                    color = studio.terracotta.copy(alpha = if (studio.isDark) 0.16f else 0.09f),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -538,7 +544,6 @@ internal fun WeeklyExerciseProgressBox(
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = studio.surfaceSubtle,
-        border = BorderStroke(0.5.dp, colors.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -660,7 +665,7 @@ internal fun HomeWeeklyExerciseStrip(
     val studio = MaterialTheme.studioColors
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = colors.surface,
         contentColor = colors.onSurface,
         border = BorderStroke(0.5.dp, colors.outlineVariant),
@@ -674,8 +679,8 @@ internal fun HomeWeeklyExerciseStrip(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = 13.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -734,7 +739,7 @@ private fun CompactProgressTag(text: String, met: Boolean) {
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
     Surface(
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(999.dp),
         color = if (met) studio.success.copy(alpha = if (studio.isDark) 0.18f else 0.11f) else studio.surfaceSubtle,
         contentColor = if (met) studio.success else colors.onSurfaceVariant,
     ) {
@@ -742,7 +747,7 @@ private fun CompactProgressTag(text: String, met: Boolean) {
             text = text,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = if (met) FontWeight.SemiBold else FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }
 }

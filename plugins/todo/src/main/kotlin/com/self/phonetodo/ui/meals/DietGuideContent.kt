@@ -25,7 +25,6 @@ import androidx.compose.ui.unit.dp
 import com.self.phonetodo.model.*
 import com.self.phonetodo.ui.components.TodoHaptics
 import com.self.phonetodo.ui.theme.studioColors
-import com.self.phonetodo.ui.theme.warmStudioTextFieldColors
 
 internal val INGREDIENT_PRESETS = listOf("主食", "蛋白", "蔬菜", "水果", "饮品")
 internal val SEASONING_PRESETS = listOf("油类", "基础咸鲜", "香料/葱姜", "酱汁")
@@ -132,7 +131,7 @@ internal fun LazyListScope.dietMinefieldItems(
 
     item(key = "diet_minefield_filters") {
         val colors = MaterialTheme.colorScheme
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -145,19 +144,7 @@ internal fun LazyListScope.dietMinefieldItems(
                 Spacer(Modifier.width(4.dp))
                 DietPillChip("+ 详细记录", false, { onOpenItemEditor(null, "minefield") })
             }
-            OutlinedTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                placeholder = { Text("搜索雷区、反应、替代方案…", style = MaterialTheme.typography.bodySmall) },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                trailingIcon = if (query.isNotEmpty()) {
-                    { IconButton(onClick = { onQueryChange("") }) { Icon(Icons.Rounded.Close, contentDescription = "清除", modifier = Modifier.size(16.dp)) } }
-                } else null,
-                colors = warmStudioTextFieldColors(),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            DietSearch("搜索雷区、反应、替代方案…", query, onQueryChange)
         }
     }
 
@@ -194,34 +181,30 @@ private fun QuickMinefieldAddCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = colors.surface,
-        border = BorderStroke(0.75.dp, colors.error.copy(alpha = 0.35f)),
+        border = BorderStroke(0.5.dp, colors.error.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            OutlinedTextField(
+            CompactDietInput(
                 value = name,
                 onValueChange = { name = it },
-                singleLine = true,
-                placeholder = { Text("快速记雷区（如：大白菜、深色酱油）…", style = MaterialTheme.typography.bodySmall) },
+                placeholder = "快速记雷区（如：大白菜、深色酱油）…",
+                height = 38.dp,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                colors = warmStudioTextFieldColors(),
-                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
+            CompactDietInput(
                 value = reaction,
                 onValueChange = { reaction = it },
-                singleLine = true,
-                placeholder = { Text("反应或备注（可选）", style = MaterialTheme.typography.bodySmall) },
+                placeholder = "反应或备注（可选）",
+                height = 38.dp,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { submit() }),
-                colors = warmStudioTextFieldColors(),
-                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(
@@ -235,9 +218,10 @@ private fun QuickMinefieldAddCard(
                 Button(
                     onClick = { submit() },
                     enabled = name.trim().isNotEmpty(),
+                    shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    modifier = Modifier.height(34.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.height(32.dp),
                 ) {
                     Text("记入雷区", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                 }
@@ -250,7 +234,7 @@ private fun QuickMinefieldAddCard(
 internal fun DietEmptyCard(message: String) {
     val colors = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         color = colors.surface,
         border = BorderStroke(0.5.dp, colors.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
@@ -274,14 +258,14 @@ private fun MinefieldCard(item: DietItem, onClick: () -> Unit) {
         else -> colors.onSurfaceVariant
     }
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = colors.surface,
         border = BorderStroke(0.5.dp, if (item.severity == "high") colors.error.copy(alpha = 0.35f) else colors.outlineVariant),
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 11.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

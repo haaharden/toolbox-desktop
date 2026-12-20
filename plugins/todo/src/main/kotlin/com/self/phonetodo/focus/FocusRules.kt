@@ -20,6 +20,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.self.phonetodo.data.label
 import com.self.phonetodo.domain.focus.*
+import com.self.phonetodo.ui.components.InfoHintButton
 import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import com.self.phonetodo.ui.theme.studioColors
 import com.self.phonetodo.ui.theme.warmStudioFilterChipBorder
@@ -52,9 +53,7 @@ import kotlinx.coroutines.withContext
     ) {
         item {
             val guardOn = b.data.settings.guardEnabled || p.guard
-            Panel("统计与防沉迷") {
-                // Keep essential privacy & permission boundary concise.
-                Note("只用包名与时间，不读聊天、网址或截图；拒绝授权仍可计时。")
+            Panel("统计与防沉迷", tooltip = "只用包名与时间，不读聊天、网址或截图；拒绝授权仍可计时。") {
                 Toggle("本机应用统计", p.collect) { value ->
                     if (!value && guardOn) repo.setGlobalGuard(false)
                     repo.preferences { it.copy(collect = value, guard = value && it.guard) }
@@ -189,8 +188,7 @@ import kotlinx.coroutines.withContext
         }
         item { GoalPanel(repo, b) }
         item {
-            Panel("私人云同步") {
-                Note("以下开关仅影响后续上传，已上传历史保留。")
+            Panel("私人云同步", tooltip = "以下开关仅影响后续上传，已上传历史保留。") {
                 Toggle("每日手机汇总", p.share) { value -> repo.preferences { it.copy(share = value, shareApps = value && it.shareApps) } }
                 if (p.share) Toggle("包含应用名与排行", p.shareApps) { value -> repo.preferences { it.copy(shareApps = value) } }
                 StatusPill(repo.syncLabel(now))
@@ -275,9 +273,23 @@ import kotlinx.coroutines.withContext
     }
 }
 
-@Composable private fun Counter(label: String, value: Int, range: IntRange, step: Int = 1, set: (Int) -> Unit) {
+@Composable private fun Counter(
+    label: String,
+    value: Int,
+    range: IntRange,
+    step: Int = 1,
+    tooltip: String? = null,
+    set: (Int) -> Unit,
+) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+        Row(
+            Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(label, style = MaterialTheme.typography.bodySmall)
+            if (!tooltip.isNullOrBlank()) InfoHintButton(tooltip)
+        }
         TextButton({ set(value - step) }, enabled = value - step in range) { Text("−") }
         Text(value.toString(), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Medium)
         TextButton({ set(value + step) }, enabled = value + step in range) { Text("＋") }
@@ -310,9 +322,13 @@ import kotlinx.coroutines.withContext
                 if (rule.entertainment) {
                     Toggle("日常打开提醒", rule.daily) { rule = rule.copy(daily = it) }
                     Toggle("专注期加强提醒", rule.focus) { rule = rule.copy(focus = it) }
-                    Counter("冷静秒数", rule.waitSec, 1..60) { rule = rule.copy(waitSec = it) }
+                    Counter(
+                        "冷静秒数",
+                        rule.waitSec,
+                        1..60,
+                        tooltip = "续用依次等 10 秒、20 秒、2 分钟。",
+                    ) { rule = rule.copy(waitSec = it) }
                     NumberField("每日上限（留空不限）", limit, suffix = "分") { limit = it }
-                    Note("续用依次等 10 秒、20 秒、2 分钟。")
                 }
                 TextButton({ done(null) }) { Text("移除规则") }
             }
@@ -377,8 +393,11 @@ private fun inputTime(v: String) = runCatching { LocalTime.parse(v).toSecondOfDa
     var unlock by remember(goals.unlockGoal) { mutableStateOf(goals.unlockGoal?.toString().orEmpty()) }
     var funMin by remember(goals.funGoalMin) { mutableStateOf(goals.funGoalMin?.toString().orEmpty()) }
     Panel("积分与目标") {
-        Toggle("启用专注积分", goals.enabled) { value -> repo.goals { it.copy(enabled = value) } }
-        Note("每 25 分钟 +3，满 2 小时 +5、4 小时 +10；各目标 +5。")
+        Toggle(
+            "启用专注积分",
+            goals.enabled,
+            tooltip = "每 25 分钟 +3，满 2 小时 +5、4 小时 +10；各目标 +5。",
+        ) { value -> repo.goals { it.copy(enabled = value) } }
         NumberField("每日上限 (0–500)", cap, suffix = "分") { cap = it }
         NumberField("安心玩 30 分钟单价 (1–1000)", peaceCost, suffix = "分") { peaceCost = it }
         if (days.size < 7) {
@@ -390,8 +409,11 @@ private fun inputTime(v: String) = runCatching { LocalTime.parse(v).toSecondOfDa
                 Note("日均解锁 $baseU 次 · 娱乐 $baseF 分", Modifier.weight(1f))
                 TextButton({ unlock = (baseU * 9 / 10).toString(); funMin = (baseF * 9 / 10).toString() }) { Text("减 10%") }
             }
-            NumberField("解锁目标（次）", unlock) { unlock = it }
-            Note("启用后不再叠加原两档默认解锁奖。")
+            NumberField(
+                "解锁目标（次）",
+                unlock,
+                tooltip = "启用后不再叠加原两档默认解锁奖。",
+            ) { unlock = it }
             NumberField("娱乐目标（分钟）", funMin) { funMin = it }
             Toggle("睡前保护达标奖", goals.bedtimeGoal) { value -> repo.goals { it.copy(bedtimeGoal = value) } }
         }

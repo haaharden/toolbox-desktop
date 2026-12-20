@@ -7,8 +7,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import com.self.phonetodo.domain.amountText
 import com.self.phonetodo.model.*
+import com.self.phonetodo.ui.components.InfoHintButton
 
 @Composable
 internal fun RecipeEditor(ui: DietWorkspace, original: DietRecipe) {
@@ -51,8 +53,13 @@ internal fun RecipeEditor(ui: DietWorkspace, original: DietRecipe) {
         }
         DietToggle("谨慎", row.safety == "caution") { row = row.copy(safety = if (it) "caution" else "safe") }
         DietToggle("收藏", row.pinned) { row = row.copy(pinned = it) }
-        DietHeading("逐项用料")
-        DietHint("替换项不计入备料与默认记餐。")
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            DietHeading("逐项用料")
+            InfoHintButton("替换项不计入备料与默认记餐。")
+        }
         extra.parts.forEachIndexed { index, part ->
             PartEditor(ui, part, remove = {
                 extra = extra.copy(parts = extra.parts.toMutableList().apply { removeAt(index) })

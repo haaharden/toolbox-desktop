@@ -152,8 +152,8 @@ fun SettingsScreen(
                 .padding(innerPadding)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             SettingsGroup(title = "饮食与运动积分") {
                 MealAutoRewardEditorContent(
@@ -324,7 +324,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                 ) {
-                    Text("15 秒后测试闹钟强提醒 · 点击后锁屏")
+                    Text("15 秒后测试闹钟强提醒")
                 }
             }
 

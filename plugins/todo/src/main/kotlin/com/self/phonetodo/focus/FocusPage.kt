@@ -395,7 +395,6 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
                     }
                 }
                 Text("暂无专注历史", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
-                Note("完成一轮专注后会显示在这里")
             }
         }
         return
@@ -507,8 +506,8 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
             ) {
                 StatusPill(compareUsage(allReports, span, span.before()), accent = MaterialTheme.colorScheme.onSurfaceVariant)
                 StatusPill("完整 ${rows.count { it.complete }} · 缺失 ${span.count - rows.size}")
+                if (rows.any { it.funSec == null }) StatusPill("— 未采集")
             }
-            if (rows.any { it.funSec == null }) Note("— 表示未选娱乐应用或未采集")
         }
     }
 }

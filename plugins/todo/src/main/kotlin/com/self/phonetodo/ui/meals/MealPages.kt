@@ -50,7 +50,7 @@ internal fun MealPageTabs(progress: Float, counts: List<Int>, modifier: Modifier
                             ) {
                                 Row(
                                     Modifier.selectable(active, role = Role.Tab) { select(page.ordinal) }
-                                        .heightIn(min = 36.dp).padding(horizontal = 2.dp),
+                                        .heightIn(min = 32.dp).padding(horizontal = 2.dp),
                                     horizontalArrangement = Arrangement.Center,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
