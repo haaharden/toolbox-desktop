@@ -79,6 +79,11 @@ export function FocusWidget({ state, call }: Props) {
         <FocusGlyph running={start !== null} className="size-3.5" />{label}
         {s && <span role="timer" className="text-[15px] font-semibold tabular-nums">{formatElapsedTime(s.minutes ? remaining : elapsed)}</span>}
       </Button>
+      {start === null && !activeLegacy && <Button tone="quiet" data-start-five-focus
+        className="!min-h-8 !rounded-[8px] !px-2.5 !text-[12px]"
+        onClick={() => { const target = state.docs.todos.todos.find(row => !row.deletedAt && !row.done); if (target) void call('startTodoFive', { id: target.id }) }}>
+        启动 5 分钟
+      </Button>}
       {start !== null && state.focusHudHidden && !rest && <Button tone="quiet" className={quiet}
         onClick={() => void call('showFocusHud').catch(() => {})}><Icon name="eye" />显示浮窗</Button>}
       {start !== null && !rest && <div className="flex flex-wrap gap-1.5">

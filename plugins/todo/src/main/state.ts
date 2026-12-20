@@ -156,7 +156,7 @@ export function sendPlanToTodayTodo(data: Documents['todos'], id: string, now: n
   return { task, reused: false }
 }
 
-const restoredLaterPlanTitles = new Set(['勃勃的项目', 'lx 的课程'])
+const restoredLaterPlanTitles = new Set(['勃勃的项目', 'lx 的课程', 'RB'])
 export function ensureNamedPlansLater(docs: Documents, now: number) {
   let changed = 0
   for (const item of docs.todos.plans) {

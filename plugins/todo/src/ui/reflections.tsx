@@ -20,7 +20,7 @@ import { useWritingDraft, WritingStatus } from './writing'
 
 export const activeTopics = (state: Snapshot) => state.docs.journals.reflectionTopics.filter(topic => live(topic) && !topic.archived)
 const reflectionEntries = (state: Snapshot) => state.docs.journals.entries.filter(row => live(row) && row.topicId !== null)
-const reflectionPointValue = (state: Snapshot, topic: ReflectionTopic) => state.docs.rewards.pointsRules?.reflection.points ?? topic.points
+const reflectionPointValue = (state: Snapshot) => state.docs.rewards.pointsRules?.reflection.points ?? 0
 
 function parsePromptCue(prompt: string) {
   const lines = [...new Set(prompt.split(/\r?\n/).map(line => line.trim()).filter(Boolean))]
@@ -160,7 +160,6 @@ export function ReflectionField({ state, call, topic, date, compact, onEditTopic
       <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
         <h4 className="m-0 min-w-0 flex-1 font-[family-name:var(--tb-display)] text-[13.5px] font-semibold text-[var(--tb-text)] [overflow-wrap:anywhere]">{topic.name}</h4>
         {hasSubTopics && <span className="text-[11px] tabular-nums text-[var(--tb-muted)]">{filledSubCount}/{prompt.subTopics.length}</span>}
-        <PointBadge points={settled?.pointsDelta ?? reflectionPointValue(state, topic)} />
         {filled ? <span className="inline-flex items-center gap-1 rounded-full bg-[var(--tb-success-surface)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--tb-success)]">
           <Icon name="check" className="size-3" />
           {settled ? '已计分' : '已记录'}
@@ -211,7 +210,6 @@ export function ReflectionField({ state, call, topic, date, compact, onEditTopic
         </span>}
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
-        <PointBadge points={settled?.pointsDelta ?? reflectionPointValue(state, topic)} />
         <span className={'inline-flex min-w-[68px] items-center justify-center gap-1 rounded-full px-2 py-[3px] text-[11.5px] leading-none font-medium ' +
           (settled
             ? 'bg-[var(--tb-success-surface)] text-[var(--tb-success)]'
@@ -526,6 +524,7 @@ export function Reflections({ state, call, open, toast, focusTodayTick = 0 }: Vi
       <div className="flex min-w-0 items-center justify-between gap-2 border-0 border-b border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/70 px-3.5 py-3">
         <div className="flex min-w-0 items-center gap-2">
           <h2 className="m-0 font-[family-name:var(--tb-display)] text-[13.5px] font-semibold tracking-[-0.01em] text-[var(--tb-text)]">反思主题</h2>
+          <span className="rounded-full bg-[var(--tb-warm-surface)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--tb-warm)]">统一 +{reflectionPointValue(state)} 分</span>
           <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[2px] text-[11px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{allTopics.length}</span>
         </div>
         <Button tone="quiet" className={quiet} onClick={() => open({ type: 'topic' })}><Icon name="plus" />新建</Button>
@@ -544,7 +543,6 @@ export function Reflections({ state, call, open, toast, focusTodayTick = 0 }: Vi
                 <span className={'min-w-0 flex-1 [overflow-wrap:anywhere] ' + (topic.archived ? 'text-[var(--tb-muted)]' : 'font-medium text-[var(--tb-text)]')}>
                   {topic.name}{topic.archived && <small className="ml-1.5 text-[11px] text-[var(--tb-subtle)]">已归档</small>}
                 </span>
-                <PointBadge points={reflectionPointValue(state, topic)} />
                 <IconButton label={'编辑主题 ' + topic.name} className={'!size-6 !min-h-6 !p-0 ' + reveal} onClick={() => open({ type: 'topic', id: topic.id })}><Icon name="edit" className="size-3.5" /></IconButton>
               </div>
             })}

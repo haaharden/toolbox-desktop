@@ -66,7 +66,7 @@ function MealRewardForm({
     <form
       noValidate
       data-meal-reward-form
-      className={'grid min-w-0 gap-2.5 ' + (compact ? '' : 'rounded-[11px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5')}
+      className={'grid min-w-0 gap-1.5 ' + (compact ? 'h-full content-center' : 'rounded-[11px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5')}
       onSubmit={e => { e.preventDefault(); void save() }}
     >
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
@@ -112,7 +112,7 @@ function MealRewardForm({
               step={1}
               value={pointsText}
               disabled={saving}
-              className="!w-[76px] !py-1 text-center !text-[13px] tabular-nums"
+              className="!w-[62px] !py-1 text-center !text-[13px] tabular-nums"
               onChange={e => { setPointsText(e.currentTarget.value); setError('') }}
             />
             <span>分</span>
@@ -220,7 +220,7 @@ function FitnessGoalForm({
     <form
       noValidate
       data-fitness-goal-form
-      className={'grid min-w-0 gap-3 ' + (compact ? '' : 'rounded-[11px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5')}
+      className={'grid min-w-0 gap-1.5 ' + (compact ? 'h-full content-center' : 'rounded-[11px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5')}
       onSubmit={e => { e.preventDefault(); void save() }}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
@@ -235,7 +235,7 @@ function FitnessGoalForm({
             step={1}
             value={totalMinutesText}
             disabled={saving}
-            className="!w-[82px] !py-1 text-center !text-[13px] tabular-nums"
+            className="!w-[68px] !py-1 text-center !text-[13px] tabular-nums"
             onChange={e => { setTotalMinutesText(e.currentTarget.value); setError('') }}
           />
           <span>分钟</span>
@@ -243,11 +243,11 @@ function FitnessGoalForm({
         <span className="text-[11.5px] text-[var(--tb-muted)]">按每周累计分钟统计</span>
       </div>
 
-      <div className="flex min-w-0 justify-end border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-2.5">
+      <div className={'flex min-w-0 justify-end ' + (compact ? 'pt-0' : 'border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-2.5')}>
         <Button type="submit" tone="primary" data-fitness-goal-save disabled={saving} className="!min-h-7 !px-3 !text-[12px]">保存目标</Button>
       </div>
 
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--tb-muted)]">
+      {!compact && <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--tb-muted)]">
         <span
           data-fitness-goal-meta
           title="仅结算已结束周，改目标不重算历史周"
@@ -256,7 +256,7 @@ function FitnessGoalForm({
           {current.rewardStartWeek ? ` · 生效周 ${current.rewardStartWeek}` : ''}
           {settledCount > 0 ? ` · 已结算 ${settledCount} 周` : ''}
         </span>
-      </div>
+      </div>}
       {error && <p role="alert" data-fitness-goal-error className="m-0 text-[12px] text-[var(--tb-danger)]">{error}</p>}
     </form>
   )
