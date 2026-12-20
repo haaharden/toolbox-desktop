@@ -2,13 +2,13 @@
 
 ## 当前分支状态
 
-原任务的 Windows 候选实现已完成，未发布。待办页已经移除“今日反思”和“本周运动”卡片，反思页仍保留反思入口、晚间提醒、运动记录和历史汇总。每日思考、积分规则、久坐恢复、五分钟启动、统一运动目标、奖励目录、周报、未来规划恢复和可调尺寸窗口均已接入。
+原任务的 Windows 候选实现已完成。正式发布流程已按历史未签名 NSIS 方式生成并上传 `desktop-v0.1.42` 草稿，等待 Android 正式 Release 同步后再发布。待办页已经移除“今日反思”和“本周运动”卡片，反思页仍保留反思入口、晚间提醒、运动记录和历史汇总。每日思考、积分规则、久坐恢复、五分钟启动、统一运动目标、奖励目录、周报、未来规划恢复和可调尺寸窗口均已接入。
 
 积分和运动设置界面已移除无意义的 v1 版本文案。
 
 通知审计已完成稳定键和 host 侧活动通知去重。休息结束优先使用应用内可操作卡，应用内卡不可创建时才走系统通知。Windows 兑换流水已补齐 Android 共享权益元数据，隔离回放覆盖双向 ledger 读取、重复同步和过期恢复，真实双设备与安装包检查仍需协调端统一执行。
 
-原任务完成项包括待办页入口调整、每日思考和积分规则、久坐与专注调度、五分钟启动、统一运动目标、反思指标、奖励目录、跨端解锁写入、周报、未来规划恢复、Windows 可调尺寸窗口、通知去重和 Android 共享权益字段对齐。Windows 代码、隔离测试和契约回放已完成，正式发布尝试已执行但因 Windows 签名证书缺失而停止，未创建 GitHub Release。
+原任务完成项包括待办页入口调整、每日思考和积分规则、久坐与专注调度、五分钟启动、统一运动目标、反思指标、奖励目录、跨端解锁写入、周报、未来规划恢复、Windows 可调尺寸窗口、通知去重和 Android 共享权益字段对齐。Windows 代码、隔离测试和契约回放已完成，正式 Release 草稿已创建并保留为未发布状态。历史正式 Release 明确采用未签名 NSIS，仓库无 Authenticode 恢复步骤；本次不生成、索取或绕过签名材料。
 
 ## 主要改动文件
 
@@ -141,13 +141,14 @@ Android 端需要使用上述 canonical JSON、pointsRules/sync-contract SHA，�
 
 ## 版本建议
 
-当前 Windows 版本是 `0.1.42`。正式 Release URL 为无，`desktop-v0.1.42` 未创建。`npm run dist:win` 已生成本地未签名安装包 `release-next/ToolboxNext-Setup.exe`，SHA-256 为 `666F93B02A5E85D4E23D435CA399ECE8EE9DF88ACE9684C8ACCEDE2C64E61E0E`，大小为 `121989452` 字节；`release-next/latest.yml` 与 blockmap 已生成，但不能发布未签名资产。Android signed APK 仍因缺少 `keystore/keystore.properties` 阻塞。
+当前 Windows 版本是 `0.1.42`。`desktop-v0.1.42` 已创建为 GitHub 草稿 Release，`isDraft=true`、`isPrerelease=false`，待 Android 正式 Release 同步后再发布。`npm run dist:win` 已生成并上传四个历史流程要求的资产：`ToolboxNext-Setup.exe`（121989452 字节，SHA-256 `b96d1ccd99d13a8c03bc3f30684e31a30782636c982fda3c7f12192345dd3be1`）、`latest.yml`、blockmap、`ToolboxNext-Setup.exe.sha256`；GitHub 远端 digest 与本地四个文件逐项一致。安装包按历史正式 Release 流程保持未签名，Android signed APK 仍因缺少 `keystore/keystore.properties` 阻塞。
 
 ## 未测边界
 
 - Android 工作区的 sync-contract、pointsRules、RewardItem 和 entitlement 样本已与 Windows 逐字节一致，四份 SHA 分别为 `AD40507D...`、`36080580...`、`020B1E4D...`、`311B5F...`。
-- 已运行 `npm run dist:win`，但 Windows 安装包未签名（`Get-AuthenticodeSignature release-next/ToolboxNext-Setup.exe` 为 `NotSigned`），所以未创建 `desktop-v0.1.42` Release。真实升级覆盖、安装器签名信任链和 Windows toast 历史仍未测。
+- 已运行 `npm run dist:win`、`npm run test:electron`，并核对 GitHub 草稿四个资产远端 digest。Windows 安装包未签名（`Get-AuthenticodeSignature release-next/ToolboxNext-Setup.exe` 为 `NotSigned`），草稿在 Android 正式 Release 同步前保持未发布；真实升级覆盖、安装器签名信任链和 Windows toast 历史仍未测。
 - 休息结束的应用内卡优先和系统 fallback 有 mock、Electron smoke 覆盖。真实桌面中主窗口可见性、系统托盘通知权限、电话端兑换后电脑端即时解锁仍需协调端或实机验证。
 - 主机 SDK 没有公开主窗口可见性查询。focus、反思和周报已使用稳定通知键和 host 活动去重，真实前后台切换下的卡片优先级仍需实机确认。
 - X、哔哩哔哩和手机解锁统计依赖已有跨端 focus 数据，未连接真实手机数据源。
 - 未在真实 Android/Windows 双设备、离线 Drive 冲突或 OEM 通知权限环境中验证权益即时消费，当前证据是隔离夹具、Windows Electron smoke 和契约字节样本。
+
