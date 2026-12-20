@@ -232,6 +232,16 @@ export class FocusGuard {
       const current = this.state
       if (!current || this.stopped || this.handlingAction) return
       const match = matchGuardWindow(win, current.targets)
+      const activePrompt = this.machine.activePrompt
+      if (activePrompt && this.probe.inspectWindow) {
+        const targetWindow = await this.probe.inspectWindow(activePrompt.hwnd)
+        const targetMatch = matchGuardWindow(targetWindow, current.targets)
+        if (targetMatch?.targetId !== activePrompt.targetId) {
+          this.machine.dismissWithoutPass()
+          this.destroyWindow()
+          return
+        }
+      }
       const decision = this.machine.evaluate(match, {
         now,
         dayKey: localDayKey(now),

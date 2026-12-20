@@ -312,11 +312,11 @@ export function AutoPointsCard({
   const mr = effectiveMealReward({ mealReward })
   const fg = effectiveFitnessGoal({ fitnessGoal })
   return (
-    <Card className="min-w-0" data-auto-points-card>
+    <Card className="min-w-0 !p-3" data-auto-points-card>
       <Section title="自动加分与运动目标">
-        <div className="grid min-w-0 gap-3">
-          <MealRewardForm current={mr} call={call} toast={toast} />
-          <FitnessGoalForm current={fg} settledCount={settledWeeks?.length ?? 0} call={call} toast={toast} />
+        <div className="grid min-w-0 gap-2 @min-[700px]/workspace:grid-cols-2">
+          <MealRewardForm current={mr} call={call} toast={toast} compact />
+          <FitnessGoalForm current={fg} settledCount={settledWeeks?.length ?? 0} call={call} toast={toast} compact />
         </div>
       </Section>
     </Card>

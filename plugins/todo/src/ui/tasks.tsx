@@ -181,12 +181,6 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, sortab
           </span>}
           {plan && !privacyPeek && <span className="max-w-[12rem] truncate rounded-full bg-[var(--tb-surface-2)] px-2 py-[2px] text-[11px] leading-tight text-[var(--tb-muted)]" title={plan}>{plan}</span>}
           <PointBadge points={task.rewardPoints} />
-          {!task.done && !projectedFuture && <Button tone="quiet" data-start-five={task.id} disabled={pending}
-            className="!min-h-6 !rounded-[6px] !px-2 !py-0.5 !text-[11px]" onClick={event => {
-              event.stopPropagation()
-              setPending(true)
-              void call('startTodoFive', { id: task.id }).then(() => toast?.('已开始 5 分钟启动'), () => {}).finally(() => setPending(false))
-            }}>启动 5 分钟</Button>}
           <IconButton label={task.hideable ? '取消可隐藏标记' : '标记为可隐藏'} title=""
             data-todo-hideable aria-pressed={Boolean(task.hideable)} disabled={pending}
             className={'!size-[22px] !rounded-md ' + (task.hideable
@@ -674,22 +668,6 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
       </section>
       {range === 'today' && <aside className="grid min-w-0 gap-3.5">
         <FocusWidget {...{ state, call }} />
-        {startFiveSessions.filter(row => row.status === 'running').map(session => <div key={session.id} data-start-five-running={session.id}
-          className="grid min-w-0 gap-2 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-3.5 py-3">
-          <strong className="text-[13px] text-[var(--tb-text)]">正在启动 5 分钟</strong>
-          <span className="text-[12px] text-[var(--tb-muted)]">坚持到计时结束会自动发启动积分。只有明确选择没能坚持才不会发分。</span>
-          <Button tone="quiet" className="justify-self-start !min-h-7 !px-2.5 !text-[12px]"
-            onClick={() => void call('finishTodoFive', { sessionId: session.id, outcome: 'failed' })}>没能坚持 5 分钟</Button>
-        </div>)}
-        {(state.settings.startFiveSessions ?? []).filter(row => row.status === 'completed').map(session => <div key={session.id} data-start-five-choice={session.id}
-          className="grid min-w-0 gap-2 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)]/45 px-3.5 py-3">
-          <strong className="text-[13px] text-[var(--tb-text)]">5 分钟启动完成</strong>
-          <span className="text-[12px] text-[var(--tb-muted)]">选择接下来进入正式专注，或先结束并保留启动记录。</span>
-          <div className="flex flex-wrap gap-2">
-            <Button tone="primary" className="!min-h-7 !px-2.5 !text-[12px]" onClick={() => void call('finishTodoFive', { sessionId: session.id, outcome: 'formal' })}>进入正式专注</Button>
-            <Button tone="quiet" className="!min-h-7 !px-2.5 !text-[12px]" onClick={() => void call('finishTodoFive', { sessionId: session.id, outcome: 'end' })}>先结束</Button>
-          </div>
-        </div>)}
         {!tasksFolded && <QuickPoints {...{ state, call, open, toast, manageRules }} />}
       </aside>}
     </div>

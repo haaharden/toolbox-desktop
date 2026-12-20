@@ -582,6 +582,14 @@ if (domain === 'focus') {
     console.log(JSON.stringify(rows.map(p => ({
       id: p.id, title: p.title, parentId: p.parentId, stage: p.stage || null, color: p.color || '', note: p.note || '',
     })), null, 2))
+  } else if (subcmd === 'promote') {
+    const [id, nextStage = 'later'] = rest
+    const idx = (doc.plans || []).findIndex(p => p.id === id && !p.deletedAt)
+    if (idx < 0) throw Error(`Plan not found: ${id}`)
+    const now = Date.now()
+    doc.plans[idx] = { ...doc.plans[idx], parentId: null, stage: nextStage, updatedAt: Math.max(now, (doc.plans[idx].updatedAt || 0) + 1) }
+    await writeAtomic(todosFile, JSON.stringify(doc, null, 2))
+    console.log(JSON.stringify({ ok: true, id, stage: nextStage, parentId: null }))
   } else if (subcmd === 'stage') {
     const [id, nextStage] = rest
     const idx = (doc.plans || []).findIndex(p => p.id === id && !p.deletedAt)
@@ -1005,7 +1013,7 @@ if (domain === 'focus') {
     '  precheck-all',
     '  focus <precheck|pending|save [--json-file path]>',
     '  todos <list|add|done>',
-    '  plans <list|stage>',
+    '  plans <list|stage|promote>',
     '  meals <pending|list|save>',
     '  diet <list|add-recipe|add-item|add-minefield|import|restore|status|verify|unstage>',
     '  reflections [--days 7]',

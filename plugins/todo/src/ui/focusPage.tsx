@@ -17,6 +17,21 @@ const tab = 'cursor-pointer rounded-[7px] border-0 bg-transparent px-2.5 py-1 fo
 
 const SEDENTARY_PRESETS = [30, 45, 50, 60, 90] as const
 
+function StartFivePanel({ state, call }: Props) {
+  const sessions = state.settings.startFiveSessions ?? []
+  const target = state.docs.todos.todos.find(row => !row.deletedAt && !row.done)
+  const active = sessions.find(row => row.status === 'running')
+  const choice = sessions.find(row => row.status === 'completed')
+  return <section className={box + ' !gap-2'} data-focus-start-five>
+    <div className={line}>
+      <div className="grid gap-0.5"><strong>启动 5 分钟</strong><span className={muted}>先启动，再决定是否进入正式专注</span></div>
+      {!active && !choice && <Button tone="warm" disabled={!target} onClick={() => target && void call('startTodoFive', { id: target.id })}>开始启动</Button>}
+    </div>
+    {active && <div className="flex flex-wrap items-center justify-between gap-2"><span className={muted}>正在启动，完成后自动计入积分</span><Button tone="quiet" onClick={() => void call('finishTodoFive', { sessionId: active.id, outcome: 'failed' })}>没能坚持 5 分钟</Button></div>}
+    {choice && <div className="flex flex-wrap items-center justify-between gap-2"><span className={muted}>5 分钟完成，选择下一步</span><div className="flex gap-2"><Button tone="primary" onClick={() => void call('finishTodoFive', { sessionId: choice.id, outcome: 'formal' })}>进入正式专注</Button><Button tone="quiet" onClick={() => void call('finishTodoFive', { sessionId: choice.id, outcome: 'end' })}>先结束</Button></div></div>}
+  </section>
+}
+
 function SedentaryCard({ state, call, toast, now }: Props & { now: number }) {
   const cfg = state.settings.sedentary
   const status = state.sedentaryStatus
@@ -452,6 +467,7 @@ export function FocusPage(props:Props) {
       </SegmentTrack>}
     </div>
     <FocusWidget state={state} call={call} />
+    <StartFivePanel state={state} call={call} />
     <SedentaryCard {...props} now={now} />
     {!state.settings.tasksFolded && <>
       <GlobalGuardCard {...props} now={now} />

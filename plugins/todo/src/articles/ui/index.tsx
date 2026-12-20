@@ -12,6 +12,7 @@ type ReadFilter = 'all' | 'unread' | 'read'
 type LangMode = 'zh' | 'en' | 'bi'
 
 const PAPER_STORAGE_KEY = 'toolbox.articles.paper'
+let articleCache: { articles: Article[]; commands: BotCommand[] } | null = null
 const FONT_STORAGE_KEY = 'toolbox.articles.font'
 const LANG_STORAGE_KEY = 'toolbox.articles.lang'
 const PROGRESS_STORAGE_PREFIX = 'toolbox.articles.progress.'
@@ -422,9 +423,9 @@ export function Articles({
   onEvent: OnEvent
   toast: (message: string) => void
 }) {
-  const [articles, setArticles] = useState<Article[]>([])
-  const [commands, setCommands] = useState<BotCommand[]>([])
-  const [loading, setLoading] = useState(true)
+  const [articles, setArticles] = useState<Article[]>(() => articleCache?.articles ?? [])
+  const [commands, setCommands] = useState<BotCommand[]>(() => articleCache?.commands ?? [])
+  const [loading, setLoading] = useState(() => articleCache === null)
   const [selectedId, setSelectedId] = useState('')
   const [filter, setFilter] = useState<ReadFilter>('all')
   const [paper, setPaper] = useState<PaperTheme>(() => readStored(PAPER_STORAGE_KEY, ['dark', 'warm', 'light'] as const, 'dark'))
@@ -472,6 +473,7 @@ export function Articles({
         invoke('listArticles') as Promise<Article[]>,
         invoke('listBotCommands') as Promise<BotCommand[]>,
       ])
+      articleCache = { articles: list, commands: cmdList }
       setArticles(list)
       setCommands(cmdList)
       setSelectedId(prev => prev && list.some(a => a.id === prev) ? prev : (list[0]?.id ?? ''))

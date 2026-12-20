@@ -678,12 +678,12 @@ export function Points({ state, call, open, toast }: ViewProps) {
           <div className="grid gap-2">
             {(Object.keys(pointRuleLabels) as (keyof PointsRules)[]).map(key => {
               const rule = configuredPointRules[key] as PointsRules[keyof PointsRules]
-              return <div key={key} className="flex min-w-0 flex-wrap items-center gap-2 rounded-[10px] border border-solid border-[var(--tb-border)] px-3 py-2">
+              return <div key={key} className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-[9px] border border-solid border-[var(--tb-border)] px-2.5 py-1.5">
                 <Checkbox checked={rule.enabled} onChange={event => void call('savePointsRules', { [key]: { enabled: event.currentTarget.checked } })}>{pointRuleLabels[key]}</Checkbox>
                 <Input aria-label={pointRuleLabels[key] + '分值'} type="number" min={0} value={rule.points}
-                  onChange={event => void call('savePointsRules', { [key]: { points: Number(event.currentTarget.value) || 0 } })} className="ml-auto w-20" />
+                  onChange={event => void call('savePointsRules', { [key]: { points: Number(event.currentTarget.value) || 0 } })} className="ml-auto w-16 !py-1" />
                 {'dailyLimit' in rule && <Input aria-label={pointRuleLabels[key] + '每日上限'} type="number" min={0} value={Number(rule.dailyLimit)}
-                  onChange={event => void call('savePointsRules', { [key]: { dailyLimit: Number(event.currentTarget.value) || 0 } })} className="w-20" />}
+                  onChange={event => void call('savePointsRules', { [key]: { dailyLimit: Number(event.currentTarget.value) || 0 } })} className="w-16 !py-1" />}
                 <Checkbox checked={rule.showInReflection} onChange={event => void call('savePointsRules', { [key]: { showInReflection: event.currentTarget.checked } })}>今晚反思</Checkbox>
               </div>
             })}
