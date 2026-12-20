@@ -232,6 +232,8 @@ export interface DailyCheckinController {
 const checkinFields = (row?: DailyReflectionCheckin | null) => ({
   breathSeverity: row?.breathSeverity ?? null,
   aerobicText: row?.aerobicMinutes?.toString() ?? '',
+  anaerobicText: row?.anaerobicMinutes?.toString() ?? '',
+  exerciseItemsText: row?.exerciseItems ?? '',
   strengthDone: row?.strengthDone ?? null,
 })
 const minutes = (text: string) => text.trim() && Number.isFinite(Number(text))
@@ -258,18 +260,24 @@ export function DailyCheckinCard({
   const [completing, setCompleting] = useState(false)
   const [goalOpen, setGoalOpen] = useState(false)
   const writing = useWritingDraft('checkin:' + date, { stamp: stored?.updatedAt ?? 0, value: checkinFields(stored) }, async patch => {
-    const { aerobicText, ...fields } = patch
+    const { aerobicText, anaerobicText, exerciseItemsText, ...fields } = patch
     const saved = await call('saveDailyCheckin', {
-      dateKey: date, ...fields, ...(aerobicText === undefined ? {} : { aerobicMinutes: minutes(aerobicText) }),
+      dateKey: date,
+      ...fields,
+      ...(aerobicText === undefined ? {} : { aerobicMinutes: minutes(aerobicText) }),
+      ...(anaerobicText === undefined ? {} : { anaerobicMinutes: minutes(anaerobicText) }),
+      ...(exerciseItemsText === undefined ? {} : { exerciseItems: exerciseItemsText }),
     }, 'inline') as DailyReflectionCheckin
     return { value: checkinFields(saved), stamp: saved.updatedAt }
   })
-  const { breathSeverity: breath, aerobicText, strengthDone: strength } = writing.value
+  const { breathSeverity: breath, aerobicText, anaerobicText, exerciseItemsText, strengthDone: strength } = writing.value
   const parsedAerobic = minutes(aerobicText)
+  const parsedAnaerobic = minutes(anaerobicText)
 
   const liveOverride: ExerciseDayOverride = {
     dateKey: date,
     aerobicMinutes: parsedAerobic,
+    anaerobicMinutes: parsedAnaerobic,
     strengthDone: strength,
   }
   const goal = effectiveFitnessGoal(state.docs.rewards)
@@ -284,6 +292,8 @@ export function DailyCheckinCard({
   const pickBreath = (breathSeverity: number | null) => commit({ breathSeverity })
   const setAerobicExact = (value: number | null) => commit({ aerobicText: value?.toString() ?? '' })
   const adjustAerobic = (delta: number) => setAerobicExact(Math.max(0, Math.min(1440, (parsedAerobic ?? 0) + delta)))
+  const setAnaerobicExact = (value: number | null) => commit({ anaerobicText: value?.toString() ?? '' })
+  const adjustAnaerobic = (delta: number) => setAnaerobicExact(Math.max(0, Math.min(1440, (parsedAnaerobic ?? 0) + delta)))
   const pickStrength = (strengthDone: boolean | null) => commit({ strengthDone })
   const flushAerobicInput = () => {
     const current = writing.value.aerobicText
@@ -291,10 +301,23 @@ export function DailyCheckinCard({
     if (normalized !== current) writing.change({ aerobicText: normalized }, false)
     return writing.flush()
   }
+  const flushAnaerobicInput = () => {
+    const current = writing.value.anaerobicText
+    const normalized = minutes(current)?.toString() ?? ''
+    if (normalized !== current) writing.change({ anaerobicText: normalized }, false)
+    return writing.flush()
+  }
+  const flushExerciseItemsInput = () => {
+    const normalized = writing.value.exerciseItemsText.replace(/\r\n?/g, '\n').trim()
+    if (normalized !== writing.value.exerciseItemsText) writing.change({ exerciseItemsText: normalized }, false)
+    return writing.flush()
+  }
   const completeToday = async () => {
     setCompleting(true)
     try {
       if (!await flushAerobicInput()) return
+      if (!await flushAnaerobicInput()) return
+      if (!await flushExerciseItemsInput()) return
       await call('saveDailyCheckin', { dateKey: date, complete: true })
       toast?.(completed ? '已保存今日反思修改' : '已完成今日反思')
     } catch { /* The RPC reports explicit completion errors. */ }
@@ -311,6 +334,8 @@ export function DailyCheckinCard({
   if (controllerRef) controllerRef.current = {
     saveDraft: async ensureRecord => {
       if (!await flushAerobicInput()) return false
+      if (!await flushAnaerobicInput()) return false
+      if (!await flushExerciseItemsInput()) return false
       // The unanswered-topics guard also used to persist a blank, unfinished check-in.
       if (ensureRecord && !writing.source.stamp) {
         try { await call('saveDailyCheckin', { dateKey: date }) }
@@ -396,7 +421,7 @@ export function DailyCheckinCard({
 
         <div className="border-0 border-t border-solid border-[var(--tb-border-subtle)]" />
 
-        {/* Exercise: Aerobic + Strength */}
+        {/* Exercise: direct numeric entry for both kinds of exercise */}
         <div className="grid min-w-0 gap-3 @min-[540px]/workspace:grid-cols-2">
           <div className="grid min-w-0 content-start gap-2">
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
@@ -415,28 +440,29 @@ export function DailyCheckinCard({
                 {parsedAerobic === null ? '未填写' : `${parsedAerobic} 分钟`}
               </span>
             </div>
+            <Input
+              id={`aerobic-${date}-${compact ? 'c' : 'f'}`}
+              data-aerobic-input
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={1440}
+              step={1}
+              placeholder="直接填分钟"
+              value={aerobicText}
+              className="!w-full !py-2 text-[14px] tabular-nums"
+              onChange={e => writing.change({ aerobicText: e.currentTarget.value }, false)}
+              onBlur={flushAerobicInput}
+              onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void flushAerobicInput() } }}
+            />
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-              <Button tone="neutral" data-aerobic-dec disabled={completing} className="!min-h-7 !px-2 !text-[12px] tabular-nums" onClick={() => adjustAerobic(-15)}>
+              <Button tone="neutral" data-aerobic-dec disabled={completing} className="!min-h-7 !px-2 !text-[11.5px] tabular-nums" onClick={() => adjustAerobic(-15)}>
                 -15
               </Button>
-              <Input
-                id={`aerobic-${date}-${compact ? 'c' : 'f'}`}
-                data-aerobic-input
-                type="number"
-                min={0}
-                max={1440}
-                step={1}
-                placeholder="未填"
-                value={aerobicText}
-                className="!w-[78px] !py-1 text-center !text-[13px] tabular-nums"
-                onChange={e => writing.change({ aerobicText: e.currentTarget.value }, false)}
-                onBlur={flushAerobicInput}
-                onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void flushAerobicInput() } }}
-              />
-              <Button tone="neutral" data-aerobic-inc-15 disabled={completing} className="!min-h-7 !px-2 !text-[12px] tabular-nums" onClick={() => adjustAerobic(15)}>
+              <Button tone="neutral" data-aerobic-inc-15 disabled={completing} className="!min-h-7 !px-2 !text-[11.5px] tabular-nums" onClick={() => adjustAerobic(15)}>
                 +15
               </Button>
-              <Button tone="neutral" data-aerobic-inc-30 disabled={completing} className="!min-h-7 !px-2 !text-[12px] tabular-nums" onClick={() => adjustAerobic(30)}>
+              <Button tone="neutral" data-aerobic-inc-30 disabled={completing} className="!min-h-7 !px-2 !text-[11.5px] tabular-nums" onClick={() => adjustAerobic(30)}>
                 +30
               </Button>
               <button
@@ -465,25 +491,31 @@ export function DailyCheckinCard({
 
           <div className="grid min-w-0 content-start gap-2">
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-              <span className="text-[13px] font-semibold text-[var(--tb-text)]" title="每天最多计 1 次" aria-label="力量训练（每天最多计 1 次）">力量训练</span>
+              <label htmlFor={`anaerobic-${date}-${compact ? 'c' : 'f'}`} className="text-[13px] font-semibold text-[var(--tb-text)]">
+                当天无氧（分钟）
+              </label>
               <div className="flex items-center gap-1.5">
                 <span
-                  data-strength-status={strength === null ? 'unfilled' : String(strength)}
+                  data-strength-status={parsedAnaerobic === null ? (strength === null ? 'unfilled' : String(strength)) : String(parsedAnaerobic)}
                   className={'rounded-full px-2 py-[2px] text-[11px] font-medium ' +
-                    (strength === null
-                      ? 'bg-[var(--tb-surface-2)] text-[var(--tb-subtle)]'
-                      : strength
+                    (parsedAnaerobic === null
+                      ? strength === true
+                        ? 'bg-[var(--tb-success-surface)] text-[var(--tb-success)]'
+                        : 'bg-[var(--tb-surface-2)] text-[var(--tb-subtle)]'
+                      : parsedAnaerobic > 0
                         ? 'bg-[var(--tb-success-surface)] text-[var(--tb-success)]'
                         : 'bg-[var(--tb-surface-2)] text-[var(--tb-text)]')}
                 >
-                  {strength === null ? '未填写' : strength ? '已进行' : '未进行'}
+                  {parsedAnaerobic === null
+                    ? strength === null ? '未填写' : strength ? '已进行' : '未进行'
+                    : `${parsedAnaerobic} 分钟`}
                 </span>
-                {strength !== null && (
+                {parsedAnaerobic !== null && (
                   <button
                     type="button"
                     data-strength-clear
                     disabled={completing}
-                    onClick={() => pickStrength(null)}
+                    onClick={() => setAnaerobicExact(null)}
                     className="cursor-pointer border-0 bg-transparent px-1 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:text-[var(--tb-text)]"
                   >
                     清除
@@ -491,7 +523,43 @@ export function DailyCheckinCard({
                 )}
               </div>
             </div>
-            <div role="group" aria-label="今日力量训练" title="每天最多计 1 次" aria-description="每天最多计 1 次" className="flex flex-wrap gap-1.5">
+            <Input
+              id={`anaerobic-${date}-${compact ? 'c' : 'f'}`}
+              data-anaerobic-input
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={1440}
+              step={1}
+              placeholder="直接填分钟"
+              value={anaerobicText}
+              className="!w-full !py-2 text-[14px] tabular-nums"
+              onChange={e => writing.change({ anaerobicText: e.currentTarget.value }, false)}
+              onBlur={flushAnaerobicInput}
+              onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void flushAnaerobicInput() } }}
+            />
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <Button tone="neutral" data-anaerobic-dec disabled={completing} className="!min-h-7 !px-2 !text-[11.5px] tabular-nums" onClick={() => adjustAnaerobic(-15)}>
+                -15
+              </Button>
+              <Button tone="neutral" data-anaerobic-inc-15 disabled={completing} className="!min-h-7 !px-2 !text-[11.5px] tabular-nums" onClick={() => adjustAnaerobic(15)}>
+                +15
+              </Button>
+              <Button tone="neutral" data-anaerobic-inc-30 disabled={completing} className="!min-h-7 !px-2 !text-[11.5px] tabular-nums" onClick={() => adjustAnaerobic(30)}>
+                +30
+              </Button>
+              <button type="button" data-anaerobic-zero disabled={completing} aria-pressed={parsedAnaerobic === 0}
+                className={pillClass(parsedAnaerobic === 0)} onClick={() => setAnaerobicExact(0)}>0 分钟</button>
+            </div>
+            <div role="group" aria-label="今日力量训练" title="每天最多计 1 次" aria-description="每天最多计 1 次" className="flex flex-wrap items-center gap-1.5">
+              <span
+                title="每天最多计 1 次"
+                aria-label="力量训练（每天最多计 1 次）"
+                className="text-[11px] text-[var(--tb-subtle)]"
+              >
+                力量训练
+              </span>
+              <span className="text-[11px] text-[var(--tb-subtle)]">是否计入一次</span>
               <button
                 type="button"
                 data-strength-option="false"
@@ -514,6 +582,23 @@ export function DailyCheckinCard({
               </button>
             </div>
           </div>
+        </div>
+
+        <div className="grid min-w-0 gap-2 border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-3">
+          <label htmlFor={`exercise-items-${date}-${compact ? 'c' : 'f'}`} className="text-[13px] font-semibold text-[var(--tb-text)]">
+            今天练的项目
+          </label>
+          <Input
+            id={`exercise-items-${date}-${compact ? 'c' : 'f'}`}
+            data-exercise-items-input
+            type="text"
+            placeholder="例如：深蹲、俯卧撑、篮球…"
+            value={exerciseItemsText}
+            className="!w-full !py-2 text-[13px]"
+            onChange={e => writing.change({ exerciseItemsText: e.currentTarget.value }, false)}
+            onBlur={flushExerciseItemsInput}
+            onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void flushExerciseItemsInput() } }}
+          />
         </div>
 
         {/* Completion / Snooze action bar */}

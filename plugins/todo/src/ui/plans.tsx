@@ -85,6 +85,8 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
   const [expandedNotes, setExpandedNotes] = useState<Record<string, boolean>>({})
   const [editingFocus, setEditingFocus] = useState(false)
   const [focusDraft, setFocusDraft] = useState('')
+  const [editingFuture, setEditingFuture] = useState(false)
+  const [futureDraft, setFutureDraft] = useState('')
   const [inlineAdd, setInlineAdd] = useState<InlineTarget | null>(null)
   const [showDraftPool, setShowDraftPool] = useState(false)
   const [manageThemesOpen, setManageThemesOpen] = useState(false)
@@ -103,7 +105,6 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
   const personal = useMemo(() => personalPlans(plans), [plans])
   const groupOf = (row: Plan): PlanGroup => personal.has(row.id) ? 'personal' : 'company'
   const nowPlans = columns.now.flatMap(c => c.tasks)
-  const laterPlans = columns.later.flatMap(c => c.tasks)
   const unmounted = useMemo(() => {
     const mounted = new Set([...columns.now, ...columns.later].flatMap(c => c.rows.map(p => p.id)))
     return sortByOrder(plans.filter(p => live(p) && p.status !== 'archived' && !p.stage && p.weight && !mounted.has(p.id)
@@ -131,6 +132,17 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
     setEditingFocus(false)
     if (nextText.trim() !== sf.text.trim()) {
       void call('saveFocus', { text: nextText.trim() }).catch(() => {})
+    }
+  }
+
+  const saveFuture = (nextText: string) => {
+    const trimmed = nextText.trim()
+    const previous = state.docs.todos.stageFocus.guardrails
+    const guardrails = previous.filter(line => !line.startsWith('later:') && !line.startsWith('next:'))
+    if (trimmed) guardrails.push('later:' + trimmed)
+    setEditingFuture(false)
+    if (trimmed !== futureRaw) {
+      void call('saveFocus', { text: state.docs.todos.stageFocus.text, guardrails }).catch(() => {})
     }
   }
 
@@ -229,9 +241,9 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
   const toggleNote = (id: string) => setExpandedNotes(prev => ({ ...prev, [id]: !prev[id] }))
 
   const focusRaw = state.docs.todos.stageFocus.text.trim()
-  const dashIdx = focusRaw.indexOf(' —— ')
-  const focusHead = dashIdx >= 0 ? focusRaw.slice(0, dashIdx) : focusRaw
-  const focusSub = dashIdx >= 0 ? focusRaw.slice(dashIdx + 4) : ''
+  const futureRaw = state.docs.todos.stageFocus.guardrails
+    .find(line => line.startsWith('later:'))?.slice('later:'.length).trim() ||
+    state.docs.todos.stageFocus.guardrails.find(line => line.startsWith('next:'))?.slice('next:'.length).trim() || ''
 
   function renderRow(item: Plan, column: PlanColumn, depth: number, inheritedColor?: string): ReactNode {
     const { stage, group } = column
@@ -284,9 +296,9 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
               <span className="size-[7px] rounded-full" style={{ backgroundColor: dot }} />
             </button>
             {!rail && <button type="button" className={smallAction} onClick={() => sendToToday(id)}>发今日</button>}
-            <button type="button" className={smallAction} onClick={() => move({ id, from: stage, to: other, group, keepPath: true })}>
+            {!(stage === 'now' && group === 'company') && <button type="button" className={smallAction} onClick={() => move({ id, from: stage, to: other, group, keepPath: true })}>
               {rail ? '← 当前' : '未来'}
-            </button>
+            </button>}
           </div>
         </div>
       </div>
@@ -344,17 +356,17 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
     </div>
   }
 
-  function renderGroup(column: PlanColumn) {
+  function renderGroup(column: PlanColumn, showGroupLabel = true) {
     const { stage, group } = column
     const roots = column.children.get(null) ?? []
     const creating = !manageThemesOpen && inline(column, null)
     return <div key={group} data-plan-group={group} className="min-w-0">
-      <div data-plan-root="start" className="flex min-h-6 min-w-0 items-center gap-1.5">
+      {showGroupLabel && <div data-plan-root="start" className="flex min-h-6 min-w-0 items-center gap-1.5">
         <span className="text-[12.5px] font-semibold text-[var(--tb-muted)]">{group === 'personal' ? '个人' : '公司'}</span>
         <span aria-hidden className="h-px flex-1 bg-[var(--tb-border)]" />
         <button type="button" className={smallAction} onClick={() => setInlineAdd({ mode: 'theme', stage, group, parentId: null })}>+ 主题</button>
         <button type="button" className={smallAction} onClick={() => setInlineAdd({ mode: 'plan', stage, group, parentId: null })}>+ 记一条</button>
-      </div>
+      </div>}
       {creating}
       {roots.map(item => renderRow(item, column, 0))}
       <div data-plan-root="end" className={'flex min-h-4 items-center text-[11px] text-[var(--tb-muted)] ' +
@@ -400,7 +412,50 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
     })
   }
   const undoneNow = nowPlans.filter(p => !planDone(p)).length
-  const undoneLater = laterPlans.filter(p => !planDone(p)).length
+  const futureColumn = columns.later.find(column => column.group === 'personal')
+  const visibleLaterPlans = state.settings.tasksFolded ? [] : futureColumn?.tasks ?? []
+  const undoneLater = visibleLaterPlans.filter(p => !planDone(p)).length
+
+  function focusCard(kind: 'now' | 'future') {
+    const isFuture = kind === 'future'
+    const editing = isFuture ? editingFuture : editingFocus
+    const value = isFuture ? futureRaw : focusRaw
+    const draft = isFuture ? futureDraft : focusDraft
+    const setDraft = isFuture ? setFutureDraft : setFocusDraft
+    const save = isFuture ? saveFuture : saveFocus
+    return <div data-period-focus={kind} className={'grid min-w-0 gap-1 rounded-[9px] border border-solid px-3.5 py-2.5 ' +
+      (isFuture ? 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)]' : 'border-[var(--tb-warm-border)] bg-[var(--tb-surface)]')}>
+      <div className="flex min-w-0 items-center gap-2">
+        <span className={'text-[11.5px] font-semibold ' + (isFuture ? 'text-[var(--tb-muted)]' : 'text-[var(--tb-warm)]')}>
+          {isFuture ? '思考未来' : '当前主线'}
+        </span>
+        {!isFuture && undoneNow > 5 && <span data-now-overload-hint className="text-[11px] text-[var(--tb-muted)]">建议聚焦 3–5 项</span>}
+        {!isFuture && nowPlans.length > 0 && <span className="ml-auto text-[11px] tabular-nums text-[var(--tb-muted)]">
+          已完成 {nowPlans.length - undoneNow}/{nowPlans.length}
+        </span>}
+      </div>
+      {editing ? <form data-focus-form={kind} onSubmit={event => { event.preventDefault(); save(draft) }}>
+        <textarea data-focus-editor={kind} autoFocus value={draft}
+          aria-label={isFuture ? '编辑对未来的判断' : '编辑当前主线'}
+          rows={isFuture ? 3 : 2} placeholder={isFuture ? '写下你对未来的判断…' : '写下现在最重要的一件事，回车保存'}
+          onChange={e => setDraft(e.currentTarget.value)}
+          onBlur={() => save(draft)}
+          onKeyDown={e => {
+            if (e.nativeEvent.isComposing) return
+            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(draft) }
+            else if (e.key === 'Escape') { e.preventDefault(); isFuture ? setEditingFuture(false) : setEditingFocus(false) }
+          }}
+          className="w-full resize-y border-0 border-b border-solid border-[var(--tb-warm)] bg-transparent p-0 font-[inherit] text-[14px] leading-[1.45] text-[var(--tb-text)] outline-none" />
+      </form>
+        : <button type="button" onClick={() => { setDraft(value); isFuture ? setEditingFuture(true) : setEditingFocus(true) }}
+          className="group/focus flex min-w-0 cursor-text items-start gap-2 border-0 bg-transparent p-0 text-left font-[inherit] text-[14.5px] font-semibold leading-[1.45] text-[var(--tb-text)]">
+          <span className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
+            {value || <span className="font-normal text-[var(--tb-muted)]">{isFuture ? '写下你对未来的判断…' : '写下现在最重要的一件事…'}</span>}
+          </span>
+          <span className="text-[11.5px] font-normal text-[var(--tb-muted)] group-hover/focus:text-[var(--tb-warm)]">编辑</span>
+        </button>}
+    </div>
+  }
 
   return <div data-plans-view ref={board} className="group/board relative grid min-w-0 gap-3.5 pb-4 data-[plan-dragging]:[&_[data-plan-tools]]:invisible"
     style={{ '--tb-tree-line-hi': 'var(--tb-tree-line)' } as CSSProperties}>
@@ -432,46 +487,22 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
       </div>
     </header>
 
-    <div data-evolution-tree className="grid min-w-0 gap-5 @min-[640px]/workspace:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]">
+    <div data-evolution-tree className="grid min-w-0 gap-5">
       <section data-plan-period="now" className="grid min-h-[180px] min-w-0 content-start gap-2 pb-3">
         {header('now', nowPlans.length)}
-        {!hideFocus && !state.settings.tasksFolded && <div data-period-focus="now"
-          className="grid min-w-0 gap-1 rounded-[9px] border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-surface)] px-3.5 py-2.5">
-          <div className="flex items-center gap-2">
-            <span className="text-[11.5px] font-semibold text-[var(--tb-warm)]">当前主线</span>
-            {undoneNow > 5 && <span data-now-overload-hint className="text-[11px] text-[var(--tb-muted)]">建议聚焦 3–5 项</span>}
-            {nowPlans.length > 0 && <span className="ml-auto text-[11px] tabular-nums text-[var(--tb-muted)]">
-              已完成 {nowPlans.length - undoneNow}/{nowPlans.length}
-            </span>}
-          </div>
-          {editingFocus ? <form data-focus-form onSubmit={event => { event.preventDefault(); saveFocus(focusDraft) }}>
-            <textarea data-focus-editor autoFocus value={focusDraft} aria-label="编辑当前主线"
-              rows={2} placeholder="写下现在最重要的一件事，回车保存"
-              onChange={e => setFocusDraft(e.currentTarget.value)}
-              onBlur={() => saveFocus(focusDraft)}
-              onKeyDown={e => {
-                if (e.nativeEvent.isComposing) return
-                if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveFocus(focusDraft) }
-                else if (e.key === 'Escape') { e.preventDefault(); setEditingFocus(false) }
-              }}
-              className="w-full resize-y border-0 border-b border-solid border-[var(--tb-warm)] bg-transparent p-0 font-[inherit] text-[14px] leading-[1.45] text-[var(--tb-text)] outline-none" />
-          </form>
-            : <button type="button" onClick={() => { setFocusDraft(focusRaw); setEditingFocus(true) }}
-              className="group/focus flex min-w-0 cursor-text items-start gap-2 border-0 bg-transparent p-0 text-left font-[inherit] text-[14.5px] font-semibold leading-[1.45] text-[var(--tb-text)]">
-              <span className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
-                {focusRaw ? <>{focusHead}{focusSub && <span className="mt-0.5 block text-[12px] font-normal text-[var(--tb-muted)]">{focusSub}</span>}</>
-                  : <span className="font-normal text-[var(--tb-muted)]">写下现在最重要的一件事…</span>}
-              </span>
-              <span className="text-[11.5px] font-normal text-[var(--tb-muted)] group-hover/focus:text-[var(--tb-warm)]">编辑</span>
-            </button>}
+        {!hideFocus && !state.settings.tasksFolded && <div className="grid min-w-0 gap-2 @min-[560px]/workspace:grid-cols-2">
+          {focusCard('now')}
+          {focusCard('future')}
         </div>}
-        {columns.now.map(renderGroup)}
+        <div className={'grid min-w-0 gap-4 ' + (columns.now.length > 1 ? '@min-[540px]/workspace:grid-cols-2' : '')}>
+          {columns.now.map(column => renderGroup(column))}
+        </div>
       </section>
-      <section data-plan-period="later"
-        className="tb-branch-rail grid min-h-[180px] min-w-0 content-start gap-2 border-0 border-t border-solid border-[var(--tb-border)] pt-4 pb-3 @min-[640px]/workspace:border-t-0 @min-[640px]/workspace:border-l @min-[640px]/workspace:pt-0 @min-[640px]/workspace:pl-4">
-        {header('later', laterPlans.length)}
-        {columns.later.map(renderGroup)}
-      </section>
+      {!state.settings.tasksFolded && futureColumn && <section data-plan-period="later"
+        className="tb-branch-rail grid min-h-[180px] min-w-0 content-start gap-2 border-0 border-t border-solid border-[var(--tb-border)] pt-4 pb-3">
+        {header('later', visibleLaterPlans.length)}
+        {renderGroup(futureColumn, false)}
+      </section>}
     </div>
 
     <footer data-plan-draft-pool className="grid min-w-0 gap-2 border-0 border-t border-solid border-[var(--tb-border)] pt-2.5">

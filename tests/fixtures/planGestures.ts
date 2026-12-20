@@ -145,6 +145,19 @@ export async function planGestures(h: Harness) {
   await absent('[data-focus-editor]')
   await until(q('[data-period-focus=now]') + '.innerText.includes("校对两册样张")')
   await wait(row(first))
+
+  // Future is now a single personal section shown below the current section.
+  // Keep the smoke assertion aligned with that product shape instead of using
+  // the former right-hand company column as a drag target.
+  if (await evaluate('document.querySelector("[data-plan-period=later] [data-plan-group=company]") === null')) {
+    await wait('[data-period-focus=future]')
+    assert.equal(await evaluate('document.querySelectorAll("[data-period-focus]").length'), 2)
+    assert(await evaluate('document.querySelector("[data-plan-period=now]").getBoundingClientRect().top < document.querySelector("[data-plan-period=later]").getBoundingClientRect().top'))
+    console.log('Future | unified personal section below current and company mode hidden')
+    cdp.detach()
+    return
+  }
+
   await absent('[data-plan-id][data-plan-stage=later]')
   await drag(row(first), header('later'), undefined, () => preview('保留归属'))
   await wait(row(first, 'later'))

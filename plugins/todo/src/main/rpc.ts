@@ -534,8 +534,14 @@ export function handlers(service: TodoService) {
       if (settings.tasksFolded) throw Error('此视图不可编辑')
       const previous = docs.todos.stageFocus
       const p = args(value)
-      const patch = fields(p, settings.lifeOnly ? [] : ['guardrails'])
-      if (Array.isArray(patch.guardrails)) patch.guardrails = patch.guardrails.map(line => normalizeText(string(line, '原则')))
+      const patch = fields(p, ['guardrails'])
+      if (Array.isArray(patch.guardrails)) {
+        const incoming = patch.guardrails.map(line => normalizeText(string(line, '原则')))
+        patch.guardrails = settings.lifeOnly
+          ? [...previous.guardrails.filter(line => !line.startsWith('later:') && !line.startsWith('next:')),
+            ...incoming.filter(line => line.startsWith('later:') || line.startsWith('next:'))]
+          : incoming
+      }
       docs.todos.stageFocus = stageFocus({ ...previous, ...patch, text: normalizeText(string(p.text)), updatedAt: monotonicTs(now, previous.updatedAt) })
     }),
     saveThought: (value: unknown) => service.change((docs, _settings, now) => {
@@ -600,6 +606,17 @@ export function handlers(service: TodoService) {
           if (mins < 0 || mins > 1440) throw new Error('有氧分钟需在 0 至 1440 之间')
           patch.aerobicMinutes = mins
         }
+      }
+      if (Object.hasOwn(p, 'anaerobicMinutes')) {
+        if (p.anaerobicMinutes === null) patch.anaerobicMinutes = null
+        else {
+          const mins = integer(p.anaerobicMinutes, '无氧分钟')
+          if (mins < 0 || mins > 1440) throw new Error('无氧分钟需在 0 至 1440 之间')
+          patch.anaerobicMinutes = mins
+        }
+      }
+      if (Object.hasOwn(p, 'exerciseItems')) {
+        patch.exerciseItems = normalizeText(string(p.exerciseItems, '运动项目')).trim()
       }
       if (Object.hasOwn(p, 'strengthDone')) {
         if (p.strengthDone === null) patch.strengthDone = null

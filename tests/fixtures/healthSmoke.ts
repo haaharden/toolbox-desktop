@@ -129,6 +129,20 @@ export async function healthSmoke() {
   await mainJS('document.querySelector("[data-aerobic-inc-30]").click()')
   await until(() => mainJS('document.querySelector("[data-aerobic-status]").dataset.aerobicStatus === "90"'), 'aerobic 90')
 
+  // Direct numeric anaerobic entry and free-form exercise items stay in the same draft.
+  await mainJS(`(() => {
+    const field = document.querySelector('[data-anaerobic-input]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, '25');
+    field.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    field.blur();
+    const items = document.querySelector('[data-exercise-items-input]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(items, '深蹲、篮球');
+    items.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    items.blur();
+  })()`)
+  await until(() => mainJS('document.querySelector("[data-strength-status]").dataset.strengthStatus === "25"'), 'anaerobic 25')
+  assert.equal(await mainJS<string>('document.querySelector("[data-exercise-items-input]").value'), '深蹲、篮球')
+
   // Select strength = true -> week total 2 -> both met!
   await mainJS('document.querySelector("[data-strength-option=\\"true\\"]").click()')
   await until(() => mainJS('!!document.querySelector("[data-weekly-both-met]")'), 'weekly both met badge')
@@ -144,7 +158,7 @@ export async function healthSmoke() {
   assert.equal(await mainJS('!!document.querySelector("[data-snooze-reflection]")'), true)
   assert.equal(await mainJS('!!document.querySelector("[data-complete-skip-topics]")'), true)
   const draftBeforeTopic = (await snapshot()).docs.journals.dailyCheckins.find(c => c.dateKey === today)
-  assert(draftBeforeTopic && draftBeforeTopic.completedAt === null && draftBeforeTopic.breathSeverity === 0 && draftBeforeTopic.aerobicMinutes === 90 && draftBeforeTopic.strengthDone === true)
+  assert(draftBeforeTopic && draftBeforeTopic.completedAt === null && draftBeforeTopic.breathSeverity === 0 && draftBeforeTopic.aerobicMinutes === 90 && draftBeforeTopic.anaerobicMinutes === 25 && draftBeforeTopic.exerciseItems === '深蹲、篮球' && draftBeforeTopic.strengthDone === true)
   await screenshot('reflections-unanswered-warn-dark')
 
   // Click "去填写反思题" -> focuses first topic's textarea; type a short answer WITHOUT blurring -> immediately click complete!
@@ -162,7 +176,7 @@ export async function healthSmoke() {
   const afterComplete = await snapshot()
   const todayRec = afterComplete.docs.journals.dailyCheckins.find(c => c.dateKey === today)
   const savedTopic1 = afterComplete.docs.journals.entries.find(e => e.dateKey === today && e.topicId === topic1.id && e.deletedAt === null)
-  assert(todayRec && todayRec.completedAt !== null && todayRec.breathSeverity === 0 && todayRec.aerobicMinutes === 90 && todayRec.strengthDone === true)
+  assert(todayRec && todayRec.completedAt !== null && todayRec.breathSeverity === 0 && todayRec.aerobicMinutes === 90 && todayRec.anaerobicMinutes === 25 && todayRec.exerciseItems === '深蹲、篮球' && todayRec.strengthDone === true)
   assert(savedTopic1 && savedTopic1.content.includes('好'), 'unblurred topic answer must be flushed and saved')
   assert.equal(await mainJS(`document.querySelector('[data-reflection-date=${JSON.stringify(today)}]').textContent.includes('1/2')`), true)
   await screenshot('reflections-checkin-dark')

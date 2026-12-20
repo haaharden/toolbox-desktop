@@ -83,7 +83,13 @@ export function visibleState(state: Snapshot, hidden: ReturnType<typeof hiddenId
       focus: work ? focusDocument({ sessions: current ? [current] : [],
         ack: current && docs.focus.ack?.sessionId === current.id ? docs.focus.ack : null }, undefined, true) : docs.focus,
       todos: {
-        ...data, categories: [], memos: [], stageFocus: work ? { text: '', guardrails: [], updatedAt: 0 } : { ...data.stageFocus, guardrails: [] },
+        ...data, categories: [], memos: [], stageFocus: work ? { text: '', guardrails: [], updatedAt: 0 } : {
+          ...data.stageFocus,
+          // Future judgement is a personal planning note. Keep only the
+          // period-prefixed entries in a life view and continue hiding the
+          // older work-only guardrails.
+          guardrails: data.stageFocus.guardrails.filter(line => line.startsWith('later:') || line.startsWith('next:')),
+        },
         plans,
         todos: visibleTodos,
         completions: data.completions.filter(row => todoIds.has(row.todoId)),

@@ -122,6 +122,10 @@ export const dailyCheckin = timestamped({
   dateKey: string,
   breathSeverity: optional((v, p) => Math.max(0, Math.min(4, integer(v, p)))),
   aerobicMinutes: optional((v, p) => Math.max(0, Math.min(2147483647, integer(v, p)))),
+  // Keep the old strengthDone flag for older clients while recording duration
+  // and the exercise names entered in the check-in UI.
+  anaerobicMinutes: optional((v, p) => Math.max(0, Math.min(2147483647, integer(v, p)))),
+  exerciseItems: text,
   strengthDone: optional(boolean),
   completedAt: nullableInt,
 })

@@ -32,6 +32,8 @@ export function saveReflection(docs: Documents, topic: ReflectionTopic, date: st
 export interface DailyCheckinPatch {
   breathSeverity?: number | null
   aerobicMinutes?: number | null
+  anaerobicMinutes?: number | null
+  exerciseItems?: string
   strengthDone?: boolean | null
   complete?: boolean
 }
@@ -49,6 +51,12 @@ export function saveDailyCheckin(docs: Documents, date: string, patch: DailyChec
   const aerobicMinutes = Object.hasOwn(patch, 'aerobicMinutes')
     ? patch.aerobicMinutes ?? null
     : wasLive ? previous!.aerobicMinutes : null
+  const anaerobicMinutes = Object.hasOwn(patch, 'anaerobicMinutes')
+    ? patch.anaerobicMinutes ?? null
+    : wasLive ? previous!.anaerobicMinutes : null
+  const exerciseItems = Object.hasOwn(patch, 'exerciseItems')
+    ? patch.exerciseItems ?? ''
+    : wasLive ? previous!.exerciseItems : ''
   const strengthDone = Object.hasOwn(patch, 'strengthDone')
     ? patch.strengthDone ?? null
     : wasLive ? previous!.strengthDone : null
@@ -64,6 +72,8 @@ export function saveDailyCheckin(docs: Documents, date: string, patch: DailyChec
     previous!.id === canonicalId &&
     previous!.breathSeverity === breathSeverity &&
     previous!.aerobicMinutes === aerobicMinutes &&
+    previous!.anaerobicMinutes === anaerobicMinutes &&
+    previous!.exerciseItems === exerciseItems &&
     previous!.strengthDone === strengthDone &&
     previous!.completedAt === nextCompletedAt &&
     matches.length === 1
@@ -77,6 +87,8 @@ export function saveDailyCheckin(docs: Documents, date: string, patch: DailyChec
     dateKey: date,
     breathSeverity,
     aerobicMinutes,
+    anaerobicMinutes,
+    exerciseItems,
     strengthDone,
     completedAt: nextCompletedAt,
     createdAt: previous?.createdAt ?? now,

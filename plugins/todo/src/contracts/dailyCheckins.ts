@@ -47,6 +47,7 @@ export function weekRangeOf(dateKey: string): { weekStart: string; weekEnd: stri
 export interface ExerciseDayOverride {
   dateKey: string
   aerobicMinutes: number | null
+  anaerobicMinutes?: number | null
   strengthDone: boolean | null
 }
 
@@ -87,7 +88,7 @@ export function computeWeeklyExerciseProgress(
   const strengthIdeal = cfg.weeklyStrengthIdealSessions
   const { weekStart, weekEnd } = weekRangeOf(referenceDate)
   const weekKey = isoWeekKey(weekStart)
-  const byDate = new Map<string, { aerobicMinutes: number | null; strengthDone: boolean | null; ts: number }>()
+  const byDate = new Map<string, { aerobicMinutes: number | null; anaerobicMinutes: number | null; strengthDone: boolean | null; ts: number }>()
   for (const row of checkins) {
     if (!live(row) || row.dateKey < weekStart || row.dateKey > weekEnd) continue
     const ts = checkinEffectiveTs(row)
@@ -95,6 +96,7 @@ export function computeWeeklyExerciseProgress(
     if (!prev || ts >= prev.ts) {
       byDate.set(row.dateKey, {
         aerobicMinutes: row.aerobicMinutes,
+        anaerobicMinutes: row.anaerobicMinutes,
         strengthDone: row.strengthDone,
         ts,
       })
@@ -103,6 +105,7 @@ export function computeWeeklyExerciseProgress(
   if (liveOverride && liveOverride.dateKey >= weekStart && liveOverride.dateKey <= weekEnd) {
     byDate.set(liveOverride.dateKey, {
       aerobicMinutes: liveOverride.aerobicMinutes,
+      anaerobicMinutes: liveOverride.anaerobicMinutes ?? null,
       strengthDone: liveOverride.strengthDone,
       ts: Number.MAX_SAFE_INTEGER,
     })
@@ -113,7 +116,7 @@ export function computeWeeklyExerciseProgress(
     if (typeof day.aerobicMinutes === 'number' && Number.isFinite(day.aerobicMinutes) && day.aerobicMinutes > 0) {
       aerobicMinutes += Math.floor(day.aerobicMinutes)
     }
-    if (day.strengthDone === true) {
+    if (day.strengthDone === true || (day.strengthDone === null && (day.anaerobicMinutes ?? 0) > 0)) {
       strengthDays += 1
     }
   }

@@ -143,8 +143,9 @@ export async function todoSmoke() {
   async function checkFocus(text: string) {
     await wait(focus + ' button')
     await until(query(focus) + '.innerText.includes(' + JSON.stringify(text.split(' —— ')[0]) + ')')
-    assert.equal(await evaluate('document.querySelectorAll("[data-period-focus]").length'), 1)
-    assert(await evaluate('document.querySelector("[data-plan-period=now] > [data-period-focus] + [data-plan-group]") !== null'))
+    assert.equal(await evaluate('document.querySelectorAll("[data-period-focus]").length'), 2)
+    assert(await evaluate('document.querySelector("[data-period-focus=future]") !== null'))
+    assert(await evaluate('document.querySelector("[data-plan-period=now] [data-plan-group]") !== null'))
     assert.equal((await snapshot()).docs.todos.stageFocus.text, text)
   }
 
@@ -412,8 +413,9 @@ export async function todoSmoke() {
   await click('[data-domain="plans"]')
   await wait('[data-plan-group="personal"] [data-plan-id="' + privatePlan.id + '"]')
   assert.equal(await evaluate('document.querySelectorAll("[data-plan-period]").length'), 2)
-  assert.equal(await evaluate('document.querySelectorAll("[data-plan-stage=later][data-plan-id] input[type=checkbox]").length'), 3)
-  assert(await evaluate('document.querySelector("[data-plan-period=now]").offsetWidth > 1.8 * document.querySelector("[data-plan-period=later]").offsetWidth'))
+  assert.equal(await evaluate('document.querySelectorAll("[data-plan-stage=later][data-plan-id] input[type=checkbox]").length'), 1)
+  assert(await evaluate('Math.abs(document.querySelector("[data-plan-period=now]").offsetWidth - document.querySelector("[data-plan-period=later]").offsetWidth) < 4'))
+  assert(await evaluate('document.querySelector("[data-plan-period=now]").getBoundingClientRect().top < document.querySelector("[data-plan-period=later]").getBoundingClientRect().top'))
   await wait('[data-plan-draft-pool]')
   await assertNoOverflow()
   await click(focus + ' button')
@@ -481,7 +483,7 @@ export async function todoSmoke() {
   await wait('[data-plan-group=personal]')
   assert.equal(await evaluate('/交付|评审|指南/.test(document.body.innerHTML)'), false)
   await checkFocus(testFocus)
-  assert.deepEqual((await snapshot()).docs.todos.stageFocus.guardrails, [])
+  assert.deepEqual((await snapshot()).docs.todos.stageFocus.guardrails, ['later:未来备注'])
   await screenshot('06-life-plans')
   await click(focus + ' button')
   await fill(editor, savedFocus)
