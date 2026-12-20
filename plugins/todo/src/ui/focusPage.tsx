@@ -76,7 +76,13 @@ function SedentaryCard({ state, call, toast, now }: Props & { now: number }) {
         : 'accent'
 
   return (
-    <section data-sedentary-card aria-label="电脑防久坐提醒" className={box}>
+    <section
+      data-sedentary-card
+      aria-label="电脑防久坐提醒"
+      title="仅本机空闲计时，不同步云端。"
+      aria-description="仅本机空闲计时，不同步云端。"
+      className={box}
+    >
       <div className={line}>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Icon name="clock" className="size-4 text-[var(--tb-warm)]" />
@@ -194,10 +200,6 @@ function SedentaryCard({ state, call, toast, now }: Props & { now: number }) {
           </div>
         )}
       </div>
-
-      <p className={muted + ' !text-[12px]'}>
-        仅本机空闲计时，不同步云端。
-      </p>
     </section>
   )
 }
@@ -283,7 +285,11 @@ function GlobalGuardCard({ state, call, toast, now }: Props & { now: number }) {
     </div>
 
     <details data-guard-config className="border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-2.5">
-      <summary className="cursor-pointer text-[12.5px] font-medium text-[var(--tb-muted)] hover:text-[var(--tb-text)]">
+      <summary
+        title="仅检查活动窗口标题与进程名，命中后 5 分钟复提醒。"
+        aria-description="仅检查活动窗口标题与进程名，命中后 5 分钟复提醒。"
+        className="cursor-pointer text-[12.5px] font-medium text-[var(--tb-muted)] hover:text-[var(--tb-text)]"
+      >
         防沉迷规则与目标设置
       </summary>
       <form
@@ -325,7 +331,6 @@ function GlobalGuardCard({ state, call, toast, now }: Props & { now: number }) {
             />
           </label>
         </div>
-        <p className={muted}>仅检查活动窗口标题与进程名，命中后 5 分钟复提醒。</p>
         <Button type="submit" tone="neutral" disabled={pending} className="justify-self-start">保存防沉迷配置</Button>
       </form>
     </details>
@@ -345,23 +350,35 @@ function FocusRules({state,call,toast}:Props) {
         ...(base.count === 7 ? {unlockGoal:goal('unlock'), funGoalMin:goal('fun'), bedtimeGoal:values.has('bed')} : {}) }
       void call('focusRound',{action:'settings',settings,ai:values.has('ai')}).then(() => toast?.('专注设置已保存'), () => {})
     }}>
-      <p className={muted}>应用限制与排行需在手机端单独开启。</p>
-      <Button className="justify-self-start" onClick={() => void call('openCloud').catch(() => {})}><Icon name="cloud" />打开同步设置</Button>
-      <Checkbox name="enabled" defaultChecked={current.enabled}>启用专注与目标积分</Checkbox>
+      <Button
+        className="justify-self-start"
+        title="应用限制与排行需在手机端单独开启。"
+        aria-description="应用限制与排行需在手机端单独开启。"
+        onClick={() => void call('openCloud').catch(() => {})}
+      ><Icon name="cloud" />打开同步设置</Button>
+      <Checkbox
+        name="enabled"
+        defaultChecked={current.enabled}
+        title="按北京时间每日累计：每 25 分钟 +3，满 2 小时 +5，满 4 小时 +10；完整日目标各 +5。"
+        aria-description="按北京时间每日累计：每 25 分钟 +3，满 2 小时 +5，满 4 小时 +10；完整日目标各 +5。"
+      ><span title="按北京时间每日累计：每 25 分钟 +3，满 2 小时 +5，满 4 小时 +10；完整日目标各 +5。">启用专注与目标积分</span></Checkbox>
       <label className={group}>每日上限
         <Input required name="cap" type="number" min="0" max="500" className="!w-24" defaultValue={current.cap} /> 分
       </label>
-      <p className={muted}>按北京时间每日累计：每 25 分钟 +3，满 2 小时 +5，满 4 小时 +10；完整日目标各 +5。</p>
       {base.count === 7 ? <>
-        <p className={muted}>前 7 日均值：解锁 {base.unlocks} 次、娱乐 {base.funMin} 分钟；留空即关闭。</p>
+        <span data-focus-baseline className={muted + ' tabular-nums'} title="前 7 日均值；目标留空即关闭">基准：解锁 {base.unlocks} 次 · 娱乐 {base.funMin} 分 · 留空关闭</span>
         <div className={group}>
           <label className={group}>解锁最多<Input type="number" min="0" max="10000" name="unlock" className="!w-24" defaultValue={current.unlockGoal ?? ''} />次</label>
           <label className={group}>娱乐最多<Input type="number" min="0" max="1440" name="fun" className="!w-24" defaultValue={current.funGoalMin ?? ''} />分钟</label>
         </div>
         <Checkbox name="bed" defaultChecked={current.bedtimeGoal}>睡前保护达标</Checkbox>
-      </> : <span className={muted}>基准观察 {base.count}/7 天。收齐完整数据后可选填目标。</span>}
-      <Checkbox name="ai" defaultChecked={state.settings.focusLocal.ai}>允许个人 AI 管家生成每日总结和每周复盘</Checkbox>
-      <p className={muted}>仅提供汇总统计，不含应用名与反思正文；关闭后停止请求。</p>
+      </> : <span data-focus-baseline className={muted + ' tabular-nums'} title="收齐 7 天完整数据后可选填目标">基准观察 {base.count}/7 天</span>}
+      <Checkbox
+        name="ai"
+        defaultChecked={state.settings.focusLocal.ai}
+        title="仅提供汇总统计，不含应用名与反思正文；关闭后停止请求。"
+        aria-description="仅提供汇总统计，不含应用名与反思正文；关闭后停止请求。"
+      ><span title="仅提供汇总统计，不含应用名与反思正文；关闭后停止请求。">允许个人 AI 管家生成每日总结和每周复盘</span></Checkbox>
       <Button type="submit" tone="primary" className="justify-self-start">保存设置</Button>
     </form>
   </details>
@@ -441,7 +458,7 @@ export function FocusPage(props:Props) {
     </div>
     <FocusWidget state={state} call={call} />
     <SedentaryCard {...props} now={now} />
-    {state.settings.tasksFolded ? <p className={muted}>工作档仅显示计时与防久坐。</p> : <>
+    {!state.settings.tasksFolded && <>
       <GlobalGuardCard {...props} now={now} />
       {!period && <div className={group}>
         <Input aria-label="开始日期" type="date" max={today} value={start} className="!w-40" onChange={e => setStart(e.target.value)} />

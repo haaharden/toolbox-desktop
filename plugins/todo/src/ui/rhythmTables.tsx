@@ -280,9 +280,9 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           <TimePicker compact name={'newRhythmTime:' + kind} value={time} onChange={setTime} clearable
             quickTimes={QUICK_TIMES} suggestedTime="20:00" placeholder="提醒时间" />
-          <label className="inline-flex h-[32px] items-center gap-1 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2 text-[12px] text-[var(--tb-muted)]">
+          <label title="不挪入今日待办，完成后计分。" className="inline-flex h-[32px] items-center gap-1 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2 text-[12px] text-[var(--tb-muted)]">
             <span>积分</span>
-            <input type="number" value={points} onChange={e => setPoints(e.currentTarget.value)} aria-label="完成加分"
+            <input type="number" value={points} onChange={e => setPoints(e.currentTarget.value)} aria-label="完成加分" title="不挪入今日待办，完成后计分。"
               className="w-11 border-0 bg-transparent text-right font-[inherit] text-[12px] font-medium tabular-nums text-[var(--tb-text)] outline-none" />
           </label>
           {time && <button type="button" aria-pressed={strongAlert} onClick={() => setStrongAlert(v => !v)}
@@ -406,10 +406,6 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
           })}
         </div>
       </div>}
-
-      <p className="m-0 text-[11.5px] text-[var(--tb-muted)]">
-        不挪入今日待办，完成后计分。
-      </p>
     </form>
 
     {/* Rhythm List */}

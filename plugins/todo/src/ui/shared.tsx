@@ -70,8 +70,8 @@ export function Section({ title, count, actions, children }: { title: string; co
 
 
 
-export function Field({ label, children }: { label: string; children: ReactNode }) {
-  return <label className="grid min-w-0 gap-1.5 text-[13px] leading-tight font-semibold text-[var(--tb-text)]">{label}{children}</label>
+export function Field({ label, title, children }: { label: string; title?: string; children: ReactNode }) {
+  return <label title={title} className="grid min-w-0 gap-1.5 text-[13px] leading-tight font-semibold text-[var(--tb-text)]">{label}{children}</label>
 }
 
 export function FieldGroup({ label, children }: { label: string; children: (labelId: string) => ReactNode }) {
@@ -92,11 +92,11 @@ export function Options<T extends string>({ label, name, value, choices, onChang
   }</FieldGroup>
 }
 
-export function TextField({ label, name, value, area = false, rows = 5, autoGrow = false, maxHeight, required = false, type = 'text', min, placeholder, autoFocus }: {
-  label: string; name: string; value?: string | number | null; area?: boolean; rows?: number; autoGrow?: boolean; maxHeight?: number; required?: boolean; type?: string; min?: number; placeholder?: string; autoFocus?: boolean
+export function TextField({ label, name, value, area = false, rows = 5, autoGrow = false, maxHeight, required = false, type = 'text', min, placeholder, autoFocus, title }: {
+  label: string; name: string; value?: string | number | null; area?: boolean; rows?: number; autoGrow?: boolean; maxHeight?: number; required?: boolean; type?: string; min?: number; placeholder?: string; autoFocus?: boolean; title?: string
 }) {
-  const props = { name, defaultValue: value ?? '', required, placeholder, autoFocus, ...(autoFocus ? { 'data-autofocus': '' } : {}) }
-  return <Field label={label}>{area ? <Textarea rows={rows} autoGrow={autoGrow} maxHeight={maxHeight} {...props} /> : <Input type={type} min={min} {...props} />}</Field>
+  const props = { name, defaultValue: value ?? '', required, placeholder, autoFocus, title, ...(autoFocus ? { 'data-autofocus': '' } : {}) }
+  return <Field label={label} title={title}>{area ? <Textarea rows={rows} autoGrow={autoGrow} maxHeight={maxHeight} {...props} /> : <Input type={type} min={min} {...props} />}</Field>
 }
 
 const formSignature = (form: FormData) => JSON.stringify([...form.entries()].map(([key, value]) => [key, String(value)]))

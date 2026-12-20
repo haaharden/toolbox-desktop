@@ -70,6 +70,7 @@ export function FocusWidget({ state, call }: Props) {
     setCustom(prefs.lastMinutes && !presets.includes(prefs.lastMinutes) ? String(prefs.lastMinutes) : '')
     setOpen(true)
   }
+  const restrictHint = (connected ? '手机确认后生效，' : '未开专注同步，') + '保护满 12 小时自动解除。'
   const label = activeLegacy ? '停止专注' : !s ? '开始专注' : rest ? '休息中' : '专注中'
   return <section data-standalone-focus aria-label="专注计时" className={listCard + ' relative grid gap-2 px-3.5 py-3'}>
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
@@ -120,6 +121,8 @@ export function FocusWidget({ state, call }: Props) {
       </div> : <div className="grid gap-3">
         <div className="grid grid-cols-3 gap-2">
           {[...presets,null].map(m => <Button key={m ?? 'up'} data-focus-minutes={m ?? 'up'} disabled={pending}
+            title={m === null ? '不限时为手动结束的正向计时。' : undefined}
+            aria-description={m === null ? '不限时为手动结束的正向计时。' : undefined}
             data-autofocus={m === prefs.lastMinutes ? '' : undefined} tone={m === prefs.lastMinutes ? 'warm' : 'neutral'}
             className="!px-1.5" onClick={() => begin(m)}>{m ? m+' 分钟' : '不限时'}</Button>)}
         </div>
@@ -129,8 +132,10 @@ export function FocusWidget({ state, call }: Props) {
           <Button type="submit" disabled={!valid || pending}>开始</Button>
         </form>
         {custom && !valid && <p role="alert" className={muted}>请输入 1 至 720 的整数分钟</p>}
-        <Checkbox checked={restrict} onChange={e => setRestrict(e.target.checked)}>同时限制手机娱乐应用</Checkbox>
-        <p className={muted}>{restrict ? (connected ? '手机确认后生效，' : '未开专注同步，') + '保护满 12 小时自动解除。' : '不限时为手动结束的正向计时。'}</p>
+        <Checkbox checked={restrict} onChange={e => setRestrict(e.target.checked)}
+          title={restrictHint} aria-description={restrictHint}>
+          <span title={restrictHint}>同时限制手机娱乐应用</span>
+        </Checkbox>
       </div>}
     </Dialog>}
   </section>

@@ -6,7 +6,7 @@ import type { Habit, Snapshot, Todo } from '../model'
 import { PlanParentPicker } from './PlanParentPicker'
 import { personalPlans, type PlanGroup } from '../contracts/visibility'
 import { EditorDialog, Field, FieldGroup, formCheck, formNumber, formOptional, formText, errorText,
-  muted, Options, pointFeedback, recurrenceLabels, signedNumber, TextField, weekdayLabels } from './shared'
+  Options, pointFeedback, recurrenceLabels, signedNumber, TextField, weekdayLabels } from './shared'
 import type { Call, Editor } from './shared'
 
 export function TodoFields({ state, task, date, autoFocus = false }: { state: Snapshot; task?: Todo; date?: string; autoFocus?: boolean }) {
@@ -25,10 +25,10 @@ export function TodoFields({ state, task, date, autoFocus = false }: { state: Sn
       <FieldGroup label="排期">{id => <DatePicker aria-labelledby={id} name="planTarget" defaultValue={target ?? ''} today={state.today} clearable placeholder="选择排期" />}</FieldGroup>
       <FieldGroup label="提醒时间">{id => <TimePicker aria-labelledby={id} name="reminderTime" value={time} onChange={setTime} clearable placeholder="未设置" />}</FieldGroup>
     </div>
-    {time && <div className="grid gap-1">
-      <Checkbox name="strongAlert" defaultChecked={task?.strongAlert ?? false}>手机闹钟级强提醒</Checkbox>
-      <p className={muted + ' !text-[12px]'}>手机按闹钟提醒，电脑保持通知。</p>
-    </div>}
+    {time && <Checkbox name="strongAlert" defaultChecked={task?.strongAlert ?? false}
+      title="手机按闹钟提醒，电脑保持通知。" aria-description="手机按闹钟提醒，电脑保持通知。">
+      <span title="手机按闹钟提醒，电脑保持通知。">手机闹钟级强提醒</span>
+    </Checkbox>}
     <Options label="重复提醒" name="repeat" value={reminder?.repeat.kind ?? 'none'} choices={recurrenceLabels} />
     <FieldGroup label="关联规划">{id => <Select aria-labelledby={id} name="planId" options={options} defaultValue={task?.planId ?? ''} />}</FieldGroup>
     <TextField label="完成加分 (默认 0)" name="rewardPoints" type="number" value={task?.rewardPoints ?? 0} />
@@ -115,17 +115,14 @@ function HabitFields({ item, defaultFreq }: { item?: Habit; defaultFreq?: Habit[
       </div>
     </div>}
 
-    <FieldGroup label="提醒时间">{labelId => <div className="grid min-w-0 gap-1.5">
-      <div className="flex min-w-0 items-center gap-2">
-        <TimePicker aria-labelledby={labelId} name="reminderTime" value={reminderTime} onChange={setReminderTime}
-          clearable quickTimes={HABIT_DIALOG_QUICK_TIMES} suggestedTime="20:00" placeholder="未设置" className="min-w-0 flex-1" />
-        {!reminderTime && <Button tone="neutral" className="!min-h-[38px] !shrink-0 !px-2.5 !text-[12px]"
-          onClick={() => setReminderTime('20:00')}>默认 20:00</Button>}
-      </div>
-      {reminderTime && <p className={muted + ' !text-[12px]'}>提醒不加分，完成后计分。</p>}
+    <FieldGroup label="提醒时间">{labelId => <div className="flex min-w-0 items-center gap-2" title="提醒不加分，完成后计分。">
+      <TimePicker aria-labelledby={labelId} name="reminderTime" value={reminderTime} onChange={setReminderTime}
+        clearable quickTimes={HABIT_DIALOG_QUICK_TIMES} suggestedTime="20:00" placeholder="未设置" className="min-w-0 flex-1" />
+      {!reminderTime && <Button tone="neutral" className="!min-h-[38px] !shrink-0 !px-2.5 !text-[12px]"
+        onClick={() => setReminderTime('20:00')}>默认 20:00</Button>}
     </div>}</FieldGroup>
     {reminderTime && <Checkbox name="strongAlert" defaultChecked={item?.strongAlert ?? false}>手机闹钟级强提醒</Checkbox>}
-    <TextField label="完成加分 (默认 0)" name="rewardPoints" value={item?.rewardPoints ?? 0} type="number" />
+    <TextField label="完成加分 (默认 0)" name="rewardPoints" value={item?.rewardPoints ?? 0} type="number" title="提醒不加分，完成后计分。" />
     {item && <Checkbox name="archived" defaultChecked={item.archived}>归档</Checkbox>}
   </>
 }
@@ -291,7 +288,6 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
     item ? () => send('deleteReward', {}) : undefined)
   }
   return dialog('专注积分', <>
-    <p className={muted}>按整分钟于次日结算（本地午夜切日）。</p>
-    <TextField label="每分钟积分" name="pointsPerMinute" value={state.settings.focusTracker.pointsPerMinute} type="number" min={0} required autoFocus />
+    <TextField label="每分钟积分" name="pointsPerMinute" value={state.settings.focusTracker.pointsPerMinute} type="number" min={0} required autoFocus title="按整分钟于次日结算（本地午夜切日）。" />
   </>, form => call('standaloneFocus', { action: 'setRate', pointsPerMinute: formNumber(form, 'pointsPerMinute') }))
 }

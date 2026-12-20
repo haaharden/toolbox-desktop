@@ -465,7 +465,7 @@ export function DailyCheckinCard({
 
           <div className="grid min-w-0 content-start gap-2">
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-              <span className="text-[13px] font-semibold text-[var(--tb-text)]">力量训练</span>
+              <span className="text-[13px] font-semibold text-[var(--tb-text)]" title="每天最多计 1 次" aria-label="力量训练（每天最多计 1 次）">力量训练</span>
               <div className="flex items-center gap-1.5">
                 <span
                   data-strength-status={strength === null ? 'unfilled' : String(strength)}
@@ -491,7 +491,7 @@ export function DailyCheckinCard({
                 )}
               </div>
             </div>
-            <div role="group" aria-label="今日力量训练" className="flex flex-wrap gap-1.5">
+            <div role="group" aria-label="今日力量训练" title="每天最多计 1 次" aria-description="每天最多计 1 次" className="flex flex-wrap gap-1.5">
               <button
                 type="button"
                 data-strength-option="false"
@@ -513,9 +513,6 @@ export function DailyCheckinCard({
                 已进行
               </button>
             </div>
-            <p className="m-0 text-[11.5px] leading-snug text-[var(--tb-muted)]">
-              每天最多计 1 次
-            </p>
           </div>
         </div>
 
