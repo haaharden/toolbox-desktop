@@ -187,13 +187,17 @@ internal class FocusRepository(
         refresh(true)
     }
 
-    @Synchronized fun redeemPeacePlay(nowMs: Long = System.currentTimeMillis()): Result<Long> {
-        val cost = state.value.data.settings.peaceCost.coerceIn(1, 1000)
+    @Synchronized fun redeemPeacePlay(
+        minutes: Int = DEFAULT_PEACE_MINUTES,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Result<Long> {
+        val durationMinutes = normalizePeaceMinutes(minutes)
+        val cost = durationMinutes
         val dayKey = nowMs.local(ZoneId.systemDefault()).toLocalDate().toString()
         val redeemed = rewards.redeemPoints(
             cost = cost,
-            title = "安心玩 30 分钟",
-            detail = "全局防沉迷免打扰 30 分钟",
+            title = "安心玩 $durationMinutes 分钟",
+            detail = "全局防沉迷免打扰 $durationMinutes 分钟",
             dayKey = dayKey,
             nowMs = nowMs,
         )
@@ -201,7 +205,7 @@ internal class FocusRepository(
         var nextPeaceUntil = 0L
         mutate { b, now ->
             val effectiveNow = maxOf(now, nowMs)
-            val nextSettings = b.data.settings.withPeaceExtended(effectiveNow)
+            val nextSettings = b.data.settings.withPeaceExtended(effectiveNow, durationMinutes)
             nextPeaceUntil = nextSettings.peaceUntil
             b.copy(data = b.data.copy(settings = nextSettings))
         }

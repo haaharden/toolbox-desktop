@@ -18,6 +18,16 @@ class FocusContractTest {
         assertEquals(now + MINUTE, emergencyPauseUntil(now))
     }
 
+    @Test fun peaceRedemptionTiersUseOnePointPerMinuteAndKeepLegacyDefault() {
+        assertEquals(listOf(10, 20, 30, 60), PEACE_REDEMPTION_MINUTES)
+        assertEquals(10, normalizePeaceMinutes(10))
+        assertEquals(60, normalizePeaceMinutes(60))
+        assertEquals(DEFAULT_PEACE_MINUTES, normalizePeaceMinutes(40))
+        assertEquals(now + 10 * MINUTE, data.settings.withPeaceExtended(now, 10).peaceUntil)
+        assertEquals(now + 60 * MINUTE, data.settings.withPeaceExtended(now, 60).peaceUntil)
+        assertEquals(now + PEACE_DURATION_MS, data.settings.withPeaceExtended(now, 40).peaceUntil)
+    }
+
     @Test fun androidProjection() {
         assertEquals(example, data.wire())
         val mobile = data.update(r.finish(now).copy(opId = "mobile-stop")).copy(

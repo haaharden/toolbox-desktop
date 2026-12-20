@@ -525,7 +525,8 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
     val settings = book.data.settings
     val guardOn = settings.guardEnabled || book.prefs.guard
     val peaceActive = settings.peaceActive(now)
-    val peaceCost = settings.peaceCost.coerceIn(1, 1000)
+    var peaceMinutes by remember { mutableIntStateOf(DEFAULT_PEACE_MINUTES) }
+    val peaceCost = peaceMinutes
     val studio = MaterialTheme.studioColors
     val colors = MaterialTheme.colorScheme
 
@@ -614,26 +615,38 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = "安心玩 30 分钟",
+                        text = "安心玩",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.weight(1f),
                     )
                     StatusPill("余额 $balance", accent = colors.onSurfaceVariant, filled = false)
                 }
+                Actions {
+                    PEACE_REDEMPTION_MINUTES.forEach { minutes ->
+                        val selected = peaceMinutes == minutes
+                        FilterChip(
+                            selected = selected,
+                            onClick = { peaceMinutes = minutes },
+                            label = { Text("$minutes 分 · $minutes 积分") },
+                            colors = warmStudioFilterChipColors(),
+                            border = warmStudioFilterChipBorder(selected),
+                        )
+                    }
+                }
                 if (peaceActive) {
                     Actions {
                         FilledTonalButton(
                             onClick = {
-                                repo.redeemPeacePlay().onSuccess {
-                                    Toast.makeText(app, "已续兑 30 分钟安心玩", Toast.LENGTH_SHORT).show()
+                                repo.redeemPeacePlay(peaceMinutes).onSuccess {
+                                    Toast.makeText(app, "已续兑 $peaceMinutes 分钟安心玩", Toast.LENGTH_SHORT).show()
                                 }.onFailure { err ->
                                     Toast.makeText(app, err.message ?: "积分不足", Toast.LENGTH_SHORT).show()
                                 }
                             },
                             enabled = balance >= peaceCost,
                             shape = RoundedCornerShape(999.dp),
-                        ) { Text("续兑 -$peaceCost 分") }
+                        ) { Text("续兑 $peaceMinutes 分 · -$peaceCost 分") }
                         OutlinedButton(
                             onClick = {
                                 repo.endPeacePlayEarly()
@@ -645,8 +658,8 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
                 } else {
                     Button(
                         onClick = {
-                            repo.redeemPeacePlay().onSuccess {
-                                Toast.makeText(app, "已兑换 30 分钟安心玩", Toast.LENGTH_SHORT).show()
+                            repo.redeemPeacePlay(peaceMinutes).onSuccess {
+                                Toast.makeText(app, "已兑换 $peaceMinutes 分钟安心玩", Toast.LENGTH_SHORT).show()
                             }.onFailure { err ->
                                 Toast.makeText(app, err.message ?: "积分不足", Toast.LENGTH_SHORT).show()
                             }
@@ -655,7 +668,7 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(if (balance >= peaceCost) "兑换免打扰 · -$peaceCost 分" else "还差 ${peaceCost - balance} 分可兑换")
+                        Text(if (balance >= peaceCost) "兑换免打扰 · $peaceMinutes 分 · -$peaceCost 分" else "还差 ${peaceCost - balance} 分可兑换")
                     }
                 }
             }

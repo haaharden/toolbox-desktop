@@ -155,15 +155,39 @@ internal class GuardOverlay(
                     if (gate != null) repo.pass(pkg, gate) else repo.grantUnlockPass()
                 }.apply { isEnabled = false }
             }
-            val cost = repo.state.value.data.settings.peaceCost.coerceIn(1, 1000)
             val balance = repo.rewardBalance()
-            actions.button("$cost 积分换安心玩 30 分钟 · 余额 $balance",
-                if (dark) "#263D34" else "#E7F1E9", if (dark) "#B3E3CA" else "#23573E") {
-                repo.redeemPeacePlay().onSuccess {
-                    finish()
-                    Toast.makeText(app, "已兑换 30 分钟安心玩", Toast.LENGTH_SHORT).show()
-                }.onFailure { Toast.makeText(app, it.message ?: "积分不足", Toast.LENGTH_SHORT).show() }
-            }.apply { isEnabled = balance >= cost; alpha = if (isEnabled) 1f else 0.68f }
+            actions.addView(line("安心玩：1 积分 = 1 分钟 · 余额 $balance", 13, secondary))
+            val peaceRow = LinearLayout(app).apply {
+                orientation = LinearLayout.HORIZONTAL
+                weightSum = PEACE_REDEMPTION_MINUTES.size.toFloat()
+                setPadding(0, dp(2), 0, 0)
+            }
+            PEACE_REDEMPTION_MINUTES.forEach { minutes ->
+                val button = Button(app).apply {
+                    isAllCaps = false
+                    textSize = 14f
+                    text = "$minutes 分"
+                    setTextColor(Color.parseColor(if (dark) "#B3E3CA" else "#23573E"))
+                    minHeight = dp(42)
+                    minimumHeight = dp(42)
+                    setPadding(dp(2), dp(6), dp(2), dp(6))
+                    background = rounded(if (dark) "#263D34" else "#E7F1E9", 13)
+                    stateListAnimator = null
+                    isEnabled = balance >= minutes
+                    alpha = if (isEnabled) 1f else 0.68f
+                    setOnClickListener {
+                        if (!active()) return@setOnClickListener
+                        repo.redeemPeacePlay(minutes).onSuccess {
+                            finish()
+                            Toast.makeText(app, "已兑换 $minutes 分钟安心玩", Toast.LENGTH_SHORT).show()
+                        }.onFailure { Toast.makeText(app, it.message ?: "积分不足", Toast.LENGTH_SHORT).show() }
+                    }
+                }
+                peaceRow.addView(button, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
+                    marginStart = if (minutes == PEACE_REDEMPTION_MINUTES.first()) 0 else dp(3)
+                })
+            }
+            actions.addView(peaceRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(3) })
             actions.button("紧急暂停 ${EMERGENCY_PAUSE_MINUTES} 分钟", paper, secondary) {
                 finish()
                 repo.preferences { it.copy(pausedUntil = emergencyPauseUntil(System.currentTimeMillis())) }

@@ -5,5 +5,5 @@ plugins {
   alias(libs.plugins.kotlin.serialization) apply false
 }
 
-extra["toolboxVersionCode"] = 41
-extra["toolboxVersionName"] = "0.2.9"
+extra["toolboxVersionCode"] = 42
+extra["toolboxVersionName"] = "0.2.10"

@@ -9,7 +9,9 @@ import kotlinx.serialization.json.*
 
 internal const val MINUTE = 60_000L
 internal const val EMERGENCY_PAUSE_MINUTES = 1
+internal const val DEFAULT_PEACE_MINUTES = 30
 internal const val PEACE_DURATION_MS = 30 * MINUTE
+internal val PEACE_REDEMPTION_MINUTES = listOf(10, 20, 30, 60)
 internal const val LIMIT = 720 * MINUTE
 internal val rewardZone: ZoneId = ZoneId.of("Asia/Shanghai")
 internal val focusJson = Json { encodeDefaults = true; ignoreUnknownKeys = true }
@@ -17,6 +19,8 @@ internal fun Long.local(zone: ZoneId) = Instant.ofEpochMilli(this).atZone(zone)
 internal fun LocalDate.start(zone: ZoneId) = atStartOfDay(zone).toInstant().toEpochMilli()
 internal fun newKey() = UUID.randomUUID().toString()
 internal fun emergencyPauseUntil(now: Long): Long = now + EMERGENCY_PAUSE_MINUTES * MINUTE
+internal fun normalizePeaceMinutes(minutes: Int): Int =
+    minutes.takeIf { it in PEACE_REDEMPTION_MINUTES } ?: DEFAULT_PEACE_MINUTES
 
 @Serializable
 internal data class Round(
@@ -74,8 +78,10 @@ internal data class Round(
     fun peaceActive(now: Long): Boolean = peaceUntil > now
     fun withGuardEnabled(enabled: Boolean, now: Long): Goals =
         copy(guardEnabled = enabled, updatedAt = maxOf(now, updatedAt + 1))
-    fun withPeaceExtended(now: Long): Goals =
-        copy(peaceUntil = maxOf(now, peaceUntil) + PEACE_DURATION_MS, updatedAt = maxOf(now, updatedAt + 1))
+    fun withPeaceExtended(now: Long, minutes: Int = DEFAULT_PEACE_MINUTES): Goals {
+        val duration = normalizePeaceMinutes(minutes) * MINUTE
+        return copy(peaceUntil = maxOf(now, peaceUntil) + duration, updatedAt = maxOf(now, updatedAt + 1))
+    }
     fun withPeaceEnded(now: Long): Goals =
         copy(peaceUntil = 0L, updatedAt = maxOf(now, updatedAt + 1))
 }

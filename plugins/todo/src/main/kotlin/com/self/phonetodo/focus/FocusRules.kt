@@ -389,7 +389,6 @@ private fun inputTime(v: String) = runCatching { LocalTime.parse(v).toSecondOfDa
     val goals = book.data.settings
     val days = book.phoneDays().filter { it.closed(System.currentTimeMillis()) && it.unlocks != null && it.funSec != null }.take(7)
     var cap by remember(goals.cap) { mutableStateOf(goals.cap.toString()) }
-    var peaceCost by remember(goals.peaceCost) { mutableStateOf(goals.peaceCost.toString()) }
     var unlock by remember(goals.unlockGoal) { mutableStateOf(goals.unlockGoal?.toString().orEmpty()) }
     var funMin by remember(goals.funGoalMin) { mutableStateOf(goals.funGoalMin?.toString().orEmpty()) }
     Panel("积分与目标") {
@@ -399,7 +398,6 @@ private fun inputTime(v: String) = runCatching { LocalTime.parse(v).toSecondOfDa
             tooltip = "每 25 分钟 +3，满 2 小时 +5、4 小时 +10；各目标 +5。",
         ) { value -> repo.goals { it.copy(enabled = value) } }
         NumberField("每日上限 (0–500)", cap, suffix = "分") { cap = it }
-        NumberField("安心玩 30 分钟单价 (1–1000)", peaceCost, suffix = "分") { peaceCost = it }
         if (days.size < 7) {
             StatusPill("观察基准 ${days.size}/7 天")
         } else {
@@ -418,14 +416,12 @@ private fun inputTime(v: String) = runCatching { LocalTime.parse(v).toSecondOfDa
             Toggle("睡前保护达标奖", goals.bedtimeGoal) { value -> repo.goals { it.copy(bedtimeGoal = value) } }
         }
         val valid = cap.toIntOrNull() in 0..500 &&
-            peaceCost.toIntOrNull() in 1..1000 &&
             (funMin.isEmpty() || funMin.toIntOrNull() in 0..1440)
         Button(
             onClick = {
                 repo.goals {
                     it.copy(
                         cap = cap.toInt(),
-                        peaceCost = peaceCost.toInt(),
                         unlockGoal = unlock.toIntOrNull(),
                         funGoalMin = funMin.toIntOrNull(),
                     )
@@ -433,7 +429,6 @@ private fun inputTime(v: String) = runCatching { LocalTime.parse(v).toSecondOfDa
             },
             enabled = valid && (
                 cap.toIntOrNull() != goals.cap ||
-                    peaceCost.toIntOrNull() != goals.peaceCost ||
                     unlock.toIntOrNull() != goals.unlockGoal ||
                     funMin.toIntOrNull() != goals.funGoalMin
                 ),
