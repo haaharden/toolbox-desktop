@@ -164,9 +164,9 @@ internal class GuardOverlay(
                     Toast.makeText(app, "已兑换 30 分钟安心玩", Toast.LENGTH_SHORT).show()
                 }.onFailure { Toast.makeText(app, it.message ?: "积分不足", Toast.LENGTH_SHORT).show() }
             }.apply { isEnabled = balance >= cost; alpha = if (isEnabled) 1f else 0.68f }
-            actions.button("紧急暂停 3 分钟", paper, secondary) {
+            actions.button("紧急暂停 ${EMERGENCY_PAUSE_MINUTES} 分钟", paper, secondary) {
                 finish()
-                repo.preferences { it.copy(pausedUntil = System.currentTimeMillis() + 3 * MINUTE) }
+                repo.preferences { it.copy(pausedUntil = emergencyPauseUntil(System.currentTimeMillis())) }
             }.textSize = 13f
         }
         card.addView(actions)

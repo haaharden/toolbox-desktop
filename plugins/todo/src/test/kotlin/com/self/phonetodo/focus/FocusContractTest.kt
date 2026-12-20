@@ -14,6 +14,10 @@ class FocusContractTest {
     private val r = data.sessions.single()
     private val now = r.updatedAt + 10_000
 
+    @Test fun emergencyPauseUsesOneMinute() {
+        assertEquals(now + MINUTE, emergencyPauseUntil(now))
+    }
+
     @Test fun androidProjection() {
         assertEquals(example, data.wire())
         val mobile = data.update(r.finish(now).copy(opId = "mobile-stop")).copy(

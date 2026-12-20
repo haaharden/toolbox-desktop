@@ -8,6 +8,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
 internal const val MINUTE = 60_000L
+internal const val EMERGENCY_PAUSE_MINUTES = 1
 internal const val PEACE_DURATION_MS = 30 * MINUTE
 internal const val LIMIT = 720 * MINUTE
 internal val rewardZone: ZoneId = ZoneId.of("Asia/Shanghai")
@@ -15,6 +16,7 @@ internal val focusJson = Json { encodeDefaults = true; ignoreUnknownKeys = true 
 internal fun Long.local(zone: ZoneId) = Instant.ofEpochMilli(this).atZone(zone)
 internal fun LocalDate.start(zone: ZoneId) = atStartOfDay(zone).toInstant().toEpochMilli()
 internal fun newKey() = UUID.randomUUID().toString()
+internal fun emergencyPauseUntil(now: Long): Long = now + EMERGENCY_PAUSE_MINUTES * MINUTE
 
 @Serializable
 internal data class Round(
