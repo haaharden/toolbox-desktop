@@ -263,7 +263,7 @@ fun StatsScreen(
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    text = "解锁次数与总时长已由本地服务精准记录；授权系统统计权限后可展示各 App 前台时长排行。",
+                                    text = "授权使用情况访问后可查看各应用前台时长排行。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

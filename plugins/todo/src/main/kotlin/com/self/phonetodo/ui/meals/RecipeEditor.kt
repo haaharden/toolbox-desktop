@@ -52,7 +52,7 @@ internal fun RecipeEditor(ui: DietWorkspace, original: DietRecipe) {
         DietToggle("谨慎", row.safety == "caution") { row = row.copy(safety = if (it) "caution" else "safe") }
         DietToggle("收藏", row.pinned) { row = row.copy(pinned = it) }
         DietHeading("逐项用料")
-        DietHint("从库中选择建立关联。食谱用量单独填写，替换项不计入备料和默认记餐。")
+        DietHint("替换项不计入备料与默认记餐。")
         extra.parts.forEachIndexed { index, part ->
             PartEditor(ui, part, remove = {
                 extra = extra.copy(parts = extra.parts.toMutableList().apply { removeAt(index) })

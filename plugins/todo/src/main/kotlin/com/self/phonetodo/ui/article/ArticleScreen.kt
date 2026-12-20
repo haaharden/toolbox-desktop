@@ -374,12 +374,6 @@ fun ArticleScreen(
                             style = MaterialTheme.typography.titleMedium,
                             color = colors.onSurface,
                         )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "点右上角小星标交代 AI 管家收录链接，原文与配图会自动同步到这里。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                        )
                     }
                 }
             }

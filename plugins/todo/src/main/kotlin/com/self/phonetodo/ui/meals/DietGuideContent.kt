@@ -163,7 +163,7 @@ internal fun LazyListScope.dietMinefieldItems(
 
     if (minefields.isEmpty()) {
         item(key = "diet_minefield_empty") {
-            DietEmptyCard(if (query.isNotEmpty() || severityFilter != "all") "没有匹配的雷区记录。" else "还没有手动雷区 · 在上方输入食物和反应，点记录即可归档。")
+            DietEmptyCard(if (query.isNotEmpty() || severityFilter != "all") "没有匹配的雷区记录。" else "还没有手动雷区")
         }
     } else {
         items(count = minefields.size, key = { "diet_mf_${minefields[it].id}" }) { idx ->

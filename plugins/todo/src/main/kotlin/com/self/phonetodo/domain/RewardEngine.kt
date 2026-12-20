@@ -1,6 +1,10 @@
 package com.self.phonetodo.domain
 
+import com.self.phonetodo.model.DailyReflectionCheckin
+import com.self.phonetodo.model.FitnessExerciseType
+import com.self.phonetodo.model.FitnessGoalSettings
 import com.self.phonetodo.model.Habit
+import com.self.phonetodo.model.MealRewardSettings
 import com.self.phonetodo.model.PhoneUsageMetric
 import com.self.phonetodo.model.Plan
 import com.self.phonetodo.model.PlanMatchScope
@@ -8,12 +12,21 @@ import com.self.phonetodo.model.REWARD_DATA_VERSION
 import com.self.phonetodo.model.RewardData
 import com.self.phonetodo.model.RewardItem
 import com.self.phonetodo.model.RewardLedgerEntry
+import com.self.phonetodo.model.RewardLedgerKind
 import com.self.phonetodo.model.RewardRule
 import com.self.phonetodo.model.RewardTriggerKind
 import com.self.phonetodo.model.TodayUsageRewardPreview
 import com.self.phonetodo.model.Todo
 import com.self.phonetodo.model.TodoMatchScope
 import com.self.phonetodo.model.UsageMetricProgress
+import java.time.Instant
+import java.time.ZoneId
+
+data class FitnessSettlementResult(
+    val nextData: RewardData,
+    val newEntries: List<RewardLedgerEntry>,
+    val settledWeekKeys: List<String>,
+)
 
 /**
  * Pure, deterministic ADHD-friendly reward rule evaluator & sync merger.
@@ -22,6 +35,14 @@ import com.self.phonetodo.model.UsageMetricProgress
 object RewardEngine {
 
     private const val LEDGER_MAX_ENTRIES = 600
+    private const val SETTLED_FITNESS_WEEKS_MAX = 104
+    private val SETTLED_WEEK_REGEX = Regex("""^\d{4}-W\d{2}(@v\d+)?$""")
+    private val mealRewardOrder = compareBy(MealRewardSettings::updatedAt).thenComparator { a, b ->
+        compareSyncPayload(a.normalized(), b.normalized(), MealRewardSettings.serializer())
+    }
+    private val fitnessGoalOrder = compareBy(FitnessGoalSettings::updatedAt).thenComparator { a, b ->
+        compareSyncPayload(a.normalized(), b.normalized(), FitnessGoalSettings.serializer())
+    }
     private val ruleOutputOrder = compareBy(RewardRule::createdAt).thenBy(RewardRule::id)
     private val ruleOrder = syncRecordOrder(RewardRule.serializer(), RewardRule::deletedAt) {
         maxOf(it.createdAt, it.updatedAt, it.deletedAt ?: 0L)
@@ -361,8 +382,113 @@ object RewardEngine {
 
     fun isSemanticallyEqual(a: RewardData, b: RewardData): Boolean = a == b
 
+    fun mergeSettledFitnessWeeks(local: List<String>, remote: List<String>): List<String> =
+        (local + remote)
+            .filter { SETTLED_WEEK_REGEX.matches(it) }
+            .groupBy { it.substringBefore('@') }
+            .values
+            .map { entries ->
+                entries.minWith(
+                    compareBy<String>(
+                        { entry -> entry.substringAfter("@v", "").toIntOrNull() ?: Int.MAX_VALUE },
+                        { it },
+                    ),
+                )
+            }
+            .sortedBy { it.substringBefore('@') }
+            .takeLast(SETTLED_FITNESS_WEEKS_MAX)
+
+    fun isFitnessWeekSettled(data: RewardData, weekKey: String): Boolean {
+        if (data.settledFitnessWeeks.any { it.substringBefore('@') == weekKey }) return true
+        val sk = fitnessWeekSourceKey(weekKey)
+        val idPrefix = "fitness-week:$weekKey:"
+        return data.ledger.any {
+            it.sourceKey == sk || it.sourceKey?.startsWith("$sk:") == true || it.id.startsWith(idPrefix)
+        }
+    }
+
+    /**
+     * Settles completed ISO weeks (Monday–Sunday) strictly before [todayKey] starting at
+     * `fitnessGoal.rewardStartWeek`. Idempotent by weekKey and goal version; never recalculates
+     * weeks already settled or completed before the latest goal modification week.
+     */
+    fun settleCompletedFitnessWeeks(
+        checkins: List<DailyReflectionCheckin>,
+        rewardData: RewardData,
+        todayKey: String,
+        nowMs: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): FitnessSettlementResult {
+        val goal = rewardData.fitnessGoal.normalized()
+        if (!goal.weeklyRewardEnabled || goal.weeklyRewardPoints <= 0) {
+            return FitnessSettlementResult(rewardData, emptyList(), emptyList())
+        }
+        val startWeek = goal.rewardStartWeek
+            ?: return FitnessSettlementResult(rewardData, emptyList(), emptyList())
+        val currentWeek = PlannerEngine.weekKeyOfDay(todayKey)
+        if (startWeek >= currentWeek) {
+            return FitnessSettlementResult(rewardData, emptyList(), emptyList())
+        }
+        val goalWeek = if (goal.updatedAt > 0L) {
+            PlannerEngine.weekKeyOfDay(
+                Instant.ofEpochMilli(goal.updatedAt).atZone(zone).toLocalDate().toString(),
+            )
+        } else ""
+
+        val candidateWeeks = checkins
+            .asSequence()
+            .filter { it.deletedAt == null }
+            .mapNotNull { runCatching { PlannerEngine.weekKeyOfDay(it.dateKey) }.getOrNull() }
+            .filter { it >= startWeek && it < currentWeek }
+            .distinct()
+            .sorted()
+            .toList()
+            .takeLast(SETTLED_FITNESS_WEEKS_MAX)
+
+        val newEntries = mutableListOf<RewardLedgerEntry>()
+        val newMarkers = mutableListOf<String>()
+        val settledWeeks = mutableListOf<String>()
+        for (weekKey in candidateWeeks) {
+            if (isFitnessWeekSettled(rewardData, weekKey)) continue
+            if (goalWeek.isNotEmpty() && goalWeek > weekKey) continue
+            val range = PlannerEngine.weekDateRange(weekKey)
+            val progress = JournalEngine.weeklyExerciseProgress(checkins, range.startDay, goal)
+            if (!progress.goalMet) continue
+            val summary = when (goal.resolvedExerciseType()) {
+                FitnessExerciseType.BOTH -> "有氧 ${progress.aerobicMinutes} 分钟 · 力量 ${progress.strengthSessions} 次"
+                FitnessExerciseType.AEROBIC -> "有氧 ${progress.aerobicMinutes} 分钟"
+                FitnessExerciseType.STRENGTH -> "力量 ${progress.strengthSessions} 次"
+            }
+            newEntries += RewardLedgerEntry(
+                id = fitnessWeekEntryId(weekKey, goal.version),
+                kind = RewardLedgerKind.EARN,
+                pointsDelta = goal.weeklyRewardPoints,
+                title = "每周运动目标 · $weekKey",
+                detail = "${progress.weekStartDay} 至 ${progress.weekEndDay} · $summary · 目标 v${goal.version}",
+                ruleId = null,
+                rewardItemId = null,
+                dayKey = progress.weekEndDay,
+                sourceKey = fitnessWeekSourceKey(weekKey),
+                createdAt = nowMs,
+                revokedAt = null,
+            )
+            newMarkers += "$weekKey@v${goal.version}"
+            settledWeeks += weekKey
+        }
+        if (newEntries.isEmpty()) {
+            return FitnessSettlementResult(rewardData, emptyList(), emptyList())
+        }
+        val next = rewardData.copy(
+            ledger = normalizeLedger(newEntries + rewardData.ledger),
+            settledFitnessWeeks = mergeSettledFitnessWeeks(rewardData.settledFitnessWeeks, newMarkers),
+        )
+        return FitnessSettlementResult(next, newEntries, settledWeeks)
+    }
+
     fun merge(local: RewardData, remote: RewardData, nowMs: Long = System.currentTimeMillis()): RewardData {
         val cutoff = nowMs - SyncMerger.TOMBSTONE_TTL_MS
+        val mergedMealReward = maxOf(local.mealReward.normalized(), remote.mealReward.normalized(), mealRewardOrder)
+        val mergedFitnessGoal = maxOf(local.fitnessGoal.normalized(), remote.fitnessGoal.normalized(), fitnessGoalOrder)
         return RewardData(
             version = REWARD_DATA_VERSION,
             rules = mergeSyncRecords(local.rules, remote.rules, RewardRule::id, RewardRule::deletedAt, cutoff, ruleOrder)
@@ -371,6 +497,9 @@ object RewardEngine {
                 .sortedWith(compareBy(RewardItem::createdAt).thenBy(RewardItem::id)),
             ledger = normalizeLedger(local.ledger + remote.ledger),
             settledUsageDays = (local.settledUsageDays + remote.settledUsageDays).distinct().sorted().takeLast(180),
+            mealReward = mergedMealReward,
+            fitnessGoal = mergedFitnessGoal,
+            settledFitnessWeeks = mergeSettledFitnessWeeks(local.settledFitnessWeeks, remote.settledFitnessWeeks),
         )
     }
 
@@ -416,4 +545,12 @@ object RewardEngine {
 
     fun usageSourceKey(dayKey: String, ruleId: String): String =
         "usage:$dayKey:$ruleId"
+
+    fun mealLogSourceKey(mealId: String): String = "meal:$mealId:log"
+
+    fun mealLogEntryId(mealId: String): String = "meal-log:$mealId"
+
+    fun fitnessWeekSourceKey(weekKey: String): String = "fitness-week:$weekKey"
+
+    fun fitnessWeekEntryId(weekKey: String, goalVersion: Int): String = "fitness-week:$weekKey:v$goalVersion"
 }

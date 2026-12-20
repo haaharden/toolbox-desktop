@@ -734,6 +734,8 @@ private fun MealAnalysisCard(analysis: MealAnalysis) {
 @Composable
 internal fun MealSettingsSheet(
     settings: AppSettings,
+    mealReward: MealRewardSettings = MealRewardSettings(),
+    onSaveMealReward: (enabled: Boolean, points: Int) -> Unit = { _, _ -> },
     openCloud: () -> Unit,
     onSetMealReminder: (MealType, String?) -> Unit,
     onDismiss: () -> Unit,
@@ -743,7 +745,7 @@ internal fun MealSettingsSheet(
 
     EditorSheetContainer(
         topInsetPadding = 48.dp,
-        initialHeightDp = 520.dp,
+        initialHeightDp = 620.dp,
         surfaceModifier = Modifier.imePadding(),
         onAutoSaveAndClose = { it.closeWithAnimation(onDismiss) },
         headerContent = { ctrl ->
@@ -753,7 +755,7 @@ internal fun MealSettingsSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "饮食提醒与同步设置",
+                    text = "饮食设置",
                     style = MaterialTheme.typography.titleLarge,
                     color = colors.onSurface,
                     maxLines = 1,
@@ -771,7 +773,15 @@ internal fun MealSettingsSheet(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text("三餐拍照提醒（当日已拍自动免打扰）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                MealCardSurface(corner = 14.dp, color = studio.surfaceSubtle) {
+                    Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                        com.self.phonetodo.ui.reward.MealAutoRewardEditorContent(
+                            mealReward = mealReward,
+                            onSave = onSaveMealReward,
+                        )
+                    }
+                }
+                Text("三餐拍照提醒", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
                 MealCardSurface(corner = 14.dp, color = studio.surfaceSubtle) {
                     Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         MealType.MAIN_MEALS.forEachIndexed { idx, mealType ->
@@ -795,7 +805,6 @@ internal fun MealSettingsSheet(
                         }
                     }
                 }
-                DietHint("通知只显示拍照入口。允许显示在上层和使用情况访问后，解锁时可查看整份注意事项。")
                 HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
                 Button(onClick = { ctrl.closeWithAnimation { onDismiss(); openCloud() } }) { Text("全局云同步 · Google Drive") }
             }

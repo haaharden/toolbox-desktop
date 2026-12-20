@@ -136,6 +136,7 @@ internal fun DailyReflectionCheckinCard(
     weeklyPreview: WeeklyExerciseProgress,
     missingTopicNotice: String? = null,
     onJumpToTopics: (() -> Unit)? = null,
+    onEditFitnessGoal: (() -> Unit)? = null,
     onSelectBreath: (Int?) -> Unit,
     onChangeAerobicMinutes: (Int?, String) -> Unit,
     onSelectStrength: (Boolean?) -> Unit,
@@ -284,11 +285,6 @@ internal fun DailyReflectionCheckinCard(
                         color = if (aerobicMinutes == null) colors.onSurfaceVariant else colors.primary,
                     )
                 }
-                Text(
-                    text = "允许 0 分钟；约 1 小时仅作参考，不设单次门槛",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -360,7 +356,7 @@ internal fun DailyReflectionCheckinCard(
                     readOnly = readOnly,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    placeholder = { Text("未填（可直接输入 0 或准确分钟）") },
+                    placeholder = { Text("输入 0 或准确分钟") },
                     suffix = { Text("分钟", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant) },
                     colors = warmStudioTextFieldColors(),
                     shape = RoundedCornerShape(12.dp),
@@ -427,6 +423,7 @@ internal fun DailyReflectionCheckinCard(
             WeeklyExerciseProgressBox(
                 progress = weeklyPreview,
                 isLivePreview = hasUnsavedChanges && !readOnly,
+                onEditGoal = if (!readOnly) onEditFitnessGoal else null,
             )
 
             if (!readOnly && !missingTopicNotice.isNullOrBlank()) {
@@ -533,6 +530,7 @@ internal fun DailyReflectionCheckinCard(
 internal fun WeeklyExerciseProgressBox(
     progress: WeeklyExerciseProgress,
     isLivePreview: Boolean = false,
+    onEditGoal: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
@@ -557,11 +555,11 @@ internal fun WeeklyExerciseProgressBox(
                 Icon(
                     imageVector = Icons.Rounded.FitnessCenter,
                     contentDescription = null,
-                    tint = if (progress.bothTargetsMet) studio.success else colors.primary,
+                    tint = if (progress.goalMet) studio.success else colors.primary,
                     modifier = Modifier.size(15.dp),
                 )
                 Text(
-                    text = "本周运动目标（周一至周日）",
+                    text = "本周运动目标",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.onSurface,
@@ -576,54 +574,70 @@ internal fun WeeklyExerciseProgressBox(
                         fontWeight = FontWeight.Medium,
                         color = studio.terracotta,
                     )
-                } else if (progress.bothTargetsMet) {
+                } else if (progress.goalMet) {
                     Text(
-                        text = if (progress.bothIdealsMet) "双项理想" else "双项达标",
+                        text = if (progress.idealMet) "已达理想" else "已达标",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = studio.success,
                     )
                 }
+                if (onEditGoal != null) {
+                    Text(
+                        text = "调整",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onEditGoal)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
             }
 
-            // Aerobic progress bar + text
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = formatAerobicProgressLine(progress),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (progress.aerobicTargetMet) studio.success else colors.onSurface,
-                )
-                val aerobicFraction = (progress.aerobicMinutes.toFloat() / progress.aerobicTargetMinutes.toFloat()).coerceIn(0f, 1f)
-                LinearProgressIndicator(
-                    progress = { aerobicFraction },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(999.dp)),
-                    color = if (progress.aerobicTargetMet) studio.success else colors.primary,
-                    trackColor = colors.outlineVariant.copy(alpha = 0.5f),
-                    strokeCap = StrokeCap.Round,
-                )
+            if (progress.tracksAerobic) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = formatAerobicProgressLine(progress),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (progress.aerobicTargetMet) studio.success else colors.onSurface,
+                    )
+                    val aerobicTarget = progress.aerobicTargetMinutes.coerceAtLeast(1)
+                    val aerobicFraction = (progress.aerobicMinutes.toFloat() / aerobicTarget.toFloat()).coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { aerobicFraction },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(999.dp)),
+                        color = if (progress.aerobicTargetMet) studio.success else colors.primary,
+                        trackColor = colors.outlineVariant.copy(alpha = 0.5f),
+                        strokeCap = StrokeCap.Round,
+                    )
+                }
             }
 
-            // Strength progress bar + text
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = formatStrengthProgressLine(progress),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (progress.strengthTargetMet) studio.success else colors.onSurface,
-                )
-                val strengthFraction = (progress.strengthSessions.toFloat() / progress.strengthTargetSessions.toFloat()).coerceIn(0f, 1f)
-                LinearProgressIndicator(
-                    progress = { strengthFraction },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(999.dp)),
-                    color = if (progress.strengthTargetMet) studio.success else colors.primary,
-                    trackColor = colors.outlineVariant.copy(alpha = 0.5f),
-                    strokeCap = StrokeCap.Round,
-                )
+            if (progress.tracksStrength) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = formatStrengthProgressLine(progress),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (progress.strengthTargetMet) studio.success else colors.onSurface,
+                    )
+                    val strengthTarget = progress.strengthTargetSessions.coerceAtLeast(1)
+                    val strengthFraction = (progress.strengthSessions.toFloat() / strengthTarget.toFloat()).coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { strengthFraction },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(999.dp)),
+                        color = if (progress.strengthTargetMet) studio.success else colors.primary,
+                        trackColor = colors.outlineVariant.copy(alpha = 0.5f),
+                        strokeCap = StrokeCap.Round,
+                    )
+                }
             }
         }
     }
@@ -671,7 +685,7 @@ internal fun HomeWeeklyExerciseStrip(
                 Icon(
                     imageVector = Icons.Rounded.FitnessCenter,
                     contentDescription = null,
-                    tint = if (progress.bothTargetsMet) studio.success else colors.primary,
+                    tint = if (progress.goalMet) studio.success else colors.primary,
                     modifier = Modifier.size(15.dp),
                 )
                 Text(
@@ -698,14 +712,18 @@ internal fun HomeWeeklyExerciseStrip(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                CompactProgressTag(
-                    text = formatHomeAerobicChip(progress),
-                    met = progress.aerobicTargetMet,
-                )
-                CompactProgressTag(
-                    text = formatHomeStrengthChip(progress),
-                    met = progress.strengthTargetMet,
-                )
+                if (progress.tracksAerobic) {
+                    CompactProgressTag(
+                        text = formatHomeAerobicChip(progress),
+                        met = progress.aerobicTargetMet,
+                    )
+                }
+                if (progress.tracksStrength) {
+                    CompactProgressTag(
+                        text = formatHomeStrengthChip(progress),
+                        met = progress.strengthTargetMet,
+                    )
+                }
             }
         }
     }

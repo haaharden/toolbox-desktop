@@ -9,15 +9,22 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.self.phonetodo.data.label
 import com.self.phonetodo.domain.focus.*
 import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
+import com.self.phonetodo.ui.theme.studioColors
+import com.self.phonetodo.ui.theme.warmStudioFilterChipBorder
+import com.self.phonetodo.ui.theme.warmStudioFilterChipColors
+import com.self.phonetodo.ui.theme.warmStudioTextFieldColors
 import java.time.LocalTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -25,6 +32,7 @@ import kotlinx.coroutines.withContext
 @Composable internal fun Rules(repo: FocusRepository, b: FocusBook, perm: Permissions, now: Long) {
     val app = repo.app
     val p = b.prefs
+    val studio = MaterialTheme.studioColors
     var picker by remember { mutableStateOf(false) }
     var target by remember { mutableStateOf<String?>(null) }
     var period by remember { mutableIntStateOf(-1) }
@@ -38,97 +46,163 @@ import kotlinx.coroutines.withContext
     if (picker) {
         BackHandlerForPicker { picker = false }
         AppPicker(repo, p) { target = it }
-    } else LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    } else LazyColumn(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         item {
             val guardOn = b.data.settings.guardEnabled || p.guard
-            Panel("手机统计与防沉迷") {
-                Note("使用应用标识和时间，依据窗口类型和音频模式避让通话及必要操作。原始事件留在手机，不读取界面、聊天、网址、键盘或截图。拒绝授权仍可计时。")
+            Panel("统计与防沉迷") {
+                // Keep essential privacy & permission boundary concise.
+                Note("只用包名与时间，不读聊天、网址或截图；拒绝授权仍可计时。")
                 Toggle("本机应用统计", p.collect) { value ->
                     if (!value && guardOn) repo.setGlobalGuard(false)
                     repo.preferences { it.copy(collect = value, guard = value && it.guard) }
                 }
-                TextButton({ system(Settings.ACTION_USAGE_ACCESS_SETTINGS) }) {
-                    Text("使用情况访问 · " + if (perm.usage) "已允许，可撤销" else "未授权")
+                PermissionRow("使用情况访问", if (perm.usage) "已允许" else "未授权", perm.usage) {
+                    system(Settings.ACTION_USAGE_ACCESS_SETTINGS)
                 }
-                Toggle("全局防沉迷总开关", guardOn) { value -> repo.setGlobalGuard(value) }
-                Toggle("对所有非白名单应用生效", p.guardAllApps) { value -> repo.preferences { it.copy(guardAllApps = value) } }
-                Note("防沉迷需专注提醒服务与悬浮窗权限。开启「对所有非白名单应用生效」后，除系统/电话/支付与设为「必要」的应用外，打开任何第三方软件（含微信/QQ 普通页）都会弹出居中大提醒卡（未单独配置默认冷静 3 秒）；微信/QQ 的付款码、扫一扫与音视频通话页会自动放行。")
-                Actions {
-                    TextButton({ system(Settings.ACTION_ACCESSIBILITY_SETTINGS) }) {
-                        Text("专注提醒服务 · " + if (perm.connected) "已连接" else "未连接")
-                    }
-                    TextButton({ system(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, true) }) {
-                        Text("显示在上层 · " + if (perm.overlay) "已允许" else "未授权")
-                    }
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                Toggle("全局防沉迷", guardOn) { value -> repo.setGlobalGuard(value) }
+                Toggle(
+                    "覆盖所有非白名单应用",
+                    p.guardAllApps,
+                    subtitle = "通话与支付页自动放行",
+                ) { value -> repo.preferences { it.copy(guardAllApps = value) } }
+                PermissionRow("专注提醒服务", if (perm.connected) "已连接" else "未连接", perm.connected) {
+                    system(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                }
+                PermissionRow("显示在上层", if (perm.overlay) "已允许" else "未授权", perm.overlay) {
+                    system(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, true)
                 }
                 if (guardOn) {
-                    Note(when {
-                        b.data.settings.peaceActive(now) -> "安心玩免打扰中 · 剩余 ${peaceCountdown(b.data.settings.peaceUntil - now)}"
-                        p.pausedUntil > now -> "还将暂停 ${duration(p.pausedUntil - now)}"
-                        !perm.ready -> "缺权限 · 暂不拦截"
-                        !p.guardAllApps && p.rules.none { it.value.entertainment } -> "尚未选择娱乐应用"
+                    val stateLabel = when {
+                        b.data.settings.peaceActive(now) -> "免打扰 ${peaceCountdown(b.data.settings.peaceUntil - now)}"
+                        p.pausedUntil > now -> "暂停 ${duration(p.pausedUntil - now)}"
+                        !perm.ready -> "缺权限"
+                        !p.guardAllApps && p.rules.none { it.value.entertainment } -> "未选娱乐应用"
                         else -> b.status(now)
-                    })
-                    OutlinedButton({ repo.preferences { it.copy(pausedUntil = if (p.pausedUntil > now) 0 else now + 30 * MINUTE) } }) {
-                        Text(if (p.pausedUntil > now) "恢复提醒" else "暂停提醒 30 分钟")
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        StatusPill(
+                            stateLabel,
+                            accent = if (perm.ready && !b.data.settings.peaceActive(now) && p.pausedUntil <= now) studio.success else studio.warning,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        OutlinedButton(
+                            onClick = { repo.preferences { it.copy(pausedUntil = if (p.pausedUntil > now) 0 else now + 30 * MINUTE) } },
+                            shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(if (p.pausedUntil > now) "恢复" else "暂停 30 分")
+                        }
                     }
                 }
             }
         }
         item {
             Panel("我的应用") {
-                Note(
-                    if (p.guardAllApps) "当前对所有非白名单应用生效。将常用工具设为「必要」即可免提醒；设为高沉迷/易分心可自定义等待秒数与每日上限。"
-                    else "当前仅提醒高沉迷/易分心应用。必要、其他、系统和敏感应用始终放行。",
-                )
-                Button({ picker = true }) { Text("选择或调整应用") }
-                p.rules.forEach { (pkg, rule) ->
-                    val status = appRuleStatusLabel(rule, p.guardAllApps, app.eligible(pkg))
-                    TextButton({ target = pkg }) { Text("${app.label(pkg) ?: "未安装"} · $status") }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Note(
+                        if (p.guardAllApps) "设为「必要」可免提醒" else "仅提醒高沉迷/易分心应用",
+                        Modifier.weight(1f),
+                    )
+                    FilledTonalButton(
+                        onClick = { picker = true },
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    ) { Text("管理应用") }
                 }
-            }
-        }
-        item {
-            Panel("定时保护") {
-                Note("按起始星期生效，结束早于开始时跨午夜。保护期只对娱乐应用加强提醒，休息优先。")
-                p.periods.forEachIndexed { i, rule ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).clickable { period = i }.padding(vertical = 6.dp)) {
-                            Text("${rule.name} · ${hhmm(rule.start)}–${hhmm(rule.end)}")
-                            Note(rule.weekdays.sorted().joinToString(" ") { "一二三四五六日"[it - 1].toString() } + " · 编辑")
+                if (p.rules.isNotEmpty()) {
+                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    p.rules.entries.forEachIndexed { idx, (pkg, rule) ->
+                        if (idx > 0) HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        val status = appRuleStatusLabel(rule, p.guardAllApps, app.eligible(pkg))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { target = pkg }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                app.label(pkg) ?: "未安装",
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            StatusPill(status)
                         }
-                        Switch(rule.enabled, { value -> repo.preferences { prefs ->
-                            prefs.copy(periods = prefs.periods.mapIndexed { n, v -> if (n == i) v.copy(enabled = value) else v })
-                        } })
                     }
                 }
             }
         }
         item {
-            Panel("频繁解锁轻提醒") {
-                Toggle("发送静默提醒", p.remind) { value -> repo.preferences { it.copy(remind = value) } }
+            Panel("定时保护") {
+                p.periods.forEachIndexed { i, rule ->
+                    if (i > 0) HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { period = i }
+                                .padding(vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text("${rule.name} · ${hhmm(rule.start)}–${hhmm(rule.end)}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Note(rule.weekdays.sorted().joinToString(" ") { "一二三四五六日"[it - 1].toString() })
+                        }
+                        Switch(rule.enabled, { value ->
+                            repo.preferences { prefs ->
+                                prefs.copy(periods = prefs.periods.mapIndexed { n, v -> if (n == i) v.copy(enabled = value) else v })
+                            }
+                        })
+                    }
+                }
+            }
+        }
+        item {
+            Panel("频繁解锁提醒") {
+                Toggle("静默提醒", p.remind) { value -> repo.preferences { it.copy(remind = value) } }
                 if (p.remind) {
-                    Note("需开启本机统计、后台服务和通知。只认系统解锁。")
+                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
                     Counter("10 分钟内解锁", p.threshold, 2..30) { n -> repo.preferences { it.copy(threshold = n) } }
                     Counter("1 分钟内解锁", p.rapid, 2..10) { n -> repo.preferences { it.copy(rapid = n) } }
-                    Counter("连续短时未打开应用", p.brief, 2..10) { n -> repo.preferences { it.copy(brief = n) } }
-                    Counter("冷却分钟", p.cooldownMin, 5..180, 5) { n -> repo.preferences { it.copy(cooldownMin = n) } }
+                    Counter("短时未打开应用", p.brief, 2..10) { n -> repo.preferences { it.copy(brief = n) } }
+                    Counter("冷却（分钟）", p.cooldownMin, 5..180, 5) { n -> repo.preferences { it.copy(cooldownMin = n) } }
                 }
             }
         }
         item { GoalPanel(repo, b) }
         item {
-            Panel("私人 Drive") {
-                Note("在全局云同步中单独勾选专注。会话、回执、目标和复盘随该组同步。以下选项仅影响后续上传，既有云端历史仍保留。")
-                Toggle("同步每日手机汇总", p.share) { value -> repo.preferences { it.copy(share = value, shareApps = value && it.shareApps) } }
-                if (p.share) Toggle("包含应用名称与汇总排行", p.shareApps) { value -> repo.preferences { it.copy(shareApps = value) } }
-                Note(repo.syncLabel(now))
+            Panel("私人云同步") {
+                Note("以下开关仅影响后续上传，已上传历史保留。")
+                Toggle("每日手机汇总", p.share) { value -> repo.preferences { it.copy(share = value, shareApps = value && it.shareApps) } }
+                if (p.share) Toggle("包含应用名与排行", p.shareApps) { value -> repo.preferences { it.copy(shareApps = value) } }
+                StatusPill(repo.syncLabel(now))
             }
         }
+        item { Spacer(Modifier.height(12.dp)) }
     }
     target?.let { pkg ->
-        AppRuleDialog(app.label(pkg) ?: "应用", p.rules[pkg] ?: AppRule(), app.eligible(pkg),
-            close = { target = null }) { value ->
+        AppRuleDialog(
+            app.label(pkg) ?: "应用", p.rules[pkg] ?: AppRule(), app.eligible(pkg),
+            close = { target = null },
+        ) { value ->
             repo.preferences { it.copy(rules = if (value == null) it.rules - pkg else it.rules + (pkg to value)) }
             target = null
         }
@@ -139,9 +213,29 @@ import kotlinx.coroutines.withContext
     }
 }
 
+@Composable private fun PermissionRow(
+    title: String,
+    status: String,
+    granted: Boolean,
+    onClick: () -> Unit,
+) {
+    val studio = MaterialTheme.studioColors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        StatusPill(status, accent = if (granted) studio.success else studio.warning)
+    }
+}
+
 @Composable private fun BackHandlerForPicker(close: () -> Unit) {
     androidx.activity.compose.BackHandler { close() }
-    TextButton(close) { Text("返回规则") }
+    TextButton(close, Modifier.padding(horizontal = 8.dp)) { Text("返回规则") }
 }
 
 @Composable private fun AppPicker(repo: FocusRepository, prefs: Preferences, select: (String) -> Unit) {
@@ -158,13 +252,24 @@ import kotlinx.coroutines.withContext
                 .map { (pkg, name) -> Triple(pkg, name, app.eligible(pkg, protected)) }
         }
     }
-    OutlinedTextField(query, { query = it }, Modifier.padding(horizontal = 14.dp).fillMaxWidth(), singleLine = true, label = { Text("搜索应用") })
-    LazyColumn(contentPadding = PaddingValues(14.dp)) {
-        if (apps == null) item { Note("正在读取可启动应用…") }
+    OutlinedTextField(
+        query, { query = it },
+        modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
+        singleLine = true,
+        label = { Text("搜索应用") },
+        colors = warmStudioTextFieldColors(),
+        shape = RoundedCornerShape(14.dp),
+    )
+    LazyColumn(contentPadding = PaddingValues(16.dp)) {
+        if (apps == null) item { Note("正在读取应用…") }
         items(apps.orEmpty().filter { it.second.contains(query, true) }, key = { it.first }) { (pkg, name, isEligible) ->
-            Row(Modifier.fillMaxWidth().clickable { select(pkg) }.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(name, Modifier.weight(1f))
-                Note(appRuleStatusLabel(prefs.rules[pkg], prefs.guardAllApps, isEligible))
+            Row(
+                Modifier.fillMaxWidth().clickable { select(pkg) }.heightIn(min = 52.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                StatusPill(appRuleStatusLabel(prefs.rules[pkg], prefs.guardAllApps, isEligible))
             }
         }
     }
@@ -174,7 +279,7 @@ import kotlinx.coroutines.withContext
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
         TextButton({ set(value - step) }, enabled = value - step in range) { Text("−") }
-        Text(value.toString())
+        Text(value.toString(), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), fontWeight = FontWeight.Medium)
         TextButton({ set(value + step) }, enabled = value + step in range) { Text("＋") }
     }
 }
@@ -182,58 +287,86 @@ import kotlinx.coroutines.withContext
 @Composable private fun AppRuleDialog(name: String, initial: AppRule, eligible: Boolean, close: () -> Unit, done: (AppRule?) -> Unit) {
     var rule by remember { mutableStateOf(if (eligible) initial else initial.copy(group = Group.NECESSARY)) }
     var limit by remember { mutableStateOf(rule.limitMin?.toString().orEmpty()) }
-    WarmStudioAlertDialog(close, { Text(name) }, {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            if (!eligible) Note("系统或敏感应用始终放行（系统豁免）。")
-            Actions {
-                Group.entries.forEach { group ->
-                    FilterChip(rule.group == group, { rule = rule.copy(group = group) }, { Text(group.label) },
-                        enabled = eligible || group == Group.OTHER || group == Group.NECESSARY)
+    val chipColors = warmStudioFilterChipColors()
+    WarmStudioAlertDialog(
+        onDismissRequest = close,
+        title = { Text(name) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!eligible) Note("系统或敏感应用始终放行。")
+                Actions {
+                    Group.entries.forEach { group ->
+                        val selected = rule.group == group
+                        FilterChip(
+                            selected = selected,
+                            onClick = { rule = rule.copy(group = group) },
+                            label = { Text(group.label) },
+                            enabled = eligible || group == Group.OTHER || group == Group.NECESSARY,
+                            colors = chipColors,
+                            border = warmStudioFilterChipBorder(selected),
+                        )
+                    }
                 }
+                if (rule.entertainment) {
+                    Toggle("日常打开提醒", rule.daily) { rule = rule.copy(daily = it) }
+                    Toggle("专注期加强提醒", rule.focus) { rule = rule.copy(focus = it) }
+                    Counter("冷静秒数", rule.waitSec, 1..60) { rule = rule.copy(waitSec = it) }
+                    NumberField("每日上限（留空不限）", limit, suffix = "分") { limit = it }
+                    Note("续用依次等 10 秒、20 秒、2 分钟。")
+                }
+                TextButton({ done(null) }) { Text("移除规则") }
             }
-            if (eligible) {
-                Note(
-                    "高沉迷 / 易分心：防沉迷提醒 + 计入每日娱乐时长，可设自定义冷静秒数、每日上限与定时保护加强拦截。\n" +
-                        "其他（默认）：开启全应用防沉迷时默认提醒（冷静 3 秒 / 每 5 分钟复提醒）。\n" +
-                        "必要：加入免打扰白名单，不再弹出提醒。",
-                )
-            }
-            if (rule.entertainment) {
-                Toggle("日常打开提醒", rule.daily) { rule = rule.copy(daily = it) }
-                Toggle("专注期加强提醒", rule.focus) { rule = rule.copy(focus = it) }
-                Counter("等待秒数", rule.waitSec, 1..60) { rule = rule.copy(waitSec = it) }
-                NumberField("每日上限分钟 · 留空不限", limit) { limit = it }
-                Note("1 至 1440 分钟。到期续用依次等 10 秒、20 秒、2 分钟。")
-            }
-            TextButton({ done(null) }) { Text("移除规则") }
-        }
-    }, { TextButton({ done(rule.copy(limitMin = limit.toIntOrNull())) },
-        enabled = !rule.entertainment || limit.isEmpty() || limit.toIntOrNull() in 1..1440) { Text("保存") } },
-        { TextButton(close) { Text("取消") } })
+        },
+        confirmButton = {
+            TextButton(
+                { done(rule.copy(limitMin = limit.toIntOrNull())) },
+                enabled = !rule.entertainment || limit.isEmpty() || limit.toIntOrNull() in 1..1440,
+            ) { Text("保存") }
+        },
+        dismissButton = { TextButton(close) { Text("取消") } },
+    )
 }
 
 private fun hhmm(min: Int) = LocalTime.of(min / 60, min % 60).toString()
 private fun inputTime(v: String) = runCatching { LocalTime.parse(v).toSecondOfDay() / 60 }.getOrNull()
+
 @Composable private fun PeriodDialog(initial: Protection, close: () -> Unit, done: (Protection) -> Unit) {
     var days by remember { mutableStateOf(initial.weekdays) }
     var start by remember { mutableStateOf(hhmm(initial.start)) }
     var end by remember { mutableStateOf(hhmm(initial.end)) }
     val from = inputTime(start)
     val to = inputTime(end)
-    WarmStudioAlertDialog(close, { Text(initial.name) }, {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            Actions {
-                (1..7).forEach { n ->
-                    FilterChip(n in days, { days = if (n in days) days - n else days + n }, { Text("一二三四五六日"[n - 1].toString()) })
+    val chipColors = warmStudioFilterChipColors()
+    WarmStudioAlertDialog(
+        onDismissRequest = close,
+        title = { Text(initial.name) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Actions {
+                    (1..7).forEach { n ->
+                        val selected = n in days
+                        FilterChip(
+                            selected = selected,
+                            onClick = { days = if (selected) days - n else days + n },
+                            label = { Text("一二三四五六日"[n - 1].toString()) },
+                            colors = chipColors,
+                            border = warmStudioFilterChipBorder(selected),
+                        )
+                    }
                 }
+                OutlinedTextField(start, { start = it }, label = { Text("开始 HH:mm") }, singleLine = true, colors = warmStudioTextFieldColors(), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(end, { end = it }, label = { Text("结束 HH:mm") }, singleLine = true, colors = warmStudioTextFieldColors(), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                Note("至少选一天，起止时间不能相同。")
             }
-            OutlinedTextField(start, { start = it }, label = { Text("开始 HH:mm") }, singleLine = true)
-            OutlinedTextField(end, { end = it }, label = { Text("结束 HH:mm") }, singleLine = true)
-            Note("至少选择一天。开始和结束不能相同。")
-        }
-    }, { TextButton({ done(initial.copy(weekdays = days, start = from!!, end = to!!)) },
-        enabled = days.isNotEmpty() && from != null && to != null && from != to) { Text("保存") } },
-        { TextButton(close) { Text("取消") } })
+        },
+        confirmButton = {
+            TextButton(
+                { done(initial.copy(weekdays = days, start = from!!, end = to!!)) },
+                enabled = days.isNotEmpty() && from != null && to != null && from != to,
+            ) { Text("保存") }
+        },
+        dismissButton = { TextButton(close) { Text("取消") } },
+    )
 }
 
 @Composable private fun GoalPanel(repo: FocusRepository, book: FocusBook) {
@@ -243,40 +376,49 @@ private fun inputTime(v: String) = runCatching { LocalTime.parse(v).toSecondOfDa
     var peaceCost by remember(goals.peaceCost) { mutableStateOf(goals.peaceCost.toString()) }
     var unlock by remember(goals.unlockGoal) { mutableStateOf(goals.unlockGoal?.toString().orEmpty()) }
     var funMin by remember(goals.funGoalMin) { mutableStateOf(goals.funGoalMin?.toString().orEmpty()) }
-    Panel("积分、安心玩与目标") {
+    Panel("积分与目标") {
         Toggle("启用专注积分", goals.enabled) { value -> repo.goals { it.copy(enabled = value) } }
-        Note("每累计 25 分钟 +3，满 2 小时 +5、4 小时 +10。三个目标各 +5。按上海时间结算。")
-        NumberField("每日上限 0 至 500", cap) { cap = it }
-        NumberField("安心玩 30 分钟积分单价（1 至 1000，默认 40）", peaceCost) { peaceCost = it }
-        if (days.size < 7) Note("首周观察 · 已有 ${days.size}/7 个完整统计日。选择娱乐应用后才可形成基准。")
-        else {
+        Note("每 25 分钟 +3，满 2 小时 +5、4 小时 +10；各目标 +5。")
+        NumberField("每日上限 (0–500)", cap, suffix = "分") { cap = it }
+        NumberField("安心玩 30 分钟单价 (1–1000)", peaceCost, suffix = "分") { peaceCost = it }
+        if (days.size < 7) {
+            StatusPill("观察基准 ${days.size}/7 天")
+        } else {
             val baseU = days.sumOf { it.unlocks!! } / 7
             val baseF = days.sumOf { it.funSec!! } / 420
-            Note("首周日均解锁 $baseU 次，娱乐 $baseF 分钟。目标可留空。")
-            TextButton({ unlock = (baseU * 9 / 10).toString(); funMin = (baseF * 9 / 10).toString() }) { Text("试试减少 10%") }
-            NumberField("解锁目标次数", unlock) { unlock = it }
-            Note("启用解锁目标后，原两档默认解锁奖励不再叠加。")
-            NumberField("娱乐目标分钟", funMin) { funMin = it }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Note("日均解锁 $baseU 次 · 娱乐 $baseF 分", Modifier.weight(1f))
+                TextButton({ unlock = (baseU * 9 / 10).toString(); funMin = (baseF * 9 / 10).toString() }) { Text("减 10%") }
+            }
+            NumberField("解锁目标（次）", unlock) { unlock = it }
+            Note("启用后不再叠加原两档默认解锁奖。")
+            NumberField("娱乐目标（分钟）", funMin) { funMin = it }
             Toggle("睡前保护达标奖", goals.bedtimeGoal) { value -> repo.goals { it.copy(bedtimeGoal = value) } }
         }
         val valid = cap.toIntOrNull() in 0..500 &&
             peaceCost.toIntOrNull() in 1..1000 &&
             (funMin.isEmpty() || funMin.toIntOrNull() in 0..1440)
-        OutlinedButton({
-            repo.goals {
-                it.copy(
-                    cap = cap.toInt(),
-                    peaceCost = peaceCost.toInt(),
-                    unlockGoal = unlock.toIntOrNull(),
-                    funGoalMin = funMin.toIntOrNull(),
-                )
-            }
-        },
-            enabled = valid && (cap.toIntOrNull() != goals.cap ||
-                peaceCost.toIntOrNull() != goals.peaceCost ||
-                unlock.toIntOrNull() != goals.unlockGoal ||
-                funMin.toIntOrNull() != goals.funGoalMin)) {
-            Text("保存积分与安心玩设置")
+        Button(
+            onClick = {
+                repo.goals {
+                    it.copy(
+                        cap = cap.toInt(),
+                        peaceCost = peaceCost.toInt(),
+                        unlockGoal = unlock.toIntOrNull(),
+                        funGoalMin = funMin.toIntOrNull(),
+                    )
+                }
+            },
+            enabled = valid && (
+                cap.toIntOrNull() != goals.cap ||
+                    peaceCost.toIntOrNull() != goals.peaceCost ||
+                    unlock.toIntOrNull() != goals.unlockGoal ||
+                    funMin.toIntOrNull() != goals.funGoalMin
+                ),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("保存设置")
         }
     }
 }

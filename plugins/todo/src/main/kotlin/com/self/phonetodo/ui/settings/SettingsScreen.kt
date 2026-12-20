@@ -59,9 +59,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.self.phonetodo.importer.TodoDataPort
+import com.self.phonetodo.model.FitnessExerciseType
 import com.self.phonetodo.model.ThemeMode
 import com.self.phonetodo.permission.XiaomiPermissionHelper
 import com.self.phonetodo.ui.journal.ReflectionReminderRow
+import com.self.phonetodo.ui.reward.FitnessGoalEditorDialog
+import com.self.phonetodo.ui.reward.MealAutoRewardEditorContent
 import com.self.phonetodo.ui.theme.studioColors
 import java.time.LocalDate
 import kotlin.math.roundToInt
@@ -115,6 +118,7 @@ fun SettingsScreen(
     }
 
     var checkList by remember { mutableStateOf(XiaomiPermissionHelper.getCheckList(context)) }
+    var showFitnessDialog by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -151,6 +155,34 @@ fun SettingsScreen(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
+            SettingsGroup(title = "饮食与运动积分") {
+                MealAutoRewardEditorContent(
+                    mealReward = state.mealReward,
+                    onSave = actions.onSaveMealReward,
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                val goal = state.fitnessGoal
+                val goalSummary = buildString {
+                    when (goal.resolvedExerciseType()) {
+                        FitnessExerciseType.BOTH -> append("有氧 ${goal.weeklyAerobicMinutes} 分钟 · 力量 ${goal.weeklyStrengthSessions} 次")
+                        FitnessExerciseType.AEROBIC -> append("有氧 ${goal.weeklyAerobicMinutes} 分钟")
+                        FitnessExerciseType.STRENGTH -> append("力量 ${goal.weeklyStrengthSessions} 次")
+                    }
+                    if (goal.weeklyRewardEnabled) append(" · 达标 +${goal.weeklyRewardPoints} 分")
+                    else append(" · 未开自动加分")
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("每周运动目标", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text(goalSummary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = { showFitnessDialog = true }) { Text("设置") }
+                }
+            }
+
             SettingsGroup(title = "每日提醒") {
                 ReflectionReminderRow(state.reflectionReminderTime, actions.onSetReflectionTime)
                 Row(
@@ -175,11 +207,6 @@ fun SettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("子规划默认展开", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                        Text(
-                            "关闭时默认折叠，点数字胶囊单独展开",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                     Switch(
                         checked = settings.plansExpandSubplansByDefault,
@@ -212,14 +239,9 @@ fun SettingsScreen(
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (state.isMonitorRunning) "静默后台解锁监听中" else "后台解锁监听已关闭，待办提醒单独调度",
+                            text = if (state.isMonitorRunning) "后台解锁监听中" else "后台解锁监听已关闭",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = "无通知栏常驻卡片；后台静默统计解锁次数与弹出顶部胶囊",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Switch(
@@ -313,12 +335,7 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("每次打开手机弹出顶部胶囊", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                        Text(
-                            "仅显示今日打开手机次数与已用时长，轻触可查看详细统计",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Text("解锁时弹出顶部胶囊", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                     }
                     Switch(
                         checked = settings.unlockBannerEnabled,
@@ -414,5 +431,13 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showFitnessDialog) {
+        FitnessGoalEditorDialog(
+            goal = state.fitnessGoal,
+            onSave = actions.onSaveFitnessGoal,
+            onDismiss = { showFitnessDialog = false },
+        )
     }
 }

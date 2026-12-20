@@ -4,8 +4,19 @@ import android.content.Context
 import com.self.phonetodo.domain.editedField
 import com.self.phonetodo.domain.effectiveTs
 import com.self.phonetodo.domain.monotonicTs
+import com.self.phonetodo.domain.FitnessSettlementResult
+import com.self.phonetodo.domain.PlannerEngine
 import com.self.phonetodo.domain.RewardEngine
+import com.self.phonetodo.model.DailyReflectionCheckin
+import com.self.phonetodo.model.FitnessExerciseType
+import com.self.phonetodo.model.FitnessGoalSettings
 import com.self.phonetodo.model.Habit
+import com.self.phonetodo.model.MAX_MEAL_REWARD_POINTS
+import com.self.phonetodo.model.MAX_WEEKLY_AEROBIC_MINUTES
+import com.self.phonetodo.model.MAX_WEEKLY_FITNESS_REWARD_POINTS
+import com.self.phonetodo.model.MAX_WEEKLY_STRENGTH_SESSIONS
+import com.self.phonetodo.model.MealRecord
+import com.self.phonetodo.model.MealRewardSettings
 import com.self.phonetodo.model.Plan
 import com.self.phonetodo.model.REWARD_DATA_VERSION
 import com.self.phonetodo.model.RewardData
@@ -15,6 +26,7 @@ import com.self.phonetodo.model.RewardLedgerKind
 import com.self.phonetodo.model.RewardRule
 import com.self.phonetodo.model.RewardTriggerKind
 import com.self.phonetodo.model.Todo
+import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -148,7 +160,8 @@ class RewardRepository internal constructor(private val dataDir: File) {
                         if (
                             event.points == 0 ||
                                 ledger.any {
-                                    it.sourceKey == event.source &&
+                                    (it.sourceKey == event.source ||
+                                        (event.stableId != null && it.id == event.stableId)) &&
                                         (event.onceIncludingRevoked || it.revokedAt == null)
                                 }
                         )
@@ -244,6 +257,141 @@ class RewardRepository internal constructor(private val dataDir: File) {
 
     fun revokeForPlanUncompleted(planId: String, nowMs: Long = System.currentTimeMillis()) =
         revokePrefix("plan:$planId:", nowMs)
+
+    // ─── Meal Auto-Points & Weekly Fitness Goal Settlement ───────────────────
+
+    fun saveMealRewardSettings(
+        enabled: Boolean,
+        points: Int,
+        nowMs: Long = System.currentTimeMillis(),
+    ): MealRewardSettings {
+        val cleanPoints = points.coerceIn(0, MAX_MEAL_REWARD_POINTS)
+        var saved = MealRewardSettings(enabled = enabled, points = cleanPoints)
+        mutate { cur ->
+            val current = cur.mealReward.normalized()
+            if (current.enabled == enabled && current.points == cleanPoints) {
+                saved = current
+                return@mutate cur
+            }
+            val updated = MealRewardSettings(
+                enabled = enabled,
+                points = cleanPoints,
+                updatedAt = monotonicTs(nowMs, current.updatedAt),
+            )
+            saved = updated
+            cur.copy(mealReward = updated)
+        }
+        return saved
+    }
+
+    fun awardForMealCreated(
+        record: MealRecord,
+        nowMs: Long = System.currentTimeMillis(),
+    ): RewardGrantResult {
+        val cfg = _data.value.mealReward.normalized()
+        if (!cfg.enabled || cfg.points <= 0 || record.deletedAt != null) {
+            return RewardGrantResult(0, emptyList())
+        }
+        val source = RewardEngine.mealLogSourceKey(record.id)
+        val stableId = RewardEngine.mealLogEntryId(record.id)
+        return applyEvents(
+            events = listOf(
+                PointEvent(
+                    prefix = "meal:${record.id}:",
+                    day = record.dateKey,
+                    title = "记录饮食 · ${record.resolvedMealType().label}",
+                    points = cfg.points,
+                    complete = true,
+                    source = source,
+                    onceIncludingRevoked = true,
+                    stableId = stableId,
+                ),
+            ),
+            now = nowMs,
+        )
+    }
+
+    fun revokeForMealDeleted(
+        mealId: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Int = revokePrefix("meal:$mealId:", nowMs)
+
+    fun saveFitnessGoalSettings(
+        exerciseType: FitnessExerciseType,
+        weeklyAerobicMinutes: Int,
+        weeklyStrengthSessions: Int,
+        weeklyAerobicIdealMinutes: Int = maxOf(weeklyAerobicMinutes, 180),
+        weeklyStrengthIdealSessions: Int = maxOf(weeklyStrengthSessions, 3),
+        weeklyRewardEnabled: Boolean,
+        weeklyRewardPoints: Int,
+        todayKey: String = PlannerEngine.todayDayKey(System.currentTimeMillis()),
+        nowMs: Long = System.currentTimeMillis(),
+    ): FitnessGoalSettings {
+        val aeroTarget = weeklyAerobicMinutes.coerceIn(0, MAX_WEEKLY_AEROBIC_MINUTES)
+        val strengthTarget = weeklyStrengthSessions.coerceIn(0, MAX_WEEKLY_STRENGTH_SESSIONS)
+        val aeroIdeal = weeklyAerobicIdealMinutes.coerceIn(aeroTarget, MAX_WEEKLY_AEROBIC_MINUTES)
+        val strengthIdeal = weeklyStrengthIdealSessions.coerceIn(strengthTarget, MAX_WEEKLY_STRENGTH_SESSIONS)
+        val rewardPts = weeklyRewardPoints.coerceIn(0, MAX_WEEKLY_FITNESS_REWARD_POINTS)
+        val currentWeek = PlannerEngine.weekKeyOfDay(todayKey)
+        var saved = FitnessGoalSettings()
+        mutate { cur ->
+            val current = cur.fitnessGoal.normalized()
+            val nextStartWeek = when {
+                !weeklyRewardEnabled -> current.rewardStartWeek
+                !current.weeklyRewardEnabled || current.rewardStartWeek == null -> currentWeek
+                else -> current.rewardStartWeek
+            }
+            val sameConfig =
+                current.exerciseType == exerciseType.key &&
+                    current.weeklyAerobicMinutes == aeroTarget &&
+                    current.weeklyStrengthSessions == strengthTarget &&
+                    current.weeklyAerobicIdealMinutes == aeroIdeal &&
+                    current.weeklyStrengthIdealSessions == strengthIdeal &&
+                    current.weeklyRewardEnabled == weeklyRewardEnabled &&
+                    current.weeklyRewardPoints == rewardPts &&
+                    current.rewardStartWeek == nextStartWeek
+            if (sameConfig) {
+                saved = current
+                return@mutate cur
+            }
+            val updated = FitnessGoalSettings(
+                version = current.version + 1,
+                exerciseType = exerciseType.key,
+                weeklyAerobicMinutes = aeroTarget,
+                weeklyStrengthSessions = strengthTarget,
+                weeklyAerobicIdealMinutes = aeroIdeal,
+                weeklyStrengthIdealSessions = strengthIdeal,
+                weeklyRewardEnabled = weeklyRewardEnabled,
+                weeklyRewardPoints = rewardPts,
+                rewardStartWeek = nextStartWeek,
+                updatedAt = monotonicTs(nowMs, current.updatedAt),
+            )
+            saved = updated
+            cur.copy(fitnessGoal = updated)
+        }
+        return saved
+    }
+
+    fun settleCompletedFitnessWeeks(
+        checkins: List<DailyReflectionCheckin>,
+        todayKey: String = PlannerEngine.todayDayKey(System.currentTimeMillis()),
+        nowMs: Long = System.currentTimeMillis(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): FitnessSettlementResult {
+        var result = FitnessSettlementResult(_data.value, emptyList(), emptyList())
+        mutate { cur ->
+            val settled = RewardEngine.settleCompletedFitnessWeeks(
+                checkins = checkins,
+                rewardData = cur,
+                todayKey = todayKey,
+                nowMs = nowMs,
+                zone = zone,
+            )
+            result = settled
+            settled.nextData
+        }
+        return result
+    }
 
     private fun revokePrefix(prefix: String, now: Long, latestDayOnly: Boolean = false): Int {
         val before = data.value.activeLedger()

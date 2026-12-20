@@ -398,8 +398,21 @@ internal fun ReflectionsScreen(
     onSnoozeReminder: () -> Unit = {},
 ) {
     val data by repository.data.collectAsState()
+    val rewardState by rewards.data.collectAsState()
     ReflectionsScreenContent(
         data = data,
+        fitnessGoal = rewardState.fitnessGoal,
+        onSaveFitnessGoal = { type, aero, strength, rewardEnabled, rewardPoints ->
+            rewards.saveFitnessGoalSettings(
+                exerciseType = type,
+                weeklyAerobicMinutes = aero,
+                weeklyStrengthSessions = strength,
+                weeklyRewardEnabled = rewardEnabled,
+                weeklyRewardPoints = rewardPoints,
+                todayKey = todayKey,
+            )
+            rewards.settleCompletedFitnessWeeks(data.dailyCheckins, todayKey)
+        },
         todayKey = todayKey,
         requestedDay = requestedDay,
         onDayConsumed = onDayConsumed,
@@ -444,6 +457,14 @@ internal fun ReflectionsScreen(
 internal fun ReflectionsScreenContent(
     data: JournalData,
     todayKey: String,
+    fitnessGoal: com.self.phonetodo.model.FitnessGoalSettings = com.self.phonetodo.model.FitnessGoalSettings(),
+    onSaveFitnessGoal: (
+        exerciseType: com.self.phonetodo.model.FitnessExerciseType,
+        weeklyAerobicMinutes: Int,
+        weeklyStrengthSessions: Int,
+        weeklyRewardEnabled: Boolean,
+        weeklyRewardPoints: Int,
+    ) -> Unit = { _, _, _, _, _ -> },
     initialDayKey: String = todayKey,
     requestedDay: String? = null,
     onDayConsumed: () -> Unit = {},
@@ -477,6 +498,7 @@ internal fun ReflectionsScreenContent(
     var managing by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf<ReflectionTopic?>(null) }
     var pendingDeleteTopic by remember { mutableStateOf<ReflectionTopic?>(null) }
+    var showFitnessGoalDialog by remember { mutableStateOf(false) }
 
     // Auto-follow midnight rollover when user was viewing today, and clamp future dates
     LaunchedEffect(todayKey) {
@@ -547,10 +569,11 @@ internal fun ReflectionsScreenContent(
     val firstTopicIndex = if (managing) editorIndex + 3 else editorIndex + 2
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
 
-    val weeklyPreview = remember(data.dailyCheckins, editingDay, draftAerobic, draftStrength, isFutureDay) {
+    val weeklyPreview = remember(data.dailyCheckins, editingDay, fitnessGoal, draftAerobic, draftStrength, isFutureDay) {
         JournalEngine.weeklyExerciseProgress(
             checkins = data.dailyCheckins,
             referenceDayKey = editingDay,
+            goal = fitnessGoal,
             draftOverride = if (isFutureDay) null else DailyCheckinDraftOverride(
                 dateKey = editingDay,
                 aerobicMinutes = draftAerobic,
@@ -696,7 +719,7 @@ internal fun ReflectionsScreenContent(
                 ) {
                     if (topics.isEmpty()) {
                         Text(
-                            text = "暂无反思主题，点击右上角「+ 主题」添加。",
+                            text = "暂无反思主题",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                             modifier = Modifier.padding(16.dp),
@@ -838,6 +861,7 @@ internal fun ReflectionsScreenContent(
                         }
                     }
                 } else null,
+                onEditFitnessGoal = { showFitnessGoalDialog = true },
                 onSelectBreath = { checkinDrafts[editingDay] = form.copy(breath = it) },
                 onChangeAerobicMinutes = { nextMinutes, nextText ->
                     checkinDrafts[editingDay] = form.copy(aerobic = nextMinutes, aerobicText = nextText)
@@ -849,7 +873,7 @@ internal fun ReflectionsScreenContent(
                         if (hasCheckinChanges) {
                             submit(false)
                         }
-                        missingTopicNotice = "还有固定反思题未填，请至少在下方填写 1 道反思题（不限字数）后再完成；当前草稿已保留。"
+                        missingTopicNotice = "请先填写至少 1 道反思题，草稿已保留。"
                         if (visibleTopics.isNotEmpty()) {
                             coroutineScope.launch {
                                 listState.animateScrollToItem(firstTopicIndex)
@@ -885,7 +909,7 @@ internal fun ReflectionsScreenContent(
                             color = colors.onSurface,
                         )
                         Text(
-                            text = "点「开始记录」创建每日反思，或点「＋ 主题」自定义问题。",
+                            text = "点「开始记录」或「+ 主题」",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                         )
@@ -985,7 +1009,7 @@ internal fun ReflectionsScreenContent(
                     OutlinedTextField(
                         value = prompt,
                         onValueChange = { prompt = it },
-                        label = { Text("子主题（每行一个，自动拆分为独立输入框）") },
+                        label = { Text("子主题（每行一个）") },
                         placeholder = { Text("例如：\n饮食\n运动\n久坐") },
                         minLines = 3,
                         colors = warmStudioTextFieldColors(),
@@ -1047,6 +1071,14 @@ internal fun ReflectionsScreenContent(
                     Text("取消", color = colors.onSurfaceVariant)
                 }
             },
+        )
+    }
+
+    if (showFitnessGoalDialog) {
+        com.self.phonetodo.ui.reward.FitnessGoalEditorDialog(
+            goal = fitnessGoal,
+            onSave = onSaveFitnessGoal,
+            onDismiss = { showFitnessGoalDialog = false },
         )
     }
 }

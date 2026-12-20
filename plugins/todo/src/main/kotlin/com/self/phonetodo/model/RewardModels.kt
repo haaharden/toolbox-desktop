@@ -1,9 +1,142 @@
 package com.self.phonetodo.model
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
 const val REWARD_DATA_VERSION = 1
+const val MAX_MEAL_REWARD_POINTS = 1000
+const val MAX_WEEKLY_AEROBIC_MINUTES = 10080
+const val MAX_WEEKLY_STRENGTH_SESSIONS = 7
+const val MAX_WEEKLY_FITNESS_REWARD_POINTS = 10000
+
+private abstract class IntegralIntSerializer : KSerializer<Int> {
+    private val wire = Long.serializer()
+    final override val descriptor = wire.descriptor
+
+    final override fun deserialize(decoder: Decoder): Int {
+        val value = if (decoder is JsonDecoder) {
+            val literal = decoder.decodeJsonElement().jsonPrimitive
+            require(!literal.isString && JSON_NUMBER.matches(literal.content))
+            val number = literal.doubleOrNull
+            require(number != null && number % 1.0 == 0.0)
+            number.toLong()
+        } else {
+            wire.deserialize(decoder)
+        }
+        require(value in -MAX_SAFE_JSON_INTEGER..MAX_SAFE_JSON_INTEGER)
+        return normalize(value)
+    }
+
+    final override fun serialize(encoder: Encoder, value: Int) =
+        wire.serialize(encoder, normalize(value.toLong()).toLong())
+
+    protected abstract fun normalize(value: Long): Int
+
+    private companion object {
+        const val MAX_SAFE_JSON_INTEGER = 9_007_199_254_740_991L
+        val JSON_NUMBER = Regex("""-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?""")
+    }
+}
+
+private object MealRewardPointsSerializer : IntegralIntSerializer() {
+    override fun normalize(value: Long): Int = value.coerceIn(0L, MAX_MEAL_REWARD_POINTS.toLong()).toInt()
+}
+
+private object FitnessGoalVersionSerializer : IntegralIntSerializer() {
+    override fun normalize(value: Long): Int = value.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+}
+
+private object WeeklyAerobicMinutesSerializer : IntegralIntSerializer() {
+    override fun normalize(value: Long): Int = value.coerceIn(0L, MAX_WEEKLY_AEROBIC_MINUTES.toLong()).toInt()
+}
+
+private object WeeklyStrengthSessionsSerializer : IntegralIntSerializer() {
+    override fun normalize(value: Long): Int = value.coerceIn(0L, MAX_WEEKLY_STRENGTH_SESSIONS.toLong()).toInt()
+}
+
+private object WeeklyFitnessRewardPointsSerializer : IntegralIntSerializer() {
+    override fun normalize(value: Long): Int = value.coerceIn(0L, MAX_WEEKLY_FITNESS_REWARD_POINTS.toLong()).toInt()
+}
+
+enum class FitnessExerciseType(val key: String, val label: String) {
+    BOTH("both", "有氧 + 力量"),
+    AEROBIC("aerobic", "仅有氧"),
+    STRENGTH("strength", "仅力量"),
+    ;
+
+    companion object {
+        fun fromKey(raw: String?): FitnessExerciseType =
+            entries.firstOrNull { it.key == raw?.trim()?.lowercase() } ?: BOTH
+    }
+}
+
+@Serializable
+data class MealRewardSettings(
+    val enabled: Boolean = false,
+    @Serializable(with = MealRewardPointsSerializer::class)
+    val points: Int = 5,
+    val updatedAt: Long = 0L,
+) {
+    fun normalized(): MealRewardSettings = copy(
+        points = points.coerceIn(0, MAX_MEAL_REWARD_POINTS),
+        updatedAt = updatedAt.coerceAtLeast(0L),
+    )
+}
+
+@Serializable
+data class FitnessGoalSettings(
+    @Serializable(with = FitnessGoalVersionSerializer::class)
+    val version: Int = 1,
+    val exerciseType: String = FitnessExerciseType.BOTH.key,
+    @Serializable(with = WeeklyAerobicMinutesSerializer::class)
+    val weeklyAerobicMinutes: Int = 150,
+    @Serializable(with = WeeklyStrengthSessionsSerializer::class)
+    val weeklyStrengthSessions: Int = 2,
+    @Serializable(with = WeeklyAerobicMinutesSerializer::class)
+    val weeklyAerobicIdealMinutes: Int = 180,
+    @Serializable(with = WeeklyStrengthSessionsSerializer::class)
+    val weeklyStrengthIdealSessions: Int = 3,
+    val weeklyRewardEnabled: Boolean = false,
+    @Serializable(with = WeeklyFitnessRewardPointsSerializer::class)
+    val weeklyRewardPoints: Int = 30,
+    val rewardStartWeek: String? = null,
+    val updatedAt: Long = 0L,
+) {
+    fun resolvedExerciseType(): FitnessExerciseType = FitnessExerciseType.fromKey(exerciseType)
+
+    fun normalized(): FitnessGoalSettings {
+        val aeroTarget = weeklyAerobicMinutes.coerceIn(0, MAX_WEEKLY_AEROBIC_MINUTES)
+        val strengthTarget = weeklyStrengthSessions.coerceIn(0, MAX_WEEKLY_STRENGTH_SESSIONS)
+        return copy(
+            version = version.coerceAtLeast(1),
+            exerciseType = resolvedExerciseType().key,
+            weeklyAerobicMinutes = aeroTarget,
+            weeklyStrengthSessions = strengthTarget,
+            weeklyAerobicIdealMinutes = weeklyAerobicIdealMinutes.coerceIn(aeroTarget, MAX_WEEKLY_AEROBIC_MINUTES),
+            weeklyStrengthIdealSessions = weeklyStrengthIdealSessions.coerceIn(strengthTarget, MAX_WEEKLY_STRENGTH_SESSIONS),
+            weeklyRewardPoints = weeklyRewardPoints.coerceIn(0, MAX_WEEKLY_FITNESS_REWARD_POINTS),
+            rewardStartWeek = rewardStartWeek?.takeIf { Regex("""^\d{4}-W\d{2}$""").matches(it) },
+            updatedAt = updatedAt.coerceAtLeast(0L),
+        )
+    }
+
+    fun isWeekMet(aerobicMinutes: Int, strengthSessions: Int): Boolean {
+        val aerobicMet = weeklyAerobicMinutes > 0 && aerobicMinutes >= weeklyAerobicMinutes
+        val strengthMet = weeklyStrengthSessions > 0 && strengthSessions >= weeklyStrengthSessions
+        return when (resolvedExerciseType()) {
+            FitnessExerciseType.AEROBIC -> aerobicMet
+            FitnessExerciseType.STRENGTH -> strengthMet
+            FitnessExerciseType.BOTH -> aerobicMet && strengthMet
+        }
+    }
+}
 
 @Serializable
 enum class RewardTriggerKind {
@@ -113,6 +246,10 @@ data class RewardData(
     val ledger: List<RewardLedgerEntry> = emptyList(),
     /** Day keys ("YYYY-MM-DD") whose phone-discipline rules have already been settled. */
     val settledUsageDays: List<String> = emptyList(),
+    val mealReward: MealRewardSettings = MealRewardSettings(),
+    val fitnessGoal: FitnessGoalSettings = FitnessGoalSettings(),
+    /** Settled ISO weeks formatted as "YYYY-Www@v<goalVersion>" (keeps last 104). */
+    val settledFitnessWeeks: List<String> = emptyList(),
 ) {
     fun activeRules(): List<RewardRule> = rules.filter { it.deletedAt == null }
     fun enabledRules(): List<RewardRule> = rules.filter { it.deletedAt == null && it.enabled }

@@ -1,6 +1,8 @@
 package com.self.phonetodo.domain
 
 import com.self.phonetodo.model.DailyReflectionCheckin
+import com.self.phonetodo.model.FitnessExerciseType
+import com.self.phonetodo.model.FitnessGoalSettings
 import com.self.phonetodo.model.ReflectionTopic
 import com.self.phonetodo.model.JournalData
 import com.self.phonetodo.model.JournalEntry
@@ -38,19 +40,36 @@ data class WeeklyExerciseProgress(
     val strengthSessions: Int,
     val strengthTargetSessions: Int = STRENGTH_TARGET_SESSIONS,
     val strengthIdealSessions: Int = STRENGTH_IDEAL_SESSIONS,
+    val exerciseType: FitnessExerciseType = FitnessExerciseType.BOTH,
+    val goalVersion: Int = 1,
 ) {
     val aerobicRemainingToTarget: Int get() = (aerobicTargetMinutes - aerobicMinutes).coerceAtLeast(0)
     val aerobicRemainingToIdeal: Int get() = (aerobicIdealMinutes - aerobicMinutes).coerceAtLeast(0)
-    val aerobicTargetMet: Boolean get() = aerobicMinutes >= aerobicTargetMinutes
-    val aerobicIdealMet: Boolean get() = aerobicMinutes >= aerobicIdealMinutes
+    val aerobicTargetMet: Boolean get() = aerobicTargetMinutes > 0 && aerobicMinutes >= aerobicTargetMinutes
+    val aerobicIdealMet: Boolean get() = aerobicIdealMinutes > 0 && aerobicMinutes >= aerobicIdealMinutes
 
     val strengthRemainingToTarget: Int get() = (strengthTargetSessions - strengthSessions).coerceAtLeast(0)
     val strengthRemainingToIdeal: Int get() = (strengthIdealSessions - strengthSessions).coerceAtLeast(0)
-    val strengthTargetMet: Boolean get() = strengthSessions >= strengthTargetSessions
-    val strengthIdealMet: Boolean get() = strengthSessions >= strengthIdealSessions
+    val strengthTargetMet: Boolean get() = strengthTargetSessions > 0 && strengthSessions >= strengthTargetSessions
+    val strengthIdealMet: Boolean get() = strengthIdealSessions > 0 && strengthSessions >= strengthIdealSessions
 
     val bothTargetsMet: Boolean get() = aerobicTargetMet && strengthTargetMet
     val bothIdealsMet: Boolean get() = aerobicIdealMet && strengthIdealMet
+
+    val tracksAerobic: Boolean get() = exerciseType != FitnessExerciseType.STRENGTH
+    val tracksStrength: Boolean get() = exerciseType != FitnessExerciseType.AEROBIC
+
+    val goalMet: Boolean get() = when (exerciseType) {
+        FitnessExerciseType.AEROBIC -> aerobicTargetMet
+        FitnessExerciseType.STRENGTH -> strengthTargetMet
+        FitnessExerciseType.BOTH -> bothTargetsMet
+    }
+
+    val idealMet: Boolean get() = when (exerciseType) {
+        FitnessExerciseType.AEROBIC -> aerobicIdealMet
+        FitnessExerciseType.STRENGTH -> strengthIdealMet
+        FitnessExerciseType.BOTH -> bothIdealsMet
+    }
 
     companion object {
         const val AEROBIC_TARGET_MINUTES = 150
@@ -291,7 +310,20 @@ object JournalEngine {
         checkins: List<DailyReflectionCheckin>,
         referenceDayKey: String,
         draftOverride: DailyCheckinDraftOverride? = null,
+    ): WeeklyExerciseProgress = weeklyExerciseProgress(
+        checkins = checkins,
+        referenceDayKey = referenceDayKey,
+        goal = FitnessGoalSettings(),
+        draftOverride = draftOverride,
+    )
+
+    fun weeklyExerciseProgress(
+        checkins: List<DailyReflectionCheckin>,
+        referenceDayKey: String,
+        goal: FitnessGoalSettings,
+        draftOverride: DailyCheckinDraftOverride? = null,
     ): WeeklyExerciseProgress {
+        val g = goal.normalized()
         val weekKey = PlannerEngine.weekKeyOfDay(referenceDayKey)
         val range = PlannerEngine.weekDateRange(weekKey)
         val daysInWeek = PlannerEngine.daysOfWeek(weekKey).toSet()
@@ -322,7 +354,13 @@ object JournalEngine {
             weekStartDay = range.startDay,
             weekEndDay = range.endDay,
             aerobicMinutes = totalAerobic,
+            aerobicTargetMinutes = g.weeklyAerobicMinutes,
+            aerobicIdealMinutes = g.weeklyAerobicIdealMinutes,
             strengthSessions = totalStrength,
+            strengthTargetSessions = g.weeklyStrengthSessions,
+            strengthIdealSessions = g.weeklyStrengthIdealSessions,
+            exerciseType = g.resolvedExerciseType(),
+            goalVersion = g.version,
         )
     }
 

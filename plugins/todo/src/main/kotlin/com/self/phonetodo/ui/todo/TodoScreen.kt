@@ -805,15 +805,13 @@ private fun EmptyTodoCard(
                     fontWeight = FontWeight.SemiBold,
                     color = colors.onSurface,
                 )
-                Text(
-                    text = if (doneCount > 0) {
-                        "已完成 $doneCount 项，点上方 + 随时补充"
-                    } else {
-                        "点上方 + 记一件，或右滑到所有待办里挑几项"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                )
+                if (doneCount > 0) {
+                    Text(
+                        text = "已完成 $doneCount 项",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
             }
             if (allCount > 0) {
                 Surface(
@@ -1359,7 +1357,7 @@ private fun DailyHabitsCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "添加每天想坚持的小事，打卡会自动累计连胜。",
+                        text = "暂无习惯",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
                         modifier = Modifier.weight(1f),

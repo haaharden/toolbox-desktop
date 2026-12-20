@@ -113,12 +113,6 @@ fun RewardLedgerScreen(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Medium,
                 )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "完成待办、打卡习惯、点一下快捷加分，或保持少看手机即可开始攒分",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         } else {
             LazyColumn(

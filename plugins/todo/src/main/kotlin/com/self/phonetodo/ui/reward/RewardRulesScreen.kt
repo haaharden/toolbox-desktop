@@ -59,7 +59,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.self.phonetodo.model.Category
+import com.self.phonetodo.model.FitnessExerciseType
+import com.self.phonetodo.model.FitnessGoalSettings
 import com.self.phonetodo.model.Habit
+import com.self.phonetodo.model.MealRewardSettings
 import com.self.phonetodo.model.PhoneUsageMetric
 import com.self.phonetodo.model.Plan
 import com.self.phonetodo.model.PlanMatchScope
@@ -84,6 +87,16 @@ fun RewardRulesScreen(
     categories: List<Category>,
     plans: List<Plan>,
     habits: List<Habit>,
+    mealReward: MealRewardSettings = MealRewardSettings(),
+    fitnessGoal: FitnessGoalSettings = FitnessGoalSettings(),
+    onSaveMealReward: (enabled: Boolean, points: Int) -> Unit = { _, _ -> },
+    onSaveFitnessGoal: (
+        exerciseType: FitnessExerciseType,
+        weeklyAerobicMinutes: Int,
+        weeklyStrengthSessions: Int,
+        weeklyRewardEnabled: Boolean,
+        weeklyRewardPoints: Int,
+    ) -> Unit = { _, _, _, _, _ -> },
     initialCreateKind: RewardTriggerKind? = null,
     onInitialCreateConsumed: () -> Unit = {},
     onSaveRule: (initial: RewardRule?, draft: RewardRule, autoSaved: Boolean) -> Unit,
@@ -147,9 +160,21 @@ fun RewardRulesScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+            item(key = "sec_meal_auto_reward") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "自动积分",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                    MealAutoRewardCard(mealReward = mealReward, onSave = onSaveMealReward)
+                    FitnessGoalCard(goal = fitnessGoal, onSave = onSaveFitnessGoal)
+                }
+            }
             sections.forEach { (title, list) ->
                 item(key = "sec_$title") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -167,7 +192,7 @@ fun RewardRulesScreen(
                         ) {
                             if (list.isEmpty()) {
                                 Text(
-                                    text = "暂无此类规则，点击右上角「新建规则」添加",
+                                    text = "暂无此类规则",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(14.dp),
@@ -803,7 +828,7 @@ private fun RewardRuleEditorSheet(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("同指标阶梯只取最高档", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                 Text(
-                                    "开启后如同时满足 ≤25 次和 ≤40 次，只发最高一档，不重复叠加",
+                                    "同时满足多档时只发最高档",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

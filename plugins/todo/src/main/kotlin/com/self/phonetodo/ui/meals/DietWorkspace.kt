@@ -129,13 +129,13 @@ internal fun DietCollection(page: MealPage, ui: DietWorkspace, bottom: Dp) {
                     if (pantry.isNotEmpty()) DietPillChip("清空", false, { pantry = emptyList() })
                 }
                 if (selected.isNotEmpty()) DietHint("同时包含 " + selected.mapNotNull { ui.library.items[it]?.name }.joinToString("、"))
-                DietHint("随机推荐会排除个人雷区和标为避免的用料。")
+                DietHint("已排除雷区与避免项")
                 DietHint("共 $count 道")
             }
         }
         if (count == 0) item("empty") {
             DietEmptyCard(if (query.isNotEmpty() || category != null || favorites || selected.isNotEmpty())
-                "没有匹配结果，试试调整筛选条件。" else "暂无${page.label}，可手动新增或通过饮食同步接收。")
+                "没有匹配结果。" else "暂无${page.label}")
         }
         items(recipes, key = { "recipe-" + it.id }) { RecipeRow(ui, it) }
     }

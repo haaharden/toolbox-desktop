@@ -125,7 +125,7 @@ internal fun QuickScoreSection(
 
             if (rules.isEmpty()) {
                 Text(
-                    text = "暂无快捷规则，可点右上角「+ 自定义」直接记分。",
+                    text = "暂无快捷规则",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                 )

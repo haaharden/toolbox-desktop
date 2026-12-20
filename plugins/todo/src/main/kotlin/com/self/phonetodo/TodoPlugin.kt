@@ -495,6 +495,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         }
         var lastKnownReflectionTime = effectiveReflectionReminderTime(journalRepository.data.value, settingsRepository.settings.value)
         var lastPendingDay: Pair<String, Boolean>? = null
+        var lastCheckinsSnapshot = journalRepository.data.value.dailyCheckins
         journalRepository.onDataMutated = changed@{ updatedJournal, triggerSync ->
             if (!runtime.active) return@changed
             val prevReflectionTime = lastKnownReflectionTime
@@ -508,6 +509,10 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
                 reminderScheduler.rescheduleDaily()
             }
             lastPendingDay = day to pending
+            if (updatedJournal.dailyCheckins != lastCheckinsSnapshot) {
+                lastCheckinsSnapshot = updatedJournal.dailyCheckins
+                settleCompletedFitnessWeeks()
+            }
 
             if (triggerSync) cloud?.edited("habits")
         }
@@ -515,6 +520,22 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
             if (record != null) cloud?.edited("meals")
             if (!runtime.active) return@changed
             reminderScheduler.syncAll(fireMissed = false)
+        }
+        mealRepository.onMealEvent = event@{ event ->
+            if (!runtime.active) return@event
+            when (event) {
+                is com.self.phonetodo.data.MealLifecycleEvent.Created -> {
+                    val grant = rewardRepository.awardForMealCreated(event.record)
+                    if (grant.awarded && grant.totalPoints > 0) {
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            Toast.makeText(app, "已记餐 +${grant.totalPoints} 分", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                is com.self.phonetodo.data.MealLifecycleEvent.Deleted -> {
+                    rewardRepository.revokeForMealDeleted(event.record.id)
+                }
+            }
         }
         articleRepository.onDataMutated = changed@{ triggerSync ->
             if (!runtime.active) return@changed
@@ -541,6 +562,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         focus.activate()
         syncIfStale(minIntervalMs = 0L)
         settleYesterdayPhoneRewards(force = false)
+        settleCompletedFitnessWeeks()
     }
 
     @Synchronized
@@ -744,6 +766,7 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         if (!runtime.active) return
         focus.refresh(true)
         settingsRepository.updateFocus(rewardRepository)
+        settleCompletedFitnessWeeks()
         // Fire due local daily reminders (reflection, habits, 3 meals) immediately & synchronously
         // while inside the alarm broadcast — never block on network I/O when screen is off!
         reminderScheduler.syncAll(fireMissed = true)
@@ -756,6 +779,26 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         usageRepository.refresh()
         syncReminders(fireMissed = true)
         settleYesterdayPhoneRewards(force = false)
+        settleCompletedFitnessWeeks()
+    }
+
+    @Volatile
+    private var settlingFitness = false
+
+    fun settleCompletedFitnessWeeks(nowMs: Long = System.currentTimeMillis()): Int {
+        if (!activatedFlag || !enabledFlag || settlingFitness) return 0
+        settlingFitness = true
+        return try {
+            val todayKey = PlannerEngine.todayDayKey(nowMs)
+            val result = rewardRepository.settleCompletedFitnessWeeks(
+                checkins = journalRepository.data.value.dailyCheckins,
+                todayKey = todayKey,
+                nowMs = nowMs,
+            )
+            result.newEntries.sumOf { it.pointsDelta }
+        } finally {
+            settlingFitness = false
+        }
     }
 
     fun settleYesterdayPhoneRewards(force: Boolean = false, nowMs: Long = System.currentTimeMillis()): Int {
@@ -1536,8 +1579,8 @@ private fun TodoPluginRoot(
                             FocusCard(plugin.focus, settings.focusTracker, privacyPeek) { overlayPage = OverlayPage.FOCUS }
                         },
                         weeklyExerciseContent = {
-                            val weekly = remember(journalData.dailyCheckins, todayKey) {
-                                JournalEngine.weeklyExerciseProgress(journalData.dailyCheckins, todayKey)
+                            val weekly = remember(journalData.dailyCheckins, rewardData.fitnessGoal, todayKey) {
+                                JournalEngine.weeklyExerciseProgress(journalData.dailyCheckins, todayKey, rewardData.fitnessGoal)
                             }
                             val pendingToday = remember(journalData, todayKey) {
                                 reflectionPending(journalData, todayKey)
@@ -1888,6 +1931,24 @@ private fun TodoPluginRoot(
                             categories = todoData.activeCategories(),
                             plans = activePlans,
                             habits = todoData.activeHabits(),
+                            mealReward = rewardData.mealReward,
+                            fitnessGoal = rewardData.fitnessGoal,
+                            onSaveMealReward = { enabled, points ->
+                                plugin.rewardRepository.saveMealRewardSettings(enabled, points)
+                                Toast.makeText(activity, if (enabled) "已开启：每餐 +$points 分" else "已关闭饮食自动加分", Toast.LENGTH_SHORT).show()
+                            },
+                            onSaveFitnessGoal = { type, aero, strength, rewardEnabled, rewardPoints ->
+                                plugin.rewardRepository.saveFitnessGoalSettings(
+                                    exerciseType = type,
+                                    weeklyAerobicMinutes = aero,
+                                    weeklyStrengthSessions = strength,
+                                    weeklyRewardEnabled = rewardEnabled,
+                                    weeklyRewardPoints = rewardPoints,
+                                    todayKey = todayKey,
+                                )
+                                plugin.settleCompletedFitnessWeeks()
+                                Toast.makeText(activity, "已保存运动目标", Toast.LENGTH_SHORT).show()
+                            },
                             initialCreateKind = pendingRuleCreateKind,
                             onInitialCreateConsumed = { pendingRuleCreateKind = null },
                             onSaveRule = { initial, rule, autoSaved ->
@@ -1955,9 +2016,27 @@ private fun TodoPluginRoot(
                                 todoData = todoData,
                                 isMonitorRunning = isMonitorRunning,
                                 reflectionReminderTime = effectiveReflectionReminderTime(plugin.journalRepository.data.collectAsState().value, settings),
+                                mealReward = rewardData.mealReward,
+                                fitnessGoal = rewardData.fitnessGoal,
                             ),
                             actions = SettingsActions(
                                 onSetReflectionTime = ::setReflectionTime,
+                                onSaveMealReward = { enabled, points ->
+                                    plugin.rewardRepository.saveMealRewardSettings(enabled, points)
+                                    Toast.makeText(activity, if (enabled) "已开启：每餐 +$points 分" else "已关闭饮食自动加分", Toast.LENGTH_SHORT).show()
+                                },
+                                onSaveFitnessGoal = { type, aero, strength, rewardEnabled, rewardPoints ->
+                                    plugin.rewardRepository.saveFitnessGoalSettings(
+                                        exerciseType = type,
+                                        weeklyAerobicMinutes = aero,
+                                        weeklyStrengthSessions = strength,
+                                        weeklyRewardEnabled = rewardEnabled,
+                                        weeklyRewardPoints = rewardPoints,
+                                        todayKey = todayKey,
+                                    )
+                                    plugin.settleCompletedFitnessWeeks()
+                                    Toast.makeText(activity, "已保存运动目标", Toast.LENGTH_SHORT).show()
+                                },
                                 onManageHabits = { openHabits(OverlayPage.SETTINGS) },
                                 onUpdateSettings = { transform -> plugin.settingsRepository.update(transform) },
                                 onToggleKeepAlive = { enabled ->
@@ -2333,6 +2412,11 @@ private fun TodoPluginRoot(
         if (showMealSettingsSheet) {
             MealSettingsSheet(
                 settings = settings,
+                mealReward = rewardData.mealReward,
+                onSaveMealReward = { enabled, points ->
+                    plugin.rewardRepository.saveMealRewardSettings(enabled, points)
+                    Toast.makeText(activity, if (enabled) "已开启：每餐 +$points 分" else "已关闭饮食自动加分", Toast.LENGTH_SHORT).show()
+                },
                 openCloud = host::openToolboxSettings,
                 onSetMealReminder = ::setMealReminderTime,
                 onDismiss = { showMealSettingsSheet = false },

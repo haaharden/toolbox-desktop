@@ -15,6 +15,11 @@ import java.io.File
 import java.time.ZoneId
 import java.util.UUID
 
+sealed interface MealLifecycleEvent {
+    data class Created(val record: MealRecord) : MealLifecycleEvent
+    data class Deleted(val record: MealRecord) : MealLifecycleEvent
+}
+
 class MealRepository internal constructor(private val mealsDir: File) {
     constructor(context: Context) : this(File(File(context.filesDir, "phone-todo-data"), "meals"))
 
@@ -33,6 +38,9 @@ class MealRepository internal constructor(private val mealsDir: File) {
 
     @Volatile
     var onDataMutated: ((MealRecord?, Boolean) -> Unit)? = null
+
+    @Volatile
+    var onMealEvent: ((MealLifecycleEvent) -> Unit)? = null
 
     private fun loadInitial(): MealData = store.load() ?: MealData()
 
@@ -98,6 +106,7 @@ class MealRepository internal constructor(private val mealsDir: File) {
             _data.value = next
         }
         onDataMutated?.invoke(record, true)
+        onMealEvent?.invoke(MealLifecycleEvent.Created(record))
         return record
     }
 
@@ -185,6 +194,7 @@ class MealRepository internal constructor(private val mealsDir: File) {
             nextRecord
         }
         onDataMutated?.invoke(deleted, false)
+        onMealEvent?.invoke(MealLifecycleEvent.Deleted(deleted))
         return deleted
     }
 }

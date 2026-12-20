@@ -9,17 +9,25 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -28,6 +36,9 @@ import com.self.phonetodo.data.label
 import com.self.phonetodo.domain.focus.*
 import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import com.self.phonetodo.ui.theme.studioColors
+import com.self.phonetodo.ui.theme.warmStudioFilterChipBorder
+import com.self.phonetodo.ui.theme.warmStudioFilterChipColors
+import com.self.phonetodo.ui.theme.warmStudioTextFieldColors
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -51,7 +62,7 @@ internal fun List<PhoneDay>.peak(): String? {
     val high = totals.max()
     if (high == 0) return null
     val h = totals.indexOf(high)
-    return "$h 点至 ${h + 1} 点 · ${high.time()}"
+    return "$h:00–${h + 1}:00 · ${high.time()}"
 }
 
 internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
@@ -60,32 +71,56 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
         val samples = period.dates.map { indexed[it.toString()]?.takeIf { row -> row.complete }?.funSec ?: return null }
         return samples.sum() / period.count
     }
-    val diff = (daily(span) ?: return "所选日期尚不完整，暂不比较") -
-        (daily(past) ?: return "前 ${past.count} 天缺少完整数据，暂不比较")
+    val diff = (daily(span) ?: return "数据未完整，暂不比较") -
+        (daily(past) ?: return "前 ${past.count} 天数据不全")
     val change = when {
         diff == 0 -> "持平"
         diff > 0 -> "多 ${diff.time()}"
         else -> "少 ${(-diff).time()}"
     }
-    return "日均娱乐比前 ${past.count} 天$change"
+    return "娱乐较前 ${past.count} 天$change"
 }
 
 @Composable internal fun FocusSummary(repo: FocusRepository, day: String) {
     val book by repo.state.collectAsState()
     var expanded by remember(day) { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
     Panel {
-        TextButton({ expanded = !expanded }) { Text(if (expanded) "收起自动摘要" else "展开专注与数字健康摘要") }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { expanded = !expanded }
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.studioColors.terracotta, modifier = Modifier.size(16.dp))
+            Text("专注摘要", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(
+                if (expanded) "收起" else "展开",
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.primary,
+            )
+        }
         if (expanded) {
             val date = LocalDate.parse(day)
             val records = book.phoneDays()
             val row = records.firstOrNull { it.day == day }
             val segments = book.data.intervals(System.currentTimeMillis(), ZoneId.systemDefault())[date]
-            Note(segments?.let { "专注 ${duration(it.millis())} · ${it.count { s -> s.first }} 次" } ?: "暂无专注记录")
-            if (row == null) Note("暂无手机数据") else {
-                Note("手机 ${row.screenSec.time()} · 娱乐 ${row.funSec.time()} · 解锁 ${row.unlocks ?: "—"} 次")
-                Note(compareUsage(records, Span(date, date), Span(date, date).before(7)))
-                Note("最易分心时段 · " + (listOf(row).peak() ?: "暂无记录"))
+            if (segments == null && row == null) {
+                Note("当日暂无专注与用机记录")
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricTile("专注", segments?.let { duration(it.millis()) } ?: "0 分", Modifier.weight(1f), MaterialTheme.studioColors.terracotta)
+                    MetricTile("娱乐", row?.funSec.time(), Modifier.weight(1f))
+                    MetricTile("解锁", row?.unlocks?.let { "$it 次" } ?: "—", Modifier.weight(1f))
+                }
+                if (row != null) {
+                    Note("${compareUsage(records, Span(date, date), Span(date, date).before(7))} · 高峰 ${listOf(row).peak() ?: "无"}")
+                }
             }
+            HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
             ReviewText(book, date)
         }
     }
@@ -93,18 +128,25 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
 
 @Composable private fun ReviewText(book: FocusBook, date: LocalDate) {
     val sunday = date.minusDays((date.dayOfWeek.value % 7).toLong())
-    listOf("daily:$date" to "每日 AI 总结", "weekly:$sunday" to "每周 AI 复盘 · $sunday").forEach { (id, title) ->
+    listOf("daily:$date" to "每日总结", "weekly:$sunday" to "每周复盘 · $sunday").forEachIndexed { idx, (id, title) ->
+        if (idx > 0) HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
         val result = book.data.reviews.find { it.id == id }
-        Text(title, style = MaterialTheme.typography.labelLarge)
-        if (result == null) Note("尚未生成。需开启专注同步并在电脑授权个人 AI 管家。")
-        else {
-            Text(result.summary, style = MaterialTheme.typography.bodyMedium)
-            result.suggestions.forEach { Note("• $it") }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                if (result == null) StatusPill("未生成")
+            }
+            if (result == null) {
+                Note("需开启专注同步并在电脑端生成")
+            } else {
+                Text(result.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                result.suggestions.forEach { Note("• $it") }
+            }
         }
     }
-    Note("趋势只表示相关性。手机不会直接向模型发送数据。")
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun FocusPage(repo: FocusRepository, back: () -> Unit) {
     val book by repo.state.collectAsState()
     val perm by repo.permissions.collectAsState()
@@ -147,104 +189,331 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
             wasPeace = stillPeace
         }
     }
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    val colors = MaterialTheme.colorScheme
+    val studio = MaterialTheme.studioColors
+    Surface(Modifier.fillMaxSize(), color = colors.background) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Clean compact header readable down to 320dp
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 IconButton(exit) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
-                Text(when { rules -> "专注规则"; history -> "专注历史"; else -> "专注" },
-                    Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = when {
+                        rules -> "专注规则"
+                        history -> "专注历史"
+                        else -> "专注"
+                    },
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
                 if (!rules && !history) {
-                    TextButton({ history = true }) { Text("历史") }
-                    TextButton({ rules = true }) {
-                        Icon(Icons.Rounded.Tune, null, Modifier.size(18.dp))
-                        Text(" 规则")
-                    }
+                    HeaderPillAction(Icons.Rounded.History, "历史") { history = true }
+                    HeaderPillAction(Icons.Rounded.Tune, "规则") { rules = true }
                 }
             }
-            if (rules) Rules(repo, book, perm, now)
-            else if (history) LazyColumn(contentPadding = PaddingValues(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (book.data.sessions.isEmpty()) item { Note("暂无记录，开始一轮专注后会显示在这里。") }
-                items(book.data.sessions.sortedByDescending { it.startedAt }, key = { it.id }) { r ->
-                    Panel {
-                        val start = r.startedAt.local(zone).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-                        val total = if (r.resting) minOf(now, r.endedAt ?: r.endsAt) - r.startedAt
-                            else sessions.values.flatten().filter { it.id == r.id }.millis()
-                        Text("$start · ${if (r.resting) "休息" else "专注"} ${duration(total)}")
-                        Note(when {
-                            book.current(now)?.id == r.id -> "进行中"
-                            r.countingUp && r.endedAt != null -> "正计时已结束"
-                            r.endedAt != null && r.endedAt < r.endsAt -> "提前结束"
-                            total < r.endsAt - r.startedAt -> "重叠时段已去重"
-                            else -> "已完成"
-                        })
-                    }
-                }
-            } else LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item { GlobalGuardPanel(repo, book, perm, now) }
-                item { FocusCard(repo, repo.legacy) }
-                item {
-                    Note(repo.syncLabel(now))
-                    if (!perm.usage && book.prefs.collect && span == Span(today, today)) {
-                        val local by repo.localOverview.collectAsState()
-                        if (local.todayUnlocks > 0 || local.todayScreenMillis > 0) {
-                            Note("本机监听到解锁 ${local.todayUnlocks} 次 · 亮屏 ${duration(local.todayScreenMillis)}。仅部分时段，不计达标。")
+
+            if (rules) {
+                Rules(repo, book, perm, now)
+            } else if (history) {
+                FocusHistoryList(book, sessions, zone, now)
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item { FocusCard(repo, repo.legacy) }
+                    item { GlobalGuardPanel(repo, book, perm, now) }
+
+                    if (!book.prefs.collect || !perm.usage || now - book.lastCheck > 20 * MINUTE) {
+                        item {
+                            val local by repo.localOverview.collectAsState()
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = studio.warning.copy(alpha = if (studio.isDark) 0.14f else 0.08f),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = when {
+                                                !book.prefs.collect -> "手机统计未开启"
+                                                !perm.usage -> "缺少使用情况访问权限"
+                                                else -> "统计数据暂未更新"
+                                            },
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Medium,
+                                            color = studio.warning,
+                                        )
+                                        if (!perm.usage && book.prefs.collect && span == Span(today, today) &&
+                                            (local.todayUnlocks > 0 || local.todayScreenMillis > 0)
+                                        ) {
+                                            Note("监听到解锁 ${local.todayUnlocks} 次 · 亮屏 ${duration(local.todayScreenMillis)}")
+                                        }
+                                    }
+                                    if (!book.prefs.collect || !perm.usage) {
+                                        TextButton(onClick = { rules = true }) { Text("去设置") }
+                                    }
+                                }
+                            }
                         }
                     }
-                    if (!book.prefs.collect || !perm.usage) TextButton({ rules = true }) {
-                        Text(if (!book.prefs.collect) "手机统计未开启 · 去设置" else "使用情况未授权 · 去设置")
-                    } else if (now - book.lastCheck > 20 * MINUTE) Note("手机数据未更新，可能已过时")
-                }
-                item {
-                    Actions {
-                        listOf(1, 7, 30).forEach { n ->
-                            FilterChip(span.count == n && span.last == today, { span = Span(today.minusDays(n - 1L), today) },
-                                { Text(if (n == 1) "今日" else "$n 天") })
+
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                val chipColors = warmStudioFilterChipColors()
+                                listOf(1, 7, 30).forEach { n ->
+                                    val selectedChip = span.count == n && span.last == today
+                                    FilterChip(
+                                        selected = selectedChip,
+                                        onClick = { span = Span(today.minusDays(n - 1L), today) },
+                                        label = { Text(if (n == 1) "今日" else "$n 天", maxLines = 1) },
+                                        colors = chipColors,
+                                        border = warmStudioFilterChipBorder(selectedChip),
+                                    )
+                                }
+                                val isCustom = span.last != today || span.count !in listOf(1, 7, 30)
+                                FilterChip(
+                                    selected = isCustom,
+                                    onClick = { custom = true },
+                                    label = { Text("自定义", maxLines = 1) },
+                                    colors = chipColors,
+                                    border = warmStudioFilterChipBorder(isCustom),
+                                )
+                            }
+                            if (span.last != today || span.count > 1) {
+                                Note("${span.first} 至 ${span.last}", Modifier.padding(start = 4.dp))
+                            }
                         }
-                        FilterChip(span.last != today || span.count !in listOf(1, 7, 30), { custom = true }, { Text("自定义") })
                     }
-                    if (span.last != today || span.count > 1) Note("${span.first} 至 ${span.last}")
-                }
-                item {
-                    Panel("专注与使用") {
-                        Text(if (selected.isEmpty()) "暂无专注记录" else "${duration(selected.millis())} · ${selected.count { it.first }} 次专注",
-                            style = MaterialTheme.typography.titleLarge, color = MaterialTheme.studioColors.terracotta)
-                        if (rows.isEmpty()) Note("暂无手机记录。未授权或未采集的日期不计入比较。")
-                        else {
-                            Text("手机 ${rows.sumKnown { it.screenSec }.time()} · 娱乐 ${rows.sumKnown { it.funSec }.time()}")
-                            Text("解锁 ${rows.sumKnown { it.unlocks } ?: "—"} 次 · 主动放弃 ${rows.sumKnown { it.giveUps } ?: "—"} 次")
-                            Note("最长连续娱乐 ${rows.mapNotNull { it.longestSec }.maxOrNull().time()} · 专注时打开 ${rows.sumKnown { it.focusOpens } ?: "—"} 次")
-                            val distractions = span.dates.sumOf { d -> book.measured[d.toString()]?.apps?.values?.sumOf { it.distractions } ?: 0 }
-                            if (distractions > 0) Note("临时放行或提前结束 · 分心 $distractions 次")
-                            Note("完整 ${rows.count { it.complete }} 天 · 部分 ${rows.count { !it.complete }} 天 · 缺失 ${span.count - rows.size} 天")
-                            Note(compareUsage(reports, span, span.before()))
-                            if (rows.any { it.funSec == null }) Note("— 表示未采集。先在规则中选择娱乐应用。")
+
+                    item {
+                        FocusMetricsCard(
+                            selected = selected,
+                            rows = rows,
+                            allReports = reports,
+                            span = span,
+                            syncLabel = repo.syncLabel(now),
+                            distractions = span.dates.sumOf { d ->
+                                book.measured[d.toString()]?.apps?.values?.sumOf { it.distractions } ?: 0
+                            },
+                        )
+                    }
+
+                    item {
+                        Panel("趋势分布") {
+                            val byDate = rows.associateBy { it.day }
+                            if (span.count > 1) {
+                                val dates = span.dates
+                                Bars(
+                                    labels = dates.map { "${it.monthValue}/${it.dayOfMonth}" },
+                                    focus = dates.map { sessions[it]?.millis() },
+                                    funMs = dates.map { byDate[it.toString()]?.funSec?.times(1000L) },
+                                )
+                            }
+                            val hours = LongArray(24)
+                            selected.forEach { s -> sliceHours(s.from, s.until, zone) { hour, a, b -> hours[hour] += b - a } }
+                            val funHours = rows.mapNotNull { it.hourlyFunSec }
+                            Bars(
+                                labels = (0..23).map { "$it" },
+                                focus = hours.map { it.takeIf { selected.isNotEmpty() } },
+                                funMs = List(24) { h -> if (funHours.isEmpty()) null else funHours.sumOf { it[h] } * 1000L },
+                            )
+                            rows.peak()?.let { peak ->
+                                StatusPill("高峰 $peak", accent = studio.terracotta)
+                            }
                         }
                     }
+
+                    item { Ranking(repo, book, span) }
+                    item { Panel("AI 复盘") { ReviewText(book, span.last) } }
+                    item { Spacer(Modifier.height(12.dp)) }
                 }
-                item {
-                    Panel("趋势与小时分布") {
-                        val byDate = rows.associateBy { it.day }
-                        if (span.count > 1) {
-                            val dates = span.dates
-                            Bars(dates.map { "${it.monthValue}/${it.dayOfMonth}" }, dates.map { sessions[it]?.millis() },
-                                dates.map { byDate[it.toString()]?.funSec?.times(1000L) })
-                        }
-                        val hours = LongArray(24)
-                        selected.forEach { s -> sliceHours(s.from, s.until, zone) { hour, a, b -> hours[hour] += b - a } }
-                        val funHours = rows.mapNotNull { it.hourlyFunSec }
-                        Bars((0..23).map { "$it 时" }, hours.map { it.takeIf { selected.isNotEmpty() } },
-                            List(24) { h -> if (funHours.isEmpty()) null else funHours.sumOf { it[h] } * 1000L })
-                        Note("娱乐高峰 · ${rows.peak() ?: "暂无记录"}")
-                    }
-                }
-                item { Ranking(repo, book, span) }
-                item { Panel("个人 AI 管家") { ReviewText(book, span.last) } }
             }
         }
     }
     if (custom) RangeDialog(span, today, { custom = false }) { span = it; custom = false }
 }
 
+@Composable private fun HeaderPillAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = MaterialTheme.studioColors.surfaceSubtle,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(icon, null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium, maxLines = 1)
+        }
+    }
+}
+
+@Composable private fun FocusHistoryList(
+    book: FocusBook,
+    sessions: Map<LocalDate, List<Segment>>,
+    zone: ZoneId,
+    now: Long,
+) {
+    val studio = MaterialTheme.studioColors
+    val items = remember(book.data.sessions) { book.data.sessions.sortedByDescending { it.startedAt } }
+    if (items.isEmpty()) {
+        Box(Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(shape = CircleShape, color = studio.surfaceSubtle, modifier = Modifier.size(56.dp)) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Timer, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(26.dp))
+                    }
+                }
+                Text("暂无专注历史", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                Note("完成一轮专注后会显示在这里")
+            }
+        }
+        return
+    }
+    LazyColumn(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(items, key = { it.id }) { r ->
+            val start = r.startedAt.local(zone).format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
+            val total = if (r.resting) minOf(now, r.endedAt ?: r.endsAt) - r.startedAt
+            else sessions.values.flatten().filter { it.id == r.id }.millis()
+            val statusLabel = when {
+                book.current(now)?.id == r.id -> "进行中"
+                r.countingUp && r.endedAt != null -> "已结束"
+                r.endedAt != null && r.endedAt < r.endsAt -> "提前结束"
+                total < r.endsAt - r.startedAt -> "重叠已去重"
+                else -> "已完成"
+            }
+            val accent = when {
+                book.current(now)?.id == r.id -> studio.terracotta
+                r.resting -> studio.success
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Panel {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "${if (r.resting) "休息" else "专注"} · ${duration(total)}",
+                            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Note(start)
+                    }
+                    StatusPill(statusLabel, accent = accent)
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun FocusMetricsCard(
+    selected: List<Segment>,
+    rows: List<PhoneDay>,
+    allReports: List<PhoneDay>,
+    span: Span,
+    syncLabel: String,
+    distractions: Int,
+) {
+    val studio = MaterialTheme.studioColors
+    Panel {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "专注与用机",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            StatusPill(syncLabel)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = if (selected.isEmpty()) "0 分" else duration(selected.millis()),
+                style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
+                color = if (selected.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else studio.terracotta,
+            )
+            Text(
+                text = if (selected.isEmpty()) "暂无专注记录" else "共 ${selected.count { it.first }} 次专注",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (rows.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = studio.surfaceSubtle,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Note("暂无手机用机记录", Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricTile("手机", rows.sumKnown { it.screenSec }.time(), Modifier.weight(1f))
+                MetricTile("娱乐", rows.sumKnown { it.funSec }.time(), Modifier.weight(1f), studio.success)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricTile("解锁", rows.sumKnown { it.unlocks }?.let { "$it 次" } ?: "—", Modifier.weight(1f))
+                MetricTile("主动放弃", rows.sumKnown { it.giveUps }?.let { "$it 次" } ?: "—", Modifier.weight(1f))
+            }
+            val meta = buildList {
+                rows.mapNotNull { it.longestSec }.maxOrNull()?.let { add("最长 ${it.time()}") }
+                rows.sumKnown { it.focusOpens }?.let { add("专注打开 $it") }
+                if (distractions > 0) add("分心 $distractions")
+            }.joinToString(" · ")
+            if (meta.isNotEmpty()) Note(meta)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                StatusPill(compareUsage(allReports, span, span.before()), accent = MaterialTheme.colorScheme.onSurfaceVariant)
+                StatusPill("完整 ${rows.count { it.complete }} · 缺失 ${span.count - rows.size}")
+            }
+            if (rows.any { it.funSec == null }) Note("— 表示未选娱乐应用或未采集")
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun GlobalGuardPanel(
     repo: FocusRepository,
     book: FocusBook,
@@ -258,6 +527,8 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
     val guardOn = settings.guardEnabled || book.prefs.guard
     val peaceActive = settings.peaceActive(now)
     val peaceCost = settings.peaceCost.coerceIn(1, 1000)
+    val studio = MaterialTheme.studioColors
+    val colors = MaterialTheme.colorScheme
 
     fun openSystem(action: String, withPkg: Boolean = false) {
         val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -267,94 +538,127 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
         }
     }
 
-    Panel("全局防沉迷") {
-        Toggle("全局防沉迷总开关", guardOn) { enabled ->
-            repo.setGlobalGuard(enabled)
-        }
-        when {
-            !guardOn -> Note("关闭中 · 开启后解锁手机和打开软件都会在屏幕中央弹出大提醒卡。")
-            peaceActive -> Text(
-                "安心玩免打扰中 · 剩余 ${peaceCountdown(settings.peaceUntil - now)}",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.studioColors.success,
-            )
-            !perm.ready -> {
-                Text(
-                    "缺少以下权限，授权后自动生效：",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.studioColors.terracotta,
-                )
-                Actions {
-                    if (!perm.usage) {
-                        OutlinedButton({ openSystem(Settings.ACTION_USAGE_ACCESS_SETTINGS) }) {
-                            Text("授权使用情况统计")
-                        }
-                    }
-                    if (!perm.overlay) {
-                        OutlinedButton({ openSystem(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, true) }) {
-                            Text("授权悬浮窗")
-                        }
-                    }
-                    if (!perm.connected) {
-                        OutlinedButton({ openSystem(Settings.ACTION_ACCESSIBILITY_SETTINGS) }) {
-                            Text("开启专注提醒服务")
-                        }
-                    }
-                }
-            }
-            book.prefs.pausedUntil > now -> Note("临时暂停中 · 还剩 ${duration(book.prefs.pausedUntil - now)}")
-            book.prefs.guardAllApps -> Text(
-                "全局守护中（解锁与打开软件均提醒）",
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.studioColors.success,
-            )
-            else -> Note("已开启（仅提醒规则页中选中的娱乐应用）")
-        }
+    val (pillLabel, pillAccent) = when {
+        !guardOn -> "已关闭" to colors.onSurfaceVariant
+        peaceActive -> "免打扰 ${peaceCountdown(settings.peaceUntil - now)}" to studio.success
+        !perm.ready -> "缺权限" to studio.terracotta
+        book.prefs.pausedUntil > now -> "暂停 ${duration(book.prefs.pausedUntil - now)}" to studio.warning
+        book.prefs.guardAllApps -> "守护中" to studio.success
+        else -> "仅娱乐应用" to studio.success
+    }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-
-        if (peaceActive) {
-            Actions {
-                FilledTonalButton(
-                    onClick = {
-                        repo.redeemPeacePlay().onSuccess {
-                            Toast.makeText(app, "已续兑 30 分钟安心玩", Toast.LENGTH_SHORT).show()
-                        }.onFailure { err ->
-                            Toast.makeText(app, err.message ?: "积分不足", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    enabled = balance >= peaceCost,
-                ) {
-                    Text("续兑 30 分钟（-${peaceCost} 分 · 余额 $balance）")
-                }
-                OutlinedButton(
-                    onClick = {
-                        repo.endPeacePlayEarly()
-                        Toast.makeText(app, "已提前结束安心玩，恢复防沉迷守护", Toast.LENGTH_SHORT).show()
-                    },
-                ) {
-                    Text("提前结束")
-                }
-            }
-        } else {
-            Button(
-                onClick = {
-                    repo.redeemPeacePlay().onSuccess {
-                        Toast.makeText(app, "已兑换 30 分钟安心玩免打扰", Toast.LENGTH_SHORT).show()
-                    }.onFailure { err ->
-                        Toast.makeText(app, err.message ?: "积分不足", Toast.LENGTH_SHORT).show()
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = balance >= peaceCost,
-                shape = RoundedCornerShape(12.dp),
+    Panel {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (guardOn && perm.ready) studio.success.copy(alpha = if (studio.isDark) 0.18f else 0.11f) else studio.surfaceSubtle,
+                modifier = Modifier.size(32.dp),
             ) {
-                Text("花 $peaceCost 积分安心玩 30 分钟（当前余额 $balance）")
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Rounded.Shield,
+                        null,
+                        tint = if (guardOn && perm.ready) studio.success else colors.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
-            if (balance < peaceCost) {
-                Note("积分不足，还差 ${peaceCost - balance} 分可兑换 30 分钟双端免打扰。")
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("全局防沉迷", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                StatusPill(pillLabel, accent = pillAccent)
+            }
+            Switch(checked = guardOn, onCheckedChange = { repo.setGlobalGuard(it) })
+        }
+
+        if (guardOn && !peaceActive && !perm.ready) {
+            Actions {
+                if (!perm.usage) {
+                    OutlinedButton(
+                        onClick = { openSystem(Settings.ACTION_USAGE_ACCESS_SETTINGS) },
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) { Text("使用情况统计") }
+                }
+                if (!perm.overlay) {
+                    OutlinedButton(
+                        onClick = { openSystem(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, true) },
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) { Text("悬浮窗") }
+                }
+                if (!perm.connected) {
+                    OutlinedButton(
+                        onClick = { openSystem(Settings.ACTION_ACCESSIBILITY_SETTINGS) },
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) { Text("提醒服务") }
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = studio.surfaceSubtle,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "安心玩 30 分钟",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    StatusPill("余额 $balance", accent = colors.onSurfaceVariant, filled = false)
+                }
+                if (peaceActive) {
+                    Actions {
+                        FilledTonalButton(
+                            onClick = {
+                                repo.redeemPeacePlay().onSuccess {
+                                    Toast.makeText(app, "已续兑 30 分钟安心玩", Toast.LENGTH_SHORT).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(app, err.message ?: "积分不足", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            enabled = balance >= peaceCost,
+                            shape = RoundedCornerShape(999.dp),
+                        ) { Text("续兑 -$peaceCost 分") }
+                        OutlinedButton(
+                            onClick = {
+                                repo.endPeacePlayEarly()
+                                Toast.makeText(app, "已提前结束安心玩", Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                        ) { Text("提前结束") }
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            repo.redeemPeacePlay().onSuccess {
+                                Toast.makeText(app, "已兑换 30 分钟安心玩", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                Toast.makeText(app, err.message ?: "积分不足", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        enabled = balance >= peaceCost,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (balance >= peaceCost) "兑换免打扰 · -$peaceCost 分" else "还差 ${peaceCost - balance} 分可兑换")
+                    }
+                }
             }
         }
     }
@@ -362,55 +666,222 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
 
 @Composable private fun Bars(labels: List<String>, focus: List<Long?>, funMs: List<Long?>) {
     val max = maxOf(1L, (focus + funMs).filterNotNull().maxOrNull() ?: 1)
-    val warm = MaterialTheme.studioColors.terracotta
-    val cool = MaterialTheme.studioColors.success
-    var selected by remember(labels) { mutableIntStateOf(labels.indices.maxByOrNull {
-        (focus[it] ?: 0) + (funMs[it] ?: 0)
-    } ?: 0) }
+    val studio = MaterialTheme.studioColors
+    val warm = studio.terracotta
+    val cool = studio.success
+    var selected by remember(labels) {
+        mutableIntStateOf(labels.indices.maxByOrNull { (focus[it] ?: 0) + (funMs[it] ?: 0) } ?: 0)
+    }
     fun value(v: Long?) = v?.let(::duration) ?: "—"
     fun desc(i: Int) = "${labels[i]} · 专注 ${value(focus[i])} · 娱乐 ${value(funMs[i])}"
-    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("专注", color = warm, style = MaterialTheme.typography.labelMedium)
-        Text("娱乐", color = cool, style = MaterialTheme.typography.labelMedium)
-        Note("左右滑动，点选查看")
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(warm))
+            Text("专注", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(cool))
+            Text("娱乐", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.weight(1f))
+        Text(
+            text = if (focus[selected] == null && funMs[selected] == null) "暂无数据"
+            else "${labels[selected]} · ${value(focus[selected])}/${value(funMs[selected])}",
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
-    Note(desc(selected))
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-        labels.forEachIndexed { i, label ->
-            Column(Modifier.width(if (labels.size == 24) 40.dp else 54.dp)
-                .semantics { contentDescription = desc(i) }.clickable { selected = i },
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(Modifier.height(68.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    listOf(focus[i] to warm, funMs[i] to cool).forEach { (v, color) ->
-                        if (v == null) Note("–") else Box(Modifier.width(9.dp)
-                            .height((64f * v / max).coerceAtLeast(1f).dp).background(color, RoundedCornerShape(4.dp)))
+    val hasAny = remember(focus, funMs) { focus.any { it != null } || funMs.any { it != null } }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = studio.surfaceSubtle,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        if (!hasAny) {
+            Note("暂无趋势数据", Modifier.padding(horizontal = 12.dp, vertical = 14.dp))
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+            ) {
+                labels.forEachIndexed { i, label ->
+                    val isSelected = i == selected
+                    Column(
+                        modifier = Modifier
+                            .width(if (labels.size == 24) 32.dp else 48.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent)
+                            .semantics { contentDescription = desc(i) }
+                            .clickable { selected = i }
+                            .padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.height(64.dp),
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            listOf(focus[i] to warm, funMs[i] to cool).forEach { (v, color) ->
+                                if (v == null) {
+                                    Box(Modifier.width(7.dp).height(2.dp).background(MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(2.dp)))
+                                } else {
+                                    Box(
+                                        Modifier
+                                            .width(7.dp)
+                                            .height((60f * v / max).coerceAtLeast(3f).dp)
+                                            .background(color, RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 2.dp, bottomEnd = 2.dp)),
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
                     }
                 }
-                Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = if (i == selected) FontWeight.Bold else FontWeight.Normal)
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun Ranking(repo: FocusRepository, book: FocusBook, span: Span) {
     var order by remember { mutableIntStateOf(0) }
     var all by remember { mutableStateOf(false) }
     val rows = remember(book.measured, span) {
         span.dates.flatMap { book.measured[it.toString()]?.apps.orEmpty().entries }.groupBy { it.key }
-            .map { (pkg, list) -> AppTotal(repo.app.label(pkg) ?: pkg.substringAfterLast('.'),
-                (list.sumOf { it.value.millis } / 1000).toInt(), list.sumOf { it.value.opens }, list.sumOf { it.value.gives }) }
+            .map { (pkg, list) ->
+                AppTotal(
+                    repo.app.label(pkg) ?: pkg.substringAfterLast('.'),
+                    (list.sumOf { it.value.millis } / 1000).toInt(),
+                    list.sumOf { it.value.opens },
+                    list.sumOf { it.value.gives },
+                )
+            }
     }
-    Panel("本机应用排行") {
-        Actions { listOf("时长", "打开", "放弃").forEachIndexed { i, label -> FilterChip(order == i, { order = i }, { Text(label) }) } }
-        if (rows.isEmpty()) Note("暂无记录")
-        rows.sortedByDescending { when (order) { 0 -> it.seconds; 1 -> it.opens; else -> it.giveUps } }
-            .take(if (all) rows.size else 5).forEach {
-                Row {
-                    Text(it.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Note("${it.seconds.time()} · ${it.opens} 次 · 放弃 ${it.giveUps}")
+    val sorted = remember(rows, order) {
+        rows.sortedByDescending {
+            when (order) {
+                0 -> it.seconds
+                1 -> it.opens
+                else -> it.giveUps
+            }
+        }
+    }
+    val maxVal = maxOf(
+        1,
+        sorted.firstOrNull()?.let {
+            when (order) {
+                0 -> it.seconds
+                1 -> it.opens
+                else -> it.giveUps
+            }
+        } ?: 1,
+    )
+    val studio = MaterialTheme.studioColors
+    Panel("应用排行") {
+        Actions {
+            val chipColors = warmStudioFilterChipColors()
+            listOf("时长", "打开", "放弃").forEachIndexed { i, label ->
+                FilterChip(
+                    selected = order == i,
+                    onClick = { order = i },
+                    label = { Text(label) },
+                    colors = chipColors,
+                    border = warmStudioFilterChipBorder(order == i),
+                )
+            }
+        }
+        if (sorted.isEmpty()) {
+            Note("暂无记录")
+        } else {
+            val shown = sorted.take(if (all) sorted.size else 5)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                shown.forEachIndexed { index, item ->
+                    val metricVal = when (order) {
+                        0 -> item.seconds
+                        1 -> item.opens
+                        else -> item.giveUps
+                    }
+                    val fraction = (metricVal.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (index == 0) studio.terracotta.copy(alpha = if (studio.isDark) 0.22f else 0.14f) else studio.surfaceSubtle,
+                                modifier = Modifier.size(22.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        "${index + 1}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (index == 0) studio.terracotta else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            Text(
+                                text = item.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = when (order) {
+                                    0 -> item.seconds.time()
+                                    1 -> "${item.opens} 次"
+                                    else -> "${item.giveUps} 次"
+                                },
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 30.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(fraction)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (order == 0) studio.terracotta else studio.success),
+                            )
+                        }
+                    }
                 }
             }
-        if (rows.size > 5) TextButton({ all = !all }) { Text(if (all) "收起" else "查看全部") }
+            if (sorted.size > 5) {
+                TextButton(onClick = { all = !all }) {
+                    Text(if (all) "收起" else "展开全部 ${sorted.size} 项")
+                }
+            }
+        }
     }
 }
 
@@ -419,12 +890,23 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
     var b by remember { mutableStateOf(span.last.toString()) }
     val valid = runCatching { Span(LocalDate.parse(a), LocalDate.parse(b)) }.getOrNull()
         ?.takeIf { !it.last.isAfter(today) && it.count in 1..366 }
-    WarmStudioAlertDialog(close, { Text("自定义范围") }, {
-        Column {
-            OutlinedTextField(a, { a = it }, label = { Text("开始日期") }, singleLine = true)
-            OutlinedTextField(b, { b = it }, label = { Text("结束日期") }, singleLine = true)
-            Note("格式 YYYY-MM-DD，最多 366 天，不含未来。")
-        }
-    }, { TextButton({ valid?.let(done) }, enabled = valid != null) { Text("查看") } },
-        { TextButton(close) { Text("取消") } })
+    WarmStudioAlertDialog(
+        onDismissRequest = close,
+        title = { Text("自定义范围") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    a, { a = it }, label = { Text("开始日期") }, singleLine = true,
+                    colors = warmStudioTextFieldColors(), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    b, { b = it }, label = { Text("结束日期") }, singleLine = true,
+                    colors = warmStudioTextFieldColors(), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth(),
+                )
+                Note("YYYY-MM-DD，最多 366 天")
+            }
+        },
+        confirmButton = { TextButton({ valid?.let(done) }, enabled = valid != null) { Text("查看") } },
+        dismissButton = { TextButton(close) { Text("取消") } },
+    )
 }

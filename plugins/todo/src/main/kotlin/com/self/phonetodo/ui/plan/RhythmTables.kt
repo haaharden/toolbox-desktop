@@ -446,7 +446,7 @@ internal fun RhythmTableContent(
                 PointsField(pointsText, { pointsText = it })
 
                 Text(
-                    text = "到选定时间会自动提醒；不挪入今日待办，提醒本身不加分，点击完成后才加分。",
+                    text = "到点提醒，完成后记分。",
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.onSurfaceVariant,
                 )
@@ -464,9 +464,9 @@ internal fun RhythmTableContent(
             if (filtered.isEmpty()) {
                 Text(
                     text = when (tab) {
-                        PlanSubTab.DAILY -> "还没有习惯，在上方选好频率和提醒时间即可开始。"
-                        PlanSubTab.WEEKLY -> "本周还没有规划，在上方写下本周要推进的事项，可按需开启每周重复。"
-                        else -> "本月还没有规划，在上方写下本月要完成的事项，可按需开启每月重复。"
+                        PlanSubTab.DAILY -> "还没有习惯"
+                        PlanSubTab.WEEKLY -> "本周还没有规划"
+                        else -> "本月还没有规划"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,

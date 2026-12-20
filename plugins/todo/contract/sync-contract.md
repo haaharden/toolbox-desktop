@@ -7,7 +7,7 @@
 | `sync-data.json` | 6 | `categories`、`todos`、`habits`、`memos`、`plans`、`stageFocus`、`inboxCollapsed`、`memoLastTidiedAt`、`completions` |
 | `thoughts.json` | 1 | `thoughts` |
 | `journals.json` | 1 | `entries`、`reflectionTopics`、`dailyCheckins`、`reflectionReminderTime`、`reflectionReminderUpdatedAt` |
-| `rewards.json` | 1 | `rules`、`rewards`、`ledger`、`settledUsageDays` |
+| `rewards.json` | 1 | `rules`、`rewards`、`ledger`、`settledUsageDays`、可选 `mealReward`、`fitnessGoal`、`settledFitnessWeeks` |
 
 使用 UTF-8 JSON 对象及表中的 camelCase 键。顶层数组缺省为 `[]`，`stageFocus` 缺省为 `{"text":"","updatedAt":0,"guardrails":[]}`，`inboxCollapsed` 缺省为 `false`，`memoLastTidiedAt` 缺省为 `null`，`reflectionReminderTime` 缺省为 `null`（`HH:mm` 或 `null`），`reflectionReminderUpdatedAt` 缺省为 `0`。省略版本时按当前文件版本读取。`sync-data.json` 接受 v1–v6，合并输出 v6。其余文件接受并输出 v1。时间戳均为 Unix 毫秒整数，日期键为 `YYYY-MM-DD`，钟点为 `HH:mm`，时区使用 IANA ID。ID 为区分大小写的字符串，每个数组内唯一。`deletedAt`、可选 ID 和可选时间戳缺省为 `null`。旧云记录缺少 `createdAt` 时取 `0`，其 `updatedAt` 缺省为 `createdAt`。Category 的 `updatedAt` 缺省为 `0`。
 
@@ -116,6 +116,10 @@ v6 的可选扩展 completions 默认为空数组。每项含 id、todoId、text
 ## Golden Fixtures
 
 合并用例提供 `nowMs` 及 `left`、`right`、`expected` 云文档。`thought-journal-merge.json` 在 `thoughts`、`journals` 下各含一组。比较两个输入方向与 `expected`，再检查 `expected` 与自身合并结果相等。省略字段按上文缺省值补齐。`reward-ledger-cap.json` 的 `ledgerSeries` 为紧凑数据表，按各输入的闭区间升序生成 ID，将数字补零至 `idDigits` 位后接在 `idPrefix` 后，把 `id` 写入 `entry` 并附到该文档的 `ledger`。`ergonomic-fields-merge.json` 在 `todos`、`journals` 下各含一组，验证新增字段的默认值、合并和日记能量值限制。`custom-points-reflections.json` 在 `todos`、`journals` 下验证有符号自定义积分、旧内容缺省、主题与反思合并、主题排序及墓碑清理，并在 `reflectionReminderCases` 下验证 `journals.reflectionReminderTime` 的 LWW 合并（修改、清除、同时间戳非空优先与字典序破平及旧文档缺省兼容）。`daily-reflection-checkins.json` 在 `journals` 与 `cases` 下验证 `journals.dailyCheckins` 的旧文档缺省兼容、`null` 与 `0`/`false` 区分、范围限制（`breathSeverity` `0..4`、`aerobicMinutes` 非负）、按 `dateKey` 去重、`completedAt` 参与 `effectiveTs`、同时间戳墓碑优先、30 天墓碑清理及 `dateKey` 降序输出。积分夹具的 `deliveryOrder` 用 `earlier`、`later`、`undo` 验证不同抵达顺序均得到 `expected` 和 `expectedBalance`。状态机用例提供设备时区、初始文档及两种触发入口，各自从同一初始状态得到同一预期文档。
+
+## 饮食自动加分、运动目标与每周自动结算
+
+`rewards.json`（保持 `version: 1`）的可选增量字段 `mealReward`、`fitnessGoal`、`settledFitnessWeeks`、合并与幂等结算语义见 [饮食与运动积分契约](points-contract-v1.md) 和 [虚构样本](golden/meal-fitness-points.json)。
 
 ## 饮食手册和注意事项
 

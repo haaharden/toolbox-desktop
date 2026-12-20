@@ -163,12 +163,6 @@ fun ThoughtScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 color = colors.onSurface,
                             )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = "定一个主题，把值得反复咀嚼的想法沉淀在这里，平时折叠收好，想看时一键展开。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.onSurfaceVariant,
-                            )
                             Spacer(Modifier.height(18.dp))
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
@@ -457,7 +451,7 @@ private fun PendingQuestionsCard(
 
             if (pending.isEmpty()) {
                 Text(
-                    text = "暂无待思考的问题，随时记下脑海里想琢磨的事。",
+                    text = "暂无待思考问题",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
@@ -858,7 +852,7 @@ private fun ThoughtCard(
                         }
                     } else {
                         Text(
-                            text = "暂无正文，点击右上角编辑图标补充关于这个主题的思考…",
+                            text = "暂无正文",
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.onSurfaceVariant,
                         )

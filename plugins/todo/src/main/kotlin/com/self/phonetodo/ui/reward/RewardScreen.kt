@@ -258,7 +258,7 @@ fun RewardScreen(
                 ) {
                     if (manualRules.isEmpty()) {
                         Text(
-                            text = "暂无快捷记分动作，点击右上角「添加动作」创建。",
+                            text = "暂无快捷动作",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                             modifier = Modifier.padding(16.dp),
@@ -317,7 +317,7 @@ fun RewardScreen(
                 ) {
                     if (rewards.isEmpty()) {
                         Text(
-                            text = "还没有可兑换的奖励，点击「添加奖励」给自己设个小礼物吧。",
+                            text = "暂无可兑换奖励",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                             modifier = Modifier.padding(16.dp),
@@ -453,7 +453,7 @@ fun RewardScreen(
                 ) {
                     if (recentLedger.isEmpty()) {
                         Text(
-                            text = "还没有积分记录，完成任务或点一下快捷动作即可开始累计。",
+                            text = "暂无积分记录",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                             modifier = Modifier.padding(16.dp),

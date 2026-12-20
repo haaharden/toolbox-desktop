@@ -419,7 +419,7 @@ fun HabitManagerScreen(
                             ) {
                                 Text("还没有每日习惯", style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
                                 Text(
-                                    "支持每天、指定星期或每周弹性 N 次打卡；跨天自动翻新，绝不会变成红色往日遗留。",
+                                    "每日、指定星期或每周 N 次打卡。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.onSurfaceVariant,
                                 )
