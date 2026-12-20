@@ -32,6 +32,7 @@ import com.self.phonetodo.ui.theme.warmStudioTextFieldColors
 internal fun PointsRulesCard(
     pointsRules: PointsRules,
     onSave: (PointsRules) -> Unit,
+    embedded: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val rows = remember(pointsRules) {
@@ -48,14 +49,11 @@ internal fun PointsRulesCard(
     var values by remember(pointsRules) { mutableStateOf(rows.map { it.third.first }) }
     var limits by remember(pointsRules) { mutableStateOf(rows.map { it.third.second.orEmpty() }) }
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = colors.surface,
-        border = BorderStroke(0.5.dp, colors.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("行为积分规则", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+    val body: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (!embedded) {
+                Text("行为积分规则", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            }
             rows.forEachIndexed { index, row ->
                 if (index > 0) {
                     HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
@@ -137,6 +135,21 @@ internal fun PointsRulesCard(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("保存行为积分设置") }
+        }
+    }
+
+    if (embedded) {
+        body()
+    } else {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = colors.surface,
+            border = BorderStroke(0.5.dp, colors.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                body()
+            }
         }
     }
 }

@@ -171,14 +171,28 @@ fun RewardRulesScreen(
             item(key = "sec_meal_auto_reward") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "自动积分",
+                        text = "自动与行为积分",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
-                    MealAutoRewardCard(mealReward = mealReward, onSave = onSaveMealReward)
-                    FitnessGoalCard(goal = fitnessGoal, onSave = onSaveFitnessGoal, onSaveDailyTiers = onSaveExerciseTiers)
-                    PointsRulesCard(pointsRules = pointsRules, onSave = onSavePointsRules)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            MealAutoRewardCard(mealReward = mealReward, onSave = onSaveMealReward, embedded = true)
+                            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                            FitnessGoalCard(goal = fitnessGoal, onSave = onSaveFitnessGoal, onSaveDailyTiers = onSaveExerciseTiers, embedded = true)
+                            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                            PointsRulesCard(pointsRules = pointsRules, onSave = onSavePointsRules, embedded = true)
+                        }
+                    }
                 }
             }
             sections.forEach { (title, list) ->

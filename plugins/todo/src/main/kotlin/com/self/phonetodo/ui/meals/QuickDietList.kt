@@ -38,14 +38,31 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun Checklist(notes: List<String>, modifier: Modifier = Modifier) {
     if (notes.isEmpty()) return
-    LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        items(notes) {
-            Row {
-                Text("•", color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 10.dp))
-                Text(it, style = MaterialTheme.typography.bodyLarge)
+    val colors = MaterialTheme.colorScheme
+    FlowRow(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(max = 110.dp)
+            .verticalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        notes.forEach { text ->
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = colors.primaryContainer.copy(alpha = 0.45f),
+                border = BorderStroke(0.5.dp, colors.primary.copy(alpha = 0.35f)),
+            ) {
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.onSurface,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
             }
         }
     }

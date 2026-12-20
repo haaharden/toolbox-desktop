@@ -157,18 +157,26 @@ internal fun FitnessGoalCard(
         weeklyRewardPoints: Int,
     ) -> Unit,
     onSaveDailyTiers: ((List<ExerciseTier>) -> Unit)? = null,
+    embedded: Boolean = false,
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+    val content: @Composable () -> Unit = {
+        FitnessGoalEditorContent(goal = goal, onSave = onSave, onSaveDailyTiers = onSaveDailyTiers)
+    }
+    if (embedded) {
+        content()
+    } else {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            FitnessGoalEditorContent(goal = goal, onSave = onSave, onSaveDailyTiers = onSaveDailyTiers)
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                content()
+            }
         }
     }
 }
