@@ -1,20 +1,22 @@
-import { dailyCheckinId } from '../contracts/dailyCheckins'
-import { dailyThoughtQuestion, type DailyThoughtAnswer } from '../contracts/dailyThought'
+import { activeCheckinForDate, dailyCheckinId } from '../contracts/dailyCheckins'
+import { DAILY_THOUGHT_DEFAULT_TITLE, type DailyThoughtAnswer } from '../contracts/dailyThought'
 import { dailyCheckin, journal, live } from '../model'
 import type { DailyReflectionCheckin, Documents, Journal, ReflectionTopic } from '../model'
-import { awardPointRule, pointSourceKey, revoke, revokeSource } from './rewards'
+import { awardPointRule, pointSourceKey, revoke } from './rewards'
 import { dailyCheckinEffectiveTs, effectiveTs, monotonicTs } from './timestamps'
 
-export function settleReflection(rewards: Documents['rewards'], topic: ReflectionTopic, date: string, content: string, now: number, wasFilled = false) {
-  if (!content.trim()) {
-    revokeSource(rewards, 'reflection', topic.id, date, now)
-    return
+export function settleDailyReflectionPoints(docs: Documents, date: string, now: number) {
+  const hasAnyTopicContent = docs.journals.entries.some(
+    row => live(row) && row.dateKey === date && row.topicId !== null && row.content.trim().length > 0,
+  )
+  const completed = activeCheckinForDate(docs.journals.dailyCheckins, date)?.completedAt !== null &&
+    activeCheckinForDate(docs.journals.dailyCheckins, date) !== null
+  const source = pointSourceKey.reflection(date)
+  if (hasAnyTopicContent || completed) {
+    awardPointRule(docs.rewards, 'reflection', source, date, now, '每日反思')
+  } else {
+    revoke(docs.rewards, row => row.sourceKey === source, now)
   }
-  const source = 'reflection:' + topic.id + ':' + date + ':custom'
-  if (wasFilled && rewards.ledger.some(row => row.sourceKey === source)) return
-  // Reflection points are configured once in the points panel. Topic.points
-  // remains on the wire for older clients, but no longer controls new awards.
-  awardPointRule(rewards, 'reflection', source, date, now, '每日反思：' + topic.name, topic.name)
 }
 
 export function saveReflection(docs: Documents, topic: ReflectionTopic, date: string, content: string, now: number): Journal {
@@ -22,34 +24,40 @@ export function saveReflection(docs: Documents, topic: ReflectionTopic, date: st
   const id = 'reflection:' + topic.id + ':' + date
   const previous = entries.filter(row => live(row) && row.dateKey === date && row.topicId === topic.id)
     .sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? entries.find(row => row.id === id)
-  settleReflection(docs.rewards, topic, date, content, now, Boolean(previous && live(previous) && previous.content.trim()))
-  if (previous && live(previous) && previous.title === topic.name && previous.content === content) return previous
+  if (previous && live(previous) && previous.title === topic.name && previous.content === content) {
+    settleDailyReflectionPoints(docs, date, now)
+    return previous
+  }
   const entry = journal({ ...previous, id: previous?.id ?? id, createdAt: previous?.createdAt ?? now,
     updatedAt: previous ? monotonicTs(now, effectiveTs(previous)) : now, deletedAt: null,
     topicId: topic.id, dateKey: date, title: topic.name, content })
   if (previous) entries[entries.indexOf(previous)] = entry
   else entries.unshift(entry)
+  settleDailyReflectionPoints(docs, date, now)
   return entry
 }
 
-/** Persist the one daily thought as a normal journal entry so no new behavior
+/** Persist today's thinking progress as a normal journal entry so no new behavior
  * event array is added to the sync contract. */
-export function saveDailyThought(docs: Documents, date: string, answer: DailyThoughtAnswer, now: number, question = dailyThoughtQuestion(date)): Journal {
+export function saveDailyThought(docs: Documents, date: string, answer: DailyThoughtAnswer, now: number, title = DAILY_THOUGHT_DEFAULT_TITLE): Journal {
   const id = 'daily-thought:' + date
   const previous = docs.journals.entries.find(row => live(row) && row.id === id)
   const content = answer
-  if (previous && previous.title === question && previous.content === content) {
+  if (previous && previous.title === title && previous.content === content) {
+    if (answer === 'yes') {
+      const source = pointSourceKey.dailyThought(date)
+      awardPointRule(docs.rewards, 'dailyThought', source, date, now, '今日思考推进', title)
+    }
     return previous
   }
-  const entry = journal({ ...(previous ?? {}), id, dateKey: date, title: question, content,
+  const entry = journal({ ...(previous ?? {}), id, dateKey: date, title, content,
     topicId: null, createdAt: previous?.createdAt ?? now, updatedAt: previous ? monotonicTs(now, effectiveTs(previous)) : now, deletedAt: null })
   if (previous) docs.journals.entries[docs.journals.entries.indexOf(previous)] = entry
   else docs.journals.entries.unshift(entry)
 
   const source = pointSourceKey.dailyThought(date)
   if (answer === 'yes') {
-    const cfg = docs.rewards.pointsRules?.dailyThought
-    if (cfg?.enabled !== false) awardPointRule(docs.rewards, 'dailyThought', source, date, now, '每日思考完成', question)
+    awardPointRule(docs.rewards, 'dailyThought', source, date, now, '今日思考推进', title)
   } else {
     revoke(docs.rewards, row => row.sourceKey === source, now)
   }
@@ -86,7 +94,9 @@ export function saveDailyCheckin(docs: Documents, date: string, patch: DailyChec
     : wasLive ? previous!.exerciseItems : ''
   const strengthDone = Object.hasOwn(patch, 'strengthDone')
     ? patch.strengthDone ?? null
-    : wasLive ? previous!.strengthDone : null
+    : Object.hasOwn(patch, 'anaerobicMinutes')
+      ? ((anaerobicMinutes ?? 0) > 0)
+      : wasLive ? previous!.strengthDone : null
 
   const prevTs = previous ? dailyCheckinEffectiveTs(previous) : 0
   const nextUpdatedAt = previous ? monotonicTs(now, prevTs) : now
@@ -122,7 +132,6 @@ export function saveDailyCheckin(docs: Documents, date: string, patch: DailyChec
     updatedAt: nextUpdatedAt,
     deletedAt: null,
   })
-  // Replace any duplicate entries for the same dateKey so only the canonical record remains.
   for (let i = checkins.length - 1; i >= 0; i--) {
     if (checkins[i]!.dateKey === date || checkins[i]!.id === canonicalId) {
       checkins.splice(i, 1)

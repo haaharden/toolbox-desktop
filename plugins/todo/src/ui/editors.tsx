@@ -158,21 +158,12 @@ function PlanPlacementFields({ state, itemId, parent, stage, theme }: {
   const [period, setPeriod] = useState(stage === 'next' ? 'later' : stage)
   return <>
     <div className="flex min-w-0 flex-wrap items-center gap-3">
-      {!theme && <label className="grid min-w-0 flex-1 gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">所属时期
-        <select name="stage" value={period} onChange={e => setPeriod(e.currentTarget.value)}
-          className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
-          <option value="now">当前</option>
-          <option value="later">未来</option>
-          <option value="">未挂树（草稿池）</option>
-        </select>
-      </label>}
-      {!state.settings.tasksFolded && !state.settings.lifeOnly ? <label className="grid min-w-0 flex-1 gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">规划分组
-        <select name="planGroup" value={group} onChange={e => { setGroup(e.currentTarget.value as PlanGroup); setParentId('') }}
-          className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
-          <option value="company">公司</option>
-          <option value="personal">个人</option>
-        </select>
-      </label> : <input type="hidden" name="planGroup" value={group} />}
+      {!theme && <div className="min-w-0 flex-1"><FieldGroup label="所属时期">{labelId => <Select aria-labelledby={labelId} name="stage" value={period}
+        options={[{ value: 'now', label: '当前' }, { value: 'later', label: '未来' }, { value: '', label: '未挂树（草稿池）' }]}
+        onChange={e => setPeriod(e.target.value)} />}</FieldGroup></div>}
+      {!state.settings.tasksFolded && !state.settings.lifeOnly ? <div className="min-w-0 flex-1"><FieldGroup label="规划分组">{labelId => <Select aria-labelledby={labelId} name="planGroup" value={group}
+        options={[{ value: 'company', label: '公司' }, { value: 'personal', label: '个人' }]}
+        onChange={e => { setGroup(e.target.value as PlanGroup); setParentId('') }} />}</FieldGroup></div> : <input type="hidden" name="planGroup" value={group} />}
     </div>
     {(!theme || parent) && <PlanParentPicker key={group} {...{ plans, group, theme }} stage={period === 'later' ? 'later' : 'now'}
       excludeId={itemId} value={parentId} onChange={setParentId} />}
@@ -200,17 +191,15 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
     return dialog(titleLabel, <>
       <TextField label="标题" name="title" value={item?.title} required autoFocus />
       <PlanPlacementFields state={state} itemId={item?.id} parent={defaultParent} stage={defaultStage} theme={isRootThemeCreate || isSubThemeCreate} />
-      {(isRootThemeCreate || isSubThemeCreate) && <label className="grid gap-1 text-[12.5px] font-medium text-[var(--tb-muted)]">标记颜色
-        <select name="color" defaultValue="pine"
-          className="rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-text)]">
-          <option value="terracotta">陶土红</option>
-          <option value="amber">琥珀黄</option>
-          <option value="indigo">靛蓝</option>
-          <option value="pine">松青</option>
-          <option value="slate">石板灰</option>
-          <option value="rose">玫瑰</option>
-        </select>
-      </label>}
+      {(isRootThemeCreate || isSubThemeCreate) && <FieldGroup label="标记颜色">{labelId => <Select aria-labelledby={labelId} name="color" defaultValue="pine"
+        options={[
+          { value: 'terracotta', label: '陶土红' },
+          { value: 'amber', label: '琥珀黄' },
+          { value: 'indigo', label: '靛蓝' },
+          { value: 'pine', label: '松青' },
+          { value: 'slate', label: '石板灰' },
+          { value: 'rose', label: '玫瑰' },
+        ]} />}</FieldGroup>}
       <TextField label="备注" name="note" value={item?.note} rows={3} area autoGrow />
       {!isRootThemeCreate && !isSubThemeCreate && <TextField label="完成加分 (默认 0)" name="rewardPoints" value={item?.rewardPoints ?? 0} type="number" />}
     </>, form => {

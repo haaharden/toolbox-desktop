@@ -1,5 +1,3 @@
-import type { SedentaryStatus } from '@toolbox/sdk'
-
 export type Extensions = Record<string, unknown>
 export type Decoder<T> = (value: unknown, path?: string, knownOnly?: boolean) => T
 export type Decoded<D> = D extends Decoder<infer T> ? T : never
@@ -195,6 +193,7 @@ const rawPointsRules = object({
   focusReturn: defaultTo(object({ enabled: yes, points: defaultTo(clamped(0, 10000), 5), dailyLimit: defaultTo(clamped(0, 1000), 1), showInReflection: yes }), () => ({ enabled: true, points: 5, dailyLimit: 1, showInReflection: true })),
   procrastinationStart5m: defaultTo(object({ enabled: yes, points: defaultTo(clamped(0, 10000), 5), dailyLimit: defaultTo(clamped(0, 1000), 3), showInReflection: flag }), () => ({ enabled: true, points: 5, dailyLimit: 3, showInReflection: false })),
   tomorrowPlan: defaultTo(object({ enabled: yes, points: defaultTo(clamped(0, 10000), 3), dailyLimit: defaultTo(clamped(0, 1000), 1), showInReflection: yes }), () => ({ enabled: true, points: 3, dailyLimit: 1, showInReflection: true })),
+  updatedAt: omitUndefined(clamped(0, 253402300799999)),
 })
 export interface PointsRules {
   reflection: { enabled: boolean; points: number; showInReflection: boolean }
@@ -204,9 +203,43 @@ export interface PointsRules {
   focusReturn: { enabled: boolean; points: number; dailyLimit: number; showInReflection: boolean }
   procrastinationStart5m: { enabled: boolean; points: number; dailyLimit: number; showInReflection: boolean }
   tomorrowPlan: { enabled: boolean; points: number; dailyLimit: number; showInReflection: boolean }
+  updatedAt?: number
 }
-export const pointsRules: Decoder<PointsRules> = (value, path, known) => rawPointsRules(value, path, known) as unknown as PointsRules
+export const pointsRules: Decoder<PointsRules> = (value, path, known) => {
+  const decoded = rawPointsRules(value, path, known) as unknown as PointsRules
+  if (!decoded.updatedAt) delete decoded.updatedAt
+  return decoded
+}
 export const defaultPointsRules = (): PointsRules => pointsRules({}) as PointsRules
+
+export interface ExerciseTier {
+  minutes: number
+  points: number
+}
+export const DEFAULT_EXERCISE_TIERS: readonly ExerciseTier[] = [
+  { minutes: 15, points: 5 },
+  { minutes: 30, points: 10 },
+  { minutes: 60, points: 20 },
+  { minutes: 120, points: 30 },
+]
+export function normalizeExerciseTiers(items: readonly { minutes: number; points: number }[]): ExerciseTier[] {
+  const byMinute = new Map<number, number>()
+  for (const row of items) {
+    const minutes = Math.round(row.minutes)
+    const points = Math.round(row.points)
+    if (!Number.isSafeInteger(minutes) || !Number.isSafeInteger(points)) continue
+    if (minutes < 1 || minutes > 1440 || points < 1 || points > 10000) continue
+    byMinute.set(minutes, points)
+  }
+  return [...byMinute.entries()]
+    .sort(([a], [b]) => a - b)
+    .slice(0, 12)
+    .map(([minutes, points]) => ({ minutes, points }))
+}
+const exerciseTier: Decoder<ExerciseTier> = (v, p, known) => {
+  const row = object({ minutes: clamped(1, 1440), points: clamped(1, 10000) })(v, p, known)
+  return { minutes: row.minutes, points: row.points }
+}
 const rawFitnessGoal = object({
   version: defaultTo(clamped(1, 2147483647), 1),
   exerciseType: defaultTo((v, p): ExerciseType => {
@@ -224,14 +257,25 @@ const rawFitnessGoal = object({
     return /^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$/.test(raw) ? raw : null
   }),
   updatedAt: defaultTo(clamped(0, 253402300799999), 0),
+  dailyTiers: omitUndefined(array(exerciseTier)),
 })
 export const fitnessGoal: Decoder<Decoded<typeof rawFitnessGoal>> = (v, p, known) => {
   const g = rawFitnessGoal(v, p, known)
-  return {
+  const out = {
     ...g,
     weeklyAerobicIdealMinutes: Math.max(g.weeklyAerobicMinutes, Math.min(10080, g.weeklyAerobicIdealMinutes)),
     weeklyStrengthIdealSessions: Math.max(g.weeklyStrengthSessions, Math.min(7, g.weeklyStrengthIdealSessions)),
   }
+  if (out.dailyTiers !== undefined) {
+    const clean = normalizeExerciseTiers(out.dailyTiers)
+    if (clean.length) out.dailyTiers = clean
+    else delete out.dailyTiers
+  }
+  return out
+}
+export function effectiveExerciseTiers(goal?: Pick<FitnessGoalConfig, 'dailyTiers'> | null): ExerciseTier[] {
+  const clean = goal?.dailyTiers ? normalizeExerciseTiers(goal.dailyTiers) : []
+  return clean.length ? clean : DEFAULT_EXERCISE_TIERS.map(row => ({ ...row }))
 }
 export type MealRewardConfig = Decoded<typeof mealReward>
 export type FitnessGoalConfig = Decoded<typeof fitnessGoal>
@@ -348,14 +392,12 @@ export interface Settings {
   reflectionSnoozeUntil: number | null
   weeklyReportNotifiedOn?: string | null
   morningResetDate: string | null
-  sedentary: Decoded<typeof sedentaryLocal>
   focusLocal: Decoded<typeof focusLocal>
   focusTracker: Decoded<typeof focusTracker>
   pointsLocal?: Decoded<typeof pointsLocal>
   startFiveSessions?: Decoded<typeof startFiveSessions>
 }
 const pointsLocal = object({ paidMeals: dates, paidExercise: dates })
-const sedentaryLocal = object({ enabled: yes, intervalMinutes: defaultTo(bounded(10, 180), 50) })
 const focusLocal = object({ lastMinutes: defaultTo(optional(bounded(1,720)), 25), restrict: flag, ai: flag,
   paid: array(string), lastResult: optional(object({ id: string, points: integer, at: timestamp })),
   guardX: yes, guardBilibili: yes, guardKeywords: array(string) })
@@ -370,7 +412,6 @@ export const settingsDecoder: Decoder<Settings> = (v, p) => object({ tasksFolded
   reflectionReminderTime: nullableString, reflectionRemindedOn: nullableString,
   reflectionSnoozeDate: nullableString, reflectionSnoozeUntil: nullableInt, weeklyReportNotifiedOn: omitUndefined(nullableString),
   morningResetDate: nullableString,
-  sedentary: defaultTo(sedentaryLocal, () => sedentaryLocal({})),
   focusLocal: defaultTo(focusLocal, () => focusLocal({})),
   focusTracker: defaultTo(focusTracker, () => focusTracker({})),
   pointsLocal: omitUndefined(pointsLocal),
@@ -383,5 +424,4 @@ export interface DueAlerts {
 export interface Snapshot {
   docs: Documents; settings: Settings; canUndo: boolean; focusSync?: boolean
   today: string; quickAdd: number; revision: number; focusHudHidden: boolean; dueAlerts: DueAlerts
-  sedentaryStatus?: SedentaryStatus | null
 }

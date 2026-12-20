@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { decodeDocument, defaultFitnessGoal, defaultMealReward, documentKeys } from '../plugins/todo/src/model'
+import { decodeDocument, defaultFitnessGoal, defaultMealReward, defaultPointsRules, documentKeys, pointsRules } from '../plugins/todo/src/model'
 import type { DocumentKey, Documents } from '../plugins/todo/src/model'
 import { canonical, equivalentForUpload, forCloud, merge, preserveLocalFold } from '../plugins/todo/src/main/merge'
 import { rewardBalance } from '../plugins/todo/src/main/rewards'
@@ -43,9 +43,13 @@ function expand(fixture: Fixture, key: keyof MergeCase) {
 }
 
 describe('shared mobile/Desktop Todo goldens', () => {
-  it('runs all eleven checked-in JSON fixtures', () => expect(names).toHaveLength(11))
+  it('runs all twelve checked-in JSON fixtures', () => expect(names).toHaveLength(12))
   it.each(names)('%s', name => {
     const fixture: Fixture = JSON.parse(readFileSync(new URL(name, directory), 'utf8'))
+    if (name === 'points-rules-v2.json') {
+      expect(JSON.stringify(pointsRules(fixture))).toBe(JSON.stringify(defaultPointsRules()))
+      return
+    }
     const now = fixture.nowMs
     if (name === 'repeating-parent-subtasks.json') {
       const expected = decodeDocument('todos', fixture.expected)

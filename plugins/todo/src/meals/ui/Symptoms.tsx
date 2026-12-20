@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Button, DatePicker, Dialog, Input } from '@toolbox/ui'
+import { Button, DatePicker, Dialog, Input, Textarea } from '@toolbox/ui'
 import type { PluginUIProps } from '@toolbox/sdk'
 import type { Symptom } from '../../symptoms/shared'
 import { Icon } from '../../ui/icons'
@@ -90,8 +90,7 @@ export function SymptomDialog({ initial, invoke, close, saved }: Pick<PluginUIPr
         {(['', '轻', '中', '重'] as const).map(v => <button className={chip} key={v} aria-pressed={severity === v}
           onClick={() => setSeverity(v)}>{v || '不选'}</button>)}
       </div>
-      <textarea aria-label="症状备注" className="resize-y rounded-lg border border-[var(--tb-border)] bg-[var(--tb-surface)] p-3 font-[inherit]"
-        rows={3} placeholder="备注（选填）" value={note} onChange={e => setNote(e.target.value)} />
+      <Textarea aria-label="症状备注" rows={3} autoGrow placeholder="备注（选填）" value={note} onChange={e => setNote(e.target.value)} />
     </div>}
     {error && <div role="alert" className="text-[var(--tb-danger)]">{error}</div>}
   </Dialog>

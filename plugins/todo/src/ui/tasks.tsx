@@ -403,7 +403,6 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
   const showComposer = composerOpen || Boolean(draft.trim())
 
   const { today } = state
-  const startFiveSessions = state.settings.startFiveSessions ?? []
   const all = state.docs.todos.todos.filter(live)
   const byId = new Map(all.map(row => [row.id, row]))
   const grouped: Record<TaskRange, Todo[]> = { today: [], week: [], future: [] }

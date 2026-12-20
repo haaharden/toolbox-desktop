@@ -106,8 +106,6 @@ export function notificationIdentity(plugin: string, key?: string) {
   if (reflection) return { id: 'r' + reflection[1]!.replaceAll('-', ''), groupId: 'todo-reflection' }
   const photo = /^meals:photo:(\d{4}-\d{2}-\d{2}):(breakfast|lunch|dinner)$/.exec(key)
   if (photo) return { id: 'p' + photo[1]!.replaceAll('-', '') + photo[2]![0], groupId: 'todo-photo' }
-  const sedentaryRest = /^sedentary-rest:(\d+)$/.exec(key)
-  if (sedentaryRest) return { id: 's' + sedentaryRest[1], groupId: 'todo-sedentary' }
   const focusRound = /^focus-round:([\w.:-]{1,128})$/.exec(key)
   if (focusRound) return { id: 'f' + focusRound[1], groupId: 'todo-focus' }
   const weeklyReport = /^weekly-report:(\d{4}-\d{2}-\d{2})$/.exec(key)
@@ -248,16 +246,6 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     root,
     savedBounds: savedHealth,
     isGuardPromptOpen: () => options?.healthPrompt?.isGuardPromptOpen?.() ?? guard.isPromptOpen,
-    notifyRestDone: event => {
-      if (isolated) return
-      showHostNotification({
-        key: event.key,
-        title: '防久坐休息结束',
-        body: '3 分钟休息完成，可以继续工作了',
-        silent: false,
-        onClick: () => focus('todo'),
-      }, { plugin: 'todo', notifications })
-    },
   })
   const maskedHistory = new Set<string>()
   const hotkeys = new Hotkeys(isolated ? { register: () => true, unregister: () => {} } : globalShortcut)
@@ -341,7 +329,6 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
         } : undefined,
         attachFocusHud: id === 'todo' ? controls => hud.attach(controls) : undefined,
         attachFocusGuard: id === 'todo' ? controls => guard.attach(controls) : undefined,
-        attachSedentary: id === 'todo' ? controls => healthPrompt.attachSedentary(controls) : undefined,
         attachReflectionPrompt: id === 'todo' ? controls => healthPrompt.attachReflectionPrompt(controls) : undefined },
       emit: (event, payload) => {
         if (!win.window.isDestroyed()) win.window.webContents.send('tb:event', id, event, payload)

@@ -6,8 +6,6 @@ import type {
   HostActivity,
   PluginHostContext,
   ReflectionPromptHandle,
-  SedentaryHandle,
-  SedentaryStatus,
 } from '@toolbox/sdk'
 import { effectiveReflectionReminderTime, isDailyReflectionCompleted } from '../contracts/dailyCheckins'
 import { addDays, dayKey, isClockTime, localZone, wallParts, wallToEpoch } from '../dates'
@@ -17,7 +15,7 @@ import { DEFAULT_ZONE, documentKeys, live, settingsDecoder, validZone } from '..
 import type { DocumentKey, Documents, Settings, Snapshot, Todo } from '../model'
 import { rewardBalance } from '../points'
 import { canonical, merge } from './merge'
-import { awardMealLogged, awardPointRule, pointSourceKey, reconcileDeletedMeals, reconcileRewardEntitlements, revoke, revokeMealPoints, settleFitnessWeeks } from './rewards'
+import { awardMealLogged, reconcileDeletedMeals, reconcileRewardEntitlements, revoke, revokeMealPoints, settleFitnessWeeks } from './rewards'
 import type { Meal } from '../meals/shared'
 import { lastRound, running } from '../contracts/focus'
 import { importFocusReviews } from './focusReviews'
@@ -54,11 +52,8 @@ export class TodoService {
   private quickAdd = 0
   private focusHud?: FocusHudHandle
   private focusGuard?: FocusGuardHandle
-  private sedentary?: SedentaryHandle
   private reflectionPrompt?: ReflectionPromptHandle
   private deliveredReflection?: string
-  private sedentaryStatus: SedentaryStatus | null = null
-  private sedentaryPauseKey: string | null = null
   private focusHudHidden = false
   private today = ''
   private rewardDay = ''
@@ -132,42 +127,6 @@ export class TodoService {
         this.ctx.emit('navigate', { domain: 'points' })
       },
     })
-    this.sedentary = this.ctx.window.attachSedentary?.({
-      onStatus: status => {
-        const previous = this.sedentaryStatus
-        this.sedentaryStatus = status
-        if (status.phase === 'resting' && status.restStartedAt !== null && status.restEndsAt !== null) {
-          const pauseKey = 'sedentary-rest:' + status.restStartedAt
-          if (this.sedentaryPauseKey !== pauseKey) {
-            this.sedentaryPauseKey = pauseKey
-            const pauseMs = Math.max(0, status.restEndsAt - status.restStartedAt)
-            // A health rest temporarily suspends elapsed focus time. Shift
-            // both timer forms by the exact rest duration so the rest card is
-            // the only interruption the user sees.
-            void this.change((docs, settings, now) => {
-              const active = running(docs.focus, now)
-              if (active?.kind === 'focus' && active.endedAt === null) {
-                active.endsAt += pauseMs
-                active.updatedAt = Math.max(now, active.updatedAt + 1)
-                active.revision += 1
-              }
-              const tracker = settings.focusTracker
-              if (tracker.runningStartedAt !== null) {
-                tracker.runningStartedAt += pauseMs
-                if (tracker.sessionStartedAt !== undefined) tracker.sessionStartedAt += pauseMs
-              }
-            }).catch(() => undefined)
-          }
-        }
-        if (status.phase === 'rest_done' && previous?.phase !== 'rest_done' && status.restStartedAt !== null) {
-          void this.change((draft, _local, now) => awardPointRule(
-            draft.rewards, 'sedentaryRecovery', pointSourceKey.sedentaryRecovery(status.restStartedAt!),
-            dayKey(now, this.zone), now, '久坐恢复', '完成有效走动/休息',
-          )).catch(() => undefined)
-        }
-        this.publish()
-      },
-    })
     this.reflectionPrompt = this.ctx.window.attachReflectionPrompt?.({
       openToday: () => {
         this.ctx.window.focusPlugin(this.ctx.pluginId)
@@ -185,7 +144,6 @@ export class TodoService {
     this.reconcileReflection(this.today, true)
     this.updateFocusHud()
     this.updateFocusGuard()
-    this.updateSedentary()
     if (this.stopping) return
     try {
       this.externalWatcher = watch(this.ctx.dataDir, { persistent: false }, (_event, name) => {
@@ -213,8 +171,6 @@ export class TodoService {
     this.focusHud = undefined
     this.focusGuard?.dispose()
     this.focusGuard = undefined
-    this.sedentary?.dispose()
-    this.sedentary = undefined
     this.reflectionPrompt?.dispose()
     this.reflectionPrompt = undefined
     clearTimeout(this.reminderTimer)
@@ -266,7 +222,6 @@ export class TodoService {
               this.ctx.emit('navigate', {domain:'focus'})
             } })
         }
-        this.updateSedentary()
       }
       this.scheduleFocus()
     } catch {
@@ -308,27 +263,9 @@ export class TodoService {
     })
   }
 
-  private updateSedentary() {
-    if (!this.sedentary) return
-    const focusActive = Boolean(
-      running(this.docs.focus, this.clock())?.kind === 'focus' || this.settings.focusTracker.runningStartedAt !== null,
-    )
-    this.sedentary.update({
-      enabled: this.settings.sedentary.enabled,
-      intervalMinutes: this.settings.sedentary.intervalMinutes,
-      focusActive,
-    })
-  }
-
-  sedentaryAction(action: 'startRest' | 'finishRest' | 'snooze' | 'markActive') {
-    if (!this.sedentary) return
-    this.sedentary[action]()
-  }
-
   private state(): Snapshot {
     return { docs: this.docs, settings: this.settings, focusSync: this.focusConnected(),
       today: this.today, quickAdd: this.quickAdd, focusHudHidden: this.focusHudHidden, revision: this.revision, canUndo: Boolean(this.undo), dueAlerts: this.dueAlerts,
-      sedentaryStatus: this.sedentaryStatus,
     }
   }
 
@@ -450,7 +387,6 @@ export class TodoService {
     if (savedSettings || changes.focus) {
       this.updateFocusHud()
       this.scheduleFocus()
-      this.updateSedentary()
     }
     if (savedSettings || changes.focus || changes.rewards) {
       this.updateFocusGuard()
@@ -553,10 +489,6 @@ export class TodoService {
           nextPatch.reflectionSnoozeDate = null
           nextPatch.reflectionSnoozeUntil = null
         }
-      }
-      if (Object.hasOwn(nextPatch, 'sedentary')) {
-        const incoming = nextPatch.sedentary && typeof nextPatch.sedentary === 'object' ? nextPatch.sedentary : {}
-        nextPatch.sedentary = { ...this.settings.sedentary, ...incoming }
       }
       const settings = settingsDecoder({ ...this.settings, ...nextPatch })
       await this.write(draftDocs, settings, reflectionReminderChanged ? 'local' : 'preferences', now)
@@ -661,7 +593,7 @@ export class TodoService {
       clearTimeout(this.reminderTimer)
       return
     }
-    if (activity === 'resume') { this.suspended = false; void this.focusTick(); this.updateFocusGuard(); this.updateSedentary(); void this.settleFitnessIfNeeded() }
+    if (activity === 'resume') { this.suspended = false; void this.focusTick(); this.updateFocusGuard(); void this.settleFitnessIfNeeded() }
     if (this.suspended || this.reminderSync) return
     const run = this.managed ? this.ctx.cloud?.sync() : undefined
     if (!run) {

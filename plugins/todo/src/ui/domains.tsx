@@ -4,7 +4,7 @@ import { Button, Card, Checkbox, IconButton, Input, pressFeedback, SegmentTrack,
 import { live } from '../model'
 import type { PointsRules, Thought } from '../model'
 import { manualPointRules, rewardBalance } from '../points'
-import { AutoPointsCard } from './autoPoints'
+import { PointsOverviewCard } from './autoPoints'
 import { Balance } from './Balance'
 import { Icon } from './icons'
 import { dividers, localDateTime, muted, PointBadge, quiet, reveal, Section, signedPoints } from './shared'
@@ -575,17 +575,70 @@ export function Points({ state, call, open, toast }: ViewProps) {
   const todayEarned = todayLedger.filter(row => row.pointsDelta > 0).reduce((sum, row) => sum + row.pointsDelta, 0)
   const todaySpent = todayLedger.filter(row => row.pointsDelta < 0).reduce((sum, row) => sum + row.pointsDelta, 0)
   const tracker = state.settings.focusTracker
-  const pendingFocusPoints = Math.floor(tracker.todaySeconds / 60) * tracker.pointsPerMinute
-  const pointRuleLabels: Record<keyof PointsRules, string> = {
-    reflection: '每日反思', dailyThought: '每日思考完成', sedentaryRecovery: '久坐恢复',
-    activeStopScrolling: '主动结束刷屏', focusReturn: '分心后回到任务',
-    procrastinationStart5m: '拖延任务启动 5 分钟', tomorrowPlan: '做出明天计划',
-  }
+  const pendingFocusPoints = tracker.runningStartedAt !== null ? Math.floor(tracker.todaySeconds / 60) * tracker.pointsPerMinute : 0
+  const pointRuleMeta: Array<{ key: Exclude<keyof PointsRules, 'sedentaryRecovery' | 'updatedAt'>; label: string; kind: string; hasLimit: boolean }> = [
+    { key: 'reflection', label: '每日反思', kind: '反思', hasLimit: false },
+    { key: 'dailyThought', label: '今日思考推进', kind: '思考栏', hasLimit: false },
+    { key: 'procrastinationStart5m', label: '拖延任务启动 5 分钟', kind: '自动', hasLimit: true },
+    { key: 'tomorrowPlan', label: '做出明天计划', kind: '反思', hasLimit: true },
+    { key: 'activeStopScrolling', label: '主动结束刷屏', kind: '专注中', hasLimit: true },
+    { key: 'focusReturn', label: '分心后回到任务', kind: '专注中', hasLimit: true },
+  ]
   const configuredPointRules = state.docs.rewards.pointsRules
+  const [rulesOpen, setRulesOpen] = useState(true)
+  const [ruleDrafts, setRuleDrafts] = useState<Record<string, { enabled: boolean; points: string; dailyLimit: string }>>({})
+  const [savingRules, setSavingRules] = useState(false)
   useEffect(() => {
-    if (!rewards.some(row => row.id === 'reward_short_video')) void call('ensureRewardCatalog').catch(() => {})
+    if (!rewards.some(row => row.id === 'reward_short_video') || !state.docs.rewards.rules.some(row => row.id === 'rule_manual_stop_sedentary')) {
+      void call('ensureRewardCatalog').catch(() => {})
+    }
     if (!configuredPointRules) void call('ensurePointsRules').catch(() => {})
-  }, [call, configuredPointRules, rewards])
+  }, [call, configuredPointRules, rewards, state.docs.rewards.rules])
+
+  useEffect(() => {
+    if (!configuredPointRules) return
+    const next: Record<string, { enabled: boolean; points: string; dailyLimit: string }> = {}
+    for (const { key, hasLimit } of pointRuleMeta) {
+      const rule = configuredPointRules[key]
+      next[key] = {
+        enabled: rule.enabled,
+        points: String(rule.points),
+        dailyLimit: hasLimit && 'dailyLimit' in rule ? String(rule.dailyLimit) : '',
+      }
+    }
+    setRuleDrafts(next)
+  }, [configuredPointRules])
+
+  const rulesDirty = Boolean(configuredPointRules && pointRuleMeta.some(({ key, hasLimit }) => {
+    const draft = ruleDrafts[key]
+    if (!draft) return false
+    const rule = configuredPointRules[key]
+    const pts = Number.parseInt(draft.points, 10)
+    const lim = hasLimit ? Number.parseInt(draft.dailyLimit, 10) : null
+    return draft.enabled !== rule.enabled
+      || (Number.isFinite(pts) ? pts : 0) !== rule.points
+      || (hasLimit && 'dailyLimit' in rule && (Number.isFinite(lim ?? NaN) ? (lim ?? 0) : 0) !== rule.dailyLimit)
+  }))
+
+  const saveAllPointRules = async () => {
+    if (!configuredPointRules || savingRules) return
+    const payload: Record<string, unknown> = {}
+    for (const { key, hasLimit } of pointRuleMeta) {
+      const draft = ruleDrafts[key]
+      if (!draft) continue
+      const pts = Math.max(0, Math.min(10000, Number.parseInt(draft.points, 10) || 0))
+      payload[key] = hasLimit
+        ? { enabled: draft.enabled, points: pts, dailyLimit: Math.max(0, Math.min(1000, Number.parseInt(draft.dailyLimit, 10) || 0)) }
+        : { enabled: draft.enabled, points: pts }
+    }
+    setSavingRules(true)
+    try {
+      await call('savePointsRules', payload)
+      toast?.('行为积分规则已保存')
+    } finally {
+      setSavingRules(false)
+    }
+  }
 
   const revoke = (id: string) => {
     setHiddenRevocations(ids => [...ids, id])
@@ -639,56 +692,80 @@ export function Points({ state, call, open, toast }: ViewProps) {
 
   return <div data-points-view className="grid min-w-0 items-start gap-5 @min-[820px]/workspace:grid-cols-[minmax(0,1fr)_344px]">
     <div className="grid min-w-0 gap-4">
-      <Card className="relative min-w-0 overflow-hidden !bg-[linear-gradient(125deg,var(--tb-gold-surface)_0%,var(--tb-surface)_46%)] !p-5">
-        <div className="grid min-w-0 gap-2.5">
-          <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-            <div className="grid gap-0.5">
-              <h1 className="m-0 text-[12.5px] font-semibold text-[var(--tb-muted)]">当前积分余额</h1>
-              <div className="flex items-baseline gap-1.5">
-                <p data-point-balance className="m-0 font-[family-name:var(--tb-display)] text-[38px] leading-[1.05] font-semibold tracking-[-0.03em] text-[var(--tb-text)] tabular-nums [overflow-wrap:anywhere]"><Balance value={balance} /></p>
-                <span className="text-[13px] font-medium text-[var(--tb-muted)]">分</span>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {todayEarned > 0 && <span className="inline-flex items-center rounded-full border border-solid border-[var(--tb-gold-border)] bg-[var(--tb-surface)] px-2.5 py-0.5 text-[11.5px] font-semibold tabular-nums text-[var(--tb-gold)]">
-                今日 +{todayEarned}
-              </span>}
-              {todaySpent < 0 && <span className="inline-flex items-center rounded-full border border-solid border-[var(--tb-danger-border)] bg-[var(--tb-surface)] px-2.5 py-0.5 text-[11.5px] font-semibold tabular-nums text-[var(--tb-danger)]">
-                今日 {todaySpent}
-              </span>}
-              {pendingFocusPoints > 0 && <span className="inline-flex items-center gap-1 rounded-full border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-surface)] px-2.5 py-0.5 text-[11.5px] font-medium tabular-nums text-[var(--tb-warm)]">
-                <Icon name="clock" className="size-3" />
-                明日专注预计 +{pendingFocusPoints} 分
-              </span>}
-            </div>
-          </div>
-        </div>
-      </Card>
-
-      <AutoPointsCard
+      <PointsOverviewCard
+        balance={balance}
+        todayEarned={todayEarned}
+        todaySpent={todaySpent}
+        pendingFocusPoints={pendingFocusPoints}
         mealReward={state.docs.rewards.mealReward}
         fitnessGoal={state.docs.rewards.fitnessGoal}
-        settledWeeks={state.docs.rewards.settledFitnessWeeks}
         call={call}
         toast={toast}
       />
 
-      {configuredPointRules && <Card className="min-w-0" data-points-rules>
-        <Section title="积分项目">
-          <div className="grid gap-2">
-            {(Object.keys(pointRuleLabels) as (keyof PointsRules)[]).map(key => {
-              const rule = configuredPointRules[key] as PointsRules[keyof PointsRules]
-              return <div key={key} className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-[9px] border border-solid border-[var(--tb-border)] px-2.5 py-1.5">
-                <Checkbox checked={rule.enabled} onChange={event => void call('savePointsRules', { [key]: { enabled: event.currentTarget.checked } })}>{pointRuleLabels[key]}</Checkbox>
-                <Input aria-label={pointRuleLabels[key] + '分值'} type="number" min={0} value={rule.points}
-                  onChange={event => void call('savePointsRules', { [key]: { points: Number(event.currentTarget.value) || 0 } })} className="ml-auto w-16 !py-1" />
-                {'dailyLimit' in rule && <Input aria-label={pointRuleLabels[key] + '每日上限'} type="number" min={0} value={Number(rule.dailyLimit)}
-                  onChange={event => void call('savePointsRules', { [key]: { dailyLimit: Number(event.currentTarget.value) || 0 } })} className="w-16 !py-1" />}
-                <Checkbox checked={rule.showInReflection} onChange={event => void call('savePointsRules', { [key]: { showInReflection: event.currentTarget.checked } })}>今晚反思</Checkbox>
+      {configuredPointRules && <Card className="min-w-0 !p-4" data-points-rules>
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setRulesOpen(v => !v)}
+            className="flex cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left font-[inherit]"
+          >
+            <h2 className="m-0 font-[family-name:var(--tb-display)] text-[14px] font-semibold text-[var(--tb-text)]">行为积分规则</h2>
+            <span className="rounded-full bg-[var(--tb-surface-2)] px-2 py-[1px] text-[11px] font-medium tabular-nums text-[var(--tb-muted)]">
+              已开 {pointRuleMeta.filter(({ key }) => (ruleDrafts[key]?.enabled ?? configuredPointRules[key].enabled)).length}/{pointRuleMeta.length}
+            </span>
+            <span className="text-[11.5px] text-[var(--tb-subtle)]">{rulesOpen ? '收起' : '展开'}</span>
+          </button>
+          {rulesDirty && <Button tone="primary" disabled={savingRules} className="!min-h-7 !px-3 !text-[12px]" onClick={() => void saveAllPointRules()}>保存规则</Button>}
+        </div>
+        {rulesOpen && <div className="mt-2.5 divide-y divide-[var(--tb-border-subtle)] border-0 border-t border-solid border-[var(--tb-border-subtle)]">
+          {pointRuleMeta.map(({ key, label, kind, hasLimit }) => {
+            const draft = ruleDrafts[key] ?? {
+              enabled: configuredPointRules[key].enabled,
+              points: String(configuredPointRules[key].points),
+              dailyLimit: hasLimit && 'dailyLimit' in configuredPointRules[key] ? String(configuredPointRules[key].dailyLimit) : '',
+            }
+            const patchDraft = (patch: Partial<typeof draft>) => setRuleDrafts(prev => ({ ...prev, [key]: { ...draft, ...patch } }))
+            return <div key={key} className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 py-2">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <Checkbox checked={draft.enabled} onChange={event => patchDraft({ enabled: event.currentTarget.checked })}>{label}</Checkbox>
+                <span className="rounded bg-[var(--tb-surface-2)] px-1.5 py-[1px] text-[10.5px] text-[var(--tb-subtle)]">{kind}</span>
               </div>
-            })}
-          </div>
-        </Section>
+              <div className="flex shrink-0 items-center gap-3 text-[12px] text-[var(--tb-muted)] tabular-nums">
+                <label className="flex items-center gap-1">
+                  <span>每次</span>
+                  <Input
+                    aria-label={label + '分值'}
+                    type="number"
+                    min={0}
+                    max={10000}
+                    value={draft.points}
+                    disabled={!draft.enabled}
+                    onChange={event => patchDraft({ points: event.currentTarget.value })}
+                    onKeyDown={event => { if (event.key === 'Enter' && rulesDirty) void saveAllPointRules() }}
+                    className="!w-[56px] !px-2 !py-0.5 text-center !text-[12.5px] tabular-nums"
+                  />
+                  <span>分</span>
+                </label>
+                {hasLimit ? <label className="flex items-center gap-1">
+                  <span>上限</span>
+                  <Input
+                    aria-label={label + '每日上限'}
+                    type="number"
+                    min={0}
+                    max={1000}
+                    value={draft.dailyLimit}
+                    disabled={!draft.enabled}
+                    onChange={event => patchDraft({ dailyLimit: event.currentTarget.value })}
+                    onKeyDown={event => { if (event.key === 'Enter' && rulesDirty) void saveAllPointRules() }}
+                    className="!w-[48px] !px-1.5 !py-0.5 text-center !text-[12.5px] tabular-nums"
+                  />
+                  <span>次/日</span>
+                </label> : <span className="w-[104px] text-right text-[11.5px] text-[var(--tb-subtle)]">每天 1 次</span>}
+              </div>
+            </div>
+          })}
+        </div>}
       </Card>}
 
       <Card className="min-w-0">

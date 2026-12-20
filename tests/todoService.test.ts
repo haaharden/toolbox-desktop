@@ -359,12 +359,13 @@ it('starts new profiles with Android’s reward catalog and stable merge timesta
       ['rule_manual_study', 20, 6, 1],
       ['rule_penalty_fingers', -5, null, 1], ['rule_penalty_posture', -5, null, 1],
       ['rule_manual_start', 10, 5, 2], ['rule_manual_exercise', 20, 2, 3], ['rule_manual_putdown', 15, 2, 4],
+      ['rule_manual_stop_sedentary', 5, 4, 5],
       ['rule_usage_unlocks_25', 30, null, 31], ['rule_usage_unlocks_40', 15, null, 32],
       ['rule_usage_screen_120', 30, null, 33], ['rule_usage_screen_210', 15, null, 34],
     ])
-    expect(rules.slice(0, 6).every(row => row.triggerKind === 'manual_action')).toBe(true)
-    expect(rules.slice(6).every(row => row.triggerKind === 'phone_usage' && row.tierGroup)).toBe(true)
-    expect(rules.slice(6)).toMatchObject([
+    expect(rules.slice(0, 7).every(row => row.triggerKind === 'manual_action')).toBe(true)
+    expect(rules.slice(7).every(row => row.triggerKind === 'phone_usage' && row.tierGroup)).toBe(true)
+    expect(rules.slice(7)).toMatchObject([
       { usageMetric: 'unlocks_under', maxUnlocks: 25 }, { usageMetric: 'unlocks_under', maxUnlocks: 40 },
       { usageMetric: 'screen_minutes_under', maxScreenMinutes: 120 }, { usageMetric: 'screen_minutes_under', maxScreenMinutes: 210 },
     ])
@@ -912,13 +913,13 @@ it('upserts reflections by date and topic, settles only once, clears points, and
     expect(item.content).toBe('今日已复盘')
     expect((await rpc.markReflectionDone({ dateKey, topicId: second.id })).id).toBe(item.id)
     const active = () => svc.snapshot().docs.rewards.ledger.filter(row => row.revokedAt === null)
-    expect(active()).toHaveLength(2)
-    expect(active()).toContainEqual(expect.objectContaining({ sourceKey: 'reflection:' + first.id + ':' + dateKey + ':custom', title: '每日反思：KC / 饮食', pointsDelta: 15 }))
+    expect(active()).toHaveLength(1)
+    expect(active()).toContainEqual(expect.objectContaining({ sourceKey: 'reflection:' + dateKey, title: '每日反思', pointsDelta: 15 }))
     await save('  \n ')
     expect(active().map(row => row.pointsDelta)).toEqual([15])
     await rpc.saveReflectionTopic({ id: first.id, name: '饮食', archived: true })
     await save('Filled again')
-    expect(active()).toHaveLength(2)
+    expect(active()).toHaveLength(1)
     await rpc.deleteReflectionTopic({ id: second.id })
     const { entries, reflectionTopics } = svc.snapshot().docs.journals
     expect(entries).toHaveLength(3)
@@ -1098,7 +1099,6 @@ it('decodes legacy settings.json without reflection reminder fields while preser
   const { lastSyncAt: _retiredTime, vaultEnabled: _ve, vaultPath: _vp, ...preserved } = legacy
   expect(loaded.settings).toEqual({
     ...preserved,
-    sedentary: { enabled: true, intervalMinutes: 50 },
     focusLocal: { ai: false, lastMinutes: 25, restrict: false, paid: [], lastResult: null, guardX: true, guardBilibili: true, guardKeywords: [] },
     tasksFolded: false,
     reflectionReminderTime: null,

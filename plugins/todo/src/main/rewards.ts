@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { computeWeeklyExerciseProgress, weekMondayOf } from '../contracts/dailyCheckins'
 import { addDays, dayKey, isoWeekKey, isoWeekStart } from '../dates'
 import { mealLabels, type Meal } from '../meals/shared'
-import { defaultPointsRules, documents, effectiveFitnessGoal, effectiveMealReward, focusSettings, ledgerEntry, live, normalizeSettledFitnessWeeks, pointsRules } from '../model'
+import { DEFAULT_EXERCISE_TIERS, defaultPointsRules, documents, effectiveFitnessGoal, effectiveMealReward, focusSettings, ledgerEntry, live, normalizeExerciseTiers, normalizeSettledFitnessWeeks, pointsRules } from '../model'
 import type { Documents, Habit, LedgerEntry, Plan, PointsRules, RewardRule, Settings, Todo } from '../model'
 import { rewardBalance } from '../points'
 import { mergeLedger } from './merge'
@@ -39,6 +39,7 @@ export function defaultRewardData(): Rewards {
       { id: 'rule_manual_start', name: '克服拖延启动 5 分钟', points: 10, triggerKind: 'manual_action', dailyLimit: 5, iconKey: 'bolt', createdAt: 2 },
       { id: 'rule_manual_exercise', name: '运动 / 活动身体', points: 20, triggerKind: 'manual_action', dailyLimit: 2, iconKey: 'fitness', createdAt: 3 },
       { id: 'rule_manual_putdown', name: '按时放下手机', points: 15, triggerKind: 'manual_action', dailyLimit: 2, iconKey: 'phone', createdAt: 4 },
+      { id: 'rule_manual_stop_sedentary', name: '停止久坐', points: 5, triggerKind: 'manual_action', dailyLimit: 4, iconKey: 'fitness', createdAt: 5 },
       { id: 'rule_usage_unlocks_25', name: '全天解锁 ≤ 25 次', points: 30, triggerKind: 'phone_usage', iconKey: 'phone', usageMetric: 'unlocks_under', maxUnlocks: 25, createdAt: 31 },
       { id: 'rule_usage_unlocks_40', name: '全天解锁 ≤ 40 次', points: 15, triggerKind: 'phone_usage', iconKey: 'phone', usageMetric: 'unlocks_under', maxUnlocks: 40, createdAt: 32 },
       { id: 'rule_usage_screen_120', name: '屏幕时长 ≤ 120 分钟', points: 30, triggerKind: 'phone_usage', iconKey: 'timer', usageMetric: 'screen_minutes_under', maxScreenMinutes: 120, createdAt: 33 },
@@ -61,6 +62,15 @@ export function upsertRewardCatalog(data: Rewards, now: number): number {
     const existing = data.rewards.find(row => row.id === fields.id)
     if (existing) continue
     data.rewards.push({ ...fields, enabled: true, oneOff: false, content: '', createdAt: now, updatedAt: now, deletedAt: null })
+    count++
+  }
+  if (!data.rules.some(row => row.id === 'rule_manual_stop_sedentary')) {
+    data.rules.push({
+      id: 'rule_manual_stop_sedentary', name: '停止久坐', points: 5, triggerKind: 'manual_action',
+      enabled: true, dailyLimit: 4, iconKey: 'fitness', todoScope: 'any', categoryId: null, planId: null,
+      keyword: '', habitId: null, planScope: 'any', usageMetric: 'unlocks_under', maxUnlocks: 25,
+      maxScreenMinutes: 120, tierGroup: true, createdAt: 5, updatedAt: 5, deletedAt: null,
+    })
     count++
   }
   return count
@@ -109,27 +119,18 @@ export function rewardDurationMinutes(value: number, forUnlock = false) {
   return forUnlock ? Math.min(24 * 60, Math.max(1, value)) : Math.min(24 * 60, Math.max(0, value))
 }
 
-// Daily exercise uses cumulative minute thresholds.  Each row is the
-// incremental reward for crossing that threshold.  Ledger source keys retain
-// the threshold so a later edit can only add a newly reached tier.
-export const EXERCISE_MINUTE_TIERS = [
-  { minutes: 30, points: 3 },
-  { minutes: 60, points: 5 },
-  { minutes: 120, points: 8 },
-  { minutes: 180, points: 10 },
-] as const
+export const EXERCISE_MINUTE_TIERS = DEFAULT_EXERCISE_TIERS
 
 export type PointRuleKey = keyof PointsRules
 
 export function awardPointRule(data: Rewards, key: PointRuleKey, sourceKey: string, day: string, now: number, title: string, detail = '') {
   const rules = ensurePointsRules(data)
   const cfg = rules[key]
-  if (!cfg.enabled || cfg.points <= 0) return
+  if (!cfg || typeof cfg !== 'object' || !('enabled' in cfg) || !cfg.enabled || cfg.points <= 0) return
   if (data.ledger.some(row => row.sourceKey === sourceKey && row.revokedAt === null)) return
   if ('dailyLimit' in cfg && cfg.dailyLimit > 0) {
     const prefix = sourceKey.startsWith('behavior:') ? sourceKey.slice(0, sourceKey.lastIndexOf(':') + 1)
-      : key === 'sedentaryRecovery' ? 'sedentary-rest:'
-        : key === 'procrastinationStart5m' ? 'focus-start-5m:' : null
+      : key === 'procrastinationStart5m' ? 'focus-start-5m:' : null
     const count = data.ledger.filter(row => row.revokedAt === null && row.dayKey === day &&
       ((prefix && row.sourceKey?.startsWith(prefix)) || row.sourceKey === sourceKey)).length
     if (count >= cfg.dailyLimit) return
@@ -137,21 +138,24 @@ export function awardPointRule(data: Rewards, key: PointRuleKey, sourceKey: stri
   awardPoints(data, cfg.points, title, sourceKey, day, now, detail, 'points-rule:' + key)
 }
 
-/** Credit only newly crossed daily exercise minute tiers.  The highest tier is
- * represented by its incremental difference, so editing the check-in cannot
- * recalculate an already settled day. */
+/** Daily cumulative-minute tiers (unified across Windows & Android).
+ * A later tier only contributes the positive difference over already-awarded exercise points that day. */
 export function awardExerciseMinuteTier(data: Rewards, day: string, totalMinutes: number,
   tiers: readonly { minutes: number; points: number }[], now: number) {
-  const ordered = [...tiers].filter(row => row.minutes > 0 && row.points > 0).sort((a, b) => a.minutes - b.minutes)
-  let awarded = 0
-  const reached = ordered.filter(row => totalMinutes >= row.minutes)
-  const prior = data.ledger.filter(row => row.revokedAt === null && row.dayKey === day && row.sourceKey?.startsWith('exercise-day:' + day + ':tier:')).length
-  for (const [index, tier] of reached.entries()) {
-    if (index < prior) continue
-    const source = `exercise-day:${day}:tier:${tier.minutes}`
-    if (awardPoints(data, tier.points, `运动 ${tier.minutes} 分钟`, source, day, now)) awarded += tier.points
-  }
-  return awarded
+  const clean = Math.max(0, Math.floor(totalMinutes))
+  const ordered = normalizeExerciseTiers(tiers)
+  if (!ordered.length || clean <= 0) return 0
+  const reached = ordered.filter(row => clean >= row.minutes)
+  const highest = reached[reached.length - 1]
+  if (!highest) return 0
+  const already = data.ledger
+    .filter(row => row.revokedAt === null && row.sourceKey?.startsWith(`exercise-day:${day}:`))
+    .reduce((sum, row) => sum + row.pointsDelta, 0)
+  const delta = Math.max(0, highest.points - already)
+  if (delta <= 0) return 0
+  const source = `exercise-day:${day}:tier:${highest.minutes}`
+  if (data.ledger.some(row => row.sourceKey === source && row.revokedAt === null)) return 0
+  return awardPoints(data, delta, '运动分钟奖励', source, day, now, `${day}：累计运动 ${clean} 分钟`) ? delta : 0
 }
 
 export function disableLegacyAutoRules(data: Rewards, now: number) {

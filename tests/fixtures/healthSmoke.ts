@@ -29,20 +29,7 @@ export async function healthSmoke() {
   app.setPath('userData', data)
   app.setPath('sessionData', data)
 
-  let fakeNow = Date.now()
-  let fakeIdleSec = 0
-
-  const host = await launch(undefined, undefined, {
-    healthPrompt: {
-      clock: () => fakeNow,
-      getSystemIdleTime: () => fakeIdleSec,
-      pollMs: 50,
-      restMs: 800,
-      snoozeMs: 300,
-      maxFocusDelayMs: 600,
-      sleepGapMs: null,
-    },
-  })
+  const host = await launch(undefined, undefined, {})
   assert(host)
   const main = host.win.window
   main.webContents.setBackgroundThrottling(false)
@@ -145,9 +132,6 @@ export async function healthSmoke() {
   })()`)
   await until(() => mainJS('document.querySelector("[data-strength-status]").dataset.strengthStatus === "25"'), 'anaerobic 25')
   assert.equal(await mainJS<string>('document.querySelector("[data-exercise-items-input]").value'), '深蹲、篮球')
-
-  // Select strength = true -> week total 2 -> both met!
-  await mainJS('document.querySelector("[data-strength-option=\\"true\\"]").click()')
   await until(() => mainJS('!!document.querySelector("[data-weekly-both-met]")'), 'weekly both met badge')
   const totalNote = await mainJS<string>('document.querySelector("[data-weekly-total-note]").textContent')
   assert(totalNote.includes('已达标') && !totalNote.includes('还差') && !totalNote.includes('-'), totalNote)
@@ -195,61 +179,15 @@ export async function healthSmoke() {
 
   await writingSmoke(host.manager, today, peerDay, topic1.id, todoRpc, mainJS, until, screenshot)
 
-  // Work mode hides home weekly hint and reflections
+  // Work mode hides home weekly hint and reflections; sedentary auto-card is removed
   await todoRpc('configure', { tasksFolded: true })
   await mainJS('document.querySelector("[data-domain=focus]").click()')
-  await until(() => mainJS('!!document.querySelector("[data-sedentary-card]")'), 'sedentary card visible in work mode')
+  await until(() => mainJS('!!document.querySelector("[data-focus-view]")'), 'focus view visible in work mode')
+  assert.equal(await mainJS('!!document.querySelector("[data-sedentary-card]")'), false)
   assert.equal((await snapshot()).docs.journals.dailyCheckins.length, 0)
   await todoRpc('configure', { tasksFolded: false })
-  await screenshot('focus-sedentary-dark')
-
-  // Anti-sedentary reminder flow via offscreen HealthPromptWindow
-  const getHealthWin = () => BrowserWindow.getAllWindows().find(w => w !== main && (silent ? !w.webContents.isLoading() : w.isVisible()))
-  async function waitHealthPrompt(expectedKind: string) {
-    await until(async () => {
-      const w = getHealthWin()
-      return w && await w.webContents.executeJavaScript(`document.querySelector("[data-health-prompt]")?.dataset.healthPrompt === ${JSON.stringify(expectedKind)}`)
-    }, 'health prompt ' + expectedKind)
-    const w = getHealthWin()!
-    if (silent) assertSilent(w)
-    return w
-  }
-
-  // Advance fake clock by 50 minutes -> triggers sedentary prompt without stealing focus!
-  fakeNow += 50 * 60_000
-  host.healthPrompt.evaluate()
-  let promptWin = await waitHealthPrompt('sedentary')
-  assert.equal(promptWin.isFocusable(), false, 'health prompt must not be focusable / steal keyboard focus')
-  await screenshot('prompt-sedentary-dark', promptWin)
-
-  // Click "5 分钟后" -> closes prompt, then advances fake clock -> re-opens!
-  await promptWin.webContents.executeJavaScript('setTimeout(() => document.querySelector("[data-sedentary-snooze]").click(), 0)')
-  await until(() => promptWin.isDestroyed(), 'sedentary prompt closed after snooze')
-  fakeNow += 400
-  host.healthPrompt.evaluate()
-  promptWin = await waitHealthPrompt('sedentary')
-
-  // Click "开始休息 3 分钟" -> transitions to live countdown, then finishes to rest_done!
-  await promptWin.webContents.executeJavaScript('setTimeout(() => document.querySelector("[data-sedentary-rest]").click(), 0)')
-  promptWin = await waitHealthPrompt('sedentary-resting')
-  assert.match(await promptWin.webContents.executeJavaScript('document.querySelector("[data-sedentary-countdown]").textContent'), /^\d{2}:\d{2}$/)
-
-  fakeNow += 900
-  fakeIdleSec = 180 // simulate user stepped away during rest
-  host.healthPrompt.evaluate()
-  promptWin = await waitHealthPrompt('sedentary-rest-done')
-  assert(await promptWin.webContents.executeJavaScript('document.querySelector("[data-health-title]").textContent.includes("休息完成")'))
-
-  fakeIdleSec = 0
-  await promptWin.webContents.executeJavaScript('setTimeout(() => document.querySelector("[data-sedentary-finish-rest]").click(), 0)')
-  await until(() => promptWin.isDestroyed(), 'rest done closed and sitting reset')
-
-  // Toggle sedentary off via Focus page UI
-  await mainJS('document.querySelector("[data-sedentary-toggle]").click()')
-  await until(() => mainJS('document.querySelector("[data-sedentary-status]").textContent.includes("已关闭")'), 'sedentary disabled')
-  assert.equal((await snapshot()).settings.sedentary.enabled, false)
 
   assert.deepEqual(errors, [])
-  console.log('Health & Daily Reflection | offscreen weekly progress, breath/exercise checkin, completion, privacy, and non-focus-stealing sedentary prompt passed')
+  console.log('Health & Daily Reflection | offscreen weekly progress, breath/exercise checkin, completion, and privacy passed')
   app.quit()
 }

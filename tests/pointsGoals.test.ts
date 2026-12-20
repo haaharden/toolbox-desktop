@@ -388,7 +388,7 @@ describe('custom fitness goals & weekly auto-settlement', () => {
       journals: documents.journals({}),
       rewards: documents.rewards({}),
     }
-    expect(settleFitnessWeeks(docs, { tasksFolded: false, showDone: true, collapsedTasks: [], habitRemindedOn: {}, reflectionReminderTime: null, reflectionRemindedOn: null, reflectionSnoozeDate: null, reflectionSnoozeUntil: null, morningResetDate: null, sedentary: { enabled: true, intervalMinutes: 50 }, focusLocal: { lastMinutes: 25, restrict: false, ai: false, paid: [], lastResult: null, guardX: true, guardBilibili: true, guardKeywords: [] }, focusTracker: { dayKey: '', todaySeconds: 0, monthKey: '', monthSeconds: 0, sessionStartedAt: undefined, runningStartedAt: null, pointsPerMinute: 1, settledDays: [] } }, 1000, 'Asia/Shanghai')).toBe(0)
+    expect(settleFitnessWeeks(docs, { tasksFolded: false, showDone: true, collapsedTasks: [], habitRemindedOn: {}, reflectionReminderTime: null, reflectionRemindedOn: null, reflectionSnoozeDate: null, reflectionSnoozeUntil: null, morningResetDate: null, focusLocal: { lastMinutes: 25, restrict: false, ai: false, paid: [], lastResult: null, guardX: true, guardBilibili: true, guardKeywords: [] }, focusTracker: { dayKey: '', todaySeconds: 0, monthKey: '', monthSeconds: 0, sessionStartedAt: undefined, runningStartedAt: null, pointsPerMinute: 1, settledDays: [] } }, 1000, 'Asia/Shanghai')).toBe(0)
 
     // Verify workOnly redaction strips mealReward, fitnessGoal, settledFitnessWeeks and pointsLocal
     const workSnap = visibleState({
@@ -401,7 +401,7 @@ describe('custom fitness goals & weekly auto-settlement', () => {
           settledFitnessWeeks: ['2026-W50@v2'],
         }),
       },
-      settings: { tasksFolded: true, showDone: true, collapsedTasks: [], habitRemindedOn: {}, reflectionReminderTime: null, reflectionRemindedOn: null, reflectionSnoozeDate: null, reflectionSnoozeUntil: null, morningResetDate: null, sedentary: { enabled: true, intervalMinutes: 50 }, focusLocal: { lastMinutes: 25, restrict: false, ai: false, paid: [], lastResult: null, guardX: true, guardBilibili: true, guardKeywords: [] }, focusTracker: { dayKey: '', todaySeconds: 0, monthKey: '', monthSeconds: 0, sessionStartedAt: undefined, runningStartedAt: null, pointsPerMinute: 1, settledDays: [] }, pointsLocal: { paidMeals: ['meal:x:log'], paidExercise: ['2026-W50'] } },
+      settings: { tasksFolded: true, showDone: true, collapsedTasks: [], habitRemindedOn: {}, reflectionReminderTime: null, reflectionRemindedOn: null, reflectionSnoozeDate: null, reflectionSnoozeUntil: null, morningResetDate: null, focusLocal: { lastMinutes: 25, restrict: false, ai: false, paid: [], lastResult: null, guardX: true, guardBilibili: true, guardKeywords: [] }, focusTracker: { dayKey: '', todaySeconds: 0, monthKey: '', monthSeconds: 0, sessionStartedAt: undefined, runningStartedAt: null, pointsPerMinute: 1, settledDays: [] }, pointsLocal: { paidMeals: ['meal:x:log'], paidExercise: ['2026-W50'] } },
       canUndo: false, today: '2026-12-16', quickAdd: 0, revision: 1, focusHudHidden: false,
       dueAlerts: { todos: [], habits: [], reflection: null },
     }, hiddenIds(docs.todos))

@@ -1,9 +1,13 @@
 {
   "name": "toolbox-desktop",
-  "version": "0.1.46",
+  "version": "0.1.47",
   "private": true,
   "type": "module",
-  "workspaces": ["packages/*", "apps/*", "plugins/*"],
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "plugins/*"
+  ],
   "scripts": {
     "check:layers": "node tools/check-layers.mjs",
     "typecheck": "node tools/check-layers.mjs && tsc --noEmit",

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { defaultPointsRules, decodeDocument, rewardItem, settingsDecoder, todo } from '../plugins/todo/src/model'
+import { defaultPointsRules, decodeDocument, effectiveExerciseTiers, fitnessGoal, rewardItem, settingsDecoder, thought, todo } from '../plugins/todo/src/model'
+import { todayThoughtProgress } from '../plugins/todo/src/contracts/dailyThought'
+import { merge } from '../plugins/todo/src/main/merge'
 import { saveDailyThought } from '../plugins/todo/src/main/reflections'
 import { awardExerciseMinuteTier, awardPoints, catalogRewardSourceKey, customRewardSourceKey, defaultRewardData, EXERCISE_MINUTE_TIERS, redeem, redeemCustom, reconcileRewardEntitlements, upsertRewardCatalog } from '../plugins/todo/src/main/rewards'
 import { beginStartFive, finishStartFive, settleExpiredStartFive } from '../plugins/todo/src/main/startFive'
@@ -39,12 +41,13 @@ describe('item 191 Windows candidate primitives', () => {
     expect(data.focus.sessions).toEqual([expect.objectContaining({ id: 'focus-start-5m:task-1:1000', minutes: 5, endedAt: 301_000 })])
   })
 
-  it('adds only newly crossed daily exercise tiers', () => {
+  it('supplements only the highest newly crossed daily exercise tier', () => {
     const data = docs()
-    expect(awardExerciseMinuteTier(data.rewards, '2026-12-20', 60, EXERCISE_MINUTE_TIERS, 1)).toBe(8)
-    expect(awardExerciseMinuteTier(data.rewards, '2026-12-20', 60, EXERCISE_MINUTE_TIERS, 2)).toBe(0)
-    expect(awardExerciseMinuteTier(data.rewards, '2026-12-20', 180, EXERCISE_MINUTE_TIERS, 3)).toBe(18)
-    expect(data.rewards.ledger.filter(row => row.sourceKey?.startsWith('exercise-day:2026-12-20:tier:'))).toHaveLength(4)
+    expect(awardExerciseMinuteTier(data.rewards, '2026-12-20', 15, EXERCISE_MINUTE_TIERS, 1)).toBe(5)
+    expect(awardExerciseMinuteTier(data.rewards, '2026-12-20', 30, EXERCISE_MINUTE_TIERS, 2)).toBe(5)
+    expect(awardExerciseMinuteTier(data.rewards, '2026-12-20', 30, EXERCISE_MINUTE_TIERS, 3)).toBe(0)
+    expect(awardExerciseMinuteTier(data.rewards, '2026-12-20', 120, EXERCISE_MINUTE_TIERS, 4)).toBe(20)
+    expect(data.rewards.ledger.filter(row => row.sourceKey?.startsWith('exercise-day:2026-12-20:tier:'))).toHaveLength(3)
   })
 
   it('replays shared catalog and custom entitlements exactly once', () => {
@@ -107,5 +110,22 @@ describe('item 191 Windows candidate primitives', () => {
     expect(data.focus.settings.peaceUntil).toBe(1_200_100)
     expect(reconcileRewardEntitlements(data, 1_200_101)).toBe(0)
     expect(data.focus.settings.peaceUntil).toBe(0)
+  })
+
+  it('merges pointsRules by updatedAt LWW, supports editable exercise tiers, and detects today thought progress', () => {
+    const older = { ...defaultRewardData(), pointsRules: { ...defaultPointsRules(), reflection: { enabled: true, points: 25, showInReflection: false }, updatedAt: 100 } }
+    const newer = { ...defaultRewardData(), pointsRules: { ...defaultPointsRules(), reflection: { enabled: false, points: 10, showInReflection: false }, updatedAt: 200 } }
+    const merged = merge('rewards', older, newer, 300)
+    expect(merged.pointsRules?.reflection).toEqual({ enabled: false, points: 10, showInReflection: false })
+
+    const customGoal = fitnessGoal({ dailyTiers: [{ minutes: 45, points: 18 }, { minutes: 20, points: 8 }] })
+    expect(effectiveExerciseTiers(customGoal)).toEqual([{ minutes: 20, points: 8 }, { minutes: 45, points: 18 }])
+
+    const data = docs()
+    const ts = Date.parse('2026-12-20T05:00:00Z')
+    data.thoughts.thoughts.push(thought({ id: 'th-1', title: '系统架构思考', content: '精简模块', createdAt: ts, updatedAt: ts }))
+    const progress = todayThoughtProgress(data, '2026-12-20', 'Asia/Shanghai')
+    expect(progress.progressed).toBe(true)
+    expect(progress.summary).toBe('推进《系统架构思考》')
   })
 })

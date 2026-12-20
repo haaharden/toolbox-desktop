@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import type { BrowserWindow, Rectangle } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { HOST_PAGE } from '../apps/host/src/main/protocols'
-import { HealthPromptManager, sedentaryRestDoneKey } from '../apps/host/src/main/healthPrompt'
+import { HealthPromptManager } from '../apps/host/src/main/healthPrompt'
 
 const created: MockWindow[] = []
 
@@ -39,7 +39,6 @@ vi.mock('electron', () => ({
     removeHandler: vi.fn((channel: string) => handlers.delete(channel)),
   },
   nativeTheme: Object.assign(new EventEmitter(), { shouldUseDarkColors: false }),
-  powerMonitor: Object.assign(new EventEmitter(), { getSystemIdleTime: () => 0 }),
   screen: Object.assign(new EventEmitter(), {
     getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 760 } }),
   }),
@@ -50,82 +49,36 @@ beforeEach(() => {
   handlers.clear()
 })
 
-describe('HealthPromptManager rest completion routing', () => {
-  it('uses a stable event key and suppresses the OS fallback when the rest card is available', () => {
-    let now = Date.parse('2026-12-20T09:00:00Z')
-    const notifyRestDone = vi.fn()
-    const manager = new HealthPromptManager('', new EventEmitter() as BrowserWindow, {
-      clock: () => now,
-      getSystemIdleTime: () => 0,
-      sleepGapMs: null,
-      restMs: 100,
-      notifyRestDone,
-    })
-    const handle = manager.attachSedentary({ onStatus: vi.fn() })
-    handle.update({ enabled: true, intervalMinutes: 50, focusActive: false })
-    handle.startRest()
-    now += 100
-    manager.evaluate()
-    manager.evaluate()
+describe('HealthPromptManager reflection prompt routing', () => {
+  it('shows reflection prompt without stealing focus and hides on dismiss', () => {
+    const openToday = vi.fn()
+    const snooze = vi.fn(async () => {})
+    const dismiss = vi.fn()
+    const manager = new HealthPromptManager('', new EventEmitter() as BrowserWindow)
+    const handle = manager.attachReflectionPrompt({ openToday, snooze, dismiss })
 
+    handle.show({ date: '2026-12-20', time: '21:00', pendingCount: 2, totalCount: 3, firedAt: 1000 })
     expect(created).toHaveLength(1)
-    expect(notifyRestDone).not.toHaveBeenCalled()
-    expect(sedentaryRestDoneKey(Date.parse('2026-12-20T09:00:00Z'))).toBe('sedentary-rest:1797757200000')
+    expect(manager.snapshot()).toMatchObject({ kind: 'reflection_prompt', date: '2026-12-20', pendingCount: 2, totalCount: 3 })
+
+    handle.hide()
+    expect(manager.snapshot()).toBeNull()
+    expect(created[0]!.destroyed).toBe(true)
     manager.shutdown()
   })
 
-  it('emits one keyed fallback notification when no actionable prompt can be created', () => {
-    let now = Date.parse('2026-12-20T09:00:00Z')
-    const notifyRestDone = vi.fn()
-    const manager = new HealthPromptManager('', new EventEmitter() as BrowserWindow, {
-      clock: () => now,
-      getSystemIdleTime: () => 0,
-      sleepGapMs: null,
-      restMs: 100,
-      notifyRestDone,
-    })
-    const handle = manager.attachSedentary({ onStatus: vi.fn() })
-    handle.update({ enabled: true, intervalMinutes: 50, focusActive: false })
-    handle.startRest()
-    // Simulate a renderer/window creation failure. The fallback must still be
-    // keyed to this rest and repeated evaluations must remain idempotent.
-    ;(manager as unknown as { window?: MockWindow }).window?.destroy()
-    ;(manager as unknown as { syncWindow: () => void }).syncWindow = () => {}
-    now += 100
-    manager.evaluate()
-    manager.evaluate()
-
-    expect(notifyRestDone).toHaveBeenCalledOnce()
-    expect(notifyRestDone).toHaveBeenCalledWith({
-      key: 'sedentary-rest:1797757200000',
-      restStartedAt: 1797757200000,
-      restEndedAt: 1797757200100,
-    })
-    manager.shutdown()
-  })
-
-  it('defers rest completion while FocusGuard owns the visible prompt slot', () => {
-    let now = Date.parse('2026-12-20T09:00:00Z')
+  it('defers reflection prompt while FocusGuard owns the visible prompt slot', () => {
     let guardOpen = true
-    const notifyRestDone = vi.fn()
     const manager = new HealthPromptManager('', new EventEmitter() as BrowserWindow, {
-      clock: () => now,
-      getSystemIdleTime: () => 0,
-      sleepGapMs: null,
-      restMs: 100,
       isGuardPromptOpen: () => guardOpen,
-      notifyRestDone,
     })
-    const handle = manager.attachSedentary({ onStatus: vi.fn() })
-    handle.update({ enabled: true, intervalMinutes: 50, focusActive: false })
-    handle.startRest()
-    now += 100
-    manager.evaluate()
-    expect(notifyRestDone).not.toHaveBeenCalled()
+    const handle = manager.attachReflectionPrompt({ openToday: vi.fn(), snooze: vi.fn(async () => {}), dismiss: vi.fn() })
+    handle.show({ date: '2026-12-20', time: '21:00', pendingCount: 1, totalCount: 2, firedAt: 1000 })
+    expect(created).toHaveLength(0)
 
     guardOpen = false
     manager.resync()
-    expect(notifyRestDone).not.toHaveBeenCalled()
+    expect(created).toHaveLength(1)
     manager.shutdown()
   })
 })

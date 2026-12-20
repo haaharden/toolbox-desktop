@@ -255,7 +255,9 @@ function mergeRewards(a: Documents['rewards'], b: Documents['rewards'], now: num
     ? undefined
     : a.pointsRules === undefined ? b.pointsRules
       : b.pointsRules === undefined ? a.pointsRules
-        : (compare(canonical(a.pointsRules), canonical(b.pointsRules)) >= 0 ? a.pointsRules : b.pointsRules)
+        : (((a.pointsRules.updatedAt ?? 0) !== (b.pointsRules.updatedAt ?? 0))
+          ? ((a.pointsRules.updatedAt ?? 0) > (b.pointsRules.updatedAt ?? 0) ? a.pointsRules : b.pointsRules)
+          : (compare(canonical(a.pointsRules), canonical(b.pointsRules)) >= 0 ? a.pointsRules : b.pointsRules))
   const sw = a.settledFitnessWeeks === undefined && b.settledFitnessWeeks === undefined
     ? undefined
     : normalizeSettledFitnessWeeks([...(a.settledFitnessWeeks ?? []), ...(b.settledFitnessWeeks ?? [])])

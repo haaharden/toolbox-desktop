@@ -630,7 +630,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
         </div>}
       {state && domain === 'meals' && <Meals request={photoRequest} onHandled={handledPhoto} invoke={invoke} onEvent={onEvent} toast={toast}
         mealReward={state.docs.rewards.mealReward} call={call} />}
-      {state && domain === 'reflections' && <Reflections {...{ state, call, toast }} focusTodayTick={reflectionFocusTick} open={setEditor} />}
+      {state && domain === 'reflections' && <Reflections {...{ state, call, toast }} focusTodayTick={reflectionFocusTick} open={setEditor} openThinking={() => choose('thinking')} />}
       {state && domain === 'thinking' && <Thinking {...{ state, call, toast }} open={setEditor} selected={thoughtSelected} onSelect={setThoughtSelected} />}
       {state && domain === 'articles' && <Articles invoke={invoke} onEvent={onEvent} toast={toast} />}
       {state && domain === 'points' && <Points {...{ state, call, toast }} open={setEditor} />}

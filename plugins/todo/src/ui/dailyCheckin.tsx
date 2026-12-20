@@ -284,7 +284,7 @@ export function DailyCheckinCard({
       )}
       <WritingStatus draft={writing} />
 
-      <div className="grid min-w-0 gap-3 rounded-[11px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)]/55 p-3.5">
+      <div className="grid min-w-0 gap-3 rounded-[10px] bg-[var(--tb-surface-subtle)]/45 p-3">
         {/* Breath severity */}
         <div className="grid min-w-0 gap-2">
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
@@ -462,36 +462,6 @@ export function DailyCheckinCard({
               </Button>
               <button type="button" data-anaerobic-zero disabled={completing} aria-pressed={parsedAnaerobic === 0}
                 className={pillClass(parsedAnaerobic === 0)} onClick={() => setAnaerobicExact(0)}>0 分钟</button>
-            </div>
-            <div role="group" aria-label="今日力量训练" title="每天最多计 1 次" aria-description="每天最多计 1 次" className="flex flex-wrap items-center gap-1.5">
-              <span
-                title="每天最多计 1 次"
-                aria-label="力量训练（每天最多计 1 次）"
-                className="text-[11px] text-[var(--tb-subtle)]"
-              >
-                力量训练
-              </span>
-              <span className="text-[11px] text-[var(--tb-subtle)]">是否计入一次</span>
-              <button
-                type="button"
-                data-strength-option="false"
-                aria-pressed={strength === false}
-                disabled={completing}
-                className={pillClass(strength === false)}
-                onClick={() => pickStrength(false)}
-              >
-                未进行
-              </button>
-              <button
-                type="button"
-                data-strength-option="true"
-                aria-pressed={strength === true}
-                disabled={completing}
-                className={pillClass(strength === true, 'success')}
-                onClick={() => pickStrength(true)}
-              >
-                已进行
-              </button>
             </div>
           </div>
         </div>

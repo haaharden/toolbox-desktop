@@ -150,48 +150,6 @@ export interface FocusHudControls {
   visibilityChanged(visible: boolean): void
 }
 
-export type SedentaryPhase =
-  | 'disabled'
-  | 'away'
-  | 'sitting'
-  | 'deferred'
-  | 'snoozed'
-  | 'prompt'
-  | 'resting'
-  | 'rest_done'
-
-export interface SedentaryStatus {
-  phase: SedentaryPhase
-  enabled: boolean
-  intervalMinutes: number
-  sittingStartedAt: number | null
-  sittingSeconds: number
-  nextReminderAt: number | null
-  deferDeadline: number | null
-  snoozeUntil: number | null
-  restStartedAt: number | null
-  restEndsAt: number | null
-}
-
-export interface SedentaryHostInput {
-  enabled: boolean
-  intervalMinutes: number
-  focusActive: boolean
-}
-
-export interface SedentaryControls {
-  onStatus(status: SedentaryStatus): void
-}
-
-export interface SedentaryHandle {
-  update(input: SedentaryHostInput): void
-  startRest(): void
-  finishRest(): void
-  snooze(): void
-  markActive(): void
-  dispose(): void
-}
-
 export interface ReflectionPromptState {
   date: string
   time: string
@@ -216,7 +174,6 @@ export interface PluginWindow {
   pickImage?(): Promise<{ bytes: Uint8Array; type: string } | null>
   attachFocusHud?(controls: FocusHudControls): FocusHudHandle
   attachFocusGuard?(controls: FocusGuardControls): FocusGuardHandle
-  attachSedentary?(controls: SedentaryControls): SedentaryHandle
   attachReflectionPrompt?(controls: ReflectionPromptControls): ReflectionPromptHandle
   show(): void
   hide(): void

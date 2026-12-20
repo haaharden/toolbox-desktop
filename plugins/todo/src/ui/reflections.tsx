@@ -5,7 +5,7 @@ import {
   isDailyReflectionCompleted,
   shouldWarnBeforeCompletingReflection,
 } from '../contracts/dailyCheckins'
-import { dailyThoughtQuestion } from '../contracts/dailyThought'
+import { DAILY_THOUGHT_DEFAULT_TITLE, todayThoughtProgress } from '../contracts/dailyThought'
 import { addDays } from '../dates'
 import { live } from '../model'
 import type { Journal, ReflectionTopic, Snapshot } from '../model'
@@ -380,7 +380,7 @@ function formatDate(date: string) {
   return year + '年' + month + '月' + day + '日'
 }
 
-export function Reflections({ state, call, open, toast, focusTodayTick = 0 }: ViewProps & { focusTodayTick?: number }) {
+export function Reflections({ state, call, open, toast, focusTodayTick = 0, openThinking }: ViewProps & { focusTodayTick?: number; openThinking?: () => void }) {
   const [selection, setSelection] = useState<string>()
   const [unansweredHint, setUnansweredHint] = useState(false)
   const [footerBusy, setFooterBusy] = useState(false)
@@ -421,13 +421,12 @@ export function Reflections({ state, call, open, toast, focusTodayTick = 0 }: Vi
   const months = new Map<string, string[]>()
   for (const date of [...byDay.keys()].filter(day => day !== state.today).sort().reverse()) appendGroup(months, date.slice(0, 7), date)
   const earned = state.docs.rewards.ledger.filter(row => {
-    if (row.revokedAt !== null || row.dayKey !== selected) return false
-    if (row.ruleId?.startsWith('points-rule:')) {
-      const key = row.ruleId.slice('points-rule:'.length) as keyof NonNullable<typeof state.docs.rewards.pointsRules>
-      return state.docs.rewards.pointsRules?.[key]?.showInReflection === true
-    }
-    // Legacy reflection rows predate ruleId. Keep them visible for continuity.
-    return row.sourceKey?.startsWith('reflection:') === true
+    if (row.revokedAt !== null || row.dayKey !== selected || row.pointsDelta <= 0) return false
+    return row.ruleId?.startsWith('points-rule:') === true
+      || row.sourceKey?.startsWith('reflection:') === true
+      || row.sourceKey?.startsWith('daily-thought:') === true
+      || row.sourceKey?.startsWith('tomorrow-plan:') === true
+      || row.sourceKey?.startsWith('exercise-day:') === true
   }).reduce((sum, row) => sum + row.pointsDelta, 0)
   const selectedEntries = byDay.get(selected) ?? []
   const shownTopics = selected === state.today ? topics : [...topics, ...allTopics.filter(topic => topic.archived && selectedEntries.some(row => row.topicId === topic.id))]
@@ -448,8 +447,12 @@ export function Reflections({ state, call, open, toast, focusTodayTick = 0 }: Vi
   const selectedIsToday = selected === state.today
   const todayCompleted = isDailyReflectionCompleted(state.docs.journals, state.today)
   const dailyThought = state.docs.journals.entries.find(row => live(row) && row.id === 'daily-thought:' + selected)
-  const thoughtQuestion = dailyThought?.title || dailyThoughtQuestion(selected)
-  const thoughtAnswer = dailyThought?.content
+  const thoughtProgress = todayThoughtProgress(state.docs, selected)
+  const thoughtConfirmed = dailyThought?.content === 'yes' || thoughtProgress.progressed
+  const thoughtPoints = state.docs.rewards.pointsRules?.dailyThought.points ?? 20
+  const thoughtSummary = thoughtProgress.progressed
+    ? thoughtProgress.summary
+    : (dailyThought?.title && dailyThought.content === 'yes' ? dailyThought.title : DAILY_THOUGHT_DEFAULT_TITLE)
   const tomorrowJournal = state.docs.journals.entries.find(row => live(row) && row.dateKey === selected && row.topicId === null && !row.id.startsWith('daily-thought:'))
   const [tomorrowPlanDraft, setTomorrowPlanDraft] = useState(tomorrowJournal?.tomorrowOneThing ?? '')
   useEffect(() => setTomorrowPlanDraft(tomorrowJournal?.tomorrowOneThing ?? ''), [selected, tomorrowJournal?.updatedAt])
@@ -612,26 +615,54 @@ export function Reflections({ state, call, open, toast, focusTodayTick = 0 }: Vi
         </div>
       </header>
 
-      <div className="px-4 pt-3"><FocusSummary state={state} date={selected} /></div>
-      <div data-daily-thought className="mx-4 mt-3 grid gap-2 rounded-[11px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)]/70 px-3.5 py-3">
-        <div className="text-[12px] font-semibold text-[var(--tb-muted)]">每日思考</div>
-        <p className="m-0 text-[14px] font-medium leading-[1.5] text-[var(--tb-text)]">{thoughtQuestion}</p>
-        <p className="m-0 text-[12px] text-[var(--tb-muted)]">今天是否思考了这个问题？</p>
-        {selectedIsToday ? <div className="flex flex-wrap gap-2">
-          <Button tone={thoughtAnswer === 'yes' ? 'primary' : 'neutral'} disabled={false}
-            onClick={() => void call('saveDailyThought', { dateKey: selected, question: thoughtQuestion, answer: 'yes' })}>是</Button>
-          <Button tone={thoughtAnswer === 'no' ? 'primary' : 'neutral'}
-            onClick={() => void call('saveDailyThought', { dateKey: selected, question: thoughtQuestion, answer: 'no' })}>否</Button>
-          <Button tone={thoughtAnswer === 'skip' ? 'primary' : 'quiet'}
-            onClick={() => void call('saveDailyThought', { dateKey: selected, question: thoughtQuestion, answer: 'skip' })}>跳过</Button>
-        </div> : thoughtAnswer && <span className="text-[12px] text-[var(--tb-muted)]">{thoughtAnswer === 'yes' ? '已确认思考' : thoughtAnswer === 'no' ? '已选择否' : '已跳过'}</span>}
+      <div className="border-0 border-b border-solid border-[var(--tb-border-subtle)] px-5 py-3">
+        <FocusSummary state={state} date={selected} />
       </div>
-      <div data-tomorrow-plan className="mx-4 mt-3 grid gap-2 rounded-[11px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)]/70 px-3.5 py-3">
-        <div className="text-[12px] font-semibold text-[var(--tb-muted)]">明天计划</div>
-        {selectedIsToday ? <Textarea aria-label="明天最重要的一件事" rows={2} autoGrow value={tomorrowPlanDraft}
+      <div data-daily-thought className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-0 border-b border-solid border-[var(--tb-border-subtle)] px-5 py-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-[13px]">
+          <span className="font-semibold text-[var(--tb-text)]">思考栏推进</span>
+          {thoughtConfirmed ? (
+            <>
+              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--tb-success-surface)] px-2 py-[2px] text-[11.5px] font-semibold text-[var(--tb-success)]">
+                <Icon name="check" className="size-3" />已推进{thoughtPoints > 0 ? ` +${thoughtPoints} 分` : ''}
+              </span>
+              <span className="truncate text-[12.5px] text-[var(--tb-muted)]">{thoughtSummary}</span>
+            </>
+          ) : (
+            <span className="text-[12.5px] text-[var(--tb-muted)]">今日暂未在思考栏更新内容</span>
+          )}
+        </div>
+        {selectedIsToday && (
+          <div className="flex shrink-0 items-center gap-1.5">
+            {openThinking && (
+              <Button tone="quiet" className={quiet + ' !min-h-7 !px-2.5 !text-[12px]'} onClick={openThinking}>
+                去思考栏
+              </Button>
+            )}
+            {thoughtConfirmed ? (
+              !thoughtProgress.progressed && (
+                <Button tone="quiet" className={quiet + ' !min-h-7 !px-2 !text-[12px]'}
+                  onClick={() => void call('saveDailyThought', { dateKey: selected, question: thoughtSummary, answer: 'no' })}>
+                  撤销
+                </Button>
+              )
+            ) : (
+              <Button tone="neutral" className="!min-h-7 !px-2.5 !text-[12px]"
+                onClick={() => void call('saveDailyThought', { dateKey: selected, question: DAILY_THOUGHT_DEFAULT_TITLE, answer: 'yes' })}>
+                已推进{thoughtPoints > 0 ? ` +${thoughtPoints}` : ''}
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+      <div data-tomorrow-plan className="grid gap-1.5 border-0 border-b border-solid border-[var(--tb-border-subtle)] px-5 py-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[13px] font-semibold text-[var(--tb-text)]">明天计划</span>
+          <span className="text-[11.5px] text-[var(--tb-subtle)]">+{state.docs.rewards.pointsRules?.tomorrowPlan.points ?? 3} 分</span>
+        </div>
+        {selectedIsToday ? <Textarea aria-label="明天最重要的一件事" rows={1} autoGrow value={tomorrowPlanDraft}
           placeholder="写下明天最重要的一件事…" onChange={event => setTomorrowPlanDraft(event.currentTarget.value)} onBlur={saveTomorrowPlan} />
           : <p className="m-0 whitespace-pre-wrap text-[13px] text-[var(--tb-text)]">{tomorrowJournal?.tomorrowOneThing || '未填写'}</p>}
-        <span className="text-[11.5px] text-[var(--tb-muted)]">填写后按积分规则记入一次明日计划奖励</span>
       </div>
       <div className="border-0 border-b border-solid border-[var(--tb-border-subtle)]">
         <DailyCheckinCard key={selected} state={state} call={call} date={selected} toast={toast} controllerRef={checkinRef} hideFooter />

@@ -4,15 +4,15 @@ import { hiddenIds, personalPlans } from '../contracts/visibility'
 import { movePlan, planColumn, planContentTime, promotePlanChildren, undoPlanMove, type PlanMoveUndo } from '../contracts/planMoves'
 import { parseQuickCapture } from '../capture'
 import { addDays, dayKey, isCarryoverTodo, isClockTime, isDateKey, isoWeekKey, nextOccurrence, wallParts, wallToEpoch } from '../dates'
-import { boolean, category, effectiveFitnessGoal, effectiveMealReward, enumOf, exerciseTypes, fitnessGoal, focusSettings, habit, integer, journal, live, mealReward, memo, plan, planDone, pointsRules, record, reflectionTopic, reminder, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
+import { boolean, category, effectiveExerciseTiers, effectiveFitnessGoal, effectiveMealReward, enumOf, exerciseTypes, fitnessGoal, focusSettings, habit, integer, journal, live, mealReward, memo, normalizeExerciseTiers, plan, planDone, pointsRules, record, reflectionTopic, reminder, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
 import type { Decoder, Documents, Extensions, Settings, Todo } from '../model'
 import { canonical } from './merge'
-import { awardExerciseMinuteTier, awardPointRule, awardPoints, catalogRewardSourceKey, customRewardSourceKey, ensurePointsRules, EXERCISE_MINUTE_TIERS, manualEarn, pointSourceKey, redeem, redeemCustom, rememberRevokedPointSource, rewardDurationMinutes, revoke, settleFitnessWeeks, upsertRewardCatalog } from './rewards'
+import { awardExerciseMinuteTier, awardPointRule, awardPoints, catalogRewardSourceKey, customRewardSourceKey, ensurePointsRules, manualEarn, pointSourceKey, redeem, redeemCustom, rememberRevokedPointSource, rewardDurationMinutes, revoke, settleFitnessWeeks, upsertRewardCatalog } from './rewards'
 import { roundCommand } from './focusRounds'
 import { running } from '../contracts/focus'
-import { dailyThoughtAnswers, dailyThoughtQuestion } from '../contracts/dailyThought'
+import { DAILY_THOUGHT_DEFAULT_TITLE, dailyThoughtAnswers, todayThoughtProgress } from '../contracts/dailyThought'
 import { rolloverFocus, stopFocus } from './focus'
-import { saveDailyCheckin, saveDailyThought, saveReflection } from './reflections'
+import { saveDailyCheckin, saveDailyThought, saveReflection, settleDailyReflectionPoints } from './reflections'
 import type { DailyCheckinPatch } from './reflections'
 import { active, checkHabit, migrateLegacy, postpone, sendPlanToTodayTodo, setPlanDone, toggleTodo } from './state'
 import type { TodoService } from './service'
@@ -206,11 +206,20 @@ export function handlers(service: TodoService) {
     saveTodo: (value: unknown) => service.change((docs, _settings, now) => saveTask(service, docs, args(value), now)),
     saveMemo: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
-      return save(docs.todos.memos, { ...fields(p, ['id']), content: required(p.content, '收集内容') }, memo, now, memoEffectiveTs)
+      const saved = save(docs.todos.memos, { ...fields(p, ['id']), content: required(p.content, '收集内容') }, memo, now, memoEffectiveTs)
+      const today = dayKey(now, service.zone)
+      saveDailyThought(docs, today, 'yes', now, todayThoughtProgress(docs, today, service.zone).summary)
+      return saved
     }),
     archiveMemo: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
-      return archiveMemo(docs, id(p), p.archived === undefined || boolean(p.archived), now)
+      const archived = p.archived === undefined || boolean(p.archived)
+      const row = archiveMemo(docs, id(p), archived, now)
+      if (archived) {
+        const today = dayKey(now, service.zone)
+        saveDailyThought(docs, today, 'yes', now, todayThoughtProgress(docs, today, service.zone).summary)
+      }
+      return row
     }),
     deleteMemo: (value: unknown) => service.change((docs, _settings, now) => remove(active(docs.todos.memos, id(args(value))), now, memoEffectiveTs)),
     triageMemo: (value: unknown) => service.change((docs, _settings, now) => {
@@ -561,7 +570,10 @@ export function handlers(service: TodoService) {
       const p = args(value), existing = typeof p.id === 'string' ? active(docs.thoughts.thoughts, p.id) : undefined
       const patch = fields(p, ['id', 'content', 'pinned'])
       if (Object.hasOwn(patch, 'content')) patch.content = optional(patch.content, '正文')
-      return save(docs.thoughts.thoughts, { ...patch, title: required(p.title ?? existing?.title, '主题标题') }, thought, now)
+      const saved = save(docs.thoughts.thoughts, { ...patch, title: required(p.title ?? existing?.title, '主题标题') }, thought, now)
+      const today = dayKey(now, service.zone)
+      saveDailyThought(docs, today, 'yes', now, todayThoughtProgress(docs, today, service.zone).summary)
+      return saved
     }),
     deleteThought: (value: unknown) => service.change((docs, _settings, now) => remove(active(docs.thoughts.thoughts, id(args(value))), now)),
     saveJournal: (value: unknown) => service.change((docs, _settings, now) => {
@@ -646,11 +658,13 @@ export function handlers(service: TodoService) {
         }
       }
       const saved = saveDailyCheckin(docs, date, patch, now)
-      if (saved.completedAt !== null && docs.journals.reflectionTopics.filter(topic => live(topic) && !topic.archived).length === 0) {
-        awardPointRule(docs.rewards, 'reflection', pointSourceKey.reflection(date), date, now, '每日反思完成')
-      }
       if (saved.completedAt !== null) {
-        awardExerciseMinuteTier(docs.rewards, date, (saved.aerobicMinutes ?? 0) + (saved.anaerobicMinutes ?? 0), EXERCISE_MINUTE_TIERS, now)
+        settleDailyReflectionPoints(docs, date, now)
+      }
+      const totalExerciseMinutes = (saved.aerobicMinutes ?? 0) + (saved.anaerobicMinutes ?? 0)
+      const currentGoal = effectiveFitnessGoal(docs.rewards)
+      if (!currentGoal.weeklyRewardEnabled && totalExerciseMinutes > 0) {
+        awardExerciseMinuteTier(docs.rewards, date, totalExerciseMinutes, effectiveExerciseTiers(currentGoal), now)
       }
       settleFitnessWeeks(docs, settings, now, service.zone)
       if (saved.completedAt !== null && date === dayKey(now, service.zone)) {
@@ -664,18 +678,15 @@ export function handlers(service: TodoService) {
       const p = args(value)
       const date = p.dateKey === undefined ? dayKey(now, service.zone) : dateKey(p.dateKey)
       const answer = enumOf(...dailyThoughtAnswers)(p.answer ?? 'draft', '每日思考回答')
-      const question = p.question === undefined ? dailyThoughtQuestion(date) : required(p.question, '问题')
-      return saveDailyThought(docs, date, answer, now, question)
+      const title = p.question === undefined
+        ? (todayThoughtProgress(docs, date, service.zone).summary || DAILY_THOUGHT_DEFAULT_TITLE)
+        : required(p.question, '思考内容')
+      return saveDailyThought(docs, date, answer, now, title)
     }),
     snoozeReflection: (value?: unknown) => {
       const p = args(value)
       const minutes = p.minutes === undefined ? 30 : integer(p.minutes, '延后分钟')
       return service.snoozeReflection(minutes)
-    },
-    sedentaryAction: (value: unknown) => {
-      const p = args(value)
-      const action = enumOf('startRest', 'finishRest', 'snooze', 'markActive')(p.action)
-      service.sedentaryAction(action)
     },
     activeStopScrolling: (value?: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
@@ -701,10 +712,14 @@ export function handlers(service: TodoService) {
     savePointsRules: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
       const previous = ensurePointsRules(docs.rewards)
-      const next = pointsRules(Object.fromEntries(Object.keys(previous).map(key => [key,
-        typeof p[key] === 'object' && p[key] !== null
-          ? { ...((previous as unknown as Record<string, unknown>)[key] as Record<string, unknown>), ...(p[key] as Record<string, unknown>) }
-          : (previous as unknown as Record<string, unknown>)[key]])), '积分规则')
+      const ruleKeys = ['reflection', 'dailyThought', 'sedentaryRecovery', 'activeStopScrolling', 'focusReturn', 'procrastinationStart5m', 'tomorrowPlan'] as const
+      const next = pointsRules({
+        ...Object.fromEntries(ruleKeys.map(key => [key,
+          typeof p[key] === 'object' && p[key] !== null
+            ? { ...(previous[key] as Record<string, unknown>), ...(p[key] as Record<string, unknown>) }
+            : previous[key]])),
+        updatedAt: monotonicTs(now, previous.updatedAt ?? 0),
+      }, '积分规则')
       docs.rewards.pointsRules = next
       return next
     }),
@@ -834,6 +849,27 @@ export function handlers(service: TodoService) {
         : prev.weeklyStrengthIdealSessions
       const weeklyAerobicIdealMinutes = Math.max(weeklyAerobicMinutes, Math.min(10080, rawAerobicIdeal))
       const weeklyStrengthIdealSessions = Math.max(weeklyStrengthSessions, Math.min(7, rawStrengthIdeal))
+      const rawDailyTiers = Object.hasOwn(p, 'dailyTiers') ? p.dailyTiers : prev.dailyTiers
+      let dailyTiers = prev.dailyTiers
+      if (Object.hasOwn(p, 'dailyTiers')) {
+        if (rawDailyTiers === null || rawDailyTiers === undefined) {
+          dailyTiers = undefined
+        } else if (Array.isArray(rawDailyTiers)) {
+          const parsedTiers = rawDailyTiers.map((row, idx) => {
+            const obj = args(row)
+            const minutes = integer(obj.minutes, `梯度 #${idx + 1} 分钟`)
+            const points = integer(obj.points, `梯度 #${idx + 1} 分值`)
+            if (minutes < 1 || minutes > 1440) throw new Error('梯度分钟需在 1 至 1440 之间')
+            if (points < 1 || points > 10000) throw new Error('梯度分值需在 1 至 10000 之间')
+            return { minutes, points }
+          })
+          const normalized = normalizeExerciseTiers(parsedTiers)
+          if (!normalized.length) throw new Error('至少保留一个运动梯度档位')
+          dailyTiers = normalized
+        } else {
+          throw new Error('运动梯度格式无效')
+        }
+      }
       const currentWeek = isoWeekKey(dayKey(now, service.zone))
       const rewardStartWeek = prev.rewardStartWeek ?? (weeklyRewardEnabled ? currentWeek : null)
       const changed = exerciseType !== prev.exerciseType
@@ -844,6 +880,7 @@ export function handlers(service: TodoService) {
         || weeklyRewardEnabled !== prev.weeklyRewardEnabled
         || weeklyRewardPoints !== prev.weeklyRewardPoints
         || rewardStartWeek !== prev.rewardStartWeek
+        || canonical(dailyTiers ?? null) !== canonical(prev.dailyTiers ?? null)
       if (docs.rewards.fitnessGoal && !changed) return docs.rewards.fitnessGoal
       const next = fitnessGoal({
         version: docs.rewards.fitnessGoal ? prev.version + 1 : 1,
@@ -856,13 +893,14 @@ export function handlers(service: TodoService) {
         weeklyRewardPoints,
         rewardStartWeek,
         updatedAt: monotonicTs(now, prev.updatedAt),
+        ...(dailyTiers ? { dailyTiers } : {}),
       })
       docs.rewards.fitnessGoal = next
       return next
     }),
     configure: (value: unknown) => {
       const p = args(value)
-      return service.configure(fields(p, ['showDone', 'tasksFolded', 'lifeOnly', 'reflectionReminderTime', 'sedentary']) as Partial<Settings>)
+      return service.configure(fields(p, ['showDone', 'tasksFolded', 'lifeOnly', 'reflectionReminderTime']) as Partial<Settings>)
     },
     sync: () => service.syncNow(),
   } satisfies DesktopPluginMain['rpc']
