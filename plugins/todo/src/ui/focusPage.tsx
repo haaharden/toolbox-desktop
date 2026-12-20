@@ -205,14 +205,15 @@ function SedentaryCard({ state, call, toast, now }: Props & { now: number }) {
 }
 
 function GlobalGuardCard({ state, call, toast, now }: Props & { now: number }) {
-  const { guardEnabled, peaceUntil, peaceCost } = state.docs.focus.settings
+  const { guardEnabled, peaceUntil } = state.docs.focus.settings
   const { guardX, guardBilibili, guardKeywords } = state.settings.focusLocal
+  const videoSocialEnabled = guardX || guardBilibili
   const balance = rewardBalance(state.docs.rewards)
+  const peaceOptions = [10, 20, 30, 60] as const
   const [pending, setPending] = useState(false)
   const peaceRemaining = peaceUntil > now ? Math.ceil((peaceUntil - now) / 1000) : 0
   const activeTargets = [
-    ...(guardX ? ['X'] : []),
-    ...(guardBilibili ? ['bilibili'] : []),
+    ...(videoSocialEnabled ? ['视频与社交'] : []),
     ...guardKeywords,
   ]
   const statusText = !guardEnabled
@@ -231,6 +232,11 @@ function GlobalGuardCard({ state, call, toast, now }: Props & { now: number }) {
       .then(() => { if (message) toast?.(message) }, () => {})
       .finally(() => setPending(false))
   }
+
+  const redeem = (minutes: number) => run(
+    { action: 'redeemPeace', minutes },
+    `${peaceRemaining > 0 ? '已续兑' : '已兑换'} ${minutes} 分钟安心玩`,
+  )
 
   return <section data-global-guard aria-label="全局防沉迷" className={box}>
     <div className={line}>
@@ -253,18 +259,22 @@ function GlobalGuardCard({ state, call, toast, now }: Props & { now: number }) {
 
     <div className={line}>
       <span className={muted + ' tabular-nums'}>
-        当前可用积分 <strong className="font-semibold text-[var(--tb-text)]">{balance}</strong> · 安心玩单价 {peaceCost} 积分 / 30 分钟
+        当前可用积分 <strong className="font-semibold text-[var(--tb-text)]">{balance}</strong> · 1 积分 = 1 分钟
       </span>
-      <div className={group}>
-        {peaceRemaining > 0 ? <>
+      <div className="flex flex-wrap items-center justify-end gap-2" data-guard-redeem-peace-options>
+        {peaceOptions.map(minutes => (
           <Button
-            tone="neutral"
-            data-guard-redeem-peace
-            disabled={pending || balance < peaceCost}
-            onClick={() => run({ action: 'redeemPeace' }, '已续兑 30 分钟安心玩')}
+            key={minutes}
+            tone={peaceRemaining > 0 ? 'neutral' : 'primary'}
+            data-guard-redeem-peace={minutes === 10 ? true : undefined}
+            data-guard-redeem-peace-minutes={minutes}
+            disabled={pending || balance < minutes}
+            onClick={() => redeem(minutes)}
           >
-            续兑 30 分钟（-{peaceCost} 积分）
+            {peaceRemaining > 0 ? '续兑' : '兑换'} {minutes} 分钟（-{minutes}）
           </Button>
+        ))}
+        {peaceRemaining > 0 && <>
           <Button
             tone="danger"
             data-guard-end-peace
@@ -273,55 +283,40 @@ function GlobalGuardCard({ state, call, toast, now }: Props & { now: number }) {
           >
             提前结束安心玩
           </Button>
-        </> : <Button
-          tone="primary"
-          data-guard-redeem-peace
-          disabled={pending || balance < peaceCost}
-          onClick={() => run({ action: 'redeemPeace' }, '已兑换 30 分钟安心玩')}
-        >
-          花 {peaceCost} 积分安心玩 30 分钟
-        </Button>}
+        </>}
       </div>
     </div>
 
     <details data-guard-config className="border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-2.5">
       <summary
-        title="仅检查活动窗口标题与进程名，命中后 5 分钟复提醒。"
-        aria-description="仅检查活动窗口标题与进程名，命中后 5 分钟复提醒。"
+        title="仅检查活动窗口标题与进程名，命中后 1 分钟复提醒。"
+        aria-description="仅检查活动窗口标题与进程名，命中后 1 分钟复提醒。"
         className="cursor-pointer text-[12.5px] font-medium text-[var(--tb-muted)] hover:text-[var(--tb-text)]"
       >
         防沉迷规则与目标设置
       </summary>
       <form
-        key={`${peaceCost}-${guardX}-${guardBilibili}-${guardKeywords.join(',')}`}
+        key={`${videoSocialEnabled}-${guardKeywords.join(',')}`}
         className="mt-3 grid min-w-0 gap-3"
         onSubmit={event => {
           event.preventDefault()
           const values = new FormData(event.currentTarget)
-          const rawCost = Number(values.get('peaceCost'))
           const rawKeywords = String(values.get('guardKeywords') ?? '')
             .split(/[,，、\n]/)
             .map(s => s.trim())
             .filter(Boolean)
           run({
             action: 'guard',
-            peaceCost: rawCost,
-            guardX: values.has('guardX'),
-            guardBilibili: values.has('guardBilibili'),
+            guardX: values.has('guardEntertainment'),
+            guardBilibili: values.has('guardEntertainment'),
             guardKeywords: rawKeywords,
           }, '防沉迷配置已保存')
         }}
       >
         <div className={group}>
-          <Checkbox name="guardX" defaultChecked={guardX}>监测 X（浏览器标题）</Checkbox>
-          <Checkbox name="guardBilibili" defaultChecked={guardBilibili}>监测 bilibili（浏览器与客户端）</Checkbox>
+          <Checkbox name="guardEntertainment" defaultChecked={videoSocialEnabled}>监测视频与社交（X、bilibili）</Checkbox>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <label className={group}>
-            安心玩单价
-            <Input required name="peaceCost" type="number" min="1" max="1000" className="!w-24" defaultValue={peaceCost} />
-            积分 / 30 分钟
-          </label>
           <label className="flex min-w-0 flex-1 basis-56 items-center gap-2">
             <span className="shrink-0">自定义标题关键词</span>
             <Input

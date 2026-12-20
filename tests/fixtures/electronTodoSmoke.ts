@@ -204,10 +204,14 @@ export async function todoSmoke() {
   await wait('[data-focus-rules][open]')
   await click('[data-guard-config] summary')
   await wait('[data-guard-config][open]')
+  assert.equal(await evaluate('!!document.querySelector("[data-guard-config] input[name=guardEntertainment]")'), true)
+  assert.equal(await evaluate('!!document.querySelector("[data-guard-config] input[name=guardX]")'), false)
+  assert.equal(await evaluate('!!document.querySelector("[data-guard-config] input[name=guardBilibili]")'), false)
+  assert.equal(await evaluate('document.querySelectorAll("[data-guard-redeem-peace-minutes]").length'), 4)
   const focusVisible = await evaluate<string>('document.querySelector("[data-focus-view]").innerText')
   for (const hidden of [
     '仅本机空闲计时，不同步云端。',
-    '仅检查活动窗口标题与进程名，命中后 5 分钟复提醒。',
+    '仅检查活动窗口标题与进程名，命中后 1 分钟复提醒。',
     '应用限制与排行需在手机端单独开启。',
     '按北京时间每日累计：每 25 分钟 +3',
     '收齐完整数据后可选填目标',
@@ -217,8 +221,8 @@ export async function todoSmoke() {
   }
   assert.equal(await evaluate('document.querySelector("[data-sedentary-card]").getAttribute("title")'), '仅本机空闲计时，不同步云端。')
   assert.equal(await evaluate('document.querySelector("[data-sedentary-card]").getAttribute("aria-description")'), '仅本机空闲计时，不同步云端。')
-  assert.equal(await evaluate('document.querySelector("[data-guard-config] summary").getAttribute("title")'), '仅检查活动窗口标题与进程名，命中后 5 分钟复提醒。')
-  assert.equal(await evaluate('document.querySelector("[data-guard-config] summary").getAttribute("aria-description")'), '仅检查活动窗口标题与进程名，命中后 5 分钟复提醒。')
+  assert.equal(await evaluate('document.querySelector("[data-guard-config] summary").getAttribute("title")'), '仅检查活动窗口标题与进程名，命中后 1 分钟复提醒。')
+  assert.equal(await evaluate('document.querySelector("[data-guard-config] summary").getAttribute("aria-description")'), '仅检查活动窗口标题与进程名，命中后 1 分钟复提醒。')
   assert.equal(await evaluate('[...document.querySelectorAll("[data-focus-rules] button")].find(b=>b.textContent.includes("打开同步设置"))?.getAttribute("title")'), '应用限制与排行需在手机端单独开启。')
   assert.equal(await evaluate('[...document.querySelectorAll("[data-focus-rules] button")].find(b=>b.textContent.includes("打开同步设置"))?.getAttribute("aria-description")'), '应用限制与排行需在手机端单独开启。')
   assert.equal(await evaluate('document.querySelector("[data-focus-rules] input[name=enabled]").getAttribute("title")'), '按北京时间每日累计：每 25 分钟 +3，满 2 小时 +5，满 4 小时 +10；完整日目标各 +5。')

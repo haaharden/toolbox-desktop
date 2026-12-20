@@ -10,7 +10,7 @@ import type { ActiveWindowInfo, GuardTargetConfig } from '../apps/host/src/main/
 import { Win32WindowProbe } from '../apps/host/src/main/winWindowProbe'
 import { documents, focusDocument, focusSettings, settingsDecoder, todo } from '../plugins/todo/src/model'
 import { merge } from '../plugins/todo/src/main/merge'
-import { PEACE_DURATION_MS, roundCommand } from '../plugins/todo/src/main/focusRounds'
+import { PEACE_MINUTE_OPTIONS, roundCommand } from '../plugins/todo/src/main/focusRounds'
 import { awardPoints, rewardBalance } from '../plugins/todo/src/main/rewards'
 import { allTaskSectionLabel, groupAllPendingTasks, ranges } from '../plugins/todo/src/ui/tasks'
 
@@ -180,8 +180,8 @@ describe('pure top-level window title matcher', () => {
   })
 })
 
-describe('GuardStateMachine 5-minute pass, cooldown escalation, and peace mode', () => {
-  it('enforces cooldown escalation, 5-minute pass, recheck, stop reset, and peace DND', () => {
+describe('GuardStateMachine 1-minute pass, cooldown escalation, and peace mode', () => {
+  it('enforces cooldown escalation, 1-minute pass, recheck, stop reset, and peace DND', () => {
     const machine = new GuardStateMachine()
     const matchX = matchGuardWindow(makeWin('chrome', 'Home / X - Google Chrome'), defaultTargets)!
     let now = 1_797_470_000_000
@@ -202,13 +202,13 @@ describe('GuardStateMachine 5-minute pass, cooldown escalation, and peace mode',
     }
     expect(() => machine.chooseContinue(now + 1000)).toThrow()
 
-    // Continue after 3s -> 5-minute pass
+    // Continue after 3s -> 1-minute pass
     now += 3_000
     const pass1 = machine.chooseContinue(now)
     expect(pass1).toEqual({ passUntil: now + GUARD_PASS_MS, continueStreak: 1 })
     expect(machine.evaluate(matchX, ctx({ now: now + GUARD_PASS_MS - 1 })).action).toBe('none')
 
-    // At 5 minutes -> recheck with 5s cooldown
+    // At 1 minute -> recheck with 5s cooldown
     now += GUARD_PASS_MS
     const second = machine.evaluate(matchX, ctx())
     expect(second.action).toBe('show')
@@ -249,10 +249,35 @@ describe('GuardStateMachine 5-minute pass, cooldown escalation, and peace mode',
     expect(machine.evaluate(matchX, ctx({ inBreak: true })).action).toBe('close')
     expect(machine.evaluate(matchX, ctx({ inBreak: true })).action).toBe('none')
   })
+
+  it('shares one pass, streak, and reminder count when switching between X and bilibili', () => {
+    const machine = new GuardStateMachine()
+    const x = matchGuardWindow(makeWin('chrome', 'Home / X - Google Chrome'), defaultTargets)!
+    const bilibili = matchGuardWindow(makeWin('bilibili', '哔哩哔哩'), defaultTargets)!
+    let now = 1_797_470_000_000
+    const ctx = (overrides: Partial<{ now: number; dayKey: string }> = {}) => ({
+      now,
+      dayKey: '2026-12-18',
+      guardEnabled: true,
+      peaceUntil: 0,
+      inBreak: false,
+      ...overrides,
+    })
+
+    expect(machine.evaluate(x, ctx()).action).toBe('show')
+    now += 3_000
+    expect(machine.chooseContinue(now)?.passUntil).toBe(now + GUARD_PASS_MS)
+
+    // Switching target during the shared pass must not create a second prompt.
+    expect(machine.evaluate(bilibili, ctx({ now: now + GUARD_PASS_MS - 1 })).action).toBe('none')
+    now += GUARD_PASS_MS
+    const switched = machine.evaluate(bilibili, ctx())
+    expect(switched).toMatchObject({ action: 'show', prompt: { targetId: 'bilibili', reason: 'recheck', todayCount: 2, continueStreak: 1 } })
+  })
 })
 
 describe('peace redemption and early end ledger accounting', () => {
-  it('redeems 30 minutes peace, stacks consecutive redemptions, rejects insufficient balance, and ends without refund', () => {
+  it('offers 10/20/30/60 minute tiers at one point per minute, keeps legacy default, and ends without refund', () => {
     const docs = {
       focus: focusDocument({}),
       todos: documents.todos({}),
@@ -264,7 +289,9 @@ describe('peace redemption and early end ledger accounting', () => {
     const now = 1_797_470_000_000
 
     // Insufficient balance rejected
-    expect(() => roundCommand(docs, local, now, { action: 'redeemPeace' }, 'Asia/Shanghai')).toThrow('积分不足')
+    expect(PEACE_MINUTE_OPTIONS).toEqual([10, 20, 30, 60])
+    expect(() => roundCommand(docs, local, now, { action: 'redeemPeace', minutes: 10 }, 'Asia/Shanghai')).toThrow('积分不足')
+    expect(() => roundCommand(docs, local, now, { action: 'redeemPeace', minutes: 15 }, 'Asia/Shanghai')).toThrow('安心玩时长仅支持')
     expect(docs.focus.settings.peaceUntil).toBe(0)
     expect(docs.rewards.ledger).toHaveLength(0)
 
@@ -272,34 +299,38 @@ describe('peace redemption and early end ledger accounting', () => {
     awardPoints(docs.rewards, 100, '测试加分', null, '2026-12-18', now)
     expect(rewardBalance(docs.rewards)).toBe(100)
 
-    // First redemption (-40, +30min)
-    const r1 = roundCommand(docs, local, now + 1000, { action: 'redeemPeace' }, 'Asia/Shanghai')
-    expect(r1).toEqual({ peaceUntil: now + 1000 + PEACE_DURATION_MS, balance: 60 })
-    expect(docs.focus.settings.peaceUntil).toBe(now + 1000 + PEACE_DURATION_MS)
+    // First redemption (-10, +10min)
+    const r1 = roundCommand(docs, local, now + 1000, { action: 'redeemPeace', minutes: 10 }, 'Asia/Shanghai')
+    expect(r1).toEqual({ peaceUntil: now + 1000 + 10 * 60_000, balance: 90 })
+    expect(docs.focus.settings.peaceUntil).toBe(now + 1000 + 10 * 60_000)
     const redeemRow = docs.rewards.ledger.find(row => row.kind === 'redeem')
     expect(redeemRow).toMatchObject({
       kind: 'redeem',
-      pointsDelta: -40,
-      title: '兑换 30 分钟安心玩',
-      detail: '防沉迷安心玩免打扰 30 分钟',
+      pointsDelta: -10,
+      title: '兑换 10 分钟安心玩',
+      detail: '防沉迷安心玩免打扰 10 分钟',
       sourceKey: null,
       ruleId: null,
       rewardItemId: null,
     })
 
-    // Consecutive redemption stacks +30min onto peaceUntil
-    const r2 = roundCommand(docs, local, now + 5000, { action: 'redeemPeace' }, 'Asia/Shanghai')
-    expect(r2).toEqual({ peaceUntil: now + 1000 + 2 * PEACE_DURATION_MS, balance: 20 })
+    // Consecutive redemption stacks +20min onto peaceUntil
+    const r2 = roundCommand(docs, local, now + 5000, { action: 'redeemPeace', minutes: 20 }, 'Asia/Shanghai')
+    expect(r2).toEqual({ peaceUntil: now + 1000 + 30 * 60_000, balance: 70 })
 
-    // Now balance is 20 < 40 -> rejected
-    expect(() => roundCommand(docs, local, now + 6000, { action: 'redeemPeace' }, 'Asia/Shanghai')).toThrow('积分不足')
+    // Omitted minutes keeps the legacy 30-minute action while using 1 point per minute.
+    const r3 = roundCommand(docs, local, now + 6000, { action: 'redeemPeace' }, 'Asia/Shanghai')
+    expect(r3).toEqual({ peaceUntil: now + 1000 + 60 * 60_000, balance: 40 })
+
+    // Now balance is 40 < 60 -> rejected
+    expect(() => roundCommand(docs, local, now + 7000, { action: 'redeemPeace', minutes: 60 }, 'Asia/Shanghai')).toThrow('积分不足')
 
     // End peace early: peaceUntil -> 0, updatedAt incremented, no refund
     const prevUpdatedAt = docs.focus.settings.updatedAt
-    roundCommand(docs, local, now + 7000, { action: 'endPeace' }, 'Asia/Shanghai')
+    roundCommand(docs, local, now + 8000, { action: 'endPeace' }, 'Asia/Shanghai')
     expect(docs.focus.settings.peaceUntil).toBe(0)
     expect(docs.focus.settings.updatedAt).toBeGreaterThan(prevUpdatedAt)
-    expect(rewardBalance(docs.rewards)).toBe(20)
+    expect(rewardBalance(docs.rewards)).toBe(40)
   })
 })
 

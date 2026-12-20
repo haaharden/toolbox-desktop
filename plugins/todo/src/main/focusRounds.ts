@@ -102,6 +102,16 @@ export function accountFocus(docs: Documents, local: Settings, now: number, fini
 }
 
 export const PEACE_DURATION_MS = 30 * 60_000
+export const PEACE_MINUTE_OPTIONS = [10, 20, 30, 60] as const
+
+type PeaceMinutes = typeof PEACE_MINUTE_OPTIONS[number]
+
+function parsePeaceMinutes(raw: unknown): PeaceMinutes {
+  // Keep an omitted minutes field compatible with the previous 30-minute action.
+  const minutes = raw === undefined ? 30 : integer(raw, '安心玩时长')
+  if (!PEACE_MINUTE_OPTIONS.includes(minutes as PeaceMinutes)) throw Error('安心玩时长仅支持 10、20、30 或 60 分钟')
+  return minutes as PeaceMinutes
+}
 
 function normalizeGuardKeywords(raw: unknown) {
   if (!Array.isArray(raw)) throw Error('自定义关键词格式无效')
@@ -154,14 +164,15 @@ export function roundCommand(docs: Documents, local: Settings, now: number, raw:
       break
     }
     case 'redeemPeace': {
-      const cost = data.settings.peaceCost
+      const minutes = parsePeaceMinutes(p.minutes)
+      const cost = minutes
       if (rewardBalance(docs.rewards) < cost) throw Error('积分不足')
       const entry = ledgerEntry({
         id: randomUUID(),
         kind: 'redeem',
         pointsDelta: -cost,
-        title: '兑换 30 分钟安心玩',
-        detail: '防沉迷安心玩免打扰 30 分钟',
+        title: `兑换 ${minutes} 分钟安心玩`,
+        detail: `防沉迷安心玩免打扰 ${minutes} 分钟`,
         ruleId: null,
         rewardItemId: null,
         dayKey: dayKey(now, zone),
@@ -172,7 +183,7 @@ export function roundCommand(docs: Documents, local: Settings, now: number, raw:
       docs.rewards.ledger = mergeLedger(docs.rewards.ledger, [entry])
       data.settings = focusSettings({
         ...data.settings,
-        peaceUntil: Math.max(now, data.settings.peaceUntil) + PEACE_DURATION_MS,
+        peaceUntil: Math.max(now, data.settings.peaceUntil) + minutes * 60_000,
         updatedAt: Math.max(now, data.settings.updatedAt + 1),
       }, '设置', true)
       result = { peaceUntil: data.settings.peaceUntil, balance: rewardBalance(docs.rewards) }

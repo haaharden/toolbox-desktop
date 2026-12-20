@@ -46,10 +46,10 @@ export function GuardPromptView() {
   const readyAt = state.openedAt + cooldownSeconds * 1000
   const remainingSec = Math.max(0, Math.ceil((readyAt - now) / 1000))
   const canContinue = remainingSec === 0 && !busy
-  const canRedeem = state.balance >= state.peaceCost && !busy
+  const peaceOptions = [10, 20, 30, 60] as const
 
   const title = state.reason === 'recheck'
-    ? `5 分钟到了，还要继续看 ${state.label} 吗？`
+    ? `1 分钟到了，还要继续看 ${state.label} 吗？`
     : `正在浏览 ${state.label}，现在要停下来吗？`
 
   const run = (kind: 'stop' | 'continue' | 'peace', action: () => Promise<void>) => {
@@ -124,22 +124,28 @@ export function GuardPromptView() {
             ? '正在放行…'
             : remainingSec > 0
               ? `冷静 ${remainingSec} 秒后可继续…`
-              : '继续看 · 5 分钟后再提醒'}
+              : '继续看 · 1 分钟后再提醒'}
         </Button>
 
-        <Button
-          tone="primary"
-          data-guard-peace
-          disabled={!canRedeem}
-          className="!min-h-10 w-full !rounded-[10px] !text-[13.5px] tabular-nums"
-          onClick={() => run('peace', () => api.redeemPeace())}
-        >
-          {busy === 'peace'
-            ? '正在兑换安心玩…'
-            : state.balance < state.peaceCost
-              ? `积分不足（余额 ${state.balance} / 需 ${state.peaceCost}）`
-              : `花 ${state.peaceCost} 积分换 30 分钟安心玩（当前余额 ${state.balance}）`}
-        </Button>
+        <div data-guard-peace-options className="grid grid-cols-2 gap-2">
+          {peaceOptions.map(minutes => (
+            <Button
+              key={minutes}
+              tone="primary"
+              data-guard-peace={minutes === 10 ? true : undefined}
+              data-guard-peace-minutes={minutes}
+              disabled={busy !== null || state.balance < minutes}
+              className="!min-h-10 w-full !rounded-[10px] !text-[13px] tabular-nums"
+              onClick={() => run('peace', () => api.redeemPeace(minutes))}
+            >
+              {busy === 'peace'
+                ? '正在兑换…'
+                : state.balance < minutes
+                  ? `${minutes} 分钟（积分不足）`
+                  : `安心玩 ${minutes} 分钟（-${minutes}）`}
+            </Button>
+          ))}
+        </div>
       </div>
     </main>
   )

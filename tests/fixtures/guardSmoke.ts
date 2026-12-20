@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { app, BrowserWindow, screen } from 'electron'
 import { GUARD_PROMPT_SIZE } from '../../apps/host/src/main/focusGuard'
+import { GUARD_PASS_MS } from '../../apps/host/src/main/guardLogic'
 import type { ActiveWindowInfo, WindowProbe } from '../../apps/host/src/main/guardLogic'
 import { launch } from '../../apps/host/src/main/host'
 import { silent } from '../../apps/host/src/main/runMode'
@@ -28,6 +29,7 @@ export async function guardSmoke() {
   app.setPath('sessionData', data)
 
   let currentWin: ActiveWindowInfo | null = null
+  let guardNow = Date.now()
   const closedTabs: string[] = []
   const minimizedWindows: string[] = []
   const probe: WindowProbe = {
@@ -45,7 +47,7 @@ export async function guardSmoke() {
   }
 
   const host = await launch(undefined, undefined, {
-    guard: { probe, pollMs: 60, recheckDelayMs: 25 },
+    guard: { probe, pollMs: 60, recheckDelayMs: 25, clock: () => guardNow },
   })
   assert(host)
   const main = host.win.window
@@ -89,7 +91,7 @@ export async function guardSmoke() {
     return w
   }
 
-  // 1. Trigger X in Chrome -> verify centered big prompt & 3s cooldown -> continue for 5 minutes.
+  // 1. Trigger X in Chrome -> verify centered big prompt & 3s cooldown -> continue for 1 minute.
   currentWin = { hwnd: '1001', processName: 'chrome', title: 'Home / X - Google Chrome', minimized: false }
   let promptWin = await waitPrompt()
   const promptJS = <T = unknown>(script: string) => promptWin.webContents.executeJavaScript(script) as Promise<T>
@@ -106,30 +108,33 @@ export async function guardSmoke() {
 
   // Wait for 3s cooldown to finish, then click continue.
   await until(() => promptJS('!document.querySelector("[data-guard-continue]").disabled'), 'cooldown finished', 6000)
-  assert.equal(await promptJS('document.querySelector("[data-guard-continue]").textContent'), '继续看 · 5 分钟后再提醒')
+  assert.equal(await promptJS('document.querySelector("[data-guard-continue]").textContent'), '继续看 · 1 分钟后再提醒')
+  guardNow = Date.now()
   await promptJS('setTimeout(() => document.querySelector("[data-guard-continue]").click(), 0)')
   await until(() => promptWin.isDestroyed(), 'prompt closed after continue')
   await delay(200)
-  assert.equal(getPrompt(), undefined, 'must stay closed during 5-minute pass')
+  assert.equal(getPrompt(), undefined, 'must stay closed during 1-minute pass')
 
-  // 2. Trigger bilibili in Edge -> click stop -> verify closeTab + fallback minimize.
+  // 2. Switch to bilibili after the shared 1-minute pass -> one recheck, then stop.
+  guardNow += GUARD_PASS_MS
   currentWin = { hwnd: '2002', processName: 'msedge', title: '科技视频_哔哩哔哩_bilibili - 个人 - Microsoft\u200b Edge', minimized: false }
   promptWin = await waitPrompt()
-  assert.equal(await promptWin.webContents.executeJavaScript('document.querySelector("[data-guard-title]").textContent'), '正在浏览 bilibili，现在要停下来吗？')
+  assert.equal(await promptWin.webContents.executeJavaScript('document.querySelector("[data-guard-title]").textContent'), '1 分钟到了，还要继续看 bilibili 吗？')
   await promptWin.webContents.executeJavaScript('setTimeout(() => document.querySelector("[data-guard-stop]").click(), 0)')
   await until(() => promptWin.isDestroyed(), 'prompt closed after stop')
   await until(() => closedTabs.includes('2002') && minimizedWindows.includes('2002'), 'close tab and fallback minimize')
 
-  // 3. Trigger bilibili again -> redeem 30 min peace (costs 40 points) -> verify ledger + peaceUntil + Focus page status.
+  // 3. Trigger bilibili again -> redeem 10 min peace (costs 10 points) -> verify ledger + peaceUntil + Focus page status.
   currentWin = { hwnd: '3003', processName: 'bilibili', title: '哔哩哔哩', minimized: false }
   promptWin = await waitPrompt()
-  assert.match(await promptWin.webContents.executeJavaScript('document.querySelector("[data-guard-peace]").textContent'), /花 40 积分换 30 分钟安心玩/)
+  assert.equal(await promptWin.webContents.executeJavaScript('document.querySelectorAll("[data-guard-peace-minutes]").length'), 4)
+  assert.match(await promptWin.webContents.executeJavaScript('document.querySelector("[data-guard-peace]").textContent'), /安心玩 10 分钟（-10）/)
   await promptWin.webContents.executeJavaScript('setTimeout(() => document.querySelector("[data-guard-peace]").click(), 0)')
   await until(() => promptWin.isDestroyed(), 'prompt closed after redeem peace')
   const afterPeace = await snapshot()
-  assert(afterPeace.docs.focus.settings.peaceUntil > Date.now() + 25 * 60_000)
+  assert(afterPeace.docs.focus.settings.peaceUntil > Date.now() + 5 * 60_000)
   const redeemEntry = afterPeace.docs.rewards.ledger.find(row => row.kind === 'redeem')
-  assert(redeemEntry && redeemEntry.pointsDelta === -40 && redeemEntry.sourceKey === null && redeemEntry.ruleId === null && redeemEntry.rewardItemId === null)
+  assert(redeemEntry && redeemEntry.pointsDelta === -10 && redeemEntry.title === '兑换 10 分钟安心玩' && redeemEntry.sourceKey === null && redeemEntry.ruleId === null && redeemEntry.rewardItemId === null)
   await until(() => mainJS('document.querySelector("[data-guard-status]").textContent.includes("安心玩免打扰中")'), 'peace status on focus page')
 
   // 4. End peace early from Focus page -> peaceUntil becomes 0 and guard resumes.

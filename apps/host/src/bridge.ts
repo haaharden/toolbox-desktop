@@ -120,7 +120,7 @@ export interface GuardPromptBridge {
   ready(): Promise<void>
   stop(): Promise<void>
   continueWatching(): Promise<void>
-  redeemPeace(): Promise<void>
+  redeemPeace(minutes: number): Promise<void>
 }
 
 export type HealthPromptSnapshot =

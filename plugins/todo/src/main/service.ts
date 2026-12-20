@@ -116,7 +116,7 @@ export class TodoService {
       },
     })
     this.focusGuard = this.ctx.window.attachFocusGuard?.({
-      redeemPeace: async () => await this.rpc.focusRound({ action: 'redeemPeace' }) as { peaceUntil: number; balance: number },
+      redeemPeace: async minutes => await this.rpc.focusRound({ action: 'redeemPeace', minutes }) as { peaceUntil: number; balance: number },
     })
     this.sedentary = this.ctx.window.attachSedentary?.({
       onStatus: status => {
@@ -245,6 +245,7 @@ export class TodoService {
     if (!this.focusGuard) return
     const { guardEnabled, peaceUntil, peaceCost } = this.docs.focus.settings
     const { guardX, guardBilibili, guardKeywords } = this.settings.focusLocal
+    const videoSocialEnabled = guardX || guardBilibili
     const active = running(this.docs.focus, this.clock())
     this.focusGuard.update({
       guardEnabled,
@@ -253,8 +254,8 @@ export class TodoService {
       balance: rewardBalance(this.docs.rewards),
       inBreak: active?.kind === 'break',
       targets: {
-        x: guardX,
-        bilibili: guardBilibili,
+        x: videoSocialEnabled,
+        bilibili: videoSocialEnabled,
         keywords: [...guardKeywords],
       },
     })

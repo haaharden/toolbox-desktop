@@ -73,7 +73,7 @@ export class FocusGuard {
       this.ownsProbe = true
     }
 
-    const commands = {
+    const commands: Record<string, (...args: unknown[]) => unknown> = {
       snapshot: () => this.snapshot(),
       ready: () => {
         if (!this.machine.activePrompt || !this.window || this.window.isDestroyed()) return
@@ -84,17 +84,17 @@ export class FocusGuard {
       },
       stop: () => this.handleStop(),
       continueWatching: () => this.handleContinue(),
-      redeemPeace: () => this.handleRedeemPeace(),
+      redeemPeace: (minutes: unknown) => this.handleRedeemPeace(minutes),
     }
     for (const [name, command] of Object.entries(commands)) {
       const channel = 'tb:guardPrompt:' + name
       this.channels.push(channel)
-      ipcMain.handle(channel, (event) => {
+      ipcMain.handle(channel, (event, ...args: unknown[]) => {
         const wc = this.window?.webContents
         if (!wc || event.sender !== wc || event.senderFrame !== wc.mainFrame || event.senderFrame?.url !== page) {
           throw new Error('Unauthorized guard prompt sender')
         }
-        return command()
+        return command(...args)
       })
     }
     main.once('closed', () => this.shutdown())
@@ -363,11 +363,13 @@ export class FocusGuard {
     }
   }
 
-  private async handleRedeemPeace() {
+  private async handleRedeemPeace(minutes: unknown) {
     if (this.handlingAction || !this.controls) return
     this.handlingAction = true
     try {
-      const { peaceUntil, balance } = await this.controls.redeemPeace()
+      const selectedMinutes = minutes === undefined ? 30 : minutes
+      if (typeof selectedMinutes !== 'number' || !Number.isInteger(selectedMinutes)) throw new Error('安心玩时长无效')
+      const { peaceUntil, balance } = await this.controls.redeemPeace(selectedMinutes)
       this.machine.resetPasses()
       if (this.state) {
         this.state = { ...this.state, peaceUntil, balance }

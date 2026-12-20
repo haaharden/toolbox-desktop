@@ -39,7 +39,9 @@ export interface ActiveGuardPrompt {
   continueStreak: number
 }
 
-export const GUARD_PASS_MS = 5 * 60_000
+// Continuing a protected window grants a short pass before the next reminder.
+// Keep this separate from focus rounds, break timers, and peace duration.
+export const GUARD_PASS_MS = 1 * 60_000
 
 const EXCLUDED_PROCESSES = new Set([
   'toolboxnext',
@@ -83,6 +85,12 @@ const BILIBILI_TITLE_RE = /(?:哔哩哔哩|bilibili)/i
 
 function normalizeProcessName(name: string) {
   return name.trim().replace(/\.exe$/i, '').toLowerCase()
+}
+
+function recordKey(targetId: string): string {
+  // X and bilibili share one video/social pass, streak, and reminder count.
+  // Their target IDs remain separate so the correct window can still be closed.
+  return targetId === 'x' || targetId === 'bilibili' ? 'video-social' : targetId
 }
 
 function segmentLooksProtected(segment: string, keywords: readonly string[]) {
@@ -201,7 +209,7 @@ export class GuardStateMachine {
       return { action: 'keep', prompt: this.current }
     }
     if (!match) return { action: 'none' }
-    const rec = this.getRecord(match.targetId, ctx.dayKey)
+    const rec = this.getRecord(recordKey(match.targetId), ctx.dayKey)
     if (rec.passUntil > ctx.now) {
       return { action: 'none' }
     }
@@ -226,7 +234,7 @@ export class GuardStateMachine {
     const prompt = this.current
     if (!prompt) return null
     this.current = null
-    const rec = this.records.get(prompt.targetId)
+    const rec = this.records.get(recordKey(prompt.targetId))
     if (rec) {
       rec.passUntil = 0
       rec.continueStreak = 0
@@ -240,14 +248,14 @@ export class GuardStateMachine {
     const readyAt = prompt.openedAt + prompt.cooldownSeconds * 1000 - 150
     if (now < readyAt) throw new Error('冷静倒计时尚未结束')
     this.current = null
-    const rec = this.records.get(prompt.targetId)
+    const rec = this.records.get(recordKey(prompt.targetId))
     const passUntil = now + GUARD_PASS_MS
     let continueStreak = prompt.continueStreak + 1
     if (rec) {
       rec.passUntil = passUntil
       rec.continueStreak = continueStreak
     } else {
-      this.records.set(prompt.targetId, {
+      this.records.set(recordKey(prompt.targetId), {
         passUntil,
         continueStreak,
         todayCount: prompt.todayCount,
