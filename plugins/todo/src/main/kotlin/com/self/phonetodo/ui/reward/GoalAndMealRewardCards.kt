@@ -3,8 +3,6 @@ package com.self.phonetodo.ui.reward
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -14,7 +12,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -37,13 +34,9 @@ import com.self.phonetodo.model.FitnessExerciseType
 import com.self.phonetodo.model.FitnessGoalSettings
 import com.self.phonetodo.model.MAX_MEAL_REWARD_POINTS
 import com.self.phonetodo.model.MAX_WEEKLY_AEROBIC_MINUTES
-import com.self.phonetodo.model.MAX_WEEKLY_FITNESS_REWARD_POINTS
-import com.self.phonetodo.model.MAX_WEEKLY_STRENGTH_SESSIONS
 import com.self.phonetodo.model.MealRewardSettings
 import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import com.self.phonetodo.ui.theme.studioColors
-import com.self.phonetodo.ui.theme.warmStudioFilterChipBorder
-import com.self.phonetodo.ui.theme.warmStudioFilterChipColors
 import com.self.phonetodo.ui.theme.warmStudioTextFieldColors
 
 @Composable
@@ -174,7 +167,6 @@ internal fun FitnessGoalCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FitnessGoalEditorContent(
     goal: FitnessGoalSettings,
@@ -190,37 +182,18 @@ internal fun FitnessGoalEditorContent(
 ) {
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
-    val chipColors = warmStudioFilterChipColors()
-
-    var type by remember(goal.version, goal.updatedAt) { mutableStateOf(goal.resolvedExerciseType()) }
+    val type = FitnessExerciseType.AEROBIC
     var aeroText by remember(goal.version, goal.updatedAt) { mutableStateOf(goal.weeklyAerobicMinutes.toString()) }
-    var strengthText by remember(goal.version, goal.updatedAt) { mutableStateOf(goal.weeklyStrengthSessions.toString()) }
-    var rewardEnabled by remember(goal.version, goal.updatedAt) { mutableStateOf(goal.weeklyRewardEnabled) }
-    var rewardPointsText by remember(goal.version, goal.updatedAt) {
-        mutableStateOf(goal.weeklyRewardPoints.takeIf { it > 0 }?.toString() ?: "30")
-    }
-
     val aeroParsed = aeroText.trim().toIntOrNull()
-    val strengthParsed = strengthText.trim().toIntOrNull()
-    val rewardPtsParsed = rewardPointsText.trim().toIntOrNull()
-
-    val needAero = type != FitnessExerciseType.STRENGTH
-    val needStrength = type != FitnessExerciseType.AEROBIC
-
-    val aeroValid = if (needAero) aeroParsed != null && aeroParsed in 1..MAX_WEEKLY_AEROBIC_MINUTES else (aeroParsed == null || aeroParsed in 0..MAX_WEEKLY_AEROBIC_MINUTES)
-    val strengthValid = if (needStrength) strengthParsed != null && strengthParsed in 1..MAX_WEEKLY_STRENGTH_SESSIONS else (strengthParsed == null || strengthParsed in 0..MAX_WEEKLY_STRENGTH_SESSIONS)
-    val rewardValid = if (rewardEnabled) rewardPtsParsed != null && rewardPtsParsed in 1..MAX_WEEKLY_FITNESS_REWARD_POINTS else (rewardPtsParsed == null || rewardPtsParsed in 0..MAX_WEEKLY_FITNESS_REWARD_POINTS)
-    val allValid = aeroValid && strengthValid && rewardValid
+    val aeroValid = aeroParsed != null && aeroParsed in 1..MAX_WEEKLY_AEROBIC_MINUTES
+    val allValid = aeroValid
     onValidityChanged?.invoke(allValid)
 
     val effectiveAero = aeroParsed ?: goal.weeklyAerobicMinutes
-    val effectiveStrength = strengthParsed ?: goal.weeklyStrengthSessions
-    val effectiveRewardPts = rewardPtsParsed ?: goal.weeklyRewardPoints
     val dirty = type != goal.resolvedExerciseType() ||
         effectiveAero != goal.weeklyAerobicMinutes ||
-        effectiveStrength != goal.weeklyStrengthSessions ||
-        rewardEnabled != goal.weeklyRewardEnabled ||
-        effectiveRewardPts != goal.weeklyRewardPoints
+        goal.weeklyStrengthSessions != 0 ||
+        goal.weeklyRewardEnabled
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
@@ -237,113 +210,43 @@ internal fun FitnessGoalEditorContent(
             )
         }
 
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            FitnessExerciseType.entries.forEach { item ->
-                val selected = type == item
-                FilterChip(
-                    selected = selected,
-                    onClick = { type = item },
-                    label = { Text(item.label) },
-                    colors = chipColors,
-                    border = warmStudioFilterChipBorder(selected),
-                )
-            }
-        }
+        Text(
+            text = "运动目标统一按累计分钟计算，积分按每天的运动分钟梯度发放。",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (needAero) {
-                OutlinedTextField(
-                    value = aeroText,
-                    onValueChange = { raw -> aeroText = raw.filter { it.isDigit() }.take(5) },
-                    label = { Text("有氧目标") },
-                    suffix = { Text("分/周", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant) },
-                    isError = !aeroValid,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    colors = warmStudioTextFieldColors(),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            if (needStrength) {
-                OutlinedTextField(
-                    value = strengthText,
-                    onValueChange = { raw -> strengthText = raw.filter { it.isDigit() }.take(1) },
-                    label = { Text("力量目标") },
-                    suffix = { Text("次/周", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant) },
-                    isError = !strengthValid,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    colors = warmStudioTextFieldColors(),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-
-        if (!aeroValid || !strengthValid) {
-            val errorMsg = buildString {
-                if (!aeroValid) append("有氧需 1–$MAX_WEEKLY_AEROBIC_MINUTES 分钟")
-                if (!aeroValid && !strengthValid) append("；")
-                if (!strengthValid) append("力量需 1–$MAX_WEEKLY_STRENGTH_SESSIONS 次")
-            }
-            Text(errorMsg, style = MaterialTheme.typography.labelSmall, color = colors.error)
-        }
-
-        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "每周达标自动加分",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.onSurface,
-                )
-            }
-            Switch(
-                checked = rewardEnabled,
-                onCheckedChange = { rewardEnabled = it },
-            )
-        }
-
-        if (rewardEnabled) {
             OutlinedTextField(
-                value = rewardPointsText,
-                onValueChange = { raw -> rewardPointsText = raw.filter { it.isDigit() }.take(5) },
-                label = { Text("每周奖励分值") },
-                suffix = { Text("分", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant) },
-                isError = !rewardValid,
+                value = aeroText,
+                onValueChange = { raw -> aeroText = raw.filter { it.isDigit() }.take(5) },
+                label = { Text("每周运动分钟目标") },
+                suffix = { Text("分钟", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant) },
+                isError = !aeroValid,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 colors = warmStudioTextFieldColors(),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (!rewardValid) {
-                Text(
-                    text = "请输入 1 至 $MAX_WEEKLY_FITNESS_REWARD_POINTS 的整数",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.error,
-                )
-            }
         }
+
+        if (!aeroValid) {
+            Text("运动目标需为 1–$MAX_WEEKLY_AEROBIC_MINUTES 分钟", style = MaterialTheme.typography.labelSmall, color = colors.error)
+        }
+
+        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
+
+        Text("每周奖励已停用，运动积分会按当天累计分钟的梯度自动结算。", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
 
         if (showSaveButton) {
             Button(
                 onClick = {
                     if (allValid) {
-                        onSave(type, effectiveAero, effectiveStrength, rewardEnabled, effectiveRewardPts)
+                        onSave(type, effectiveAero, 0, false, 0)
                     }
                 },
                 enabled = allValid && dirty,
@@ -356,7 +259,6 @@ internal fun FitnessGoalEditorContent(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FitnessGoalEditorDialog(
     goal: FitnessGoalSettings,
@@ -371,25 +273,11 @@ internal fun FitnessGoalEditorDialog(
 ) {
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
-    val chipColors = warmStudioFilterChipColors()
-
-    var type by remember(goal.version, goal.updatedAt) { mutableStateOf(goal.resolvedExerciseType()) }
+    val type = FitnessExerciseType.AEROBIC
     var aeroText by remember(goal.version, goal.updatedAt) { mutableStateOf(goal.weeklyAerobicMinutes.toString()) }
-    var strengthText by remember(goal.version, goal.updatedAt) { mutableStateOf(goal.weeklyStrengthSessions.toString()) }
-    var rewardEnabled by remember(goal.version, goal.updatedAt) { mutableStateOf(goal.weeklyRewardEnabled) }
-    var rewardPointsText by remember(goal.version, goal.updatedAt) {
-        mutableStateOf(goal.weeklyRewardPoints.takeIf { it > 0 }?.toString() ?: "30")
-    }
-
     val aeroParsed = aeroText.trim().toIntOrNull()
-    val strengthParsed = strengthText.trim().toIntOrNull()
-    val rewardPtsParsed = rewardPointsText.trim().toIntOrNull()
-    val needAero = type != FitnessExerciseType.STRENGTH
-    val needStrength = type != FitnessExerciseType.AEROBIC
-    val aeroValid = if (needAero) aeroParsed != null && aeroParsed in 1..MAX_WEEKLY_AEROBIC_MINUTES else (aeroParsed == null || aeroParsed in 0..MAX_WEEKLY_AEROBIC_MINUTES)
-    val strengthValid = if (needStrength) strengthParsed != null && strengthParsed in 1..MAX_WEEKLY_STRENGTH_SESSIONS else (strengthParsed == null || strengthParsed in 0..MAX_WEEKLY_STRENGTH_SESSIONS)
-    val rewardValid = if (rewardEnabled) rewardPtsParsed != null && rewardPtsParsed in 1..MAX_WEEKLY_FITNESS_REWARD_POINTS else (rewardPtsParsed == null || rewardPtsParsed in 0..MAX_WEEKLY_FITNESS_REWARD_POINTS)
-    val allValid = aeroValid && strengthValid && rewardValid
+    val aeroValid = aeroParsed != null && aeroParsed in 1..MAX_WEEKLY_AEROBIC_MINUTES
+    val allValid = aeroValid
 
     WarmStudioAlertDialog(
         onDismissRequest = onDismiss,
@@ -406,69 +294,21 @@ internal fun FitnessGoalEditorDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    FitnessExerciseType.entries.forEach { item ->
-                        val selected = type == item
-                        FilterChip(
-                            selected = selected,
-                            onClick = { type = item },
-                            label = { Text(item.label) },
-                            colors = chipColors,
-                            border = warmStudioFilterChipBorder(selected),
-                        )
-                    }
-                }
-                if (needAero) {
-                    OutlinedTextField(
-                        value = aeroText,
-                        onValueChange = { raw -> aeroText = raw.filter { it.isDigit() }.take(5) },
-                        label = { Text("有氧目标（分钟/周）") },
-                        isError = !aeroValid,
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        colors = warmStudioTextFieldColors(),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (needStrength) {
-                    OutlinedTextField(
-                        value = strengthText,
-                        onValueChange = { raw -> strengthText = raw.filter { it.isDigit() }.take(1) },
-                        label = { Text("力量目标（次/周，1–7）") },
-                        isError = !strengthValid,
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        colors = warmStudioTextFieldColors(),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                Row(
+                Text("运动目标统一按累计分钟计算，积分按每天的运动分钟梯度发放。", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                OutlinedTextField(
+                    value = aeroText,
+                    onValueChange = { raw -> aeroText = raw.filter { it.isDigit() }.take(5) },
+                    label = { Text("每周运动分钟目标") },
+                    suffix = { Text("分钟", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant) },
+                    isError = !aeroValid,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = warmStudioTextFieldColors(),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("达标自动加分", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                    }
-                    Switch(checked = rewardEnabled, onCheckedChange = { rewardEnabled = it })
-                }
-                if (rewardEnabled) {
-                    OutlinedTextField(
-                        value = rewardPointsText,
-                        onValueChange = { raw -> rewardPointsText = raw.filter { it.isDigit() }.take(5) },
-                        label = { Text("每周奖励分值") },
-                        isError = !rewardValid,
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        colors = warmStudioTextFieldColors(),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                )
+                if (!aeroValid) Text("运动目标需为 1–$MAX_WEEKLY_AEROBIC_MINUTES 分钟", style = MaterialTheme.typography.labelSmall, color = colors.error)
+                Text("每周奖励已停用，运动积分会按当天累计分钟的梯度自动结算。", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
         },
         confirmButton = {
@@ -478,9 +318,9 @@ internal fun FitnessGoalEditorDialog(
                     onSave(
                         type,
                         aeroParsed ?: goal.weeklyAerobicMinutes,
-                        strengthParsed ?: goal.weeklyStrengthSessions,
-                        rewardEnabled,
-                        rewardPtsParsed ?: goal.weeklyRewardPoints,
+                        0,
+                        false,
+                        0,
                     )
                     onDismiss()
                 },

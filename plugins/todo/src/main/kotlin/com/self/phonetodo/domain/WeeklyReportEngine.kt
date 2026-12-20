@@ -95,7 +95,8 @@ object WeeklyReportEngine {
             !it.resting && it.id.startsWith("startup-focus:") &&
                 it.startedAt.local(ZoneId.systemDefault()).toLocalDate().toString() in days
         }
-        val reflectionCount = journal.activeEntries().count { it.dateKey in days }
+        // A day is one reflection, even when it contains several topic rows.
+        val reflectionCount = days.count { isReflectionCompleted(journal, it) }
         val exerciseMinutes = journal.activeDailyCheckins().filter { it.dateKey in days }
             .sumOf { (it.aerobicMinutes ?: 0) + (it.anaerobicMinutes ?: 0) }
         val ledger = rewards.activeLedger().filter { it.dayKey in days }

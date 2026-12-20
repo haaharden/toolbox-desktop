@@ -288,6 +288,79 @@ class JournalRepository internal constructor(private val dataDir: File) {
         return true
     }
 
+    /** Persist the daily thought answer so yes/no/skip survives sync and restart. */
+    fun saveDailyThought(
+        day: String,
+        question: String,
+        answer: String,
+        rewards: RewardRepository,
+        now: Long = System.currentTimeMillis(),
+    ): JournalEntry? {
+        val parsedDay = runCatching { LocalDate.parse(day) }.getOrNull() ?: return null
+        if (now >= REAL_EPOCH_THRESHOLD_MS) {
+            val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
+            if (parsedDay.isAfter(today)) return null
+        }
+        val cleanAnswer = answer.trim().lowercase()
+        if (cleanAnswer !in setOf("yes", "no", "skip")) return null
+        val id = "daily-thought:$day"
+        var saved: JournalEntry? = null
+        mutate { cur ->
+            val previous = cur.entries.firstOrNull { it.id == id }
+            val base = previous ?: JournalEntry(id = id, dateKey = day, createdAt = now)
+            val next = base.copy(
+                dateKey = day,
+                title = question.trim(),
+                content = cleanAnswer,
+                topicId = null,
+                deletedAt = null,
+                updatedAt = if (previous == null) now else monotonicTs(now, previous.effectiveTs()),
+            )
+            saved = next
+            if (previous == next) cur
+            else cur.copy(entries = JournalEngine.sortEntries(cur.entries.filterNot { it.id == id } + next))
+        }
+        if (cleanAnswer == "yes") rewards.awardDailyThought(day, affirmed = true, nowMs = now)
+        else rewards.awardDailyThought(day, affirmed = false, nowMs = now)
+        return saved
+    }
+
+    /** Store the one-line tomorrow plan in the synced journal and award it once. */
+    fun saveTomorrowPlan(
+        day: String,
+        text: String,
+        rewards: RewardRepository,
+        now: Long = System.currentTimeMillis(),
+    ): JournalEntry? {
+        val parsedDay = runCatching { LocalDate.parse(day) }.getOrNull() ?: return null
+        if (now >= REAL_EPOCH_THRESHOLD_MS) {
+            val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
+            if (parsedDay.isAfter(today)) return null
+        }
+        val clean = text.trim()
+        if (clean.isEmpty()) return null
+        val id = "journal:$day"
+        var saved: JournalEntry? = null
+        mutate { cur ->
+            val previous = cur.entries
+                .filter { it.deletedAt == null && it.dateKey == day && it.topicId == null && !it.id.startsWith("daily-thought:") }
+                .maxByOrNull { it.updatedAt }
+            val base = previous ?: cur.entries.firstOrNull { it.id == id } ?: JournalEntry(id = id, dateKey = day, createdAt = now)
+            val next = base.copy(
+                dateKey = day,
+                tomorrowOneThing = clean,
+                topicId = null,
+                deletedAt = null,
+                updatedAt = if (previous == null) now else monotonicTs(now, previous.effectiveTs()),
+            )
+            saved = next
+            if (previous == next) cur
+            else cur.copy(entries = JournalEngine.sortEntries(cur.entries.filterNot { it.id == base.id } + next))
+        }
+        rewards.awardTomorrowPlan(day, now)
+        return saved
+    }
+
     /**
      * Saves or explicitly completes the per-day unified reflection check-in (symptom + exercise + completion).
      * Strictly preserves `null` (unanswered) vs `0`/`false`. Deduplicates by `dateKey` using canonical ID

@@ -170,7 +170,7 @@ class CanonicalReplayTests {
         assertTrue(WeeklyReportEngine.shouldGenerateAt(sunday22, zone))
         val journal = JournalData(
             entries = listOf(JournalEntry("reflection:2026-12-20", "2026-12-20", content = "yes")),
-            dailyCheckins = listOf(DailyReflectionCheckin("daily-checkin:2026-12-20", "2026-12-20", aerobicMinutes = 30)),
+            dailyCheckins = listOf(DailyReflectionCheckin("daily-checkin:2026-12-20", "2026-12-20", aerobicMinutes = 30, completedAt = 1L)),
         )
         val focus = FocusData(
             days = listOf(

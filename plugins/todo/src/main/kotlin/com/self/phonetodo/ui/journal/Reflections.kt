@@ -79,9 +79,7 @@ import com.self.phonetodo.model.JournalEntry
 import com.self.phonetodo.model.ReflectionTopic
 import com.self.phonetodo.model.PointsRules
 import com.self.phonetodo.ui.components.TodoPageLayout
-import com.self.phonetodo.ui.components.PointsField
 import com.self.phonetodo.ui.components.TodoHaptics
-import com.self.phonetodo.ui.components.parsePointsInput
 import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import com.self.phonetodo.ui.theme.studioColors
 import com.self.phonetodo.ui.theme.warmStudioTextFieldColors
@@ -113,6 +111,7 @@ internal fun ReflectionInput(
     entry: JournalEntry?,
     drafts: MutableMap<String, String> = remember { androidx.compose.runtime.mutableStateMapOf() },
     readOnly: Boolean = false,
+    reflectionPoints: Int? = null,
     save: (String) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -213,11 +212,12 @@ internal fun ReflectionInput(
                     )
                 }
 
-                if (topic.points != 0 && !failed) {
+                val configuredPoints = reflectionPoints ?: topic.points
+                if (configuredPoints != 0 && !failed) {
                     Text(
-                        text = (if (topic.points > 0) "+" else "") + "${topic.points} 分",
+                        text = (if (configuredPoints > 0) "+" else "") + "$configuredPoints 分",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (topic.points > 0) studio.success else studio.danger,
+                        color = if (configuredPoints > 0) studio.success else studio.danger,
                         maxLines = 1,
                     )
                 }
@@ -385,13 +385,20 @@ internal fun ReflectionsScreen(
 ) {
     val data by repository.data.collectAsState()
     val rewardState by rewards.data.collectAsState()
-    val dailyThoughtKey = com.self.phonetodo.domain.PointsRuleKeys.dailyThought(todayKey)
+    val dailyThoughtEntry = data.activeEntries().firstOrNull { it.id == "daily-thought:$todayKey" }
     ReflectionsScreenContent(
         data = data,
         fitnessGoal = rewardState.fitnessGoal,
         pointsRules = rewardState.pointsRules,
-        dailyThoughtCompleted = rewardState.activeLedger().any { it.sourceKey == dailyThoughtKey },
-        onConfirmDailyThought = { rewards.awardDailyThought(todayKey, affirmed = true) },
+        dailyThoughtAnswer = dailyThoughtEntry?.content,
+        onSaveDailyThought = { answer ->
+            repository.saveDailyThought(
+                day = todayKey,
+                question = dailyThoughtEntry?.title.orEmpty().ifBlank { "今天是否思考了一个重要的问题？" },
+                answer = answer,
+                rewards = rewards,
+            )
+        },
         onSaveFitnessGoal = { type, aero, strength, rewardEnabled, rewardPoints ->
             rewards.saveFitnessGoalSettings(
                 exerciseType = type,
@@ -423,6 +430,7 @@ internal fun ReflectionsScreen(
                 markDraftCheckin = day == todayKey,
             ))
         },
+        onSaveTomorrowPlan = { day, text -> repository.saveTomorrowPlan(day, text, rewards) },
         onSaveDailyCheckin = onSaveDailyCheckin,
         onSnoozeReminder = onSnoozeReminder,
         onAddTopic = { draft -> repository.saveTopic(draft) },
@@ -449,8 +457,8 @@ internal fun ReflectionsScreenContent(
     todayKey: String,
     fitnessGoal: com.self.phonetodo.model.FitnessGoalSettings = com.self.phonetodo.model.FitnessGoalSettings(),
     pointsRules: PointsRules = PointsRules(),
-    dailyThoughtCompleted: Boolean = false,
-    onConfirmDailyThought: () -> Unit = {},
+    dailyThoughtAnswer: String? = null,
+    onSaveDailyThought: (String) -> Unit = {},
     onSaveFitnessGoal: (
         exerciseType: com.self.phonetodo.model.FitnessExerciseType,
         weeklyAerobicMinutes: Int,
@@ -470,6 +478,7 @@ internal fun ReflectionsScreenContent(
     focusSummary: @Composable (String) -> Unit = {},
     setTime: (String?) -> Unit,
     onSaveReflection: (topicId: String, day: String, content: String) -> Unit,
+    onSaveTomorrowPlan: (day: String, text: String) -> Unit = { _, _ -> },
     onSaveDailyCheckin: (day: String, breathSeverity: Int?, aerobicMinutes: Int?, anaerobicMinutes: Int?, exerciseItems: String, strengthDone: Boolean?, markCompleted: Boolean) -> Unit = { _, _, _, _, _, _, _ -> },
     onSnoozeReminder: () -> Unit = {},
     onAddTopic: (ReflectionTopic) -> Unit,
@@ -538,6 +547,17 @@ internal fun ReflectionsScreenContent(
     val isFutureDay = PlannerEngine.parseDayKey(dayKey).isAfter(todayDate)
     val isToday = editingDay == todayKey
     val savedCheckin = remember(data, editingDay) { data.activeDailyCheckin(editingDay) }
+    val savedTomorrowPlan = remember(data, editingDay) {
+        data.activeEntries()
+            .filter { it.dateKey == editingDay && it.topicId == null && !it.id.startsWith("daily-thought:") && it.tomorrowOneThing.isNotBlank() }
+            .maxByOrNull { it.updatedAt }
+    }
+    var tomorrowPlanDraft by remember(editingDay) { mutableStateOf(savedTomorrowPlan?.tomorrowOneThing.orEmpty()) }
+    LaunchedEffect(savedTomorrowPlan?.updatedAt, editingDay) {
+        if (savedTomorrowPlan?.tomorrowOneThing != tomorrowPlanDraft) {
+            tomorrowPlanDraft = savedTomorrowPlan?.tomorrowOneThing.orEmpty()
+        }
+    }
     val isDayCompleted = remember(data, editingDay) { isReflectionCompleted(data, editingDay) }
     val reminderEnabled = remember(data) { effectiveReflectionReminderTime(data) != null }
 
@@ -631,10 +651,43 @@ internal fun ReflectionsScreenContent(
                 DailyThoughtCard(
                     question = dailyThoughtQuestion,
                     points = pointsRules.dailyThought.points,
-                    completed = dailyThoughtCompleted,
+                    answer = dailyThoughtAnswer,
                     enabled = pointsRules.dailyThought.enabled,
-                    onConfirmThought = onConfirmDailyThought,
+                    onAnswer = onSaveDailyThought,
                 )
+            }
+        }
+        if (!isFutureDay) {
+            item(key = "tomorrow-plan:$editingDay") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = studio.surfaceSubtle,
+                    border = BorderStroke(0.5.dp, colors.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("明天计划", style = MaterialTheme.typography.titleSmall)
+                        OutlinedTextField(
+                            value = tomorrowPlanDraft,
+                            onValueChange = { tomorrowPlanDraft = it },
+                            readOnly = !isToday,
+                            placeholder = { Text("写下明天最重要的一件事…") },
+                            colors = warmStudioTextFieldColors(),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().keepEditorVisible().onFocusChanged {
+                                if (!it.isFocused && isToday && tomorrowPlanDraft.isNotBlank()) {
+                                    onSaveTomorrowPlan(editingDay, tomorrowPlanDraft)
+                                }
+                            },
+                            minLines = 1,
+                            maxLines = 3,
+                        )
+                        Text("填写后按积分规则记入一次明日计划奖励", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                    }
+                }
             }
         }
         item(key = "controls_row") {
@@ -948,6 +1001,7 @@ internal fun ReflectionsScreenContent(
                     entry = selectedDay.latest[topic.id],
                     drafts = drafts,
                     readOnly = isFutureDay,
+                    reflectionPoints = pointsRules.reflection.points.takeIf { pointsRules.reflection.enabled },
                     save = { content -> onSaveReflection(topic.id, editingDay, content) },
                 )
             }
@@ -1013,8 +1067,6 @@ internal fun ReflectionsScreenContent(
         val isNew = topic.id.isEmpty()
         var name by remember(topic.id) { mutableStateOf(topic.name) }
         var prompt by remember(topic.id) { mutableStateOf(topic.prompt) }
-        var points by remember(topic.id) { mutableStateOf(topic.points.toString()) }
-        val parsedPoints = parsePointsInput(points)
         WarmStudioAlertDialog(
             onDismissRequest = { editing = null },
             title = { Text(if (isNew) "新建反思主题" else "编辑反思主题", style = MaterialTheme.typography.titleMedium) },
@@ -1040,25 +1092,28 @@ internal fun ReflectionsScreenContent(
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    PointsField(points, { points = it })
+                    Text(
+                        "完成反思的积分统一在「积分机制」中设置",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = name.isNotBlank() && parsedPoints != null,
+                    enabled = name.isNotBlank(),
                     onClick = {
-                        val pts = parsePointsInput(points) ?: return@TextButton
                         if (isNew) {
                             onAddTopic(
                                 topic.copy(
                                     id = UUID.randomUUID().toString(),
                                     name = name.trim(),
                                     prompt = prompt.trim(),
-                                    points = pts,
+                                    points = 0,
                                 ),
                             )
                         } else {
-                            onUpdateTopic(topic, name, prompt, pts)
+                            onUpdateTopic(topic, name, prompt, topic.points)
                         }
                         editing = null
                     },

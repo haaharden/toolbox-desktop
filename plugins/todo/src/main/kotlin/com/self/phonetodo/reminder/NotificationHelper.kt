@@ -293,6 +293,13 @@ object NotificationHelper {
             append(" · X ${current.xOpens} 次/${current.xMinutes} 分 · 哔哩 ${current.bilibiliOpens} 次/${current.bilibiliMinutes} 分")
             append(" · 跨端合计 ${current.crossDeviceMinutes} 分")
             append(" · 较上周专注 ${signed(delta.focusMinutes)} 分")
+            append(" · 反思 ${signed(delta.reflectionCount)} 次")
+            append(" · 运动 ${signed(delta.exerciseMinutes)} 分")
+            append(" · 久坐恢复 ${signed(delta.sedentaryRecoveries)} 次")
+            append(" · 启动 ${signed(delta.procrastinationStarts)} 次")
+            append(" · 手机解锁 ${signed(delta.phoneUnlocks)} 次")
+            append(" · X ${signed(delta.xOpens)} 次/${signed(delta.xMinutes)} 分 · 哔哩 ${signed(delta.bilibiliOpens)} 次/${signed(delta.bilibiliMinutes)} 分")
+            append(" · 跨端合计 ${signed(delta.crossDeviceMinutes)} 分")
         }
         val posted = postDaily(
             appCtx,

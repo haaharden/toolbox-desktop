@@ -20,9 +20,9 @@ import androidx.compose.ui.unit.dp
 internal fun DailyThoughtCard(
     question: String,
     points: Int,
-    completed: Boolean,
+    answer: String?,
     enabled: Boolean,
-    onConfirmThought: () -> Unit,
+    onAnswer: (String) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
@@ -38,14 +38,24 @@ internal fun DailyThoughtCard(
         ) {
             Text("每日思考", style = MaterialTheme.typography.titleSmall)
             Text(question, style = MaterialTheme.typography.bodyMedium)
-            when {
-                completed -> Text("今天已确认思考", style = MaterialTheme.typography.labelMedium, color = colors.primary)
-                !enabled -> Text("每日思考奖励已关闭", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-                else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onConfirmThought) {
-                        Text("是，我思考了${if (points > 0) " · +$points 分" else ""}")
-                    }
-                    TextButton(onClick = {}) { Text("否 / 跳过") }
+            if (!enabled) {
+                Text("每日思考奖励已关闭", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+            } else {
+                if (answer != null) {
+                    Text(
+                        text = when (answer) {
+                            "yes" -> "已确认思考 · +$points 分"
+                            "no" -> "已记录：今天没有思考"
+                            else -> "已跳过今日问题"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (answer == "yes") colors.primary else colors.onSurfaceVariant,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { onAnswer("yes") }) { Text("是${if (points > 0) " · +$points 分" else ""}") }
+                    TextButton(onClick = { onAnswer("no") }) { Text("否") }
+                    TextButton(onClick = { onAnswer("skip") }) { Text("跳过") }
                 }
             }
         }

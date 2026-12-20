@@ -663,6 +663,7 @@ class RewardRepository internal constructor(private val dataDir: File) {
         affirmed: Boolean,
         nowMs: Long = System.currentTimeMillis(),
     ): RewardGrantResult = if (!affirmed) {
+        revokePointsSource(com.self.phonetodo.domain.PointsRuleKeys.dailyThought(dayKey), nowMs)
         RewardGrantResult(0, emptyList())
     } else {
         awardPointsRule(
@@ -674,6 +675,13 @@ class RewardRepository internal constructor(private val dataDir: File) {
             nowMs = nowMs,
         )
     }
+
+    /** Revoke a single stable behavior source while keeping its history. */
+    fun revokePointsSource(sourceKey: String, nowMs: Long = System.currentTimeMillis()): Int =
+        revokeEntries(
+            data.value.activeLedger().filter { it.sourceKey == sourceKey }.map { it.id },
+            nowMs,
+        )
 
     fun awardReflection(
         dayKey: String,
