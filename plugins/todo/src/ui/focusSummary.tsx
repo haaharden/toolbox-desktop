@@ -14,13 +14,13 @@ export function FocusSummary({state, date}: { state: Snapshot; date:string }) {
     <div className="mt-2 grid min-w-0 gap-1 text-[var(--tb-muted)]">
       <span>专注 {duration(report.focus)} · 娱乐 {duration(report.metric('funSec').value)} · 解锁 {report.metric('unlocks').value ?? '—'} 次</span>
       <span>前 7 天日均 · 专注 {duration(focus)} · 娱乐 {duration(fun)} · 解锁 {unlocks ?? '—'} 次</span>
-      <span>{report.peak ? '娱乐最集中的时段为 '+report.peak.label : '没有可判断的分心时段'}。缺少完整记录的指标不作比较。</span>
+      {report.peak && <span>娱乐高峰 {report.peak.label}</span>}
       {reviews.map(r => <article key={r.id} className="grid gap-1 pt-2 text-[var(--tb-text)] [overflow-wrap:anywhere]">
         <strong className="flex items-center gap-1"><Icon name="spark" />{r.id.startsWith('daily:') ? 'AI 每日总结' : 'AI 每周复盘'}</strong>
         <p className={muted}>{r.summary}</p>
         {r.suggestions.map((s,i) => <span key={i}>{i+1}. {s}</span>)}
       </article>)}
-      {!reviews.length && <span>{state.settings.focusLocal.ai ? '尚无 AI 回填。完整日结束后由个人 AI 管家生成。' : 'AI 复盘未开启'}</span>}
+      {!reviews.length && <span>{state.settings.focusLocal.ai ? '暂无 AI 复盘' : 'AI 复盘未开启'}</span>}
     </div>
   </details>
 }

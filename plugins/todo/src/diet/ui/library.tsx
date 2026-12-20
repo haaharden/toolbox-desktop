@@ -182,7 +182,7 @@ export function Library({ guide, section, invoke, toast, record, editRecipe, cop
       {q || favorites || category || ingredients.length ? <>
         没有匹配的{group}
         <Button onClick={() => { setQuery(''); setCategory(''); setIngredients([]); setFavorites(false) }}>清除筛选</Button>
-      </> : '还没有' + group + '，点击上方按钮新增。'}
+      </> : '暂无' + group}
     </div>}
     <div className="min-w-0 overflow-hidden rounded-xl bg-[var(--tb-surface)]">
       {recipes.map(r => <div className={entry} key={r.id}>

@@ -34,6 +34,17 @@ export function isoWeekKey(date: string): string {
   const weekNo = Math.ceil((((utc.getTime() - yearStart.getTime()) / dayMs) + 1) / 7)
   return `${utc.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`
 }
+export function isoWeekStart(weekKey: string): string | null {
+  const match = /^(\d{4})-W(0[1-9]|[1-4]\d|5[0-3])$/.exec(weekKey)
+  if (!match) return null
+  const year = Number(match[1])
+  const week = Number(match[2])
+  const jan4 = new Date(Date.UTC(year, 0, 4))
+  const jan4Day = jan4.getUTCDay() || 7
+  const monday = new Date(jan4.getTime() + (week - 1) * 7 * dayMs - (jan4Day - 1) * dayMs)
+  const key = isoDay(monday.getTime())
+  return isoWeekKey(key) === weekKey ? key : null
+}
 const weekday = (date: string) => new Date(dayEpoch(date)).getUTCDay()
 const weekdayOffset = (date: string) => (weekday(date) + 6) % 7
 const monthIndex = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1

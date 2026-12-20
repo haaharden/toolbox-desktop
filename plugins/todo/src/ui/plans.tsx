@@ -481,7 +481,6 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
           <span>草稿池 · {unmounted.length}</span>
           <Icon name="chevron" className={showDraftPool || unmounted.length > 0 ? 'size-3 rotate-90' : 'size-3'} />
         </button>
-        <span>拖拽条目可跨栏移动 · 点击备注展开全文</span>
       </div>
 
       {(showDraftPool || unmounted.length > 0) && <div className="grid min-w-0 gap-2">

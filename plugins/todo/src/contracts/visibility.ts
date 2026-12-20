@@ -1,4 +1,4 @@
-import { focusDocument } from '../model'
+import { decodeDocument, focusDocument } from '../model'
 import { lastRound } from './focus'
 import type { Documents, Plan, Snapshot } from '../model'
 
@@ -76,7 +76,7 @@ export function visibleState(state: Snapshot, hidden: ReturnType<typeof hiddenId
   return {
     ...state,
     settings: work ? { ...state.settings, focusLocal: { ...state.settings.focusLocal, paid: [], ai: false, lastResult: safeResult },
-      focusTracker: { ...state.settings.focusTracker, pointsPerMinute: 0, settledDays: [] } } : state.settings,
+      focusTracker: { ...state.settings.focusTracker, pointsPerMinute: 0, settledDays: [] }, pointsLocal: undefined } : state.settings,
     canUndo: state.canUndo && !(undoId && hidden.todos.has(undoId)),
     docs: {
       ...docs,
@@ -91,7 +91,7 @@ export function visibleState(state: Snapshot, hidden: ReturnType<typeof hiddenId
       },
       thoughts: { version: 1, thoughts: [] },
       journals: work ? { version: 1, entries: [], reflectionTopics: [], dailyCheckins: [], reflectionReminderTime: null, reflectionReminderUpdatedAt: 0 } : docs.journals,
-      rewards: work ? { version: 1, rules: [], ledger: [], rewards: [], settledUsageDays: [] }
+      rewards: work ? decodeDocument('rewards', {})
         : personalRewards(docs.rewards, { todos: visibleTodos, plans, habits }, hidden),
     },
     dueAlerts: {

@@ -554,9 +554,9 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
               <span className="text-[14px] font-semibold text-[var(--tb-text)]">
                 {todayDoneCount > 0 ? '今日待办已清空' : '今日暂无待办'}
               </span>
-              <span className="text-[12.5px] text-[var(--tb-muted)]">
-                {todayDoneCount > 0 ? `已完成 ${todayDoneCount} 项，按 N 随时补充或查看所有待办。` : '按 N 快速添加，或从所有待办里挑几项移到今天。'}
-              </span>
+              {todayDoneCount > 0 && <span className="text-[12.5px] text-[var(--tb-muted)]">
+                已完成 {todayDoneCount} 项
+              </span>}
             </div>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
@@ -654,7 +654,6 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
       {!sections.size ? <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-4 shadow-[var(--tb-shadow-sm)]">
         <div className="grid gap-0.5">
           <span className="text-[14px] font-semibold text-[var(--tb-text)]">这段时间还没有待办</span>
-          <span className="text-[12.5px] text-[var(--tb-muted)]">点击「添加」或按 N 安排新任务。</span>
         </div>
         <Button tone="neutral" className="!min-h-7 !px-2.5 !text-[12px]" onClick={openComposer}><Icon name="plus" className="size-3.5" />添加待办</Button>
       </div> : <div data-task-sections className="grid min-w-0 gap-3.5">

@@ -628,7 +628,8 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
         <div role="status" className="pointer-events-none fixed bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-elevated)] px-3 py-1.5 text-[12px] text-[var(--tb-muted)] shadow-[var(--tb-shadow-sm)]">
           {moveNotice.message}
         </div>}
-      {state && domain === 'meals' && <Meals request={photoRequest} onHandled={handledPhoto} invoke={invoke} onEvent={onEvent} toast={toast} />}
+      {state && domain === 'meals' && <Meals request={photoRequest} onHandled={handledPhoto} invoke={invoke} onEvent={onEvent} toast={toast}
+        mealReward={state.docs.rewards.mealReward} call={call} />}
       {state && domain === 'reflections' && <Reflections {...{ state, call, toast }} focusTodayTick={reflectionFocusTick} open={setEditor} />}
       {state && domain === 'thinking' && <Thinking {...{ state, call, toast }} open={setEditor} selected={thoughtSelected} onSelect={setThoughtSelected} />}
       {state && domain === 'articles' && <Articles invoke={invoke} onEvent={onEvent} toast={toast} />}

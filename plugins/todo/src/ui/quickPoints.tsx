@@ -70,7 +70,7 @@ export function QuickPoints({ state, call, open, toast, manageRules }: ViewProps
     {rules.length > 0 ? <div className="grid min-w-0 grid-cols-2 gap-2">
       {rules.map(rule => <RuleButton key={rule.id} {...{ rule, call, toast }} />)}
     </div> : <p className="m-0 rounded-[9px] border border-dashed border-[var(--tb-border-strong)] bg-[var(--tb-surface-subtle)] px-3 py-2 text-[12px] text-[var(--tb-muted)]">
-      暂无快捷规则，可点右上角「+ 自定义」直接记分或添加规则。
+      暂无快捷规则
     </p>}
   </section>
 }

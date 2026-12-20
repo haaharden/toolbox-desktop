@@ -64,7 +64,7 @@ function TodoDetail({ task, state, call, open, onClose, openDrawer }: {
     {!task.parentId && <div className="rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5">
       <Section title="子任务" count={children.length} actions={<Button tone="quiet" className={quiet} onClick={() => open({ type: 'todo', parent: task.id, date: task.planTarget ?? state.today })}>
         <Icon name="plus" />添加子任务</Button>}>
-        {children.length === 0 ? <p className="m-0 text-[12.5px] text-[var(--tb-subtle)]">还没有子任务，可按步骤拆分。</p>
+        {children.length === 0 ? <p className="m-0 text-[12.5px] text-[var(--tb-subtle)]">暂无子任务</p>
           : <div className={dividers}>{children.map(child => <div key={child.id} className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 py-2.5">
           <Checkbox aria-label={'完成 ' + child.text} checked={child.done} onChange={e => { void call('toggleTodo', { id: child.id, done: e.currentTarget.checked }).catch(() => {}) }} />
           <button type="button" onClick={() => openDrawer({ kind: 'todo', id: child.id })} className={'min-w-[min(6rem,100%)] flex-1 cursor-pointer border-0 bg-transparent p-0 text-left text-[13.5px] [overflow-wrap:anywhere] ' + (child.done ? 'text-[var(--tb-muted)]' : 'text-[var(--tb-text)]')}><Strike done={child.done}>{child.text}</Strike></button>
@@ -182,7 +182,7 @@ function PlanDetail({ plan, plans, period, placement, call, onClose, allowGroup 
       <Section title="里程碑" count={milestones.length} actions={<Button tone="quiet" className={quiet} onClick={() => {
         setMilestones(rows => [...rows, { id: crypto.randomUUID(), title: '', done: false }])
       }}><Icon name="plus" />添加里程碑</Button>}>
-        {milestones.length === 0 ? <p className="m-0 text-[12.5px] text-[var(--tb-subtle)]">添加关键节点，跟踪推进进度。</p>
+        {milestones.length === 0 ? <p className="m-0 text-[12.5px] text-[var(--tb-subtle)]">暂无里程碑</p>
           : <div className="grid min-w-0 gap-2">{milestones.map((row, index) => <div key={row.id} className="flex min-w-0 items-center gap-2">
           <Checkbox aria-label={'完成里程碑 ' + (index + 1)} checked={row.done} onChange={e => change(row.id, { done: e.currentTarget.checked })} />
           <Input aria-label={'里程碑 ' + (index + 1)} value={row.title} placeholder="里程碑名称" className="min-w-0 flex-1 !bg-[var(--tb-surface)]" onChange={e => change(row.id, { title: e.currentTarget.value })} />

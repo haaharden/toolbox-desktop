@@ -3,7 +3,7 @@
   "name": "待办与规划",
   "shortLabel": "待办",
   "description": "管理待办与规划，支持跨端同步。",
-  "version": "0.1.36",
+  "version": "0.1.37",
   "minHostApi": 1,
   "icon": "check-square",
   "accentColor": "#14b8a6",

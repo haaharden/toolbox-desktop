@@ -20,6 +20,9 @@ function createServices(ctx: PluginHostContext) {
   const reminders = new MealReminders(ctx, join(ctx.dataDir, 'meals', 'photo-local.json'), () => meals.list(), () => todo.workOnly)
   todo.onWorkMode = work => work ? reminders.cancel() : reminders.refresh()
   meals.onChange = () => reminders.refresh()
+  meals.onMealCreated = meal => todo.onMealCreated(meal)
+  meals.onMealDeleted = mealId => todo.onMealDeleted(mealId)
+  meals.onMealsSynced = records => todo.onMealsSynced(records)
   meals.canAttach = token => reminders.canAttach(token)
   const articles = new ArticleStore(ctx, join(ctx.dataDir, 'articles'), fetch, webhook)
   function privateRead<T>(run: () => T, all = false) {

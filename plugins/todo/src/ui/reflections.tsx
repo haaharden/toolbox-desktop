@@ -601,7 +601,6 @@ export function Reflections({ state, call, open, toast, focusTodayTick = 0 }: Vi
       {!shownTopics.length && !missing.length ? <div className="flex min-w-0 flex-wrap items-center justify-between gap-4 px-5 py-7">
         <div className="grid gap-1">
           <h3 className="m-0 font-[family-name:var(--tb-display)] text-[15px] font-semibold text-[var(--tb-text)]">开始每日反思</h3>
-          <p className={muted + ' !text-[12.5px]'}>新建一个反思主题（如饮食、运动、工作流），每天花几分钟沉淀经验。</p>
         </div>
         <Button tone="primary" onClick={() => open({ type: 'topic' })}><Icon name="plus" />新建主题</Button>
       </div> : <div className="min-w-0 [&>*+*]:border-0 [&>*+*]:border-t [&>*+*]:border-solid [&>*+*]:border-[var(--tb-border-subtle)]">
@@ -635,7 +634,7 @@ export function Reflections({ state, call, open, toast, focusTodayTick = 0 }: Vi
             >
               <span className="flex min-w-0 items-center gap-1.5 font-medium">
                 <Icon name="alert" className="size-3.5 shrink-0 text-[var(--tb-warm)]" />
-                <span>还有 {topics.length} 个固定反思题未填，请先填写任意一题后再完成（口气与运动草稿已保留）。</span>
+                <span>还有 {topics.length} 题未填（草稿已保存）。</span>
               </span>
               <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                 <Button
@@ -654,7 +653,7 @@ export function Reflections({ state, call, open, toast, focusTodayTick = 0 }: Vi
                   className="!min-h-7 !rounded-[7px] !px-2 !text-[12px]"
                   onClick={() => void handleCompleteToday(true)}
                 >
-                  今天跳过固定题，直接完成
+                  跳过并完成
                 </Button>
               </div>
             </div>
@@ -670,7 +669,7 @@ export function Reflections({ state, call, open, toast, focusTodayTick = 0 }: Vi
                     : 'bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]')}
               >
                 <Icon name={todayCompleted ? 'check' : 'clock'} className="size-3.5" />
-                {todayCompleted ? '今日反思已完成（可随时修改）' : '今日反思待完成'}
+                {todayCompleted ? '已完成' : '今日反思待完成'}
               </span>
               {topics.length > 0 && (
                 <span

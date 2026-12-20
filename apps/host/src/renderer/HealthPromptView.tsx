@@ -73,7 +73,7 @@ export function HealthPromptView() {
             <div className="h-full rounded-full bg-[var(--tb-success)] transition-[width] duration-200" style={{ width: `${pct}%` }} />
           </div>
           <p className="m-0 text-[12.5px] leading-relaxed text-[var(--tb-muted)]">
-            离开屏幕，起身走动、活动肩颈并远眺片刻。倒计时结束后会自动提示。
+            起身活动并远眺，结束后自动提示。
           </p>
         </div>
         <div className="flex items-center justify-end gap-2">
@@ -105,9 +105,6 @@ export function HealthPromptView() {
           <h1 data-health-title className="m-0 font-[family-name:var(--tb-display)] text-[17px] leading-snug font-semibold text-[var(--tb-text)]">
             3 分钟休息完成，可以继续了
           </h1>
-          <p className="m-0 text-[12.5px] leading-relaxed text-[var(--tb-muted)]">
-            点击下方按钮将重新开始本轮久坐计时。
-          </p>
         </div>
         <div className="flex items-center justify-end gap-2">
           <Button
@@ -140,7 +137,7 @@ export function HealthPromptView() {
             已连续使用电脑约 {minutes} 分钟
           </h1>
           <p className="m-0 text-[12.5px] leading-relaxed text-[var(--tb-muted)]">
-            起来走动几步、喝口水或拉伸一下，让身体保持轻快。
+            起身活动或喝口水。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -177,8 +174,8 @@ export function HealthPromptView() {
   }
 
   const subtitle = state.totalCount > 0 && state.pendingCount > 0
-    ? `今天还有 ${state.pendingCount} 个反思主题待完成，点击直接进入今日反思。`
-    : '花几分钟完成今天的反思与日常记录，点击直接进入今日表单。'
+    ? `还有 ${state.pendingCount} 个主题待完成`
+    : '今日尚未完成'
   return (
     <main
       data-health-prompt="reflection"

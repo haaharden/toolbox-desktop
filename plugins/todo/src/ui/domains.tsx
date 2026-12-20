@@ -4,6 +4,7 @@ import { Button, Card, Checkbox, IconButton, Input, pressFeedback, SegmentTrack,
 import { live } from '../model'
 import type { Thought } from '../model'
 import { manualPointRules, rewardBalance } from '../points'
+import { AutoPointsCard } from './autoPoints'
 import { Balance } from './Balance'
 import { Icon } from './icons'
 import { dividers, localDateTime, muted, PointBadge, quiet, reveal, Section, signedPoints } from './shared'
@@ -32,7 +33,7 @@ function renderInlineMarkdown(line: string): ReactNode[] {
 
 function MarkdownPreview({ content }: { content: string }) {
   const lines = content.split(/\r?\n/)
-  if (!content.trim()) return <p className={muted + ' px-5 py-4 @min-[700px]/workspace:px-6 @min-[700px]/workspace:py-5'}>正文为空，切回编辑模式开始书写。</p>
+  if (!content.trim()) return <p className={muted + ' px-5 py-4 @min-[700px]/workspace:px-6 @min-[700px]/workspace:py-5'}>暂无正文</p>
   return <div data-thought-preview className="grid min-w-0 gap-2.5 px-5 py-4 text-[15px] leading-[1.8] text-[var(--tb-text)] [overflow-wrap:anywhere] @min-[700px]/workspace:px-6 @min-[700px]/workspace:py-5">
     {lines.map((line, index) => {
       const trimmed = line.trim()
@@ -226,7 +227,7 @@ function ThoughtDetail({ item, call, open, activeBlockIndex, appendSubRef }: {
           </div>
         })}
       </div>
-      : <Textarea aria-label="思考正文" value={writing.value.content} autoGrow rows={16} maxHeight={760} placeholder="把一件事慢慢想清楚… 点击左侧栏「+ 子主题」可随时拆分成独立子主题框。"
+      : <Textarea aria-label="思考正文" value={writing.value.content} autoGrow rows={16} maxHeight={760} placeholder="记录思考…"
         className="block w-full min-w-0 !rounded-none !border-0 !bg-transparent !px-5 !py-4 !text-[15px] !leading-[1.8] !shadow-none !ring-0 focus:!border-transparent focus:!bg-transparent @min-[700px]/workspace:!px-6 @min-[700px]/workspace:!py-5"
         onChange={event => writing.change({ content: event.currentTarget.value })}
         onBlur={() => { void writing.flush() }} />}
@@ -396,8 +397,7 @@ export function Thinking({ state, call, open, toast, selected, onSelect }: ViewP
           <Icon name="thinking" className="size-4.5" />
         </div>
         <div className="grid gap-0.5">
-          <h2 className="m-0 font-[family-name:var(--tb-display)] text-[15px] font-semibold text-[var(--tb-text)]">留出安静的一页</h2>
-          <p className={muted + ' !text-[12.5px]'}>新建一个主题，用来沉淀长期思考、读书笔记或个人手册。</p>
+          <h2 className="m-0 font-[family-name:var(--tb-display)] text-[15px] font-semibold text-[var(--tb-text)]">暂无思考主题</h2>
         </div>
       </div>
       <Button tone="primary" onClick={() => open({ type: 'thought' })}><Icon name="plus" />新建主题</Button>
@@ -425,7 +425,7 @@ export function Thinking({ state, call, open, toast, selected, onSelect }: ViewP
       </form>
 
       {openQuestions.length === 0 ? (
-        <p className={muted + ' m-0 px-4 py-4 text-[13px]'}>暂无待思考的问题，脑海里冒出想深入琢磨的问题可以先记在这里。</p>
+        <p className={muted + ' m-0 px-4 py-4 text-[13px]'}>暂无待思考问题</p>
       ) : (
         <div className="divide-y divide-[var(--tb-border-subtle)]">
           {openQuestions.map(q => {
@@ -602,11 +602,16 @@ export function Points({ state, call, open, toast }: ViewProps) {
               </span>}
             </div>
           </div>
-          <p className="m-0 text-[12.5px] leading-[1.55] text-[var(--tb-muted)]">
-            待办、规划和反思按自定义分值入账。新专注按当日累计结算，可在专注页调整上限。
-          </p>
         </div>
       </Card>
+
+      <AutoPointsCard
+        mealReward={state.docs.rewards.mealReward}
+        fitnessGoal={state.docs.rewards.fitnessGoal}
+        settledWeeks={state.docs.rewards.settledFitnessWeeks}
+        call={call}
+        toast={toast}
+      />
 
       <Card className="min-w-0">
         <Section title="快捷扣分与手动记分" count={actions.length} actions={<Button tone="quiet" className={quiet} onClick={() => open({ type: 'rule' })}><Icon name="plus" />新增扣分/加分项</Button>}>
@@ -641,7 +646,7 @@ export function Points({ state, call, open, toast }: ViewProps) {
 
       <Card className="min-w-0">
         <Section title="奖励兑换" count={catalog.length} actions={<Button tone="quiet" className={quiet} onClick={() => open({ type: 'reward' })}><Icon name="plus" />新建奖励</Button>}>
-          {!catalog.length && <p className={muted}>添加一项想用积分犒劳自己的奖励。</p>}
+          {!catalog.length && <p className={muted}>暂无奖励</p>}
           <div className="grid min-w-0 gap-3 @min-[540px]/workspace:grid-cols-2">
             {catalog.map(item => {
               const affordable = balance >= item.cost

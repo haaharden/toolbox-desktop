@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { decodeDocument, documentKeys } from '../plugins/todo/src/model'
+import { decodeDocument, defaultFitnessGoal, defaultMealReward, documentKeys } from '../plugins/todo/src/model'
 import type { DocumentKey, Documents } from '../plugins/todo/src/model'
 import { canonical, equivalentForUpload, forCloud, merge, preserveLocalFold } from '../plugins/todo/src/main/merge'
 import { rewardBalance } from '../plugins/todo/src/main/rewards'
@@ -43,7 +43,7 @@ function expand(fixture: Fixture, key: keyof MergeCase) {
 }
 
 describe('shared mobile/Desktop Todo goldens', () => {
-  it('runs all ten checked-in JSON fixtures', () => expect(names).toHaveLength(10))
+  it('runs all eleven checked-in JSON fixtures', () => expect(names).toHaveLength(11))
   it.each(names)('%s', name => {
     const fixture: Fixture = JSON.parse(readFileSync(new URL(name, directory), 'utf8'))
     const now = fixture.nowMs
@@ -64,6 +64,18 @@ describe('shared mobile/Desktop Todo goldens', () => {
       for (const reminderCase of fixture.reflectionReminderCases ?? []) check('journals', reminderCase, now)
     } else if (name === 'thought-journal-merge.json') {
       for (const key of ['thoughts', 'journals'] as const) check(key, fixture[key], now)
+    } else if (name === 'meal-fitness-points.json') {
+      const mf = JSON.parse(readFileSync(new URL(name, directory), 'utf8'))
+      const legacy = decodeDocument('rewards', mf.legacyCompatibility.input)
+      expect(legacy.mealReward ?? defaultMealReward()).toEqual(mf.legacyCompatibility.expectedMealReward)
+      expect(legacy.fitnessGoal ?? defaultFitnessGoal()).toEqual(mf.legacyCompatibility.expectedFitnessGoal)
+      expect(legacy.settledFitnessWeeks ?? []).toEqual(mf.legacyCompatibility.expectedSettledFitnessWeeks)
+      check('rewards', mf.mergeCase, now)
+      expect(rewardBalance(merge('rewards', mf.mergeCase.left, mf.mergeCase.right, now))).toBe(mf.mergeCase.expectedBalance)
+      const clamped = decodeDocument('rewards', mf.boundaryClampCase.input)
+      expect(clamped.mealReward?.points).toBe(mf.boundaryClampCase.expectedMealPoints)
+      expect(clamped.fitnessGoal).toEqual(mf.boundaryClampCase.expectedFitnessGoal)
+      expect(clamped.settledFitnessWeeks).toEqual(mf.boundaryClampCase.expectedSettledFitnessWeeks)
     } else if (name === 'reward-ledger-cap.json') {
       const [left, right, expected] = (['left', 'right', 'expected'] as const).map(key => expand(fixture, key))
       check('rewards', { left, right, expected }, now)

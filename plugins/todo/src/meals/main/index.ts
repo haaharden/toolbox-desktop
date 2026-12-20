@@ -59,6 +59,9 @@ export class MealStore {
   private stopped = false
   private readonly file: string
   onChange?: () => void
+  onMealCreated?: (meal: Meal) => Promise<void>
+  onMealDeleted?: (mealId: string) => Promise<void>
+  onMealsSynced?: (records: Meal[]) => Promise<void>
   canAttach?: (key: string) => boolean
   private readonly notified = new Set<string>()
   private cache?: { ino: number; mtimeMs: number; size: number; doc: MealData; body: string }
@@ -211,6 +214,8 @@ export class MealStore {
   private async edit(value: unknown, remove: boolean) {
     const input = value as Edit
     if (!input || typeof input !== 'object') throw Error('请检查餐次信息')
+    let created: Meal | undefined
+    let deletedId: string | undefined
     const saved = await this.commit(async current => {
       const old = current.records.find(r => active(r) && r.id === input.id)
       if ((remove || input.id !== undefined) && (!old || old.updatedAt !== input.updatedAt))
@@ -220,8 +225,11 @@ export class MealStore {
         if (current.records.some(r => r.id === input.requestId)) return current
       }
       const updatedAt = Math.max(Date.now(), (old?.updatedAt ?? 0) + 1)
-      if (remove && old) return data(current.records.map(r => r.id === old.id ?
-        { ...r, updatedAt, deletedAt: updatedAt, hash: null } : r))
+      if (remove && old) {
+        deletedId = old.id
+        return data(current.records.map(r => r.id === old.id ?
+          { ...r, updatedAt, deletedAt: updatedAt, hash: null } : r))
+      }
 
       const { mealType, capturedAt = Date.now() } = input
       if (typeof mealType !== 'string' || !Object.hasOwn(mealLabels, mealType) || typeof input.note !== 'string' ||
@@ -254,9 +262,13 @@ export class MealStore {
       const dateKey = [time.getFullYear(), pad(time.getMonth() + 1), pad(time.getDate())].join('-')
       const fileStem = (input.card ? 'card-' : '') + mealType + '-' + pad(time.getHours()) + pad(time.getMinutes()) + '-' + id
       const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
-      return data([...current.records, { id, dateKey, mealType, capturedAt, fileStem, hash, note,
-        analysis: null, updatedAt, deletedAt: null, zone }])
+      const record: Meal = { id, dateKey, mealType, capturedAt, fileStem, hash, note,
+        analysis: null, updatedAt, deletedAt: null, zone }
+      created = record
+      return data([...current.records, record])
     })
+    if (deletedId) await this.onMealDeleted?.(deletedId)
+    else if (created) await this.onMealCreated?.(created)
     if (!remove) void this.notifyPending(saved.records)
   }
 
@@ -300,6 +312,7 @@ export class MealStore {
           if (JSON.stringify(current) !== JSON.stringify(decode(before))) throw Error('同步期间餐次已更改，请重试')
           return decode(result)
         }, check)
+        await this.onMealsSynced?.(saved.records)
         void this.notifyPending(saved.records)
         return saved
       },

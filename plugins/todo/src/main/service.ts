@@ -16,7 +16,8 @@ import { DEFAULT_ZONE, documentKeys, live, settingsDecoder, validZone } from '..
 import type { DocumentKey, Documents, Settings, Snapshot, Todo } from '../model'
 import { rewardBalance } from '../points'
 import { canonical, merge } from './merge'
-import { revoke } from './rewards'
+import { awardMealLogged, reconcileDeletedMeals, revoke, revokeMealPoints, settleFitnessWeeks } from './rewards'
+import type { Meal } from '../meals/shared'
 import { lastRound, running } from '../contracts/focus'
 import { importFocusReviews } from './focusReviews'
 import { accountFocus, settleRounds } from './focusRounds'
@@ -99,6 +100,7 @@ export class TodoService {
     await this.change((draft, local, time) => {
       rolloverFocus(draft.rewards, local.focusTracker, time, this.zone)
       accountFocus(draft, local, time)
+      settleFitnessWeeks(draft, local, time, this.zone)
     })
     this.scheduleFocus()
     this.focusHud = this.ctx.window.attachFocusHud?.({
@@ -570,6 +572,34 @@ export class TodoService {
 
   private get managed() { return this.ctx.cloud?.owns('todo') || this.ctx.cloud?.owns('habits') }
 
+  async onMealCreated(meal: Meal) {
+    if (!this.ready || this.stopping) return
+    await this.change((draft, settings, now) => {
+      awardMealLogged(draft, settings, meal, now)
+    }).catch(error => console.warn('Meal points:', errorMessage(error)))
+  }
+
+  async onMealDeleted(mealId: string) {
+    if (!this.ready || this.stopping) return
+    await this.change((draft, settings, now) => {
+      revokeMealPoints(draft, settings, mealId, now)
+    }).catch(error => console.warn('Meal points revoke:', errorMessage(error)))
+  }
+
+  async onMealsSynced(records: Meal[]) {
+    if (!this.ready || this.stopping) return
+    await this.change((draft, settings, now) => {
+      reconcileDeletedMeals(draft, settings, records, now)
+    }).catch(error => console.warn('Meal points sync:', errorMessage(error)))
+  }
+
+  async settleFitnessIfNeeded() {
+    if (!this.ready || this.stopping) return
+    await this.change((draft, settings, now) => {
+      settleFitnessWeeks(draft, settings, now, this.zone)
+    }).catch(error => console.warn('Fitness weekly settle:', errorMessage(error)))
+  }
+
   hostActivity(activity: HostActivity) {
     if (!this.ready || this.stopping) return
     if (activity === 'suspend') {
@@ -578,7 +608,7 @@ export class TodoService {
       clearTimeout(this.reminderTimer)
       return
     }
-    if (activity === 'resume') { this.suspended = false; void this.focusTick(); this.updateFocusGuard(); this.updateSedentary() }
+    if (activity === 'resume') { this.suspended = false; void this.focusTick(); this.updateFocusGuard(); this.updateSedentary(); void this.settleFitnessIfNeeded() }
     if (this.suspended || this.reminderSync) return
     const run = this.managed ? this.ctx.cloud?.sync() : undefined
     if (!run) {
@@ -640,6 +670,7 @@ export class TodoService {
             if (rollover) {
               settings.focusTracker = structuredClone(settings.focusTracker)
               rolloverFocus(docs.rewards, settings.focusTracker, now, this.zone)
+              settleFitnessWeeks(docs, settings, now, this.zone)
             }
             settings.focusLocal = structuredClone(settings.focusLocal)
             settleRounds(docs, settings, now)

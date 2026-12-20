@@ -5,7 +5,9 @@ import { DietMenuLibrary, DietMinefieldView } from '../../diet/ui'
 import { QuickList, UndoRows } from '../../diet/ui/notices'
 import type { DietView } from '../../diet/shared'
 import { Icon } from '../../ui/icons'
-import { errorText, muted } from '../../ui/shared'
+import { MealRewardButton } from '../../ui/autoPoints'
+import type { MealRewardConfig } from '../../model'
+import { errorText, muted, type Call } from '../../ui/shared'
 import { mealLabels, type Meal } from '../shared'
 import { MealPrompt } from './prompt'
 import { MealDialog, type Entry } from './dialog'
@@ -89,14 +91,16 @@ function WebhookDialog({ invoke, close }: Pick<PluginUIProps, 'invoke'> & { clos
       </div>
       <Input type="password" value={url} disabled={busy} placeholder="粘贴 Orca 自动化卡片上的 Webhook URL"
         aria-label="Webhook URL" onChange={e => setUrl(e.currentTarget.value)} />
-      <p className={'m-0 text-[12.5px] ' + muted}>电脑端同步到新餐照后自动 POST 触发 Orca Bot；已由 Windows DPAPI 加密保存在本机，不会同步到云端。</p>
+      <p className={'m-0 text-[12.5px] ' + muted}>新餐照同步后自动 POST；本机加密保存，不同步云端。</p>
       {message && <div role="status" className="text-[13px] text-[var(--tb-success)]">{message}</div>}
       {error && <div role="alert" className="text-[13px] text-[var(--tb-danger)]">{error}</div>}
     </div>
   </Dialog>
 }
 
-export function Meals({ invoke, onEvent, toast, request, onHandled }: Pick<PluginUIProps, 'invoke' | 'onEvent'> & { toast?: (text: string) => void; request?:string; onHandled?: () => void }) {
+export function Meals({ invoke, onEvent, toast, request, onHandled, mealReward, call }: Pick<PluginUIProps, 'invoke' | 'onEvent'> & {
+  toast?: (text: string) => void; request?: string; onHandled?: () => void; mealReward?: MealRewardConfig; call?: Call
+}) {
   const [tab, setTab] = useState<'log' | 'ingredient' | 'seasoning' | 'recipe' | 'notices' | 'minefield'>('log')
   useEffect(() => { if (request) setTab('log') },[request])
   const [items, setItems] = useState<Meal[]>()
@@ -183,6 +187,7 @@ export function Meals({ invoke, onEvent, toast, request, onHandled }: Pick<Plugi
       </div>
 
       {tab === 'log' && <>
+        {call && <MealRewardButton mealReward={mealReward} call={call} toast={toast} />}
         <Button tone="quiet" data-meal-webhook title="饮食分析 Webhook" aria-label="饮食分析 Webhook" onClick={() => setWebhookOpen(true)}><Icon name="spark" /></Button>
         <Button data-add-meal disabled={day > today || !items} onClick={() => setEntry({ day: selectedDay ?? '', mode: 'edit', candidates:items })}><Icon name="meals" />记饮食</Button>
         <Button tone="warm" data-add-symptom onClick={() => setSymptom(newSymptom(selectedDay ?? ''))}><Icon name="pulse" />记症状</Button>

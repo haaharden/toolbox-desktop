@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { documents, ledgerEntry, live } from '../model'
-import type { Documents, Habit, LedgerEntry, Plan, RewardRule, Todo } from '../model'
+import { computeWeeklyExerciseProgress, weekMondayOf } from '../contracts/dailyCheckins'
+import { addDays, dayKey, isoWeekKey, isoWeekStart } from '../dates'
+import { mealLabels, type Meal } from '../meals/shared'
+import { documents, effectiveFitnessGoal, effectiveMealReward, ledgerEntry, live, normalizeSettledFitnessWeeks } from '../model'
+import type { Documents, Habit, LedgerEntry, Plan, RewardRule, Settings, Todo } from '../model'
 import { rewardBalance } from '../points'
 import { mergeLedger } from './merge'
 import { effectiveTs, monotonicTs } from './timestamps'
@@ -104,4 +107,145 @@ export function redeem(data: Rewards, id: string, day: string, now: number) {
   if (!item || item.cost <= 0) throw new Error('奖励不可用')
   if (rewardBalance(data) < item.cost) throw new Error('余额不足')
   insert(data, { kind: 'redeem', pointsDelta: -item.cost, title: item.name, detail: item.note, rewardItemId: item.id }, day, now)
+}
+
+function recordPaidKey(settings: Settings, bucket: 'paidMeals' | 'paidExercise', key: string) {
+  const prev = settings.pointsLocal?.[bucket] ?? []
+  if (prev.includes(key)) return
+  const next = [...prev, key].sort().slice(-5000)
+  settings.pointsLocal = {
+    paidMeals: bucket === 'paidMeals' ? next : (settings.pointsLocal?.paidMeals ?? []),
+    paidExercise: bucket === 'paidExercise' ? next : (settings.pointsLocal?.paidExercise ?? []),
+  }
+}
+
+export function rememberRevokedPointSource(settings: Settings, row: LedgerEntry | undefined) {
+  const source = row?.sourceKey
+  if (!source) return
+  if (source.startsWith('meal:') && source.endsWith(':log')) {
+    recordPaidKey(settings, 'paidMeals', source)
+  } else if (source.startsWith('fitness-week:')) {
+    const wk = source.slice('fitness-week:'.length).split(':')[0]
+    if (wk && /^\d{4}-W\d{2}$/.test(wk)) recordPaidKey(settings, 'paidExercise', wk)
+  }
+}
+
+export function awardMealLogged(docs: Documents, settings: Settings, meal: Pick<Meal, 'id' | 'dateKey' | 'mealType'>, now: number): boolean {
+  const cfg = effectiveMealReward(docs.rewards)
+  if (!cfg.enabled || cfg.points <= 0) return false
+  const id = 'meal-log:' + meal.id
+  const sourceKey = 'meal:' + meal.id + ':log'
+  if (docs.rewards.ledger.some(row => row.id === id || row.sourceKey === sourceKey)) {
+    recordPaidKey(settings, 'paidMeals', sourceKey)
+    return false
+  }
+  if (settings.pointsLocal?.paidMeals.includes(sourceKey)) return false
+  const entry = ledgerEntry({
+    id,
+    kind: 'earn',
+    pointsDelta: cfg.points,
+    title: '记录饮食 · ' + mealLabels[meal.mealType],
+    detail: '',
+    ruleId: null,
+    rewardItemId: null,
+    dayKey: meal.dateKey,
+    sourceKey,
+    createdAt: now,
+    revokedAt: null,
+  })
+  docs.rewards.ledger = mergeLedger(docs.rewards.ledger, [entry])
+  recordPaidKey(settings, 'paidMeals', sourceKey)
+  return true
+}
+
+export function revokeMealPoints(docs: Documents, settings: Settings, mealId: string, now: number): boolean {
+  const prefix = 'meal:' + mealId + ':'
+  const targets = docs.rewards.ledger.filter(row =>
+    (row.revokedAt === null || (row.sourceKey && row.revokedAt === row.createdAt)) &&
+    row.sourceKey?.startsWith(prefix) === true,
+  )
+  if (!targets.length) return false
+  for (const row of targets) if (row.sourceKey) recordPaidKey(settings, 'paidMeals', row.sourceKey)
+  revoke(docs.rewards, row => row.sourceKey?.startsWith(prefix) === true, now)
+  return true
+}
+
+export function reconcileDeletedMeals(docs: Documents, settings: Settings, records: readonly Pick<Meal, 'id' | 'deletedAt'>[], now: number): number {
+  let count = 0
+  for (const rec of records) {
+    if (rec.deletedAt !== null && revokeMealPoints(docs, settings, rec.id, now)) count++
+  }
+  return count
+}
+
+export function settleFitnessWeeks(docs: Documents, settings: Settings, now: number, zone: string): number {
+  const goal = effectiveFitnessGoal(docs.rewards)
+  if (!goal.weeklyRewardEnabled || goal.weeklyRewardPoints <= 0 || !goal.rewardStartWeek) return 0
+  const today = dayKey(now, zone)
+  const currentWeekKey = isoWeekKey(today)
+  const currentMonday = weekMondayOf(today)
+  const startMonday = isoWeekStart(goal.rewardStartWeek)
+  if (!startMonday) return 0
+  const minMonday = addDays(currentMonday, -104 * 7)
+  const earliestMonday = startMonday > minMonday ? startMonday : minMonday
+  if (earliestMonday >= currentMonday) return 0
+
+  const goalUpdatedWeek = goal.updatedAt > 0 ? isoWeekKey(dayKey(goal.updatedAt, zone)) : null
+  const settledWeeks = new Set<string>()
+  for (const item of docs.rewards.settledFitnessWeeks ?? []) {
+    const wk = item.split('@')[0]
+    if (wk && /^\d{4}-W\d{2}$/.test(wk)) settledWeeks.add(wk)
+  }
+  for (const wk of settings.pointsLocal?.paidExercise ?? []) {
+    const base = wk.split('@')[0]
+    if (base && /^\d{4}-W\d{2}$/.test(base)) settledWeeks.add(base)
+  }
+  for (const row of docs.rewards.ledger) {
+    if (!row.sourceKey?.startsWith('fitness-week:')) continue
+    const wk = row.sourceKey.slice('fitness-week:'.length).split(':')[0]
+    if (wk && /^\d{4}-W\d{2}$/.test(wk)) {
+      settledWeeks.add(wk)
+      recordPaidKey(settings, 'paidExercise', wk)
+    }
+  }
+
+  let awarded = 0
+  const credits: LedgerEntry[] = []
+  const newSettled: string[] = [...(docs.rewards.settledFitnessWeeks ?? [])]
+  for (let monday = earliestMonday; monday < currentMonday; monday = addDays(monday, 7)) {
+    const wk = isoWeekKey(monday)
+    if (wk < goal.rewardStartWeek || wk >= currentWeekKey) continue
+    if (settledWeeks.has(wk)) continue
+    // Modifying the goal after a week ends must never retroactively recalculate it.
+    if (goalUpdatedWeek !== null && goalUpdatedWeek > wk) continue
+    const progress = computeWeeklyExerciseProgress(docs.journals.dailyCheckins, monday, null, goal)
+    if (!progress.goalMet) continue
+    const summary = goal.exerciseType === 'aerobic'
+      ? `有氧 ${progress.aerobicMinutes} 分钟`
+      : goal.exerciseType === 'strength'
+        ? `力量 ${progress.strengthDays} 次`
+        : `有氧 ${progress.aerobicMinutes} 分钟 · 力量 ${progress.strengthDays} 次`
+    credits.push(ledgerEntry({
+      id: `fitness-week:${wk}:v${goal.version}`,
+      kind: 'earn',
+      pointsDelta: goal.weeklyRewardPoints,
+      title: `每周运动目标 · ${wk}`,
+      detail: `${progress.weekStart} 至 ${progress.weekEnd} · ${summary} · 目标 v${goal.version}`,
+      ruleId: null,
+      rewardItemId: null,
+      dayKey: progress.weekEnd,
+      sourceKey: `fitness-week:${wk}`,
+      createdAt: now,
+      revokedAt: null,
+    }))
+    newSettled.push(`${wk}@v${goal.version}`)
+    settledWeeks.add(wk)
+    recordPaidKey(settings, 'paidExercise', wk)
+    awarded += goal.weeklyRewardPoints
+  }
+  if (credits.length) {
+    docs.rewards.ledger = mergeLedger(docs.rewards.ledger, credits)
+    docs.rewards.settledFitnessWeeks = normalizeSettledFitnessWeeks(newSettled)
+  }
+  return awarded
 }

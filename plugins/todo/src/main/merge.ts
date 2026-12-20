@@ -1,4 +1,4 @@
-import { category, dailyCheckin, decodeDocument, habit, journal, ledgerEntry, memo, plan, reflectionTopic, rewardItem, rewardRule, stageFocus, thought, todo } from '../model'
+import { category, dailyCheckin, decodeDocument, defaultFitnessGoal, defaultMealReward, fitnessGoal, habit, journal, ledgerEntry, mealReward, memo, normalizeSettledFitnessWeeks, plan, reflectionTopic, rewardItem, rewardRule, stageFocus, thought, todo } from '../model'
 import type { Decoder, DocumentKey, Documents, Extensions, Habit, LedgerEntry, Plan, Todo } from '../model'
 import { planContentTime } from '../contracts/planMoves'
 import { categoryEffectiveTs, dailyCheckinEffectiveTs, effectiveTs, memoEffectiveTs, todoEffectiveTs } from './timestamps'
@@ -236,6 +236,37 @@ export function mergeFocus(a: Documents['focus'], b: Documents['focus']): Docume
     settings: latestFocus(a.settings, b.settings), reviews: union(a.reviews, b.reviews, latestFocus).sort(idOrder) }
 }
 
+function pickOptionalLww<T extends { updatedAt: number }>(
+  left: T | undefined,
+  right: T | undefined,
+  fallback: () => T,
+  known: (v: T) => T,
+): T | undefined {
+  if (left === undefined && right === undefined) return undefined
+  const a = left ?? fallback()
+  const b = right ?? fallback()
+  return choose(a, b, a.updatedAt - b.updatedAt, known)
+}
+
+function mergeRewards(a: Documents['rewards'], b: Documents['rewards'], now: number): Documents['rewards'] {
+  const mr = pickOptionalLww(a.mealReward, b.mealReward, defaultMealReward, item => mealReward(item, undefined, true))
+  const fg = pickOptionalLww(a.fitnessGoal, b.fitnessGoal, defaultFitnessGoal, item => fitnessGoal(item, undefined, true))
+  const sw = a.settledFitnessWeeks === undefined && b.settledFitnessWeeks === undefined
+    ? undefined
+    : normalizeSettledFitnessWeeks([...(a.settledFitnessWeeks ?? []), ...(b.settledFitnessWeeks ?? [])])
+  const result = {
+    version: 1,
+    rules: recent(union(a.rules, b.rules, lww(rewardRule)), now).sort(oldest),
+    rewards: recent(union(a.rewards, b.rewards, lww(rewardItem)), now).sort(oldest),
+    ledger: mergeLedger(a.ledger, b.ledger),
+    settledUsageDays: [...new Set([...a.settledUsageDays, ...b.settledUsageDays])].sort(compare).slice(-180),
+  } as Documents['rewards']
+  if (mr !== undefined) result.mealReward = mr
+  if (fg !== undefined) result.fitnessGoal = fg
+  if (sw !== undefined) result.settledFitnessWeeks = sw
+  return result
+}
+
 const mergers: { [K in DocumentKey]: (a: Documents[K], b: Documents[K], now: number) => Documents[K] } = {
   focus: mergeFocus,
   todos: mergeTodos,
@@ -248,9 +279,7 @@ const mergers: { [K in DocumentKey]: (a: Documents[K], b: Documents[K], now: num
     dailyCheckins: recent(unionByKey(a.dailyCheckins, b.dailyCheckins, item => item.dateKey, pickDailyCheckin), now)
       .sort((l, r) => compare(r.dateKey, l.dateKey) || idOrder(l, r)),
     ...mergeReflectionReminder(a, b) }),
-  rewards: (a, b, now) => ({ version: 1, rules: recent(union(a.rules, b.rules, lww(rewardRule)), now).sort(oldest),
-    rewards: recent(union(a.rewards, b.rewards, lww(rewardItem)), now).sort(oldest), ledger: mergeLedger(a.ledger, b.ledger),
-    settledUsageDays: [...new Set([...a.settledUsageDays, ...b.settledUsageDays])].sort(compare).slice(-180) }),
+  rewards: mergeRewards,
 }
 
 export function merge<K extends DocumentKey>(key: K, left: unknown, right: unknown, now: number): Documents[K] {

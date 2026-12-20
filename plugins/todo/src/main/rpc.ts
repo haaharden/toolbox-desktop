@@ -3,11 +3,11 @@ import type { DesktopPluginMain } from '@toolbox/sdk'
 import { hiddenIds, personalPlans } from '../contracts/visibility'
 import { movePlan, planColumn, planContentTime, promotePlanChildren, undoPlanMove, type PlanMoveUndo } from '../contracts/planMoves'
 import { parseQuickCapture } from '../capture'
-import { addDays, dayKey, isCarryoverTodo, isClockTime, isDateKey, nextOccurrence, wallParts, wallToEpoch } from '../dates'
-import { boolean, category, enumOf, habit, integer, journal, live, memo, plan, planDone, record, reflectionTopic, reminder, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
+import { addDays, dayKey, isCarryoverTodo, isClockTime, isDateKey, isoWeekKey, nextOccurrence, wallParts, wallToEpoch } from '../dates'
+import { boolean, category, effectiveFitnessGoal, effectiveMealReward, enumOf, exerciseTypes, fitnessGoal, habit, integer, journal, live, mealReward, memo, plan, planDone, record, reflectionTopic, reminder, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
 import type { Decoder, Documents, Extensions, Settings, Todo } from '../model'
 import { canonical } from './merge'
-import { awardPoints, manualEarn, redeem, revoke } from './rewards'
+import { awardPoints, manualEarn, redeem, rememberRevokedPointSource, revoke, settleFitnessWeeks } from './rewards'
 import { roundCommand } from './focusRounds'
 import { running } from '../contracts/focus'
 import { rolloverFocus, stopFocus } from './focus'
@@ -614,6 +614,7 @@ export function handlers(service: TodoService) {
         }
       }
       const saved = saveDailyCheckin(docs, date, patch, now)
+      settleFitnessWeeks(docs, settings, now, service.zone)
       if (saved.completedAt !== null && date === dayKey(now, service.zone)) {
         settings.reflectionRemindedOn = date
         settings.reflectionSnoozeDate = null
@@ -661,7 +662,87 @@ export function handlers(service: TodoService) {
     }),
     earn: (value: unknown) => service.change((docs, _settings, now) => manualEarn(docs.rewards, id(args(value)), dayKey(now, service.zone), now)),
     redeem: (value: unknown) => service.change((docs, _settings, now) => redeem(docs.rewards, id(args(value)), dayKey(now, service.zone), now)),
-    revoke: (value: unknown) => service.change((docs, _settings, now) => revoke(docs.rewards, row => row.id === id(args(value)), now)),
+    revoke: (value: unknown) => service.change((docs, settings, now) => {
+      const targetId = id(args(value))
+      rememberRevokedPointSource(settings, docs.rewards.ledger.find(row => row.id === targetId))
+      revoke(docs.rewards, row => row.id === targetId, now)
+    }),
+    saveMealReward: (value: unknown) => service.change((docs, _settings, now) => {
+      const p = args(value)
+      const prev = effectiveMealReward(docs.rewards)
+      const enabled = Object.hasOwn(p, 'enabled') ? boolean(p.enabled, '记录饮食自动加分开关') : prev.enabled
+      const rawPoints = Object.hasOwn(p, 'points') ? integer(p.points, '每次加分') : prev.points
+      if (rawPoints < 0 || rawPoints > 1000) throw new Error('每次加分需为 0 至 1000 之间的整数')
+      if (enabled && rawPoints < 1) throw new Error('开启自动加分时分值需至少为 1')
+      if (docs.rewards.mealReward && enabled === prev.enabled && rawPoints === prev.points) return docs.rewards.mealReward
+      const next = mealReward({ enabled, points: rawPoints, updatedAt: monotonicTs(now, prev.updatedAt) })
+      docs.rewards.mealReward = next
+      return next
+    }),
+    saveFitnessGoal: (value: unknown) => service.change((docs, settings, now) => {
+      const p = args(value)
+      // Settle any finished historical weeks eligible under the prior goal before bumping version.
+      settleFitnessWeeks(docs, settings, now, service.zone)
+      const prev = effectiveFitnessGoal(docs.rewards)
+      const exerciseType = Object.hasOwn(p, 'exerciseType')
+        ? enumOf(...exerciseTypes)(p.exerciseType, '运动类型')
+        : prev.exerciseType
+      const weeklyAerobicMinutes = Object.hasOwn(p, 'weeklyAerobicMinutes')
+        ? integer(p.weeklyAerobicMinutes, '每周有氧目标')
+        : prev.weeklyAerobicMinutes
+      const weeklyStrengthSessions = Object.hasOwn(p, 'weeklyStrengthSessions')
+        ? integer(p.weeklyStrengthSessions, '每周力量目标')
+        : prev.weeklyStrengthSessions
+      const weeklyRewardEnabled = Object.hasOwn(p, 'weeklyRewardEnabled')
+        ? boolean(p.weeklyRewardEnabled, '每周自动奖励开关')
+        : prev.weeklyRewardEnabled
+      const weeklyRewardPoints = Object.hasOwn(p, 'weeklyRewardPoints')
+        ? integer(p.weeklyRewardPoints, '每周奖励分值')
+        : prev.weeklyRewardPoints
+      if (weeklyAerobicMinutes < 0 || weeklyAerobicMinutes > 10080) throw new Error('有氧目标需在 0 至 10080 分钟之间')
+      if (weeklyStrengthSessions < 0 || weeklyStrengthSessions > 7) throw new Error('力量目标需在 0 至 7 次之间')
+      if ((exerciseType === 'aerobic' || exerciseType === 'both') && weeklyAerobicMinutes < 1) {
+        throw new Error('有氧目标需至少 1 分钟')
+      }
+      if ((exerciseType === 'strength' || exerciseType === 'both') && weeklyStrengthSessions < 1) {
+        throw new Error('力量目标需至少 1 次')
+      }
+      if (weeklyRewardPoints < 0 || weeklyRewardPoints > 10000) throw new Error('每周奖励分值需在 0 至 10000 之间')
+      if (weeklyRewardEnabled && weeklyRewardPoints < 1) throw new Error('开启每周奖励时分值需至少为 1')
+      const rawAerobicIdeal = Object.hasOwn(p, 'weeklyAerobicIdealMinutes')
+        ? integer(p.weeklyAerobicIdealMinutes, '有氧理想目标')
+        : prev.weeklyAerobicIdealMinutes
+      const rawStrengthIdeal = Object.hasOwn(p, 'weeklyStrengthIdealSessions')
+        ? integer(p.weeklyStrengthIdealSessions, '力量理想目标')
+        : prev.weeklyStrengthIdealSessions
+      const weeklyAerobicIdealMinutes = Math.max(weeklyAerobicMinutes, Math.min(10080, rawAerobicIdeal))
+      const weeklyStrengthIdealSessions = Math.max(weeklyStrengthSessions, Math.min(7, rawStrengthIdeal))
+      const currentWeek = isoWeekKey(dayKey(now, service.zone))
+      const rewardStartWeek = prev.rewardStartWeek ?? (weeklyRewardEnabled ? currentWeek : null)
+      const changed = exerciseType !== prev.exerciseType
+        || weeklyAerobicMinutes !== prev.weeklyAerobicMinutes
+        || weeklyStrengthSessions !== prev.weeklyStrengthSessions
+        || weeklyAerobicIdealMinutes !== prev.weeklyAerobicIdealMinutes
+        || weeklyStrengthIdealSessions !== prev.weeklyStrengthIdealSessions
+        || weeklyRewardEnabled !== prev.weeklyRewardEnabled
+        || weeklyRewardPoints !== prev.weeklyRewardPoints
+        || rewardStartWeek !== prev.rewardStartWeek
+      if (docs.rewards.fitnessGoal && !changed) return docs.rewards.fitnessGoal
+      const next = fitnessGoal({
+        version: docs.rewards.fitnessGoal ? prev.version + 1 : 1,
+        exerciseType,
+        weeklyAerobicMinutes,
+        weeklyStrengthSessions,
+        weeklyAerobicIdealMinutes,
+        weeklyStrengthIdealSessions,
+        weeklyRewardEnabled,
+        weeklyRewardPoints,
+        rewardStartWeek,
+        updatedAt: monotonicTs(now, prev.updatedAt),
+      })
+      docs.rewards.fitnessGoal = next
+      return next
+    }),
     configure: (value: unknown) => {
       const p = args(value)
       return service.configure(fields(p, ['showDone', 'tasksFolded', 'lifeOnly', 'reflectionReminderTime', 'sedentary']) as Partial<Settings>)

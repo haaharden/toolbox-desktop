@@ -506,7 +506,7 @@ export function DietMinefieldView({
     </div>
 
     {minefields.length === 0 ? <div className="rounded-[12px] border border-dashed border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-6 text-center text-[12.5px] text-[var(--tb-muted)]">
-      {query || severityFilter !== 'all' ? '没有匹配的雷区记录。' : '还没有手动雷区 · 在上方输入食物和反应，按 Enter 就能立刻归档。'}
+      {query || severityFilter !== 'all' ? '没有匹配的雷区记录。' : '暂无雷区记录'}
     </div>
       : <div className="grid min-w-0 gap-2.5 @min-[700px]/workspace:grid-cols-2">
         {minefields.map(it => <button key={it.id} type="button" onClick={() => setEditing(it)}

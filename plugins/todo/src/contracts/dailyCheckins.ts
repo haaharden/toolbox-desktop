@@ -1,6 +1,6 @@
-import { addDays } from '../dates'
-import { live } from '../model'
-import type { DailyReflectionCheckin, Documents } from '../model'
+import { addDays, isoWeekKey } from '../dates'
+import { defaultFitnessGoal, live } from '../model'
+import type { DailyReflectionCheckin, Documents, ExerciseType, FitnessGoalConfig } from '../model'
 
 export const DEFAULT_REFLECTION_REMINDER_TIME = '21:00'
 
@@ -51,8 +51,13 @@ export interface ExerciseDayOverride {
 }
 
 export interface WeeklyExerciseProgress {
+  weekKey: string
   weekStart: string
   weekEnd: string
+  exerciseType: ExerciseType
+  goalVersion: number
+  rewardEnabled: boolean
+  rewardPoints: number
   aerobicMinutes: number
   aerobicTarget: number
   aerobicIdeal: number
@@ -66,14 +71,22 @@ export interface WeeklyExerciseProgress {
   strengthIdealRemaining: number
   strengthStatus: 'below' | 'met' | 'ideal'
   bothMet: boolean
+  goalMet: boolean
 }
 
 export function computeWeeklyExerciseProgress(
   checkins: readonly DailyReflectionCheckin[],
   referenceDate: string,
   liveOverride?: ExerciseDayOverride | null,
+  goal?: FitnessGoalConfig | null,
 ): WeeklyExerciseProgress {
+  const cfg = goal ?? defaultFitnessGoal()
+  const aerobicTarget = cfg.weeklyAerobicMinutes
+  const aerobicIdeal = cfg.weeklyAerobicIdealMinutes
+  const strengthTarget = cfg.weeklyStrengthSessions
+  const strengthIdeal = cfg.weeklyStrengthIdealSessions
   const { weekStart, weekEnd } = weekRangeOf(referenceDate)
+  const weekKey = isoWeekKey(weekStart)
   const byDate = new Map<string, { aerobicMinutes: number | null; strengthDone: boolean | null; ts: number }>()
   for (const row of checkins) {
     if (!live(row) || row.dateKey < weekStart || row.dateKey > weekEnd) continue
@@ -104,32 +117,53 @@ export function computeWeeklyExerciseProgress(
       strengthDays += 1
     }
   }
-  const aerobicRemaining = Math.max(0, AEROBIC_TARGET_MINUTES - aerobicMinutes)
-  const aerobicIdealRemaining = Math.max(0, AEROBIC_IDEAL_MINUTES - aerobicMinutes)
+  const aerobicRemaining = Math.max(0, aerobicTarget - aerobicMinutes)
+  const aerobicIdealRemaining = Math.max(0, aerobicIdeal - aerobicMinutes)
+  const aerobicMet = aerobicTarget > 0 && aerobicMinutes >= aerobicTarget
   const aerobicStatus: WeeklyExerciseProgress['aerobicStatus'] =
-    aerobicMinutes >= AEROBIC_IDEAL_MINUTES ? 'ideal' : aerobicMinutes >= AEROBIC_TARGET_MINUTES ? 'met' : 'below'
+    aerobicTarget > 0 && aerobicIdeal > aerobicTarget && aerobicMinutes >= aerobicIdeal
+      ? 'ideal'
+      : aerobicMet
+        ? 'met'
+        : 'below'
 
-  const strengthRemaining = Math.max(0, STRENGTH_TARGET_DAYS - strengthDays)
-  const strengthIdealRemaining = Math.max(0, STRENGTH_IDEAL_DAYS - strengthDays)
+  const strengthRemaining = Math.max(0, strengthTarget - strengthDays)
+  const strengthIdealRemaining = Math.max(0, strengthIdeal - strengthDays)
+  const strengthMet = strengthTarget > 0 && strengthDays >= strengthTarget
   const strengthStatus: WeeklyExerciseProgress['strengthStatus'] =
-    strengthDays >= STRENGTH_IDEAL_DAYS ? 'ideal' : strengthDays >= STRENGTH_TARGET_DAYS ? 'met' : 'below'
+    strengthTarget > 0 && strengthIdeal > strengthTarget && strengthDays >= strengthIdeal
+      ? 'ideal'
+      : strengthMet
+        ? 'met'
+        : 'below'
+
+  const bothMet = aerobicMet && strengthMet
+  const goalMet = cfg.exerciseType === 'aerobic' ? aerobicMet
+    : cfg.exerciseType === 'strength' ? strengthMet
+      : bothMet
 
   return {
+    weekKey,
     weekStart,
     weekEnd,
+    exerciseType: cfg.exerciseType,
+    goalVersion: cfg.version,
+    rewardEnabled: cfg.weeklyRewardEnabled,
+    rewardPoints: cfg.weeklyRewardPoints,
     aerobicMinutes,
-    aerobicTarget: AEROBIC_TARGET_MINUTES,
-    aerobicIdeal: AEROBIC_IDEAL_MINUTES,
+    aerobicTarget,
+    aerobicIdeal,
     aerobicRemaining,
     aerobicIdealRemaining,
     aerobicStatus,
     strengthDays,
-    strengthTarget: STRENGTH_TARGET_DAYS,
-    strengthIdeal: STRENGTH_IDEAL_DAYS,
+    strengthTarget,
+    strengthIdeal,
     strengthRemaining,
     strengthIdealRemaining,
     strengthStatus,
-    bothMet: aerobicStatus !== 'below' && strengthStatus !== 'below',
+    bothMet,
+    goalMet,
   }
 }
 

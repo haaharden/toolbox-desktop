@@ -13,7 +13,7 @@ const quiet = 'm-0 text-[12px] leading-relaxed text-[var(--tb-muted)]'
 const row = 'flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2'
 const compact = '!min-h-7 !px-2.5 !py-1 !text-[12px]'
 const separator = 'border-0 border-t border-solid border-[var(--tb-border)]'
-const hint: Record<string, string> = { focus: '计时与手机回执、已同意的使用汇总、目标与复盘。运行时每 5 秒检查一次', todo: '任务、规划、思考与积分流水', habits: '习惯打卡、反思内容与提醒时间', meals: '餐次、原图和饮食分析', symptoms: '独立记录，仅同步数据，不导出可读明细' }
+const hint: Record<string, string> = { focus: '计时、回执、汇总与复盘', todo: '任务、规划、思考与积分流水', habits: '习惯打卡、反思内容与提醒时间', meals: '餐次、原图和饮食分析', symptoms: '仅同步私有数据，不导出明细' }
 const icons: Record<string, HostIconName> = { todo: 'check-square', habits: 'calendar', meals: 'utensils' }
 
 function History({ groups, disabled, restore }: {
@@ -162,14 +162,14 @@ export function CloudSettings({ state }: { state: CloudState }) {
       <div role="status" className={quiet + ' mt-1 flex items-center gap-2'}>
         {unlocked && <span className={'size-1.5 shrink-0 rounded-full ' + (error || failures.length ? 'bg-[var(--tb-warning)]' : running || pending ? 'bg-[var(--tb-warm)]' : ready.length ? 'bg-[var(--tb-success)]' : 'bg-[var(--tb-subtle)]')} />}
         {authorizing ? '请在浏览器中完成登录' : needsLogin ? '需要重新验证账号' : connected ? running ? '正在同步 · ' + running : status :
-          '在电脑和手机之间同步待办、习惯和餐照。首次连接后可选择同步内容。'}
+          '未连接 Google Drive。'}
       </div>
       {(error || failed) && <p role="alert" className="m-0 mt-2 text-[12px] text-[var(--tb-warning)]">{error || '操作未完成，请重试'}</p>}
     </div>
     {unlocked && <>
       {review && <div className="mb-3 rounded-lg bg-[var(--tb-surface-subtle)] p-3">
         {state.switching && <p className="m-0 mb-1 text-[var(--tb-warning)]">当前账号已改变。请核对邮箱，避免将之前的数据同步到其他账号。</p>}
-        <p className={quiet + ' [overflow-wrap:anywhere]'}>确认后先在本机备份，再与 {account} 合并所选数据并开启自动同步。请留出足够空间。其他已获授权的应用可能读取这些文件，文件未做端到端加密。</p>
+        <p className={quiet + ' [overflow-wrap:anywhere]'}>确认后先本机备份，再与 {account} 合并并自动同步。文件未端到端加密。</p>
       </div>}
       {!state.rows.length && <p className={quiet + ' pb-4'}>请在插件管理中启用待办。</p>}
       {state.rows.map(group => <div key={group.id} className={separator + ' py-3'}>

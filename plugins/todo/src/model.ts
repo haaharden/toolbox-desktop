@@ -145,8 +145,71 @@ const bounded = (min: number, max: number): Decoder<number> => (v, p) => {
   const n = integer(v, p)
   return n >= min && n <= max ? n : invalid(p)
 }
+const clamped = (min: number, max: number): Decoder<number> => (v, p) => Math.max(min, Math.min(max, integer(v, p)))
 const nonnegative = bounded(0, Number.MAX_SAFE_INTEGER)
 const timestamp = bounded(0, 253402300799999)
+export const exerciseTypes = ['both', 'aerobic', 'strength'] as const
+export type ExerciseType = typeof exerciseTypes[number]
+export const mealReward = object({
+  enabled: flag,
+  points: defaultTo(clamped(0, 1000), 5),
+  updatedAt: defaultTo(clamped(0, 253402300799999), 0),
+})
+const rawFitnessGoal = object({
+  version: defaultTo(clamped(1, 2147483647), 1),
+  exerciseType: defaultTo((v, p): ExerciseType => {
+    const raw = string(v, p)
+    return (exerciseTypes as readonly string[]).includes(raw) ? raw as ExerciseType : 'both'
+  }, 'both'),
+  weeklyAerobicMinutes: defaultTo(clamped(0, 10080), 150),
+  weeklyStrengthSessions: defaultTo(clamped(0, 7), 2),
+  weeklyAerobicIdealMinutes: defaultTo(clamped(0, 10080), 180),
+  weeklyStrengthIdealSessions: defaultTo(clamped(0, 7), 3),
+  weeklyRewardEnabled: flag,
+  weeklyRewardPoints: defaultTo(clamped(0, 10000), 30),
+  rewardStartWeek: optional((v, p) => {
+    const raw = string(v, p)
+    return /^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$/.test(raw) ? raw : null
+  }),
+  updatedAt: defaultTo(clamped(0, 253402300799999), 0),
+})
+export const fitnessGoal: Decoder<Decoded<typeof rawFitnessGoal>> = (v, p, known) => {
+  const g = rawFitnessGoal(v, p, known)
+  return {
+    ...g,
+    weeklyAerobicIdealMinutes: Math.max(g.weeklyAerobicMinutes, Math.min(10080, g.weeklyAerobicIdealMinutes)),
+    weeklyStrengthIdealSessions: Math.max(g.weeklyStrengthSessions, Math.min(7, g.weeklyStrengthIdealSessions)),
+  }
+}
+export type MealRewardConfig = Decoded<typeof mealReward>
+export type FitnessGoalConfig = Decoded<typeof fitnessGoal>
+export const defaultMealReward = (): MealRewardConfig => mealReward({})
+export const defaultFitnessGoal = (): FitnessGoalConfig => fitnessGoal({})
+export function effectiveMealReward(rewards?: Pick<Documents['rewards'], 'mealReward'> | null): MealRewardConfig {
+  return rewards?.mealReward ?? defaultMealReward()
+}
+export function effectiveFitnessGoal(rewards?: Pick<Documents['rewards'], 'fitnessGoal'> | null): FitnessGoalConfig {
+  return rewards?.fitnessGoal ?? defaultFitnessGoal()
+}
+const settledWeekPattern = /^(\d{4}-W\d{2})(?:@v(\d+))?$/
+export function normalizeSettledFitnessWeeks(items: readonly string[]): string[] {
+  const byWeek = new Map<string, { raw: string; ver: number }>()
+  for (const item of items) {
+    const m = settledWeekPattern.exec(item)
+    if (!m) continue
+    const week = m[1]!
+    const ver = m[2] === undefined ? Infinity : Number(m[2])
+    const prev = byWeek.get(week)
+    if (!prev || ver < prev.ver || (ver === prev.ver && item < prev.raw)) {
+      byWeek.set(week, { raw: item, ver })
+    }
+  }
+  return [...byWeek.entries()]
+    .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    .map(([, v]) => v.raw)
+    .slice(-104)
+}
+const settledFitnessWeeksDecoder: Decoder<string[]> = (v, p, known) => normalizeSettledFitnessWeeks(array(string)(v, p, known))
 const focusId: Decoder<string> = (v, p) => /^[\w.:-]{1,128}$/.test(string(v, p)) ? v as string : invalid(p)
 const focusSession = object({
   id: focusId, kind: enumOf('focus', 'break'), startedAt: timestamp, minutes: optional(bounded(1, 720)),
@@ -198,7 +261,8 @@ export const documents = {
   journals: object({ version: version(1), entries: unique(journal), reflectionTopics: unique(reflectionTopic),
     dailyCheckins: unique(dailyCheckin),
     reflectionReminderTime: nullableString, reflectionReminderUpdatedAt: zero }),
-  rewards: object({ version: version(1), rules: unique(rewardRule), rewards: unique(rewardItem), ledger: unique(ledgerEntry), settledUsageDays: dates }),
+  rewards: object({ version: version(1), rules: unique(rewardRule), rewards: unique(rewardItem), ledger: unique(ledgerEntry), settledUsageDays: dates,
+    mealReward: omitUndefined(mealReward), fitnessGoal: omitUndefined(fitnessGoal), settledFitnessWeeks: omitUndefined(settledFitnessWeeksDecoder) }),
 }
 export type DocumentKey = keyof typeof documents
 export type Documents = { [K in DocumentKey]: Decoded<typeof documents[K]> }
@@ -234,7 +298,9 @@ export interface Settings {
   sedentary: Decoded<typeof sedentaryLocal>
   focusLocal: Decoded<typeof focusLocal>
   focusTracker: Decoded<typeof focusTracker>
+  pointsLocal?: Decoded<typeof pointsLocal>
 }
+const pointsLocal = object({ paidMeals: dates, paidExercise: dates })
 const sedentaryLocal = object({ enabled: yes, intervalMinutes: defaultTo(bounded(10, 180), 50) })
 const focusLocal = object({ lastMinutes: defaultTo(optional(bounded(1,720)), 25), restrict: flag, ai: flag,
   paid: array(string), lastResult: optional(object({ id: string, points: integer, at: timestamp })),
@@ -249,7 +315,8 @@ export const settingsDecoder: Decoder<Settings> = (v, p) => object({ tasksFolded
   morningResetDate: nullableString,
   sedentary: defaultTo(sedentaryLocal, () => sedentaryLocal({})),
   focusLocal: defaultTo(focusLocal, () => focusLocal({})),
-  focusTracker: defaultTo(focusTracker, () => focusTracker({})) })(v, p, true)
+  focusTracker: defaultTo(focusTracker, () => focusTracker({})),
+  pointsLocal: omitUndefined(pointsLocal) })(v, p, true)
 export interface DueAlerts {
   todos: { id: string; text: string; priority: Todo['priority']; strongAlert: boolean; firedAt: number }[]
   habits: { id: string; name: string; firedAt: number }[]

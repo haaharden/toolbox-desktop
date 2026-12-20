@@ -93,7 +93,7 @@ export async function healthSmoke() {
   await todoRpc('saveReflectionTopic', { name: '明日一句', prompt: '明天最想做好的一件事', points: 3 })
   await todoRpc('saveDailyCheckin', { dateKey: peerDay, breathSeverity: 0, aerobicMinutes: 60, strengthDone: true, complete: true })
 
-  await until(() => mainJS('document.querySelector("[data-home-weekly-exercise]").textContent.includes("60 分")'), 'home hint shows 60 min')
+  await until(() => mainJS('document.querySelector("[data-home-weekly-exercise]").textContent.includes("60/150 分")'), 'home hint shows 60/150 min')
   await screenshot('home-weekly-hint-dark')
 
   // Open Reflections page -> check unfilled vs 0/false, live preview, footer placement, and unanswered-topics guard

@@ -27,7 +27,7 @@ export function TodoFields({ state, task, date, autoFocus = false }: { state: Sn
     </div>
     {time && <div className="grid gap-1">
       <Checkbox name="strongAlert" defaultChecked={task?.strongAlert ?? false}>手机闹钟级强提醒</Checkbox>
-      <p className={muted + ' !text-[12px]'}>同步到手机后按闹钟方式提醒，电脑仍显示桌面通知。</p>
+      <p className={muted + ' !text-[12px]'}>手机按闹钟提醒，电脑保持通知。</p>
     </div>}
     <Options label="重复提醒" name="repeat" value={reminder?.repeat.kind ?? 'none'} choices={recurrenceLabels} />
     <FieldGroup label="关联规划">{id => <Select aria-labelledby={id} name="planId" options={options} defaultValue={task?.planId ?? ''} />}</FieldGroup>
@@ -99,7 +99,7 @@ function HabitFields({ item, defaultFreq }: { item?: Habit; defaultFreq?: Habit[
     {freq === 'weeklyCount' && <TextField label="每周目标次数 (1-7)" name="weeklyTarget" type="number" min={1} value={item?.weeklyTarget ?? 3} />}
 
     {freq === 'monthly' && <div className="grid gap-1.5">
-      <span className="text-[12.5px] font-medium text-[var(--tb-muted)]">每月重复日（可多选，支持每月末）</span>
+      <span className="text-[12.5px] font-medium text-[var(--tb-muted)]">每月重复日</span>
       <input type="hidden" name="monthDaysCsv" value={monthDays.join(',')} />
       <div className="flex flex-wrap gap-1.5">
         {MONTH_DAY_CHOICES.map(day => {
@@ -118,13 +118,11 @@ function HabitFields({ item, defaultFreq }: { item?: Habit; defaultFreq?: Habit[
     <FieldGroup label="提醒时间">{labelId => <div className="grid min-w-0 gap-1.5">
       <div className="flex min-w-0 items-center gap-2">
         <TimePicker aria-labelledby={labelId} name="reminderTime" value={reminderTime} onChange={setReminderTime}
-          clearable quickTimes={HABIT_DIALOG_QUICK_TIMES} suggestedTime="20:00" placeholder="未设置（不提醒）" className="min-w-0 flex-1" />
+          clearable quickTimes={HABIT_DIALOG_QUICK_TIMES} suggestedTime="20:00" placeholder="未设置" className="min-w-0 flex-1" />
         {!reminderTime && <Button tone="neutral" className="!min-h-[38px] !shrink-0 !px-2.5 !text-[12px]"
           onClick={() => setReminderTime('20:00')}>默认 20:00</Button>}
       </div>
-      <p className={muted + ' !text-[12px]'}>
-        {reminderTime ? `到达设定的重复日期 ${reminderTime} 将自动提醒；提醒不加分，点击完成后才加分。` : '可选：设置到点自动提醒，已完成时自动静默。'}
-      </p>
+      {reminderTime && <p className={muted + ' !text-[12px]'}>提醒不加分，完成后计分。</p>}
     </div>}</FieldGroup>
     {reminderTime && <Checkbox name="strongAlert" defaultChecked={item?.strongAlert ?? false}>手机闹钟级强提醒</Checkbox>}
     <TextField label="完成加分 (默认 0)" name="rewardPoints" value={item?.rewardPoints ?? 0} type="number" />
@@ -293,7 +291,7 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
     item ? () => send('deleteReward', {}) : undefined)
   }
   return dialog('专注积分', <>
-    <p className={muted}>每日专注从本地午夜起计算，次日按整分钟自动兑换积分。每月累计时长在新月份清零。</p>
+    <p className={muted}>按整分钟于次日结算（本地午夜切日）。</p>
     <TextField label="每分钟积分" name="pointsPerMinute" value={state.settings.focusTracker.pointsPerMinute} type="number" min={0} required autoFocus />
   </>, form => call('standaloneFocus', { action: 'setRate', pointsPerMinute: formNumber(form, 'pointsPerMinute') }))
 }

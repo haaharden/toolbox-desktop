@@ -196,7 +196,7 @@ function SedentaryCard({ state, call, toast, now }: Props & { now: number }) {
       </div>
 
       <p className={muted + ' !text-[12px]'}>
-        仅基于本机系统空闲、锁屏与休眠状态计时，不采集输入内容、摄像头或窗口历史，不写入云端或手机。专注时优先等本轮自然结束（最多延迟 10 分钟）。
+        仅本机空闲计时，不同步云端。
       </p>
     </section>
   )
@@ -325,7 +325,7 @@ function GlobalGuardCard({ state, call, toast, now }: Props & { now: number }) {
             />
           </label>
         </div>
-        <p className={muted}>仅检测系统当前活动顶层窗口标题与进程名；命中后屏幕中央弹出大提醒，5 分钟复提醒，安心玩期间双端免打扰。</p>
+        <p className={muted}>仅检查活动窗口标题与进程名，命中后 5 分钟复提醒。</p>
         <Button type="submit" tone="neutral" disabled={pending} className="justify-self-start">保存防沉迷配置</Button>
       </form>
     </details>
@@ -345,15 +345,15 @@ function FocusRules({state,call,toast}:Props) {
         ...(base.count === 7 ? {unlockGoal:goal('unlock'), funGoalMin:goal('fun'), bedtimeGoal:values.has('bed')} : {}) }
       void call('focusRound',{action:'settings',settings,ai:values.has('ai')}).then(() => toast?.('专注设置已保存'), () => {})
     }}>
-      <p className={muted}>在手机「专注」中选择应用、等待时长、定时保护和解锁提醒。未选应用不会受限。应用排行需在手机单独同意分享汇总。</p>
+      <p className={muted}>应用限制与排行需在手机端单独开启。</p>
       <Button className="justify-self-start" onClick={() => void call('openCloud').catch(() => {})}><Icon name="cloud" />打开同步设置</Button>
       <Checkbox name="enabled" defaultChecked={current.enabled}>启用专注与目标积分</Checkbox>
       <label className={group}>每日上限
         <Input required name="cap" type="number" min="0" max="500" className="!w-24" defaultValue={current.cap} /> 分
       </label>
-      <p className={muted}>按北京时间每日累计，每 25 分钟 +3，满 2 小时 +5，满 4 小时再 +10。每个完整日目标 +5，未达标不扣分。</p>
+      <p className={muted}>按北京时间每日累计：每 25 分钟 +3，满 2 小时 +5，满 4 小时 +10；完整日目标各 +5。</p>
       {base.count === 7 ? <>
-        <p className={muted}>最初 7 个完整日平均解锁 {base.unlocks} 次、娱乐 {base.funMin} 分钟。目标留空即可关闭。</p>
+        <p className={muted}>前 7 日均值：解锁 {base.unlocks} 次、娱乐 {base.funMin} 分钟；留空即关闭。</p>
         <div className={group}>
           <label className={group}>解锁最多<Input type="number" min="0" max="10000" name="unlock" className="!w-24" defaultValue={current.unlockGoal ?? ''} />次</label>
           <label className={group}>娱乐最多<Input type="number" min="0" max="1440" name="fun" className="!w-24" defaultValue={current.funGoalMin ?? ''} />分钟</label>
@@ -361,7 +361,7 @@ function FocusRules({state,call,toast}:Props) {
         <Checkbox name="bed" defaultChecked={current.bedtimeGoal}>睡前保护达标</Checkbox>
       </> : <span className={muted}>基准观察 {base.count}/7 天。收齐完整数据后可选填目标。</span>}
       <Checkbox name="ai" defaultChecked={state.settings.focusLocal.ai}>允许个人 AI 管家生成每日总结和每周复盘</Checkbox>
-      <p className={muted}>仅向已配置的管家提供时长、次数、时段和目标汇总，无应用名或反思正文。结果在此与每日反思展示，启用专注同步后也会同步到手机。关闭后停止新请求。</p>
+      <p className={muted}>仅提供汇总统计，不含应用名与反思正文；关闭后停止请求。</p>
       <Button type="submit" tone="primary" className="justify-self-start">保存设置</Button>
     </form>
   </details>
@@ -441,7 +441,7 @@ export function FocusPage(props:Props) {
     </div>
     <FocusWidget state={state} call={call} />
     <SedentaryCard {...props} now={now} />
-    {state.settings.tasksFolded ? <p className={muted}>工作档只显示当前计时与本机防久坐提醒。切换到生活或全部可查看个人记录。</p> : <>
+    {state.settings.tasksFolded ? <p className={muted}>工作档仅显示计时与防久坐。</p> : <>
       <GlobalGuardCard {...props} now={now} />
       {!period && <div className={group}>
         <Input aria-label="开始日期" type="date" max={today} value={start} className="!w-40" onChange={e => setStart(e.target.value)} />
@@ -466,8 +466,8 @@ export function FocusPage(props:Props) {
               <span className={muted}>{label}</span><strong className="text-[16px] font-semibold tabular-nums">{value}</strong>
             </div>)}
           </div>
-          <p className={muted}>{from} 至 {to} · 有专注记录 {report.measured} 天 · 手机完整 {report.complete}/{report.length} 天。只累计已有记录，横线表示缺数据。</p>
-          {report.focus === null && !report.rows.length ? <p className={muted}>这段时间还没有记录。选一个时长即可开始，手机统计需自愿授权。</p> :
+          <p className={muted}>{from} 至 {to} · 专注 {report.measured} 天 · 手机完整 {report.complete}/{report.length} 天（— 为缺数据）</p>
+          {report.focus === null && !report.rows.length ? <p className={muted}>暂无记录。</p> :
             <p className={muted}>较前 {report.length} 天 · 专注 {change(report.compare('focus'))} · 娱乐 {change(report.compare('funSec'))} · 解锁 {change(report.compare('unlocks'),false)}</p>}
         </div>
         {!!(report.measured || report.rows.length) && <div className={box+' @min-[760px]/workspace:grid-cols-2'}>
@@ -479,7 +479,7 @@ export function FocusPage(props:Props) {
             <Section title="应用排行" actions={<div className={group}>
               {(['seconds','opens','giveUps'] as const).map((k,i) => <button className={tab} key={k} aria-pressed={rank===k} onClick={() => setRank(k)}>{['时长','次数','放弃'][i]}</button>)}
             </div>}>
-              {!report.apps.length && <p className={muted}>未收到应用汇总。可在手机上选择是否分享。</p>}
+              {!report.apps.length && <p className={muted}>暂无应用汇总。</p>}
               <div className="grid max-h-56 gap-2 overflow-auto">
                 {report.apps.sort((a,b) => b[rank]-a[rank]).map(a => <div className={line} key={a.name}>
                   <span className="[overflow-wrap:anywhere]">{a.name}</span><strong>{rank==='seconds' ? duration(a.seconds) : a[rank]+' 次'}</strong>
@@ -489,7 +489,7 @@ export function FocusPage(props:Props) {
           </div>
           <div className={box}>
             <Section title="专注历史" count={history.length}>
-              {!history.length && <p className={muted}>还没有本期计时记录。</p>}
+              {!history.length && <p className={muted}>暂无记录。</p>}
               <div className="grid max-h-56 gap-2 overflow-auto tabular-nums">
                 {history.map(({s,end}) => <div key={s.id} className={line}>
                   <span>{localDateTime.format(s.startedAt)} – {active?.id === s.id ? '进行中' :

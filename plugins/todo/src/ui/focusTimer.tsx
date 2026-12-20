@@ -130,7 +130,7 @@ export function FocusWidget({ state, call }: Props) {
         </form>
         {custom && !valid && <p role="alert" className={muted}>请输入 1 至 720 的整数分钟</p>}
         <Checkbox checked={restrict} onChange={e => setRestrict(e.target.checked)}>同时限制手机娱乐应用</Checkbox>
-        <p className={muted}>{restrict && (connected ? '手机需已选应用并授权，收到执行确认后才会显示生效。' : '请在两端开启专注同步。当前可本机计时。')}不限时 · 正向计时，手动结束。{restrict && '本轮手机保护满 12 小时自动解除。'}</p>
+        <p className={muted}>{restrict ? (connected ? '手机确认后生效，' : '未开专注同步，') + '保护满 12 小时自动解除。' : '不限时为手动结束的正向计时。'}</p>
       </div>}
     </Dialog>}
   </section>

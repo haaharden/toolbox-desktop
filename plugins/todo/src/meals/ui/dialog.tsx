@@ -130,11 +130,11 @@ export function MealDialog({ meal: original, day, mode, setMode, invoke, close, 
             {meal.note && <span className="line-clamp-2">{meal.note}</span>}
           </div>
         </div>
-        <p className="m-0">开启同步后，其他设备也会删除这条记录。云盘中的原图会保留。</p>
+        <p className="m-0">同步后其他设备也会删除，云盘原图保留。</p>
       </> : edit ? <>
         <MealNotes rows={guide.notices} />
         {!!risks.length && <strong className="text-[var(--tb-danger)]">含个人雷区或避免项 · {risks.map(p => p.name).join('、')}</strong>}
-        {recipe && !jpeg && <div className={muted}>未添加餐照时保存为文字餐卡，不触发照片分析。可稍后补照。</div>}
+        {recipe && !jpeg && <div className={muted}>未附照片存为文字餐卡，不触发分析，可补照。</div>}
         {options.length > 1 && <Select aria-label="选择补照记录" value={selected} onValueChange={select}>
           <option value="">选择要补照的文字记录</option>
           {options.map((m,i) => <option key={m.id} value={m.id}>{i+1}. {mealTime(m)}　{m.note}</option>)}
@@ -143,7 +143,7 @@ export function MealDialog({ meal: original, day, mode, setMode, invoke, close, 
         <PhotoPicker hash={meal && !textOnly(meal) ? meal.hash : null} invoke={invoke} jpeg={jpeg} busy={busy}
           select={file => void run(async () => setJpeg(await resizePhoto(file)))}
           reset={() => { setJpeg(undefined); setError('') }} />
-        {meal?.analysis && jpeg && <div className={muted}>换成新照片后，原照片的分析将不再显示。</div>}
+        {meal?.analysis && jpeg && <div className={muted}>更换照片后，原分析不再显示。</div>}
         {original ? !textOnly(original) && <div className={muted}>用餐时间　{stamp(original)}</div>
           : <label className="grid min-w-0 gap-1.5 text-[13px] font-medium">用餐时间
             <Input type="datetime-local" max={localDay(new Date()) + 'T23:59'} value={when} disabled={busy}

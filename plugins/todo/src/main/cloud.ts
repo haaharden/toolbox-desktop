@@ -4,7 +4,7 @@ import { dayKey, wallToEpoch } from '../dates'
 import { decodeDocument, focusDocument, record } from '../model'
 import type { Documents } from '../model'
 import { canonical, merge, preserveLocalFold } from './merge'
-import { disableLegacyAutoRules } from './rewards'
+import { disableLegacyAutoRules, settleFitnessWeeks } from './rewards'
 import type { TodoService } from './service'
 
 type Scope = 'todo' | 'habits'
@@ -93,10 +93,12 @@ export function todoScope(id: Scope, service: TodoService): CloudAdapter {
           }
           draft.todos.habits = next.todos.habits
           draft.journals = next.journals
+          settleFitnessWeeks(draft, settings, now, service.zone)
         } else {
           draft.todos = preserveLocalFold({ ...next.todos, habits: draft.todos.habits }, draft.todos)
           draft.rewards = next.rewards
           draft.thoughts = next.thoughts
+          settleFitnessWeeks(draft, settings, now, service.zone)
         }
         return project(id, draft)
       }, false, 'cloud')

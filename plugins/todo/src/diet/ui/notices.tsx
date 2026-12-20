@@ -97,7 +97,7 @@ export function QuickList({ section, guide, invoke, toast, manual }: ListProps &
     </div>}
     <RowForm section={section} invoke={invoke} close={() => setQuery('')} />
     {!rows.length && <p className={muted + ' m-0 py-5 text-center'}>{q ? '没有匹配的' + noun : notice
-      ? '写下第一条，拍餐时一起看。' : '填写名称和自己的单餐安全量。'}</p>}
+      ? '暂无注意事项' : '暂无记录'}</p>}
     <div className="min-w-0 rounded-[12px] bg-[var(--tb-surface)]" role="list" aria-label={noun}>
       {rows.map((r,index) => {
         const name = caption(r)

@@ -7,7 +7,7 @@
 | `sync-data.json` | 6 | `categories`、`todos`、`habits`、`memos`、`plans`、`stageFocus`、`inboxCollapsed`、`memoLastTidiedAt`、`completions` |
 | `thoughts.json` | 1 | `thoughts` |
 | `journals.json` | 1 | `entries`、`reflectionTopics`、`dailyCheckins`、`reflectionReminderTime`、`reflectionReminderUpdatedAt` |
-| `rewards.json` | 1 | `rules`、`rewards`、`ledger`、`settledUsageDays` |
+| `rewards.json` | 1 | `rules`、`rewards`、`ledger`、`settledUsageDays`、可选 `mealReward`、`fitnessGoal`、`settledFitnessWeeks` |
 
 使用 UTF-8 JSON 对象及表中的 camelCase 键。顶层数组缺省为 `[]`，`stageFocus` 缺省为 `{"text":"","updatedAt":0,"guardrails":[]}`，`inboxCollapsed` 缺省为 `false`，`memoLastTidiedAt` 缺省为 `null`，`reflectionReminderTime` 缺省为 `null`（`HH:mm` 或 `null`），`reflectionReminderUpdatedAt` 缺省为 `0`。省略版本时按当前文件版本读取。`sync-data.json` 接受 v1–v6，合并输出 v6。其余文件接受并输出 v1。时间戳均为 Unix 毫秒整数，日期键为 `YYYY-MM-DD`，钟点为 `HH:mm`，时区使用 IANA ID。ID 为区分大小写的字符串，每个数组内唯一。`deletedAt`、可选 ID 和可选时间戳缺省为 `null`。旧云记录缺少 `createdAt` 时取 `0`，其 `updatedAt` 缺省为 `createdAt`。Category 的 `updatedAt` 缺省为 `0`。
 
@@ -127,3 +127,10 @@ v6 的可选扩展 completions 默认为空数组。每项含 id、todoId、text
 - 每次打开新记录分配一个随机 UUID，独立于餐次和分钟。字段顺序为 id、occurredAt、labels、severity、note、createdAt、updatedAt、deletedAt。occurredAt 是发生地本地时间 YYYY-MM-DDTHH:mm，跨时区查看不转换。labels 为非空字符串数组，severity 为空串或轻、中、重，note 可为空串。创建、修改和删除时间使用 Unix 毫秒。存续记录 deletedAt 为 null。
 - 按 ID 合并，较大 updatedAt 胜出，相同时删除优先，仍相同时以上述字段顺序紧凑 JSON 的 UTF-16 字典序较大者为准。按 ID 排序。保留删除标记，显式恢复沿用 Drive 版本代次。编辑提交须匹配原 updatedAt，新增提交用 0。
 - tasksFolded 为真时只显示工作，否则 lifeOnly 为真时只显示生活，其余显示全部。两个偏好仅属于本机设置，不进入同步投影。个人规划的后代和关联项、可隐藏待办及其后代归生活，未关联习惯归生活。未分组规划和未标记普通待办归工作。
+
+## 饮食自动加分与每周运动结算
+
+- `rewards.json`（保持 `version=1`）新增可选顶层字段 `mealReward`、`fitnessGoal`、`settledFitnessWeeks`；缺省时按关闭自动加分、旧默认双项运动目标（有氧 150 / 理想 180，力量 2 / 理想 3，自动奖励关）与空数组读取。旧端读入忽略未知顶层字段并在写回时透传。
+- `mealReward` 含 `enabled`（默认 `false`）、`points`（默认 `5`，解码钳制 `0..1000`）、`updatedAt`。按 `updatedAt` LWW 合并，平局取紧凑规范 JSON UTF-16 字典序较大者。仅本机新建餐次且 `enabled && points > 0` 时写入 `id="meal-log:<mealId>"`、`sourceKey="meal:<mealId>:log"`、`title="记录饮食 · <餐别>"`、`detail=""`；重复保存、补照、编辑、重启和同步不得重复记分，删除餐次按前缀 `"meal:<mealId>:"` 撤销流水，手动撤销后亦不再重发。
+- `fitnessGoal` 含 `version`（`>=1`）、`exerciseType`（`both`/`aerobic`/`strength`）、`weeklyAerobicMinutes`、`weeklyStrengthSessions`、`weeklyAerobicIdealMinutes`、`weeklyStrengthIdealSessions`、`weeklyRewardEnabled`、`weeklyRewardPoints`、`rewardStartWeek`（`YYYY-Www` 或 `null`）、`updatedAt`。按 `updatedAt` LWW 合并。仅在 `weeklyRewardEnabled && weeklyRewardPoints > 0 && rewardStartWeek != null` 时对已结束历史周（`rewardStartWeek <= weekKey < currentWeekKey`）自动结算；写入 `id="fitness-week:<weekKey>:v<version>"`、`sourceKey="fitness-week:<weekKey>"`、`dayKey=<weekEnd>` 并记录 `"<weekKey>@v<version>"` 至 `settledFitnessWeeks`。`settledFitnessWeeks` 按周键去重保留最小数值版本，最多 104 周。修改目标不重算已完成或目标已变更后的历史周。
+- 跨端共享样本位于 `contract/golden/meal-fitness-points.json`。
