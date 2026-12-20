@@ -1618,7 +1618,16 @@ private fun TodoPluginRoot(
                             plugin.todoRepository.updateHabit(habit.copy(reminderTime = nextTime))
                         },
                         focusContent = {
-                            FocusCard(plugin.focus, settings.focusTracker, privacyPeek) { overlayPage = OverlayPage.FOCUS }
+                            FocusCard(
+                                plugin.focus, settings.focusTracker, privacyPeek,
+                                open = { overlayPage = OverlayPage.FOCUS },
+                                startFiveMinute = todoData.activeTodos().firstOrNull { !it.done }?.let { task ->
+                                    {
+                                        plugin.fiveMinuteStartupRepository.start(task.id)
+                                        Toast.makeText(activity, "已开始 5 分钟启动", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                            )
                         },
                         onAddCustomEntry = ::addCustomEntry,
                         onTriggerManualRule = ::triggerManualRule,

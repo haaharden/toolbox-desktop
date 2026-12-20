@@ -269,6 +269,7 @@ internal fun FocusRepository.syncLabel(now: Long): String {
     legacy: FocusTracker?,
     private: Boolean = false,
     open: (() -> Unit)? = null,
+    startFiveMinute: (() -> Unit)? = null,
 ) {
     val b by repo.state.collectAsState()
     DisposableEffect(repo, private) {
@@ -501,7 +502,13 @@ internal fun FocusRepository.syncLabel(now: Long): String {
                         color = colors.onSurface,
                     )
                     Spacer(Modifier.weight(1f))
-                    Text("开始一轮专注", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                    if (startFiveMinute != null) {
+                        TextButton(onClick = { TodoHaptics.confirm(view); startFiveMinute.invoke() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                            Text("启动 5 分钟", style = MaterialTheme.typography.labelSmall)
+                        }
+                    } else {
+                        Text("开始一轮专注", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                    }
                 }
             }
 

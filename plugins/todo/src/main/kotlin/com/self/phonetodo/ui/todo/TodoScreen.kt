@@ -1123,17 +1123,6 @@ private fun TodoPaperRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                IconButton(
-                    onClick = onStartFiveMinute,
-                    modifier = Modifier.size(30.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = "启动5分钟",
-                        tint = colors.primary,
-                        modifier = Modifier.size(17.dp),
-                    )
-                }
                 if (reminderInfo == null) {
                     IconButton(
                         onClick = onReschedule,

@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.height
 import com.self.phonetodo.model.DailyThoughtPointsRule
 import com.self.phonetodo.model.LimitedPointsRule
 import com.self.phonetodo.model.PointsRules
@@ -53,7 +54,7 @@ internal fun PointsRulesCard(
         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text("行为积分", style = MaterialTheme.typography.titleSmall)
             rows.forEachIndexed { index, row ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -64,7 +65,7 @@ internal fun PointsRulesCard(
                         label = { Text("分") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.width(70.dp),
+                        modifier = Modifier.width(64.dp).height(52.dp),
                     )
                     if (row.second.third.isNotEmpty()) {
                         OutlinedTextField(
@@ -73,7 +74,7 @@ internal fun PointsRulesCard(
                             label = { Text("上限") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.width(70.dp),
+                            modifier = Modifier.width(64.dp).height(52.dp),
                         )
                     }
                     Switch(checked = enabled[index], onCheckedChange = { next -> enabled = enabled.toMutableList().also { it[index] = next } })
@@ -95,7 +96,7 @@ internal fun PointsRulesCard(
                         ),
                     )
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().height(42.dp),
             ) { Text("保存行为积分设置") }
         }
     }
