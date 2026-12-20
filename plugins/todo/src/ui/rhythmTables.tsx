@@ -408,7 +408,7 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
       </div>}
 
       <p className="m-0 text-[11.5px] text-[var(--tb-muted)]">
-        到选定时间会自动弹窗与手机提醒；不挪入今日待办，提醒本身不加分——只有点击完成才计入积分。
+        不挪入今日待办，完成后计分。
       </p>
     </form>
 
@@ -427,9 +427,9 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
 
       {items.length === 0 ? <div className="px-4 py-7 text-center">
         <p className={muted + ' m-0 text-[13px]'}>
-          {kind === 'habit' ? '还没有习惯，在上方选好频率（每天 / 每周几次 / 指定周几）和提醒时间即可开始。'
-            : kind === 'week' ? '本周还没有规划，在上方写下本周要推进的事项，可按需开启每周重复。'
-              : '本月还没有规划，在上方写下本月要完成的事项，可按需开启每月重复。'}
+          {kind === 'habit' ? '暂无习惯'
+            : kind === 'week' ? '本周暂无规划'
+              : '本月暂无规划'}
         </p>
       </div> : <div className="divide-y divide-[var(--tb-border-subtle)]">
         {items.map(habit => {

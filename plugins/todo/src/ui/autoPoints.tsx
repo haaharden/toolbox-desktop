@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Button, Card, Checkbox, Dialog, Input, SegmentTrack } from '@toolbox/ui'
 import { effectiveFitnessGoal, effectiveMealReward, type ExerciseType, type FitnessGoalConfig, type MealRewardConfig } from '../model'
 import { Icon } from './icons'
-import { errorText, muted, quiet, Section } from './shared'
+import { errorText, quiet, Section } from './shared'
 import type { Call } from './shared'
 
 const EXERCISE_TYPE_OPTIONS: readonly { value: ExerciseType; label: string }[] = [
@@ -135,9 +135,6 @@ function MealRewardForm({
         </div>
       </div>
 
-      <p className={muted + ' !text-[11.5px] !leading-snug'}>
-        按餐次 ID 去重，补照/编辑/同步不重复计分；删除或撤销后扣回。
-      </p>
       {error && <p role="alert" data-meal-reward-error className="m-0 text-[12px] text-[var(--tb-danger)]">{error}</p>}
     </form>
   )
@@ -356,12 +353,15 @@ function FitnessGoalForm({
       </div>
 
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--tb-muted)]">
-        <span data-fitness-goal-meta className="tabular-nums">
+        <span
+          data-fitness-goal-meta
+          title="仅结算已结束周，改目标不重算历史周"
+          className="tabular-nums"
+        >
           v{current.version}
           {current.rewardStartWeek ? ` · 生效周 ${current.rewardStartWeek}` : ''}
           {settledCount > 0 ? ` · 已结算 ${settledCount} 周` : ''}
         </span>
-        <span>仅结算已结束周，改目标不重算历史周。</span>
       </div>
       {error && <p role="alert" data-fitness-goal-error className="m-0 text-[12px] text-[var(--tb-danger)]">{error}</p>}
     </form>
