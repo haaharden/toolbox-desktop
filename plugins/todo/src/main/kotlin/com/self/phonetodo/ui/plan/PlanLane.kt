@@ -92,7 +92,7 @@ internal fun laneOf(plans: List<Plan>, lane: LaneId) =
  * touch any other plan record.
  */
 internal fun ensureNamedPlansInLater(plans: List<Plan>): List<Plan> {
-    val names = setOf("勃勃的项目", "lx 的课程")
+    val names = setOf("勃勃的项目", "lx 的课程", "RB")
     return plans.map { plan ->
         val matches = plan.title.trim().lowercase() in names
         if (matches && plan.stage != "later") plan.copy(stage = "later", parentId = null) else plan
