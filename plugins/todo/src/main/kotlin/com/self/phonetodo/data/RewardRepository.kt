@@ -10,6 +10,7 @@ import com.self.phonetodo.domain.PointsRulesEngine
 import com.self.phonetodo.domain.ExerciseRewardEngine
 import com.self.phonetodo.domain.RewardEngine
 import com.self.phonetodo.model.DailyReflectionCheckin
+import com.self.phonetodo.model.ExerciseTier
 import com.self.phonetodo.model.FitnessExerciseType
 import com.self.phonetodo.model.FitnessGoalSettings
 import com.self.phonetodo.model.Habit
@@ -29,6 +30,7 @@ import com.self.phonetodo.model.RewardLedgerKind
 import com.self.phonetodo.model.RewardRule
 import com.self.phonetodo.model.RewardTriggerKind
 import com.self.phonetodo.model.Todo
+import com.self.phonetodo.model.normalizeExerciseTiers
 import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -185,7 +187,22 @@ class RewardRepository internal constructor(private val dataDir: File) {
         } else loaded
         val known = migrated.rewards.mapTo(mutableSetOf(), RewardItem::id)
         val missing = RewardEngine.defaultRewards().filter { it.id !in known }
+        val knownRules = migrated.rules.mapTo(mutableSetOf(), RewardRule::id)
+        val missingStopSedentary = if ("rule_manual_stop_sedentary" !in knownRules) {
+            listOf(
+                RewardRule(
+                    id = "rule_manual_stop_sedentary",
+                    name = "停止久坐",
+                    points = 5,
+                    triggerKind = RewardTriggerKind.MANUAL_ACTION,
+                    dailyLimit = 4,
+                    iconKey = "fitness",
+                    createdAt = 5L,
+                ),
+            )
+        } else emptyList()
         val next = migrated.copy(
+            rules = migrated.rules + missingStopSedentary,
             rewards = migrated.rewards + missing,
             pointsRules = migrated.pointsRules.normalized(),
         )
@@ -417,6 +434,7 @@ class RewardRepository internal constructor(private val dataDir: File) {
         weeklyStrengthIdealSessions: Int = maxOf(weeklyStrengthSessions, 3),
         weeklyRewardEnabled: Boolean,
         weeklyRewardPoints: Int,
+        dailyTiers: List<ExerciseTier>? = null,
         todayKey: String = PlannerEngine.todayDayKey(System.currentTimeMillis()),
         nowMs: Long = System.currentTimeMillis(),
     ): FitnessGoalSettings {
@@ -425,10 +443,12 @@ class RewardRepository internal constructor(private val dataDir: File) {
         val aeroIdeal = weeklyAerobicIdealMinutes.coerceIn(aeroTarget, MAX_WEEKLY_AEROBIC_MINUTES)
         val strengthIdeal = weeklyStrengthIdealSessions.coerceIn(strengthTarget, MAX_WEEKLY_STRENGTH_SESSIONS)
         val rewardPts = weeklyRewardPoints.coerceIn(0, MAX_WEEKLY_FITNESS_REWARD_POINTS)
+        val cleanTiers = dailyTiers?.let(::normalizeExerciseTiers)?.takeIf { it.isNotEmpty() }
         val currentWeek = PlannerEngine.weekKeyOfDay(todayKey)
         var saved = FitnessGoalSettings()
         mutate { cur ->
             val current = cur.fitnessGoal.normalized()
+            val resolvedTiers = cleanTiers ?: current.dailyTiers
             val nextStartWeek = when {
                 !weeklyRewardEnabled -> current.rewardStartWeek
                 !current.weeklyRewardEnabled || current.rewardStartWeek == null -> currentWeek
@@ -442,7 +462,8 @@ class RewardRepository internal constructor(private val dataDir: File) {
                     current.weeklyStrengthIdealSessions == strengthIdeal &&
                     current.weeklyRewardEnabled == weeklyRewardEnabled &&
                     current.weeklyRewardPoints == rewardPts &&
-                    current.rewardStartWeek == nextStartWeek
+                    current.rewardStartWeek == nextStartWeek &&
+                    current.dailyTiers == resolvedTiers
             if (sameConfig) {
                 saved = current
                 return@mutate cur
@@ -458,6 +479,7 @@ class RewardRepository internal constructor(private val dataDir: File) {
                 weeklyRewardPoints = rewardPts,
                 rewardStartWeek = nextStartWeek,
                 updatedAt = monotonicTs(nowMs, current.updatedAt),
+                dailyTiers = resolvedTiers,
             )
             saved = updated
             cur.copy(fitnessGoal = updated)
@@ -488,12 +510,22 @@ class RewardRepository internal constructor(private val dataDir: File) {
 
     fun savePointsRules(
         pointsRules: PointsRules,
+        nowMs: Long = System.currentTimeMillis(),
     ): PointsRules {
-        val normalized = pointsRules.normalized()
+        var saved = pointsRules.normalized()
         mutate { cur ->
-            if (cur.pointsRules.normalized() == normalized) cur else cur.copy(pointsRules = normalized)
+            val current = cur.pointsRules.normalized()
+            val candidate = pointsRules.normalized().copy(updatedAt = current.updatedAt)
+            if (current == candidate) {
+                saved = current
+                cur
+            } else {
+                val updated = candidate.copy(updatedAt = monotonicTs(nowMs, current.updatedAt))
+                saved = updated
+                cur.copy(pointsRules = updated)
+            }
         }
-        return normalized
+        return saved
     }
 
     fun settleDailyExercise(
@@ -503,6 +535,7 @@ class RewardRepository internal constructor(private val dataDir: File) {
     ): RewardGrantResult {
         var created = emptyList<RewardLedgerEntry>()
         mutate { cur ->
+            if (cur.fitnessGoal.weeklyRewardEnabled) return@mutate cur
             val result = ExerciseRewardEngine.settleDay(cur, dayKey, totalMinutes, nowMs)
             created = result.newEntries
             result.data

@@ -1,5 +1,7 @@
 package com.self.phonetodo.model
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -93,6 +95,29 @@ data class MealRewardSettings(
 }
 
 @Serializable
+data class ExerciseTier(
+    val minutes: Int,
+    val points: Int,
+)
+
+val DEFAULT_EXERCISE_TIERS: List<ExerciseTier> = listOf(
+    ExerciseTier(15, 5),
+    ExerciseTier(30, 10),
+    ExerciseTier(60, 20),
+    ExerciseTier(120, 30),
+)
+
+fun normalizeExerciseTiers(tiers: List<ExerciseTier>): List<ExerciseTier> {
+    val byMin = linkedMapOf<Int, Int>()
+    for (row in tiers) {
+        if (row.minutes !in 1..1440 || row.points !in 1..MAX_POINTS_RULE_POINTS) continue
+        byMin[row.minutes] = row.points
+    }
+    return byMin.entries.sortedBy { it.key }.take(12).map { ExerciseTier(it.key, it.value) }
+}
+
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
 data class FitnessGoalSettings(
     @Serializable(with = FitnessGoalVersionSerializer::class)
     val version: Int = 1,
@@ -110,12 +135,20 @@ data class FitnessGoalSettings(
     val weeklyRewardPoints: Int = 30,
     val rewardStartWeek: String? = null,
     val updatedAt: Long = 0L,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val dailyTiers: List<ExerciseTier>? = null,
 ) {
     fun resolvedExerciseType(): FitnessExerciseType = FitnessExerciseType.fromKey(exerciseType)
+
+    fun effectiveDailyTiers(): List<ExerciseTier> {
+        val clean = dailyTiers?.let(::normalizeExerciseTiers).orEmpty()
+        return clean.ifEmpty { DEFAULT_EXERCISE_TIERS }
+    }
 
     fun normalized(): FitnessGoalSettings {
         val aeroTarget = weeklyAerobicMinutes.coerceIn(0, MAX_WEEKLY_AEROBIC_MINUTES)
         val strengthTarget = weeklyStrengthSessions.coerceIn(0, MAX_WEEKLY_STRENGTH_SESSIONS)
+        val cleanTiers = dailyTiers?.let(::normalizeExerciseTiers)?.takeIf { it.isNotEmpty() }
         return copy(
             version = version.coerceAtLeast(1),
             exerciseType = resolvedExerciseType().key,
@@ -126,6 +159,7 @@ data class FitnessGoalSettings(
             weeklyRewardPoints = weeklyRewardPoints.coerceIn(0, MAX_WEEKLY_FITNESS_REWARD_POINTS),
             rewardStartWeek = rewardStartWeek?.takeIf { Regex("""^\d{4}-W\d{2}$""").matches(it) },
             updatedAt = updatedAt.coerceAtLeast(0L),
+            dailyTiers = cleanTiers,
         )
     }
 
@@ -178,6 +212,7 @@ data class LimitedPointsRule(
 }
 
 /** The only new top-level object in rewards.json for the points upgrade. */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class PointsRules(
     val reflection: ReflectionPointsRule = ReflectionPointsRule(),
@@ -187,6 +222,8 @@ data class PointsRules(
     val focusReturn: LimitedPointsRule = LimitedPointsRule(true, 5, 1, true),
     val procrastinationStart5m: LimitedPointsRule = LimitedPointsRule(true, 5, 3, false),
     val tomorrowPlan: LimitedPointsRule = LimitedPointsRule(true, 3, 1, true),
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val updatedAt: Long = 0L,
 ) {
     fun normalized() = copy(
         reflection = reflection.normalized(),
@@ -196,6 +233,7 @@ data class PointsRules(
         focusReturn = focusReturn.normalized(),
         procrastinationStart5m = procrastinationStart5m.normalized(),
         tomorrowPlan = tomorrowPlan.normalized(),
+        updatedAt = updatedAt.coerceAtLeast(0L),
     )
 }
 

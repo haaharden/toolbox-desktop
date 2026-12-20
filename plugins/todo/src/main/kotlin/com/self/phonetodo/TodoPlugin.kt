@@ -1751,7 +1751,27 @@ private fun TodoPluginRoot(
                         nowMillis = nowMillis,
                     )
 
-                    MainTab.REFLECTIONS -> com.self.phonetodo.ui.journal.ReflectionsScreen(
+                    MainTab.REFLECTIONS -> {
+                        val todayThoughtTitles = remember(activeThoughts, todoData.memos, todayKey) {
+                            val fromThoughts = activeThoughts.filter {
+                                com.self.phonetodo.domain.PlannerEngine.todayDayKey(it.updatedAt) == todayKey ||
+                                    com.self.phonetodo.domain.PlannerEngine.todayDayKey(it.createdAt) == todayKey
+                            }.mapNotNull { it.title.trim().takeIf(String::isNotEmpty) }
+                            val fromMemos = todoData.memos.filter { memo ->
+                                memo.deletedAt == null && (
+                                    com.self.phonetodo.domain.PlannerEngine.todayDayKey(memo.updatedAt) == todayKey ||
+                                        com.self.phonetodo.domain.PlannerEngine.todayDayKey(memo.createdAt) == todayKey ||
+                                        (memo.archivedAt != null && com.self.phonetodo.domain.PlannerEngine.todayDayKey(memo.archivedAt) == todayKey)
+                                    )
+                            }.mapNotNull { it.content.trim().lineSequence().firstOrNull()?.take(24)?.takeIf(String::isNotEmpty) }
+                            (fromThoughts + fromMemos).distinct()
+                        }
+                        val todayThoughtSummary = when (todayThoughtTitles.size) {
+                            0 -> "推进思考栏内容"
+                            1 -> "推进《${todayThoughtTitles.first()}》"
+                            else -> "推进《${todayThoughtTitles.first()}》等 ${todayThoughtTitles.size} 项"
+                        }
+                        com.self.phonetodo.ui.journal.ReflectionsScreen(
                         repository = plugin.journalRepository,
                         rewards = plugin.rewardRepository,
                         todayKey = todayKey,
@@ -1785,13 +1805,14 @@ private fun TodoPluginRoot(
                         setTime = ::setReflectionTime,
                         onSaveDailyCheckin = { day, breath, aerobic, anaerobic, exerciseItems, strength, markCompleted ->
                             val wasCompleted = com.self.phonetodo.domain.isReflectionCompleted(journalData, day)
+                            val inferredStrength = strength ?: if (anaerobic != null) anaerobic > 0 else null
                             val saved = coordinator.saveDailyReflectionCheckin(
                                 dateKey = day,
                                 breathSeverity = breath,
                                 aerobicMinutes = aerobic,
                                 anaerobicMinutes = anaerobic,
                                 exerciseItems = exerciseItems,
-                                strengthDone = strength,
+                                strengthDone = inferredStrength,
                                 markCompleted = markCompleted,
                             )
                             checkNotNull(saved)
@@ -1811,7 +1832,14 @@ private fun TodoPluginRoot(
                             }
                         },
                         onSnoozeReminder = ::handleSnoozeReflection,
+                        thoughtProgressedToday = todayThoughtTitles.isNotEmpty(),
+                        thoughtProgressSummary = todayThoughtSummary,
+                        onOpenThoughts = {
+                            currentTab = MainTab.THOUGHTS
+                            thoughtSubTab = 0
+                        },
                     )
+                    }
 
                     MainTab.THOUGHTS -> {
                         val clampedThoughtTab = thoughtSubTab.coerceIn(0, 1)
@@ -1852,9 +1880,19 @@ private fun TodoPluginRoot(
                                     onCreateNew = { editingThought = null; showThoughtEditor = true },
                                     pendingQuestions = todoData.activeMemos(),
                                     archivedQuestions = todoData.archivedMemos(),
-                                    onAddQuestion = { plugin.todoRepository.addMemo(it) },
-                                    onUpdateQuestion = { id, content -> plugin.todoRepository.updateMemo(id, content) },
-                                    onArchiveQuestion = { plugin.todoRepository.archiveMemo(it) },
+                                    onAddQuestion = { content ->
+                                        plugin.todoRepository.addMemo(content)?.let {
+                                            plugin.journalRepository.saveDailyThought(todayKey, "推进《${content.trim().take(24)}》", "yes", plugin.rewardRepository)
+                                        }
+                                    },
+                                    onUpdateQuestion = { id, content ->
+                                        plugin.todoRepository.updateMemo(id, content)
+                                        plugin.journalRepository.saveDailyThought(todayKey, "推进《${content.trim().take(24)}》", "yes", plugin.rewardRepository)
+                                    },
+                                    onArchiveQuestion = { id ->
+                                        plugin.todoRepository.archiveMemo(id)
+                                        plugin.journalRepository.saveDailyThought(todayKey, "推进思考栏内容", "yes", plugin.rewardRepository)
+                                    },
                                     onUnarchiveQuestion = { plugin.todoRepository.unarchiveMemo(it) },
                                     onDeleteQuestion = { plugin.todoRepository.deleteMemo(it) },
                                 )
@@ -2048,6 +2086,19 @@ private fun TodoPluginRoot(
                                 )
                                 plugin.settleCompletedFitnessWeeks()
                                 Toast.makeText(activity, "已保存运动目标", Toast.LENGTH_SHORT).show()
+                            },
+                            onSaveExerciseTiers = { tiers ->
+                                val goal = rewardData.fitnessGoal.normalized()
+                                plugin.rewardRepository.saveFitnessGoalSettings(
+                                    exerciseType = com.self.phonetodo.model.FitnessExerciseType.AEROBIC,
+                                    weeklyAerobicMinutes = goal.weeklyAerobicMinutes.coerceAtLeast(1),
+                                    weeklyStrengthSessions = 0,
+                                    weeklyRewardEnabled = false,
+                                    weeklyRewardPoints = 0,
+                                    dailyTiers = tiers,
+                                    todayKey = todayKey,
+                                )
+                                Toast.makeText(activity, "已保存每日运动梯度", Toast.LENGTH_SHORT).show()
                             },
                             onSavePointsRules = { pointsRules ->
                                 plugin.rewardRepository.savePointsRules(pointsRules)
@@ -2414,6 +2465,7 @@ private fun TodoPluginRoot(
                             savedAsNew = true
                         }
                     }
+                    plugin.journalRepository.saveDailyThought(todayKey, "推进《${title.trim().take(24)}》", "yes", plugin.rewardRepository)
                     if (closeSheet) {
                         showThoughtEditor = false
                         editingThought = null

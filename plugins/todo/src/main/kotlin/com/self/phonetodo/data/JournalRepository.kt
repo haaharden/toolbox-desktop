@@ -220,6 +220,7 @@ class JournalRepository internal constructor(private val dataDir: File) {
             val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
             if (parsedDay.isAfter(today)) return false
         }
+        var wasFilled = false
         val next =
             synchronized(lock) {
                 val cur = _data.value
@@ -231,6 +232,7 @@ class JournalRepository internal constructor(private val dataDir: File) {
                     cur.activeEntries()
                         .filter { it.dateKey == day && it.topicId == topicId }
                         .maxByOrNull { it.updatedAt } ?: cur.entries.firstOrNull { it.id == id }
+                wasFilled = old?.deletedAt == null && !old?.content.isNullOrBlank()
                 val base = old ?: JournalEntry(id = id, dateKey = day, createdAt = now)
                 val entry =
                     base.copy(
@@ -270,20 +272,22 @@ class JournalRepository internal constructor(private val dataDir: File) {
                         ),
                     )
                 }
-                val event =
-                    PointEvent(
-                        "$id:",
-                        day,
-                        "每日反思：${topic.name}",
-                        topic.points,
-                        content.isNotBlank(),
-                        onceIncludingRevoked =
-                            old?.deletedAt == null && !old?.content.isNullOrBlank(),
-                    )
-                rewards.commitWith(store, updated, listOf(event), now)
+                rewards.commitWith(store, updated, emptyList(), now)
                 _data.value = updated
                 updated
             }
+        if (content.isNotBlank()) {
+            val source = com.self.phonetodo.domain.PointsRuleKeys.reflection(day)
+            if (!wasFilled || rewards.data.value.ledger.none { it.sourceKey == source }) {
+                rewards.awardReflection(day, now)
+            }
+        } else {
+            val stillHasContent = next.entries.any { it.deletedAt == null && it.dateKey == day && it.topicId != null && it.content.isNotBlank() }
+            val completed = next.activeDailyCheckin(day)?.completedAt != null
+            if (!stillHasContent && !completed) {
+                rewards.revokePointsSource(com.self.phonetodo.domain.PointsRuleKeys.reflection(day), now)
+            }
+        }
         onDataMutated?.invoke(next, true)
         return true
     }

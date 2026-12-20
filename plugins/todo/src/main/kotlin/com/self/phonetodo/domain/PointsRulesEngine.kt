@@ -80,8 +80,13 @@ object PointsRulesEngine {
         ) {
             return PointsRuleAward(data.copy(pointsRules = settings), null)
         }
+        val priorRevokedMax = data.ledger
+            .filter { it.sourceKey == sourceKey && it.revokedAt != null }
+            .maxOfOrNull { it.revokedAt!! }
+        val effectiveCreatedAt = maxOf(nowMs.coerceAtLeast(0L), (priorRevokedMax ?: -1L) + 1L)
+        val entryId = if (priorRevokedMax == null) "points:$sourceKey" else "points:$sourceKey:$effectiveCreatedAt"
         val entry = RewardLedgerEntry(
-            id = "points:$sourceKey",
+            id = entryId,
             kind = RewardLedgerKind.EARN,
             pointsDelta = points,
             title = title.trim().ifEmpty { ruleKey },
@@ -89,7 +94,7 @@ object PointsRulesEngine {
             ruleId = ruleKey,
             dayKey = dayKey,
             sourceKey = sourceKey,
-            createdAt = nowMs.coerceAtLeast(0L),
+            createdAt = effectiveCreatedAt,
         )
         return PointsRuleAward(
             data = data.copy(

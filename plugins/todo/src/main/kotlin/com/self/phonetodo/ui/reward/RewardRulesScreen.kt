@@ -59,6 +59,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.self.phonetodo.model.Category
+import com.self.phonetodo.model.ExerciseTier
 import com.self.phonetodo.model.FitnessExerciseType
 import com.self.phonetodo.model.FitnessGoalSettings
 import com.self.phonetodo.model.Habit
@@ -99,6 +100,7 @@ fun RewardRulesScreen(
         weeklyRewardEnabled: Boolean,
         weeklyRewardPoints: Int,
     ) -> Unit = { _, _, _, _, _ -> },
+    onSaveExerciseTiers: ((List<ExerciseTier>) -> Unit)? = null,
     onSavePointsRules: (PointsRules) -> Unit = {},
     initialCreateKind: RewardTriggerKind? = null,
     onInitialCreateConsumed: () -> Unit = {},
@@ -175,7 +177,7 @@ fun RewardRulesScreen(
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
                     MealAutoRewardCard(mealReward = mealReward, onSave = onSaveMealReward)
-                    FitnessGoalCard(goal = fitnessGoal, onSave = onSaveFitnessGoal)
+                    FitnessGoalCard(goal = fitnessGoal, onSave = onSaveFitnessGoal, onSaveDailyTiers = onSaveExerciseTiers)
                     PointsRulesCard(pointsRules = pointsRules, onSave = onSavePointsRules)
                 }
             }

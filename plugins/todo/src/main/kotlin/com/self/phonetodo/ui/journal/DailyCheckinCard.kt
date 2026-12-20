@@ -481,67 +481,6 @@ internal fun DailyReflectionCheckinCard(
                 )
             }
 
-            // 5. Strength training (null = unanswered, false = not done, true = done; max 1/day)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = "力量训练",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = colors.onSurface,
-                        )
-                        InfoHintButton("每天最多计 1 次")
-                    }
-                    Text(
-                        text = when (strengthDone) {
-                            null -> "未填"
-                            false -> "未进行"
-                            true -> "已进行"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Medium,
-                        color = when (strengthDone) {
-                            null -> colors.onSurfaceVariant
-                            false -> colors.onSurfaceVariant
-                            true -> studio.success
-                        },
-                    )
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    SelectablePillChip(
-                        label = "未进行",
-                        selected = strengthDone == false,
-                        enabled = !readOnly,
-                        onClick = {
-                            TodoHaptics.tick(view)
-                            onSelectStrength(if (strengthDone == false) null else false)
-                        },
-                    )
-                    SelectablePillChip(
-                        label = "已进行",
-                        selected = strengthDone == true,
-                        enabled = !readOnly,
-                        emphasizeSuccess = true,
-                        onClick = {
-                            TodoHaptics.tick(view)
-                            onSelectStrength(if (strengthDone == true) null else true)
-                        },
-                    )
-                }
-            }
-
             // 4. Live Weekly Progress Preview (replaces current day's old value without double-counting)
             WeeklyExerciseProgressBox(
                 progress = weeklyPreview,

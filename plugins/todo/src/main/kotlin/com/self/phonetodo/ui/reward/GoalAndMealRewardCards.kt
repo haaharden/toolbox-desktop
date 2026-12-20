@@ -3,6 +3,8 @@ package com.self.phonetodo.ui.reward
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,11 +32,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.self.phonetodo.model.DEFAULT_EXERCISE_TIERS
+import com.self.phonetodo.model.ExerciseTier
 import com.self.phonetodo.model.FitnessExerciseType
 import com.self.phonetodo.model.FitnessGoalSettings
 import com.self.phonetodo.model.MAX_MEAL_REWARD_POINTS
 import com.self.phonetodo.model.MAX_WEEKLY_AEROBIC_MINUTES
 import com.self.phonetodo.model.MealRewardSettings
+import com.self.phonetodo.model.normalizeExerciseTiers
 import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import com.self.phonetodo.ui.theme.studioColors
 import com.self.phonetodo.ui.theme.warmStudioTextFieldColors
@@ -151,6 +156,7 @@ internal fun FitnessGoalCard(
         weeklyRewardEnabled: Boolean,
         weeklyRewardPoints: Int,
     ) -> Unit,
+    onSaveDailyTiers: ((List<ExerciseTier>) -> Unit)? = null,
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -162,11 +168,12 @@ internal fun FitnessGoalCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            FitnessGoalEditorContent(goal = goal, onSave = onSave)
+            FitnessGoalEditorContent(goal = goal, onSave = onSave, onSaveDailyTiers = onSaveDailyTiers)
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FitnessGoalEditorContent(
     goal: FitnessGoalSettings,
@@ -177,13 +184,15 @@ internal fun FitnessGoalEditorContent(
         weeklyRewardEnabled: Boolean,
         weeklyRewardPoints: Int,
     ) -> Unit,
+    onSaveDailyTiers: ((List<ExerciseTier>) -> Unit)? = null,
     showSaveButton: Boolean = true,
     onValidityChanged: ((Boolean) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
-    val studio = MaterialTheme.studioColors
     val type = FitnessExerciseType.AEROBIC
     var aeroText by remember(goal.version, goal.updatedAt) { mutableStateOf(goal.weeklyAerobicMinutes.toString()) }
+    var showTiersDialog by remember { mutableStateOf(false) }
+    val tiers = remember(goal.dailyTiers) { goal.effectiveDailyTiers() }
     val aeroParsed = aeroText.trim().toIntOrNull()
     val aeroValid = aeroParsed != null && aeroParsed in 1..MAX_WEEKLY_AEROBIC_MINUTES
     val allValid = aeroValid
@@ -199,39 +208,48 @@ internal fun FitnessGoalEditorContent(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "每周运动目标",
+                text = "运动目标与每日梯度",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = colors.onSurface,
-                modifier = Modifier.weight(1f),
             )
+            if (onSaveDailyTiers != null) {
+                TextButton(onClick = { showTiersDialog = true }) {
+                    Text("编辑梯度")
+                }
+            }
         }
-
-        Text(
-            text = "运动目标统一按累计分钟计算，积分按每天的运动分钟梯度发放。",
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant,
-        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             OutlinedTextField(
                 value = aeroText,
                 onValueChange = { raw -> aeroText = raw.filter { it.isDigit() }.take(5) },
-                label = { Text("每周运动分钟目标") },
+                label = { Text("每周运动总目标") },
                 suffix = { Text("分钟", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant) },
                 isError = !aeroValid,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 colors = warmStudioTextFieldColors(),
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.weight(1f),
             )
+            if (showSaveButton) {
+                OutlinedButton(
+                    onClick = { if (allValid) onSave(type, effectiveAero, 0, false, 0) },
+                    enabled = allValid && dirty,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.padding(top = 7.dp).height(54.dp),
+                ) {
+                    Text("保存")
+                }
+            }
         }
 
         if (!aeroValid) {
@@ -240,23 +258,135 @@ internal fun FitnessGoalEditorContent(
 
         HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
 
-        Text("每周奖励已停用，运动积分会按当天累计分钟的梯度自动结算。", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-
-        if (showSaveButton) {
-            Button(
-                onClick = {
-                    if (allValid) {
-                        onSave(type, effectiveAero, 0, false, 0)
-                    }
-                },
-                enabled = allValid && dirty,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("每日运动梯度（按当天累计分钟自动补差）", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text("保存运动目标")
+                tiers.forEach { tier ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = colors.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(0.5.dp, colors.outlineVariant),
+                    ) {
+                        Text(
+                            text = "${tier.minutes}分→${tier.points}分",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.onSurface,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
             }
         }
     }
+
+    if (showTiersDialog && onSaveDailyTiers != null) {
+        ExerciseTiersEditorDialog(
+            initialTiers = tiers,
+            onSave = { next ->
+                onSaveDailyTiers(next)
+                showTiersDialog = false
+            },
+            onDismiss = { showTiersDialog = false },
+        )
+    }
+}
+
+@Composable
+internal fun ExerciseTiersEditorDialog(
+    initialTiers: List<ExerciseTier>,
+    onSave: (List<ExerciseTier>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    var rows by remember(initialTiers) {
+        mutableStateOf(initialTiers.map { it.minutes.toString() to it.points.toString() })
+    }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    WarmStudioAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("编辑每日运动梯度", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("按当天有氧 + 无氧累计分钟自动补差发分。", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                rows.forEachIndexed { idx, (minStr, ptsStr) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = minStr,
+                            onValueChange = { next ->
+                                rows = rows.toMutableList().also { it[idx] = next.filter(Char::isDigit).take(4) to ptsStr }
+                                errorText = null
+                            },
+                            label = { Text("分钟") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            colors = warmStudioTextFieldColors(),
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = ptsStr,
+                            onValueChange = { next ->
+                                rows = rows.toMutableList().also { it[idx] = minStr to next.filter(Char::isDigit).take(5) }
+                                errorText = null
+                            },
+                            label = { Text("累计分") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            colors = warmStudioTextFieldColors(),
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (rows.size > 1) {
+                            TextButton(onClick = { rows = rows.filterIndexed { i, _ -> i != idx } }) {
+                                Text("删", color = colors.error)
+                            }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (rows.size < 12) {
+                        OutlinedButton(onClick = {
+                            val lastMin = rows.lastOrNull()?.first?.toIntOrNull() ?: 120
+                            val lastPts = rows.lastOrNull()?.second?.toIntOrNull() ?: 30
+                            rows = rows + ((lastMin + 30).coerceAtMost(1440).toString() to (lastPts + 10).coerceAtMost(10000).toString())
+                        }) { Text("添加档位") }
+                    }
+                    TextButton(onClick = {
+                        rows = DEFAULT_EXERCISE_TIERS.map { it.minutes.toString() to it.points.toString() }
+                        errorText = null
+                    }) { Text("恢复默认") }
+                }
+                errorText?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = colors.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val parsed = rows.mapNotNull { (m, p) ->
+                    val min = m.toIntOrNull()
+                    val pts = p.toIntOrNull()
+                    if (min != null && min in 1..1440 && pts != null && pts in 1..10000) ExerciseTier(min, pts) else null
+                }
+                val clean = normalizeExerciseTiers(parsed)
+                if (clean.size != rows.size || clean.isEmpty()) {
+                    errorText = "每档分钟需在 1–1440 且不重复，分值需在 1–10000"
+                } else {
+                    onSave(clean)
+                }
+            }) { Text("保存", fontWeight = FontWeight.SemiBold) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消", color = colors.onSurfaceVariant) }
+        },
+    )
 }
 
 @Composable

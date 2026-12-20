@@ -44,7 +44,7 @@ object RewardEngine {
     private val fitnessGoalOrder = compareBy(FitnessGoalSettings::updatedAt).thenComparator { a, b ->
         compareSyncPayload(a.normalized(), b.normalized(), FitnessGoalSettings.serializer())
     }
-    private val pointsRulesOrder = Comparator<PointsRules> { a, b ->
+    private val pointsRulesOrder = compareBy(PointsRules::updatedAt).thenComparator { a, b ->
         compareSyncPayload(a.normalized(), b.normalized(), PointsRules.serializer())
     }
     private val ruleOutputOrder = compareBy(RewardRule::createdAt).thenBy(RewardRule::id)
@@ -135,6 +135,15 @@ object RewardEngine {
             dailyLimit = 2,
             iconKey = "phone",
             createdAt = 4L,
+        ),
+        RewardRule(
+            id = "rule_manual_stop_sedentary",
+            name = "停止久坐",
+            points = 5,
+            triggerKind = RewardTriggerKind.MANUAL_ACTION,
+            dailyLimit = 4,
+            iconKey = "fitness",
+            createdAt = 5L,
         ),
         RewardRule("rule_penalty_fingers", "咬手指", -5, RewardTriggerKind.MANUAL_ACTION, iconKey = "alert", createdAt = 1L),
         RewardRule("rule_penalty_posture", "二郎腿", -5, RewardTriggerKind.MANUAL_ACTION, iconKey = "alert", createdAt = 1L),

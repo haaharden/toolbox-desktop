@@ -382,6 +382,9 @@ internal fun ReflectionsScreen(
         repository.saveDailyCheckinWithExercise(day, breath, aerobic, anaerobic, items, strength, markCompleted)
     },
     onSnoozeReminder: () -> Unit = {},
+    thoughtProgressedToday: Boolean = false,
+    thoughtProgressSummary: String = "推进思考栏内容",
+    onOpenThoughts: (() -> Unit)? = null,
 ) {
     val data by repository.data.collectAsState()
     val rewardState by rewards.data.collectAsState()
@@ -391,10 +394,13 @@ internal fun ReflectionsScreen(
         fitnessGoal = rewardState.fitnessGoal,
         pointsRules = rewardState.pointsRules,
         dailyThoughtAnswer = dailyThoughtEntry?.content,
+        thoughtProgressedToday = thoughtProgressedToday,
+        thoughtProgressSummary = if (thoughtProgressedToday) thoughtProgressSummary else dailyThoughtEntry?.title.orEmpty().ifBlank { "推进思考栏内容" },
+        onOpenThoughts = onOpenThoughts,
         onSaveDailyThought = { answer ->
             repository.saveDailyThought(
                 day = todayKey,
-                question = dailyThoughtEntry?.title.orEmpty().ifBlank { "今天是否思考了一个重要的问题？" },
+                question = if (thoughtProgressedToday) thoughtProgressSummary else dailyThoughtEntry?.title.orEmpty().ifBlank { "推进思考栏内容" },
                 answer = answer,
                 rewards = rewards,
             )
@@ -458,6 +464,9 @@ internal fun ReflectionsScreenContent(
     fitnessGoal: com.self.phonetodo.model.FitnessGoalSettings = com.self.phonetodo.model.FitnessGoalSettings(),
     pointsRules: PointsRules = PointsRules(),
     dailyThoughtAnswer: String? = null,
+    thoughtProgressedToday: Boolean = false,
+    thoughtProgressSummary: String = "推进思考栏内容",
+    onOpenThoughts: (() -> Unit)? = null,
     onSaveDailyThought: (String) -> Unit = {},
     onSaveFitnessGoal: (
         exerciseType: com.self.phonetodo.model.FitnessExerciseType,
@@ -537,12 +546,6 @@ internal fun ReflectionsScreenContent(
     val editingDay = dayKey
     val selectedDay = week.getValue(editingDay)
     val visibleTopics = selectedDay.visibleTopics
-    val dailyThoughtQuestion = remember(topics, todayKey) {
-        val topic = topics.firstOrNull { !it.archived }
-        JournalEngine.formatPromptInline(topic?.prompt.orEmpty()).ifBlank {
-            topic?.name?.takeIf { it.isNotBlank() } ?: "今天是否思考了一个重要的问题？"
-        }
-    }
     val orphanedEntries = selectedDay.history
     val isFutureDay = PlannerEngine.parseDayKey(dayKey).isAfter(todayDate)
     val isToday = editingDay == todayKey
@@ -648,12 +651,16 @@ internal fun ReflectionsScreenContent(
         }
         if (isToday) {
             item(key = "daily_thought:$todayKey") {
+                val progressed = thoughtProgressedToday || dailyThoughtAnswer == "yes"
                 DailyThoughtCard(
-                    question = dailyThoughtQuestion,
+                    summary = thoughtProgressSummary,
                     points = pointsRules.dailyThought.points,
-                    answer = dailyThoughtAnswer,
+                    progressed = progressed,
+                    autoDetected = thoughtProgressedToday,
                     enabled = pointsRules.dailyThought.enabled,
-                    onAnswer = onSaveDailyThought,
+                    onConfirm = { onSaveDailyThought("yes") },
+                    onRevoke = { onSaveDailyThought("no") },
+                    onOpenThoughts = onOpenThoughts,
                 )
             }
         }

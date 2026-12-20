@@ -87,4 +87,32 @@ class UpgradeFeatureTests {
         assertTrue(canonical.values.all { !it.oneOff })
         assertNotNull(canonical["reward_interest_time"])
     }
+
+    @Test
+    fun pointsRulesLww_andCustomExerciseTiersWorkAcrossSync() {
+        val older = RewardData(
+            pointsRules = com.self.phonetodo.model.PointsRules(
+                reflection = com.self.phonetodo.model.ReflectionPointsRule(enabled = true, points = 25),
+                updatedAt = 100L,
+            ),
+        )
+        val newer = RewardData(
+            pointsRules = com.self.phonetodo.model.PointsRules(
+                reflection = com.self.phonetodo.model.ReflectionPointsRule(enabled = false, points = 10),
+                updatedAt = 200L,
+            ),
+        )
+        val merged = RewardEngine.merge(older, newer, nowMs = 300L)
+        assertFalse(merged.pointsRules.reflection.enabled)
+        assertEquals(10, merged.pointsRules.reflection.points)
+
+        val customGoal = com.self.phonetodo.model.FitnessGoalSettings(
+            dailyTiers = listOf(
+                com.self.phonetodo.model.ExerciseTier(45, 18),
+                com.self.phonetodo.model.ExerciseTier(20, 8),
+            ),
+        )
+        val settled = ExerciseRewardEngine.settleDay(RewardData(fitnessGoal = customGoal), "2026-12-20", 45, 10L)
+        assertEquals(18, settled.newEntries.single().pointsDelta)
+    }
 }

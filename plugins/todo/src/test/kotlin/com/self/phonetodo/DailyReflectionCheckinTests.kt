@@ -147,9 +147,9 @@ class DailyReflectionCheckinTests {
         val journals = JournalRepository(dir)
         journals.saveTopic(ReflectionTopic("t1", "每日复盘", points = 10), now = at(day, 9, 0))
 
-        // Auto-save topic text from new UI (markDraftCheckin = true) -> awards points once, stays pending!
+        // Auto-save topic text from new UI (markDraftCheckin = true) -> awards unified reflection points once, stays pending!
         assertTrue(journals.saveReflection("t1", key, "完成了核心工作", rewards, now = at(day, 20, 30), markDraftCheckin = true))
-        assertEquals(10, rewards.data.value.availableBalance())
+        assertEquals(15, rewards.data.value.availableBalance())
         assertTrue(reflectionPending(journals.data.value, key))
         assertFalse(isReflectionCompleted(journals.data.value, key))
 
@@ -165,7 +165,7 @@ class DailyReflectionCheckinTests {
         assertNotNull(completed.completedAt)
         assertFalse(reflectionPending(journals.data.value, key))
         assertTrue(isReflectionCompleted(journals.data.value, key))
-        assertEquals(10, rewards.data.value.availableBalance())
+        assertEquals(15, rewards.data.value.availableBalance())
 
         // Reopen & edit after completion keeps completedAt and monotonically bumps updatedAt
         val edited = journals.saveDailyCheckin(
@@ -180,7 +180,7 @@ class DailyReflectionCheckinTests {
         assertTrue(edited.updatedAt > completed.updatedAt)
         assertEquals(0, edited.breathSeverity)
         assertEquals(55, edited.aerobicMinutes)
-        assertEquals(10, rewards.data.value.availableBalance())
+        assertEquals(15, rewards.data.value.availableBalance())
     }
 
     @Test

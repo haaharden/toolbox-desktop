@@ -443,12 +443,6 @@ internal class FocusRepository(
             Finish(r.id, data.earnedIn(r, earned), now)
         } else next.finish
         next = next.copy(paid = paid + grants, finish = finish)
-        // A completed rest block is the valid sedentary recovery event. The
-        // system's automatic guard pause never creates a break round, so it
-        // cannot award this rule. The source key is the rest start timestamp.
-        if (closed && r.resting) {
-            rewards.awardSedentaryRecovery(r.startedAt, nowMs = now)
-        }
         // A 60-minute focus round always transitions into the shared five-minute
         // rest scheduler. The transition is written with the same mutation lock,
         // so duplicate terminal callbacks cannot create a second rest round.

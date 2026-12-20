@@ -356,8 +356,12 @@ internal fun TodoScreen(
 
                     startupSession?.let { session ->
                         item(key = "five_minute_startup:${session.todoId}:${session.startedAt}") {
+                            val title = remember(session.todoId, data.todos) {
+                                data.todos.firstOrNull { it.id == session.todoId }?.text.orEmpty()
+                            }
                             FiveMinuteStartupCard(
                                 session = session,
+                                todoTitle = title,
                                 onEnterFormalFocus = { onChooseFiveMinuteFormal(true) },
                                 onFinishOnly = { onChooseFiveMinuteFormal(false) },
                                 onFail = onFailFiveMinute,
