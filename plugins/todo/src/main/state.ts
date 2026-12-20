@@ -160,11 +160,22 @@ const restoredLaterPlanTitles = new Set(['勃勃的项目', 'lx 的课程'])
 export function ensureNamedPlansLater(docs: Documents, now: number) {
   let changed = 0
   for (const item of docs.todos.plans) {
-    if (!live(item) || !restoredLaterPlanTitles.has(item.title.trim()) || planDone(item) || item.stage === 'later') continue
+    if (!live(item) || !restoredLaterPlanTitles.has(item.title.trim()) || planDone(item)) continue
+    const root = item.parentId !== null || item.planGroup !== 'personal'
+    if (item.stage === 'later' && !root) continue
     const updatedAt = monotonicTs(now, effectiveTs(item))
     item.stage = 'later'
+    item.parentId = null
+    item.planGroup = 'personal'
     item.updatedAt = updatedAt
-    item.laterPlacement = { ...(item.laterPlacement ?? { parentId: item.parentId, sortOrder: null, active: true, updatedAt }), sortOrder: item.laterPlacement?.sortOrder ?? null, active: true, updatedAt }
+    item.movedAt = updatedAt
+    item.laterPlacement = {
+      ...(item.laterPlacement ?? { parentId: null, sortOrder: item.sortOrder ?? null, active: true, updatedAt }),
+      parentId: null,
+      sortOrder: item.laterPlacement?.sortOrder ?? item.sortOrder ?? null,
+      active: true,
+      updatedAt,
+    }
     changed++
   }
   return changed

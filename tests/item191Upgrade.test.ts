@@ -105,6 +105,7 @@ describe('item 191 Windows candidate primitives', () => {
     })
     expect(reconcileRewardEntitlements(data, 200)).toBe(1_200_100)
     expect(data.focus.settings.peaceUntil).toBe(1_200_100)
-    expect(reconcileRewardEntitlements(data, 1_200_101)).toBe(1_200_100)
+    expect(reconcileRewardEntitlements(data, 1_200_101)).toBe(0)
+    expect(data.focus.settings.peaceUntil).toBe(0)
   })
 })

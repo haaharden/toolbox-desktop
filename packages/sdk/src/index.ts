@@ -131,6 +131,7 @@ export interface FocusGuardState {
 
 export interface FocusGuardControls {
   redeemPeace(minutes: number): Promise<{ peaceUntil: number; balance: number }>
+  openRewards?(): Promise<void> | void
 }
 
 export interface FocusGuardHandle {

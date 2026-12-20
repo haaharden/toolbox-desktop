@@ -81,6 +81,12 @@ export function FocusWidget({ state, call }: Props) {
       </Button>
       {start !== null && state.focusHudHidden && !rest && <Button tone="quiet" className={quiet}
         onClick={() => void call('showFocusHud').catch(() => {})}><Icon name="eye" />显示浮窗</Button>}
+      {start !== null && !rest && <div className="flex flex-wrap gap-1.5">
+        <Button tone="quiet" className={quiet + ' !min-h-7 !px-2 !text-[12px]'}
+          onClick={() => void call('activeStopScrolling').catch(() => {})}>我停下刷屏</Button>
+        <Button tone="quiet" className={quiet + ' !min-h-7 !px-2 !text-[12px]'}
+          onClick={() => void call('focusReturn').catch(() => {})}>回到任务</Button>
+      </div>}
       <div className="grid min-w-0 gap-0.5 text-right text-[12px] text-[var(--tb-muted)] tabular-nums">
         {activeLegacy && <span role="timer">{formatElapsedTime(elapsed)}</span>}
         {s && <span>手机限制 · {phone}</span>}

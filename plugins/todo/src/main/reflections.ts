@@ -2,7 +2,7 @@ import { dailyCheckinId } from '../contracts/dailyCheckins'
 import { dailyThoughtQuestion, type DailyThoughtAnswer } from '../contracts/dailyThought'
 import { dailyCheckin, journal, live } from '../model'
 import type { DailyReflectionCheckin, Documents, Journal, ReflectionTopic } from '../model'
-import { awardPointRule, awardPoints, pointSourceKey, revoke, revokeSource } from './rewards'
+import { awardPointRule, pointSourceKey, revoke, revokeSource } from './rewards'
 import { dailyCheckinEffectiveTs, effectiveTs, monotonicTs } from './timestamps'
 
 export function settleReflection(rewards: Documents['rewards'], topic: ReflectionTopic, date: string, content: string, now: number, wasFilled = false) {
@@ -12,7 +12,9 @@ export function settleReflection(rewards: Documents['rewards'], topic: Reflectio
   }
   const source = 'reflection:' + topic.id + ':' + date + ':custom'
   if (wasFilled && rewards.ledger.some(row => row.sourceKey === source)) return
-  awardPoints(rewards, topic.points, '每日反思：' + topic.name, source, date, now)
+  // Reflection points are configured once in the points panel. Topic.points
+  // remains on the wire for older clients, but no longer controls new awards.
+  awardPointRule(rewards, 'reflection', source, date, now, '每日反思：' + topic.name, topic.name)
 }
 
 export function saveReflection(docs: Documents, topic: ReflectionTopic, date: string, content: string, now: number): Journal {

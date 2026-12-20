@@ -113,6 +113,7 @@ export class FocusGuard {
       stop: () => this.handleStop(),
       continueWatching: () => this.handleContinue(),
       redeemPeace: (minutes: unknown) => this.handleRedeemPeace(minutes),
+      openRewards: () => this.handleOpenRewards(),
     }
     for (const [name, command] of Object.entries(commands)) {
       const channel = 'tb:guardPrompt:' + name
@@ -429,6 +430,12 @@ export class FocusGuard {
       this.handlingAction = false
       this.syncScheduling()
     }
+  }
+
+  private handleOpenRewards() {
+    if (this.stopped) return
+    this.controls?.openRewards?.()
+    this.destroyWindow()
   }
 
   get isPromptOpen(): boolean {

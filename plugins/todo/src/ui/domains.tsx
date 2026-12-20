@@ -684,6 +684,7 @@ export function Points({ state, call, open, toast }: ViewProps) {
                   onChange={event => void call('savePointsRules', { [key]: { points: Number(event.currentTarget.value) || 0 } })} className="ml-auto w-20" />
                 {'dailyLimit' in rule && <Input aria-label={pointRuleLabels[key] + '每日上限'} type="number" min={0} value={Number(rule.dailyLimit)}
                   onChange={event => void call('savePointsRules', { [key]: { dailyLimit: Number(event.currentTarget.value) || 0 } })} className="w-20" />}
+                <Checkbox checked={rule.showInReflection} onChange={event => void call('savePointsRules', { [key]: { showInReflection: event.currentTarget.checked } })}>今晚反思</Checkbox>
               </div>
             })}
           </div>

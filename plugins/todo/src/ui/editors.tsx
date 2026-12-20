@@ -255,10 +255,9 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
     return dialog(item ? '编辑反思主题' : '新建反思主题', <>
       <TextField label="主题名称" name="name" value={item?.name} required autoFocus />
       <TextField label="子主题（每行一个，自动拆分为独立输入框）" name="prompt" value={item?.prompt} area rows={4} autoGrow placeholder={'例如：\n饮食\n运动\n久坐'} />
-      <TextField label="完成加分 (默认 0)" name="points" value={item?.points ?? 0} type="number" />
       {item && <Checkbox name="archived" defaultChecked={item.archived}>归档主题</Checkbox>}
     </>, form => send('saveReflectionTopic', { name: formText(form, 'name'), prompt: formText(form, 'prompt'),
-      points: formNumber(form, 'points') ?? 0, archived: formCheck(form, 'archived') }), item ? () => send('deleteReflectionTopic', {}) : undefined)
+      points: item?.points ?? 0, archived: formCheck(form, 'archived') }), item ? () => send('deleteReflectionTopic', {}) : undefined)
   }
   if (type === 'thought') {
     const item = row(state.docs.thoughts.thoughts)

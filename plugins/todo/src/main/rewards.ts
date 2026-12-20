@@ -279,13 +279,18 @@ export function reconcileRewardEntitlements(docs: Documents, now: number): numbe
       return 0
     }
   }).reduce((max, expiresAt) => Math.max(max, expiresAt), 0)
-  if (maxUntil <= docs.focus.settings.peaceUntil) return docs.focus.settings.peaceUntil
+  const current = docs.focus.settings.peaceUntil
+  // A persisted peaceUntil must not survive its expiry when no active shared
+  // entitlement remains.  Guard runtime checks the timestamp, but clearing it
+  // here keeps the synced setting and the UI truthful after restart.
+  const nextUntil = maxUntil > now ? Math.max(maxUntil, current > now ? current : 0) : (current > now ? current : 0)
+  if (nextUntil === current) return current
   docs.focus.settings = focusSettings({
     ...docs.focus.settings,
-    peaceUntil: maxUntil,
+    peaceUntil: nextUntil,
     updatedAt: Math.max(now, docs.focus.settings.updatedAt + 1),
   })
-  return maxUntil
+  return nextUntil
 }
 
 function recordPaidKey(settings: Settings, bucket: 'paidMeals' | 'paidExercise', key: string) {

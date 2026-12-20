@@ -146,6 +146,15 @@ export function GuardPromptView() {
             </Button>
           ))}
         </div>
+        <Button
+          tone="quiet"
+          data-guard-open-rewards
+          disabled={busy !== null}
+          className="!min-h-9 w-full !rounded-[10px] !text-[12.5px]"
+          onClick={() => run('continue', () => api.openRewards())}
+        >
+          查看完整奖励目录或自定义一次性奖励
+        </Button>
       </div>
     </main>
   )

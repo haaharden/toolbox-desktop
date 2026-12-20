@@ -227,7 +227,7 @@ describe('evening reflection reminder, default 21:00, snooze, explicit completio
       // Reflection keeps its original award while the unified exercise-minute
       // ladder credits only newly crossed daily tiers.
       expect(activeLedger).toHaveLength(3)
-      expect(activeLedger).toContainEqual(expect.objectContaining({ sourceKey: 'reflection:' + topic.id + ':2026-12-19:custom', pointsDelta: 5 }))
+      expect(activeLedger).toContainEqual(expect.objectContaining({ sourceKey: 'reflection:' + topic.id + ':2026-12-19:custom', pointsDelta: 15 }))
       expect(activeLedger).toContainEqual(expect.objectContaining({ sourceKey: 'exercise-day:2026-12-19:tier:30', pointsDelta: 3 }))
       expect(activeLedger).toContainEqual(expect.objectContaining({ sourceKey: 'exercise-day:2026-12-19:tier:60', pointsDelta: 5 }))
 

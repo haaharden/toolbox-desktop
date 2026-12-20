@@ -58,6 +58,7 @@ export class TodoService {
   private reflectionPrompt?: ReflectionPromptHandle
   private deliveredReflection?: string
   private sedentaryStatus: SedentaryStatus | null = null
+  private sedentaryPauseKey: string | null = null
   private focusHudHidden = false
   private today = ''
   private rewardDay = ''
@@ -101,6 +102,10 @@ export class TodoService {
     this.ready = true
     await this.change((draft, local, time) => {
       ensureNamedPlansLater(draft, time)
+      // Resolve a 5-minute starter that expired while the app was closed.
+      // This keeps the reward and reflection counters independent of the next
+      // reminder tick or a second user action.
+      settleExpiredStartFive(draft, local, time, this.zone)
       reconcileRewardEntitlements(draft, time)
       rolloverFocus(draft.rewards, local.focusTracker, time, this.zone)
       accountFocus(draft, local, time)
@@ -121,11 +126,39 @@ export class TodoService {
     })
     this.focusGuard = this.ctx.window.attachFocusGuard?.({
       redeemPeace: async minutes => await this.rpc.focusRound({ action: 'redeemPeace', minutes }) as { peaceUntil: number; balance: number },
+      openRewards: () => {
+        this.ctx.window.focusPlugin(this.ctx.pluginId)
+        this.ctx.window.show()
+        this.ctx.emit('navigate', { domain: 'points' })
+      },
     })
     this.sedentary = this.ctx.window.attachSedentary?.({
       onStatus: status => {
         const previous = this.sedentaryStatus
         this.sedentaryStatus = status
+        if (status.phase === 'resting' && status.restStartedAt !== null && status.restEndsAt !== null) {
+          const pauseKey = 'sedentary-rest:' + status.restStartedAt
+          if (this.sedentaryPauseKey !== pauseKey) {
+            this.sedentaryPauseKey = pauseKey
+            const pauseMs = Math.max(0, status.restEndsAt - status.restStartedAt)
+            // A health rest temporarily suspends elapsed focus time. Shift
+            // both timer forms by the exact rest duration so the rest card is
+            // the only interruption the user sees.
+            void this.change((docs, settings, now) => {
+              const active = running(docs.focus, now)
+              if (active?.kind === 'focus' && active.endedAt === null) {
+                active.endsAt += pauseMs
+                active.updatedAt = Math.max(now, active.updatedAt + 1)
+                active.revision += 1
+              }
+              const tracker = settings.focusTracker
+              if (tracker.runningStartedAt !== null) {
+                tracker.runningStartedAt += pauseMs
+                if (tracker.sessionStartedAt !== undefined) tracker.sessionStartedAt += pauseMs
+              }
+            }).catch(() => undefined)
+          }
+        }
         if (status.phase === 'rest_done' && previous?.phase !== 'rest_done' && status.restStartedAt !== null) {
           void this.change((draft, _local, now) => awardPointRule(
             draft.rewards, 'sedentaryRecovery', pointSourceKey.sedentaryRecovery(status.restStartedAt!),
@@ -692,10 +725,10 @@ export class TodoService {
         const reportWeek = addDays(date, -6)
         const reportCandidate = sundayAtReport && this.settings.weeklyReportNotifiedOn !== reportWeek
           ? weeklyReport(draftDocs, reportWeek, this.zone) : undefined
-        const report = reportCandidate && (reportCandidate.current.focusCount > 0 || reportCandidate.current.reflectionCount > 0 ||
-          reportCandidate.current.exerciseMinutes > 0 || reportCandidate.current.phoneUnlocks > 0 || reportCandidate.current.sedentaryRecovery > 0 ||
-          reportCandidate.current.computerOpens > 0 || reportCandidate.current.computerMinutes > 0)
-          ? reportCandidate : undefined
+        // Sunday 22:00 is an explicit weekly-report schedule. Send the report
+        // even for an empty week so the user gets a stable check-in and a
+        // meaningful zero baseline for the following week.
+        const report = reportCandidate
         if (report) {
           weeklyReportToNotify = report
           draftSettings.weeklyReportNotifiedOn = reportWeek
@@ -752,9 +785,9 @@ export class TodoService {
         const body = [
           `专注 ${row.focusMinutes} 分钟 / ${row.focusCount} 次（${signed(delta.focusMinutes)} 分钟）`,
           `反思 ${row.reflectionCount} 次（${signed(delta.reflectionCount)}）`,
-          `运动 ${row.exerciseMinutes} 分钟 · 久坐恢复 ${row.sedentaryRecovery} 次`,
-          `拖延启动 ${row.startFiveCount} 次 · 正式专注 ${row.formalFocusCount} 次`,
-          `手机解锁 ${row.phoneUnlocks} 次 · 电脑 X/哔哩 ${row.computerOpens} 次 / ${row.computerMinutes} 分钟`,
+          `运动 ${row.exerciseMinutes} 分钟（${signed(delta.exerciseMinutes)}） · 久坐恢复 ${row.sedentaryRecovery} 次（${signed(delta.sedentaryRecovery)}）`,
+          `拖延启动 ${row.startFiveCount} 次（${signed(delta.startFiveCount)}） · 正式专注 ${row.formalFocusCount} 次（${signed(delta.formalFocusCount)}）`,
+          `手机解锁 ${row.phoneUnlocks} 次（${signed(delta.phoneUnlocks)}） · 电脑 X/哔哩 ${row.computerOpens} 次 / ${row.computerMinutes} 分钟（${signed(delta.computerOpens)} 次 / ${signed(delta.computerMinutes)} 分钟）`,
           `跨端合计 ${row.crossDeviceMinutes} 分钟（${signed(delta.crossDeviceMinutes)}）`,
         ].join(' · ')
         this.notify('本周效率周报', body, { domain: 'reflections' }, 'weekly-report:' + weeklyReportToNotify.weekStart)

@@ -1,4 +1,5 @@
 import { addDays, dayKey, isDateKey, localZone } from '../dates'
+import { isDailyReflectionCompleted } from './dailyCheckins'
 import { live } from '../model'
 import type { Documents } from '../model'
 
@@ -36,7 +37,12 @@ function valuesFor(docs: Documents, from: string, to: string, zone: string): Wee
     result.focusMinutes += Math.max(0, Math.round((end - session.startedAt) / 60_000))
     result.focusCount++
   }
-  result.reflectionCount = docs.journals.entries.filter(row => live(row) && inRange(row.dateKey) && row.id.startsWith('reflection:')).length
+  // A reflection is one completed daily check-in. Counting journal rows
+  // over-counts a day when several topics are answered and misses the
+  // explicit completion state used by the evening form.
+  for (let date = from; date <= to; date = addDays(date, 1)) {
+    if (isDailyReflectionCompleted(docs.journals, date)) result.reflectionCount++
+  }
   result.exerciseMinutes = docs.journals.dailyCheckins.filter(row => live(row) && inRange(row.dateKey))
     .reduce((sum, row) => sum + (row.aerobicMinutes ?? 0) + (row.anaerobicMinutes ?? 0), 0)
   const ledger = docs.rewards.ledger.filter(row => row.revokedAt === null && inRange(row.dayKey))
