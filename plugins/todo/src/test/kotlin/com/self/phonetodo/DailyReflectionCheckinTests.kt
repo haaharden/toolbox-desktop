@@ -116,6 +116,31 @@ class DailyReflectionCheckinTests {
     }
 
     @Test
+    fun savesAnaerobicMinutesAndExerciseItemsWithoutLosingThemOnLegacyEdits() {
+        val dir = temp.newFolder()
+        val repo = JournalRepository(dir)
+        repo.saveDailyCheckinWithExercise(
+            dateKey = key,
+            breathSeverity = 0,
+            aerobicMinutes = 30,
+            anaerobicMinutes = 45,
+            exerciseItems = "深蹲\r\n篮球",
+            strengthDone = null,
+            markCompleted = false,
+            now = at(day, 20, 0),
+        )
+        val saved = repo.data.value.activeDailyCheckin(key)!!
+        assertEquals(45, saved.anaerobicMinutes)
+        assertEquals("深蹲\n篮球", saved.exerciseItems)
+        assertEquals(1, JournalEngine.weeklyExerciseProgress(repo.data.value.dailyCheckins, key).strengthSessions)
+
+        repo.saveDailyCheckin(key, breathSeverity = 1, aerobicMinutes = 60, strengthDone = null, now = at(day, 20, 5))
+        val edited = repo.data.value.activeDailyCheckin(key)!!
+        assertEquals(45, edited.anaerobicMinutes)
+        assertEquals("深蹲\n篮球", edited.exerciseItems)
+    }
+
+    @Test
     fun draftingTopicOnTodayDoesNotCompleteUntilExplicitSubmitAndDoesNotDoubleAwardPoints() {
         val dir = temp.newFolder()
         val rewards = RewardRepository(dir)

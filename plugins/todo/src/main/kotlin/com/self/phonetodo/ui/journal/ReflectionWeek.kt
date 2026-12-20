@@ -62,7 +62,11 @@ internal class ReflectionDay(
     }
     val exerciseBadge: String? = buildList {
         checkin?.aerobicMinutes?.let { add("有氧${it}分") }
+        checkin?.anaerobicMinutes?.takeIf { it > 0 }?.let { add("无氧${it}分") }
         if (checkin?.strengthDone == true) add("力量")
+        checkin?.exerciseItems?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            add(if (it.length > 40) it.take(40) + "…" else it)
+        }
     }.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 

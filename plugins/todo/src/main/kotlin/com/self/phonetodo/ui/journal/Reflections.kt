@@ -377,8 +377,8 @@ internal fun ReflectionsScreen(
     checkinDrafts: MutableMap<String, CheckinDraft> = remember { androidx.compose.runtime.mutableStateMapOf() },
     focusSummary: @Composable (String) -> Unit = {},
     setTime: (String?) -> Unit,
-    onSaveDailyCheckin: (day: String, breathSeverity: Int?, aerobicMinutes: Int?, strengthDone: Boolean?, markCompleted: Boolean) -> Unit = { day, breath, aerobic, strength, markCompleted ->
-        repository.saveDailyCheckin(day, breath, aerobic, strength, markCompleted)
+    onSaveDailyCheckin: (day: String, breathSeverity: Int?, aerobicMinutes: Int?, anaerobicMinutes: Int?, exerciseItems: String, strengthDone: Boolean?, markCompleted: Boolean) -> Unit = { day, breath, aerobic, anaerobic, items, strength, markCompleted ->
+        repository.saveDailyCheckinWithExercise(day, breath, aerobic, anaerobic, items, strength, markCompleted)
     },
     onSnoozeReminder: () -> Unit = {},
 ) {
@@ -462,7 +462,7 @@ internal fun ReflectionsScreenContent(
     focusSummary: @Composable (String) -> Unit = {},
     setTime: (String?) -> Unit,
     onSaveReflection: (topicId: String, day: String, content: String) -> Unit,
-    onSaveDailyCheckin: (day: String, breathSeverity: Int?, aerobicMinutes: Int?, strengthDone: Boolean?, markCompleted: Boolean) -> Unit = { _, _, _, _, _ -> },
+    onSaveDailyCheckin: (day: String, breathSeverity: Int?, aerobicMinutes: Int?, anaerobicMinutes: Int?, exerciseItems: String, strengthDone: Boolean?, markCompleted: Boolean) -> Unit = { _, _, _, _, _, _, _ -> },
     onSnoozeReminder: () -> Unit = {},
     onAddTopic: (ReflectionTopic) -> Unit,
     onUpdateTopic: (initial: ReflectionTopic, name: String, prompt: String, points: Int) -> Unit,
@@ -531,13 +531,17 @@ internal fun ReflectionsScreenContent(
     val form = checkinDrafts[editingDay] ?: CheckinDraft(
         savedCheckin?.breathSeverity, savedCheckin?.aerobicMinutes,
         savedCheckin?.aerobicMinutes?.toString().orEmpty(), savedCheckin?.strengthDone,
+        savedCheckin?.anaerobicMinutes, savedCheckin?.anaerobicMinutes?.toString().orEmpty(),
+        savedCheckin?.exerciseItems.orEmpty(),
     )
-    val (draftBreath, draftAerobic, draftAerobicText, draftStrength) = form
+    val (draftBreath, draftAerobic, draftAerobicText, draftStrength, draftAnaerobic, draftAnaerobicText, draftExerciseItems) = form
     var missingTopicNotice by remember(editingDay) { mutableStateOf<String?>(null) }
     var submitError by remember(editingDay) { mutableStateOf<String?>(null) }
 
     val hasCheckinChanges = draftBreath != savedCheckin?.breathSeverity ||
         draftAerobic != savedCheckin?.aerobicMinutes ||
+        draftAnaerobic != savedCheckin?.anaerobicMinutes ||
+        draftExerciseItems != savedCheckin?.exerciseItems.orEmpty() ||
         draftStrength != savedCheckin?.strengthDone
 
     val canCompleteTopics = hasRequiredFixedTopicAnswer(
@@ -554,7 +558,7 @@ internal fun ReflectionsScreenContent(
     val firstTopicIndex = if (managing) editorIndex + 3 else editorIndex + 2
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
 
-    val weeklyPreview = remember(data.dailyCheckins, editingDay, fitnessGoal, draftAerobic, draftStrength, isFutureDay) {
+    val weeklyPreview = remember(data.dailyCheckins, editingDay, fitnessGoal, draftAerobic, draftAnaerobic, draftStrength, isFutureDay) {
         JournalEngine.weeklyExerciseProgress(
             checkins = data.dailyCheckins,
             referenceDayKey = editingDay,
@@ -563,6 +567,7 @@ internal fun ReflectionsScreenContent(
                 dateKey = editingDay,
                 aerobicMinutes = draftAerobic,
                 strengthDone = draftStrength,
+                anaerobicMinutes = draftAnaerobic,
             ),
         )
     }
@@ -577,7 +582,7 @@ internal fun ReflectionsScreenContent(
             }
         }
         try {
-            onSaveDailyCheckin(editingDay, draftBreath, draftAerobic, draftStrength, complete)
+            onSaveDailyCheckin(editingDay, draftBreath, draftAerobic, draftAnaerobic, draftExerciseItems, draftStrength, complete)
             checkinDrafts.remove(editingDay)
             submitError = null
         } catch (_: Exception) {
@@ -836,6 +841,9 @@ internal fun ReflectionsScreenContent(
                 breathSeverity = draftBreath,
                 aerobicMinutes = draftAerobic,
                 aerobicText = draftAerobicText,
+                anaerobicMinutes = draftAnaerobic,
+                anaerobicText = draftAnaerobicText,
+                exerciseItems = draftExerciseItems,
                 strengthDone = draftStrength,
                 weeklyPreview = weeklyPreview,
                 missingTopicNotice = submitError ?: missingTopicNotice,
@@ -850,6 +858,12 @@ internal fun ReflectionsScreenContent(
                 onSelectBreath = { checkinDrafts[editingDay] = form.copy(breath = it) },
                 onChangeAerobicMinutes = { nextMinutes, nextText ->
                     checkinDrafts[editingDay] = form.copy(aerobic = nextMinutes, aerobicText = nextText)
+                },
+                onChangeAnaerobicMinutes = { nextMinutes, nextText ->
+                    checkinDrafts[editingDay] = form.copy(anaerobic = nextMinutes, anaerobicText = nextText)
+                },
+                onExerciseItemsChange = { next ->
+                    checkinDrafts[editingDay] = form.copy(exerciseItems = next)
                 },
                 onSelectStrength = { checkinDrafts[editingDay] = form.copy(strength = it) },
                 onCompleteOrSave = {

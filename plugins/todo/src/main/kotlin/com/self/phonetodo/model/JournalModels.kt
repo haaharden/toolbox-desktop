@@ -53,6 +53,10 @@ private object AerobicMinutesSerializer : NullableIntegralIntSerializer() {
     override fun normalize(value: Long): Int = value.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
 }
 
+private object AnaerobicMinutesSerializer : NullableIntegralIntSerializer() {
+    override fun normalize(value: Long): Int = value.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+}
+
 enum class BreathSeverityLevel(val value: Int, val label: String) {
     NONE(0, "无"),
     MILD(1, "轻微"),
@@ -76,6 +80,9 @@ data class DailyReflectionCheckin(
     val breathSeverity: Int? = null,
     @Serializable(with = AerobicMinutesSerializer::class)
     val aerobicMinutes: Int? = null,
+    @Serializable(with = AnaerobicMinutesSerializer::class)
+    val anaerobicMinutes: Int? = null,
+    val exerciseItems: String = "",
     val strengthDone: Boolean? = null,
     val completedAt: Long? = null,
     val createdAt: Long = 0L,

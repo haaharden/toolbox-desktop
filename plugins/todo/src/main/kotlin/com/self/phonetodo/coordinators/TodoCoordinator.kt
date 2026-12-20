@@ -96,14 +96,18 @@ class TodoCoordinator(
         dateKey: String,
         breathSeverity: Int?,
         aerobicMinutes: Int?,
+        anaerobicMinutes: Int? = null,
+        exerciseItems: String = "",
         strengthDone: Boolean?,
         markCompleted: Boolean,
         nowMs: Long = System.currentTimeMillis(),
     ): com.self.phonetodo.model.DailyReflectionCheckin? {
-        val saved = journalRepository.saveDailyCheckin(
+        val saved = journalRepository.saveDailyCheckinWithExercise(
             dateKey = dateKey,
             breathSeverity = breathSeverity,
             aerobicMinutes = aerobicMinutes,
+            anaerobicMinutes = anaerobicMinutes,
+            exerciseItems = exerciseItems,
             strengthDone = strengthDone,
             markCompleted = markCompleted,
             now = nowMs,

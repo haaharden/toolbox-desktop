@@ -226,8 +226,8 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
                 FocusHistoryList(book, sessions, zone, now)
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     item { FocusCard(repo, repo.legacy) }
                     item { GlobalGuardPanel(repo, book, perm, now) }

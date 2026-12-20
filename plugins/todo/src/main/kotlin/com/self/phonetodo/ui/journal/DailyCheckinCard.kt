@@ -133,6 +133,9 @@ internal fun DailyReflectionCheckinCard(
     breathSeverity: Int?,
     aerobicMinutes: Int?,
     aerobicText: String,
+    anaerobicMinutes: Int? = null,
+    anaerobicText: String = "",
+    exerciseItems: String = "",
     strengthDone: Boolean?,
     weeklyPreview: WeeklyExerciseProgress,
     missingTopicNotice: String? = null,
@@ -140,6 +143,8 @@ internal fun DailyReflectionCheckinCard(
     onEditFitnessGoal: (() -> Unit)? = null,
     onSelectBreath: (Int?) -> Unit,
     onChangeAerobicMinutes: (Int?, String) -> Unit,
+    onChangeAnaerobicMinutes: (Int?, String) -> Unit = { _, _ -> },
+    onExerciseItemsChange: (String) -> Unit = {},
     onSelectStrength: (Boolean?) -> Unit,
     onCompleteOrSave: () -> Unit,
     onSnoozeReminder: () -> Unit,
@@ -365,7 +370,118 @@ internal fun DailyReflectionCheckinCard(
                 )
             }
 
-            // 3. Strength training (null = unanswered, false = not done, true = done; max 1/day)
+            // 3. Anaerobic exercise (direct numeric entry, allows 0 and distinguishes null)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "当天无氧分钟",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = anaerobicMinutes?.let { "$it 分钟" } ?: "未填",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = if (anaerobicMinutes == null) colors.onSurfaceVariant else colors.primary,
+                    )
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    SelectablePillChip(
+                        label = "0分",
+                        selected = anaerobicMinutes == 0,
+                        enabled = !readOnly,
+                        onClick = {
+                            TodoHaptics.tick(view)
+                            if (anaerobicMinutes == 0) onChangeAnaerobicMinutes(null, "")
+                            else onChangeAnaerobicMinutes(0, "0")
+                        },
+                    )
+                    QuickStepChip(
+                        label = "-15",
+                        enabled = !readOnly && (anaerobicMinutes ?: 0) > 0,
+                        onClick = {
+                            TodoHaptics.tick(view)
+                            val next = ((anaerobicMinutes ?: 0) - 15).coerceAtLeast(0)
+                            onChangeAnaerobicMinutes(next, next.toString())
+                        },
+                    )
+                    QuickStepChip(
+                        label = "+15",
+                        enabled = !readOnly,
+                        onClick = {
+                            TodoHaptics.tick(view)
+                            val next = ((anaerobicMinutes ?: 0) + 15).coerceAtMost(MAX_DAILY_AEROBIC_MINUTES)
+                            onChangeAnaerobicMinutes(next, next.toString())
+                        },
+                    )
+                    QuickStepChip(
+                        label = "+30",
+                        enabled = !readOnly,
+                        onClick = {
+                            TodoHaptics.tick(view)
+                            val next = ((anaerobicMinutes ?: 0) + 30).coerceAtMost(MAX_DAILY_AEROBIC_MINUTES)
+                            onChangeAnaerobicMinutes(next, next.toString())
+                        },
+                    )
+                    if (anaerobicMinutes != null && !readOnly) {
+                        QuickStepChip(
+                            label = "清空",
+                            enabled = true,
+                            onClick = {
+                                TodoHaptics.tick(view)
+                                onChangeAnaerobicMinutes(null, "")
+                            },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = anaerobicText,
+                    onValueChange = { raw ->
+                        val digitsOnly = raw.filter { it.isDigit() }.take(4)
+                        val parsed = parseAerobicMinutesInput(digitsOnly)
+                        onChangeAnaerobicMinutes(parsed, digitsOnly)
+                    },
+                    readOnly = readOnly,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    placeholder = { Text("直接填无氧分钟") },
+                    suffix = { Text("分钟", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant) },
+                    colors = warmStudioTextFieldColors(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            // 4. Today's exercise items
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "今天练的项目",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.onSurface,
+                )
+                OutlinedTextField(
+                    value = exerciseItems,
+                    onValueChange = { onExerciseItemsChange(it.take(120)) },
+                    readOnly = readOnly,
+                    singleLine = true,
+                    placeholder = { Text("例如：深蹲、俯卧撑、篮球…") },
+                    colors = warmStudioTextFieldColors(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            // 5. Strength training (null = unanswered, false = not done, true = done; max 1/day)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

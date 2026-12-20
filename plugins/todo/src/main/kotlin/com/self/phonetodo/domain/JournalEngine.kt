@@ -83,6 +83,7 @@ data class DailyCheckinDraftOverride(
     val dateKey: String,
     val aerobicMinutes: Int?,
     val strengthDone: Boolean?,
+    val anaerobicMinutes: Int? = null,
 )
 
 /**
@@ -342,11 +343,15 @@ object JournalEngine {
             if (draftOverride != null && draftOverride.dateKey == day) {
                 val mins = draftOverride.aerobicMinutes?.coerceAtLeast(0) ?: 0
                 totalAerobic += mins
-                if (draftOverride.strengthDone == true) totalStrength += 1
+                if (draftOverride.strengthDone == true ||
+                    (draftOverride.strengthDone == null && (draftOverride.anaerobicMinutes ?: 0) > 0)
+                ) totalStrength += 1
             } else {
                 val item = liveByDay[day] ?: continue
                 totalAerobic += item.aerobicMinutes?.coerceAtLeast(0) ?: 0
-                if (item.strengthDone == true) totalStrength += 1
+                if (item.strengthDone == true ||
+                    (item.strengthDone == null && (item.anaerobicMinutes ?: 0) > 0)
+                ) totalStrength += 1
             }
         }
         return WeeklyExerciseProgress(
@@ -432,10 +437,19 @@ object JournalEngine {
     private fun withNormalizedCheckin(checkin: DailyReflectionCheckin): DailyReflectionCheckin {
         val breath = checkin.breathSeverity?.coerceIn(0, 4)
         val aerobic = checkin.aerobicMinutes?.coerceAtLeast(0)
-        return if (breath == checkin.breathSeverity && aerobic == checkin.aerobicMinutes) {
+        val anaerobic = checkin.anaerobicMinutes?.coerceAtLeast(0)
+        val items = checkin.exerciseItems.replace("\r\n?".toRegex(), "\n").trim()
+        return if (breath == checkin.breathSeverity && aerobic == checkin.aerobicMinutes &&
+            anaerobic == checkin.anaerobicMinutes && items == checkin.exerciseItems
+        ) {
             checkin
         } else {
-            checkin.copy(breathSeverity = breath, aerobicMinutes = aerobic)
+            checkin.copy(
+                breathSeverity = breath,
+                aerobicMinutes = aerobic,
+                anaerobicMinutes = anaerobic,
+                exerciseItems = items,
+            )
         }
     }
 }

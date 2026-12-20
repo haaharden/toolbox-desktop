@@ -1710,12 +1710,14 @@ private fun TodoPluginRoot(
                         checkinDrafts = plugin.checkinDrafts,
                         focusSummary = { if (!privacyPeek) FocusSummary(plugin.focus, it) },
                         setTime = ::setReflectionTime,
-                        onSaveDailyCheckin = { day, breath, aerobic, strength, markCompleted ->
+                        onSaveDailyCheckin = { day, breath, aerobic, anaerobic, exerciseItems, strength, markCompleted ->
                             val wasCompleted = com.self.phonetodo.domain.isReflectionCompleted(journalData, day)
                             val saved = coordinator.saveDailyReflectionCheckin(
                                 dateKey = day,
                                 breathSeverity = breath,
                                 aerobicMinutes = aerobic,
+                                anaerobicMinutes = anaerobic,
+                                exerciseItems = exerciseItems,
                                 strengthDone = strength,
                                 markCompleted = markCompleted,
                             )

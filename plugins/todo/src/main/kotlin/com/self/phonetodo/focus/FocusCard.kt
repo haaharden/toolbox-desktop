@@ -351,14 +351,14 @@ internal fun FocusRepository.syncLabel(now: Long): String {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                    .padding(start = 12.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 38.dp)
+                        .heightIn(min = 36.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .clickable(enabled = canOpen, role = Role.Button, onClickLabel = "查看专注统计") { open?.invoke() },
                     verticalAlignment = Alignment.CenterVertically,
@@ -435,7 +435,7 @@ internal fun FocusRepository.syncLabel(now: Long): String {
                         .clickable(role = Role.Button) { TodoHaptics.confirm(view); dialog = true },
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
@@ -464,6 +464,40 @@ internal fun FocusRepository.syncLabel(now: Long): String {
                             .height(2.5.dp)
                             .background(accent),
                     )
+                }
+            }
+
+            if (!private && r == null) {
+                HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("今日", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                    Text(
+                        if (total > 0) duration(total) else "0分钟",
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(0.5.dp)
+                            .height(16.dp)
+                            .background(colors.outlineVariant),
+                    )
+                    Text("本月", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                    Text(
+                        if (month > 0) duration(month) else "0分钟",
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text("开始一轮专注", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                 }
             }
 

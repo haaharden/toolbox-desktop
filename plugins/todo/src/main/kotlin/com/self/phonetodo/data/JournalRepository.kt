@@ -300,6 +300,50 @@ class JournalRepository internal constructor(private val dataDir: File) {
         strengthDone: Boolean?,
         markCompleted: Boolean = false,
         now: Long = System.currentTimeMillis(),
+    ): DailyReflectionCheckin? = saveDailyCheckinInternal(
+        dateKey = dateKey,
+        breathSeverity = breathSeverity,
+        aerobicMinutes = aerobicMinutes,
+        anaerobicMinutes = null,
+        exerciseItems = null,
+        strengthDone = strengthDone,
+        markCompleted = markCompleted,
+        now = now,
+        updateExerciseDetails = false,
+    )
+
+    /** Saves the full exercise detail form, including anaerobic minutes and today's exercise items. */
+    fun saveDailyCheckinWithExercise(
+        dateKey: String,
+        breathSeverity: Int?,
+        aerobicMinutes: Int?,
+        anaerobicMinutes: Int?,
+        exerciseItems: String,
+        strengthDone: Boolean?,
+        markCompleted: Boolean = false,
+        now: Long = System.currentTimeMillis(),
+    ): DailyReflectionCheckin? = saveDailyCheckinInternal(
+        dateKey = dateKey,
+        breathSeverity = breathSeverity,
+        aerobicMinutes = aerobicMinutes,
+        anaerobicMinutes = anaerobicMinutes,
+        exerciseItems = exerciseItems,
+        strengthDone = strengthDone,
+        markCompleted = markCompleted,
+        now = now,
+        updateExerciseDetails = true,
+    )
+
+    private fun saveDailyCheckinInternal(
+        dateKey: String,
+        breathSeverity: Int?,
+        aerobicMinutes: Int?,
+        anaerobicMinutes: Int?,
+        exerciseItems: String?,
+        strengthDone: Boolean?,
+        markCompleted: Boolean,
+        now: Long,
+        updateExerciseDetails: Boolean,
     ): DailyReflectionCheckin? {
         val parsedDay = runCatching { LocalDate.parse(dateKey) }.getOrNull() ?: return null
         if (now >= REAL_EPOCH_THRESHOLD_MS) {
@@ -308,6 +352,8 @@ class JournalRepository internal constructor(private val dataDir: File) {
         }
         val normalizedBreath = breathSeverity?.coerceIn(0, 4)
         val normalizedAerobic = aerobicMinutes?.coerceAtLeast(0)
+        val normalizedAnaerobic = anaerobicMinutes?.coerceAtLeast(0)
+        val normalizedExerciseItems = exerciseItems.orEmpty().replace("\r\n?".toRegex(), "\n").trim()
         var saved: DailyReflectionCheckin? = null
         mutate { cur ->
             val existingForDay = cur.dailyCheckins.filter { it.dateKey == dateKey }
@@ -328,6 +374,8 @@ class JournalRepository internal constructor(private val dataDir: File) {
                 dateKey = dateKey,
                 breathSeverity = normalizedBreath,
                 aerobicMinutes = normalizedAerobic,
+                anaerobicMinutes = if (updateExerciseDetails) normalizedAnaerobic else existingActive?.anaerobicMinutes,
+                exerciseItems = if (updateExerciseDetails) normalizedExerciseItems else existingActive?.exerciseItems.orEmpty(),
                 strengthDone = strengthDone,
                 completedAt = nextCompletedAt,
                 createdAt = createdAt,

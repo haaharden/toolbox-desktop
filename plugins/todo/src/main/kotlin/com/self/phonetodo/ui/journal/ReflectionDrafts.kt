@@ -22,4 +22,7 @@ internal data class CheckinDraft(
     val aerobic: Int?,
     val aerobicText: String,
     val strength: Boolean?,
+    val anaerobic: Int? = null,
+    val anaerobicText: String = "",
+    val exerciseItems: String = "",
 )
