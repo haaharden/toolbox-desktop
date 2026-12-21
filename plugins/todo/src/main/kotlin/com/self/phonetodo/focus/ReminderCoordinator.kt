@@ -46,6 +46,7 @@ internal class ReminderCoordinator(
     private var resumed = false
     private var enteringSince = 0L
     private var lastTop: Top? = null
+    private var unlockPassOwnerPkg: String? = null
 
     @Suppress("DEPRECATION")
     private fun handlers(intent: Intent) = runCatching {
@@ -119,6 +120,7 @@ internal class ReminderCoordinator(
         lastWindow = ""
         lastClass = null
         lastTop = null
+        unlockPassOwnerPkg = null
         if (cycle.off()) host.onScreenOff()
     }
 
@@ -216,7 +218,14 @@ internal class ReminderCoordinator(
     }
 
     fun lostPermission() { scope.launch { Interruptions.callWindow = false; cancelPending(); dismiss() } }
-    fun clearGuard() { scope.launch { if (visible?.surface != Surface.MEAL) dismiss() } }
+    fun clearGuard() {
+        scope.launch {
+            unlockPassOwnerPkg = null
+            deadline?.cancel()
+            deadline = null
+            if (visible?.surface != Surface.MEAL) dismiss()
+        }
+    }
     fun rulesChanged() {
         scope.launch {
             if (cycle.awaiting || cycle.fresh || cycle.protected || cycle.interrupted) return@launch
@@ -242,6 +251,7 @@ internal class ReminderCoordinator(
             return
         }
         if (pkg.isBlank()) {
+            unlockPassOwnerPkg = null
             cancelPending()
             dismiss()
             return
@@ -261,6 +271,7 @@ internal class ReminderCoordinator(
         if (Interruptions.inCall(app)) { interruptCall(); return }
         if (widget || unsafeWindow(pkg, cls) || !own(pkg) && isHardSafetyForeground(pkg, cls)) {
             if (!child(pkg, cls)) {
+                unlockPassOwnerPkg = null
                 cancelPending()
                 dismiss()
                 if (!cycle.protected) cycle.interrupt()
@@ -270,6 +281,11 @@ internal class ReminderCoordinator(
         }
         lastWindow = pkg
         lastClass = cls
+        if (unlockPassOwnerPkg != null && pkg != unlockPassOwnerPkg) {
+            unlockPassOwnerPkg = null
+            deadline?.cancel()
+            deadline = null
+        }
         if (!unlocked() || cycle.awaiting) return
         if (cycle.protected) {
             if (own(pkg)) arrive() else {
@@ -291,6 +307,9 @@ internal class ReminderCoordinator(
         if (changed && !own(pkg)) {
             if (visible != null || banner.visible) dismiss()
             plan(Occasion.FOREGROUND, 390)
+        } else if (changed && own(pkg)) {
+            deadline?.cancel()
+            deadline = null
         }
     }
 
@@ -381,8 +400,12 @@ internal class ReminderCoordinator(
             perm.overlay, perm.usage, settings.settings.value.unlockBannerEnabled &&
                 now >= b.prefs.pausedUntil && !b.data.settings.peaceActive(now) && round?.resting != true &&
                 b.unlockPassUntil <= now)
+        if (unlockPassOwnerPkg != null && pkg != unlockPassOwnerPkg) {
+            unlockPassOwnerPkg = null
+        }
+        val allowUnlockRenew = shouldScheduleUnlockRenew(b.unlockPassUntil, now, unlockPassOwnerPkg, pkg)
         val edge = listOfNotNull(
-            round?.endsAt, pass?.until, b.unlockPassUntil, b.prefs.pausedUntil, b.data.settings.peaceUntil,
+            round?.endsAt, pass?.until, b.unlockPassUntil.takeIf { allowUnlockRenew }, b.prefs.pausedUntil, b.data.settings.peaceUntil,
             b.prefs.periods.mapNotNull { it.nextChange(at) }.minOrNull(),
             rule?.limitMin?.let { now + it * MINUTE - top.usage.millis },
             at.toLocalDate().plusDays(1).start(at.zone),
@@ -392,7 +415,12 @@ internal class ReminderCoordinator(
             delay(edge - now + 120)
             if (cycle.protected || cycle.awaiting || cycle.interrupted) return@launch
             if (visible?.surface == Surface.APP) dismiss()
-            if (visible == null) plan(if (edge == b.unlockPassUntil) Occasion.RENEW else Occasion.FOREGROUND, 100)
+            if (visible != null) return@launch
+            if (allowUnlockRenew && edge == b.unlockPassUntil) {
+                if (unlockPassOwnerPkg == pkg && lastWindow == pkg) plan(Occasion.RENEW, 100)
+            } else {
+                plan(Occasion.FOREGROUND, 100)
+            }
         }
         if (decision.surface == Surface.NONE) {
             if (!guarded && reason == Occasion.UNLOCK && meal == null && perm.overlay && round?.resting != true &&
@@ -416,6 +444,8 @@ internal class ReminderCoordinator(
             }, drawn = {
                 if (request != null) scheduler.markMeal(request)
                 if (decision.surface == Surface.PHONE) owner.shown(System.currentTimeMillis())
+            }, onContinuePass = { isApp ->
+                unlockPassOwnerPkg = if (isApp) null else pkg
             })
         visible = overlay
         overlay.show()

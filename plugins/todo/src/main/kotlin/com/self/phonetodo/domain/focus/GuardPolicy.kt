@@ -281,6 +281,13 @@ internal fun appRuleStatusLabel(rule: AppRule?, guardAllApps: Boolean, eligible:
 internal fun coordinateUnlockPass(currentUnlockPassUntil: Long, appPassUntil: Long): Long =
     maxOf(currentUnlockPassUntil, appPassUntil)
 
+internal fun shouldScheduleUnlockRenew(
+    unlockPassUntil: Long,
+    now: Long,
+    unlockPassOwnerPkg: String?,
+    foregroundPkg: String,
+): Boolean = unlockPassUntil > now && !unlockPassOwnerPkg.isNullOrBlank() && unlockPassOwnerPkg == foregroundPkg
+
 internal fun shouldPromptOnUnlock(
     prefs: Preferences,
     settings: Goals,

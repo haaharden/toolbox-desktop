@@ -274,6 +274,12 @@ class GuardPolicyTest {
         val appPassUntil = base + 7 * MINUTE
         assertEquals(appPassUntil, coordinateUnlockPass(unlockPassUntil, appPassUntil))
         assertEquals(appPassUntil, coordinateUnlockPass(appPassUntil, base + 2 * MINUTE))
+
+        // Unlock renewal timer only fires while staying on the same foreground package.
+        assertTrue(shouldScheduleUnlockRenew(unlockPassUntil, base + MINUTE, "com.miui.home", "com.miui.home"))
+        assertFalse(shouldScheduleUnlockRenew(unlockPassUntil, base + MINUTE, "com.miui.home", "com.miui.notes"))
+        assertFalse(shouldScheduleUnlockRenew(unlockPassUntil, base + MINUTE, null, "com.miui.home"))
+        assertFalse(shouldScheduleUnlockRenew(unlockPassUntil, unlockPassUntil, "com.miui.home", "com.miui.home"))
     }
 
     @Test fun wechatAndQqGuardedNormallyButPaymentScanAndCallBypassed() {

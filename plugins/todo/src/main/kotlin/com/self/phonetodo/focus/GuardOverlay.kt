@@ -22,6 +22,7 @@ internal class GuardOverlay(
     private val renewal: Boolean, private val mode: ThemeMode, private val valid: () -> Boolean,
     private val finish: () -> Unit, private val photo: (MealRequest) -> Unit,
     private val skip: (MealRequest) -> Unit, private val drawn: () -> Unit,
+    private val onContinuePass: (isApp: Boolean) -> Unit = {},
 ) {
     private val app = repo.app
     private val windows = app.getSystemService(WindowManager::class.java)
@@ -213,6 +214,7 @@ internal class GuardOverlay(
                 if (gate?.limit != true) {
                     proceed = actions.button("$delayLabel · ${GUARD_PASS_MINUTES} 分钟后再提醒") {
                         finish()
+                        onContinuePass(gate != null)
                         if (gate != null) repo.pass(pkg, gate) else repo.grantUnlockPass()
                     }.apply { isEnabled = false }
                 }
