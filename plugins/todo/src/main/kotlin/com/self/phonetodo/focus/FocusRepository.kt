@@ -12,6 +12,7 @@ import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
@@ -100,6 +101,7 @@ internal class FocusRepository(
         refresh(true)
     }
     @Volatile private var stopped = false
+    private val syncTickPending = AtomicBoolean(false)
     private var handled = state.value.data.latest()
 
     fun readPermissions() = Permissions(usage.hasUsageStatsPermission(), Settings.canDrawOverlays(app),
@@ -498,7 +500,7 @@ internal class FocusRepository(
             next = next.copy(data = next.data.update(Round.start(now, 5, false, rest = true)))
         }
         save(next)
-        cloud?.watchFocus(active != null)
+        cloud?.watchFocus(active != null || next.data.settings.peaceActive(now))
         val newOperation = handled != r
         if (newOperation || !clock.initialized || old.released != next.released) clock.update(active, next, closed)
         handled = r
@@ -620,9 +622,13 @@ internal class FocusRepository(
         }
         save(b.copy(data = merged, prefs = syncedPrefs), publish = false)
         if (merged.settings.peaceActive(now)) reminders?.clearGuard()
-        // An ack is a new local operation. Never mark it as uploaded with the incoming head.
-        scope.launch { delay(150); tick() }
+        syncTickPending.set(true)
         return state.value.projection().wire()
+    }
+
+    // An ack or rule update runs strictly after Replica persists its checkpoint, avoiding LocalEdit races.
+    fun onSynced() {
+        if (syncTickPending.compareAndSet(true, false)) scope.launch { tick() }
     }
 }
 
@@ -651,4 +657,5 @@ internal class FocusCloud(private val repo: () -> FocusRepository) : CloudScope 
     }
     override fun apply(before: JsonObject, result: JsonObject, checkActive: () -> Unit) =
         repo().receive(before, decode(result), checkActive)
+    override fun afterSync() = repo().onSynced()
 }

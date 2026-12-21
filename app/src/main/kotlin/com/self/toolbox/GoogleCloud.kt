@@ -24,6 +24,12 @@ import kotlin.coroutines.resumeWithException
 internal fun focusPollDelay(active: Boolean, visible: Boolean, running: Boolean, backoff: Long) =
     maxOf(backoff, if (active && (visible || running)) 5_000L else 30_000L)
 
+internal fun focusRetryWait(interval: Long, retryPending: Boolean) =
+    if (retryPending) minOf(interval, 1_500L) else interval
+
+internal fun shouldAttemptFocusProbe(backoff: Long, nowMs: Long, lastAttemptMs: Long, minGapMs: Long = 2_000L) =
+    backoff == 0L || nowMs - lastAttemptMs >= minGapMs
+
 private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine { cont ->
     addOnSuccessListener { if (cont.isActive) cont.resume(it) }
     addOnFailureListener { if (cont.isActive) cont.resumeWithException(it) }
@@ -55,6 +61,7 @@ internal data class CloudState(val connected: Boolean = false, val accountTag: S
     val failed get() = rows.filter { it.enabled && it.error != null }
     val pendingExports get() = rows.filter { it.enabled && it.detailsPending && it.error == null }
     val needsRetry get() = error != null || failed.isNotEmpty()
+    val focusNeedsRetry get() = error != null || rows.any { it.id == "focus" && it.enabled && it.error != null }
     val needsIdentity get() = connected && !needsLogin && accountEmail == null
     fun authorizationExpired() = copy(needsLogin = true, accountEmail = null, error = syncFailureHint(LoginRequired()))
     fun edited(scopes: Set<String>) = copy(changes = changes + rows.filter { it.enabled && it.id in scopes }.map { it.id })
@@ -181,15 +188,30 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
         var expires = 0L
         var version = -1L
         var backoff = 0L
+        var lastAttempt = 0L
+        var retryPending = false
         val power = app.getSystemService(android.os.PowerManager::class.java)
         while (currentCoroutineContext().isActive) {
             val active = active("focus") && !expired && power.isInteractive
-            val interval = focusPollDelay(active, visible, focusRunning, backoff)
-            if (backoff > 0) delay(interval) else withTimeoutOrNull(interval) { checkSoon.receive() }
-            if (!active("focus") || expired || !power.isInteractive || mutex.isLocked) continue
+            val interval = focusRetryWait(focusPollDelay(active, visible, focusRunning, backoff), retryPending)
+            val woken = withTimeoutOrNull(interval) { checkSoon.receive(); true } ?: false
+            if (!active("focus") || expired || !power.isInteractive) {
+                retryPending = false
+                continue
+            }
+            if (mutex.isLocked) {
+                retryPending = retryPending || woken
+                continue
+            }
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (!shouldAttemptFocusProbe(backoff, now, lastAttempt)) {
+                retryPending = true
+                continue
+            }
+            retryPending = false
+            lastAttempt = now
             try {
                 val scope = adapters().firstOrNull { it.id == "focus" } ?: continue
-                val now = android.os.SystemClock.elapsedRealtime()
                 if (version != generation || now >= expires || probe == null) {
                     version = generation
                     probe = session(version)
@@ -199,7 +221,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
                 if (cursor == null || pending("focus") || probe.focusChanged(cursor)) {
                     run("focus", null)
                 } else if (version == generation) checkedFocus = System.currentTimeMillis()
-                backoff = if (state.value.needsRetry) 30_000 else 0
+                backoff = if (state.value.focusNeedsRetry) 30_000 else 0
             } catch (_: Exception) {
                 probe = null
                 backoff = maxOf(10_000, backoff * 2).coerceAtMost(300_000)
@@ -218,6 +240,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
                     refresh()
                     if (removed && supported.connected && supported.enabled.isEmpty()) state.update { it.copy(review = true) }
                 }
+                checkFocus()
                 sync()
             }.onFailure { state.update { it.copy(error = "读取同步设置失败，已暂停") } }
         }
@@ -289,6 +312,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
                     expired = false
                     refresh(drive.accountEmail)
                     state.update { it.copy(review = selection.enabled.isEmpty()) }
+                    checkFocus()
                     if (selection.enabled.isNotEmpty()) schedule()
                 } catch (_: Exception) { state.update { it.copy(busy = null, error = "未完成登录，可重新连接") } }
             }
@@ -309,6 +333,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
                     save(selection.select(enabled))
                 }
                 refresh()
+                checkFocus()
             } } catch (_: Exception) {
                 state.update { it.copy(error = "设置未保存，请重试") }
                 return@launch

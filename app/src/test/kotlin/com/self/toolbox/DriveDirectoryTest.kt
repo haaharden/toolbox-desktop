@@ -114,6 +114,21 @@ class DriveDirectoryTest {
         assertEquals(5_000L, focusPollDelay(true, false, true, 0))
         assertEquals(30_000L, focusPollDelay(true, false, false, 0))
         assertEquals(60_000L, focusPollDelay(true, true, true, 60_000))
+        assertEquals(1_500L, focusRetryWait(30_000L, true))
+        assertEquals(30_000L, focusRetryWait(30_000L, false))
+        assertTrue(shouldAttemptFocusProbe(0L, 1_000L, 900L))
+        assertFalse(shouldAttemptFocusProbe(30_000L, 1_500L, 1_000L))
+        assertTrue(shouldAttemptFocusProbe(30_000L, 3_000L, 1_000L))
+        val todoOnlyError = CloudState(rows = listOf(
+            CloudRow("todo", "待办", enabled = true, error = "临时错误"),
+            CloudRow("focus", "专注", enabled = true, error = null),
+        ))
+        assertTrue(todoOnlyError.needsRetry)
+        assertFalse(todoOnlyError.focusNeedsRetry)
+        assertTrue(todoOnlyError.copy(rows = todoOnlyError.rows.map {
+            if (it.id == "focus") it.copy(error = "专注错误") else it
+        }).focusNeedsRetry)
+        assertTrue(todoOnlyError.copy(error = "全局错误").focusNeedsRetry)
         scope = "focus"
         val start = System.nanoTime()
         if (System.getenv("TOOLBOX_MEASURE_FOCUS") == "1")
@@ -286,6 +301,7 @@ class DriveDirectoryTest {
         var current = json(File("../plugins/todo/contract/drive/focus.json").readBytes()).getValue("data").jsonObject
         val adapter = Class.forName("com.self.phonetodo.focus.FocusCloud").constructors.single()
             .newInstance({ error("Only the real merge codec runs in this fixture") }) as CloudScope
+        var afterSyncCalls = 0
         val scope = object : CloudScope by adapter {
             override fun snapshot() = current
             override fun apply(before: JsonObject, result: JsonObject, checkActive: () -> Unit): JsonObject {
@@ -293,6 +309,10 @@ class DriveDirectoryTest {
                 assertEquals(current, before)
                 current = result
                 return result
+            }
+            override fun afterSync() {
+                assertTrue(File(folder.root, "focus.json").isFile)
+                afterSyncCalls++
             }
         }
         repeat(2) {
@@ -303,6 +323,7 @@ class DriveDirectoryTest {
             assertFalse(repo.status().detailsPending)
             assertNotNull(repo.cursor())
         }
+        assertEquals(2, afterSyncCalls)
         assertEquals("focus", cloud.revision?.str("scope"))
         assertEquals(current, cloud.revision?.get("data"))
         assertEquals(listOf("Toolbox", "_系统"), cloud.folders.map { it.name })

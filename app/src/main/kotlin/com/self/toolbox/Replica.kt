@@ -162,6 +162,7 @@ internal class Replica(private val root: File, private val scope: CloudScope) {
         if (first || changed || dirty) backup(saved)
         files.checkActive()
         checkpoint.atomic(wire.encodeToString(state))
+        scope.afterSync()
     }
 
     /** Run only after the primary checkpoints are durable. A retry never reapplies business data. */

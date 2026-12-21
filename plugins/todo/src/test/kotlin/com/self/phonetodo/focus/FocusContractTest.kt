@@ -163,4 +163,54 @@ class FocusContractTest {
         assertEquals(b.settings, mergeFocus(listOf(a, b)).settings)
         assertEquals(b.settings, mergeFocus(listOf(b, a)).settings)
     }
+
+    @Test fun decodesDesktopLiveEntertainmentSettingsAndClearsOptionalFields() {
+        val desktopLive = """
+            {
+              "version": 1,
+              "sessions": [],
+              "ack": null,
+              "days": [],
+              "settings": {
+                "updatedAt": 1797894831096,
+                "enabled": true,
+                "cap": 60,
+                "unlockGoal": null,
+                "funGoalMin": null,
+                "bedtimeGoal": false,
+                "guardEnabled": true,
+                "peaceUntil": 1797896222093,
+                "peaceCost": 40,
+                "peaceEndedAt": 1797894536088,
+                "entertainmentDay": "2026-12-22",
+                "entertainmentUsedMs": 409003,
+                "entertainmentBankMs": 0,
+                "entertainmentStartedAt": 1797894831096
+              },
+              "reviews": []
+            }
+        """.trimIndent()
+        val decoded = focusJson.decodeFromString<FocusData>(desktopLive).checked()
+        assertEquals(1797896222093L, decoded.settings.peaceUntil)
+        assertEquals(409003L, decoded.settings.entertainmentUsedMs)
+        assertEquals(0L, decoded.settings.entertainmentBankMs)
+        assertEquals(1797894831096L, decoded.settings.entertainmentStartedAt)
+        assertEquals(10, decoded.settings.effectiveUnitMinutes())
+        assertEquals(10, decoded.settings.effectivePricePoints())
+        assertTrue(decoded.settings.peaceActive(1797894900000L))
+
+        val older = FocusData(settings = Goals(updatedAt = 1797894536088L, guardEnabled = true, peaceUntil = 0L, entertainmentDay = "2026-12-22", entertainmentUsedMs = 409003L, entertainmentBankMs = 0L))
+        assertEquals(decoded.settings, mergeFocus(listOf(older, decoded)).settings)
+        assertEquals(decoded.settings, mergeFocus(listOf(decoded, older)).settings)
+
+        val remoteWithOptional = focusJson.parseToJsonElement(
+            """{"settings":{"entertainmentBankMs":600000,"entertainmentUnitMinutes":15,"entertainmentPricePoints":20,"futureSetting":1}}""",
+        )
+        val encodedCleared = focusJson.parseToJsonElement("""{"settings":{}}""")
+        val preserved = com.self.phonetodo.sync.preserveRemoteFields(encodedCleared, remoteWithOptional).jsonObject.getValue("settings").jsonObject
+        assertFalse("entertainmentBankMs" in preserved)
+        assertFalse("entertainmentUnitMinutes" in preserved)
+        assertFalse("entertainmentPricePoints" in preserved)
+        assertEquals(JsonPrimitive(1), preserved["futureSetting"])
+    }
 }

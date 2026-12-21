@@ -25,6 +25,7 @@ interface CloudScope {
     fun showHistoryDetail(): Boolean = true
     fun reconcile(local: JsonObject, heads: List<JsonObject>, first: Boolean, files: CloudFiles, restore: JsonObject?): JsonObject
     fun apply(before: JsonObject, result: JsonObject, checkActive: () -> Unit): JsonObject
+    fun afterSync() {}
 }
 
 interface CloudOwner { val cloud: CloudAccess }
