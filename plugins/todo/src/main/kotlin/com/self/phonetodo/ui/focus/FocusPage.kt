@@ -548,8 +548,9 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
     val guardOn = settings.guardEnabled || book.prefs.guard
     val quota = settings.entertainmentQuota(now)
     val peaceActive = quota.active
-    var peaceMinutes by remember { mutableIntStateOf(DEFAULT_PEACE_MINUTES) }
-    val peaceCost = peaceMinutes
+    var redeemText by remember { mutableStateOf("10") }
+    val parsedMinutes = redeemText.toIntOrNull()?.takeIf { it in ENTERTAINMENT_MIN_MINUTES..ENTERTAINMENT_MAX_MINUTES }
+    val redeemCost = parsedMinutes?.let { entertainmentRedeemCost(it, quota.unitMinutes, quota.pricePoints) } ?: 0
     val studio = MaterialTheme.studioColors
     val colors = MaterialTheme.colorScheme
 
@@ -638,13 +639,18 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = "娱乐额度 ${peaceCountdown(quota.remainingMs)} / ${peaceCountdown(quota.totalMs)}",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.weight(1f),
-                    )
-                    StatusPill("余额 $balance", accent = colors.onSurfaceVariant, filled = false)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "今日免费 ${peaceCountdown(quota.dailyRemainingMs)} · 永久余额 ${peaceCountdown(quota.bankMs)}",
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = "价格 ${quota.unitMinutes} 分钟 = ${quota.pricePoints} 积分 · 可用 $balance 积分",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
                 }
                 if (peaceActive) {
                     OutlinedButton(
@@ -667,29 +673,47 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
                 }
                 Actions {
                     PEACE_REDEMPTION_MINUTES.forEach { minutes ->
-                        val selected = peaceMinutes == minutes
+                        val chipCost = entertainmentRedeemCost(minutes, quota.unitMinutes, quota.pricePoints)
+                        val selected = parsedMinutes == minutes
                         FilterChip(
                             selected = selected,
-                            onClick = { peaceMinutes = minutes },
-                            label = { Text("+$minutes 分 · $minutes 积分") },
+                            onClick = { redeemText = minutes.toString() },
+                            label = { Text("+$minutes 分 · $chipCost 积分") },
                             colors = warmStudioFilterChipColors(),
                             border = warmStudioFilterChipBorder(selected),
                         )
                     }
                 }
-                FilledTonalButton(
-                    onClick = {
-                        repo.redeemPeacePlay(peaceMinutes).onSuccess {
-                            Toast.makeText(app, "已加兑 $peaceMinutes 分钟并进入娱乐模式", Toast.LENGTH_SHORT).show()
-                        }.onFailure { err ->
-                            Toast.makeText(app, err.message ?: "积分不足", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    enabled = balance >= peaceCost,
-                    shape = RoundedCornerShape(12.dp),
+                Row(
                     modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(if (balance >= peaceCost) "加兑额度 · +$peaceMinutes 分 · -$peaceCost 积分" else "还差 ${peaceCost - balance} 积分可加兑")
+                    NumberField("自定义 (≥10)", redeemText, Modifier.weight(1f), suffix = "分") { redeemText = it }
+                    FilledTonalButton(
+                        onClick = {
+                            val minutes = parsedMinutes ?: return@FilledTonalButton
+                            repo.redeemPeacePlay(minutes, enterImmediately = false).onSuccess {
+                                Toast.makeText(
+                                    app,
+                                    if (peaceActive) "已兑换 $minutes 分钟并延长当前娱乐时间" else "已兑换 $minutes 分钟，永久有效",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }.onFailure { err ->
+                                Toast.makeText(app, err.message ?: "积分不足", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        enabled = parsedMinutes != null && balance >= redeemCost,
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text(
+                            when {
+                                parsedMinutes == null -> "最低 10 分"
+                                balance < redeemCost -> "还差 ${redeemCost - balance} 分"
+                                else -> "兑换 (-$redeemCost)"
+                            },
+                        )
+                    }
                 }
             }
         }

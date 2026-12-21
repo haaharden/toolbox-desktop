@@ -200,12 +200,15 @@ internal fun UnifiedPointsRulesCard(
     pointsRules: PointsRules,
     rules: List<RewardRule> = emptyList(),
     focusUnlockGoal: Boolean = false,
+    entertainmentUnitMinutes: Int = 10,
+    entertainmentPricePoints: Int = 10,
     onSave: (
         exercise: UnifiedExerciseRulesUpdate?,
         meal: Pair<Boolean, Int>?,
         pointsRules: PointsRules?,
     ) -> Unit,
     onSaveUsageTiers: (upserts: List<Pair<RewardRule?, RewardRule>>, deleteIds: List<String>) -> Unit = { _, _ -> },
+    onSaveEntertainmentRate: (unitMinutes: Int, pricePoints: Int) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -239,6 +242,9 @@ internal fun UnifiedPointsRulesCard(
 
     var mealEnabled by remember(mr.enabled, mr.updatedAt) { mutableStateOf(mr.enabled) }
     var mealPts by remember(mr.points, mr.updatedAt) { mutableStateOf((if (mr.points > 0) mr.points else 5).toString()) }
+
+    var exchangeUnitMin by remember(entertainmentUnitMinutes) { mutableStateOf(entertainmentUnitMinutes.toString()) }
+    var exchangePricePts by remember(entertainmentPricePoints) { mutableStateOf(entertainmentPricePoints.toString()) }
 
     var unlockTiersOpen by remember { mutableStateOf(false) }
     var screenTiersOpen by remember { mutableStateOf(false) }
@@ -294,7 +300,10 @@ internal fun UnifiedPointsRulesCard(
         unlockTiers.any { tierDiffers(it, PhoneUsageMetric.UNLOCKS_UNDER) } ||
         screenTiers.any { tierDiffers(it, PhoneUsageMetric.SCREEN_MINUTES_UNDER) }
 
-    val anyDirty = exerciseDirty || mealDirty || behaviorDirty || usageDirty
+    val exchangeDirty = exchangeUnitMin.toIntOrNull() != entertainmentUnitMinutes ||
+        exchangePricePts.toIntOrNull() != entertainmentPricePoints
+
+    val anyDirty = exerciseDirty || mealDirty || behaviorDirty || usageDirty || exchangeDirty
 
     val unlocksEnabled = unlockTiers.any { it.enabled }
     val screenEnabled = screenTiers.any { it.enabled }
@@ -424,6 +433,12 @@ internal fun UnifiedPointsRulesCard(
             validateTiers(unlockTiers, PhoneUsageMetric.UNLOCKS_UNDER)?.let { errorText = it; return }
             validateTiers(screenTiers, PhoneUsageMetric.SCREEN_MINUTES_UNDER)?.let { errorText = it; return }
         }
+        val eUnit = exchangeUnitMin.toIntOrNull()
+        val ePrice = exchangePricePts.toIntOrNull()
+        if (exchangeDirty) {
+            if (eUnit == null || eUnit !in 1..1440) { errorText = "娱乐兑换分钟需在 1–1440"; return }
+            if (ePrice == null || ePrice !in 1..10000) { errorText = "娱乐兑换积分需在 1–10000"; return }
+        }
 
         val prUpdate = if (behaviorDirty) {
             pointsRules.copy(
@@ -460,7 +475,10 @@ internal fun UnifiedPointsRulesCard(
         if (usageDirty) {
             onSaveUsageTiers(usageUpserts, deletedTierIds)
         }
-        if (exUpdate != null || mealUpdate != null || prUpdate != null || !usageDirty) {
+        if (exchangeDirty) {
+            onSaveEntertainmentRate(eUnit!!, ePrice!!)
+        }
+        if (exUpdate != null || mealUpdate != null || prUpdate != null || (!usageDirty && !exchangeDirty)) {
             onSave(exUpdate, mealUpdate, prUpdate)
         }
     }
@@ -609,7 +627,10 @@ internal fun UnifiedPointsRulesCard(
                                 RuleRowId.TOMORROW_PLAN -> tomorrowPts
                                 RuleRowId.STOP_SCROLLING -> scrollPts
                                 RuleRowId.FOCUS_RETURN -> returnPts
-                                else -> "0"
+                                RuleRowId.DAILY_EXERCISE,
+                                RuleRowId.ANAEROBIC,
+                                RuleRowId.PHONE_UNLOCKS,
+                                RuleRowId.PHONE_SCREEN -> "0"
                             }
                             QuietPointsChip(
                                 value = ptsValue,
@@ -626,7 +647,10 @@ internal fun UnifiedPointsRulesCard(
                                         RuleRowId.TOMORROW_PLAN -> tomorrowPts = digits
                                         RuleRowId.STOP_SCROLLING -> scrollPts = digits
                                         RuleRowId.FOCUS_RETURN -> returnPts = digits
-                                        else -> Unit
+                                        RuleRowId.DAILY_EXERCISE,
+                                        RuleRowId.ANAEROBIC,
+                                        RuleRowId.PHONE_UNLOCKS,
+                                        RuleRowId.PHONE_SCREEN -> Unit
                                     }
                                 },
                             )
@@ -869,6 +893,59 @@ internal fun UnifiedPointsRulesCard(
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = colors.surfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = "娱乐时间兑换价格",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.onSurface,
+                        )
+                        Text(
+                            text = "最低 10 分钟，兑换时长永久有效",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        QuietNumberInput(
+                            value = exchangeUnitMin,
+                            enabled = true,
+                            textColor = colors.onSurface,
+                            width = 44.dp,
+                            onValueChange = { exchangeUnitMin = it.filter(Char::isDigit).take(4); errorText = null },
+                        )
+                        Text("分钟 =", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                        QuietNumberInput(
+                            value = exchangePricePts,
+                            enabled = true,
+                            textColor = gold,
+                            bold = true,
+                            width = 44.dp,
+                            onValueChange = { exchangePricePts = it.filter(Char::isDigit).take(5); errorText = null },
+                        )
+                        Text("分", style = MaterialTheme.typography.labelSmall, color = gold)
                     }
                 }
             }

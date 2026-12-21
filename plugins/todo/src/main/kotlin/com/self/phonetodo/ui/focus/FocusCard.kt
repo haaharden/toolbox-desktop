@@ -279,6 +279,8 @@ internal fun FocusRepository.syncLabel(now: Long): String {
         onDispose { unregister() }
     }
     var dialog by remember { mutableStateOf(false) }
+    var redeemDialog by remember { mutableStateOf(false) }
+    val rewardData by repo.rewardData.collectAsState()
     val view = LocalView.current
     val latest = b.data.latest()
     var now by remember(latest) { mutableLongStateOf(System.currentTimeMillis()) }
@@ -521,24 +523,43 @@ internal fun FocusRepository.syncLabel(now: Long): String {
                             0.5.dp,
                             if (quota.active) studio.success.copy(alpha = 0.5f) else colors.outlineVariant,
                         ),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(role = Role.Button) {
-                                TodoHaptics.confirm(view)
-                                when {
-                                    quota.active -> repo.exitEntertainmentMode()
-                                    quota.remainingMs > 0L -> repo.enterEntertainmentMode()
-                                    else -> open?.invoke()
-                                }
-                            },
                     ) {
-                        Text(
-                            text = entertainmentLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.Medium,
-                            color = if (quota.active) studio.success else colors.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = entertainmentLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Medium,
+                                color = if (quota.active) studio.success else colors.onSurfaceVariant,
+                                modifier = Modifier
+                                    .clickable(role = Role.Button) {
+                                        TodoHaptics.confirm(view)
+                                        when {
+                                            quota.active -> repo.exitEntertainmentMode()
+                                            quota.remainingMs > 0L -> repo.enterEntertainmentMode()
+                                            else -> redeemDialog = true
+                                        }
+                                    }
+                                    .padding(start = 9.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(0.5.dp)
+                                    .height(12.dp)
+                                    .background(if (quota.active) studio.success.copy(alpha = 0.35f) else colors.outlineVariant),
+                            )
+                            Text(
+                                text = "兑换",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (quota.active) studio.success else studio.warning,
+                                modifier = Modifier
+                                    .clickable(role = Role.Button) {
+                                        TodoHaptics.tap(view)
+                                        redeemDialog = true
+                                    }
+                                    .padding(start = 6.dp, end = 9.dp, top = 4.dp, bottom = 4.dp),
+                            )
+                        }
                     }
                     if (startFiveMinute != null) {
                         TextButton(onClick = { TodoHaptics.confirm(view); startFiveMinute.invoke() }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
@@ -582,6 +603,70 @@ internal fun FocusRepository.syncLabel(now: Long): String {
                 }
             }
         }
+    }
+
+    if (redeemDialog) {
+        val balance = rewardData.availableBalance()
+        var minutesText by remember { mutableStateOf(maxOf(ENTERTAINMENT_MIN_MINUTES, quota.unitMinutes).toString()) }
+        var errorMsg by remember { mutableStateOf<String?>(null) }
+        val minutes = minutesText.toIntOrNull()?.takeIf { it in ENTERTAINMENT_MIN_MINUTES..ENTERTAINMENT_MAX_MINUTES }
+        val cost = minutes?.let { entertainmentRedeemCost(it, quota.unitMinutes, quota.pricePoints) } ?: 0
+        WarmStudioAlertDialog(
+            onDismissRequest = { redeemDialog = false },
+            title = { Text("兑换娱乐时间", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MetricTile("今日免费", peaceCountdown(quota.dailyRemainingMs), Modifier.weight(1f))
+                        MetricTile("永久余额", peaceCountdown(quota.bankMs), Modifier.weight(1f), studio.success)
+                    }
+                    Note("当前价格：${quota.unitMinutes} 分钟 = ${quota.pricePoints} 积分 · 可用 $balance 积分")
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        PEACE_REDEMPTION_MINUTES.forEach { preset ->
+                            val presetCost = entertainmentRedeemCost(preset, quota.unitMinutes, quota.pricePoints)
+                            val selected = minutes == preset
+                            FilterChip(
+                                selected = selected,
+                                onClick = { minutesText = preset.toString(); errorMsg = null },
+                                label = { Text("+${preset}分 · $presetCost") },
+                                colors = warmStudioFilterChipColors(),
+                                border = warmStudioFilterChipBorder(selected),
+                            )
+                        }
+                    }
+                    NumberField("自定义 (≥10 分钟)", minutesText, suffix = "分") {
+                        minutesText = it
+                        errorMsg = null
+                    }
+                    Text(
+                        text = if (minutes != null) "需消耗 $cost 积分（${if (quota.active) "直接延长当前娱乐时间" else "永久有效，随时启用"}）" else "最低兑换 10 分钟",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (minutes != null && balance >= cost) studio.warning else studio.danger,
+                    )
+                    errorMsg?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = colors.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = minutes != null && balance >= cost,
+                    onClick = {
+                        val m = minutes ?: return@TextButton
+                        repo.redeemPeacePlay(m, enterImmediately = false).onSuccess {
+                            redeemDialog = false
+                            android.widget.Toast.makeText(
+                                repo.app,
+                                if (quota.active) "已兑换 $m 分钟并延长当前娱乐时间" else "已兑换 $m 分钟，永久有效",
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        }.onFailure { err -> errorMsg = err.message ?: "兑换失败" }
+                    },
+                ) { Text("确认兑换") }
+            },
+            dismissButton = { TextButton({ redeemDialog = false }) { Text("取消") } },
+        )
     }
 
     if (!dialog) return

@@ -167,6 +167,12 @@ internal fun TodoPluginOverlays(
                     fitnessGoal = rewardData.fitnessGoal,
                     pointsRules = rewardData.pointsRules,
                     focusUnlockGoal = focusState.data.settings.let { it.enabled && it.unlockGoal != null },
+                    entertainmentUnitMinutes = focusState.data.settings.effectiveUnitMinutes(),
+                    entertainmentPricePoints = focusState.data.settings.effectivePricePoints(),
+                    onSaveEntertainmentRate = { unitMinutes, pricePoints ->
+                        plugin.focus.setEntertainmentRate(unitMinutes, pricePoints)
+                        Toast.makeText(activity, "已更新兑换价格", Toast.LENGTH_SHORT).show()
+                    },
                     onSaveUnifiedRules = { exUpdate, mealUpdate, prUpdate ->
                         exUpdate?.let { ex ->
                             plugin.rewardCoordinator.saveUnifiedExerciseRules(

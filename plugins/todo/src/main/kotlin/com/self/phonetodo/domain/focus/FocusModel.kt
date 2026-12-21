@@ -71,15 +71,67 @@ internal data class Round(
     val hourlyFunSec: List<Int>?, val apps: List<AppTotal> = emptyList(),
 )
 internal const val ENTERTAINMENT_DAILY_QUOTA_MS = 30 * MINUTE
+internal const val ENTERTAINMENT_DEFAULT_UNIT_MINUTES = 10
+internal const val ENTERTAINMENT_DEFAULT_PRICE_POINTS = 10
+internal const val ENTERTAINMENT_MIN_MINUTES = 10
+internal const val ENTERTAINMENT_MAX_MINUTES = 1440
+
+internal fun entertainmentRedeemCost(
+    minutes: Int,
+    unitMinutes: Int = ENTERTAINMENT_DEFAULT_UNIT_MINUTES,
+    pricePoints: Int = ENTERTAINMENT_DEFAULT_PRICE_POINTS,
+): Int {
+    val safeUnit = unitMinutes.coerceIn(1, 1440).toLong()
+    val safePrice = pricePoints.coerceIn(1, 10000).toLong()
+    val safeMinutes = minutes.coerceAtLeast(1).toLong()
+    return ((safeMinutes * safePrice + safeUnit - 1L) / safeUnit).toInt()
+}
 
 internal data class EntertainmentQuota(
     val dayKey: String,
     val active: Boolean,
     val totalMs: Long,
     val usedMs: Long,
-    val bonusMs: Long,
+    val dailyUsedMs: Long,
+    val dailyRemainingMs: Long,
+    val bankMs: Long,
     val remainingMs: Long,
+    val unitMinutes: Int,
+    val pricePoints: Int,
 )
+
+private fun consumeEntertainment(
+    rawDay: String?,
+    usedBase: Long,
+    bankBase: Long,
+    startAt: Long,
+    endAt: Long,
+    targetDay: String,
+): Pair<Long, Long> {
+    var cursor = startAt
+    var currentDate = cursor.local(rewardZone).toLocalDate()
+    var used = if (rawDay == currentDate.toString()) usedBase.coerceIn(0L, ENTERTAINMENT_DAILY_QUOTA_MS) else 0L
+    var bank = bankBase.coerceAtLeast(0L)
+    if (endAt > cursor) {
+        while (cursor < endAt) {
+            val nextMidnight = currentDate.plusDays(1).start(rewardZone)
+            val sliceEnd = if (nextMidnight in (cursor + 1)..<endAt) nextMidnight else endAt
+            val slice = sliceEnd - cursor
+            val freeLeft = (ENTERTAINMENT_DAILY_QUOTA_MS - used).coerceAtLeast(0L)
+            val takeFree = minOf(freeLeft, slice)
+            used += takeFree
+            val overflow = slice - takeFree
+            if (overflow > 0L) bank = (bank - overflow).coerceAtLeast(0L)
+            cursor = sliceEnd
+            if (cursor < endAt) {
+                currentDate = cursor.local(rewardZone).toLocalDate()
+                used = 0L
+            }
+        }
+    }
+    val dailyUsed = if (currentDate.toString() == targetDay) used.coerceIn(0L, ENTERTAINMENT_DAILY_QUOTA_MS) else 0L
+    return dailyUsed to bank
+}
 
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable internal data class Goals(
@@ -95,65 +147,196 @@ internal data class EntertainmentQuota(
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val entertainmentUsedMs: Long? = null,
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val entertainmentBankMs: Long? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val entertainmentBonusMs: Long? = null,
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val entertainmentStartedAt: Long? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val entertainmentUnitMinutes: Int? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val entertainmentPricePoints: Int? = null,
 ) {
     fun peaceActive(now: Long): Boolean = peaceUntil > now
     fun peacePausedMs(now: Long): Long = if (!peaceActive(now)) (peacePausedRemainingMs ?: 0L).coerceAtLeast(0L) else 0L
     fun peacePaused(now: Long): Boolean = peacePausedMs(now) > 0L
 
-    fun entertainmentQuota(now: Long, dayKey: String = now.local(ZoneId.of("Asia/Shanghai")).toLocalDate().toString()): EntertainmentQuota {
-        val sameDay = entertainmentDay == dayKey
-        val usedBase = if (sameDay) (entertainmentUsedMs ?: 0L).coerceAtLeast(0L) else 0L
-        val bonusMs = if (sameDay) (entertainmentBonusMs ?: 0L).coerceAtLeast(0L) else 0L
-        val startedAt = if (sameDay) (entertainmentStartedAt ?: 0L).coerceAtLeast(0L) else 0L
-        val totalMs = ENTERTAINMENT_DAILY_QUOTA_MS + bonusMs
+    fun effectiveUnitMinutes(): Int = (entertainmentUnitMinutes ?: ENTERTAINMENT_DEFAULT_UNIT_MINUTES).coerceIn(1, 1440)
+    fun effectivePricePoints(): Int = (entertainmentPricePoints ?: ENTERTAINMENT_DEFAULT_PRICE_POINTS).coerceIn(1, 10000)
+
+    fun entertainmentQuota(now: Long, dayKey: String = now.local(rewardZone).toLocalDate().toString()): EntertainmentQuota {
+        val unitMinutes = effectiveUnitMinutes()
+        val pricePoints = effectivePricePoints()
+        val rawDay = entertainmentDay
+        val sameDay = rawDay == dayKey
+        val usedBase = if (sameDay) (entertainmentUsedMs ?: 0L).coerceIn(0L, ENTERTAINMENT_DAILY_QUOTA_MS) else 0L
+        val legacyBonus = if (sameDay) (entertainmentBonusMs ?: 0L).coerceAtLeast(0L) else 0L
+        val bankBase = (entertainmentBankMs ?: 0L).coerceAtLeast(0L) + legacyBonus
+        val startedAt = (entertainmentStartedAt ?: 0L).coerceAtLeast(0L)
         if (peaceUntil > now) {
             val remainingMs = peaceUntil - now
-            val totalDisplayMs = maxOf(totalMs, usedBase + remainingMs)
-            val usedMs = maxOf(usedBase, totalDisplayMs - remainingMs)
-            return EntertainmentQuota(dayKey, active = true, totalMs = totalDisplayMs, usedMs = usedMs, bonusMs = bonusMs, remainingMs = remainingMs)
+            if (startedAt > 0L) {
+                val (dailyUsed, bankMs) = consumeEntertainment(
+                    rawDay = rawDay,
+                    usedBase = (entertainmentUsedMs ?: 0L).coerceAtLeast(0L),
+                    bankBase = bankBase,
+                    startAt = startedAt,
+                    endAt = minOf(now, peaceUntil),
+                    targetDay = dayKey,
+                )
+                val dailyRemaining = (ENTERTAINMENT_DAILY_QUOTA_MS - dailyUsed).coerceAtLeast(0L)
+                val totalMs = maxOf(ENTERTAINMENT_DAILY_QUOTA_MS + bankMs, dailyUsed + remainingMs)
+                return EntertainmentQuota(
+                    dayKey = dayKey,
+                    active = true,
+                    totalMs = totalMs,
+                    usedMs = dailyUsed,
+                    dailyUsedMs = dailyUsed,
+                    dailyRemainingMs = dailyRemaining,
+                    bankMs = bankMs,
+                    remainingMs = remainingMs,
+                    unitMinutes = unitMinutes,
+                    pricePoints = pricePoints,
+                )
+            }
+            val freeLeftAtBase = (ENTERTAINMENT_DAILY_QUOTA_MS - usedBase).coerceAtLeast(0L)
+            val dailyRemaining = minOf(freeLeftAtBase, remainingMs)
+            val dailyUsed = ENTERTAINMENT_DAILY_QUOTA_MS - dailyRemaining
+            val bankMs = (remainingMs - dailyRemaining).coerceAtLeast(0L)
+            val totalMs = maxOf(ENTERTAINMENT_DAILY_QUOTA_MS + maxOf(bankBase, bankMs), usedBase + remainingMs)
+            return EntertainmentQuota(
+                dayKey = dayKey,
+                active = true,
+                totalMs = totalMs,
+                usedMs = dailyUsed,
+                dailyUsedMs = dailyUsed,
+                dailyRemainingMs = dailyRemaining,
+                bankMs = bankMs,
+                remainingMs = remainingMs,
+                unitMinutes = unitMinutes,
+                pricePoints = pricePoints,
+            )
         }
         if (startedAt > 0L) {
-            return EntertainmentQuota(dayKey, active = false, totalMs = totalMs, usedMs = totalMs, bonusMs = bonusMs, remainingMs = 0L)
+            val effectiveEnd = if (peaceUntil > 0L) minOf(now, peaceUntil) else startedAt
+            val (dailyUsed, bankMs) = consumeEntertainment(
+                rawDay = rawDay,
+                usedBase = (entertainmentUsedMs ?: 0L).coerceAtLeast(0L),
+                bankBase = bankBase,
+                startAt = startedAt,
+                endAt = effectiveEnd,
+                targetDay = dayKey,
+            )
+            val dailyRemaining = (ENTERTAINMENT_DAILY_QUOTA_MS - dailyUsed).coerceAtLeast(0L)
+            return EntertainmentQuota(
+                dayKey = dayKey,
+                active = false,
+                totalMs = ENTERTAINMENT_DAILY_QUOTA_MS + bankMs,
+                usedMs = dailyUsed,
+                dailyUsedMs = dailyUsed,
+                dailyRemainingMs = dailyRemaining,
+                bankMs = bankMs,
+                remainingMs = dailyRemaining + bankMs,
+                unitMinutes = unitMinutes,
+                pricePoints = pricePoints,
+            )
         }
         val legacyPaused = (peacePausedRemainingMs ?: 0L).coerceAtLeast(0L)
         if (legacyPaused > 0L) {
-            val totalDisplayMs = maxOf(totalMs, usedBase + legacyPaused)
-            return EntertainmentQuota(dayKey, active = false, totalMs = totalDisplayMs, usedMs = usedBase, bonusMs = bonusMs, remainingMs = legacyPaused)
+            val dailyRemainingBase = (ENTERTAINMENT_DAILY_QUOTA_MS - usedBase).coerceAtLeast(0L)
+            val dailyRemaining = minOf(dailyRemainingBase, legacyPaused)
+            val bankMs = bankBase + (legacyPaused - dailyRemaining).coerceAtLeast(0L)
+            val dailyUsed = ENTERTAINMENT_DAILY_QUOTA_MS - dailyRemaining
+            return EntertainmentQuota(
+                dayKey = dayKey,
+                active = false,
+                totalMs = ENTERTAINMENT_DAILY_QUOTA_MS + bankMs,
+                usedMs = dailyUsed,
+                dailyUsedMs = dailyUsed,
+                dailyRemainingMs = dailyRemaining,
+                bankMs = bankMs,
+                remainingMs = dailyRemaining + bankMs,
+                unitMinutes = unitMinutes,
+                pricePoints = pricePoints,
+            )
         }
-        val usedMs = usedBase.coerceAtMost(totalMs)
-        return EntertainmentQuota(dayKey, active = false, totalMs = totalMs, usedMs = usedMs, bonusMs = bonusMs, remainingMs = (totalMs - usedMs).coerceAtLeast(0L))
+        val dailyRemaining = (ENTERTAINMENT_DAILY_QUOTA_MS - usedBase).coerceAtLeast(0L)
+        return EntertainmentQuota(
+            dayKey = dayKey,
+            active = false,
+            totalMs = ENTERTAINMENT_DAILY_QUOTA_MS + bankBase,
+            usedMs = usedBase,
+            dailyUsedMs = usedBase,
+            dailyRemainingMs = dailyRemaining,
+            bankMs = bankBase,
+            remainingMs = dailyRemaining + bankBase,
+            unitMinutes = unitMinutes,
+            pricePoints = pricePoints,
+        )
     }
 
     fun withGuardEnabled(enabled: Boolean, now: Long): Goals =
         copy(guardEnabled = enabled, updatedAt = maxOf(now, updatedAt + 1))
 
-    fun withEntertainmentEntered(now: Long, dayKey: String = now.local(ZoneId.of("Asia/Shanghai")).toLocalDate().toString()): Goals {
+    fun withEntertainmentSettled(now: Long, dayKey: String = now.local(rewardZone).toLocalDate().toString()): Goals {
+        val hasExpiredSession = peaceUntil in 1L..now
+        val hasDanglingStart = peaceUntil <= now && (entertainmentStartedAt ?: 0L) > 0L
+        val hasLegacyBonus = (entertainmentBonusMs ?: 0L) > 0L
+        val hasLegacyPaused = peaceUntil <= now && (peacePausedRemainingMs ?: 0L) > 0L
+        if (!hasExpiredSession && !hasDanglingStart && !hasLegacyBonus && !hasLegacyPaused) return this
         val q = entertainmentQuota(now, dayKey)
-        if (q.active || q.remainingMs <= 0L) return this
+        if (peaceUntil > now) {
+            return copy(
+                peacePausedRemainingMs = null,
+                entertainmentDay = dayKey,
+                entertainmentUsedMs = q.dailyUsedMs,
+                entertainmentBankMs = q.bankMs,
+                entertainmentBonusMs = null,
+                updatedAt = maxOf(now, updatedAt + 1),
+            )
+        }
+        val nextEndedAt = if (hasExpiredSession) maxOf(now, peaceEndedAt ?: 0L, peaceUntil) else peaceEndedAt
+        return copy(
+            peaceUntil = 0L,
+            peaceEndedAt = nextEndedAt,
+            peacePausedRemainingMs = null,
+            entertainmentDay = dayKey,
+            entertainmentUsedMs = q.dailyUsedMs,
+            entertainmentBankMs = q.bankMs,
+            entertainmentBonusMs = null,
+            entertainmentStartedAt = null,
+            updatedAt = maxOf(now, updatedAt + 1),
+        )
+    }
+
+    fun withEntertainmentEntered(now: Long, dayKey: String = now.local(rewardZone).toLocalDate().toString()): Goals {
+        val q = entertainmentQuota(now, dayKey)
+        if (q.active || q.remainingMs <= 0L) return withEntertainmentSettled(now, dayKey)
         return copy(
             peaceUntil = now + q.remainingMs,
             peacePausedRemainingMs = null,
             entertainmentDay = dayKey,
-            entertainmentUsedMs = q.usedMs,
-            entertainmentBonusMs = q.bonusMs,
+            entertainmentUsedMs = q.dailyUsedMs,
+            entertainmentBankMs = q.bankMs,
+            entertainmentBonusMs = null,
             entertainmentStartedAt = now,
             updatedAt = maxOf(now, updatedAt + 1),
         )
     }
 
-    fun withEntertainmentExited(now: Long, dayKey: String = now.local(ZoneId.of("Asia/Shanghai")).toLocalDate().toString()): Goals {
+    fun withEntertainmentExited(now: Long, dayKey: String = now.local(rewardZone).toLocalDate().toString()): Goals {
         val q = entertainmentQuota(now, dayKey)
-        if (!q.active && (peacePausedRemainingMs ?: 0L) <= 0L) return this
+        if (!q.active && (peacePausedRemainingMs ?: 0L) <= 0L && (entertainmentStartedAt ?: 0L) <= 0L) {
+            return withEntertainmentSettled(now, dayKey)
+        }
         return copy(
             peaceUntil = 0L,
             peacePausedRemainingMs = null,
             peaceEndedAt = maxOf(now, peaceEndedAt ?: 0L),
             entertainmentDay = dayKey,
-            entertainmentUsedMs = q.usedMs,
-            entertainmentBonusMs = q.bonusMs,
+            entertainmentUsedMs = q.dailyUsedMs,
+            entertainmentBankMs = q.bankMs,
+            entertainmentBonusMs = null,
             entertainmentStartedAt = null,
             updatedAt = maxOf(now, updatedAt + 1),
         )
@@ -162,18 +345,37 @@ internal data class EntertainmentQuota(
     fun withPeaceExtended(
         now: Long,
         minutes: Int = DEFAULT_PEACE_MINUTES,
-        dayKey: String = now.local(ZoneId.of("Asia/Shanghai")).toLocalDate().toString(),
+        dayKey: String = now.local(rewardZone).toLocalDate().toString(),
+        enterImmediately: Boolean = true,
     ): Goals {
-        val duration = normalizePeaceMinutes(minutes) * MINUTE
+        val safeMinutes = minutes.coerceIn(1, ENTERTAINMENT_MAX_MINUTES)
+        val duration = safeMinutes * MINUTE
         val q = entertainmentQuota(now, dayKey)
-        val nextRemaining = q.remainingMs + duration
+        val nextBankMs = q.bankMs + duration
+        val shouldBeActive = q.active || enterImmediately
         return copy(
-            peaceUntil = now + nextRemaining,
+            peaceUntil = if (shouldBeActive) now + q.remainingMs + duration else 0L,
             peacePausedRemainingMs = null,
             entertainmentDay = dayKey,
-            entertainmentUsedMs = q.usedMs,
-            entertainmentBonusMs = q.bonusMs + duration,
-            entertainmentStartedAt = now,
+            entertainmentUsedMs = q.dailyUsedMs,
+            entertainmentBankMs = nextBankMs,
+            entertainmentBonusMs = null,
+            entertainmentStartedAt = if (shouldBeActive) now else null,
+            updatedAt = maxOf(now, updatedAt + 1),
+        )
+    }
+
+    fun withEntertainmentRate(unitMinutes: Int, pricePoints: Int, now: Long): Goals {
+        val safeUnit = unitMinutes.coerceIn(1, 1440)
+        val safePrice = pricePoints.coerceIn(1, 10000)
+        if (effectiveUnitMinutes() == safeUnit && effectivePricePoints() == safePrice &&
+            entertainmentUnitMinutes != null && entertainmentPricePoints != null
+        ) {
+            return this
+        }
+        return copy(
+            entertainmentUnitMinutes = safeUnit,
+            entertainmentPricePoints = safePrice,
             updatedAt = maxOf(now, updatedAt + 1),
         )
     }
@@ -204,8 +406,11 @@ internal data class EntertainmentQuota(
         require(settings.peaceUntil >= 0 && settings.peaceCost in 1..1000)
         require((settings.peacePausedRemainingMs ?: 0L) >= 0L)
         require((settings.entertainmentUsedMs ?: 0L) >= 0L)
+        require((settings.entertainmentBankMs ?: 0L) >= 0L)
         require((settings.entertainmentBonusMs ?: 0L) >= 0L)
         require((settings.entertainmentStartedAt ?: 0L) >= 0L)
+        require((settings.entertainmentUnitMinutes ?: ENTERTAINMENT_DEFAULT_UNIT_MINUTES) in 1..1440)
+        require((settings.entertainmentPricePoints ?: ENTERTAINMENT_DEFAULT_PRICE_POINTS) in 1..10000)
         require((settings.unlockGoal ?: 0) >= 0 && (settings.funGoalMin ?: 0) >= 0)
         sessions.forEach {
             require(it.id.isNotBlank() && it.opId.isNotBlank() && it.revision in 1..Int.MAX_VALUE)

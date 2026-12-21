@@ -1005,69 +1005,74 @@ internal fun TodoPluginRoot(
                                 }
                             }
 
-                            MainTab.REWARDS -> RewardScreen(
-                                rewardData = rewardData,
-                                todayKey = todayKey,
-                                bottomPadding = pageBottomPadding,
-                                onRevoke = { entryId ->
-                                    if (plugin.rewardCoordinator.revokeEntry(entryId)) {
-                                        noteScoreChange()
-                                        actionBanner = ActionBannerState(
-                                            id = System.nanoTime(),
-                                            message = "已撤销该笔积分记录",
-                                            actionLabel = "知道了",
-                                            onAction = {},
-                                        )
+                            MainTab.REWARDS -> {
+                                val focusState by plugin.focus.state.collectAsState()
+                                var rewardNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                                LaunchedEffect(focusState.data.settings.peaceUntil) {
+                                    while (true) {
+                                        rewardNow = System.currentTimeMillis()
+                                        if (rewardNow >= focusState.data.settings.peaceUntil) break
+                                        delay(1_000L)
                                     }
-                                },
-                                onAddCustomEntry = ::addCustomEntry,
-                                onTriggerManualRule = ::triggerManualRule,
-                                onRedeemReward = { item, redemptionId ->
-                                    plugin.focus.redeemCatalogReward(item, todayKey, redemptionId = redemptionId).onSuccess { entry ->
-                                        noteScoreChange()
-                                        actionBanner = ActionBannerState(
-                                            id = System.nanoTime(),
-                                            message = "已兑换「${item.name}」-${item.cost} 分",
-                                            actionLabel = "退回",
-                                            onAction = { plugin.rewardCoordinator.revokeEntry(entry.id) },
-                                        )
-                                    }.onFailure { err ->
-                                        Toast.makeText(activity, err.message ?: "积分不足", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                onRedeemCustomReward = { title, cost, globalUnlock, durationMinutes, idempotencyKey ->
-                                    plugin.focus.redeemCustomReward(
-                                        title = title,
-                                        cost = cost,
-                                        globalUnlock = globalUnlock,
-                                        durationMinutes = durationMinutes,
-                                        idempotencyKey = idempotencyKey,
-                                    ).onSuccess { entry ->
-                                        noteScoreChange()
-                                        actionBanner = ActionBannerState(
-                                            id = System.nanoTime(),
-                                            message = "已兑换「$title」-${-entry.pointsDelta} 分",
-                                            actionLabel = "退回",
-                                            onAction = { plugin.rewardCoordinator.revokeEntry(entry.id) },
-                                        )
-                                    }.onFailure { err ->
-                                        Toast.makeText(activity, err.message ?: "积分不足", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                onOpenRewardEditor = { item ->
-                                    editingRewardItem = item
-                                    showRewardEditor = true
-                                },
-                                onOpenRules = {
-                                    pendingRuleCreateKind = null
-                                    overlayPage = OverlayPage.REWARD_RULES
-                                },
-                                onOpenAddManualRule = {
-                                    pendingRuleCreateKind = RewardTriggerKind.MANUAL_ACTION
-                                    overlayPage = OverlayPage.REWARD_RULES
-                                },
-                                onOpenLedger = { overlayPage = OverlayPage.REWARD_LEDGER },
-                            )
+                                }
+                                val quota = remember(focusState.data.settings, rewardNow) {
+                                    focusState.data.settings.entertainmentQuota(rewardNow)
+                                }
+                                RewardScreen(
+                                    rewardData = rewardData,
+                                    todayKey = todayKey,
+                                    bottomPadding = pageBottomPadding,
+                                    onRevoke = { entryId ->
+                                        if (plugin.rewardCoordinator.revokeEntry(entryId)) {
+                                            noteScoreChange()
+                                            actionBanner = ActionBannerState(
+                                                id = System.nanoTime(),
+                                                message = "已撤销该笔积分记录",
+                                                actionLabel = "知道了",
+                                                onAction = {},
+                                            )
+                                        }
+                                    },
+                                    onAddCustomEntry = ::addCustomEntry,
+                                    onTriggerManualRule = ::triggerManualRule,
+                                    onOpenRules = {
+                                        pendingRuleCreateKind = null
+                                        overlayPage = OverlayPage.REWARD_RULES
+                                    },
+                                    onOpenAddManualRule = {
+                                        pendingRuleCreateKind = RewardTriggerKind.MANUAL_ACTION
+                                        overlayPage = OverlayPage.REWARD_RULES
+                                    },
+                                    onOpenLedger = { overlayPage = OverlayPage.REWARD_LEDGER },
+                                    dailyRemainingMs = quota.dailyRemainingMs,
+                                    bankMs = quota.bankMs,
+                                    remainingMs = quota.remainingMs,
+                                    entertainmentActive = quota.active,
+                                    entertainmentUnitMinutes = quota.unitMinutes,
+                                    entertainmentPricePoints = quota.pricePoints,
+                                    onToggleEntertainment = {
+                                        if (quota.active) {
+                                            plugin.focus.exitEntertainmentMode()
+                                            Toast.makeText(activity, "已回到正常模式，剩余额度已保留", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            plugin.focus.enterEntertainmentMode()
+                                            Toast.makeText(activity, "已进入娱乐模式", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    onRedeemEntertainment = { minutes ->
+                                        plugin.focus.redeemPeacePlay(minutes, enterImmediately = false).onSuccess {
+                                            noteScoreChange()
+                                            Toast.makeText(
+                                                activity,
+                                                if (quota.active) "已兑换 $minutes 分钟并延长当前娱乐时间" else "已兑换 $minutes 分钟，永久有效",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }.onFailure { err ->
+                                            Toast.makeText(activity, err.message ?: "积分不足", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                )
+                            }
                         }
                     }
                 }

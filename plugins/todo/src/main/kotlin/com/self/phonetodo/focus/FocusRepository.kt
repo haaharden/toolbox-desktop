@@ -117,6 +117,10 @@ internal class FocusRepository(
             save(book.copy(migrated = true, data = legacy?.let { book.data.update(it) } ?: book.data))
         }
         reconcileRewardEntitlements(now)
+        mutate { b, at ->
+            val settled = b.data.settings.withEntertainmentSettled(at)
+            if (settled == b.data.settings) b else b.copy(data = b.data.copy(settings = settled))
+        }
         // Preserve settled history and the previous day/month totals, without a second running clock.
         if (running != null) settings.update { it.copy(focusTracker = it.focusTracker.copy(runningStartedAt = null)) }
         settings.updateFocus(rewards, now)
@@ -263,14 +267,22 @@ internal class FocusRepository(
     @Synchronized fun redeemPeacePlay(
         minutes: Int = DEFAULT_PEACE_MINUTES,
         nowMs: Long = System.currentTimeMillis(),
+        enterImmediately: Boolean = true,
     ): Result<Long> {
-        val durationMinutes = normalizePeaceMinutes(minutes)
-        val cost = durationMinutes
+        if (minutes !in ENTERTAINMENT_MIN_MINUTES..ENTERTAINMENT_MAX_MINUTES) {
+            return Result.failure(IllegalArgumentException("兑换时长需为 $ENTERTAINMENT_MIN_MINUTES 至 $ENTERTAINMENT_MAX_MINUTES 的整数分钟"))
+        }
+        val currentSettings = state.value.data.settings.withEntertainmentSettled(nowMs)
+        val cost = entertainmentRedeemCost(
+            minutes = minutes,
+            unitMinutes = currentSettings.effectiveUnitMinutes(),
+            pricePoints = currentSettings.effectivePricePoints(),
+        )
         val dayKey = nowMs.local(ZoneId.systemDefault()).toLocalDate().toString()
         val redeemed = rewards.redeemPoints(
             cost = cost,
-            title = "安心玩 $durationMinutes 分钟",
-            detail = "全局防沉迷免打扰 $durationMinutes 分钟",
+            title = "安心玩 $minutes 分钟",
+            detail = "全局防沉迷免打扰 $minutes 分钟",
             dayKey = dayKey,
             nowMs = nowMs,
         )
@@ -278,12 +290,19 @@ internal class FocusRepository(
         var nextPeaceUntil = 0L
         mutate { b, now ->
             val effectiveNow = maxOf(now, nowMs)
-            val nextSettings = b.data.settings.withPeaceExtended(effectiveNow, durationMinutes)
+            val nextSettings = b.data.settings.withPeaceExtended(effectiveNow, minutes, enterImmediately = enterImmediately)
             nextPeaceUntil = nextSettings.peaceUntil
             b.copy(data = b.data.copy(settings = nextSettings))
         }
-        reminders?.clearGuard()
+        if (nextPeaceUntil > nowMs) reminders?.clearGuard()
         return Result.success(nextPeaceUntil)
+    }
+
+    fun setEntertainmentRate(unitMinutes: Int, pricePoints: Int) {
+        mutate { b, now ->
+            val next = b.data.settings.withEntertainmentRate(unitMinutes, pricePoints, now)
+            if (next == b.data.settings) b else b.copy(data = b.data.copy(settings = next))
+        }
     }
 
     /** Redeems a catalog-free reward and applies its optional protection pass. */
@@ -438,7 +457,9 @@ internal class FocusRepository(
         val now = System.currentTimeMillis()
         val old = state.value
         val changed = transform(old, now)
-        val data = changed.data.expire(now)
+        val expiredData = changed.data.expire(now)
+        val settledSettings = expiredData.settings.withEntertainmentSettled(now)
+        val data = if (settledSettings == expiredData.settings) expiredData else expiredData.copy(settings = settledSettings)
         val r = data.latest()
         val active = r?.takeIf { it.active(now) }
         val p = changed.prefs
@@ -582,7 +603,10 @@ internal class FocusRepository(
         if (b.projection().wire() != before) throw CloudIssue("专注已变更，正在重新同步")
         check()
         val now = System.currentTimeMillis()
-        val merged = mergeFocus(listOf(b.data.expire(now), result)).expire(now)
+        val merged = mergeFocus(listOf(b.data.expire(now), result)).expire(now).let { doc ->
+            val settled = doc.settings.withEntertainmentSettled(now)
+            if (settled == doc.settings) doc else doc.copy(settings = settled)
+        }
         val syncedPrefs = if (merged.settings.updatedAt > b.data.settings.updatedAt &&
             merged.settings.guardEnabled != b.data.settings.guardEnabled
         ) {
@@ -620,7 +644,10 @@ internal class FocusCloud(private val repo: () -> FocusRepository) : CloudScope 
             val active = saved.latest()?.takeIf { it.active(now) }
             if (active == null) saved else saved.update(active.finish(now))
         }
-        return mergeFocus(listOf(decode(local).expire(now)) + heads.map(::decode) + listOfNotNull(previous)).expire(now).wire()
+        return mergeFocus(listOf(decode(local).expire(now)) + heads.map(::decode) + listOfNotNull(previous)).expire(now).let { doc ->
+            val settled = doc.settings.withEntertainmentSettled(now)
+            if (settled == doc.settings) doc else doc.copy(settings = settled)
+        }.wire()
     }
     override fun apply(before: JsonObject, result: JsonObject, checkActive: () -> Unit) =
         repo().receive(before, decode(result), checkActive)

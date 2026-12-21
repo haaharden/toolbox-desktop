@@ -37,7 +37,9 @@ class TodoBackgroundServiceController : TodoBackgroundServiceDelegate {
 
         newScope.launch {
             while (isActive) {
-                delay(60_000L)
+                val now = System.currentTimeMillis()
+                val delayMs = (60_000L - (now % 60_000L) + 250L).coerceIn(1_000L, 60_000L)
+                delay(delayMs)
                 service.findToolboxService<PhoneTodoRuntimeHost>()?.onPeriodicTick()
             }
         }

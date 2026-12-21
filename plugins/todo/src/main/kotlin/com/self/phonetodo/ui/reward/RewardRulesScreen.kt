@@ -93,12 +93,15 @@ fun RewardRulesScreen(
     fitnessGoal: FitnessGoalSettings = FitnessGoalSettings(),
     pointsRules: PointsRules = PointsRules(),
     focusUnlockGoal: Boolean = false,
+    entertainmentUnitMinutes: Int = 10,
+    entertainmentPricePoints: Int = 10,
     onSaveUnifiedRules: (
         exercise: UnifiedExerciseRulesUpdate?,
         meal: Pair<Boolean, Int>?,
         pointsRules: PointsRules?,
     ) -> Unit = { _, _, _ -> },
     onSaveUsageTiers: (upserts: List<Pair<RewardRule?, RewardRule>>, deleteIds: List<String>) -> Unit = { _, _ -> },
+    onSaveEntertainmentRate: (unitMinutes: Int, pricePoints: Int) -> Unit = { _, _ -> },
     initialCreateKind: RewardTriggerKind? = null,
     onInitialCreateConsumed: () -> Unit = {},
     onSaveRule: (initial: RewardRule?, draft: RewardRule, autoSaved: Boolean) -> Unit,
@@ -177,8 +180,11 @@ fun RewardRulesScreen(
                     pointsRules = pointsRules,
                     rules = rules,
                     focusUnlockGoal = focusUnlockGoal,
+                    entertainmentUnitMinutes = entertainmentUnitMinutes,
+                    entertainmentPricePoints = entertainmentPricePoints,
                     onSave = onSaveUnifiedRules,
                     onSaveUsageTiers = onSaveUsageTiers,
+                    onSaveEntertainmentRate = onSaveEntertainmentRate,
                 )
             }
             sections.forEach { (title, list) ->

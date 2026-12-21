@@ -116,7 +116,7 @@ internal class GuardOverlay(
             val hasQuota = quota.remainingMs > 0L
             val balance = repo.rewardBalance()
             val title = when {
-                !hasQuota -> "今日娱乐额度已用完"
+                !hasQuota -> "娱乐额度已用完"
                 !isApp && renewal -> "用手机满 ${GUARD_PASS_MINUTES} 分钟了"
                 !isApp -> "刚打开手机，现在要看什么？"
                 gate?.mode == "schedule" -> "定时保护中 ·「$appName」"
@@ -125,10 +125,14 @@ internal class GuardOverlay(
                 gate?.renewal == true -> "${GUARD_PASS_MINUTES} 分钟到了，继续吗？"
                 else -> "正在打开「$appName」"
             }
-            val quotaText = if (hasQuota) {
-                "今日娱乐额度 · 剩 ${formatCountdown(quota.remainingMs)}"
-            } else {
-                "可用积分 $balance · 1 积分 = 1 分钟"
+            val quotaText = when {
+                !hasQuota -> "可用积分 $balance · ${quota.unitMinutes} 分钟 = ${quota.pricePoints} 积分"
+                quota.dailyRemainingMs > 0L && quota.bankMs > 0L ->
+                    "今日免费 ${formatCountdown(quota.dailyRemainingMs)} + 兑换余额 ${formatCountdown(quota.bankMs)}"
+                quota.dailyRemainingMs > 0L ->
+                    "今日娱乐额度 · 剩 ${formatCountdown(quota.dailyRemainingMs)}"
+                else ->
+                    "兑换余额（永久）· 剩 ${formatCountdown(quota.bankMs)}"
             }
             actions.addView(line(title, if (meal == null) 21 else 16, bold = true).apply {
                 if (meal != null) setPadding(0, dp(14), 0, dp(4))
@@ -179,21 +183,22 @@ internal class GuardOverlay(
                         setPadding(0, dp(4), 0, 0)
                     }
                     PEACE_REDEMPTION_MINUTES.forEach { minutes ->
+                        val cost = entertainmentRedeemCost(minutes, quota.unitMinutes, quota.pricePoints)
                         val button = Button(app).apply {
                             isAllCaps = false
-                            textSize = 13f
-                            text = "+${minutes} 分"
+                            textSize = 12f
+                            text = "+${minutes}分\n${cost}积分"
                             setTextColor(Color.parseColor(greenFg))
-                            minHeight = dp(42)
-                            minimumHeight = dp(42)
-                            setPadding(dp(2), dp(6), dp(2), dp(6))
+                            minHeight = dp(46)
+                            minimumHeight = dp(46)
+                            setPadding(dp(2), dp(5), dp(2), dp(5))
                             background = rounded(greenBg, 13)
                             stateListAnimator = null
-                            isEnabled = balance >= minutes
+                            isEnabled = balance >= cost
                             alpha = if (isEnabled) 1f else 0.55f
                             setOnClickListener {
                                 if (!active()) return@setOnClickListener
-                                repo.redeemPeacePlay(minutes).onSuccess {
+                                repo.redeemPeacePlay(minutes, enterImmediately = true).onSuccess {
                                     finish()
                                     Toast.makeText(app, "已加兑 $minutes 分钟并进入娱乐模式", Toast.LENGTH_SHORT).show()
                                 }.onFailure { Toast.makeText(app, it.message ?: "积分不足", Toast.LENGTH_SHORT).show() }

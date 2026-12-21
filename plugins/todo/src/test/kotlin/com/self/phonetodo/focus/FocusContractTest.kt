@@ -25,7 +25,10 @@ class FocusContractTest {
         assertEquals(DEFAULT_PEACE_MINUTES, normalizePeaceMinutes(40))
         assertEquals(now + ENTERTAINMENT_DAILY_QUOTA_MS + 10 * MINUTE, data.settings.withPeaceExtended(now, 10).peaceUntil)
         assertEquals(now + ENTERTAINMENT_DAILY_QUOTA_MS + 60 * MINUTE, data.settings.withPeaceExtended(now, 60).peaceUntil)
-        assertEquals(now + ENTERTAINMENT_DAILY_QUOTA_MS + PEACE_DURATION_MS, data.settings.withPeaceExtended(now, 40).peaceUntil)
+        assertEquals(now + ENTERTAINMENT_DAILY_QUOTA_MS + 40 * MINUTE, data.settings.withPeaceExtended(now, 40).peaceUntil)
+        val bankOnly = data.settings.withPeaceExtended(now, 40, enterImmediately = false)
+        assertEquals(0L, bankOnly.peaceUntil)
+        assertEquals(40 * MINUTE, bankOnly.entertainmentBankMs)
     }
 
     @Test fun androidProjection() {
