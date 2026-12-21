@@ -390,7 +390,7 @@ internal class ReminderCoordinator(
         val rule = b.prefs.rules[pkg]
         val eligible = !home(pkg) && !own(pkg) && b.prefs.shouldGuardApp(pkg) && app.eligible(pkg)
         val gate = if (eligible) b.prefs.gate(pkg, at, round, b.executing, pass, top.usage.millis,
-            b.data.settings.guardEnabled, b.data.settings.peaceUntil) else null
+            b.data.settings.guardEnabled, b.data.settings.peaceUntil, b.unlockPassUntil) else null
         val meal = if (reason == Occasion.UNLOCK) scheduler.mealRequest(now) else null
         val guarded = b.data.settings.guardEnabled || b.prefs.guard
         val phoneDue = shouldPromptOnUnlock(b.prefs, b.data.settings, now, round, b.unlockPassUntil,
@@ -404,8 +404,13 @@ internal class ReminderCoordinator(
             unlockPassOwnerPkg = null
         }
         val allowUnlockRenew = shouldScheduleUnlockRenew(b.unlockPassUntil, now, unlockPassOwnerPkg, pkg)
+        val allowGuardedUnlockExpiry = eligible && b.unlockPassUntil > now && gate == null
         val edge = listOfNotNull(
-            round?.endsAt, pass?.until, b.unlockPassUntil.takeIf { allowUnlockRenew }, b.prefs.pausedUntil, b.data.settings.peaceUntil,
+            round?.endsAt,
+            pass?.until,
+            b.unlockPassUntil.takeIf { allowUnlockRenew || allowGuardedUnlockExpiry },
+            b.prefs.pausedUntil,
+            b.data.settings.peaceUntil,
             b.prefs.periods.mapNotNull { it.nextChange(at) }.minOrNull(),
             rule?.limitMin?.let { now + it * MINUTE - top.usage.millis },
             at.toLocalDate().plusDays(1).start(at.zone),
@@ -418,6 +423,8 @@ internal class ReminderCoordinator(
             if (visible != null) return@launch
             if (allowUnlockRenew && edge == b.unlockPassUntil) {
                 if (unlockPassOwnerPkg == pkg && lastWindow == pkg) plan(Occasion.RENEW, 100)
+            } else if (allowGuardedUnlockExpiry && edge == b.unlockPassUntil) {
+                if (lastWindow == pkg) plan(Occasion.FOREGROUND, 100)
             } else {
                 plan(Occasion.FOREGROUND, 100)
             }

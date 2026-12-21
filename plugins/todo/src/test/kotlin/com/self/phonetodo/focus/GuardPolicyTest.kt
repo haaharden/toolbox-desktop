@@ -280,6 +280,18 @@ class GuardPolicyTest {
         assertFalse(shouldScheduleUnlockRenew(unlockPassUntil, base + MINUTE, "com.miui.home", "com.miui.notes"))
         assertFalse(shouldScheduleUnlockRenew(unlockPassUntil, base + MINUTE, null, "com.miui.home"))
         assertFalse(shouldScheduleUnlockRenew(unlockPassUntil, unlockPassUntil, "com.miui.home", "com.miui.home"))
+
+        // Active 2-minute unlock pass suppresses opening other guarded apps in daily/schedule mode,
+        // while keeping strict focus restriction and daily app limits enforced.
+        val otherApp = "tv.danmaku.bili"
+        val at = (base + MINUTE).local(zone)
+        assertNull(prefs.gate(otherApp, at, null, null, null, 0, guardEnabled = true, unlockPassUntil = unlockPassUntil))
+        assertNotNull(prefs.gate(otherApp, unlockPassUntil.local(zone), null, null, null, 0, guardEnabled = true, unlockPassUntil = unlockPassUntil))
+        val restricted = Round.start(base, 25, restrict = true)
+        val focusPrefs = prefs.copy(rules = mapOf(otherApp to AppRule(group = Group.HOOKED, focus = true)))
+        assertNotNull(focusPrefs.gate(otherApp, at, restricted, restricted.id, null, 0, guardEnabled = true, unlockPassUntil = unlockPassUntil))
+        val limitedPrefs = prefs.copy(rules = mapOf(otherApp to AppRule(group = Group.HOOKED, limitMin = 10)))
+        assertNotNull(limitedPrefs.gate(otherApp, at, null, null, null, 10 * MINUTE, guardEnabled = true, unlockPassUntil = unlockPassUntil))
     }
 
     @Test fun wechatAndQqGuardedNormallyButPaymentScanAndCallBypassed() {

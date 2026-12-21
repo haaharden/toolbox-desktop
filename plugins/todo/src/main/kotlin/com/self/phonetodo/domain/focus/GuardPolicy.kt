@@ -322,7 +322,7 @@ internal fun shouldRecheckUnlock(
 
 internal fun Preferences.gate(
     pkg: String, at: ZonedDateTime, round: Round?, executingId: String?, pass: Pass?, todayMs: Long,
-    guardEnabled: Boolean = false, peaceUntil: Long = 0L,
+    guardEnabled: Boolean = false, peaceUntil: Long = 0L, unlockPassUntil: Long = 0L,
 ): Gate? {
     val now = at.toInstant().toEpochMilli()
     val settings = Goals(guardEnabled = guardEnabled, peaceUntil = peaceUntil)
@@ -343,6 +343,8 @@ internal fun Preferences.gate(
         else -> return null
     }
     val limit = rule.limitMin?.let { todayMs >= it * MINUTE } == true
+    val strongFocus = active?.restrict == true && !active.protectionElapsed(now) && mode == active.id
+    if (now < unlockPassUntil && !strongFocus && !limit) return null
     val matched = pass?.takeIf { it.mode == mode && it.until >= at.toLocalDate().start(at.zone) }
     if (matched != null && matched.until > now && (!limit || mode != "daily")) return null
     val count = (matched?.renewals ?: -1) + 1
