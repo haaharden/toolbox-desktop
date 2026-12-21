@@ -92,11 +92,13 @@ fun RewardRulesScreen(
     mealReward: MealRewardSettings = MealRewardSettings(),
     fitnessGoal: FitnessGoalSettings = FitnessGoalSettings(),
     pointsRules: PointsRules = PointsRules(),
+    focusUnlockGoal: Boolean = false,
     onSaveUnifiedRules: (
         exercise: UnifiedExerciseRulesUpdate?,
         meal: Pair<Boolean, Int>?,
         pointsRules: PointsRules?,
     ) -> Unit = { _, _, _ -> },
+    onSaveUsageTiers: (upserts: List<Pair<RewardRule?, RewardRule>>, deleteIds: List<String>) -> Unit = { _, _ -> },
     initialCreateKind: RewardTriggerKind? = null,
     onInitialCreateConsumed: () -> Unit = {},
     onSaveRule: (initial: RewardRule?, draft: RewardRule, autoSaved: Boolean) -> Unit,
@@ -122,10 +124,15 @@ fun RewardRulesScreen(
     val habitNames = remember(habits) { habits.associate { it.id to it.name } }
 
     val sections = remember(rules) {
-        listOf(
-            "快捷动作（手动一键）" to rules.filter { it.triggerKind == RewardTriggerKind.MANUAL_ACTION },
-            "手机克制（次日自动结算）" to rules.filter { it.triggerKind == RewardTriggerKind.PHONE_USAGE },
-        )
+        val otherUsage = rules.filter {
+            it.triggerKind == RewardTriggerKind.PHONE_USAGE && it.usageMetric == PhoneUsageMetric.BOTH_UNDER
+        }
+        buildList {
+            add("快捷动作（手动一键）" to rules.filter { it.triggerKind == RewardTriggerKind.MANUAL_ACTION })
+            if (otherUsage.isNotEmpty()) {
+                add("其他手机克制规则" to otherUsage)
+            }
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -168,7 +175,10 @@ fun RewardRulesScreen(
                     mealReward = mealReward,
                     fitnessGoal = fitnessGoal,
                     pointsRules = pointsRules,
+                    rules = rules,
+                    focusUnlockGoal = focusUnlockGoal,
                     onSave = onSaveUnifiedRules,
+                    onSaveUsageTiers = onSaveUsageTiers,
                 )
             }
             sections.forEach { (title, list) ->

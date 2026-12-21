@@ -111,6 +111,7 @@ internal fun TodoPluginOverlays(
     onActionBanner: (ActionBannerState) -> Unit,
 ) {
     val journalData by plugin.journalRepository.data.collectAsState()
+    val focusState by plugin.focus.state.collectAsState()
     Surface(
         modifier = Modifier
             .fillMaxSize()
@@ -165,6 +166,7 @@ internal fun TodoPluginOverlays(
                     mealReward = rewardData.mealReward,
                     fitnessGoal = rewardData.fitnessGoal,
                     pointsRules = rewardData.pointsRules,
+                    focusUnlockGoal = focusState.data.settings.let { it.enabled && it.unlockGoal != null },
                     onSaveUnifiedRules = { exUpdate, mealUpdate, prUpdate ->
                         exUpdate?.let { ex ->
                             plugin.rewardCoordinator.saveUnifiedExerciseRules(
@@ -183,6 +185,15 @@ internal fun TodoPluginOverlays(
                         }
                         prUpdate?.let { pr ->
                             plugin.rewardCoordinator.savePointsRules(pr)
+                        }
+                        Toast.makeText(activity, "已保存积分规则", Toast.LENGTH_SHORT).show()
+                    },
+                    onSaveUsageTiers = { upserts, deleteIds ->
+                        upserts.forEach { (initial, draft) ->
+                            plugin.rewardCoordinator.saveRule(initial, draft)
+                        }
+                        deleteIds.forEach { id ->
+                            plugin.rewardCoordinator.deleteRule(id)
                         }
                         Toast.makeText(activity, "已保存积分规则", Toast.LENGTH_SHORT).show()
                     },

@@ -30,8 +30,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,7 +55,10 @@ import com.self.phonetodo.model.FitnessGoalSettings
 import com.self.phonetodo.model.MAX_MEAL_REWARD_POINTS
 import com.self.phonetodo.model.MAX_WEEKLY_AEROBIC_MINUTES
 import com.self.phonetodo.model.MealRewardSettings
+import com.self.phonetodo.model.PhoneUsageMetric
 import com.self.phonetodo.model.PointsRules
+import com.self.phonetodo.model.RewardRule
+import com.self.phonetodo.model.RewardTriggerKind
 import com.self.phonetodo.ui.theme.studioColors
 
 data class UnifiedExerciseRulesUpdate(
@@ -70,12 +75,98 @@ private enum class RuleRowId(val key: String, val label: String) {
     DAILY_EXERCISE("dailyExercise", "每日运动"),
     ANAEROBIC("anaerobic", "无氧运动"),
     MEAL("meal", "记录饮食"),
+    PHONE_UNLOCKS("phoneUnlocks", "打开手机次数"),
+    PHONE_SCREEN("phoneScreen", "手机使用时间"),
     REFLECTION("reflection", "每日反思"),
     DAILY_THOUGHT("dailyThought", "今日思考推进"),
     START_5M("procrastinationStart5m", "启动 5 分钟"),
     TOMORROW_PLAN("tomorrowPlan", "明天计划"),
     STOP_SCROLLING("activeStopScrolling", "主动结束刷屏"),
     FOCUS_RETURN("focusReturn", "分心后回到任务"),
+}
+
+private data class UsageTierDraft(
+    val key: String,
+    val origin: RewardRule?,
+    val enabled: Boolean,
+    val threshold: String,
+    val points: String,
+    val iconKey: String,
+    val maxUnlocks: Int,
+    val maxScreenMinutes: Int,
+)
+
+private fun usageRuleName(metric: PhoneUsageMetric, threshold: Int): String =
+    if (metric == PhoneUsageMetric.UNLOCKS_UNDER) "全天解锁 ≤ $threshold 次" else "屏幕时长 ≤ $threshold 分钟"
+
+private fun extractUsageTiers(rules: List<RewardRule>, metric: PhoneUsageMetric): List<UsageTierDraft> = rules
+    .filter { it.deletedAt == null && it.triggerKind == RewardTriggerKind.PHONE_USAGE && it.usageMetric == metric }
+    .sortedWith(
+        compareBy<RewardRule> {
+            if (metric == PhoneUsageMetric.UNLOCKS_UNDER) it.maxUnlocks else it.maxScreenMinutes
+        }.thenByDescending { it.points }.thenBy { it.id },
+    )
+    .map { rule ->
+        UsageTierDraft(
+            key = rule.id,
+            origin = rule,
+            enabled = rule.enabled,
+            threshold = (if (metric == PhoneUsageMetric.UNLOCKS_UNDER) rule.maxUnlocks else rule.maxScreenMinutes).toString(),
+            points = rule.points.coerceAtLeast(1).toString(),
+            iconKey = rule.iconKey.ifBlank { if (metric == PhoneUsageMetric.UNLOCKS_UNDER) "phone" else "timer" },
+            maxUnlocks = rule.maxUnlocks,
+            maxScreenMinutes = rule.maxScreenMinutes,
+        )
+    }
+
+private fun defaultUsageTiers(metric: PhoneUsageMetric, nextKey: () -> String): List<UsageTierDraft> {
+    val presets = if (metric == PhoneUsageMetric.UNLOCKS_UNDER) {
+        listOf(25 to 30, 40 to 15)
+    } else {
+        listOf(120 to 30, 210 to 15)
+    }
+    return presets.map { (threshold, points) ->
+        UsageTierDraft(
+            key = nextKey(),
+            origin = null,
+            enabled = true,
+            threshold = threshold.toString(),
+            points = points.toString(),
+            iconKey = if (metric == PhoneUsageMetric.UNLOCKS_UNDER) "phone" else "timer",
+            maxUnlocks = if (metric == PhoneUsageMetric.UNLOCKS_UNDER) threshold else 25,
+            maxScreenMinutes = if (metric == PhoneUsageMetric.SCREEN_MINUTES_UNDER) threshold else 120,
+        )
+    }
+}
+
+private fun tierDiffers(tier: UsageTierDraft, metric: PhoneUsageMetric): Boolean {
+    val origin = tier.origin ?: return true
+    val prevThreshold = if (metric == PhoneUsageMetric.UNLOCKS_UNDER) origin.maxUnlocks else origin.maxScreenMinutes
+    return tier.enabled != origin.enabled ||
+        tier.threshold.toIntOrNull() != prevThreshold ||
+        tier.points.toIntOrNull() != origin.points
+}
+
+private fun tierToRule(tier: UsageTierDraft, metric: PhoneUsageMetric): Pair<RewardRule?, RewardRule> {
+    val threshold = tier.threshold.toInt()
+    val points = tier.points.toInt()
+    val base = tier.origin
+    val draft = RewardRule(
+        id = base?.id.orEmpty(),
+        name = usageRuleName(metric, threshold),
+        points = points,
+        triggerKind = RewardTriggerKind.PHONE_USAGE,
+        enabled = tier.enabled,
+        dailyLimit = null,
+        iconKey = tier.iconKey,
+        usageMetric = metric,
+        maxUnlocks = if (metric == PhoneUsageMetric.UNLOCKS_UNDER) threshold else tier.maxUnlocks,
+        maxScreenMinutes = if (metric == PhoneUsageMetric.SCREEN_MINUTES_UNDER) threshold else tier.maxScreenMinutes,
+        tierGroup = true,
+        createdAt = base?.createdAt ?: 0L,
+        updatedAt = base?.updatedAt ?: 0L,
+    )
+    return base to draft
 }
 
 private const val PREF_FILE = "toolbox_points_rules_ui"
@@ -107,11 +198,14 @@ internal fun UnifiedPointsRulesCard(
     mealReward: MealRewardSettings,
     fitnessGoal: FitnessGoalSettings,
     pointsRules: PointsRules,
+    rules: List<RewardRule> = emptyList(),
+    focusUnlockGoal: Boolean = false,
     onSave: (
         exercise: UnifiedExerciseRulesUpdate?,
         meal: Pair<Boolean, Int>?,
         pointsRules: PointsRules?,
     ) -> Unit,
+    onSaveUsageTiers: (upserts: List<Pair<RewardRule?, RewardRule>>, deleteIds: List<String>) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
@@ -119,9 +213,21 @@ internal fun UnifiedPointsRulesCard(
     val fg = remember(fitnessGoal) { fitnessGoal.normalized() }
     val mr = remember(mealReward) { mealReward.normalized() }
 
+    val usageSignature = remember(rules) {
+        rules.filter {
+            it.deletedAt == null &&
+                it.triggerKind == RewardTriggerKind.PHONE_USAGE &&
+                (it.usageMetric == PhoneUsageMetric.UNLOCKS_UNDER || it.usageMetric == PhoneUsageMetric.SCREEN_MINUTES_UNDER)
+        }.sortedBy { it.id }.joinToString("|") {
+            "${it.id}:${it.enabled}:${it.usageMetric}:${it.maxUnlocks}:${it.maxScreenMinutes}:${it.points}:${it.updatedAt}"
+        }
+    }
+
     var order by remember { mutableStateOf(loadRuleOrder(context)) }
     var moreOpen by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var draftSeq by remember { mutableIntStateOf(0) }
+    fun nextKey(): String = "usage-draft-${++draftSeq}"
 
     var dailyRateEnabled by remember(fg.version, fg.updatedAt) { mutableStateOf(fg.effectiveDailyRateEnabled()) }
     var dailyUnitMin by remember(fg.version, fg.updatedAt) { mutableStateOf(fg.effectiveDailyUnitMinutes().toString()) }
@@ -133,6 +239,12 @@ internal fun UnifiedPointsRulesCard(
 
     var mealEnabled by remember(mr.enabled, mr.updatedAt) { mutableStateOf(mr.enabled) }
     var mealPts by remember(mr.points, mr.updatedAt) { mutableStateOf((if (mr.points > 0) mr.points else 5).toString()) }
+
+    var unlockTiersOpen by remember { mutableStateOf(false) }
+    var screenTiersOpen by remember { mutableStateOf(false) }
+    var unlockTiers by remember(usageSignature) { mutableStateOf(extractUsageTiers(rules, PhoneUsageMetric.UNLOCKS_UNDER)) }
+    var screenTiers by remember(usageSignature) { mutableStateOf(extractUsageTiers(rules, PhoneUsageMetric.SCREEN_MINUTES_UNDER)) }
+    var deletedTierIds by remember(usageSignature) { mutableStateOf(emptyList<String>()) }
 
     var refEnabled by remember(pointsRules) { mutableStateOf(pointsRules.reflection.enabled) }
     var refPts by remember(pointsRules) { mutableStateOf(pointsRules.reflection.points.toString()) }
@@ -178,11 +290,18 @@ internal fun UnifiedPointsRulesCard(
         (returnPts.toIntOrNull() ?: 0) != pointsRules.focusReturn.points ||
         (returnLim.toIntOrNull() ?: 0) != pointsRules.focusReturn.dailyLimit
 
-    val anyDirty = exerciseDirty || mealDirty || behaviorDirty
+    val usageDirty = deletedTierIds.isNotEmpty() ||
+        unlockTiers.any { tierDiffers(it, PhoneUsageMetric.UNLOCKS_UNDER) } ||
+        screenTiers.any { tierDiffers(it, PhoneUsageMetric.SCREEN_MINUTES_UNDER) }
+
+    val anyDirty = exerciseDirty || mealDirty || behaviorDirty || usageDirty
+
+    val unlocksEnabled = unlockTiers.any { it.enabled }
+    val screenEnabled = screenTiers.any { it.enabled }
 
     val enabledCount = listOf(
-        dailyRateEnabled, anaerobicEnabled, mealEnabled, refEnabled, thoughtEnabled,
-        start5mEnabled, tomorrowEnabled, scrollEnabled, returnEnabled,
+        dailyRateEnabled, anaerobicEnabled, mealEnabled, unlocksEnabled, screenEnabled,
+        refEnabled, thoughtEnabled, start5mEnabled, tomorrowEnabled, scrollEnabled, returnEnabled,
     ).count { it }
 
     fun moveItem(from: Int, to: Int) {
@@ -192,6 +311,72 @@ internal fun UnifiedPointsRulesCard(
         next.add(to, item)
         order = next
         saveRuleOrder(context, next)
+    }
+
+    fun validateTiers(tiers: List<UsageTierDraft>, metric: PhoneUsageMetric): String? {
+        val label = if (metric == PhoneUsageMetric.UNLOCKS_UNDER) "打开手机次数" else "手机使用时间"
+        val maxThreshold = if (metric == PhoneUsageMetric.UNLOCKS_UNDER) 10000 else 1440
+        val seen = mutableSetOf<Int>()
+        for (tier in tiers) {
+            val th = tier.threshold.toIntOrNull()
+            val pts = tier.points.toIntOrNull()
+            if (th == null || th !in 1..maxThreshold) return "${label}阈值需在 1–$maxThreshold"
+            if (pts == null || pts !in 1..10000) return "${label}分值需在 1–10000"
+            if (!seen.add(th)) return "${label}的梯度阈值不能重复"
+        }
+        return null
+    }
+
+    fun updateTier(metric: PhoneUsageMetric, key: String, transform: (UsageTierDraft) -> UsageTierDraft) {
+        errorText = null
+        if (metric == PhoneUsageMetric.UNLOCKS_UNDER) {
+            unlockTiers = unlockTiers.map { if (it.key == key) transform(it) else it }
+        } else {
+            screenTiers = screenTiers.map { if (it.key == key) transform(it) else it }
+        }
+    }
+
+    fun addTier(metric: PhoneUsageMetric) {
+        errorText = null
+        val isUnlocks = metric == PhoneUsageMetric.UNLOCKS_UNDER
+        val current = if (isUnlocks) unlockTiers else screenTiers
+        val last = current.lastOrNull()
+        val maxThreshold = if (isUnlocks) 10000 else 1440
+        val step = if (isUnlocks) 15 else 60
+        val nextThreshold = if (last != null) {
+            ((last.threshold.toIntOrNull() ?: if (isUnlocks) 25 else 120) + step).coerceAtMost(maxThreshold)
+        } else {
+            if (isUnlocks) 25 else 120
+        }
+        val nextPoints = if (last != null) {
+            ((last.points.toIntOrNull() ?: 20) - 10).coerceAtLeast(5)
+        } else {
+            30
+        }
+        val created = UsageTierDraft(
+            key = nextKey(),
+            origin = null,
+            enabled = true,
+            threshold = nextThreshold.toString(),
+            points = nextPoints.toString(),
+            iconKey = if (isUnlocks) "phone" else "timer",
+            maxUnlocks = if (isUnlocks) nextThreshold else 25,
+            maxScreenMinutes = if (!isUnlocks) nextThreshold else 120,
+        )
+        if (isUnlocks) unlockTiers = unlockTiers + created else screenTiers = screenTiers + created
+    }
+
+    fun removeTier(metric: PhoneUsageMetric, tier: UsageTierDraft) {
+        errorText = null
+        if (metric == PhoneUsageMetric.UNLOCKS_UNDER) {
+            unlockTiers = unlockTiers.filterNot { it.key == tier.key }
+        } else {
+            screenTiers = screenTiers.filterNot { it.key == tier.key }
+        }
+        val id = tier.origin?.id
+        if (!id.isNullOrBlank() && id !in deletedTierIds) {
+            deletedTierIds = deletedTierIds + id
+        }
     }
 
     fun handleSave() {
@@ -235,6 +420,11 @@ internal fun UnifiedPointsRulesCard(
             mealEnabled to mPts
         } else null
 
+        if (usageDirty) {
+            validateTiers(unlockTiers, PhoneUsageMetric.UNLOCKS_UNDER)?.let { errorText = it; return }
+            validateTiers(screenTiers, PhoneUsageMetric.SCREEN_MINUTES_UNDER)?.let { errorText = it; return }
+        }
+
         val prUpdate = if (behaviorDirty) {
             pointsRules.copy(
                 reflection = pointsRules.reflection.copy(enabled = refEnabled, points = (refPts.toIntOrNull() ?: 0).coerceAtLeast(0)),
@@ -262,13 +452,25 @@ internal fun UnifiedPointsRulesCard(
             )
         } else null
 
-        onSave(exUpdate, mealUpdate, prUpdate)
+        val usageUpserts = if (usageDirty) {
+            unlockTiers.filter { tierDiffers(it, PhoneUsageMetric.UNLOCKS_UNDER) }.map { tierToRule(it, PhoneUsageMetric.UNLOCKS_UNDER) } +
+                screenTiers.filter { tierDiffers(it, PhoneUsageMetric.SCREEN_MINUTES_UNDER) }.map { tierToRule(it, PhoneUsageMetric.SCREEN_MINUTES_UNDER) }
+        } else emptyList()
+
+        if (usageDirty) {
+            onSaveUsageTiers(usageUpserts, deletedTierIds)
+        }
+        if (exUpdate != null || mealUpdate != null || prUpdate != null || !usageDirty) {
+            onSave(exUpdate, mealUpdate, prUpdate)
+        }
     }
 
     fun isRowEnabled(id: RuleRowId): Boolean = when (id) {
         RuleRowId.DAILY_EXERCISE -> dailyRateEnabled
         RuleRowId.ANAEROBIC -> anaerobicEnabled
         RuleRowId.MEAL -> mealEnabled
+        RuleRowId.PHONE_UNLOCKS -> unlocksEnabled
+        RuleRowId.PHONE_SCREEN -> screenEnabled
         RuleRowId.REFLECTION -> refEnabled
         RuleRowId.DAILY_THOUGHT -> thoughtEnabled
         RuleRowId.START_5M -> start5mEnabled
@@ -283,6 +485,14 @@ internal fun UnifiedPointsRulesCard(
             RuleRowId.DAILY_EXERCISE -> dailyRateEnabled = checked
             RuleRowId.ANAEROBIC -> anaerobicEnabled = checked
             RuleRowId.MEAL -> mealEnabled = checked
+            RuleRowId.PHONE_UNLOCKS -> {
+                val base = if (unlockTiers.isEmpty() && checked) defaultUsageTiers(PhoneUsageMetric.UNLOCKS_UNDER, ::nextKey) else unlockTiers
+                unlockTiers = base.map { it.copy(enabled = checked) }
+            }
+            RuleRowId.PHONE_SCREEN -> {
+                val base = if (screenTiers.isEmpty() && checked) defaultUsageTiers(PhoneUsageMetric.SCREEN_MINUTES_UNDER, ::nextKey) else screenTiers
+                screenTiers = base.map { it.copy(enabled = checked) }
+            }
             RuleRowId.REFLECTION -> refEnabled = checked
             RuleRowId.DAILY_THOUGHT -> thoughtEnabled = checked
             RuleRowId.START_5M -> start5mEnabled = checked
@@ -346,6 +556,7 @@ internal fun UnifiedPointsRulesCard(
                     HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.65f))
                 }
                 val checked = isRowEnabled(rowId)
+                val isUsageRow = rowId == RuleRowId.PHONE_UNLOCKS || rowId == RuleRowId.PHONE_SCREEN
                 Column(modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -369,7 +580,27 @@ internal fun UnifiedPointsRulesCard(
                             modifier = Modifier.weight(1f),
                         )
 
-                        if (rowId != RuleRowId.DAILY_EXERCISE && rowId != RuleRowId.ANAEROBIC) {
+                        if (isUsageRow) {
+                            val isUnlocks = rowId == RuleRowId.PHONE_UNLOCKS
+                            val tiers = if (isUnlocks) unlockTiers else screenTiers
+                            val expanded = if (isUnlocks) unlockTiersOpen else screenTiersOpen
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = colors.surfaceVariant.copy(alpha = 0.72f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        if (isUnlocks) unlockTiersOpen = !unlockTiersOpen else screenTiersOpen = !screenTiersOpen
+                                    },
+                            ) {
+                                Text(
+                                    text = if (expanded) "▾ 收起" else "▸ ${tiers.size} 档",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        } else if (rowId != RuleRowId.DAILY_EXERCISE && rowId != RuleRowId.ANAEROBIC) {
                             val ptsValue = when (rowId) {
                                 RuleRowId.MEAL -> mealPts
                                 RuleRowId.REFLECTION -> refPts
@@ -475,6 +706,168 @@ internal fun UnifiedPointsRulesCard(
                                     if (isDaily) dailyUnitPts = digits else anaerobicPts = digits
                                 },
                             )
+                        }
+                    }
+
+                    if (isUsageRow) {
+                        val metric = if (rowId == RuleRowId.PHONE_UNLOCKS) {
+                            PhoneUsageMetric.UNLOCKS_UNDER
+                        } else {
+                            PhoneUsageMetric.SCREEN_MINUTES_UNDER
+                        }
+                        val tiers = if (metric == PhoneUsageMetric.UNLOCKS_UNDER) unlockTiers else screenTiers
+                        val expanded = if (metric == PhoneUsageMetric.UNLOCKS_UNDER) unlockTiersOpen else screenTiersOpen
+                        val unit = if (metric == PhoneUsageMetric.UNLOCKS_UNDER) "次" else "分钟"
+                        val primary = tiers.firstOrNull()
+                        if (primary != null && !expanded) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 36.dp, top = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.alpha(if (primary.enabled) 1f else 0.5f),
+                                ) {
+                                    Text(
+                                        text = "≤",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onSurfaceVariant,
+                                    )
+                                    QuietNumberInput(
+                                        value = primary.threshold,
+                                        enabled = primary.enabled,
+                                        textColor = colors.onSurface,
+                                        width = 50.dp,
+                                        onValueChange = { raw ->
+                                            val digits = raw.filter(Char::isDigit).take(5)
+                                            updateTier(metric, primary.key) { it.copy(threshold = digits) }
+                                        },
+                                    )
+                                    Text(
+                                        text = unit,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onSurfaceVariant,
+                                    )
+                                }
+                                QuietPointsChip(
+                                    value = primary.points,
+                                    enabled = primary.enabled,
+                                    color = gold,
+                                    onValueChange = { raw ->
+                                        val digits = raw.filter(Char::isDigit).take(5)
+                                        updateTier(metric, primary.key) { it.copy(points = digits) }
+                                    },
+                                )
+                            }
+                        }
+
+                        if (expanded) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = colors.surfaceVariant.copy(alpha = 0.45f),
+                                border = BorderStroke(0.5.dp, colors.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 28.dp, top = 6.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (tiers.isEmpty()) {
+                                        Text(
+                                            text = "暂无梯度，点击下方添加。",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.onSurfaceVariant,
+                                        )
+                                    }
+                                    tiers.forEachIndexed { tierIdx, tier ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Checkbox(
+                                                checked = tier.enabled,
+                                                onCheckedChange = { on ->
+                                                    updateTier(metric, tier.key) { it.copy(enabled = on) }
+                                                },
+                                                modifier = Modifier.size(28.dp),
+                                            )
+                                            Text(
+                                                text = "≤",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.onSurfaceVariant,
+                                            )
+                                            QuietNumberInput(
+                                                value = tier.threshold,
+                                                enabled = true,
+                                                textColor = colors.onSurface,
+                                                width = 48.dp,
+                                                onValueChange = { raw ->
+                                                    val digits = raw.filter(Char::isDigit).take(5)
+                                                    updateTier(metric, tier.key) { it.copy(threshold = digits) }
+                                                },
+                                            )
+                                            Text(
+                                                text = unit,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.onSurfaceVariant,
+                                            )
+                                            Spacer(Modifier.weight(1f))
+                                            QuietPointsChip(
+                                                value = tier.points,
+                                                enabled = true,
+                                                color = gold,
+                                                onValueChange = { raw ->
+                                                    val digits = raw.filter(Char::isDigit).take(5)
+                                                    updateTier(metric, tier.key) { it.copy(points = digits) }
+                                                },
+                                            )
+                                            TextButton(
+                                                onClick = { removeTier(metric, tier) },
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(26.dp),
+                                            ) {
+                                                Text(
+                                                    text = "删",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = colors.error,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = buildString {
+                                                append("次日自动结算，取满足条件的最高一档")
+                                                if (metric == PhoneUsageMetric.UNLOCKS_UNDER && focusUnlockGoal) {
+                                                    append("（已设专注解锁目标时默认解锁档由目标奖代替）")
+                                                }
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        TextButton(
+                                            onClick = { addTier(metric) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(28.dp),
+                                        ) {
+                                            Text("+ 梯度", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
