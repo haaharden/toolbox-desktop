@@ -10,7 +10,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
 import java.io.File
-import java.util.UUID
 
 @Serializable
 internal data class PendingDietDelete(
@@ -219,5 +218,3 @@ class DietGuideRepository internal constructor(private val dietDir: File) {
         else data.copy(checks = data.checks + row) to true
     }
 }
-
-internal fun newDietId(prefix: String) = prefix + "_" + UUID.randomUUID().toString().replace("-", "")

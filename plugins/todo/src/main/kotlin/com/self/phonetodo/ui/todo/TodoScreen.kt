@@ -132,8 +132,10 @@ private fun maskTodoPreview(text: String, keepChars: Int = 4): String {
     val trimmed = text.trim()
     if (trimmed.isEmpty()) return ""
     val cps = trimmed.codePoints().toArray()
-    if (cps.size <= keepChars) return trimmed
-    return String(cps, 0, keepChars) + "···"
+    if (cps.size <= 2) return trimmed
+    val keep = if (cps.size in 3..4) minOf(keepChars, 2) else keepChars
+    if (cps.size <= keep) return trimmed
+    return String(cps, 0, keep) + "···"
 }
 
 @Composable
@@ -163,7 +165,6 @@ internal fun TodoScreen(
     selectDay: (String) -> Unit,
     onAddTodo: () -> Unit = {},
     onAddTodoForDay: (String) -> Unit = { selectDay(it); onAddTodo() },
-    onStartFiveMinute: (Todo) -> Unit = {},
     startupSession: FiveMinuteStartupSession? = null,
     onTickFiveMinute: () -> Unit = {},
     onChooseFiveMinuteFormal: (Boolean) -> Unit = {},
@@ -403,7 +404,6 @@ internal fun TodoScreen(
                                 onToggle = toggle,
                                 onReschedule = reschedule,
                                 onDelete = null,
-                                onStartFiveMinute = onStartFiveMinute,
                             )
                         }
                     }
@@ -653,7 +653,6 @@ internal fun TodoScreen(
                                             onToggle = toggle,
                                             onReschedule = reschedule,
                                             onDelete = deleteTodo,
-                                onStartFiveMinute = onStartFiveMinute,
                                         )
                                     }
                                 }
@@ -721,7 +720,6 @@ internal fun TodoScreen(
                                     onToggle = toggle,
                                     onReschedule = reschedule,
                                     onDelete = deleteTodo,
-                                    onStartFiveMinute = onStartFiveMinute,
                                 )
                             }
                         }
@@ -879,7 +877,6 @@ private fun TodoGroupPaperCard(
     onToggle: (String) -> Unit,
     onReschedule: (Todo) -> Unit,
     onDelete: ((Todo) -> Unit)?,
-    onStartFiveMinute: (Todo) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val inScopeIds = remember(tasks) { tasks.map { it.id }.toSet() }
@@ -933,7 +930,6 @@ private fun TodoGroupPaperCard(
                         onToggle = { onToggle(task.id) },
                         onReschedule = { onReschedule(task) },
                         onDelete = onDelete?.let { cb -> { cb(task) } },
-                        onStartFiveMinute = { onStartFiveMinute(task) },
                     )
                     children.forEach { child ->
                         key(child.id) {
@@ -956,7 +952,6 @@ private fun TodoGroupPaperCard(
                                 onToggle = { onToggle(child.id) },
                                 onReschedule = { onReschedule(child) },
                                 onDelete = onDelete?.let { cb -> { cb(child) } },
-                                onStartFiveMinute = { onStartFiveMinute(child) },
                             )
                         }
                     }
@@ -996,7 +991,6 @@ private fun TodoPaperRow(
     onToggle: () -> Unit,
     onReschedule: () -> Unit,
     onDelete: (() -> Unit)?,
-    onStartFiveMinute: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors

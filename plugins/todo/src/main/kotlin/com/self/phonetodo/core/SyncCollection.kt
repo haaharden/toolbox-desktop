@@ -1,10 +1,22 @@
 package com.self.phonetodo.core
 
-/**
- * Full-head LWW merge: groups ALL versions across ALL heads by key first, selects the
- * deterministic winner, and ONLY THEN prunes expired tombstones. Prevents order-dependent
- * tombstone resurrection across out-of-order sync heads.
- */
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+fun canonicalJson(element: JsonElement): String = when (element) {
+    is JsonObject -> element.entries
+        .sortedBy { it.key }
+        .joinToString(prefix = "{", postfix = "}", separator = ",") { (k, v) ->
+            "${JsonPrimitive(k)}:${canonicalJson(v)}"
+        }
+    is JsonArray -> element.joinToString(prefix = "[", postfix = "]", separator = ",") { canonicalJson(it) }
+    is JsonNull -> "null"
+    is JsonPrimitive -> element.toString()
+}
+
 fun <T> mergeAllHeads(
     lists: List<List<T>>,
     keyOf: (T) -> String,
@@ -13,6 +25,7 @@ fun <T> mergeAllHeads(
     retentionMs: Long? = null,
     nowMs: Long? = null,
     normalizeWinner: ((T) -> T)? = null,
+    canonicalOf: ((T) -> String)? = null,
 ): List<T> {
     val byKey = LinkedHashMap<String, MutableList<T>>()
     for (list in lists) {
@@ -26,7 +39,8 @@ fun <T> mergeAllHeads(
         var winner = versions[0]
         for (i in 1 until versions.size) {
             val candidate = versions[i]
-            if (comparator.compare(winner, candidate) < 0) {
+            val cmp = comparator.compare(winner, candidate)
+            if (cmp < 0 || (cmp == 0 && canonicalOf != null && canonicalOf(winner) < canonicalOf(candidate))) {
                 winner = candidate
             }
         }

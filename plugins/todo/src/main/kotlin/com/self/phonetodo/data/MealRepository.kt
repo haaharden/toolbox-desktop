@@ -42,6 +42,9 @@ class MealRepository internal constructor(private val mealsDir: File) {
     @Volatile
     var onMealEvent: ((MealLifecycleEvent) -> Unit)? = null
 
+    @Volatile
+    var onMealsSynced: ((List<MealRecord>) -> Unit)? = null
+
     private fun loadInitial(): MealData = store.load() ?: MealData()
 
     internal fun cached(hash: String): File {
@@ -57,6 +60,7 @@ class MealRepository internal constructor(private val mealsDir: File) {
             _data.value = next
         }
         onDataMutated?.invoke(null, false)
+        onMealsSynced?.invoke(next.records)
     }
 
     fun imageFileFor(record: MealRecord): File? {
@@ -144,6 +148,86 @@ class MealRepository internal constructor(private val mealsDir: File) {
         return saved
     }
 
+    fun replaceMealPhoto(
+        mealId: String, jpegBytes: ByteArray, now: Long = System.currentTimeMillis(),
+    ): MealRecord {
+        require(jpegBytes.isNotEmpty()) { "照片数据为空" }
+        var oldLocalName: String? = null
+        val saved = synchronized(lock) {
+            val current = _data.value
+            val row = current.records.firstOrNull { it.id == mealId && it.deletedAt == null }
+                ?: error("餐次已变更，请重新打开")
+            if (row.isTextCard()) {
+                null
+            } else {
+                oldLocalName = row.localImageName
+                val next = row.copy(
+                    localImageName = "attached-" + UUID.randomUUID().toString() + ".jpg",
+                    uploaded = false,
+                    analysis = null,
+                    updatedAt = maxOf(now, row.updatedAt + 1L),
+                )
+                val data = current.copy(records = current.records.map { if (it.id == mealId) next else it })
+                val image = File(imagesDir, next.localImageName)
+                replaceDurably(image, jpegBytes)
+                try {
+                    store.write(data)
+                } catch (failure: Exception) {
+                    image.delete()
+                    throw failure
+                }
+                _data.value = data
+                next
+            }
+        } ?: return attachCardPhoto(mealId, jpegBytes, now)
+        oldLocalName?.takeIf { it.isNotBlank() && !it.matches(Regex("[a-f0-9]{64}[.]jpg")) }?.let {
+            runCatching { File(imagesDir, it).delete() }
+        }
+        onDataMutated?.invoke(saved, true)
+        return saved
+    }
+
+    fun updateMeal(
+        mealId: String,
+        mealType: MealType,
+        note: String,
+        capturedAt: Long? = null,
+        now: Long = System.currentTimeMillis(),
+    ): MealRecord? {
+        val trimmed = note.trim()
+        val updated = synchronized(lock) {
+            val current = _data.value.records.firstOrNull { it.id == mealId && it.deletedAt == null }
+                ?: return null
+            val nextCapturedAt = capturedAt ?: current.capturedAt
+            val zone = runCatching { ZoneId.of(current.zone) }.getOrElse { ZoneId.systemDefault() }
+            val nextDateKey = if (capturedAt != null) MealEngine.dayKeyOf(nextCapturedAt, zone) else current.dateKey
+            if (current.mealType == mealType.key && current.note == trimmed && current.capturedAt == nextCapturedAt) return current
+            val noteChanged = current.note != trimmed
+            val imageStem = current.localImageName.removeSuffix(".jpg")
+            val hasPhotoHash = imageStem.matches(Regex("[a-f0-9]{64}"))
+            val expectedDigest = if (hasPhotoHash) computeMealInputDigest(imageStem, trimmed) else null
+            val nextRecord = current.copy(
+                mealType = mealType.key,
+                note = trimmed,
+                capturedAt = nextCapturedAt,
+                dateKey = nextDateKey,
+                uploaded = false,
+                analysis = if (!noteChanged) current.analysis else current.analysis?.takeIf {
+                    it.inputVersion == null || it.confirmed || (expectedDigest != null && it.inputVersion == expectedDigest)
+                },
+                updatedAt = maxOf(now, current.updatedAt + 1),
+            )
+            val next = _data.value.copy(
+                records = _data.value.records.map { if (it.id == mealId) nextRecord else it },
+            )
+            store.write(next)
+            _data.value = next
+            nextRecord
+        }
+        onDataMutated?.invoke(updated, true)
+        return updated
+    }
+
     fun updateNote(
         mealId: String,
         note: String,
@@ -154,12 +238,14 @@ class MealRepository internal constructor(private val mealsDir: File) {
             val current = _data.value.records.firstOrNull { it.id == mealId && it.deletedAt == null }
                 ?: return null
             if (current.note == trimmed) return current
-            val expectedDigest = computeMealInputDigest(current.localImageName.removeSuffix(".jpg"), trimmed)
+            val imageStem = current.localImageName.removeSuffix(".jpg")
+            val hasPhotoHash = imageStem.matches(Regex("[a-f0-9]{64}"))
+            val expectedDigest = if (hasPhotoHash) computeMealInputDigest(imageStem, trimmed) else null
             val nextRecord = current.copy(
                 note = trimmed,
                 uploaded = false,
                 analysis = current.analysis?.takeIf {
-                    it.inputVersion == null || it.inputVersion == expectedDigest || it.confirmed
+                    it.inputVersion == null || it.confirmed || (expectedDigest != null && it.inputVersion == expectedDigest)
                 },
                 updatedAt = maxOf(now, current.updatedAt + 1),
             )

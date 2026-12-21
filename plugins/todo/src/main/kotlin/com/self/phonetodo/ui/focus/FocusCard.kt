@@ -1,4 +1,6 @@
-package com.self.phonetodo.focus
+package com.self.phonetodo.ui.focus
+
+import com.self.phonetodo.focus.*
 
 import android.app.NotificationManager
 import android.content.Intent

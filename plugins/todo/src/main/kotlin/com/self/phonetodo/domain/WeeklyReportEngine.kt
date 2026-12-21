@@ -46,7 +46,7 @@ object WeeklyReportEngine {
 
     fun shouldGenerateAt(nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): Boolean {
         val local = java.time.Instant.ofEpochMilli(nowMs).atZone(zone)
-        return local.dayOfWeek == DayOfWeek.SUNDAY && local.hour == 22 && local.minute == 0
+        return local.dayOfWeek == DayOfWeek.SUNDAY && local.hour >= 22
     }
 
     internal fun report(
@@ -92,7 +92,7 @@ object WeeklyReportEngine {
             .values.sumOf { it.millis() / 60_000L }.toInt()
         val sessions = focus.sessions.count { !it.resting && it.startedAt.local(ZoneId.systemDefault()).toLocalDate().toString() in days }
         val formalStarts = focus.sessions.count {
-            !it.resting && it.id.startsWith("startup-focus:") &&
+            !it.resting && (it.id.startsWith("startup-focus:") || it.id.startsWith("focus-start-5m:")) &&
                 it.startedAt.local(ZoneId.systemDefault()).toLocalDate().toString() in days
         }
         // A day is one reflection, even when it contains several topic rows.
@@ -109,9 +109,9 @@ object WeeklyReportEngine {
         var bilibiliOpens = 0
         var bilibiliMinutes = 0
         phone.flatMap { it.apps }.forEach { app ->
-            val name = app.name.lowercase()
+            val name = app.name.trim().lowercase()
             when {
-                name == "x" || name.contains("twitter") || name.contains("x ") -> {
+                name == "x" || name.contains("twitter") || Regex("""\bx\b""").containsMatchIn(name) -> {
                     xOpens += app.opens
                     xMinutes += app.seconds / 60
                 }
@@ -122,7 +122,7 @@ object WeeklyReportEngine {
             }
         }
         unlocks = unlocks.coerceAtLeast(0)
-        val cross = focusMinutes + desktopMinutes
+        val cross = focusMinutes + exerciseMinutes + xMinutes + bilibiliMinutes + desktopMinutes
         return WeeklyReportMetrics(
             weekKey = weekKey,
             focusMinutes = focusMinutes,

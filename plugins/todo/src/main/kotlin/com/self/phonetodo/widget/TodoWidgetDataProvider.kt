@@ -1,9 +1,9 @@
 package com.self.phonetodo.widget
 
-import com.self.phonetodo.data.UsageRepository
 import com.self.phonetodo.domain.ReminderCalculator
 import com.self.phonetodo.domain.ReminderMode
 import com.self.phonetodo.domain.compactTime
+import com.self.phonetodo.domain.formatDurationShort
 import com.self.phonetodo.model.PhoneTodoRuntimeHost
 import com.self.toolbox.pluginapi.TodoWidgetRowItem
 import com.self.toolbox.pluginapi.TodoWidgetSnapshot
@@ -39,7 +39,7 @@ class TodoWidgetDataProvider(
         }
         return TodoWidgetSnapshot(
             unlocks = overview.todayUnlocks,
-            screenTime = UsageRepository.formatDurationShort(overview.todayScreenMillis),
+            screenTime = formatDurationShort(overview.todayScreenMillis),
             todayCount = todayTodos.size,
             rows = rows,
         )

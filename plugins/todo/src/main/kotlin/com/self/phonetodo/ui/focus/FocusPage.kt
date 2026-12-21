@@ -1,4 +1,6 @@
-package com.self.phonetodo.focus
+package com.self.phonetodo.ui.focus
+
+import com.self.phonetodo.focus.*
 
 import android.content.Intent
 import android.net.Uri
@@ -32,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.self.phonetodo.data.label
 import com.self.phonetodo.domain.focus.*
 import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import com.self.phonetodo.ui.theme.studioColors
@@ -111,11 +112,9 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
             if (segments == null && row == null) {
                 Note("当日暂无专注与用机记录")
             } else {
-                val sedentaryRecoveries = repo.rewardData.value.activeLedger().count { entry ->
-                    entry.dayKey == day && entry.sourceKey?.startsWith("sedentary-rest:") == true
-                }
                 val x = row?.apps.orEmpty().filter { app ->
-                    app.name.equals("x", ignoreCase = true) || app.name.contains("twitter", ignoreCase = true)
+                    val name = app.name.trim().lowercase()
+                    name == "x" || name.contains("twitter") || Regex("""\bx\b""").containsMatchIn(name)
                 }
                 val bilibili = row?.apps.orEmpty().filter { app ->
                     app.name.contains("哔哩") || app.name.contains("bilibili", ignoreCase = true) || app.name.contains("b站")
@@ -130,15 +129,14 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
                     MetricTile("解锁", row?.unlocks?.let { "$it 次" } ?: "—", Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MetricTile("久坐恢复", "$sedentaryRecoveries 次", Modifier.weight(1f), MaterialTheme.studioColors.success)
-                    MetricTile("运动", "$exerciseMinutes 分", Modifier.weight(1f))
-                    Spacer(Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricTile("运动", "$exerciseMinutes 分", Modifier.weight(1f), MaterialTheme.studioColors.success)
                     MetricTile("X", "$xOpens 次 · $xMinutes 分", Modifier.weight(1f))
                     MetricTile("哔哩", "$bilibiliOpens 次 · $bilibiliMinutes 分", Modifier.weight(1f))
-                    val total = (segments?.millis() ?: 0L) / 60_000L + (row?.funSec ?: 0) / 60L
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val total = (segments?.millis() ?: 0L) / 60_000L + (row?.funSec ?: 0) / 60L + exerciseMinutes
                     MetricTile("合计", "$total 分", Modifier.weight(1f))
+                    Spacer(Modifier.weight(2f))
                 }
                 if (row != null) {
                     Note("${compareUsage(records, Span(date, date), Span(date, date).before(7))} · 高峰 ${listOf(row).peak() ?: "无"}")
@@ -802,7 +800,7 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
         span.dates.flatMap { book.measured[it.toString()]?.apps.orEmpty().entries }.groupBy { it.key }
             .map { (pkg, list) ->
                 AppTotal(
-                    repo.app.label(pkg) ?: pkg.substringAfterLast('.'),
+                    repo.appLabel(pkg) ?: pkg.substringAfterLast('.'),
                     (list.sumOf { it.value.millis } / 1000).toInt(),
                     list.sumOf { it.value.opens },
                     list.sumOf { it.value.gives },

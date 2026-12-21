@@ -48,6 +48,27 @@ internal fun <T> decodeRemote(raw: JsonObject, serializer: KSerializer<T>, empty
     return todoCodec.decodeFromJsonElement(serializer, JsonObject(normalized))
 }
 
+private val knownOptionalFields: Map<String, Set<String>> = mapOf(
+    "todos[]" to setOf("hideable", "sortOrder"),
+    "habits[]" to setOf("sortOrder"),
+    "plans[]" to setOf("planGroup", "nowPlacement", "laterPlacement", "movedAt", "contentAt", "sortOrder"),
+    "fitnessGoal" to setOf(
+        "dailyTiers",
+        "dailyRateEnabled",
+        "dailyUnitMinutes",
+        "dailyUnitPoints",
+        "anaerobicEnabled",
+        "anaerobicMinMinutes",
+        "anaerobicPoints",
+    ),
+    "pointsRules" to setOf("updatedAt"),
+    "settings" to setOf("peaceEndedAt"),
+    "" to setOf("mealReward", "fitnessGoal", "pointsRules", "settledFitnessWeeks"),
+)
+
+private fun pathKey(path: List<String>): String =
+    path.joinToString(".") { it }.replace(".[]", "[]")
+
 internal fun preserveRemoteFields(
     encoded: JsonElement,
     remote: JsonElement?,
@@ -55,8 +76,8 @@ internal fun preserveRemoteFields(
 ): JsonElement = when (encoded) {
     is JsonObject -> {
         val fields = (remote as? JsonObject).orEmpty()
-        val orderedRecord = path.size == 2 && path[1] == "[]" && path[0] in setOf("todos", "habits", "plans")
-        val original = if (orderedRecord && "sortOrder" !in encoded) fields - "sortOrder" else fields
+        val optionalHere = knownOptionalFields[pathKey(path)].orEmpty()
+        val original = fields.filterKeys { key -> key !in optionalHere || key in encoded }
         JsonObject(original + encoded.mapValues { (key, value) ->
             when {
                 path == listOf("habits", "[]") && key == "checkUpdatedAt" -> value

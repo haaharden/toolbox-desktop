@@ -326,7 +326,6 @@ private fun describeRule(
             if (rule.tierGroup) parts += "同指标取最高档"
         }
     }
-    rule.dailyLimit?.takeIf { it > 0 }?.let { parts += "每日限 $it 次" }
     return parts.joinToString(" · ")
 }
 
@@ -546,18 +545,6 @@ private fun RewardRuleEditorSheet(
                         allowNegative = !isPhoneUsage,
                         modifier = Modifier.weight(1f),
                     )
-                    if (!isPhoneUsage) {
-                        OutlinedTextField(
-                            value = dailyLimitText,
-                            onValueChange = { s -> dailyLimitText = s.filter { it.isDigit() }.take(2) },
-                            label = { Text("每日上限(空=不限)") },
-                            singleLine = true,
-                            colors = warmStudioTextFieldColors(),
-                            shape = RoundedCornerShape(14.dp),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
                 }
 
                 // Quick point presets (FlowRow prevents horizontal clipping on narrow widths)

@@ -1,6 +1,8 @@
 package com.self.phonetodo.sync
 
 import com.self.phonetodo.core.EntityLink
+import com.self.phonetodo.core.canonicalJson
+import com.self.phonetodo.core.isSafeJsonInteger
 import com.self.phonetodo.core.mergeAllHeads
 import com.self.phonetodo.data.ArticleRepository
 import com.self.phonetodo.model.ARTICLE_DATA_VERSION
@@ -19,11 +21,10 @@ import com.self.toolbox.pluginapi.CloudScope
 import com.self.toolbox.pluginapi.cloudHash
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 private const val MAX_ARTICLE_ASSET_BYTES = 24 * 1024 * 1024
@@ -36,6 +37,9 @@ private fun Article.validated(): Article {
     require(isValidArticleId(id))
     require(readingMinutes >= 1)
     require(assets.all(::isValidArticleAssetName))
+    require(readProgress.isFinite() && readProgress in 0.0..1.0)
+    require(isSafeJsonInteger(createdAt) && isSafeJsonInteger(updatedAt))
+    require(deletedAt == null || isSafeJsonInteger(deletedAt))
     val normalizedProgress = normalizeProgress(readProgress)
     return if (deletedAt == null) {
         copy(assets = assets.distinct(), readProgress = normalizedProgress)
@@ -46,6 +50,9 @@ private fun Article.validated(): Article {
 
 private fun BotCommand.validated(): BotCommand {
     require(isValidArticleId(id))
+    require(isSafeJsonInteger(createdAt) && isSafeJsonInteger(updatedAt))
+    require(completedAt == null || isSafeJsonInteger(completedAt))
+    require(deletedAt == null || isSafeJsonInteger(deletedAt))
     return copy(
         instruction = instruction.replace("\r\n", "\n").replace("\r", "\n").trim(),
         url = url.trim(),
@@ -56,6 +63,8 @@ private fun BotCommand.validated(): BotCommand {
 
 private fun ArticleProgress.validated(): ArticleProgress {
     require(isValidArticleId(articleId))
+    require(progress.isFinite() && progress in 0.0..1.0)
+    require(isSafeJsonInteger(updatedAt))
     return copy(
         progress = normalizeProgress(progress),
         anchor = anchor.trim(),
@@ -76,7 +85,7 @@ internal class ArticleCloud(store: () -> ArticleRepository) : CloudScope {
     }
 
     private fun decode(doc: JsonObject): ArticleData {
-        require(doc.getValue("version").jsonPrimitive.int == ARTICLE_DATA_VERSION)
+        require(doc["version"] == JsonPrimitive(ARTICLE_DATA_VERSION))
         val rows: List<Article> = articleCodec.decodeFromJsonElement(doc.getValue("articles"))
         val cmds: List<BotCommand> = doc["commands"]?.let { articleCodec.decodeFromJsonElement(it) } ?: emptyList()
         val progs: List<ArticleProgress> = doc["progresses"]?.let { articleCodec.decodeFromJsonElement(it) } ?: emptyList()
@@ -168,6 +177,7 @@ internal class ArticleCloud(store: () -> ArticleRepository) : CloudScope {
                 { it.contentMarkdown },
             ),
             normalizeWinner = { it.validated() },
+            canonicalOf = { canonicalJson(articleCodec.encodeToJsonElement(Article.serializer(), it)) },
         )
         val mergedCommands = mergeAllHeads(
             lists = docs.map { it.commands },
@@ -176,12 +186,9 @@ internal class ArticleCloud(store: () -> ArticleRepository) : CloudScope {
                 { it.updatedAt },
                 { it.deletedAt != null },
                 { it.status != "pending" },
-                { it.completedAt ?: -1L },
-                { it.result },
-                { it.instruction },
-                { it.url },
             ),
             normalizeWinner = { it.validated() },
+            canonicalOf = { canonicalJson(articleCodec.encodeToJsonElement(BotCommand.serializer(), it)) },
         )
         val mergedProgresses = mergeAllHeads(
             lists = docs.map { it.progresses },
@@ -192,6 +199,7 @@ internal class ArticleCloud(store: () -> ArticleRepository) : CloudScope {
                 { it.anchor },
             ),
             normalizeWinner = { it.validated() },
+            canonicalOf = { canonicalJson(articleCodec.encodeToJsonElement(ArticleProgress.serializer(), it)) },
         )
         val mergedLinks = mergeAllHeads(
             lists = docs.map { it.links },
@@ -199,10 +207,9 @@ internal class ArticleCloud(store: () -> ArticleRepository) : CloudScope {
             comparator = compareBy<EntityLink>(
                 { it.updatedAt },
                 { it.deletedAt != null },
-                { it.createdAt },
-                { it.note },
             ),
             normalizeWinner = { it.validated() },
+            canonicalOf = { canonicalJson(articleCodec.encodeToJsonElement(EntityLink.serializer(), it)) },
         )
         transfer(localDoc.articles, mergedArticles, first || restore != null, files)
         return encode(

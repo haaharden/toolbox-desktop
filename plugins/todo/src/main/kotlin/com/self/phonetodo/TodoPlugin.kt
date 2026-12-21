@@ -2,6 +2,7 @@ package com.self.phonetodo
 
 import com.self.phonetodo.domain.focus.*
 import com.self.phonetodo.focus.*
+import com.self.phonetodo.ui.focus.*
 
 import com.self.phonetodo.ui.reward.LocalScoreMotion
 import java.lang.ref.WeakReference
@@ -90,6 +91,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.self.phonetodo.coordinators.DietGuideActions
+import com.self.phonetodo.coordinators.MealActions
+import com.self.phonetodo.coordinators.MealMediaPort
+import com.self.phonetodo.coordinators.PendingDietUndo
+import com.self.phonetodo.coordinators.PlanActions
+import com.self.phonetodo.coordinators.ReflectionActions
 import com.self.phonetodo.coordinators.TodoCoordinator
 import com.self.phonetodo.data.ArticleRepository
 import com.self.phonetodo.data.DietGuideRepository
@@ -134,7 +141,6 @@ import com.self.phonetodo.domain.AlarmDelivery
 import com.self.phonetodo.reminder.ReminderBroadcastDelegate
 import com.self.phonetodo.reminder.ReminderIntentConstants
 import com.self.phonetodo.reminder.ReminderScheduler
-import com.self.phonetodo.reminder.StrongAlertActivityDelegate
 import com.self.phonetodo.service.TodoBackgroundServiceController
 import com.self.phonetodo.service.TodoBootBroadcastDelegate
 import com.self.phonetodo.ui.components.EditorDraftFlushRegistry
@@ -187,7 +193,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -215,12 +225,13 @@ private data class ActionBannerState(
 class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
     override fun validateLocalBackup(root: File) {
         val dir = File(root, "phone-todo-data")
+        val backupCodec = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
         fun <T> validate(name: String, serializer: kotlinx.serialization.KSerializer<T>) {
             val file = File(dir, name)
             if (!file.isFile) return
             val text = file.readText()
             com.self.phonetodo.domain.validateJsonDocument(text)
-            kotlinx.serialization.json.Json.decodeFromString(serializer, text)
+            backupCodec.decodeFromString(serializer, text)
         }
         validate("data.json", com.self.phonetodo.model.TodoData.serializer())
         validate("rewards.json", com.self.phonetodo.model.RewardData.serializer())
@@ -365,6 +376,163 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
         private set
     lateinit var unlockBannerController: UnlockBannerController
         private set
+
+    internal val mealMediaPort: MealMediaPort = object : MealMediaPort {
+        override fun compressFile(file: File): Result<ByteArray> = MealImageProcessor.compressFile(file)
+        override fun compressUri(context: android.content.Context, uri: android.net.Uri): Result<ByteArray> =
+            MealImageProcessor.compressUri(context, uri)
+        override fun decodeThumbnail(file: File, targetSizePx: Int): android.graphics.Bitmap? =
+            MealImageProcessor.decodeThumbnail(file, targetSizePx)
+        override fun decodeFullPreview(file: File, maxEdgePx: Int): android.graphics.Bitmap? =
+            MealImageProcessor.decodeFullPreview(file, maxEdgePx)
+        override fun saveDraft(file: File, bytes: ByteArray) =
+            com.self.phonetodo.data.replaceDurably(file, bytes)
+    }
+
+    internal val dietGuideActions: DietGuideActions by lazy {
+        val pendingFlow: StateFlow<List<PendingDietUndo>> = dietGuideRepository.undoable
+            .map { rows -> rows.map { PendingDietUndo(it.id, it.kind, it.name, it.revision, it.expires) } }
+            .stateIn(pluginScope, SharingStarted.Eagerly, emptyList())
+        object : DietGuideActions {
+            override val undoable: StateFlow<List<PendingDietUndo>> = pendingFlow
+            override fun saveRecipe(draft: com.self.phonetodo.model.DietRecipe) = dietGuideRepository.saveRecipe(draft)
+            override fun saveItem(draft: com.self.phonetodo.model.DietItem) = dietGuideRepository.saveItem(draft)
+            override fun saveNotice(draft: com.self.phonetodo.model.DietNotice) = dietGuideRepository.saveNotice(draft)
+            override fun delete(target: com.self.phonetodo.model.DietEntity) = dietGuideRepository.delete(target)
+            override fun deferDelete(row: com.self.phonetodo.model.DietEntity) = dietGuideRepository.deferDelete(row)
+            override fun undo(entry: PendingDietUndo) = dietGuideRepository.undo(
+                com.self.phonetodo.data.PendingDietDelete(entry.id, entry.kind, entry.name, entry.revision, entry.expires),
+            )
+            override fun orderNotices(ids: List<String>) = dietGuideRepository.orderNotices(ids)
+        }
+    }
+
+    internal val mealActions: MealActions by lazy {
+        object : MealActions {
+            override fun addCapturedMeal(
+                mealType: MealType,
+                jpegBytes: ByteArray,
+                capturedAt: Long,
+                note: String,
+                idOverride: String?,
+                textCard: Boolean,
+            ) = mealRepository.addCapturedMeal(
+                mealType = mealType,
+                jpegBytes = jpegBytes,
+                capturedAt = capturedAt,
+                note = note,
+                idOverride = idOverride,
+                textCard = textCard,
+            )
+        }
+    }
+
+    internal val planActions: PlanActions by lazy {
+        object : PlanActions {
+            override fun togglePlanDone(planId: String) {
+                todoRepository.togglePlanDone(planId)
+            }
+            override fun movePlan(move: com.self.phonetodo.domain.PlanMove) = todoRepository.movePlan(move)
+            override fun undoPlanMove(undo: com.self.phonetodo.domain.PlanMoveUndo) = todoRepository.undoPlanMove(undo)
+            override fun updatePeriodFocus(stage: String, text: String) = todoRepository.updatePeriodFocus(stage, text)
+            override fun updatePlan(planId: String, transform: (Plan) -> Plan) = todoRepository.updatePlan(planId, transform)
+            override fun deletePlan(planId: String, preserveChildren: Boolean) {
+                todoRepository.deletePlan(planId, preserveChildren = preserveChildren)
+            }
+            override fun addPlan(title: String, parentId: String?, stage: String?, weight: String?) {
+                todoRepository.addPlan(title = title, parentId = parentId, stage = stage, weight = weight)
+            }
+        }
+    }
+
+    internal val reflectionActions: ReflectionActions by lazy {
+        object : ReflectionActions {
+            override val data: StateFlow<com.self.phonetodo.model.JournalData>
+                get() = journalRepository.data
+            override val rewards: StateFlow<com.self.phonetodo.model.RewardData>
+                get() = rewardRepository.data
+
+            override fun saveDailyCheckinWithExercise(
+                day: String,
+                breathSeverity: Int?,
+                aerobicMinutes: Int?,
+                anaerobicMinutes: Int?,
+                exerciseItems: String,
+                strengthDone: Boolean?,
+                markCompleted: Boolean,
+            ) {
+                journalRepository.saveDailyCheckinWithExercise(
+                    day,
+                    breathSeverity,
+                    aerobicMinutes,
+                    anaerobicMinutes,
+                    exerciseItems,
+                    strengthDone,
+                    markCompleted,
+                )
+            }
+
+            override fun saveDailyThought(day: String, question: String, answer: String) {
+                journalRepository.saveDailyThought(
+                    day = day,
+                    question = question,
+                    answer = answer,
+                    rewards = rewardRepository,
+                )
+            }
+
+            override fun saveFitnessGoalSettings(
+                exerciseType: com.self.phonetodo.model.FitnessExerciseType,
+                weeklyAerobicMinutes: Int,
+                weeklyStrengthSessions: Int,
+                weeklyRewardEnabled: Boolean,
+                weeklyRewardPoints: Int,
+                todayKey: String,
+            ) {
+                rewardRepository.saveFitnessGoalSettings(
+                    exerciseType = exerciseType,
+                    weeklyAerobicMinutes = weeklyAerobicMinutes,
+                    weeklyStrengthSessions = weeklyStrengthSessions,
+                    weeklyRewardEnabled = weeklyRewardEnabled,
+                    weeklyRewardPoints = weeklyRewardPoints,
+                    todayKey = todayKey,
+                )
+                rewardRepository.settleCompletedFitnessWeeks(journalRepository.data.value.dailyCheckins, todayKey)
+            }
+
+            override fun saveReflection(topicId: String, day: String, content: String, markDraftCheckin: Boolean): Boolean =
+                journalRepository.saveReflection(
+                    topicId = topicId,
+                    day = day,
+                    content = content,
+                    rewards = rewardRepository,
+                    markDraftCheckin = markDraftCheckin,
+                )
+
+            override fun saveTomorrowPlan(day: String, text: String) {
+                journalRepository.saveTomorrowPlan(day, text, rewardRepository)
+            }
+
+            override fun saveTopic(draft: com.self.phonetodo.model.ReflectionTopic) {
+                journalRepository.saveTopic(draft)
+            }
+
+            override fun updateTopic(
+                topicId: String,
+                transform: (com.self.phonetodo.model.ReflectionTopic) -> com.self.phonetodo.model.ReflectionTopic,
+            ) {
+                journalRepository.updateTopic(topicId, edit = transform)
+            }
+
+            override fun deleteTopic(topicId: String) {
+                journalRepository.deleteTopic(topicId)
+            }
+
+            override fun orderTopics(ids: List<String>) {
+                journalRepository.orderTopics(ids)
+            }
+        }
+    }
 
     private var reminderSyncJob: Job? = null
     private var lastReminderPullAt: Long? = null
@@ -553,6 +721,12 @@ class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
                 is com.self.phonetodo.data.MealLifecycleEvent.Deleted -> {
                     rewardRepository.revokeForMealDeleted(event.record.id)
                 }
+            }
+        }
+        mealRepository.onMealsSynced = synced@{ records ->
+            if (!runtime.active) return@synced
+            records.filter { it.deletedAt != null }.forEach { deleted ->
+                rewardRepository.revokeForMealDeleted(deleted.id)
             }
         }
         articleRepository.onDataMutated = changed@{ triggerSync ->
@@ -1089,7 +1263,12 @@ private fun TodoPluginRoot(
             journalRepository = plugin.journalRepository,
             rewardRepository = plugin.rewardRepository,
             settingsRepository = plugin.settingsRepository,
-            reminderScheduler = plugin.reminderScheduler,
+            reminderScheduler = object : com.self.phonetodo.coordinators.ReminderPort {
+                override fun refreshDaily() = plugin.reminderScheduler.refreshDaily()
+                override fun snoozeReflection(minutes: Long, nowMs: Long) =
+                    plugin.reminderScheduler.snoozeReflection(minutes, nowMs)
+                override fun syncAll(fireMissed: Boolean) = plugin.reminderScheduler.syncAll(fireMissed)
+            },
         )
     }
 
@@ -1192,7 +1371,7 @@ private fun TodoPluginRoot(
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 compress().mapCatching { bytes ->
-                    if (cardId != null) plugin.mealRepository.attachCardPhoto(cardId, bytes)
+                    if (cardId != null) plugin.mealRepository.replaceMealPhoto(cardId, bytes)
                     else plugin.mealRepository.addCapturedMeal(
                         mealType = type,
                         jpegBytes = bytes,
@@ -1528,7 +1707,7 @@ private fun TodoPluginRoot(
                     it.status != PlanStatus.ARCHIVED && (it.stage != null || it.weight != null && !it.pinned)
                 }
             }
-            val rewardBalance = remember(rewardData) { rewardData.activeLedger().sumOf { it.pointsDelta } }
+            val rewardBalance = remember(rewardData) { rewardData.availableBalance() }
 
             TodoMainTopBar(
                 state = TopBarState(
@@ -1646,10 +1825,6 @@ private fun TodoPluginRoot(
                             todoEditorDefaultPlanId = null
                             showTodoEditor = true
                         },
-                        onStartFiveMinute = { todo ->
-                            plugin.fiveMinuteStartupRepository.start(todo.id)
-                            Toast.makeText(activity, "已启动「${todo.text.take(18)}」的 5 分钟启动", Toast.LENGTH_SHORT).show()
-                        },
                         startupSession = startupSession,
                         onTickFiveMinute = { plugin.fiveMinuteStartupRepository.tick(todayKey) },
                         onChooseFiveMinuteFormal = { enterFormal ->
@@ -1675,7 +1850,7 @@ private fun TodoPluginRoot(
                     )
 
                     MainTab.PLANS -> PlanScreen(
-                        repository = plugin.todoRepository,
+                        actions = plugin.planActions,
                         data = todoData,
                         quickDraft = quickDraft,
                         expandSubplansByDefault = settings.plansExpandSubplansByDefault,
@@ -1714,6 +1889,9 @@ private fun TodoPluginRoot(
                         onUpdateNote = { mealId, note ->
                             plugin.mealRepository.updateNote(mealId, note)
                         },
+                        onUpdateMeal = { mealId, mealType, note, capturedAt ->
+                            plugin.mealRepository.updateMeal(mealId, mealType, note, capturedAt)
+                        },
                         onDeleteMeal = { mealId ->
                             plugin.mealRepository.deleteMeal(mealId)
                         },
@@ -1734,7 +1912,7 @@ private fun TodoPluginRoot(
                         onQuickAddMinefield = { name, reaction, severity ->
                             plugin.dietGuideRepository.saveItem(
                                 com.self.phonetodo.model.DietItem(
-                                    id = com.self.phonetodo.data.newDietId("dit"), kind = "minefield",
+                                    id = com.self.phonetodo.domain.newDietId("dit"), kind = "minefield",
                                     name = name, safety = "avoid", severity = severity, reaction = reaction,
                                 ),
                             )
@@ -1742,7 +1920,7 @@ private fun TodoPluginRoot(
                         },
                         services = remember(plugin, coordinator, selectedMealDate) {
                             DietServices(
-                                plugin.dietGuideRepository, plugin.mealRepository,
+                                plugin.dietGuideActions, plugin.mealActions, plugin.mealMediaPort,
                                 { date -> coordinator.resolveMealCapturedAt(date) },
                                 { type, camera -> reviewPhoto(type, selectedMealDate, camera, true) },
                                 { camera -> if (camera == null) plugin.focus.reminders?.returned() else plugin.focus.reminders?.media(camera) },
@@ -1772,8 +1950,7 @@ private fun TodoPluginRoot(
                             else -> "推进《${todayThoughtTitles.first()}》等 ${todayThoughtTitles.size} 项"
                         }
                         com.self.phonetodo.ui.journal.ReflectionsScreen(
-                        repository = plugin.journalRepository,
-                        rewards = plugin.rewardRepository,
+                        actions = plugin.reflectionActions,
                         todayKey = todayKey,
                         requestedDay = localRequestedReflectionDay ?: requestedReflectionDay,
                         onDayConsumed = {
@@ -1876,7 +2053,15 @@ private fun TodoPluginRoot(
                                     expandByDefault = settings.thoughtsExpandByDefault,
                                     bottomPadding = pageBottomPadding,
                                     onEditThought = { editingThought = it; showThoughtEditor = true },
-                                    onTogglePin = { plugin.thoughtRepository.togglePinned(it.id) },
+                                    onTogglePin = { item ->
+                                        plugin.thoughtRepository.togglePinned(item.id)
+                                        plugin.journalRepository.saveDailyThought(
+                                            todayKey,
+                                            "推进《${item.title.trim().ifEmpty { "思考主题" }.take(24)}》",
+                                            "yes",
+                                            plugin.rewardRepository,
+                                        )
+                                    },
                                     onCreateNew = { editingThought = null; showThoughtEditor = true },
                                     pendingQuestions = todoData.activeMemos(),
                                     archivedQuestions = todoData.archivedMemos(),
@@ -1890,8 +2075,10 @@ private fun TodoPluginRoot(
                                         plugin.journalRepository.saveDailyThought(todayKey, "推进《${content.trim().take(24)}》", "yes", plugin.rewardRepository)
                                     },
                                     onArchiveQuestion = { id ->
+                                        val title = todoData.activeMemos().firstOrNull { it.id == id }?.content?.trim()?.take(24)
+                                            ?.takeIf { it.isNotEmpty() }?.let { "推进《$it》" } ?: "推进思考栏内容"
                                         plugin.todoRepository.archiveMemo(id)
-                                        plugin.journalRepository.saveDailyThought(todayKey, "推进思考栏内容", "yes", plugin.rewardRepository)
+                                        plugin.journalRepository.saveDailyThought(todayKey, title, "yes", plugin.rewardRepository)
                                     },
                                     onUnarchiveQuestion = { plugin.todoRepository.unarchiveMemo(it) },
                                     onDeleteQuestion = { plugin.todoRepository.deleteMemo(it) },
@@ -1909,6 +2096,9 @@ private fun TodoPluginRoot(
                                     onToggleRead = { plugin.articleRepository.setRead(it.id, !it.read) },
                                     onSaveReadProgress = { art, p -> plugin.articleRepository.setReadProgress(art.id, p) },
                                     onDeleteArticle = { plugin.articleRepository.deleteArticle(it.id) },
+                                    onCreateArticle = { title, markdown, source, sourceUrl ->
+                                        plugin.articleRepository.addArticle(title, markdown, source, sourceUrl)
+                                    },
                                     onOpenBotCommandSheet = { showBotCommandSheet = true },
                                     onReaderOpenChanged = { articleReaderOpen = it },
                                 )
@@ -2048,13 +2238,17 @@ private fun TodoPluginRoot(
                         OverlayPage.HABITS -> HabitManagerScreen(
                             habits = todoData.activeHabits(),
                             todayKey = todayKey,
-                            onAddHabit = { hName, freq, wds, wTarget, col, time, points ->
+                            onAddHabit = { hName, freq, wds, mDays, wTarget, col, time, strong, points ->
                                 plugin.todoRepository.addHabit(
                                     name = hName,
                                     frequencyKind = freq,
                                     weekdays = wds,
+                                    monthDays = mDays,
                                     weeklyTarget = wTarget,
-                                    color = col, reminderTime = time, rewardPoints = points,
+                                    color = col,
+                                    reminderTime = time,
+                                    strongAlert = strong,
+                                    rewardPoints = points,
                                 )
                             },
                             onUpdateHabit = { plugin.todoRepository.updateHabit(it) },
@@ -2073,6 +2267,7 @@ private fun TodoPluginRoot(
                             pointsRules = rewardData.pointsRules,
                             onSaveUnifiedRules = { exUpdate, mealUpdate, prUpdate ->
                                 exUpdate?.let { ex ->
+                                    plugin.settleCompletedFitnessWeeks()
                                     plugin.rewardRepository.saveFitnessGoalSettings(
                                         exerciseType = com.self.phonetodo.model.FitnessExerciseType.AEROBIC,
                                         weeklyAerobicMinutes = ex.weeklyAerobicMinutes,

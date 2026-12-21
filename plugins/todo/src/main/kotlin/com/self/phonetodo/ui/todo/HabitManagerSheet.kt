@@ -87,13 +87,24 @@ import kotlinx.coroutines.launch
 
 private val WEEKDAY_ORDER = listOf(1, 2, 3, 4, 5, 6, 0)
 private val WEEKDAY_SHORT = mapOf(1 to "一", 2 to "二", 3 to "三", 4 to "四", 5 to "五", 6 to "六", 0 to "日")
+private val MONTH_DAY_CHOICES = listOf(1, 5, 10, 15, 20, 25, -1)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HabitManagerScreen(
     habits: List<Habit>,
     todayKey: String,
-    onAddHabit: (name: String, freq: HabitFrequencyKind, weekdays: List<Int>, weeklyTarget: Int, color: String, reminderTime: String?, points: Int) -> Unit,
+    onAddHabit: (
+        name: String,
+        freq: HabitFrequencyKind,
+        weekdays: List<Int>,
+        monthDays: List<Int>,
+        weeklyTarget: Int,
+        color: String,
+        reminderTime: String?,
+        strongAlert: Boolean,
+        points: Int,
+    ) -> Unit,
     onUpdateHabit: (Habit) -> Unit,
     onToggleHabitCheck: (String, String) -> Unit,
     onDeleteHabit: (String) -> Unit,
@@ -110,9 +121,12 @@ fun HabitManagerScreen(
     var name by remember { mutableStateOf("") }
     var freqKind by remember { mutableStateOf(HabitFrequencyKind.DAILY) }
     var weekdays by remember { mutableStateOf(listOf(1, 2, 3, 4, 5)) }
+    var monthDays by remember { mutableStateOf(listOf(1)) }
     var weeklyTarget by remember { mutableIntStateOf(3) }
     var points by remember { mutableStateOf("0") }
     var time by remember { mutableStateOf<String?>(null) }
+    var strongAlert by remember { mutableStateOf(false) }
+    var archived by remember { mutableStateOf(false) }
     var colorKey by remember { mutableStateOf("pine") }
 
     fun resetForm() {
@@ -120,9 +134,12 @@ fun HabitManagerScreen(
         name = ""
         freqKind = HabitFrequencyKind.DAILY
         weekdays = listOf(1, 2, 3, 4, 5)
+        monthDays = listOf(1)
         weeklyTarget = 3
         points = "0"
         time = null
+        strongAlert = false
+        archived = false
         colorKey = "pine"
     }
 
@@ -194,6 +211,28 @@ fun HabitManagerScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
+                            if (freqKind == HabitFrequencyKind.MONTHLY) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    MONTH_DAY_CHOICES.forEach { day ->
+                                        val selected = day in monthDays
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = {
+                                                TodoHaptics.tick(view)
+                                                monthDays = if (selected) {
+                                                    if (monthDays.size > 1) monthDays - day else monthDays
+                                                } else {
+                                                    (monthDays + day).sorted()
+                                                }
+                                            },
+                                            label = { Text(if (day == -1) "月末" else "${day}日") },
+                                            colors = chipColors,
+                                            border = warmStudioFilterChipBorder(selected),
+                                        )
+                                    }
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -223,7 +262,32 @@ fun HabitManagerScreen(
                             )
 
                             PointsField(points, { points = it })
-                            ReminderTimeField("打卡提醒", time, { time = it })
+                            ReminderTimeField("打卡提醒", time, {
+                                time = it
+                                if (it == null) strongAlert = false
+                            })
+                            if (time != null || editingHabit != null) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (time != null) {
+                                        FilterChip(
+                                            selected = strongAlert,
+                                            onClick = { TodoHaptics.tick(view); strongAlert = !strongAlert },
+                                            label = { Text("闹钟级强提醒") },
+                                            colors = chipColors,
+                                            border = warmStudioFilterChipBorder(strongAlert),
+                                        )
+                                    }
+                                    if (editingHabit != null) {
+                                        FilterChip(
+                                            selected = archived,
+                                            onClick = { TodoHaptics.tick(view); archived = !archived },
+                                            label = { Text("归档习惯") },
+                                            colors = chipColors,
+                                            border = warmStudioFilterChipBorder(archived),
+                                        )
+                                    }
+                                }
+                            }
 
                             // Frequency selector
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -231,6 +295,7 @@ fun HabitManagerScreen(
                                     HabitFrequencyKind.DAILY to "每天",
                                     HabitFrequencyKind.WEEKDAYS to "指定星期",
                                     HabitFrequencyKind.WEEKLY_COUNT to "每周 N 次",
+                                    HabitFrequencyKind.MONTHLY to "每月指定日",
                                 ).forEach { (kind, label) ->
                                     val selected = freqKind == kind
                                     FilterChip(
@@ -341,6 +406,28 @@ fun HabitManagerScreen(
                                 }
                             }
 
+                            if (freqKind == HabitFrequencyKind.MONTHLY) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    MONTH_DAY_CHOICES.forEach { day ->
+                                        val selected = day in monthDays
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = {
+                                                TodoHaptics.tick(view)
+                                                monthDays = if (selected) {
+                                                    if (monthDays.size > 1) monthDays - day else monthDays
+                                                } else {
+                                                    (monthDays + day).sorted()
+                                                }
+                                            },
+                                            label = { Text(if (day == -1) "月末" else "${day}日") },
+                                            colors = chipColors,
+                                            border = warmStudioFilterChipBorder(selected),
+                                        )
+                                    }
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -377,17 +464,33 @@ fun HabitManagerScreen(
                                         if (trimmed.isEmpty()) return@Button
                                         TodoHaptics.confirm(view)
                                         val cur = editingHabit
+                                        val resolvedWeekdays = if (freqKind == HabitFrequencyKind.WEEKDAYS) weekdays else emptyList()
+                                        val resolvedMonthDays = if (freqKind == HabitFrequencyKind.MONTHLY) monthDays else emptyList()
+                                        val resolvedStrongAlert = time != null && strongAlert
                                         if (cur == null) {
-                                            onAddHabit(trimmed, freqKind, weekdays, weeklyTarget, colorKey, time, pts)
+                                            onAddHabit(
+                                                trimmed,
+                                                freqKind,
+                                                resolvedWeekdays,
+                                                resolvedMonthDays,
+                                                weeklyTarget,
+                                                colorKey,
+                                                time,
+                                                resolvedStrongAlert,
+                                                pts,
+                                            )
                                         } else {
                                             onUpdateHabit(
                                                 cur.copy(
                                                     name = trimmed,
                                                     frequencyKind = freqKind,
-                                                    weekdays = weekdays,
+                                                    weekdays = resolvedWeekdays,
+                                                    monthDays = resolvedMonthDays,
                                                     weeklyTarget = weeklyTarget,
                                                     color = colorKey,
                                                     reminderTime = time,
+                                                    strongAlert = resolvedStrongAlert,
+                                                    archived = archived,
                                                     rewardPoints = pts,
                                                 ),
                                             )
@@ -494,8 +597,11 @@ fun HabitManagerScreen(
                                             name = habit.name
                                             freqKind = habit.frequencyKind
                                             weekdays = habit.weekdays.ifEmpty { listOf(1, 2, 3, 4, 5) }
+                                            monthDays = habit.monthDays.ifEmpty { listOf(1) }
                                             weeklyTarget = habit.weeklyTarget
                                             time = habit.reminderTime
+                                            strongAlert = habit.strongAlert
+                                            archived = habit.archived
                                             points = habit.rewardPoints.toString()
                                             colorKey = habit.color
                                             scope.launch { listState.animateScrollToItem(0) }

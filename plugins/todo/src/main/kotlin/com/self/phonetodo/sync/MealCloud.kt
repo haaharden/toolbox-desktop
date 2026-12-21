@@ -1,5 +1,6 @@
 package com.self.phonetodo.sync
 
+import com.self.phonetodo.core.canonicalJson
 import com.self.phonetodo.data.MealRepository
 import com.self.phonetodo.domain.MealEngine
 import com.self.phonetodo.model.*
@@ -39,7 +40,7 @@ internal class MealCloud(store: () -> MealRepository) : CloudScope {
         put("version", 1); put("records", photoCodec.encodeToJsonElement(rows.sortedBy { it.id }))
     }
     private fun decode(doc: JsonObject): List<Photo> {
-        require(doc.getValue("version").jsonPrimitive.int == 1)
+        require(doc["version"] == JsonPrimitive(1))
         return photoCodec.decodeFromJsonElement(doc.getValue("records"))
     }
     override fun snapshot(): JsonObject {
@@ -88,9 +89,17 @@ internal class MealCloud(store: () -> MealRepository) : CloudScope {
         val localRows = decode(local)
         val rows = if (restore != null) decode(restore) else localRows + heads.flatMap(::decode)
         val merged = rows.groupBy { it.id }.values.map { versions ->
-            val latest = versions.maxWith(compareBy<Photo>({ it.updatedAt }, { it.deletedAt != null }, { it.toString() }))
+            val latest = versions.maxWith(compareBy<Photo>(
+                { it.updatedAt },
+                { it.deletedAt != null },
+                { canonicalJson(photoCodec.encodeToJsonElement(Photo.serializer(), it)) },
+            ))
             val best = latest.copy(analysis = versions.filter { it.note == latest.note && it.hash == latest.hash }.mapNotNull { it.analysis }
-                .maxWithOrNull(compareBy({ it.confirmed },{ it.analyzedAt },{ it.toString() })),
+                .maxWithOrNull(compareBy(
+                    { it.confirmed },
+                    { it.analyzedAt },
+                    { canonicalJson(photoCodec.encodeToJsonElement(MealAnalysis.serializer(), it)) },
+                )),
                 hash = if (latest.deletedAt != null) null else latest.hash)
             if (best.deletedAt == null && best.hash == null) throw CloudIssue("本机照片缺失。请找回原图，或在保有原图的设备上同步后重试。")
             best.record()

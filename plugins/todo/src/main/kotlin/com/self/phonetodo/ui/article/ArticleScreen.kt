@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoStories
@@ -78,7 +79,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -198,6 +201,7 @@ fun ArticleScreen(
     onToggleRead: (Article) -> Unit,
     onSaveReadProgress: (Article, Double) -> Unit = { _, _ -> },
     onDeleteArticle: (Article) -> Unit,
+    onCreateArticle: ((title: String, markdown: String, source: String, sourceUrl: String) -> Unit)? = null,
     onOpenBotCommandSheet: () -> Unit = {},
     onReaderOpenChanged: (Boolean) -> Unit = {},
 ) {
@@ -207,6 +211,7 @@ fun ArticleScreen(
     val studio = LocalStudioColors.current
     var filter by rememberSaveable { mutableStateOf(ArticleFilter.ALL) }
     var selectedArticleId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showCreateDialog by rememberSaveable { mutableStateOf(false) }
     var paper by rememberSaveable { mutableStateOf(if (studio.isDark) ReaderPaper.DARK else ReaderPaper.WARM) }
     var useSerif by rememberSaveable { mutableStateOf(true) }
     var langMode by rememberSaveable { mutableStateOf(ArticleLangMode.ZH) }
@@ -304,6 +309,26 @@ fun ArticleScreen(
                 }
 
                 Spacer(Modifier.weight(1f))
+
+                if (onCreateArticle != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                TodoHaptics.tap(view)
+                                showCreateDialog = true
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "手动收录文章",
+                            tint = colors.onSurfaceVariant.copy(alpha = 0.72f),
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
 
                 // Discreet, low-profile AI bot command trigger (click to pop up)
                 Box(
@@ -494,6 +519,67 @@ fun ArticleScreen(
                 }
             }
         }
+    }
+
+    if (showCreateDialog && onCreateArticle != null) {
+        var draftTitle by rememberSaveable { mutableStateOf("") }
+        var draftSource by rememberSaveable { mutableStateOf("") }
+        var draftUrl by rememberSaveable { mutableStateOf("") }
+        var draftBody by rememberSaveable { mutableStateOf("") }
+        val canSave = draftTitle.isNotBlank() && draftBody.isNotBlank()
+        WarmStudioAlertDialog(
+            onDismissRequest = { showCreateDialog = false },
+            title = { Text("手动收录文章") },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = draftTitle,
+                        onValueChange = { draftTitle = it },
+                        label = { Text("标题") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = draftSource,
+                        onValueChange = { draftSource = it },
+                        label = { Text("来源（可选）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = draftUrl,
+                        onValueChange = { draftUrl = it },
+                        label = { Text("原文链接（可选）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = draftBody,
+                        onValueChange = { draftBody = it },
+                        label = { Text("正文（Markdown）") },
+                        minLines = 5,
+                        maxLines = 10,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = canSave,
+                    onClick = {
+                        TodoHaptics.confirm(view)
+                        onCreateArticle(draftTitle.trim(), draftBody.trim(), draftSource.trim(), draftUrl.trim())
+                        showCreateDialog = false
+                    },
+                ) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateDialog = false }) { Text("取消") }
+            },
+        )
     }
 }
 
@@ -1418,7 +1504,19 @@ private fun LocalArticleImage(
         val filename = src.removePrefix(ARTICLE_ASSET_PREFIX)
         val loaded = withContext(Dispatchers.IO) {
             val file = resolveAssetFile(filename) ?: return@withContext null
-            runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+            runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, bounds)
+                var sample = 1
+                val maxDim = 2048
+                while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
+                    sample *= 2
+                }
+                BitmapFactory.decodeFile(
+                    file.absolutePath,
+                    BitmapFactory.Options().apply { inSampleSize = sample },
+                )
+            }.getOrNull()
         }
         bitmap = loaded
         missing = loaded == null
@@ -1597,10 +1695,24 @@ private fun renderInlineStyled(text: String, paper: ReaderPaper): AnnotatedStrin
                 pop()
             }
             tok.startsWith("[") -> {
-                val linkLabel = tok.substring(1, tok.indexOf("]("))
-                pushStyle(SpanStyle(color = paper.accent, textDecoration = TextDecoration.Underline))
-                append(linkLabel)
-                pop()
+                val split = tok.indexOf("](")
+                val linkLabel = tok.substring(1, split)
+                val rawUrl = tok.substring(split + 2, tok.length - 1).trim()
+                val safeUrl = rawUrl.takeIf {
+                    it.startsWith("https://", ignoreCase = true) ||
+                        it.startsWith("http://", ignoreCase = true) ||
+                        it.startsWith("mailto:", ignoreCase = true)
+                }
+                val linkStyle = SpanStyle(color = paper.accent, textDecoration = TextDecoration.Underline)
+                if (safeUrl != null) {
+                    pushLink(LinkAnnotation.Url(safeUrl, TextLinkStyles(style = linkStyle)))
+                    append(linkLabel)
+                    pop()
+                } else {
+                    pushStyle(linkStyle)
+                    append(linkLabel)
+                    pop()
+                }
             }
             else -> append(tok)
         }

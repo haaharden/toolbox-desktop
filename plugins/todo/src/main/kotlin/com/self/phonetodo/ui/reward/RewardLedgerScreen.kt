@@ -184,11 +184,12 @@ fun RewardLedgerScreen(
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
+                                                val formattedDetail = com.self.phonetodo.domain.LedgerDisplay.formatDetail(entry.detail)
                                                 val sub = buildString {
                                                     append(timeStr)
-                                                    if (entry.detail.isNotBlank()) {
+                                                    if (formattedDetail.isNotBlank()) {
                                                         append(" · ")
-                                                        append(entry.detail)
+                                                        append(formattedDetail)
                                                     }
                                                 }
                                                 Text(

@@ -74,11 +74,24 @@ object PointsRulesEngine {
             return PointsRuleAward(data.copy(pointsRules = settings), null)
         }
         val limit = dailyLimit(settings, ruleKey)
-        if (limit != null && limit > 0 && data.ledger.count {
-                it.ruleId == ruleKey && it.dayKey == dayKey && it.revokedAt == null
-            } >= limit
-        ) {
-            return PointsRuleAward(data.copy(pointsRules = settings), null)
+        if (limit != null && limit > 0) {
+            val prefix = when {
+                sourceKey.startsWith("behavior:") -> sourceKey.substringBeforeLast(':') + ':'
+                ruleKey == PointsRuleKeys.PROCRASTINATION_START_5M -> "focus-start-5m:"
+                ruleKey == PointsRuleKeys.SEDENTARY_RECOVERY -> "sedentary-rest:"
+                else -> null
+            }
+            val used = data.ledger.count { entry ->
+                entry.revokedAt == null && entry.dayKey == dayKey && (
+                    entry.ruleId == ruleKey ||
+                        entry.ruleId == "points-rule:$ruleKey" ||
+                        (prefix != null && entry.sourceKey?.startsWith(prefix) == true) ||
+                        entry.sourceKey == sourceKey
+                    )
+            }
+            if (used >= limit) {
+                return PointsRuleAward(data.copy(pointsRules = settings), null)
+            }
         }
         val priorRevokedMax = data.ledger
             .filter { it.sourceKey == sourceKey && it.revokedAt != null }

@@ -90,6 +90,7 @@ internal fun DietEntity.checkValid() {
         is DietRecipe -> {
             require(mealTags.all { it in dietMealKeys } && safety in listOf("safe", "caution"))
             extra?.parts?.forEach {
+                require(it.name.isNotBlank())
                 require(it.kind == "ingredient" || it.kind == "seasoning")
                 require(it.itemId.isEmpty() || isValidDietId(it.itemId))
             }

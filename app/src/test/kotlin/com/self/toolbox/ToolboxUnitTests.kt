@@ -146,13 +146,13 @@ class ToolboxUnitTests {
     fun `highest stable mobile release supplies the version and matching apk`() {
         val body = """[
             {"tag_name":"v2.8.2","assets":[{"name":"old.apk","browser_download_url":"https://example.org/old.apk"}]},
-            {"tag_name":"mobile-v0.10.0","assets":[{"name":"next.apk","browser_download_url":"https://example.org/next.apk"}]},
+            {"tag_name":"mobile-v0.10.0","assets":[{"name":"next.apk","browser_download_url":"https://github.com/example/mobile/releases/download/mobile-v0.10.0/next.apk"}]},
             {"tag_name":"mobile-v0.9.0"}
         ]"""
         fun check(current: String) = requireNotNull(ToolboxUpdater.selectRelease(body, "example/mobile", current))
         val release = check("0.9.0")
         assertEquals("0.10.0", release.versionName)
-        assertEquals("https://example.org/next.apk", release.apkDownloadUrl)
+        assertEquals("https://github.com/example/mobile/releases/download/mobile-v0.10.0/next.apk", release.apkDownloadUrl)
         assertTrue(release.isNewer)
         assertFalse(check("0.10.0").isNewer)
         assertFalse(check("1.0.0").isNewer)

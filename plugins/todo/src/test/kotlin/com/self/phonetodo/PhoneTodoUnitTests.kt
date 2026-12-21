@@ -182,11 +182,10 @@ class PhoneTodoUnitTests {
         try {
             val repo = RewardRepository(folder)
             val defaults = repo.data.value
-            val defaultRuleTimestamps = listOf(1L, 1L, 1L, 2L, 3L, 4L, 5L, 31L, 32L, 33L, 34L)
+            val defaultRuleTimestamps = listOf(1L, 1L, 1L, 2L, 3L, 4L, 31L, 32L, 33L, 34L)
             assertEquals(listOf(
                 "rule_manual_study", "rule_penalty_fingers", "rule_penalty_posture",
                 "rule_manual_start", "rule_manual_exercise", "rule_manual_putdown",
-                "rule_manual_stop_sedentary",
                 "rule_usage_unlocks_25", "rule_usage_unlocks_40", "rule_usage_screen_120", "rule_usage_screen_210",
             ), defaults.rules.map { it.id })
             assertEquals(defaultRuleTimestamps, defaults.rules.map { it.createdAt })
@@ -1336,16 +1335,16 @@ class PhoneTodoUnitTests {
                 ),
             )
             assertTrue(repo.triggerManualRule(customRule.id, today).isSuccess)
-            assertTrue(repo.triggerManualRule(customRule.id, today).isFailure) // daily limit reached
-            assertEquals(85, repo.data.value.availableBalance())
+            assertTrue(repo.triggerManualRule(customRule.id, today).isSuccess) // manual rules have no daily limit
+            assertEquals(110, repo.data.value.availableBalance())
 
             // 6. Redemption & refund
             val coffee = repo.data.value.activeRewards().first { it.id == "reward_coffee" } // cost 80
             val redeemed = repo.redeemReward(coffee.id, today).getOrThrow()
-            assertEquals(5, repo.data.value.availableBalance())
+            assertEquals(30, repo.data.value.availableBalance())
             assertTrue(repo.redeemReward(coffee.id, today).isFailure) // insufficient balance
             assertTrue(repo.revokeEntry(redeemed.id))
-            assertEquals(85, repo.data.value.availableBalance())
+            assertEquals(110, repo.data.value.availableBalance())
 
             // 7. Dynamic custom TODO rule matching specific planId + RewardEngine.merge preserves both sides
             val planRule = repo.saveRule(

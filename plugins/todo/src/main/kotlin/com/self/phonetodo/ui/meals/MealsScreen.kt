@@ -36,11 +36,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.self.phonetodo.data.MealImageProcessor
+import com.self.phonetodo.coordinators.DietGuideActions
+import com.self.phonetodo.coordinators.MealActions
+import com.self.phonetodo.coordinators.MealMediaPort
 import com.self.phonetodo.domain.MealEngine
 import com.self.phonetodo.domain.mealAt
-import com.self.phonetodo.data.MealRepository
-import com.self.phonetodo.data.DietGuideRepository
 import com.self.phonetodo.model.*
 import com.self.phonetodo.ui.components.CompactTimePill
 import com.self.phonetodo.ui.components.DaySelector
@@ -62,8 +62,9 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 internal class DietServices(
-    val repo: DietGuideRepository,
-    val meals: MealRepository,
+    val repo: DietGuideActions,
+    val meals: MealActions,
+    val mediaPort: MealMediaPort,
     val capturedAt: (String) -> Long,
     val capture: (MealType, Boolean) -> Unit,
     val media: (Boolean?) -> Unit,
@@ -91,6 +92,7 @@ internal fun MealsScreenContent(
     onPickGallery: (MealType) -> Unit,
     onAttachCardPhoto: (record: MealRecord, camera: Boolean) -> Unit = { _, _ -> },
     onUpdateNote: (mealId: String, note: String) -> Unit,
+    onUpdateMeal: ((mealId: String, mealType: MealType, note: String, capturedAt: Long?) -> Unit)? = null,
     onDeleteMeal: (mealId: String) -> Unit,
     onSetMealReminder: (MealType, String?) -> Unit,
     onOpenSettings: () -> Unit,
@@ -106,7 +108,7 @@ internal fun MealsScreenContent(
 
     val routes = rememberSaveable { mutableStateOf(listOf<String>()) }
     val now = Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault())
-    val ui = services?.let { rememberDietWorkspace(dietGuideData, it.repo, now, routes, onCopyDietMenu, it.media) }
+    val ui = services?.let { rememberDietWorkspace(dietGuideData, it.repo, it.mediaPort, now, routes, onCopyDietMenu, it.media) }
     var minefieldSeverity by rememberSaveable { mutableStateOf("all") }
     var minefieldQuery by rememberSaveable { mutableStateOf("") }
 
@@ -266,6 +268,7 @@ internal fun MealsScreenContent(
                                     reminderTime = if (mealType == MealType.SNACK) null else settings.mealReminderTime(mealType),
                                     isToday = isToday,
                                     resolveImageFile = resolveImageFile,
+                                    mediaPort = services?.mediaPort,
                                     onSetReminderTime = { onSetMealReminder(mealType, it) },
                                     onCaptureCamera = {
                                         if (record.isTextCard()) onAttachCardPhoto(record, true) else onCaptureCamera(mealType)
@@ -314,27 +317,69 @@ internal fun MealsScreenContent(
     }
 
     editingNoteRecord?.let { target ->
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val zone = remember(target.id, target.zone) { runCatching { ZoneId.of(target.zone) }.getOrElse { ZoneId.systemDefault() } }
+        val initialZdt = remember(target.id, target.capturedAt, zone) { Instant.ofEpochMilli(target.capturedAt).atZone(zone) }
         var noteText by remember(target.id) { mutableStateOf(target.note) }
+        var mealType by remember(target.id) { mutableStateOf(target.resolvedMealType()) }
+        var pickedHour by remember(target.id) { mutableIntStateOf(initialZdt.hour) }
+        var pickedMinute by remember(target.id) { mutableIntStateOf(initialZdt.minute) }
+        var timeChanged by remember(target.id) { mutableStateOf(false) }
         WarmStudioAlertDialog(
             onDismissRequest = { editingNoteRecord = null },
-            title = { Text("${target.resolvedMealType().label}备注") },
+            title = { Text("编辑饮食记录") },
             text = {
-                OutlinedTextField(
-                    value = noteText,
-                    onValueChange = { noteText = it },
-                    supportingText = {
-                        Text("${noteText.length} 字")
-                    },
-                    placeholder = { Text("例如：少油无蒜、加了一个水煮蛋…") },
-                    minLines = 2,
-                    maxLines = 4,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = warmStudioTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (onUpdateMeal != null) {
+                        MealTypeChoices(mealType) { mealType = it }
+                        OutlinedButton(
+                            onClick = {
+                                android.app.TimePickerDialog(
+                                    ctx,
+                                    { _, h, m -> pickedHour = h; pickedMinute = m; timeChanged = true },
+                                    pickedHour,
+                                    pickedMinute,
+                                    true,
+                                ).show()
+                            },
+                        ) {
+                            Text(String.format(Locale.ROOT, "用餐时间 %02d:%02d", pickedHour, pickedMinute))
+                        }
+                    }
+                    OutlinedTextField(
+                        value = noteText,
+                        onValueChange = { noteText = it },
+                        supportingText = {
+                            Text("${noteText.length} 字")
+                        },
+                        placeholder = { Text("例如：少油无蒜、加了一个水煮蛋…") },
+                        minLines = 2,
+                        maxLines = 4,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = warmStudioTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    DietStrip {
+                        OutlinedButton(onClick = { editingNoteRecord = null; onAttachCardPhoto(target, true) }) {
+                            Text(if (target.isTextCard()) "拍照补图" else "重拍替换")
+                        }
+                        OutlinedButton(onClick = { editingNoteRecord = null; onAttachCardPhoto(target, false) }) {
+                            Text(if (target.isTextCard()) "相册补图" else "相册替换")
+                        }
+                    }
+                }
             },
             confirmButton = {
-                TextButton(onClick = { TodoHaptics.confirm(view); onUpdateNote(target.id, noteText); editingNoteRecord = null }) {
+                TextButton(onClick = {
+                    TodoHaptics.confirm(view)
+                    if (onUpdateMeal != null) {
+                        val nextCapturedAt = if (timeChanged) {
+                            initialZdt.toLocalDate().atTime(pickedHour, pickedMinute).atZone(zone).toInstant().toEpochMilli()
+                        } else null
+                        onUpdateMeal(target.id, mealType, noteText, nextCapturedAt)
+                    } else onUpdateNote(target.id, noteText)
+                    editingNoteRecord = null
+                }) {
                     Text("保存", color = colors.primary, fontWeight = FontWeight.SemiBold)
                 }
             },
@@ -360,7 +405,7 @@ internal fun MealsScreenContent(
         )
     }
 
-    viewerFile?.let { MealPhotoViewerDialog(file = it, onDismiss = { viewerFile = null }) }
+    viewerFile?.let { MealPhotoViewerDialog(file = it, mediaPort = services?.mediaPort, onDismiss = { viewerFile = null }) }
 }
 
 @Composable
@@ -370,6 +415,7 @@ private fun MealSlotCard(
     reminderTime: String?,
     isToday: Boolean,
     resolveImageFile: (MealRecord) -> File?,
+    mediaPort: MealMediaPort?,
     onSetReminderTime: (String?) -> Unit,
     onCaptureCamera: () -> Unit,
     onPickGallery: () -> Unit,
@@ -474,6 +520,7 @@ private fun MealSlotCard(
                     MealRecordBody(
                         record = record,
                         imageFile = resolveImageFile(record),
+                        mediaPort = mediaPort,
                         showTime = records.size > 1,
                         showAddActions = idx == records.lastIndex,
                         onCaptureMore = onCaptureCamera,
@@ -493,6 +540,7 @@ private fun MealSlotCard(
 private fun MealRecordBody(
     record: MealRecord,
     imageFile: File?,
+    mediaPort: MealMediaPort?,
     showTime: Boolean,
     showAddActions: Boolean,
     onCaptureMore: () -> Unit,
@@ -505,8 +553,10 @@ private fun MealRecordBody(
     val view = LocalView.current
     val colors = MaterialTheme.colorScheme
     val studio = MaterialTheme.studioColors
-    val thumbnail by produceState<Bitmap?>(null, imageFile?.absolutePath, imageFile?.lastModified()) {
-        value = imageFile?.takeIf { it.isFile }?.let { withContext(Dispatchers.IO) { MealImageProcessor.decodeThumbnail(it, 256) } }
+    val thumbnail by produceState<Bitmap?>(null, imageFile?.absolutePath, imageFile?.lastModified(), mediaPort) {
+        value = imageFile?.takeIf { it.isFile }?.let { file ->
+            mediaPort?.let { port -> withContext(Dispatchers.IO) { port.decodeThumbnail(file, 256) } }
+        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -814,9 +864,9 @@ internal fun MealSettingsSheet(
 }
 
 @Composable
-private fun MealPhotoViewerDialog(file: File, onDismiss: () -> Unit) {
-    val bitmap by produceState<Bitmap?>(null, file.absolutePath, file.lastModified()) {
-        value = withContext(Dispatchers.IO) { MealImageProcessor.decodeFullPreview(file, 1280) }
+private fun MealPhotoViewerDialog(file: File, mediaPort: MealMediaPort?, onDismiss: () -> Unit) {
+    val bitmap by produceState<Bitmap?>(null, file.absolutePath, file.lastModified(), mediaPort) {
+        value = mediaPort?.let { port -> withContext(Dispatchers.IO) { port.decodeFullPreview(file, 1280) } }
     }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(

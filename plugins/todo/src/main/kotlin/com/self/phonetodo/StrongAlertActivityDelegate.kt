@@ -1,4 +1,6 @@
-package com.self.phonetodo.reminder
+package com.self.phonetodo
+
+import com.self.phonetodo.reminder.*
 
 import android.content.Context
 import android.content.Intent

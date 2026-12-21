@@ -25,6 +25,7 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.net.URI
 import java.security.MessageDigest
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
@@ -90,6 +91,36 @@ object ToolboxUpdater {
         .followRedirects(true)
         .build()
 
+    private val downloadClient = client.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
+    internal const val MAX_APK_BYTES = 250L * 1024L * 1024L
+    private const val MAX_REDIRECTS = 5
+    private val allowedDownloadHosts = setOf(
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "github-production-release-asset-2e65be.s3.amazonaws.com",
+    )
+
+    internal fun validateDownloadUrl(rawUrl: String): String {
+        val uri = runCatching { URI(rawUrl.trim()) }.getOrElse {
+            throw IllegalArgumentException("下载链接格式无效")
+        }
+        val scheme = uri.scheme?.lowercase()
+        val host = uri.host?.lowercase()
+        require(
+            scheme == "https" &&
+                uri.userInfo == null &&
+                uri.port == -1 &&
+                host != null &&
+                host in allowedDownloadHosts,
+        ) { "下载链接必须使用受信任的 GitHub HTTPS 地址" }
+        return uri.toASCIIString()
+    }
+
     private val repoPattern = Regex("[A-Za-z0-9-]+/[A-Za-z0-9_.-]+")
 
     fun normalizeUpdateRepo(input: String): String? =
@@ -124,7 +155,7 @@ object ToolboxUpdater {
         return ToolboxReleaseInfo(
             versionName = release.tagName.removePrefix(TAG_PREFIX),
             releaseNotes = release.body.orEmpty().trim(),
-            apkDownloadUrl = apk?.downloadUrl?.takeIf { it.startsWith("https://") },
+            apkDownloadUrl = apk?.downloadUrl?.let { runCatching { validateDownloadUrl(it) }.getOrNull() },
             htmlUrl = release.htmlUrl.ifBlank { "https://github.com/$repo/releases/tag/${release.tagName}" },
             isNewer = version > current,
         )
@@ -162,40 +193,55 @@ object ToolboxUpdater {
         onProgress: (Float) -> Unit,
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", "Toolbox/${BuildConfig.VERSION_NAME}")
-                .get()
-                .build()
-
+            val initialUrl = validateDownloadUrl(url)
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             retryNetwork {
                 onProgress(0f)
                 val outFile = File.createTempFile("toolbox-update-", ".apk", dir)
 
                 try {
-                    client.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) error("下载失败：HTTP ${resp.code}")
-                        val body = resp.body ?: error("响应为空")
-                        val total = body.contentLength()
-                        body.byteStream().use { input ->
-                            outFile.outputStream().use { output ->
-                                val buf = ByteArray(16 * 1024)
-                                var copied = 0L
-                                var n: Int
-                                while (input.read(buf).also { n = it } >= 0) {
-                                    ensureActive()
-                                    output.write(buf, 0, n)
-                                    copied += n
-                                    if (total > 0L) {
-                                        onProgress((copied.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+                    var currentUrl = initialUrl
+                    var hops = 0
+                    while (true) {
+                        val req = Request.Builder()
+                            .url(currentUrl)
+                            .header("User-Agent", "Toolbox/${BuildConfig.VERSION_NAME}")
+                            .get()
+                            .build()
+                        downloadClient.newCall(req).execute().use { resp ->
+                            if (resp.code in setOf(301, 302, 303, 307, 308)) {
+                                val location = resp.header("Location") ?: error("重定向缺少目标地址")
+                                check(++hops <= MAX_REDIRECTS) { "下载重定向次数过多" }
+                                val resolved = URI(currentUrl).resolve(location).toASCIIString()
+                                currentUrl = validateDownloadUrl(resolved)
+                                return@use
+                            }
+                            if (!resp.isSuccessful) error("下载失败：HTTP ${resp.code}")
+                            val body = resp.body ?: error("响应为空")
+                            val total = body.contentLength()
+                            if (total > MAX_APK_BYTES) error("下载文件大小超出限制")
+                            body.byteStream().use { input ->
+                                outFile.outputStream().use { output ->
+                                    val buf = ByteArray(16 * 1024)
+                                    var copied = 0L
+                                    var n: Int
+                                    while (input.read(buf).also { n = it } >= 0) {
+                                        ensureActive()
+                                        copied += n
+                                        if (copied > MAX_APK_BYTES) error("下载文件大小超出限制")
+                                        output.write(buf, 0, n)
+                                        if (total > 0L) {
+                                            onProgress((copied.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+                                        }
                                     }
+                                    if (copied == 0L) error("下载响应为空")
                                 }
                             }
+                            onProgress(1f)
+                            return@retryNetwork outFile
                         }
                     }
-                    onProgress(1f)
-                    outFile
+                    error("下载未完成")
                 } catch (e: Exception) {
                     outFile.delete()
                     throw e

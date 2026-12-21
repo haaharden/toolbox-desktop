@@ -140,6 +140,7 @@ internal fun DailyReflectionCheckinCard(
     weeklyPreview: WeeklyExerciseProgress,
     missingTopicNotice: String? = null,
     onJumpToTopics: (() -> Unit)? = null,
+    onSkipTopicsComplete: (() -> Unit)? = null,
     onEditFitnessGoal: (() -> Unit)? = null,
     onSelectBreath: (Int?) -> Unit,
     onChangeAerobicMinutes: (Int?, String) -> Unit,
@@ -471,7 +472,7 @@ internal fun DailyReflectionCheckinCard(
                 )
                 OutlinedTextField(
                     value = exerciseItems,
-                    onValueChange = { onExerciseItemsChange(it.take(120)) },
+                    onValueChange = { onExerciseItemsChange(it) },
                     readOnly = readOnly,
                     singleLine = true,
                     placeholder = { Text("例如：深蹲、俯卧撑、篮球…") },
@@ -507,6 +508,28 @@ internal fun DailyReflectionCheckinCard(
                             color = colors.onSurface,
                             modifier = Modifier.weight(1f),
                         )
+                        if (onSkipTopicsComplete != null) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = studio.surfaceSubtle,
+                                contentColor = colors.onSurface,
+                                border = BorderStroke(0.5.dp, colors.outlineVariant),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        TodoHaptics.confirm(view)
+                                        onSkipTopicsComplete()
+                                    },
+                            ) {
+                                Text(
+                                    text = "跳过并完成",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.onSurface,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
                         if (onJumpToTopics != null) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),

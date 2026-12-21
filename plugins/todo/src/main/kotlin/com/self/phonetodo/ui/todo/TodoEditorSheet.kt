@@ -103,6 +103,7 @@ import com.self.phonetodo.ui.components.WarmStudioDatePickerDialog
 import com.self.phonetodo.ui.components.WheelDateTimePicker
 import com.self.phonetodo.ui.components.firstLineOpticalOffsets
 import com.self.phonetodo.ui.components.parsePointsInput
+import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
 import com.self.phonetodo.ui.theme.studioColors
 import com.self.phonetodo.ui.theme.warmStudioFilterChipBorder
 import com.self.phonetodo.ui.theme.warmStudioFilterChipColors
@@ -256,6 +257,7 @@ fun TodoEditorSheet(
     var reminderTouched by remember(editingKey) { mutableStateOf(initialTodo != null) }
     var planDayTouched by remember(editingKey) { mutableStateOf(initialTodo != null || (defaultPlanTarget != null && defaultPlanTarget != todayKey)) }
     var showExecDatePicker by remember(editingKey) { mutableStateOf(false) }
+    var showPlanPicker by remember(editingKey) { mutableStateOf(false) }
     var addingSubtask by remember(editingKey) { mutableStateOf(false) }
     var newSubtaskDraft by remember(editingKey) { mutableStateOf("") }
     var draftResolved by remember(editingKey) { mutableStateOf(false) }
@@ -1080,6 +1082,46 @@ fun TodoEditorSheet(
                         }
                     }
 
+                    // Linked Plan
+                    if (plans.isNotEmpty() || linkedPlanId != null) {
+                        val linkedPlanTitle = linkedPlanId?.let { id ->
+                            plans.firstOrNull { it.id == id }?.title ?: "原规划已删除"
+                        } ?: "不关联规划"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    hideKeyboard()
+                                    TodoHaptics.tick(rootView)
+                                    showPlanPicker = true
+                                }
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "关联规划",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                text = linkedPlanTitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (linkedPlanId != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(
+                                Icons.Rounded.ChevronRight,
+                                contentDescription = "选择关联规划",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+
                     HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1163,6 +1205,57 @@ fun TodoEditorSheet(
                 showExecDatePicker = false
             },
             onDismiss = { showExecDatePicker = false },
+        )
+    }
+
+    if (showPlanPicker) {
+        val selectablePlans = remember(plans) { plans.filter { it.deletedAt == null } }
+        WarmStudioAlertDialog(
+            onDismissRequest = { showPlanPicker = false },
+            title = { Text("关联规划") },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    TextButton(
+                        onClick = {
+                            TodoHaptics.tick(rootView)
+                            linkedPlanId = null
+                            showPlanPicker = false
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = if (linkedPlanId == null) "✓ 不关联规划" else "不关联规划",
+                            modifier = Modifier.fillMaxWidth(),
+                            color = if (linkedPlanId == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    selectablePlans.forEach { plan ->
+                        val selected = linkedPlanId == plan.id
+                        TextButton(
+                            onClick = {
+                                TodoHaptics.tick(rootView)
+                                linkedPlanId = plan.id
+                                showPlanPicker = false
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = if (selected) "✓ ${plan.title}" else plan.title,
+                                modifier = Modifier.fillMaxWidth(),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPlanPicker = false }) { Text("关闭") }
+            },
         )
     }
 }

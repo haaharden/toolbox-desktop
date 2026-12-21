@@ -96,11 +96,13 @@ private fun rewardEntitlementDetail(
  * so a reward sync can restore the focus peace window without replaying a
  * redemption or changing the historical ledger.
  */
-internal fun activeRewardEntitlementUntil(data: RewardData, nowMs: Long): Long =
+internal fun activeRewardEntitlementUntil(data: RewardData, nowMs: Long, endedAt: Long = 0L): Long =
     data.activeLedger().asSequence().mapNotNull { row ->
         runCatching {
             val detail = Json.parseToJsonElement(row.detail).jsonObject
             if (detail["globalUnlock"]?.jsonPrimitive?.booleanOrNull != true) return@runCatching null
+            val startedAt = detail["startedAt"]?.jsonPrimitive?.longOrNull ?: row.createdAt
+            if (endedAt > 0L && startedAt <= endedAt) return@runCatching null
             detail["expiresAt"]?.jsonPrimitive?.longOrNull
         }.getOrNull()
     }.filter { it > nowMs }.maxOrNull() ?: 0L
@@ -187,22 +189,7 @@ class RewardRepository internal constructor(private val dataDir: File) {
         } else loaded
         val known = migrated.rewards.mapTo(mutableSetOf(), RewardItem::id)
         val missing = RewardEngine.defaultRewards().filter { it.id !in known }
-        val knownRules = migrated.rules.mapTo(mutableSetOf(), RewardRule::id)
-        val missingStopSedentary = if ("rule_manual_stop_sedentary" !in knownRules) {
-            listOf(
-                RewardRule(
-                    id = "rule_manual_stop_sedentary",
-                    name = "停止久坐",
-                    points = 5,
-                    triggerKind = RewardTriggerKind.MANUAL_ACTION,
-                    dailyLimit = 4,
-                    iconKey = "fitness",
-                    createdAt = 5L,
-                ),
-            )
-        } else emptyList()
         val next = migrated.copy(
-            rules = migrated.rules + missingStopSedentary,
             rewards = migrated.rewards + missing,
             pointsRules = migrated.pointsRules.normalized(),
         )
@@ -662,10 +649,6 @@ class RewardRepository internal constructor(private val dataDir: File) {
                         it.triggerKind == RewardTriggerKind.MANUAL_ACTION &&
                         it.points != 0
                 } ?: return Result.failure(IllegalArgumentException("未找到可用的快捷记分规则"))
-            val limit = rule.dailyLimit
-            if (limit != null && limit > 0 && cur.todayTriggerCount(rule.id, dayKey) >= limit) {
-                return Result.failure(IllegalStateException("已达到今日记分上限"))
-            }
             val created =
                 RewardLedgerEntry(
                     id = newId("led"),

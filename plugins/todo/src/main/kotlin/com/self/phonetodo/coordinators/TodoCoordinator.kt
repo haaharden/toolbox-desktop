@@ -8,10 +8,15 @@ import com.self.phonetodo.domain.PlannerEngine
 import com.self.phonetodo.model.MealType
 import com.self.phonetodo.model.Plan
 import com.self.phonetodo.model.RewardRule
-import com.self.phonetodo.reminder.ReminderScheduler
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+
+interface ReminderPort {
+    fun refreshDaily()
+    fun snoozeReflection(minutes: Long, nowMs: Long)
+    fun syncAll(fireMissed: Boolean)
+}
 
 data class BannerOutcome(
     val message: String,
@@ -28,7 +33,7 @@ class TodoCoordinator(
     private val journalRepository: JournalRepository,
     private val rewardRepository: RewardRepository,
     private val settingsRepository: SettingsRepository,
-    private val reminderScheduler: ReminderScheduler,
+    private val reminderScheduler: ReminderPort,
 ) {
     fun sendPlanToToday(plan: Plan, now: Long = System.currentTimeMillis()): String {
         val timeZone = settingsRepository.settings.value.defaultTimeZone

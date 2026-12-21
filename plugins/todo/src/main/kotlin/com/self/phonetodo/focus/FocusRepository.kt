@@ -80,7 +80,6 @@ internal class FocusRepository(
         Json { encodeDefaults = true; ignoreUnknownKeys = true }, FocusBook.serializer())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val clock = FocusAlarm(app)
-    private val customUnlockPrefs = app.getSharedPreferences("custom-reward-unlocks", android.content.Context.MODE_PRIVATE)
     @Volatile var reminders: ReminderCoordinator? = null
     val state = MutableStateFlow(store.load() ?: FocusBook())
     val permissions = MutableStateFlow(readPermissions())
@@ -88,6 +87,7 @@ internal class FocusRepository(
     val localOverview get() = usage.overview
     val legacy get() = settings.settings.value.focusTracker
     val cloud get() = (app as? CloudOwner)?.cloud
+    internal fun appLabel(pkg: String): String? = app.label(pkg)
     private var heartbeat: Job? = null
     private var peaceTimer: Job? = null
     private val ops = app.getSystemService(AppOpsManager::class.java)
@@ -170,7 +170,8 @@ internal class FocusRepository(
      */
     fun recordStartupFocus(todoId: String, startedAt: Long, endedAt: Long): Boolean {
         if (todoId.isBlank() || startedAt <= 0L) return false
-        val id = "startup-focus:${todoId.trim()}:$startedAt"
+        val safeTodoId = todoId.trim().replace(Regex("[^\\w.:-]"), "_").take(80)
+        val id = "focus-start-5m:$safeTodoId:$startedAt"
         var recorded = false
         mutate { b, now ->
             if (b.data.sessions.any { it.id == id }) return@mutate b
@@ -210,23 +211,22 @@ internal class FocusRepository(
         val stableRedemptionId = redemptionId.trim().ifBlank { nowMs.toString() }
         val sourceKey = catalogRewardSourceKey(item.id, stableRedemptionId)
         val alreadyRedeemed = rewards.data.value.activeLedger().any { it.sourceKey == sourceKey }
-        val duration = item.durationMinutes.coerceIn(1, 24 * 60)
+        val duration = if (item.globalUnlock && item.durationMinutes > 0) item.durationMinutes.coerceIn(1, 24 * 60) else 0
         val startsAt = maxOf(nowMs, state.value.data.settings.peaceUntil)
-        val expiresAt = startsAt + duration.toLong() * MINUTE
+        val expiresAt = if (duration > 0) startsAt + duration.toLong() * MINUTE else 0L
         val redeemed = rewards.redeemReward(
             item.id,
             dayKey,
             nowMs,
             entitlementStartAt = startsAt,
-            entitlementExpiresAt = if (item.globalUnlock) expiresAt else null,
+            entitlementExpiresAt = if (duration > 0) expiresAt else null,
             redemptionId = stableRedemptionId,
         )
-        if (redeemed.isFailure || !item.globalUnlock || item.durationMinutes <= 0 || alreadyRedeemed) return redeemed
+        if (redeemed.isFailure || duration <= 0 || alreadyRedeemed) return redeemed
         mutate { b, now ->
             val at = maxOf(now, nowMs)
             b.copy(data = b.data.copy(settings = b.data.settings.withPeaceExtended(at, duration)))
         }
-        customUnlockPrefs.edit().putLong(sourceKey, nowMs).apply()
         reminders?.clearGuard()
         return redeemed
     }
@@ -296,11 +296,17 @@ internal class FocusRepository(
         nowMs: Long = System.currentTimeMillis(),
     ): Result<com.self.phonetodo.model.RewardLedgerEntry> {
         val dayKey = nowMs.local(ZoneId.systemDefault()).toLocalDate().toString()
-        val sourceKey = customRewardSourceKey(title, dayKey)
-        val alreadyRedeemed = rewards.data.value.activeLedger().any { it.sourceKey == sourceKey }
-        val duration = durationMinutes.coerceIn(1, 24 * 60)
+        val cleanTitle = title.trim()
+        val sourceKey = customRewardSourceKey(cleanTitle, dayKey)
+        val alreadyRedeemed = rewards.data.value.activeLedger().any {
+            it.sourceKey == sourceKey ||
+                (it.kind == com.self.phonetodo.model.RewardLedgerKind.REDEEM &&
+                    it.dayKey == dayKey && it.title == cleanTitle &&
+                    it.sourceKey?.startsWith("custom-reward:") == true)
+        }
+        val duration = if (globalUnlock && durationMinutes > 0) durationMinutes.coerceIn(1, 24 * 60) else 0
         val startsAt = maxOf(nowMs, state.value.data.settings.peaceUntil)
-        val expiresAt = startsAt + duration.toLong() * MINUTE
+        val expiresAt = if (duration > 0) startsAt + duration.toLong() * MINUTE else 0L
         val redeemed = rewards.redeemCustomReward(
             title = title,
             cost = cost,
@@ -310,27 +316,28 @@ internal class FocusRepository(
             idempotencyKey = idempotencyKey,
             nowMs = nowMs,
             entitlementStartAt = startsAt,
-            entitlementExpiresAt = if (globalUnlock) expiresAt else null,
+            entitlementExpiresAt = if (duration > 0) expiresAt else null,
         )
-        if (redeemed.isFailure || !globalUnlock) return redeemed
-        if (alreadyRedeemed || customUnlockPrefs.contains(sourceKey)) return redeemed
+        if (redeemed.isFailure || duration <= 0 || alreadyRedeemed) return redeemed
         mutate { b, now ->
             val at = maxOf(now, nowMs)
             b.copy(data = b.data.copy(settings = b.data.settings.withPeaceExtended(at, duration)))
         }
-        customUnlockPrefs.edit().putLong(sourceKey, nowMs).apply()
         reminders?.clearGuard()
         return redeemed
     }
 
     /** Replays active shared entitlement details after restart, disk merge, or cloud sync. */
     @Synchronized internal fun reconcileRewardEntitlements(nowMs: Long) {
-        val maxUntil = activeRewardEntitlementUntil(rewards.data.value, nowMs)
-        if (maxUntil <= 0L) return
-        if (state.value.data.settings.peaceUntil >= maxUntil) return
+        val current = state.value.data.settings.peaceUntil
+        val endedAt = state.value.data.settings.peaceEndedAt ?: 0L
+        val maxUntil = activeRewardEntitlementUntil(rewards.data.value, nowMs, endedAt)
+        val nextUntil = if (maxUntil > nowMs) maxOf(maxUntil, if (current > nowMs) current else 0L)
+        else if (current > nowMs) current else 0L
+        if (nextUntil == current) return
         mutate { b, now ->
             b.copy(data = b.data.copy(settings = b.data.settings.copy(
-                peaceUntil = maxUntil,
+                peaceUntil = nextUntil,
                 updatedAt = maxOf(now, b.data.settings.updatedAt + 1),
             )))
         }

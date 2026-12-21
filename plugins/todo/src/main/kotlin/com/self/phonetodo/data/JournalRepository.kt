@@ -306,7 +306,7 @@ class JournalRepository internal constructor(private val dataDir: File) {
             if (parsedDay.isAfter(today)) return null
         }
         val cleanAnswer = answer.trim().lowercase()
-        if (cleanAnswer !in setOf("yes", "no", "skip")) return null
+        if (cleanAnswer !in setOf("yes", "no", "skip", "draft")) return null
         val id = "daily-thought:$day"
         var saved: JournalEntry? = null
         mutate { cur ->

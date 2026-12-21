@@ -162,15 +162,7 @@ fun SettingsScreen(
                 )
                 HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
                 val goal = state.fitnessGoal
-                val goalSummary = buildString {
-                    when (goal.resolvedExerciseType()) {
-                        FitnessExerciseType.BOTH -> append("有氧 ${goal.weeklyAerobicMinutes} 分钟 · 力量 ${goal.weeklyStrengthSessions} 次")
-                        FitnessExerciseType.AEROBIC -> append("有氧 ${goal.weeklyAerobicMinutes} 分钟")
-                        FitnessExerciseType.STRENGTH -> append("力量 ${goal.weeklyStrengthSessions} 次")
-                    }
-                    if (goal.weeklyRewardEnabled) append(" · 达标 +${goal.weeklyRewardPoints} 分")
-                    else append(" · 未开自动加分")
-                }
+                val goalSummary = "${goal.weeklyAerobicMinutes} 分钟 / 周"
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,

@@ -110,8 +110,9 @@ val DEFAULT_EXERCISE_TIERS: List<ExerciseTier> = listOf(
 fun normalizeExerciseTiers(tiers: List<ExerciseTier>): List<ExerciseTier> {
     val byMin = linkedMapOf<Int, Int>()
     for (row in tiers) {
-        if (row.minutes !in 1..1440 || row.points !in 1..MAX_POINTS_RULE_POINTS) continue
-        byMin[row.minutes] = row.points
+        val m = row.minutes.coerceIn(1, 1440)
+        val p = row.points.coerceIn(1, MAX_POINTS_RULE_POINTS)
+        byMin[m] = p
     }
     return byMin.entries.sortedBy { it.key }.take(12).map { ExerciseTier(it.key, it.value) }
 }
@@ -176,7 +177,7 @@ data class FitnessGoalSettings(
             weeklyAerobicIdealMinutes = weeklyAerobicIdealMinutes.coerceIn(aeroTarget, MAX_WEEKLY_AEROBIC_MINUTES),
             weeklyStrengthIdealSessions = weeklyStrengthIdealSessions.coerceIn(strengthTarget, MAX_WEEKLY_STRENGTH_SESSIONS),
             weeklyRewardPoints = weeklyRewardPoints.coerceIn(0, MAX_WEEKLY_FITNESS_REWARD_POINTS),
-            rewardStartWeek = rewardStartWeek?.takeIf { Regex("""^\d{4}-W\d{2}$""").matches(it) },
+            rewardStartWeek = rewardStartWeek?.takeIf { Regex("""^\d{4}-W(0[1-9]|[1-4]\d|5[0-3])$""").matches(it) },
             updatedAt = updatedAt.coerceAtLeast(0L),
             dailyTiers = cleanTiers,
             dailyRateEnabled = dailyRateEnabled,

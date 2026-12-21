@@ -13,9 +13,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.self.phonetodo.data.DietGuideRepository
-import com.self.phonetodo.data.MealRepository
-import com.self.phonetodo.data.newDietId
+import com.self.phonetodo.coordinators.DietGuideActions
+import com.self.phonetodo.coordinators.MealActions
+import com.self.phonetodo.coordinators.MealMediaPort
 import com.self.phonetodo.domain.*
 import com.self.phonetodo.model.*
 import com.self.phonetodo.ui.components.TodoPageLayout
@@ -23,7 +23,8 @@ import java.time.ZonedDateTime
 
 internal class DietWorkspace(
     val library: DietLibrary,
-    val repo: DietGuideRepository,
+    val repo: DietGuideActions,
+    val mediaPort: MealMediaPort,
     val now: ZonedDateTime,
     val open: (String) -> Unit,
     val close: () -> Unit,
@@ -43,11 +44,11 @@ internal class DietWorkspace(
 
 @Composable
 internal fun rememberDietWorkspace(
-    guide: DietGuideData, repo: DietGuideRepository,
+    guide: DietGuideData, repo: DietGuideActions, mediaPort: MealMediaPort,
     now: ZonedDateTime, stack: MutableState<List<String>>, copy: (String) -> Unit, media: (Boolean?) -> Unit,
 ): DietWorkspace {
     val ctx = LocalContext.current
-    return DietWorkspace(remember(guide) { DietLibrary(guide) }, repo, now,
+    return DietWorkspace(remember(guide) { DietLibrary(guide) }, repo, mediaPort, now,
         open = { if (stack.value.lastOrNull() != it) stack.value = stack.value + it },
         close = { stack.value = stack.value.dropLast(1) }, copy = copy, media = media,
         message = { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() })
@@ -55,7 +56,7 @@ internal fun rememberDietWorkspace(
 
 @Composable
 internal fun DietOverlays(
-    ui: DietWorkspace, stack: MutableState<List<String>>, meals: MealRepository, date: String,
+    ui: DietWorkspace, stack: MutableState<List<String>>, meals: MealActions, date: String,
     capturedAt: (String) -> Long, recorded: (String) -> Unit,
 ) {
     val route = stack.value.lastOrNull() ?: return
@@ -76,7 +77,17 @@ internal fun DietOverlays(
                 recorded(it)
             }
             destination == "edit-recipe" && (id.isEmpty() || recipe != null) ->
-                RecipeEditor(ui, remember { recipe ?: DietRecipe(newDietId("rcp"), "") })
+                RecipeEditor(
+                    ui,
+                    remember {
+                        recipe ?: DietRecipe(
+                            id = newDietId("rcp"),
+                            name = "",
+                            mealTags = listOf("lunch", "dinner"),
+                            safety = "caution",
+                        )
+                    },
+                )
             destination.startsWith("edit-") && destination.removePrefix("edit-") in listOf("ingredient", "seasoning", "minefield") &&
                 (id.isEmpty() || item != null) -> ItemEditor(ui, remember {
                 val kind = destination.removePrefix("edit-")

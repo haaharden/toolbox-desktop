@@ -65,8 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.self.phonetodo.data.JournalRepository
-import com.self.phonetodo.data.RewardRepository
+import com.self.phonetodo.coordinators.ReflectionActions
 import com.self.phonetodo.domain.AlarmDelivery
 import com.self.phonetodo.domain.DailyCheckinDraftOverride
 import com.self.phonetodo.domain.effectiveReflectionReminderTime
@@ -365,8 +364,7 @@ internal fun ReflectionInput(
 
 @Composable
 internal fun ReflectionsScreen(
-    repository: JournalRepository,
-    rewards: RewardRepository,
+    actions: ReflectionActions,
     todayKey: String,
     requestedDay: String?,
     onDayConsumed: () -> Unit,
@@ -379,15 +377,15 @@ internal fun ReflectionsScreen(
     focusSummary: @Composable (String) -> Unit = {},
     setTime: (String?) -> Unit,
     onSaveDailyCheckin: (day: String, breathSeverity: Int?, aerobicMinutes: Int?, anaerobicMinutes: Int?, exerciseItems: String, strengthDone: Boolean?, markCompleted: Boolean) -> Unit = { day, breath, aerobic, anaerobic, items, strength, markCompleted ->
-        repository.saveDailyCheckinWithExercise(day, breath, aerobic, anaerobic, items, strength, markCompleted)
+        actions.saveDailyCheckinWithExercise(day, breath, aerobic, anaerobic, items, strength, markCompleted)
     },
     onSnoozeReminder: () -> Unit = {},
     thoughtProgressedToday: Boolean = false,
     thoughtProgressSummary: String = "推进思考栏内容",
     onOpenThoughts: (() -> Unit)? = null,
 ) {
-    val data by repository.data.collectAsState()
-    val rewardState by rewards.data.collectAsState()
+    val data by actions.data.collectAsState()
+    val rewardState by actions.rewards.collectAsState()
     val dailyThoughtEntry = data.activeEntries().firstOrNull { it.id == "daily-thought:$todayKey" }
     ReflectionsScreenContent(
         data = data,
@@ -398,15 +396,14 @@ internal fun ReflectionsScreen(
         thoughtProgressSummary = if (thoughtProgressedToday) thoughtProgressSummary else dailyThoughtEntry?.title.orEmpty().ifBlank { "推进思考栏内容" },
         onOpenThoughts = onOpenThoughts,
         onSaveDailyThought = { answer ->
-            repository.saveDailyThought(
+            actions.saveDailyThought(
                 day = todayKey,
                 question = if (thoughtProgressedToday) thoughtProgressSummary else dailyThoughtEntry?.title.orEmpty().ifBlank { "推进思考栏内容" },
                 answer = answer,
-                rewards = rewards,
             )
         },
         onSaveFitnessGoal = { type, aero, strength, rewardEnabled, rewardPoints ->
-            rewards.saveFitnessGoalSettings(
+            actions.saveFitnessGoalSettings(
                 exerciseType = type,
                 weeklyAerobicMinutes = aero,
                 weeklyStrengthSessions = strength,
@@ -414,7 +411,6 @@ internal fun ReflectionsScreen(
                 weeklyRewardPoints = rewardPoints,
                 todayKey = todayKey,
             )
-            rewards.settleCompletedFitnessWeeks(data.dailyCheckins, todayKey)
         },
         todayKey = todayKey,
         requestedDay = requestedDay,
@@ -428,20 +424,19 @@ internal fun ReflectionsScreen(
         setTime = setTime,
         focusSummary = focusSummary,
         onSaveReflection = { topicId, day, content ->
-            check(repository.saveReflection(
+            check(actions.saveReflection(
                 topicId = topicId,
                 day = day,
                 content = content,
-                rewards = rewards,
                 markDraftCheckin = day == todayKey,
             ))
         },
-        onSaveTomorrowPlan = { day, text -> repository.saveTomorrowPlan(day, text, rewards) },
+        onSaveTomorrowPlan = { day, text -> actions.saveTomorrowPlan(day, text) },
         onSaveDailyCheckin = onSaveDailyCheckin,
         onSnoozeReminder = onSnoozeReminder,
-        onAddTopic = { draft -> repository.saveTopic(draft) },
+        onAddTopic = { draft -> actions.saveTopic(draft) },
         onUpdateTopic = { initial, name, prompt, points ->
-            repository.updateTopic(initial.id) { current ->
+            actions.updateTopic(initial.id) { current ->
                 current.copy(
                     name = editedField(initial.name, name.trim(), current.name),
                     prompt = editedField(initial.prompt, prompt.trim(), current.prompt),
@@ -450,10 +445,10 @@ internal fun ReflectionsScreen(
             }
         },
         onToggleArchiveTopic = { topic ->
-            repository.updateTopic(topic.id) { current -> current.copy(archived = !topic.archived) }
+            actions.updateTopic(topic.id) { current -> current.copy(archived = !topic.archived) }
         },
-        onDeleteTopic = { topicId -> repository.deleteTopic(topicId) },
-        onOrderTopics = { ids -> repository.orderTopics(ids) },
+        onDeleteTopic = { topicId -> actions.deleteTopic(topicId) },
+        onOrderTopics = { ids -> actions.orderTopics(ids) },
     )
 }
 
@@ -937,6 +932,12 @@ internal fun ReflectionsScreenContent(
                         coroutineScope.launch {
                             listState.animateScrollToItem(firstTopicIndex)
                         }
+                    }
+                } else null,
+                onSkipTopicsComplete = if (isToday && !isDayCompleted && !canCompleteTopics && missingTopicNotice != null) {
+                    {
+                        missingTopicNotice = null
+                        submit(true)
                     }
                 } else null,
                 onEditFitnessGoal = { showFitnessGoalDialog = true },

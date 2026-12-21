@@ -154,6 +154,8 @@ class ParityAndDurabilityTests {
             }
         )
         for (id in listOf("rule_penalty_fingers", "rule_penalty_posture")) {
+            assertFalse(expected.rules.first { it.id == id }.enabled)
+            rewards.toggleRuleEnabled(id, true)
             val entry = rewards.triggerManualRule(id, "2026-12-05").getOrThrow()
             assertEquals(-5, entry.pointsDelta)
             assertEquals(RewardLedgerKind.ADJUST, entry.kind)

@@ -228,7 +228,7 @@ internal fun isReflectionCompleted(journals: JournalData, key: String): Boolean 
         return activeCheckin.completedAt != null
     }
     val activeTopics = journals.reflectionTopics.filter { !it.archived && it.deletedAt == null }
-    val todayEntries = journals.activeEntries().filter { it.dateKey == key && it.content.isNotBlank() }
+    val todayEntries = journals.activeEntries().filter { it.dateKey == key && it.id != "daily-thought:$key" && it.content.isNotBlank() }
     return if (activeTopics.isEmpty()) {
         todayEntries.isNotEmpty()
     } else {

@@ -4,10 +4,12 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import java.security.MessageDigest
 
+private const val MAX_SAFE_JSON_INTEGER = 9_007_199_254_740_991L
 private val ENTITY_ID_REGEX = Regex("""^[a-zA-Z0-9_-]{1,64}$""")
 private val ENTITY_KIND_REGEX = Regex("""^[a-z][a-z0-9_]{0,31}$""")
 private val WHITESPACE_REGEX = Regex("""\s+""")
 
+fun isSafeJsonInteger(value: Long): Boolean = value in -MAX_SAFE_JSON_INTEGER..MAX_SAFE_JSON_INTEGER
 fun isValidEntityId(id: String): Boolean = ENTITY_ID_REGEX.matches(id)
 fun isValidEntityKind(kind: String): Boolean = ENTITY_KIND_REGEX.matches(kind)
 
@@ -32,6 +34,8 @@ data class EntityLink(
         require(isValidEntityKind(toKind)) { "Invalid link toKind: $toKind" }
         require(isValidEntityId(toId)) { "Invalid link toId: $toId" }
         require(isValidEntityKind(rel)) { "Invalid link rel: $rel" }
+        require(isSafeJsonInteger(createdAt) && isSafeJsonInteger(updatedAt)) { "Invalid link timestamps" }
+        require(deletedAt == null || isSafeJsonInteger(deletedAt)) { "Invalid link deletedAt" }
         return copy(note = note.replace("\r\n", "\n").replace("\r", "\n").trim())
     }
 }

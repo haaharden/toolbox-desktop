@@ -1,5 +1,9 @@
 package com.self.phonetodo.focus
 
+import com.self.phonetodo.ui.focus.Span
+import com.self.phonetodo.ui.focus.compareUsage
+import com.self.phonetodo.ui.focus.status
+
 import com.self.phonetodo.domain.focus.*
 import com.self.phonetodo.data.PointEvent
 import com.self.phonetodo.data.RewardRepository

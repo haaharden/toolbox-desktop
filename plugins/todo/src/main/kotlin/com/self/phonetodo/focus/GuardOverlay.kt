@@ -189,6 +189,17 @@ internal class GuardOverlay(
                 })
             }
             actions.addView(peaceRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(3) })
+            actions.button("查看完整奖励目录或自定义奖励", paper, secondary) {
+                finish()
+                runCatching {
+                    val launch = app.packageManager.getLaunchIntentForPackage(app.packageName)
+                        ?.apply {
+                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            putExtra("open_tab", "rewards")
+                        }
+                    if (launch != null) app.startActivity(launch)
+                }
+            }.textSize = 13f
             actions.button("紧急暂停 ${EMERGENCY_PAUSE_MINUTES} 分钟", paper, secondary) {
                 finish()
                 repo.preferences { it.copy(pausedUntil = emergencyPauseUntil(System.currentTimeMillis())) }

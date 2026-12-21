@@ -58,7 +58,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.self.phonetodo.data.TodoRepository
+import com.self.phonetodo.coordinators.PlanActions
 import com.self.phonetodo.domain.PlanMove
 import com.self.phonetodo.domain.PlanMoveUndo
 import com.self.phonetodo.domain.personalPlanIds
@@ -151,7 +151,7 @@ private fun periodFocusForStage(stageFocus: StageFocus, stageKey: String): Strin
 
 @Composable
 internal fun PlanScreen(
-    repository: TodoRepository,
+    actions: PlanActions,
     data: TodoData,
     quickDraft: androidx.compose.runtime.MutableState<String> = remember { mutableStateOf("") },
     expandSubplansByDefault: Boolean = false,
@@ -173,36 +173,36 @@ internal fun PlanScreen(
         openCreateTrigger = openCreateTrigger,
         bottomPadding = bottomPadding,
         selectedCategoryId = selectedCategoryId,
-        onToggleDone = repository::togglePlanDone,
+        onToggleDone = actions::togglePlanDone,
         onSendToToday = send,
-        onMove = repository::movePlan,
-        onUndo = repository::undoPlanMove,
+        onMove = actions::movePlan,
+        onUndo = actions::undoPlanMove,
         onOpenPlanEditor = onOpenPlanEditor,
         onRequestDeletePlan = onRequestDeletePlan,
-        onSavePeriodFocus = { stage, text -> repository.updatePeriodFocus(stage, text) },
+        onSavePeriodFocus = { stage, text -> actions.updatePeriodFocus(stage, text) },
         onPinTheme = { theme, key ->
             val roots = laneOf(visiblePlans, key).roots
             if (!theme.pinned) {
                 roots.filter { it.isTheme && it.pinned }.forEach { old ->
-                    repository.updatePlan(old.id) { it.copy(pinned = false) }
+                    actions.updatePlan(old.id) { it.copy(pinned = false) }
                 }
                 val first = roots.firstOrNull()?.id
                 if (first != null && first != theme.id) {
-                    repository.movePlan(PlanMove(theme.id, key.stage, key.stage, beforeId = first))
+                    actions.movePlan(PlanMove(theme.id, key.stage, key.stage, beforeId = first))
                 }
             }
-            repository.updatePlan(theme.id) { it.copy(pinned = !theme.pinned) }
+            actions.updatePlan(theme.id) { it.copy(pinned = !theme.pinned) }
         },
         onDeleteThemeSafely = { theme ->
             // Protect everything except the chosen theme, including hidden and independently placed branches.
-            repository.deletePlan(theme.id, preserveChildren = true)
+            actions.deletePlan(theme.id, preserveChildren = true)
             if (selectedCategoryId == theme.id) onSelectCategory(null)
         },
         onMountPlan = { planId, stage, weight ->
-            repository.updatePlan(planId) { it.copy(stage = stage, weight = weight ?: it.weight ?: "secondary") }
+            actions.updatePlan(planId) { it.copy(stage = stage, weight = weight ?: it.weight ?: "secondary") }
         },
         onQuickAddDraft = { title, parentId ->
-            repository.addPlan(
+            actions.addPlan(
                 title = title, parentId = parentId, stage = null, weight = "secondary",
             )
         },
@@ -302,6 +302,14 @@ internal fun PlanScreenContent(
                         )
                         val detail = focus.substringAfter(" —— ", "")
                         if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        val activeNowCount = current.count { !it.isCompleted() }
+                        if (activeNowCount > 5) {
+                            Text(
+                                text = "当前主线进行中 $activeNowCount 项，建议聚焦 3–5 项",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.error,
+                            )
+                        }
                     }
                 }
             },

@@ -37,7 +37,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.self.phonetodo.data.UsageRepository
+import com.self.phonetodo.domain.formatDurationShort
 import com.self.phonetodo.model.AppSettings
 import com.self.phonetodo.model.DailyTrendPoint
 import com.self.phonetodo.model.HourlyUsage
@@ -143,7 +143,7 @@ fun StatsScreen(
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = UsageRepository.formatDurationShort(overview.todayScreenMillis),
+                            text = formatDurationShort(overview.todayScreenMillis),
                             style = MaterialTheme.typography.displayMedium,
                             color = if (warnTime) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onBackground,
                         )
@@ -154,7 +154,7 @@ fun StatsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
-                            text = "最长连续 ${UsageRepository.formatDurationShort(overview.longestSessionMillis)}",
+                            text = "最长连续 ${formatDurationShort(overview.longestSessionMillis)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                         )
@@ -310,7 +310,7 @@ fun StatsScreen(
                                             )
                                             Spacer(Modifier.width(12.dp))
                                             Text(
-                                                text = UsageRepository.formatDurationShort(app.foregroundMillis),
+                                                text = formatDurationShort(app.foregroundMillis),
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = MaterialTheme.colorScheme.primary,
                                             )

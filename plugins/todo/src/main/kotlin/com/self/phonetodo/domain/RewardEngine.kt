@@ -61,7 +61,11 @@ object RewardEngine {
     }
 
     fun disableLegacyAutoRules(data: RewardData, now: Long): RewardData = data.copy(rules = data.rules.map { rule ->
-        if (rule.deletedAt == null && rule.enabled && rule.triggerKind in setOf(RewardTriggerKind.TODO_COMPLETE, RewardTriggerKind.HABIT_CHECKIN, RewardTriggerKind.PLAN_COMPLETE)) {
+        if (rule.deletedAt == null && rule.enabled && (
+                rule.triggerKind in setOf(RewardTriggerKind.TODO_COMPLETE, RewardTriggerKind.HABIT_CHECKIN, RewardTriggerKind.PLAN_COMPLETE) ||
+                    rule.id in setOf("rule_penalty_fingers", "rule_penalty_posture")
+                )
+        ) {
             rule.copy(enabled = false, updatedAt = monotonicTs(now, rule.effectiveTs()))
         } else rule
     })
@@ -105,7 +109,7 @@ object RewardEngine {
             name = "今日学习 25 分钟",
             points = 20,
             triggerKind = RewardTriggerKind.MANUAL_ACTION,
-            dailyLimit = 6,
+            dailyLimit = null,
             iconKey = "study",
             createdAt = 1L,
         ),
@@ -114,7 +118,7 @@ object RewardEngine {
             name = "克服拖延启动 5 分钟",
             points = 10,
             triggerKind = RewardTriggerKind.MANUAL_ACTION,
-            dailyLimit = 5,
+            dailyLimit = null,
             iconKey = "bolt",
             createdAt = 2L,
         ),
@@ -123,7 +127,7 @@ object RewardEngine {
             name = "运动 / 活动身体",
             points = 20,
             triggerKind = RewardTriggerKind.MANUAL_ACTION,
-            dailyLimit = 2,
+            dailyLimit = null,
             iconKey = "fitness",
             createdAt = 3L,
         ),
@@ -132,21 +136,12 @@ object RewardEngine {
             name = "按时放下手机",
             points = 15,
             triggerKind = RewardTriggerKind.MANUAL_ACTION,
-            dailyLimit = 2,
+            dailyLimit = null,
             iconKey = "phone",
             createdAt = 4L,
         ),
-        RewardRule(
-            id = "rule_manual_stop_sedentary",
-            name = "停止久坐",
-            points = 5,
-            triggerKind = RewardTriggerKind.MANUAL_ACTION,
-            dailyLimit = 4,
-            iconKey = "fitness",
-            createdAt = 5L,
-        ),
-        RewardRule("rule_penalty_fingers", "咬手指", -5, RewardTriggerKind.MANUAL_ACTION, iconKey = "alert", createdAt = 1L),
-        RewardRule("rule_penalty_posture", "二郎腿", -5, RewardTriggerKind.MANUAL_ACTION, iconKey = "alert", createdAt = 1L),
+        RewardRule("rule_penalty_fingers", "咬手指", -5, RewardTriggerKind.MANUAL_ACTION, enabled = false, iconKey = "alert", createdAt = 1L),
+        RewardRule("rule_penalty_posture", "二郎腿", -5, RewardTriggerKind.MANUAL_ACTION, enabled = false, iconKey = "alert", createdAt = 1L),
         // Phone discipline rules
         RewardRule(
             id = "rule_usage_unlocks_25",
@@ -232,22 +227,7 @@ object RewardEngine {
             globalUnlock = true,
             durationMinutes = 30,
         ),
-        RewardItem(
-            id = "reward_movie_long_rest",
-            name = "电影 / 长休息",
-            cost = 150,
-            note = "安排一场完整的电影或长休息",
-            iconKey = "video",
-        ),
-        RewardItem(
-            id = "reward_project_material",
-            name = "项目材料 / 学习资源",
-            cost = 100,
-            note = "购买或解锁有助于项目推进的资源",
-            iconKey = "study",
-        ),
-        // Windows item 191 catalog IDs and entitlement fields. Keep the
-        // pre-existing Android IDs above for old ledgers and user edits.
+        // Canonical shared catalog IDs and entitlement fields (9 items matching Windows).
         RewardItem(
             id = "reward_short_video",
             name = "短时视频 / 安心玩",

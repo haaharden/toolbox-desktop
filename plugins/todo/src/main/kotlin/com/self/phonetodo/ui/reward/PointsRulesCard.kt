@@ -385,7 +385,7 @@ internal fun UnifiedPointsRulesCard(
                                 enabled = checked,
                                 color = gold,
                                 onValueChange = { raw ->
-                                    val digits = raw.filter(Char::isDigit).take(4)
+                                    val digits = raw.filter(Char::isDigit).take(5)
                                     errorText = null
                                     when (rowId) {
                                         RuleRowId.MEAL -> mealPts = digits
@@ -470,7 +470,7 @@ internal fun UnifiedPointsRulesCard(
                                 enabled = checked,
                                 color = gold,
                                 onValueChange = { raw ->
-                                    val digits = raw.filter(Char::isDigit).take(4)
+                                    val digits = raw.filter(Char::isDigit).take(5)
                                     errorText = null
                                     if (isDaily) dailyUnitPts = digits else anaerobicPts = digits
                                 },
@@ -519,25 +519,25 @@ internal fun UnifiedPointsRulesCard(
                             label = "启动 5 分钟 · 每日次数",
                             value = start5mLim,
                             unit = "次",
-                            onValueChange = { start5mLim = it.filter(Char::isDigit).take(3); errorText = null },
+                            onValueChange = { start5mLim = it.filter(Char::isDigit).take(4); errorText = null },
                         )
                         MoreConditionRow(
                             label = "明天计划 · 每日次数",
                             value = tomorrowLim,
                             unit = "次",
-                            onValueChange = { tomorrowLim = it.filter(Char::isDigit).take(3); errorText = null },
+                            onValueChange = { tomorrowLim = it.filter(Char::isDigit).take(4); errorText = null },
                         )
                         MoreConditionRow(
                             label = "主动结束刷屏 · 每日次数",
                             value = scrollLim,
                             unit = "次",
-                            onValueChange = { scrollLim = it.filter(Char::isDigit).take(3); errorText = null },
+                            onValueChange = { scrollLim = it.filter(Char::isDigit).take(4); errorText = null },
                         )
                         MoreConditionRow(
                             label = "分心后回到任务 · 每日次数",
                             value = returnLim,
                             unit = "次",
-                            onValueChange = { returnLim = it.filter(Char::isDigit).take(3); errorText = null },
+                            onValueChange = { returnLim = it.filter(Char::isDigit).take(4); errorText = null },
                         )
                     }
                 }

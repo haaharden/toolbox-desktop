@@ -16,8 +16,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
-import com.self.phonetodo.data.MealImageProcessor
-import com.self.phonetodo.data.MealRepository
+import com.self.phonetodo.coordinators.MealActions
 import com.self.phonetodo.domain.mealNote
 import com.self.phonetodo.model.DietRecipe
 import com.self.phonetodo.model.MealType
@@ -32,7 +31,7 @@ import java.util.UUID
 
 @Composable
 internal fun RecipeMealSheet(
-    ui: DietWorkspace, recipe: DietRecipe, meals: MealRepository, initialDate: String, initialType: MealType,
+    ui: DietWorkspace, recipe: DietRecipe, meals: MealActions, initialDate: String, initialType: MealType,
     capturedAt: (String) -> Long, saved: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -46,7 +45,7 @@ internal fun RecipeMealSheet(
     val photoFile = remember(id) { File(ctx.cacheDir, "draft-$id.jpg") }
     var revision by rememberSaveable { mutableIntStateOf(0) }
     val photo by produceState<Bitmap?>(null, revision) {
-        value = if (revision == 0) null else withContext(Dispatchers.IO) { MealImageProcessor.decodeThumbnail(photoFile) }
+        value = if (revision == 0) null else withContext(Dispatchers.IO) { ui.mediaPort.decodeThumbnail(photoFile) }
     }
     fun cleanup() {
         cameraFile.delete()
@@ -58,7 +57,7 @@ internal fun RecipeMealSheet(
             val success = withContext(Dispatchers.IO) {
                 runCatching {
                     val image = compress().getOrThrow()
-                    com.self.phonetodo.data.replaceDurably(photoFile, image)
+                    ui.mediaPort.saveDraft(photoFile, image)
                 }.isSuccess.also { cameraFile.delete() }
             }
             if (success) revision++ else ui.message("照片处理失败，请重新选择。")
@@ -67,11 +66,11 @@ internal fun RecipeMealSheet(
     }
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         ui.media(null)
-        if (uri != null) attach { MealImageProcessor.compressUri(ctx, uri) }
+        if (uri != null) attach { ui.mediaPort.compressUri(ctx, uri) }
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         ui.media(null)
-        if (ok) attach { MealImageProcessor.compressFile(cameraFile) } else cameraFile.delete()
+        if (ok) attach { ui.mediaPort.compressFile(cameraFile) } else cameraFile.delete()
     }
     fun confirm() {
         if (busy) return

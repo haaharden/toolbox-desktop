@@ -45,10 +45,12 @@ data class WeeklyExerciseProgress(
     /** Unified weekly movement total. Legacy aerobic/strength fields remain for sync compatibility. */
     val totalMinutes: Int = aerobicMinutes,
 ) {
-    val aerobicRemainingToTarget: Int get() = (aerobicTargetMinutes - aerobicMinutes).coerceAtLeast(0)
-    val aerobicRemainingToIdeal: Int get() = (aerobicIdealMinutes - aerobicMinutes).coerceAtLeast(0)
-    val aerobicTargetMet: Boolean get() = aerobicTargetMinutes > 0 && aerobicMinutes >= aerobicTargetMinutes
-    val aerobicIdealMet: Boolean get() = aerobicIdealMinutes > 0 && aerobicMinutes >= aerobicIdealMinutes
+    val effectiveAerobicMinutes: Int
+        get() = if (exerciseType == FitnessExerciseType.AEROBIC && strengthTargetSessions == 0) totalMinutes else aerobicMinutes
+    val aerobicRemainingToTarget: Int get() = (aerobicTargetMinutes - effectiveAerobicMinutes).coerceAtLeast(0)
+    val aerobicRemainingToIdeal: Int get() = (aerobicIdealMinutes - effectiveAerobicMinutes).coerceAtLeast(0)
+    val aerobicTargetMet: Boolean get() = aerobicTargetMinutes > 0 && effectiveAerobicMinutes >= aerobicTargetMinutes
+    val aerobicIdealMet: Boolean get() = aerobicIdealMinutes > 0 && effectiveAerobicMinutes >= aerobicIdealMinutes
 
     val strengthRemainingToTarget: Int get() = (strengthTargetSessions - strengthSessions).coerceAtLeast(0)
     val strengthRemainingToIdeal: Int get() = (strengthIdealSessions - strengthSessions).coerceAtLeast(0)

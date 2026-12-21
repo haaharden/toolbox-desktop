@@ -29,7 +29,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.self.phonetodo.data.newDietId
+import com.self.phonetodo.domain.newDietId
 import com.self.phonetodo.domain.personalAmount
 import com.self.phonetodo.model.*
 import com.self.phonetodo.ui.components.TodoPageLayout

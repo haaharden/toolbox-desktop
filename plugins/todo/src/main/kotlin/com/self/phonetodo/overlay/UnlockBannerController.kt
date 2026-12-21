@@ -23,6 +23,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.self.phonetodo.data.SettingsRepository
 import com.self.phonetodo.data.UsageRepository
+import com.self.phonetodo.domain.formatDurationShort
 import com.self.phonetodo.model.PhoneTodoComponentNames
 import com.self.phonetodo.model.AppSettings
 import java.time.LocalTime
@@ -71,7 +72,7 @@ class UnlockBannerController(
         fun Int.dp(): Int = (this * dp).toInt()
 
         val unlocksDisplay = overview.todayUnlocks.coerceAtLeast(if (forcePreview) 1 else overview.todayUnlocks)
-        val timeStr = UsageRepository.formatDurationShort(overview.todayScreenMillis)
+        val timeStr = formatDurationShort(overview.todayScreenMillis)
         val warnUnlock = unlocksDisplay >= settings.dailyUnlockWarningThreshold
         val warnTime = (overview.todayScreenMillis / 60_000L) >= settings.dailyScreenMinutesWarningThreshold
         val accentColor = Color.parseColor(if (warnUnlock || warnTime) "#F0A93B" else "#3DB59E")

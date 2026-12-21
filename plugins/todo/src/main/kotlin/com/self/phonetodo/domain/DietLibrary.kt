@@ -47,12 +47,18 @@ internal class DietLibrary(val guide: DietGuideData) {
         if (!substitutes && recipe.name.trim().lowercase() in risks) add(recipe.name)
         recipe.materials().filter { it.substitute == substitutes }.forEach { part ->
             val item = itemFor(part)
-            val name = part.name.trim().lowercase()
-            if (name in risks || (item != null && risk(item)) || (item == null && (part.kind to name) in avoided)) {
+            val rawName = part.name.trim()
+            val name = rawName.lowercase()
+            val prefixHit = part.itemId.isEmpty() && (risks + avoided.filter { it.first == part.kind }.map { it.second }).any { bad ->
+                name.startsWith(bad) && rawName.drop(bad.length).firstOrNull()?.let { ch ->
+                    ch.isWhitespace() || ch.isDigit() || ch == '（' || ch == '('
+                } == true
+            }
+            if (name in risks || (item != null && risk(item)) || (item == null && (part.kind to name) in avoided) || prefixHit) {
                 add(item?.name ?: part.name)
             }
         }
-    }.distinct()
+    }.distinctBy { it.trim().lowercase() }
 
     fun availableRecipes(query: String, group: String?, favorites: Boolean, pantry: Set<String>): List<DietRecipe> =
         recipes.filter {

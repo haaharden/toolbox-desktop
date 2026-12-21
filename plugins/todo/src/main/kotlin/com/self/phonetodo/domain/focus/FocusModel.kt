@@ -70,10 +70,13 @@ internal data class Round(
     val longestSec: Int?, val focusOpens: Int?, val bedtimeMet: Boolean?,
     val hourlyFunSec: List<Int>?, val apps: List<AppTotal> = emptyList(),
 )
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable internal data class Goals(
     val updatedAt: Long = 0, val enabled: Boolean = true, val cap: Int = 60,
     val unlockGoal: Int? = null, val funGoalMin: Int? = null, val bedtimeGoal: Boolean = false,
     val guardEnabled: Boolean = false, val peaceUntil: Long = 0, val peaceCost: Int = 40,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val peaceEndedAt: Long? = null,
 ) {
     fun peaceActive(now: Long): Boolean = peaceUntil > now
     fun withGuardEnabled(enabled: Boolean, now: Long): Goals =
@@ -83,7 +86,7 @@ internal data class Round(
         return copy(peaceUntil = maxOf(now, peaceUntil) + duration, updatedAt = maxOf(now, updatedAt + 1))
     }
     fun withPeaceEnded(now: Long): Goals =
-        copy(peaceUntil = 0L, updatedAt = maxOf(now, updatedAt + 1))
+        copy(peaceUntil = 0L, peaceEndedAt = maxOf(now, peaceEndedAt ?: 0L), updatedAt = maxOf(now, updatedAt + 1))
 }
 @Serializable internal data class Review(
     val id: String, val inputHash: String, val summary: String, val suggestions: List<String>, val updatedAt: Long,
@@ -107,7 +110,7 @@ internal data class Round(
         require(settings.peaceUntil >= 0 && settings.peaceCost in 1..1000)
         require((settings.unlockGoal ?: 0) >= 0 && (settings.funGoalMin ?: 0) >= 0)
         sessions.forEach {
-            require(it.id.isNotBlank() && it.opId.isNotBlank() && it.revision in 1 until Int.MAX_VALUE)
+            require(it.id.isNotBlank() && it.opId.isNotBlank() && it.revision in 1..Int.MAX_VALUE)
             require(it.kind == "focus" || it.resting && !it.restrict && it.minutes == 5 && it.endsAt - it.startedAt == 5 * MINUTE)
             require(it.startedAt > 0 && it.endsAt - it.startedAt in 1..LIMIT && it.updatedAt >= it.startedAt)
             require(it.minutes == null && it.endsAt == it.startedAt + LIMIT || it.minutes in 1..720)

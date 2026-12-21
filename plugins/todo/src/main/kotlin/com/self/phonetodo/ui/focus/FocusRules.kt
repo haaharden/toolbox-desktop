@@ -1,4 +1,6 @@
-package com.self.phonetodo.focus
+package com.self.phonetodo.ui.focus
+
+import com.self.phonetodo.focus.*
 
 import android.content.Intent
 import android.net.Uri
@@ -18,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.self.phonetodo.data.label
 import com.self.phonetodo.domain.focus.*
 import com.self.phonetodo.ui.components.InfoHintButton
 import com.self.phonetodo.ui.theme.WarmStudioAlertDialog
@@ -134,7 +135,7 @@ import kotlinx.coroutines.withContext
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                app.label(pkg) ?: "未安装",
+                                repo.appLabel(pkg) ?: "未安装",
                                 style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -198,7 +199,7 @@ import kotlinx.coroutines.withContext
     }
     target?.let { pkg ->
         AppRuleDialog(
-            app.label(pkg) ?: "应用", p.rules[pkg] ?: AppRule(), app.eligible(pkg),
+            repo.appLabel(pkg) ?: "应用", p.rules[pkg] ?: AppRule(), app.eligible(pkg),
             close = { target = null },
         ) { value ->
             repo.preferences { it.copy(rules = if (value == null) it.rules - pkg else it.rules + (pkg to value)) }
@@ -387,7 +388,10 @@ private fun inputTime(v: String) = runCatching { LocalTime.parse(v).toSecondOfDa
 
 @Composable private fun GoalPanel(repo: FocusRepository, book: FocusBook) {
     val goals = book.data.settings
-    val days = book.phoneDays().filter { it.closed(System.currentTimeMillis()) && it.unlocks != null && it.funSec != null }.take(7)
+    val days = book.phoneDays()
+        .filter { it.closed(System.currentTimeMillis()) && it.unlocks != null && it.funSec != null }
+        .sortedBy { it.day }
+        .takeLast(7)
     var cap by remember(goals.cap) { mutableStateOf(goals.cap.toString()) }
     var unlock by remember(goals.unlockGoal) { mutableStateOf(goals.unlockGoal?.toString().orEmpty()) }
     var funMin by remember(goals.funGoalMin) { mutableStateOf(goals.funGoalMin?.toString().orEmpty()) }

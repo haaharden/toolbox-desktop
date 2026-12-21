@@ -50,9 +50,13 @@ internal fun SymptomEditor(initial: Symptom, save: (Symptom, Boolean) -> Unit, c
     val labels = (selected + custom.split("、", ",", "，").map { it.trim() }.filter { it.isNotEmpty() }).distinct()
     val context = LocalContext.current
     val draft = initial.copy(labels = labels, occurredAt = day + "T" + time, severity = severity, note = note.trim())
+    val dirty = draft.labels.toSet() != initial.labels.toSet() ||
+        draft.occurredAt != initial.occurredAt ||
+        draft.severity != initial.severity ||
+        draft.note != initial.note
     fun dismiss() {
         if (deleting) deleting = false
-        else if (draft != initial) discarding = true
+        else if (dirty) discarding = true
         else close()
     }
     if (discarding) {

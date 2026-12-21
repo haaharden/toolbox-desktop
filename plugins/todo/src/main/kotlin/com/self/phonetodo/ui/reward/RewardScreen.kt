@@ -400,6 +400,13 @@ fun RewardScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                         }
+                                        if (!canAfford) {
+                                            Text(
+                                                text = "还差 ${reward.cost - balance} 分",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = studio.terracotta,
+                                            )
+                                        }
                                     }
 
                                     IconButton(
@@ -565,11 +572,12 @@ private fun CustomRewardDialog(
 ) {
     val colors = MaterialTheme.colorScheme
     var title by rememberSaveable { mutableStateOf("") }
-    var costText by rememberSaveable { mutableStateOf("30") }
+    var costText by rememberSaveable { mutableStateOf("") }
     var durationText by rememberSaveable { mutableStateOf("30") }
-    var globalUnlock by rememberSaveable { mutableStateOf(true) }
+    var globalUnlock by rememberSaveable { mutableStateOf(false) }
     val cost = costText.toIntOrNull()?.takeIf { it > 0 }
-    val duration = durationText.toIntOrNull()?.coerceIn(1, 24 * 60)
+    val duration = if (globalUnlock) durationText.toIntOrNull()?.takeIf { it in 1..(24 * 60) }
+    else durationText.toIntOrNull()?.takeIf { it in 0..(24 * 60) } ?: 0
     WarmStudioAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("兑换一次性奖励", style = MaterialTheme.typography.titleMedium) },
@@ -712,14 +720,11 @@ internal fun ManualRuleRow(
     val view = LocalView.current
     val isPositive = rule.points > 0
     val accent = if (isPositive) studio.success else studio.danger
-    val usedCount = rewardData.todayTriggerCount(rule.id, todayKey)
-    val limit = rule.dailyLimit
-    val atLimit = limit != null && limit > 0 && usedCount >= limit
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .applePress(enabled = !atLimit, hapticTick = false) {
+            .applePress(enabled = true, hapticTick = false) {
                 TodoHaptics.confirm(view)
                 onTrigger(rule)
             }
@@ -751,14 +756,8 @@ internal fun ManualRuleRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val meta = buildString {
-                append(if (isPositive) "加分动作" else "扣分提醒")
-                if (limit != null && limit > 0) {
-                    append(" · 今日 $usedCount/$limit")
-                }
-            }
             Text(
-                text = meta,
+                text = if (isPositive) "加分动作" else "扣分提醒",
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant,
             )
@@ -766,22 +765,18 @@ internal fun ManualRuleRow(
 
         Surface(
             shape = RoundedCornerShape(10.dp),
-            color = if (atLimit) {
-                studio.surfaceSubtle
-            } else {
-                accent.copy(alpha = if (studio.isDark) 0.22f else 0.13f)
-            },
-            contentColor = if (atLimit) colors.onSurfaceVariant else accent,
+            color = accent.copy(alpha = if (studio.isDark) 0.22f else 0.13f),
+            contentColor = accent,
             border = BorderStroke(
                 width = 0.5.dp,
-                color = if (atLimit) colors.outlineVariant else accent.copy(alpha = 0.32f),
+                color = accent.copy(alpha = 0.32f),
             ),
         ) {
             Text(
-                text = if (atLimit) "已满" else (if (isPositive) "+${rule.points} 分" else "${rule.points} 分"),
+                text = if (isPositive) "+${rule.points} 分" else "${rule.points} 分",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = if (atLimit) colors.onSurfaceVariant else accent,
+                color = accent,
                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
             )
         }

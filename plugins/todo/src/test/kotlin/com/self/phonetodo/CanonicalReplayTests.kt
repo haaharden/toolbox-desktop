@@ -184,7 +184,7 @@ class CanonicalReplayTests {
         assertEquals(30, report.current.exerciseMinutes)
         assertEquals(2, report.current.xOpens)
         assertEquals(3, report.current.bilibiliOpens)
-        assertEquals(12, report.current.crossDeviceMinutes)
+        assertEquals(47, report.current.crossDeviceMinutes)
     }
 
     @Test

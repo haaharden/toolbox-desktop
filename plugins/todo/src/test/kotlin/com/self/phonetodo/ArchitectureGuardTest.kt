@@ -94,10 +94,14 @@ class ArchitectureGuardTest {
         assertFalse("ui must not depend on service", "service" in pkgDeps["ui"].orEmpty())
         assertFalse("ui must not depend on sync", "sync" in pkgDeps["ui"].orEmpty())
         assertFalse("ui must not depend on overlay", "overlay" in pkgDeps["ui"].orEmpty())
+        assertFalse("ui must not depend on data", "data" in pkgDeps["ui"].orEmpty())
         assertFalse("coordinators must not depend on ui", "ui" in pkgDeps["coordinators"].orEmpty())
         assertFalse("coordinators must not depend on sync", "sync" in pkgDeps["coordinators"].orEmpty())
         assertFalse("coordinators must not depend on overlay", "overlay" in pkgDeps["coordinators"].orEmpty())
         assertFalse("coordinators must not depend on service", "service" in pkgDeps["coordinators"].orEmpty())
+        assertFalse("coordinators must not depend on reminder", "reminder" in pkgDeps["coordinators"].orEmpty())
+        assertFalse("focus must not depend on ui", "ui" in pkgDeps["focus"].orEmpty())
+        assertFalse("reminder must not depend on ui", "ui" in pkgDeps["reminder"].orEmpty())
 
         // 3. Pure layers (core / model / domain) must stay free of Android/Compose platform imports;
         //    coordinators must stay free of Compose UI imports.
@@ -127,12 +131,22 @@ class ArchitectureGuardTest {
             platformViolations.isEmpty(),
         )
 
-        // 4. No sub-package may import root MainActivity or PhoneTodoApp
+        // 4. No sub-package may import root MainActivity or PhoneTodoApp; ui must not reference data inline either
         for ((rel, imports) in fileDeps) {
             if ('/' !in rel) continue
             assertFalse("$rel must not import MainActivity", "MainActivity" in imports)
             assertFalse("$rel must not import PhoneTodoApp", "PhoneTodoApp" in imports)
         }
+        val uiDataLeaks = mutableListOf<String>()
+        srcRoot.resolve("ui").walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                val rel = file.relativeTo(srcRoot).path.replace('\\', '/')
+                if (file.readText(Charsets.UTF_8).contains("com.self.phonetodo.data.")) {
+                    uiDataLeaks.add(rel)
+                }
+            }
+        assertTrue("ui must not reference com.self.phonetodo.data directly:\n${uiDataLeaks.joinToString("\n")}", uiDataLeaks.isEmpty())
     }
 
     private fun locateKotlinSourceRoot(): File {
