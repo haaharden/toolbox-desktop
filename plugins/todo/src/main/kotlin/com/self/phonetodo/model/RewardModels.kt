@@ -137,6 +137,18 @@ data class FitnessGoalSettings(
     val updatedAt: Long = 0L,
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val dailyTiers: List<ExerciseTier>? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val dailyRateEnabled: Boolean? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val dailyUnitMinutes: Int? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val dailyUnitPoints: Int? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val anaerobicEnabled: Boolean? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val anaerobicMinMinutes: Int? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val anaerobicPoints: Int? = null,
 ) {
     fun resolvedExerciseType(): FitnessExerciseType = FitnessExerciseType.fromKey(exerciseType)
 
@@ -144,6 +156,13 @@ data class FitnessGoalSettings(
         val clean = dailyTiers?.let(::normalizeExerciseTiers).orEmpty()
         return clean.ifEmpty { DEFAULT_EXERCISE_TIERS }
     }
+
+    fun effectiveDailyRateEnabled(): Boolean = dailyRateEnabled ?: true
+    fun effectiveDailyUnitMinutes(): Int = (dailyUnitMinutes ?: 10).coerceIn(1, 180)
+    fun effectiveDailyUnitPoints(): Int = (dailyUnitPoints ?: 5).coerceIn(0, 1000)
+    fun effectiveAnaerobicEnabled(): Boolean = anaerobicEnabled ?: true
+    fun effectiveAnaerobicMinMinutes(): Int = (anaerobicMinMinutes ?: 20).coerceIn(1, 300)
+    fun effectiveAnaerobicPoints(): Int = (anaerobicPoints ?: 10).coerceIn(0, 1000)
 
     fun normalized(): FitnessGoalSettings {
         val aeroTarget = weeklyAerobicMinutes.coerceIn(0, MAX_WEEKLY_AEROBIC_MINUTES)
@@ -160,6 +179,12 @@ data class FitnessGoalSettings(
             rewardStartWeek = rewardStartWeek?.takeIf { Regex("""^\d{4}-W\d{2}$""").matches(it) },
             updatedAt = updatedAt.coerceAtLeast(0L),
             dailyTiers = cleanTiers,
+            dailyRateEnabled = dailyRateEnabled,
+            dailyUnitMinutes = dailyUnitMinutes?.coerceIn(1, 180),
+            dailyUnitPoints = dailyUnitPoints?.coerceIn(0, 1000),
+            anaerobicEnabled = anaerobicEnabled,
+            anaerobicMinMinutes = anaerobicMinMinutes?.coerceIn(1, 300),
+            anaerobicPoints = anaerobicPoints?.coerceIn(0, 1000),
         )
     }
 

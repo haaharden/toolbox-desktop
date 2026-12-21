@@ -26,7 +26,12 @@ object ExerciseRewardEngine {
         val clean = totalMinutes.coerceAtLeast(0)
         val ordered = normalizeExerciseTiers(tiers.map { ExerciseTier(it.first, it.second) })
         if (ordered.isEmpty() || clean <= 0) return ExerciseRewardSettlement(data, emptyList())
-        val already = data.ledger.filter { it.revokedAt == null && it.sourceKey?.startsWith("exercise-day:$dayKey:") == true }
+        val already = data.ledger
+            .filter {
+                it.revokedAt == null &&
+                    it.sourceKey?.startsWith("exercise-day:$dayKey:") == true &&
+                    it.sourceKey != "exercise-day:$dayKey:anaerobic"
+            }
             .sumOf { it.pointsDelta }
         val tier = ordered.lastOrNull { clean >= it.minutes } ?: return ExerciseRewardSettlement(data, emptyList())
         val delta = (tier.points - already).coerceAtLeast(0)
@@ -49,5 +54,78 @@ object ExerciseRewardEngine {
             data.copy(ledger = RewardEngine.normalizeLedger(data.ledger + entry)),
             listOf(entry),
         )
+    }
+
+    /**
+     * Unified daily exercise scoring (Windows & Android):
+     * 1) Daily rate: +dailyUnitPoints per dailyUnitMinutes of total movement (cumulative diff per day).
+     * 2) Anaerobic bonus: +anaerobicPoints once per day when anaerobicMinutes >= anaerobicMinMinutes.
+     */
+    fun settleDailyExercise(
+        data: RewardData,
+        dayKey: String,
+        totalMinutes: Int,
+        anaerobicMinutes: Int,
+        nowMs: Long,
+    ): ExerciseRewardSettlement {
+        val goal = data.fitnessGoal.normalized()
+        val cleanTotal = totalMinutes.coerceAtLeast(0)
+        val cleanAnaerobic = anaerobicMinutes.coerceAtLeast(0)
+        val created = mutableListOf<RewardLedgerEntry>()
+        var ledger = data.ledger
+
+        if (goal.effectiveDailyRateEnabled() && cleanTotal > 0) {
+            val unitMin = goal.effectiveDailyUnitMinutes()
+            val unitPts = goal.effectiveDailyUnitPoints()
+            val units = cleanTotal / unitMin
+            val target = units * unitPts
+            if (units > 0 && target > 0) {
+                val already = ledger
+                    .filter {
+                        it.revokedAt == null &&
+                            it.sourceKey?.startsWith("exercise-day:$dayKey:") == true &&
+                            it.sourceKey != "exercise-day:$dayKey:anaerobic"
+                    }
+                    .sumOf { it.pointsDelta }
+                val delta = (target - already).coerceAtLeast(0)
+                val source = "exercise-day:$dayKey:rate:${units * unitMin}"
+                if (delta > 0 && ledger.none { it.sourceKey == source && it.revokedAt == null }) {
+                    val entry = RewardLedgerEntry(
+                        id = "points:$source",
+                        kind = RewardLedgerKind.EARN,
+                        pointsDelta = delta,
+                        title = "每日运动",
+                        detail = "$dayKey：累计运动 $cleanTotal 分钟",
+                        dayKey = dayKey,
+                        sourceKey = source,
+                        createdAt = nowMs.coerceAtLeast(0L),
+                    )
+                    created += entry
+                    ledger = RewardEngine.normalizeLedger(ledger + entry)
+                }
+            }
+        }
+
+        if (goal.effectiveAnaerobicEnabled() && cleanAnaerobic >= goal.effectiveAnaerobicMinMinutes()) {
+            val pts = goal.effectiveAnaerobicPoints()
+            val source = "exercise-day:$dayKey:anaerobic"
+            if (pts > 0 && ledger.none { it.sourceKey == source && it.revokedAt == null }) {
+                val entry = RewardLedgerEntry(
+                    id = "points:$source",
+                    kind = RewardLedgerKind.EARN,
+                    pointsDelta = pts,
+                    title = "无氧运动",
+                    detail = "$dayKey：无氧 $cleanAnaerobic 分钟",
+                    dayKey = dayKey,
+                    sourceKey = source,
+                    createdAt = nowMs.coerceAtLeast(0L),
+                )
+                created += entry
+                ledger = RewardEngine.normalizeLedger(ledger + entry)
+            }
+        }
+
+        if (created.isEmpty()) return ExerciseRewardSettlement(data, emptyList())
+        return ExerciseRewardSettlement(data.copy(ledger = ledger), created)
     }
 }

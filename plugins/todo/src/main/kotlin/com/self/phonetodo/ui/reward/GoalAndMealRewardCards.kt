@@ -432,7 +432,6 @@ internal fun FitnessGoalEditorDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("运动目标统一按累计分钟计算，积分按每天的运动分钟梯度发放。", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                 OutlinedTextField(
                     value = aeroText,
                     onValueChange = { raw -> aeroText = raw.filter { it.isDigit() }.take(5) },
@@ -446,7 +445,6 @@ internal fun FitnessGoalEditorDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (!aeroValid) Text("运动目标需为 1–$MAX_WEEKLY_AEROBIC_MINUTES 分钟", style = MaterialTheme.typography.labelSmall, color = colors.error)
-                Text("每周奖励已停用，运动积分会按当天累计分钟的梯度自动结算。", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
         },
         confirmButton = {

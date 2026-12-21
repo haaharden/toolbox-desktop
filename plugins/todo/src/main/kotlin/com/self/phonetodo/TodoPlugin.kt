@@ -1818,8 +1818,8 @@ private fun TodoPluginRoot(
                             checkNotNull(saved)
                             if (markCompleted) plugin.rewardRepository.awardReflection(day)
                             val exerciseMinutes = (aerobic ?: 0) + (anaerobic ?: 0)
-                            if (exerciseMinutes > 0) {
-                                plugin.rewardRepository.settleDailyExercise(day, exerciseMinutes)
+                            if (exerciseMinutes > 0 || (anaerobic ?: 0) > 0) {
+                                plugin.rewardRepository.settleDailyExercise(day, exerciseMinutes, anaerobic ?: 0)
                             }
                             run {
                                 val msg = when {
@@ -2071,38 +2071,32 @@ private fun TodoPluginRoot(
                             mealReward = rewardData.mealReward,
                             fitnessGoal = rewardData.fitnessGoal,
                             pointsRules = rewardData.pointsRules,
-                            onSaveMealReward = { enabled, points ->
-                                plugin.rewardRepository.saveMealRewardSettings(enabled, points)
-                                Toast.makeText(activity, if (enabled) "已开启：每餐 +$points 分" else "已关闭饮食自动加分", Toast.LENGTH_SHORT).show()
-                            },
-                            onSaveFitnessGoal = { type, aero, strength, rewardEnabled, rewardPoints ->
-                                plugin.rewardRepository.saveFitnessGoalSettings(
-                                    exerciseType = type,
-                                    weeklyAerobicMinutes = aero,
-                                    weeklyStrengthSessions = strength,
-                                    weeklyRewardEnabled = rewardEnabled,
-                                    weeklyRewardPoints = rewardPoints,
-                                    todayKey = todayKey,
-                                )
-                                plugin.settleCompletedFitnessWeeks()
-                                Toast.makeText(activity, "已保存运动目标", Toast.LENGTH_SHORT).show()
-                            },
-                            onSaveExerciseTiers = { tiers ->
-                                val goal = rewardData.fitnessGoal.normalized()
-                                plugin.rewardRepository.saveFitnessGoalSettings(
-                                    exerciseType = com.self.phonetodo.model.FitnessExerciseType.AEROBIC,
-                                    weeklyAerobicMinutes = goal.weeklyAerobicMinutes.coerceAtLeast(1),
-                                    weeklyStrengthSessions = 0,
-                                    weeklyRewardEnabled = false,
-                                    weeklyRewardPoints = 0,
-                                    dailyTiers = tiers,
-                                    todayKey = todayKey,
-                                )
-                                Toast.makeText(activity, "已保存每日运动梯度", Toast.LENGTH_SHORT).show()
-                            },
-                            onSavePointsRules = { pointsRules ->
-                                plugin.rewardRepository.savePointsRules(pointsRules)
-                                Toast.makeText(activity, "已保存行为积分设置", Toast.LENGTH_SHORT).show()
+                            onSaveUnifiedRules = { exUpdate, mealUpdate, prUpdate ->
+                                exUpdate?.let { ex ->
+                                    plugin.rewardRepository.saveFitnessGoalSettings(
+                                        exerciseType = com.self.phonetodo.model.FitnessExerciseType.AEROBIC,
+                                        weeklyAerobicMinutes = ex.weeklyAerobicMinutes,
+                                        weeklyStrengthSessions = 0,
+                                        weeklyAerobicIdealMinutes = ex.weeklyAerobicMinutes,
+                                        weeklyStrengthIdealSessions = 0,
+                                        weeklyRewardEnabled = false,
+                                        weeklyRewardPoints = 0,
+                                        dailyRateEnabled = ex.dailyRateEnabled,
+                                        dailyUnitMinutes = ex.dailyUnitMinutes,
+                                        dailyUnitPoints = ex.dailyUnitPoints,
+                                        anaerobicEnabled = ex.anaerobicEnabled,
+                                        anaerobicMinMinutes = ex.anaerobicMinMinutes,
+                                        anaerobicPoints = ex.anaerobicPoints,
+                                        todayKey = todayKey,
+                                    )
+                                }
+                                mealUpdate?.let { (enabled, points) ->
+                                    plugin.rewardRepository.saveMealRewardSettings(enabled, points)
+                                }
+                                prUpdate?.let { pr ->
+                                    plugin.rewardRepository.savePointsRules(pr)
+                                }
+                                Toast.makeText(activity, "已保存积分规则", Toast.LENGTH_SHORT).show()
                             },
                             initialCreateKind = pendingRuleCreateKind,
                             onInitialCreateConsumed = { pendingRuleCreateKind = null },

@@ -92,16 +92,11 @@ fun RewardRulesScreen(
     mealReward: MealRewardSettings = MealRewardSettings(),
     fitnessGoal: FitnessGoalSettings = FitnessGoalSettings(),
     pointsRules: PointsRules = PointsRules(),
-    onSaveMealReward: (enabled: Boolean, points: Int) -> Unit = { _, _ -> },
-    onSaveFitnessGoal: (
-        exerciseType: FitnessExerciseType,
-        weeklyAerobicMinutes: Int,
-        weeklyStrengthSessions: Int,
-        weeklyRewardEnabled: Boolean,
-        weeklyRewardPoints: Int,
-    ) -> Unit = { _, _, _, _, _ -> },
-    onSaveExerciseTiers: ((List<ExerciseTier>) -> Unit)? = null,
-    onSavePointsRules: (PointsRules) -> Unit = {},
+    onSaveUnifiedRules: (
+        exercise: UnifiedExerciseRulesUpdate?,
+        meal: Pair<Boolean, Int>?,
+        pointsRules: PointsRules?,
+    ) -> Unit = { _, _, _ -> },
     initialCreateKind: RewardTriggerKind? = null,
     onInitialCreateConsumed: () -> Unit = {},
     onSaveRule: (initial: RewardRule?, draft: RewardRule, autoSaved: Boolean) -> Unit,
@@ -169,31 +164,12 @@ fun RewardRulesScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
             item(key = "sec_meal_auto_reward") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "自动与行为积分",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            MealAutoRewardCard(mealReward = mealReward, onSave = onSaveMealReward, embedded = true)
-                            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                            FitnessGoalCard(goal = fitnessGoal, onSave = onSaveFitnessGoal, onSaveDailyTiers = onSaveExerciseTiers, embedded = true)
-                            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                            PointsRulesCard(pointsRules = pointsRules, onSave = onSavePointsRules, embedded = true)
-                        }
-                    }
-                }
+                UnifiedPointsRulesCard(
+                    mealReward = mealReward,
+                    fitnessGoal = fitnessGoal,
+                    pointsRules = pointsRules,
+                    onSave = onSaveUnifiedRules,
+                )
             }
             sections.forEach { (title, list) ->
                 item(key = "sec_$title") {

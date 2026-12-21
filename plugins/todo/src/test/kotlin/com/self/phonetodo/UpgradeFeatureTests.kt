@@ -115,4 +115,32 @@ class UpgradeFeatureTests {
         val settled = ExerciseRewardEngine.settleDay(RewardData(fitnessGoal = customGoal), "2026-12-20", 45, 10L)
         assertEquals(18, settled.newEntries.single().pointsDelta)
     }
+
+    @Test
+    fun dailyExerciseRateAndAnaerobicBonus_areEditableAndIdempotent() {
+        var data = RewardData()
+        val first = ExerciseRewardEngine.settleDailyExercise(data, "2026-12-21", totalMinutes = 25, anaerobicMinutes = 20, nowMs = 100L)
+        assertEquals(20, first.newEntries.sumOf { it.pointsDelta })
+        data = first.data
+
+        val retry = ExerciseRewardEngine.settleDailyExercise(data, "2026-12-21", totalMinutes = 25, anaerobicMinutes = 20, nowMs = 101L)
+        assertTrue(retry.newEntries.isEmpty())
+
+        val more = ExerciseRewardEngine.settleDailyExercise(data, "2026-12-21", totalMinutes = 35, anaerobicMinutes = 30, nowMs = 102L)
+        assertEquals(5, more.newEntries.single().pointsDelta)
+        assertEquals(1, more.data.activeLedger().count { it.sourceKey == "exercise-day:2026-12-21:anaerobic" })
+
+        val customGoal = com.self.phonetodo.model.FitnessGoalSettings(
+            dailyRateEnabled = true,
+            dailyUnitMinutes = 15,
+            dailyUnitPoints = 8,
+            anaerobicEnabled = true,
+            anaerobicMinMinutes = 30,
+            anaerobicPoints = 12,
+        )
+        val c1 = ExerciseRewardEngine.settleDailyExercise(RewardData(fitnessGoal = customGoal), "2026-12-22", 30, 25, 200L)
+        assertEquals(16, c1.newEntries.sumOf { it.pointsDelta })
+        val c2 = ExerciseRewardEngine.settleDailyExercise(c1.data, "2026-12-22", 45, 30, 201L)
+        assertEquals(20, c2.newEntries.sumOf { it.pointsDelta })
+    }
 }

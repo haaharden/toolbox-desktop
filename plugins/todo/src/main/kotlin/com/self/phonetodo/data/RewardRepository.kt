@@ -435,6 +435,12 @@ class RewardRepository internal constructor(private val dataDir: File) {
         weeklyRewardEnabled: Boolean,
         weeklyRewardPoints: Int,
         dailyTiers: List<ExerciseTier>? = null,
+        dailyRateEnabled: Boolean? = null,
+        dailyUnitMinutes: Int? = null,
+        dailyUnitPoints: Int? = null,
+        anaerobicEnabled: Boolean? = null,
+        anaerobicMinMinutes: Int? = null,
+        anaerobicPoints: Int? = null,
         todayKey: String = PlannerEngine.todayDayKey(System.currentTimeMillis()),
         nowMs: Long = System.currentTimeMillis(),
     ): FitnessGoalSettings {
@@ -449,6 +455,12 @@ class RewardRepository internal constructor(private val dataDir: File) {
         mutate { cur ->
             val current = cur.fitnessGoal.normalized()
             val resolvedTiers = cleanTiers ?: current.dailyTiers
+            val nextDailyRateEnabled = dailyRateEnabled ?: current.dailyRateEnabled
+            val nextDailyUnitMinutes = dailyUnitMinutes?.coerceIn(1, 180) ?: current.dailyUnitMinutes
+            val nextDailyUnitPoints = dailyUnitPoints?.coerceIn(0, 1000) ?: current.dailyUnitPoints
+            val nextAnaerobicEnabled = anaerobicEnabled ?: current.anaerobicEnabled
+            val nextAnaerobicMinMinutes = anaerobicMinMinutes?.coerceIn(1, 300) ?: current.anaerobicMinMinutes
+            val nextAnaerobicPoints = anaerobicPoints?.coerceIn(0, 1000) ?: current.anaerobicPoints
             val nextStartWeek = when {
                 !weeklyRewardEnabled -> current.rewardStartWeek
                 !current.weeklyRewardEnabled || current.rewardStartWeek == null -> currentWeek
@@ -463,7 +475,13 @@ class RewardRepository internal constructor(private val dataDir: File) {
                     current.weeklyRewardEnabled == weeklyRewardEnabled &&
                     current.weeklyRewardPoints == rewardPts &&
                     current.rewardStartWeek == nextStartWeek &&
-                    current.dailyTiers == resolvedTiers
+                    current.dailyTiers == resolvedTiers &&
+                    current.dailyRateEnabled == nextDailyRateEnabled &&
+                    current.dailyUnitMinutes == nextDailyUnitMinutes &&
+                    current.dailyUnitPoints == nextDailyUnitPoints &&
+                    current.anaerobicEnabled == nextAnaerobicEnabled &&
+                    current.anaerobicMinMinutes == nextAnaerobicMinMinutes &&
+                    current.anaerobicPoints == nextAnaerobicPoints
             if (sameConfig) {
                 saved = current
                 return@mutate cur
@@ -480,6 +498,12 @@ class RewardRepository internal constructor(private val dataDir: File) {
                 rewardStartWeek = nextStartWeek,
                 updatedAt = monotonicTs(nowMs, current.updatedAt),
                 dailyTiers = resolvedTiers,
+                dailyRateEnabled = nextDailyRateEnabled,
+                dailyUnitMinutes = nextDailyUnitMinutes,
+                dailyUnitPoints = nextDailyUnitPoints,
+                anaerobicEnabled = nextAnaerobicEnabled,
+                anaerobicMinMinutes = nextAnaerobicMinMinutes,
+                anaerobicPoints = nextAnaerobicPoints,
             )
             saved = updated
             cur.copy(fitnessGoal = updated)
@@ -531,12 +555,13 @@ class RewardRepository internal constructor(private val dataDir: File) {
     fun settleDailyExercise(
         dayKey: String,
         totalMinutes: Int,
+        anaerobicMinutes: Int = 0,
         nowMs: Long = System.currentTimeMillis(),
     ): RewardGrantResult {
         var created = emptyList<RewardLedgerEntry>()
         mutate { cur ->
             if (cur.fitnessGoal.weeklyRewardEnabled) return@mutate cur
-            val result = ExerciseRewardEngine.settleDay(cur, dayKey, totalMinutes, nowMs)
+            val result = ExerciseRewardEngine.settleDailyExercise(cur, dayKey, totalMinutes, anaerobicMinutes, nowMs)
             created = result.newEntries
             result.data
         }
