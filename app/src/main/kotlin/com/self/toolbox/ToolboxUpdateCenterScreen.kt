@@ -54,7 +54,9 @@ import com.self.toolbox.coreui.ToolboxHeaderIconButton
 import com.self.toolbox.coreui.ToolboxSettingsGroup
 import com.self.toolbox.coreui.ToolboxTheme
 import com.self.toolbox.pluginapi.ToolboxServiceRegistry
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
@@ -77,11 +79,13 @@ fun ToolboxUpdateCenterScreen(
     val type = MaterialTheme.typography
     val newer = release?.takeIf { it.isNewer }
     val downloadUrl = newer?.apkDownloadUrl
-    var downloaded by remember(downloadUrl) { mutableStateOf<File?>(null) }
+    val manifestUrl = newer?.manifestUrl
+    var downloaded by remember(downloadUrl, manifestUrl) { mutableStateOf<File?>(null) }
+    var verifiedManifest by remember(downloadUrl, manifestUrl) { mutableStateOf<ApkManifest?>(null) }
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<Float?>(null) }
     var installing by remember { mutableStateOf(false) }
-    var installError by remember(repo, downloadUrl) { mutableStateOf<String?>(null) }
+    var installError by remember(repo, downloadUrl, manifestUrl) { mutableStateOf<String?>(null) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var draft by rememberSaveable(repo) { mutableStateOf(repo) }
     val normalizedRepo = ToolboxUpdater.normalizeUpdateRepo(draft)
@@ -191,12 +195,45 @@ fun ToolboxUpdateCenterScreen(
                                         installError = null
                                         scope.launch {
                                             try {
-                                                val file = downloaded?.takeIf { it.isFile } ?: ToolboxUpdater.downloadApk(
-                                                    context, downloadUrl,
-                                                ) { progress = it }.getOrElse {
-                                                    installError = it.message ?: "下载失败，请重试"
-                                                    return@launch
-                                                }.also { downloaded = it }
+                                                val cachedFile = downloaded?.takeIf { it.isFile }
+                                                val cachedManifest = verifiedManifest
+                                                val reusableFile = if (cachedFile != null && (manifestUrl == null || cachedManifest != null)) {
+                                                    val digestOk = cachedManifest == null || withContext(Dispatchers.IO) {
+                                                        runCatching { ToolboxUpdater.verifyFileDigest(cachedFile, cachedManifest) }.isSuccess
+                                                    }
+                                                    if (digestOk) cachedFile else {
+                                                        cachedFile.delete()
+                                                        downloaded = null
+                                                        null
+                                                    }
+                                                } else {
+                                                    null
+                                                }
+                                                val file = if (reusableFile != null) {
+                                                    reusableFile
+                                                } else {
+                                                    val manifest = if (manifestUrl != null) {
+                                                        ToolboxUpdater.downloadManifest(
+                                                            url = manifestUrl,
+                                                            expectedVersionName = newer.versionName,
+                                                            expectedApkName = newer.apkFileName ?: ToolboxUpdater.DEFAULT_APK_FILE_NAME,
+                                                        ).getOrElse {
+                                                            installError = it.message ?: "获取更新校验清单失败，请重试"
+                                                            return@launch
+                                                        }.also { verifiedManifest = it }
+                                                    } else {
+                                                        null
+                                                    }
+                                                    ToolboxUpdater.downloadApk(
+                                                        context = context,
+                                                        url = downloadUrl,
+                                                        onProgress = { progress = it },
+                                                        manifest = manifest,
+                                                    ).getOrElse {
+                                                        installError = it.message ?: "下载失败，请重试"
+                                                        return@launch
+                                                    }.also { downloaded = it }
+                                                }
                                                 installing = true
                                                 ToolboxUpdater.installApkSmart(context, services, file).onSuccess { outcome ->
                                                     when (outcome) {

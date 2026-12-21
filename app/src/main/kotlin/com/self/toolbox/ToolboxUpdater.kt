@@ -24,12 +24,15 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.io.InputStream
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.security.MessageDigest
+import java.util.Base64
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.coroutineContext
 
 data class ToolboxReleaseInfo(
     val versionName: String,
@@ -37,6 +40,27 @@ data class ToolboxReleaseInfo(
     val apkDownloadUrl: String?,
     val htmlUrl: String,
     val isNewer: Boolean,
+    val apkFileName: String? = null,
+    val manifestUrl: String? = null,
+)
+
+data class ApkManifest(
+    val versionName: String,
+    val versionCode: Long,
+    val file: String,
+    val size: Long,
+    val sha512Base64: String,
+    val sha256Hex: String? = null,
+)
+
+@Serializable
+private data class ApkManifestDto(
+    val versionName: String = "",
+    val versionCode: Long = 0L,
+    val file: String = "",
+    val size: Long = 0L,
+    val sha512: String = "",
+    val sha256: String? = null,
 )
 
 @Serializable
@@ -97,7 +121,12 @@ object ToolboxUpdater {
         .build()
 
     internal const val MAX_APK_BYTES = 250L * 1024L * 1024L
+    internal const val MAX_MANIFEST_BYTES = 64L * 1024L
+    internal const val MANIFEST_FILE_NAME = "latest.json"
+    internal const val DEFAULT_APK_FILE_NAME = "app-release.apk"
     private const val MAX_REDIRECTS = 5
+    private val sha512Base64Pattern = Regex("""^[A-Za-z0-9+/]{86}==$""")
+    private val sha256HexPattern = Regex("""^[0-9a-f]{64}$""")
     private val allowedDownloadHosts = setOf(
         "github.com",
         "objects.githubusercontent.com",
@@ -152,13 +181,162 @@ object ToolboxUpdater {
             }
             .maxByOrNull { it.first } ?: return null
         val apk = release.assets.singleOrNull { it.name.endsWith(".apk", ignoreCase = true) }
+        val manifestAssets = release.assets.filter { it.name == MANIFEST_FILE_NAME }
+        val validatedManifestUrl = if (manifestAssets.isEmpty()) {
+            null
+        } else {
+            manifestAssets.singleOrNull()?.downloadUrl?.let { runCatching { validateDownloadUrl(it) }.getOrNull() }
+        }
+        val manifestRejected = manifestAssets.isNotEmpty() && validatedManifestUrl == null
+        val validatedApkUrl = if (manifestRejected) {
+            null
+        } else {
+            apk?.downloadUrl?.let { runCatching { validateDownloadUrl(it) }.getOrNull() }
+        }
         return ToolboxReleaseInfo(
             versionName = release.tagName.removePrefix(TAG_PREFIX),
             releaseNotes = release.body.orEmpty().trim(),
-            apkDownloadUrl = apk?.downloadUrl?.let { runCatching { validateDownloadUrl(it) }.getOrNull() },
+            apkDownloadUrl = validatedApkUrl,
             htmlUrl = release.htmlUrl.ifBlank { "https://github.com/$repo/releases/tag/${release.tagName}" },
             isNewer = version > current,
+            apkFileName = apk?.name?.takeIf { it.isNotBlank() },
+            manifestUrl = validatedManifestUrl,
         )
+    }
+
+    internal fun parseAndValidateManifest(
+        raw: String,
+        expectedVersionName: String,
+        expectedApkName: String = DEFAULT_APK_FILE_NAME,
+    ): ApkManifest {
+        require(raw.toByteArray(Charsets.UTF_8).size.toLong() <= MAX_MANIFEST_BYTES) {
+            "更新校验清单超出大小限制"
+        }
+        require(
+            expectedApkName.isNotBlank() &&
+                '/' !in expectedApkName &&
+                '\\' !in expectedApkName &&
+                expectedApkName != "." &&
+                expectedApkName != "..",
+        ) { "目标安装包文件名无效" }
+        val dto = json.decodeFromString<ApkManifestDto>(raw)
+        require(dto.versionName == expectedVersionName) {
+            "更新校验清单版本（${dto.versionName}）与目标版本（$expectedVersionName）不一致"
+        }
+        require(dto.versionCode > 0L) { "更新校验清单缺少有效版本代码" }
+        require(dto.file == expectedApkName) {
+            "更新校验清单文件名（${dto.file}）与目标安装包（$expectedApkName）不一致"
+        }
+        require(dto.size in 1L..MAX_APK_BYTES) { "更新校验清单文件大小无效" }
+        require(sha512Base64Pattern.matches(dto.sha512)) { "更新校验清单缺少有效的 SHA-512 摘要" }
+        val decodedSha512 = runCatching { Base64.getDecoder().decode(dto.sha512) }.getOrElse {
+            throw IllegalArgumentException("更新校验清单 SHA-512 编码无效")
+        }
+        require(
+            decodedSha512.size == 64 &&
+                Base64.getEncoder().encodeToString(decodedSha512) == dto.sha512,
+        ) { "更新校验清单 SHA-512 格式不规范" }
+        val sha256 = dto.sha256
+        if (sha256 != null) {
+            require(sha256HexPattern.matches(sha256)) { "更新校验清单 SHA-256 摘要无效" }
+        }
+        return ApkManifest(
+            versionName = dto.versionName,
+            versionCode = dto.versionCode,
+            file = dto.file,
+            size = dto.size,
+            sha512Base64 = dto.sha512,
+            sha256Hex = sha256,
+        )
+    }
+
+    internal fun verifyFileDigest(file: File, manifest: ApkManifest) {
+        check(file.isFile) { "下载的安装包不存在" }
+        val actualLength = file.length()
+        check(actualLength == manifest.size) {
+            "安装包大小校验失败（期望 ${manifest.size} 字节，实际 $actualLength 字节）"
+        }
+        val sha512 = MessageDigest.getInstance("SHA-512")
+        val sha256 = if (manifest.sha256Hex != null) MessageDigest.getInstance("SHA-256") else null
+        file.inputStream().use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                sha512.update(buf, 0, n)
+                sha256?.update(buf, 0, n)
+            }
+        }
+        val expectedSha512 = Base64.getDecoder().decode(manifest.sha512Base64)
+        check(MessageDigest.isEqual(sha512.digest(), expectedSha512)) {
+            "安装包 SHA-512 校验失败，已丢弃损坏或被篡改的文件"
+        }
+        if (sha256 != null && manifest.sha256Hex != null) {
+            val actualSha256Bytes = sha256.digest().toHexString().toByteArray(Charsets.US_ASCII)
+            val expectedSha256Bytes = manifest.sha256Hex.toByteArray(Charsets.US_ASCII)
+            check(MessageDigest.isEqual(actualSha256Bytes, expectedSha256Bytes)) {
+                "安装包 SHA-256 校验失败，已丢弃损坏或被篡改的文件"
+            }
+        }
+    }
+
+    private fun <T> executeValidatedGet(
+        initialUrl: String,
+        maxBytes: Long,
+        consume: (InputStream, Long) -> T,
+    ): T {
+        var currentUrl = initialUrl
+        var hops = 0
+        while (true) {
+            val req = Request.Builder()
+                .url(currentUrl)
+                .header("User-Agent", "Toolbox/${BuildConfig.VERSION_NAME}")
+                .get()
+                .build()
+            downloadClient.newCall(req).execute().use { resp ->
+                if (resp.code in setOf(301, 302, 303, 307, 308)) {
+                    val location = resp.header("Location") ?: error("重定向缺少目标地址")
+                    check(++hops <= MAX_REDIRECTS) { "下载重定向次数过多" }
+                    val resolved = URI(currentUrl).resolve(location).toASCIIString()
+                    currentUrl = validateDownloadUrl(resolved)
+                    return@use
+                }
+                if (!resp.isSuccessful) error("下载失败：HTTP ${resp.code}")
+                val body = resp.body ?: error("响应为空")
+                val total = body.contentLength()
+                if (total > maxBytes) error("下载文件大小超出限制")
+                return body.byteStream().use { input -> consume(input, total) }
+            }
+        }
+    }
+
+    suspend fun downloadManifest(
+        url: String,
+        expectedVersionName: String,
+        expectedApkName: String = DEFAULT_APK_FILE_NAME,
+    ): Result<ApkManifest> = withContext(Dispatchers.IO) {
+        val activeContext = coroutineContext
+        runCatching {
+            val initialUrl = validateDownloadUrl(url)
+            retryNetwork {
+                val raw = executeValidatedGet(initialUrl, MAX_MANIFEST_BYTES) { input, _ ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(4 * 1024)
+                    var copied = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        activeContext.ensureActive()
+                        copied += n
+                        if (copied > MAX_MANIFEST_BYTES) error("更新校验清单超出大小限制")
+                        out.write(buf, 0, n)
+                    }
+                    if (copied == 0L) error("更新校验清单为空")
+                    out.toString(Charsets.UTF_8.name())
+                }
+                parseAndValidateManifest(raw, expectedVersionName, expectedApkName)
+            }
+        }.onFailure { if (it is CancellationException) throw it }
     }
 
     suspend fun checkLatestRelease(
@@ -191,7 +369,9 @@ object ToolboxUpdater {
         context: Context,
         url: String,
         onProgress: (Float) -> Unit,
+        manifest: ApkManifest? = null,
     ): Result<File> = withContext(Dispatchers.IO) {
+        val activeContext = coroutineContext
         runCatching {
             val initialUrl = validateDownloadUrl(url)
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
@@ -200,48 +380,28 @@ object ToolboxUpdater {
                 val outFile = File.createTempFile("toolbox-update-", ".apk", dir)
 
                 try {
-                    var currentUrl = initialUrl
-                    var hops = 0
-                    while (true) {
-                        val req = Request.Builder()
-                            .url(currentUrl)
-                            .header("User-Agent", "Toolbox/${BuildConfig.VERSION_NAME}")
-                            .get()
-                            .build()
-                        downloadClient.newCall(req).execute().use { resp ->
-                            if (resp.code in setOf(301, 302, 303, 307, 308)) {
-                                val location = resp.header("Location") ?: error("重定向缺少目标地址")
-                                check(++hops <= MAX_REDIRECTS) { "下载重定向次数过多" }
-                                val resolved = URI(currentUrl).resolve(location).toASCIIString()
-                                currentUrl = validateDownloadUrl(resolved)
-                                return@use
-                            }
-                            if (!resp.isSuccessful) error("下载失败：HTTP ${resp.code}")
-                            val body = resp.body ?: error("响应为空")
-                            val total = body.contentLength()
-                            if (total > MAX_APK_BYTES) error("下载文件大小超出限制")
-                            body.byteStream().use { input ->
-                                outFile.outputStream().use { output ->
-                                    val buf = ByteArray(16 * 1024)
-                                    var copied = 0L
-                                    var n: Int
-                                    while (input.read(buf).also { n = it } >= 0) {
-                                        ensureActive()
-                                        copied += n
-                                        if (copied > MAX_APK_BYTES) error("下载文件大小超出限制")
-                                        output.write(buf, 0, n)
-                                        if (total > 0L) {
-                                            onProgress((copied.toFloat() / total.toFloat()).coerceIn(0f, 1f))
-                                        }
-                                    }
-                                    if (copied == 0L) error("下载响应为空")
+                    executeValidatedGet(initialUrl, MAX_APK_BYTES) { input, total ->
+                        outFile.outputStream().use { output ->
+                            val buf = ByteArray(16 * 1024)
+                            var copied = 0L
+                            var n: Int
+                            while (input.read(buf).also { n = it } >= 0) {
+                                activeContext.ensureActive()
+                                copied += n
+                                if (copied > MAX_APK_BYTES) error("下载文件大小超出限制")
+                                output.write(buf, 0, n)
+                                if (total > 0L) {
+                                    onProgress((copied.toFloat() / total.toFloat()).coerceIn(0f, 1f))
                                 }
                             }
-                            onProgress(1f)
-                            return@retryNetwork outFile
+                            if (copied == 0L) error("下载响应为空")
                         }
                     }
-                    error("下载未完成")
+                    if (manifest != null) {
+                        verifyFileDigest(outFile, manifest)
+                    }
+                    onProgress(1f)
+                    outFile
                 } catch (e: Exception) {
                     outFile.delete()
                     throw e

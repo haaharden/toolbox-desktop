@@ -1019,47 +1019,6 @@ class TodoRepository internal constructor(private val dataDir: File, private val
         }
     }
 
-    fun bulkImport(newCategories: List<Category>, newTodos: List<Todo>): Pair<Int, Int> {
-        var addedCats = 0
-        var addedTodos = 0
-        val now = System.currentTimeMillis()
-        updateData { current ->
-            val existingCatIds = current.categories.map { it.id }.toMutableSet()
-            val existingCatByName = current.activeCategories().associateBy { it.name.lowercase() }
-            val catIdRemap = mutableMapOf<String, String>()
-            val catsToAdd = mutableListOf<Category>()
-
-            for (cat in newCategories) {
-                if (cat.id in existingCatIds) continue
-                val sameName = existingCatByName[cat.name.lowercase()]
-                if (sameName != null) {
-                    catIdRemap[cat.id] = sameName.id
-                } else {
-                    catsToAdd += cat.copy(updatedAt = now, deletedAt = null)
-                    existingCatIds += cat.id
-                    addedCats++
-                }
-            }
-
-            val existingTodoIds = current.todos.map { it.id }.toSet()
-            val todosToAdd = newTodos.filter { it.id !in existingTodoIds }.map { t ->
-                val remappedCat = t.categoryId?.let { catIdRemap[it] ?: it }
-                t.copy(
-                    categoryId = remappedCat,
-                    updatedAt = now,
-                    deletedAt = null,
-                )
-            }
-            addedTodos = todosToAdd.size
-
-            current.copy(
-                categories = current.categories + catsToAdd,
-                todos = todosToAdd + current.todos,
-            )
-        }
-        return addedCats to addedTodos
-    }
-
     fun topBannerTodos(maxCount: Int): List<Todo> {
         val now = System.currentTimeMillis()
         val active = _data.value.activeTodos().filter { !it.done }
@@ -1785,8 +1744,6 @@ class TodoRepository internal constructor(private val dataDir: File, private val
         }
         return count
     }
-
-    fun exportJson(): String = json.encodeToString(TodoData.serializer(), _data.value)
 
     companion object {
         private const val REAL_EPOCH_THRESHOLD_MS = 946_684_800_000L // 2000-01-01T00:00:00Z

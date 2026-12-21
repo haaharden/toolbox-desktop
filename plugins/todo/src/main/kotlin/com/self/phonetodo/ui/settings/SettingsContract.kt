@@ -49,7 +49,6 @@ data class SettingsActions(
     val onPreviewUnlockBanner: () -> Unit,
     val onSendTestNotification: (strong: Boolean) -> Unit,
     val onScheduleDelayedStrongTest: () -> Unit,
-    val onOpenImport: () -> Unit,
     val onBack: () -> Unit,
 )
 

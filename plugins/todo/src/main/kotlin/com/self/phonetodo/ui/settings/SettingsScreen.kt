@@ -1,9 +1,5 @@
 package com.self.phonetodo.ui.settings
 
-import android.net.Uri
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,7 +54,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.self.phonetodo.importer.TodoDataPort
 import com.self.phonetodo.model.FitnessExerciseType
 import com.self.phonetodo.model.ThemeMode
 import com.self.phonetodo.permission.XiaomiPermissionHelper
@@ -66,7 +61,6 @@ import com.self.phonetodo.ui.journal.ReflectionReminderRow
 import com.self.phonetodo.ui.reward.FitnessGoalEditorDialog
 import com.self.phonetodo.ui.reward.MealAutoRewardEditorContent
 import com.self.phonetodo.ui.theme.studioColors
-import java.time.LocalDate
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -80,42 +74,6 @@ fun SettingsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val studio = MaterialTheme.studioColors
     val settings = state.settings
-    val todoData = state.todoData
-    val exportCount = "（${todoData.activeTodos().size} 条待办）"
-
-    val exportJsonLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json"),
-    ) { uri: Uri? ->
-        if (uri != null) {
-            runCatching {
-                val payload = TodoDataPort.exportJson(todoData)
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(payload.toByteArray(Charsets.UTF_8))
-                } ?: error("无法写入所选文件")
-            }.onSuccess {
-                Toast.makeText(context, "已导出 JSON 备份$exportCount", Toast.LENGTH_SHORT).show()
-            }.onFailure { err ->
-                Toast.makeText(context, "导出失败：${err.message}", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    val exportCsvLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/csv"),
-    ) { uri: Uri? ->
-        if (uri != null) {
-            runCatching {
-                val payload = TodoDataPort.exportCsv(todoData)
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(payload.toByteArray(Charsets.UTF_8))
-                } ?: error("无法写入所选文件")
-            }.onSuccess {
-                Toast.makeText(context, "已导出 CSV 表格$exportCount", Toast.LENGTH_SHORT).show()
-            }.onFailure { err ->
-                Toast.makeText(context, "导出失败：${err.message}", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
 
     var checkList by remember { mutableStateOf(XiaomiPermissionHelper.getCheckList(context)) }
     var showFitnessDialog by remember { mutableStateOf(false) }
@@ -389,37 +347,6 @@ fun SettingsScreen(
             }
 
             Button(onClick = openCloud) { Text("全局云同步 · Google Drive") }
-
-            // 4. Universal Data Import & Export
-            SettingsGroup(title = "数据导入与导出") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = { exportJsonLauncher.launch("todos-${LocalDate.now()}.json") },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("导出 JSON")
-                    }
-                    OutlinedButton(
-                        onClick = { exportCsvLauncher.launch("todos-${LocalDate.now()}.csv") },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("导出 CSV")
-                    }
-                }
-
-                Button(
-                    onClick = actions.onOpenImport,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("导入数据（JSON / CSV / 文本）")
-                }
-            }
 
             Spacer(Modifier.height(24.dp))
         }
