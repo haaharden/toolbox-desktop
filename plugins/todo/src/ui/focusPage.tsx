@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Badge, Button, Checkbox, formatElapsedTime, Input, SegmentTrack } from '@toolbox/ui'
 import { addDays, dayKey } from '../dates'
-import { baseline, entertainmentQuotaState, intervals, running } from '../contracts/focus'
+import { ENTERTAINMENT_MIN_MINUTES, baseline, entertainmentQuotaState, entertainmentRedeemCost, intervals, running } from '../contracts/focus'
 import { focusReport } from '../contracts/focusReport'
 import { DEFAULT_ZONE } from '../model'
 import { rewardBalance } from '../points'
@@ -23,9 +23,15 @@ function GlobalGuardCard({ state, call, toast, now }: Props & { now: number }) {
   const balance = rewardBalance(state.docs.rewards)
   const peaceOptions = [10, 20, 30, 60] as const
   const [pending, setPending] = useState(false)
+  const [redeemMinutesText, setRedeemMinutesText] = useState('10')
+  const [redeemError, setRedeemError] = useState('')
   const quota = entertainmentQuotaState(state.docs.focus.settings, now, dayKey(now, DEFAULT_ZONE))
   const remainingSec = Math.max(0, Math.ceil(quota.remainingMs / 1000))
-  const totalSec = Math.max(0, Math.ceil(quota.totalMs / 1000))
+  const dailySec = Math.max(0, Math.ceil(quota.dailyRemainingMs / 1000))
+  const bankSec = Math.max(0, Math.ceil(quota.bankMs / 1000))
+  const parsedMinutes = /^\d{1,4}$/.test(redeemMinutesText.trim()) ? Number(redeemMinutesText.trim()) : NaN
+  const validMinutes = Number.isSafeInteger(parsedMinutes) && parsedMinutes >= ENTERTAINMENT_MIN_MINUTES && parsedMinutes <= 1440
+  const customCost = validMinutes ? entertainmentRedeemCost(parsedMinutes, quota.unitMinutes, quota.pricePoints) : 0
   const activeTargets = [
     ...(videoSocialEnabled ? ['视频与社交'] : []),
     ...guardKeywords,
@@ -35,7 +41,7 @@ function GlobalGuardCard({ state, call, toast, now }: Props & { now: number }) {
     : !guardEnabled
       ? '已关闭'
       : remainingSec === 0
-        ? '守护中：今日额度已用完'
+        ? '守护中：额度已用完'
         : activeTargets.length
           ? `守护中：监测 ${activeTargets.join('、')}`
           : '守护中：尚未启用监测目标'
@@ -44,15 +50,22 @@ function GlobalGuardCard({ state, call, toast, now }: Props & { now: number }) {
   const run = (payload: Record<string, unknown>, message?: string) => {
     if (pending) return
     setPending(true)
+    setRedeemError('')
     void call('focusRound', payload)
-      .then(() => { if (message) toast?.(message) }, () => {})
+      .then(() => { if (message) toast?.(message) }, err => setRedeemError(err instanceof Error ? err.message : '操作失败'))
       .finally(() => setPending(false))
   }
 
-  const redeem = (minutes: number) => run(
-    { action: 'redeemPeace', minutes },
-    `已加兑 ${minutes} 分钟并进入娱乐模式`,
-  )
+  const redeem = (minutes: number) => {
+    if (!Number.isSafeInteger(minutes) || minutes < ENTERTAINMENT_MIN_MINUTES || minutes > 1440) {
+      setRedeemError('最低兑换 10 分钟（整数 10–1440）')
+      return
+    }
+    run(
+      { action: 'redeemPeace', minutes },
+      quota.active ? `已加兑 ${minutes} 分钟并延长当前娱乐时间` : `已兑换 ${minutes} 分钟，永久有效`,
+    )
+  }
 
   return <section data-global-guard aria-label="全局防沉迷" className={box}>
     <div className={line}>
@@ -73,11 +86,14 @@ function GlobalGuardCard({ state, call, toast, now }: Props & { now: number }) {
       </Checkbox>
     </div>
 
-    <div className={line}>
-      <span className={muted + ' tabular-nums'}>
-        今日娱乐额度 <strong className="font-semibold text-[var(--tb-text)]">{formatElapsedTime(remainingSec)}</strong> / {formatElapsedTime(totalSec)} · 积分余额 <strong className="font-semibold text-[var(--tb-text)]">{balance}</strong>
-      </span>
-      <div className="flex flex-wrap items-center justify-end gap-2" data-guard-redeem-peace-options>
+    <div className="grid gap-2.5 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3">
+      <div className={line}>
+        <div className={muted + ' flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums'}>
+          <span>今日免费 <strong className="font-semibold text-[var(--tb-text)]">{formatElapsedTime(dailySec)}</strong></span>
+          <span>永久余额 <strong className="font-semibold text-[var(--tb-success)]">{formatElapsedTime(bankSec)}</strong></span>
+          <span>价格 <strong className="font-semibold text-[var(--tb-gold)]">{quota.unitMinutes}分={quota.pricePoints}积分</strong></span>
+          <span>积分 <strong className="font-semibold text-[var(--tb-text)]">{balance}</strong></span>
+        </div>
         {quota.active ? (
           <Button
             tone="neutral"
@@ -97,19 +113,39 @@ function GlobalGuardCard({ state, call, toast, now }: Props & { now: number }) {
             进入娱乐模式
           </Button>
         ) : null}
-        {peaceOptions.map(minutes => (
-          <Button
-            key={minutes}
-            tone="neutral"
-            data-guard-redeem-peace={minutes === 10 ? true : undefined}
-            data-guard-redeem-peace-minutes={minutes}
-            disabled={pending || balance < minutes}
-            onClick={() => redeem(minutes)}
-          >
-            加兑 {minutes} 分钟（-{minutes}）
-          </Button>
-        ))}
       </div>
+      <div className="flex flex-wrap items-center gap-2" data-guard-redeem-peace-options>
+        {peaceOptions.map(minutes => {
+          const cost = entertainmentRedeemCost(minutes, quota.unitMinutes, quota.pricePoints)
+          return (
+            <Button
+              key={minutes}
+              tone="neutral"
+              data-guard-redeem-peace={minutes === 10 ? true : undefined}
+              data-guard-redeem-peace-minutes={minutes}
+              disabled={pending || balance < cost}
+              onClick={() => redeem(minutes)}
+            >
+              +{minutes} 分钟（-{cost}）
+            </Button>
+          )
+        })}
+        <form className="ml-auto flex items-center gap-1.5" onSubmit={e => { e.preventDefault(); redeem(parsedMinutes) }}>
+          <Input
+            aria-label="自定义兑换分钟"
+            type="number"
+            min={ENTERTAINMENT_MIN_MINUTES}
+            max={1440}
+            value={redeemMinutesText}
+            onChange={e => { setRedeemMinutesText(e.currentTarget.value); setRedeemError('') }}
+            className="!w-20 text-center tabular-nums"
+          />
+          <Button type="submit" tone="primary" disabled={pending || !validMinutes || balance < customCost}>
+            兑换（{validMinutes ? `-${customCost}` : '≥10'}）
+          </Button>
+        </form>
+      </div>
+      {redeemError && <p role="alert" className="m-0 text-[12px] text-[var(--tb-danger)]">{redeemError}</p>}
     </div>
 
     <details data-guard-config className="border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-2.5">
@@ -275,7 +311,7 @@ export function FocusPage(props:Props) {
           onClick={() => setPeriod(n)}>{n === 0 ? '自定义' : n === 1 ? '今日' : '近 '+n+' 天'}</button>)}
       </SegmentTrack>}
     </div>
-    <FocusWidget state={state} call={call} />
+    <FocusWidget state={state} call={call} toast={props.toast} />
     {!state.settings.tasksFolded && <>
       <GlobalGuardCard {...props} now={now} />
       {!period && <div className={group}>

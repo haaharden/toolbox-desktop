@@ -141,14 +141,14 @@ export async function guardSmoke() {
   await until(() => mainJS('document.querySelector("[data-guard-status]").textContent.includes("守护中")'), 'guard resumed after exiting entertainment mode')
   assert.equal((await snapshot()).docs.focus.settings.peaceUntil, 0)
 
-  // 5. Redeem +10 min extra quota from Focus page -> ledger + bonus quota verified.
+  // 5. Redeem +10 min extra permanent quota from Focus page -> ledger + bank verified.
   await mainJS('document.querySelector("[data-guard-redeem-peace]").click()')
-  await until(() => mainJS('document.querySelector("[data-guard-status]").textContent.includes("娱乐模式中")'), 'entertainment resumed after redeem')
+  await until(async () => (await snapshot()).docs.focus.settings.entertainmentBankMs === 10 * 60_000, 'entertainment bank increased after redeem')
   const afterPeace = await snapshot()
   const redeemEntry = afterPeace.docs.rewards.ledger.find(row => row.kind === 'redeem')
   assert(redeemEntry && redeemEntry.pointsDelta === -10 && redeemEntry.title === '安心玩 10 分钟' && redeemEntry.sourceKey?.startsWith('peace-play:') && redeemEntry.ruleId === null && redeemEntry.rewardItemId === null)
-  assert.equal(afterPeace.docs.focus.settings.entertainmentBonusMs, 10 * 60_000)
+  assert.equal(afterPeace.docs.focus.settings.entertainmentBankMs, 10 * 60_000)
 
-  console.log('Focus Guard | clean quota prompt, 8s wait, 2m continue, closeTab+minimize stop, 30m entertainment mode, redeem bonus and Todo 所有 tab passed')
+  console.log('Focus Guard | clean quota prompt, 8s wait, 2m continue, closeTab+minimize stop, 30m entertainment mode, permanent redeem bank and Todo 所有 tab passed')
   app.quit()
 }

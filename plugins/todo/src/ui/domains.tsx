@@ -1,7 +1,9 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import type { MutableRefObject, ReactNode } from 'react'
-import { Button, Card, Checkbox, IconButton, Input, pressFeedback, SegmentTrack, Textarea } from '@toolbox/ui'
-import { live } from '../model'
+import { Button, Card, Checkbox, formatElapsedTime, IconButton, Input, pressFeedback, SegmentTrack, Textarea } from '@toolbox/ui'
+import { ENTERTAINMENT_MIN_MINUTES, entertainmentQuotaState, entertainmentRedeemCost } from '../contracts/focus'
+import { dayKey } from '../dates'
+import { DEFAULT_ZONE, live } from '../model'
 import type { Thought } from '../model'
 import { manualPointRules, rewardBalance } from '../points'
 import { UnifiedPointsRulesCard } from './autoPoints'
@@ -556,20 +558,12 @@ export function Thinking({ state, call, open, toast, selected, onSelect }: ViewP
 }
 
 export function Points({ state, call, open, toast }: ViewProps) {
-  const { rules, rewards, ledger } = state.docs.rewards
+  const { rules, ledger } = state.docs.rewards
   const actions = manualPointRules(rules)
-  const catalog = rewards.filter(row => live(row) && row.enabled)
   const [pending, setPending] = useState<string[]>([])
   const [hiddenRevocations, setHiddenRevocations] = useState<string[]>([])
-  const [customOpen, setCustomOpen] = useState(false)
-  const [customContent, setCustomContent] = useState('')
-  const [customCost, setCustomCost] = useState('')
-  const [customGlobalUnlock, setCustomGlobalUnlock] = useState(false)
-  const [customDuration, setCustomDuration] = useState('30')
-  const [customBusy, setCustomBusy] = useState(false)
-  const [customError, setCustomError] = useState('')
-  const redemptionIds = useRef(new Map<string, string>())
-  const customRedemptionId = useRef<string | null>(null)
+  const [redeemMinutesText, setRedeemMinutesText] = useState('10')
+  const [redeemError, setRedeemError] = useState('')
   const activeLedger = ledger.filter(row => row.revokedAt === null && !hiddenRevocations.includes(row.id))
   const balance = rewardBalance({ ledger: activeLedger })
   const todayLedger = activeLedger.filter(row => row.dayKey === state.today)
@@ -578,12 +572,17 @@ export function Points({ state, call, open, toast }: ViewProps) {
   const tracker = state.settings.focusTracker
   const pendingFocusPoints = tracker.runningStartedAt !== null ? Math.floor(tracker.todaySeconds / 60) * tracker.pointsPerMinute : 0
   const configuredPointRules = state.docs.rewards.pointsRules
+  const now = Date.now()
+  const quota = entertainmentQuotaState(state.docs.focus.settings, now, dayKey(now, DEFAULT_ZONE))
+  const dailySec = Math.max(0, Math.ceil(quota.dailyRemainingMs / 1000))
+  const bankSec = Math.max(0, Math.ceil(quota.bankMs / 1000))
+  const remainingSec = Math.max(0, Math.ceil(quota.remainingMs / 1000))
+  const parsedMinutes = /^\d{1,4}$/.test(redeemMinutesText.trim()) ? Number(redeemMinutesText.trim()) : NaN
+  const validRedeem = Number.isSafeInteger(parsedMinutes) && parsedMinutes >= ENTERTAINMENT_MIN_MINUTES && parsedMinutes <= 1440
+  const redeemCost = validRedeem ? entertainmentRedeemCost(parsedMinutes, quota.unitMinutes, quota.pricePoints) : 0
   useEffect(() => {
-    if (!rewards.some(row => row.id === 'reward_short_video')) {
-      void call('ensureRewardCatalog').catch(() => {})
-    }
     if (!configuredPointRules) void call('ensurePointsRules').catch(() => {})
-  }, [call, configuredPointRules, rewards])
+  }, [call, configuredPointRules])
 
   const revoke = (id: string) => {
     setHiddenRevocations(ids => [...ids, id])
@@ -594,45 +593,32 @@ export function Points({ state, call, open, toast }: ViewProps) {
     void call(method, { id }).then(() => toast?.(message), () => {}).finally(() => setPending(ids => ids.filter(key => key !== id)))
   }
 
-  const newRedemptionId = () => {
-    const cryptoApi = globalThis.crypto as Crypto & { randomUUID?: () => string } | undefined
-    return cryptoApi?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
-  }
-  const redeemCatalog = (itemId: string) => {
-    const redemptionId = redemptionIds.current.get(itemId) ?? newRedemptionId()
-    redemptionIds.current.set(itemId, redemptionId)
-    setPending(ids => ids.includes(itemId) ? ids : [...ids, itemId])
-    void call('redeem', { id: itemId, redemptionId }).then(() => {
-      redemptionIds.current.delete(itemId)
-      toast?.('已兑换')
-    }, () => {}).finally(() => setPending(ids => ids.filter(key => key !== itemId)))
+  const redeemEntertainment = (minutes = parsedMinutes) => {
+    if (pending.includes('entertainment')) return
+    if (!Number.isSafeInteger(minutes) || minutes < ENTERTAINMENT_MIN_MINUTES || minutes > 1440) {
+      setRedeemError('最低兑换 10 分钟（整数 10–1440）')
+      return
+    }
+    const cost = entertainmentRedeemCost(minutes, quota.unitMinutes, quota.pricePoints)
+    if (balance < cost) {
+      setRedeemError(`积分不足，需要 ${cost} 分`)
+      return
+    }
+    setRedeemError('')
+    setPending(ids => [...ids, 'entertainment'])
+    void call('focusRound', { action: 'redeemPeace', minutes })
+      .then(() => {
+        toast?.(quota.active ? `已兑换 ${minutes} 分钟并延长当前娱乐时间` : `已兑换 ${minutes} 分钟，永久有效`)
+      }, err => setRedeemError(err instanceof Error ? err.message : '兑换失败'))
+      .finally(() => setPending(ids => ids.filter(key => key !== 'entertainment')))
   }
 
-  const redeemOneOff = async () => {
-    const content = customContent.trim()
-    const cost = Number(customCost)
-    const durationMinutes = Number(customDuration || 0)
-    if (!content) { setCustomError('请填写奖励内容'); return }
-    if (!Number.isSafeInteger(cost) || cost <= 0) { setCustomError('消耗积分需为正整数'); return }
-    if (!Number.isSafeInteger(durationMinutes) || durationMinutes < 0) { setCustomError('时长需为非负整数'); return }
-    setCustomBusy(true)
-    setCustomError('')
-    const redemptionId = customRedemptionId.current ?? newRedemptionId()
-    customRedemptionId.current = redemptionId
-    try {
-      await call('redeemCustom', { content, cost, globalUnlock: customGlobalUnlock, durationMinutes, redemptionId })
-      toast?.('已兑换一次性奖励')
-      customRedemptionId.current = null
-      setCustomContent('')
-      setCustomCost('')
-      setCustomGlobalUnlock(false)
-      setCustomDuration('30')
-      setCustomOpen(false)
-    } catch (error) {
-      setCustomError(error instanceof Error ? error.message : '兑换失败')
-    } finally {
-      setCustomBusy(false)
-    }
+  const toggleEntertainment = () => {
+    if (pending.includes('entertainment-mode')) return
+    setPending(ids => [...ids, 'entertainment-mode'])
+    void call('focusRound', { action: quota.active ? 'exitEntertainment' : 'enterEntertainment' })
+      .then(() => toast?.(quota.active ? '已回到正常模式，剩余额度已保留' : '已进入娱乐模式'), () => {})
+      .finally(() => setPending(ids => ids.filter(key => key !== 'entertainment-mode')))
   }
 
   return <div data-points-view className="grid min-w-0 items-start gap-5 @min-[820px]/workspace:grid-cols-[minmax(0,1fr)_344px]">
@@ -661,12 +647,86 @@ export function Points({ state, call, open, toast }: ViewProps) {
         </div>
       </Card>
 
+      <Card className="min-w-0" data-entertainment-redeem-card>
+        <Section
+          title="娱乐时间兑换"
+          actions={<span className="rounded-full bg-[var(--tb-gold-surface)] px-2.5 py-0.5 text-[11.5px] font-semibold tabular-nums text-[var(--tb-gold)]">
+            {quota.unitMinutes} 分钟 = {quota.pricePoints} 积分 · 最低 10 分钟
+          </span>}
+        >
+          <div className="grid gap-3">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-[11px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-3.5 py-3 text-[13px] tabular-nums">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span>今日免费 <strong className="font-semibold text-[var(--tb-text)]">{formatElapsedTime(dailySec)}</strong> <span className="text-[11.5px] text-[var(--tb-subtle)]">当天有效</span></span>
+                <span>兑换余额 <strong className="font-semibold text-[var(--tb-success)]">{formatElapsedTime(bankSec)}</strong> <span className="text-[11.5px] text-[var(--tb-subtle)]">永久有效</span></span>
+              </div>
+              <Button
+                tone={quota.active ? 'neutral' : 'primary'}
+                disabled={pending.includes('entertainment-mode') || (!quota.active && remainingSec <= 0)}
+                onClick={toggleEntertainment}
+                className="!min-h-8 !px-3 !text-[12.5px] tabular-nums"
+              >
+                {quota.active ? `退出娱乐（剩 ${formatElapsedTime(remainingSec)}）` : remainingSec > 0 ? '进入娱乐模式' : '额度已用完'}
+              </Button>
+            </div>
+
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              {([10, 20, 30, 60] as const).map(minutes => {
+                const cost = entertainmentRedeemCost(minutes, quota.unitMinutes, quota.pricePoints)
+                const selected = parsedMinutes === minutes
+                return <Button
+                  key={minutes}
+                  tone={selected ? 'warm' : 'neutral'}
+                  className="!min-h-8 !px-3 !text-[12.5px] tabular-nums"
+                  onClick={() => { setRedeemMinutesText(String(minutes)); setRedeemError('') }}
+                >
+                  {minutes} 分 · {cost} 积分
+                </Button>
+              })}
+            </div>
+
+            <form className="flex min-w-0 flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); redeemEntertainment() }}>
+              <label className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--tb-muted)]">
+                <span>自定义时长</span>
+                <Input
+                  data-reward-redeem-minutes
+                  aria-label="兑换娱乐分钟数"
+                  type="number"
+                  min={ENTERTAINMENT_MIN_MINUTES}
+                  max={1440}
+                  value={redeemMinutesText}
+                  onChange={event => { setRedeemMinutesText(event.currentTarget.value); setRedeemError('') }}
+                  className="!w-24 text-center tabular-nums"
+                />
+                <span>分钟</span>
+              </label>
+              <span className="text-[12.5px] font-medium tabular-nums text-[var(--tb-gold)]">
+                {validRedeem ? `需 ${redeemCost} 积分` : '最低 10 分钟'}
+              </span>
+              <Button
+                type="submit"
+                tone="primary"
+                data-reward-redeem-submit
+                disabled={pending.includes('entertainment') || !validRedeem || balance < redeemCost}
+                className="ml-auto !min-h-8 !px-4 !text-[12.5px]"
+              >
+                {validRedeem && balance < redeemCost ? `还差 ${redeemCost - balance} 分` : '兑换娱乐时间'}
+              </Button>
+            </form>
+            {redeemError && <p role="alert" className="m-0 text-[12px] text-[var(--tb-danger)]">{redeemError}</p>}
+            <p className={muted + ' text-[12px]'}>兑换价格可在下方「自动与行为积分」中调整；使用娱乐模式时优先消耗今日免费额度。</p>
+          </div>
+        </Section>
+      </Card>
+
       <UnifiedPointsRulesCard
         mealReward={state.docs.rewards.mealReward}
         fitnessGoal={state.docs.rewards.fitnessGoal}
         pointsRules={configuredPointRules}
         rules={state.docs.rewards.rules}
         focusUnlockGoal={state.docs.focus.settings.enabled && state.docs.focus.settings.unlockGoal !== null}
+        entertainmentUnitMinutes={quota.unitMinutes}
+        entertainmentPricePoints={quota.pricePoints}
         call={call}
         toast={toast}
       />
@@ -721,69 +781,6 @@ export function Points({ state, call, open, toast }: ViewProps) {
               </div>
             </details>
           })()}
-        </Section>
-      </Card>
-
-      <Card className="min-w-0">
-        <Section title="奖励兑换" count={catalog.length} actions={<div className="flex flex-wrap items-center gap-1.5">
-          <Button tone="quiet" className={quiet} onClick={() => setCustomOpen(value => !value)}><Icon name="spark" />一次性自定义</Button>
-          <Button tone="quiet" className={quiet} onClick={() => open({ type: 'reward' })}><Icon name="plus" />新建奖励</Button>
-        </div>}>
-          {customOpen && <div data-custom-reward-form className="mb-3 grid min-w-0 gap-2.5 rounded-[11px] border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)]/45 p-3.5">
-            <div className="text-[13px] font-semibold text-[var(--tb-text)]">一次性自定义奖励</div>
-            <Textarea data-custom-reward-content aria-label="一次性奖励内容" value={customContent} rows={2} autoGrow placeholder="填写这次想兑换的内容…" onChange={event => setCustomContent(event.currentTarget.value)} />
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <label className="flex items-center gap-1.5 text-[12.5px] text-[var(--tb-muted)]"><span>消耗</span><Input data-custom-reward-cost aria-label="一次性奖励消耗积分" type="number" min={1} step={1} value={customCost} onChange={event => setCustomCost(event.currentTarget.value)} className="!w-20" /><span>分</span></label>
-              <label className="flex items-center gap-1.5 text-[12.5px] text-[var(--tb-muted)]"><span>解除时长</span><Input data-custom-reward-duration aria-label="一次性奖励解除时长" type="number" min={0} step={1} value={customDuration} onChange={event => setCustomDuration(event.currentTarget.value)} className="!w-20" /><span>分钟</span></label>
-            </div>
-            <Checkbox data-custom-reward-global checked={customGlobalUnlock} onChange={event => setCustomGlobalUnlock(event.currentTarget.checked)}>全局解除防沉迷</Checkbox>
-            {customError && <p role="alert" data-custom-reward-error className="m-0 text-[12px] text-[var(--tb-danger)]">{customError}</p>}
-            <div className="flex flex-wrap justify-end gap-2"><Button tone="quiet" disabled={customBusy} onClick={() => setCustomOpen(false)}>取消</Button><Button tone="primary" data-custom-reward-submit disabled={customBusy} onClick={() => void redeemOneOff()}>兑换一次</Button></div>
-          </div>}
-          {!catalog.length && <p className={muted}>暂无奖励</p>}
-          <div className="grid min-w-0 gap-3 @min-[540px]/workspace:grid-cols-2">
-            {catalog.map(item => {
-              const affordable = balance >= item.cost
-              const ratio = Math.min(100, Math.round((balance / Math.max(1, item.cost)) * 100))
-              const missingPoints = Math.max(0, item.cost - balance)
-              return <div key={item.id}
-                className={'group/row flex min-w-0 flex-col justify-between gap-3.5 rounded-[12px] border border-solid p-4 transition-[border-color,box-shadow] duration-150 ' +
-                  (affordable
-                    ? 'border-[var(--tb-gold-border)] bg-[var(--tb-surface-subtle)]'
-                    : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)]/65')}>
-                <div className="flex min-w-0 items-start gap-2.5">
-                  <span className={'grid size-8 shrink-0 place-items-center rounded-[9px] ' +
-                    (affordable ? 'bg-[var(--tb-gold-surface)] text-[var(--tb-gold)]' : 'bg-[var(--tb-surface-2)] text-[var(--tb-muted)]')}>
-                    <Icon name="gift" className="size-4" />
-                  </span>
-                  <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                    <div className="text-[14px] font-semibold text-[var(--tb-text)]">{item.name}</div>
-                    {item.note && <p className="m-0 mt-0.5 text-[12px] leading-[1.5] text-[var(--tb-muted)]">{item.note}</p>}
-                  </div>
-                  <IconButton className={quiet + ' ' + reveal} label={'编辑奖励 ' + item.name} onClick={() => open({ type: 'reward', id: item.id })}><Icon name="edit" /></IconButton>
-                </div>
-
-                <div className="grid gap-2">
-                  <div className="flex items-center justify-between gap-2 text-[12px] tabular-nums">
-                    <span className="font-semibold text-[var(--tb-gold)]">{item.cost} 分</span>
-                    <span className={affordable ? 'font-medium text-[var(--tb-success)]' : 'text-[var(--tb-subtle)]'}>
-                      {affordable ? '可立即兑换' : `还差 ${missingPoints} 分`}
-                    </span>
-                  </div>
-                  <div aria-hidden="true" className="h-[4px] w-full overflow-hidden rounded-full bg-[var(--tb-surface-2)]">
-                    <div className={'h-full rounded-full transition-[width] duration-200 ' + (affordable ? 'bg-[var(--tb-success)]' : 'bg-[var(--tb-gold)]')}
-                      style={{ width: `${ratio}%` }} />
-                  </div>
-                  <div className="flex justify-end pt-0.5">
-                    <Button tone={affordable ? 'primary' : 'neutral'} className="!min-h-8 !px-3.5 !text-[12.5px]"
-                      disabled={!affordable || pending.includes(item.id)} onClick={() => redeemCatalog(item.id)}>
-                      兑换
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            })}
-          </div>
         </Section>
       </Card>
     </div>

@@ -2,6 +2,12 @@ import { useEffect, useLayoutEffect, useState } from 'react'
 import { Button, formatElapsedTime } from '@toolbox/ui'
 import type { GuardPromptSnapshot } from '../bridge'
 
+function redeemCost(minutes: number, unitMinutes: number, pricePoints: number): number {
+  const safeUnit = Math.max(1, Math.min(1440, Math.floor(unitMinutes || 10)))
+  const safePrice = Math.max(1, Math.min(10000, Math.floor(pricePoints || 10)))
+  return Math.floor((minutes * safePrice + safeUnit - 1) / safeUnit)
+}
+
 export function GuardPromptView() {
   const api = window.guardPrompt
   const [state, setState] = useState<GuardPromptSnapshot | null>(null)
@@ -47,11 +53,21 @@ export function GuardPromptView() {
   const remainingSec = Math.max(0, Math.ceil((readyAt - now) / 1000))
   const canContinue = remainingSec === 0 && !busy
   const quotaSec = Math.max(0, Math.ceil(state.quotaRemainingMs / 1000))
+  const dailySec = Math.max(0, Math.ceil((state.quotaDailyMs ?? state.quotaRemainingMs) / 1000))
+  const bankSec = Math.max(0, Math.ceil((state.quotaBankMs ?? 0) / 1000))
   const hasQuota = quotaSec > 0
   const peaceOptions = [10, 20, 30, 60] as const
 
+  const quotaLabel = !hasQuota
+    ? `额度已用完 · 积分 ${state.balance}`
+    : dailySec > 0 && bankSec > 0
+      ? `日 ${formatElapsedTime(dailySec)} + 兑 ${formatElapsedTime(bankSec)}`
+      : dailySec > 0
+        ? `今日额度 ${formatElapsedTime(dailySec)}`
+        : `兑换余额 ${formatElapsedTime(bankSec)}`
+
   const title = !hasQuota
-    ? '今日娱乐额度已用完'
+    ? '娱乐额度已用完'
     : state.reason === 'recheck'
       ? `2 分钟到了，继续看 ${state.label}？`
       : `正在浏览 ${state.label}`
@@ -88,7 +104,7 @@ export function GuardPromptView() {
                 : 'bg-[var(--tb-danger-surface)] text-[var(--tb-danger)]'
             )}
           >
-            {hasQuota ? `今日额度 ${formatElapsedTime(quotaSec)}` : `额度已用完 · 余额 ${state.balance}`}
+            {quotaLabel}
           </span>
         </div>
 
@@ -129,19 +145,23 @@ export function GuardPromptView() {
           </Button>
         ) : (
           <div data-guard-peace-options className="grid grid-cols-4 gap-2">
-            {peaceOptions.map(minutes => (
-              <Button
-                key={minutes}
-                tone="primary"
-                data-guard-peace={minutes === 10 ? true : undefined}
-                data-guard-peace-minutes={minutes}
-                disabled={busy !== null || state.balance < minutes}
-                className="!min-h-10 w-full !rounded-[10px] !px-1 !text-[12.5px] tabular-nums"
-                onClick={() => run('peace', () => api.redeemPeace(minutes))}
-              >
-                {busy === 'peace' ? '…' : `+${minutes}分`}
-              </Button>
-            ))}
+            {peaceOptions.map(minutes => {
+              const cost = redeemCost(minutes, state.unitMinutes, state.pricePoints)
+              return (
+                <Button
+                  key={minutes}
+                  tone="primary"
+                  data-guard-peace={minutes === 10 ? true : undefined}
+                  data-guard-peace-minutes={minutes}
+                  disabled={busy !== null || state.balance < cost}
+                  className="!min-h-11 w-full !flex-col !gap-0 !rounded-[10px] !px-1 !py-1 !leading-tight tabular-nums"
+                  onClick={() => run('peace', () => api.redeemPeace(minutes))}
+                >
+                  <span className="text-[12.5px] font-semibold">{busy === 'peace' ? '…' : `+${minutes}分`}</span>
+                  <span className="text-[10.5px] opacity-85">{cost}积分</span>
+                </Button>
+              )
+            })}
           </div>
         )}
 

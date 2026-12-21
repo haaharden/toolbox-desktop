@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Button, Checkbox, Dialog, FocusGlyph, formatElapsedTime, IconButton, Input } from '@toolbox/ui'
-import { entertainmentQuotaState, focusDays, hardLimit, lastRound, phoneStatus, running } from '../contracts/focus'
+import { ENTERTAINMENT_MIN_MINUTES, entertainmentQuotaState, entertainmentRedeemCost, focusDays, hardLimit, lastRound, phoneStatus, running } from '../contracts/focus'
 import { dayKey } from '../dates'
 import { DEFAULT_ZONE, live, type Snapshot } from '../model'
+import { rewardBalance } from '../points'
 import { Icon } from './icons'
 import { listCard, localDateTime, localTime, muted, quiet, type Call } from './shared'
 
@@ -23,13 +24,16 @@ export function useClock(liveTick: boolean) {
   return Math.max(time, Date.now())
 }
 
-type Props = { state: Snapshot; call: Call }
+type Props = { state: Snapshot; call: Call; toast?: (text: string) => void }
 export const FOCUS_MINUTE_PRESETS = [10, 25, 45, 60] as const
 
-export function FocusWidget({ state, call }: Props) {
+export function FocusWidget({ state, call, toast }: Props) {
   const { focus } = state.docs
   const { focusTracker: legacy, focusLocal: prefs, tasksFolded: work } = state.settings
   const [open, setOpen] = useState(false)
+  const [redeemOpen, setRedeemOpen] = useState(false)
+  const [redeemMinutesText, setRedeemMinutesText] = useState('10')
+  const [redeemError, setRedeemError] = useState('')
   const [pending, setPending] = useState(false)
   const [restrict, setRestrict] = useState(prefs.restrict)
   const [custom, setCustom] = useState('')
@@ -42,6 +46,9 @@ export function FocusWidget({ state, call }: Props) {
   const now = useClock(!!s || activeLegacy || activeStartFive?.status === 'running' || inEntertainmentInit)
   const quota = entertainmentQuotaState(focus.settings, now, dayKey(now, DEFAULT_ZONE))
   const quotaSec = Math.max(0, Math.ceil(quota.remainingMs / 1000))
+  const dailySec = Math.max(0, Math.ceil(quota.dailyRemainingMs / 1000))
+  const bankSec = Math.max(0, Math.ceil(quota.bankMs / 1000))
+  const balance = rewardBalance(state.docs.rewards)
   const start = s?.startedAt ?? legacy.sessionStartedAt ?? legacy.runningStartedAt
   const elapsed = start === null ? 0 : Math.max(0, Math.floor((now - start) / 1000))
   const rest = s?.kind === 'break'
@@ -63,6 +70,9 @@ export function FocusWidget({ state, call }: Props) {
   const last = lastRound(focus)
   const result = !s && last && last.id === prefs.lastResult?.id && now - prefs.lastResult.at < 3600_000 ? prefs.lastResult : null
   const valid = /^\d{1,3}$/.test(custom) && +custom >= 1 && +custom <= 720
+  const parsedRedeemMinutes = /^\d{1,4}$/.test(redeemMinutesText.trim()) ? Number(redeemMinutesText.trim()) : NaN
+  const validRedeem = Number.isSafeInteger(parsedRedeemMinutes) && parsedRedeemMinutes >= ENTERTAINMENT_MIN_MINUTES && parsedRedeemMinutes <= 1440
+  const redeemCost = validRedeem ? entertainmentRedeemCost(parsedRedeemMinutes, quota.unitMinutes, quota.pricePoints) : 0
   const stopScrollPts = state.docs.rewards.pointsRules?.activeStopScrolling.points ?? 5
   const focusReturnPts = state.docs.rewards.pointsRules?.focusReturn.points ?? 5
   const startFivePts = state.docs.rewards.pointsRules?.procrastinationStart5m.points ?? 5
@@ -81,6 +91,21 @@ export function FocusWidget({ state, call }: Props) {
     void call('focusRound', { action, id: s?.id, opId: s?.opId, ...extra }).then(() => setOpen(false), () => {})
       .finally(() => setPending(false))
   }
+  const submitRedeem = () => {
+    if (pending) return
+    if (!validRedeem) { setRedeemError('最低兑换 10 分钟（整数 10–1440）'); return }
+    if (balance < redeemCost) { setRedeemError(`积分不足，需要 ${redeemCost} 分`); return }
+    setPending(true)
+    setRedeemError('')
+    void call('focusRound', { action: 'redeemPeace', minutes: parsedRedeemMinutes })
+      .then(() => {
+        setRedeemOpen(false)
+        toast?.(quota.active
+          ? `已兑换 ${parsedRedeemMinutes} 分钟并延长当前娱乐时间`
+          : `已兑换 ${parsedRedeemMinutes} 分钟，已存入永久余额`)
+      }, err => setRedeemError(err instanceof Error ? err.message : '兑换失败'))
+      .finally(() => setPending(false))
+  }
   const begin = (minutes: number | null) => run('begin', { minutes, restrict })
   const toggle = () => {
     if (activeLegacy) { void call('standaloneFocus', { action: 'stop' }).catch(() => {}); return }
@@ -90,65 +115,104 @@ export function FocusWidget({ state, call }: Props) {
   }
   const restrictHint = (connected ? '手机确认后生效，' : '未开专注同步，') + '保护满 12 小时自动解除。'
   const label = activeLegacy ? '停止专注' : !s ? '开始专注' : rest ? '休息中' : '专注中'
-  const showMeta = activeLegacy || Boolean(s) || (!work && (today > 0 || month > 0))
+  const showMeta = activeLegacy || Boolean(s) || (!work && (today > 0 || month > 0 || bankSec > 0))
 
   return <section data-standalone-focus aria-label="专注计时" className={listCard + ' relative grid gap-2.5 px-3.5 py-3'}>
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <Button tone={start === null ? 'warm' : 'neutral'} data-focus-toggle disabled={pending}
-        aria-haspopup={activeLegacy ? undefined : 'dialog'} onClick={toggle} className="!min-h-8 !px-3.5">
-        <FocusGlyph running={start !== null} className="size-3.5" />{label}
-        {s && <span role="timer" className="text-[14.5px] font-semibold tabular-nums">{formatElapsedTime(s.minutes ? remaining : elapsed)}</span>}
-      </Button>
-      {start === null && !activeLegacy && !activeStartFive && (
-        <Button
-          tone="neutral"
-          data-start-five-focus
-          disabled={pending || !firstOpenTodo}
-          title={firstOpenTodo ? `先启动 5 分钟：${firstOpenTodo.text}` : '当前没有待完成的待办'}
-          className="!min-h-8 !border-[var(--tb-border-strong)] !bg-[var(--tb-surface-subtle)] !px-3 !text-[12.5px] !font-medium text-[var(--tb-text)] hover:!border-[var(--tb-warm-border)] hover:!bg-[var(--tb-warm-surface)] hover:!text-[var(--tb-warm)]"
-          onClick={() => { if (firstOpenTodo) void call('startTodoFive', { id: firstOpenTodo.id }) }}
-        >
-          <Icon name="spark" className="size-3.5 text-[var(--tb-warm)]" />
-          启动 5 分钟
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <Button tone={start === null ? 'warm' : 'neutral'} data-focus-toggle disabled={pending}
+          aria-haspopup={activeLegacy ? undefined : 'dialog'} onClick={toggle} className="!min-h-8 !rounded-[9px] !px-3.5">
+          <FocusGlyph running={start !== null} className="size-3.5" />{label}
+          {s && <span role="timer" className="text-[14.5px] font-semibold tabular-nums">{formatElapsedTime(s.minutes ? remaining : elapsed)}</span>}
         </Button>
-      )}
+        {start === null && !activeLegacy && !activeStartFive && (
+          <Button
+            tone="neutral"
+            data-start-five-focus
+            disabled={pending || !firstOpenTodo}
+            title={firstOpenTodo ? `先启动 5 分钟：${firstOpenTodo.text}` : '当前没有待完成的待办'}
+            className="!min-h-8 !rounded-[9px] !border-[var(--tb-border-strong)] !bg-[var(--tb-surface-subtle)] !px-3 !text-[12.5px] !font-medium text-[var(--tb-text)] hover:!border-[var(--tb-warm-border)] hover:!bg-[var(--tb-warm-surface)] hover:!text-[var(--tb-warm)]"
+            onClick={() => { if (firstOpenTodo) void call('startTodoFive', { id: firstOpenTodo.id }) }}
+          >
+            <Icon name="spark" className="size-3.5 text-[var(--tb-warm)]" />
+            启动 5 分钟
+          </Button>
+        )}
+        {start !== null && state.focusHudHidden && !rest && (
+          <Button tone="neutral" className="!min-h-7 !px-2.5 !text-[12px]" onClick={() => void call('showFocusHud').catch(() => {})}>
+            <Icon name="eye" className="size-3.5" />显示浮窗
+          </Button>
+        )}
+        {start !== null && !rest && (
+          <div className="flex flex-wrap gap-1.5">
+            <Button tone="neutral" className="!min-h-7 !rounded-full !border-[var(--tb-gold-border)] !bg-[var(--tb-gold-surface)]/70 !px-2.5 !text-[11.5px] !font-medium !text-[var(--tb-gold)]"
+              onClick={() => void call('activeStopScrolling').catch(() => {})}>
+              停下刷屏 +{stopScrollPts}
+            </Button>
+            <Button tone="neutral" className="!min-h-7 !rounded-full !border-[var(--tb-gold-border)] !bg-[var(--tb-gold-surface)]/70 !px-2.5 !text-[11.5px] !font-medium !text-[var(--tb-gold)]"
+              onClick={() => void call('focusReturn').catch(() => {})}>
+              回到任务 +{focusReturnPts}
+            </Button>
+          </div>
+        )}
+      </div>
+
       {!work && (
-        <Button
-          tone={quota.active ? 'primary' : 'neutral'}
-          data-entertainment-toggle
-          disabled={pending || (!quota.active && quotaSec <= 0)}
-          title={quota.active ? '点击回到正常模式并保留剩余额度' : quotaSec > 0 ? '点击进入娱乐模式，每天 30 分钟免费额度' : '今日免费额度已用完，可在专注页加兑'}
-          className="!min-h-8 !px-3 !text-[12.5px] !font-medium tabular-nums"
-          onClick={() => {
-            if (pending) return
-            setPending(true)
-            void call('focusRound', { action: quota.active ? 'exitEntertainment' : 'enterEntertainment' })
-              .catch(() => {})
-              .finally(() => setPending(false))
-          }}
+        <div
+          className={'inline-flex min-w-0 shrink-0 items-center overflow-hidden rounded-[9px] border border-solid transition-colors ' + (
+            quota.active
+              ? 'border-[var(--tb-success-border)] bg-[var(--tb-success-surface)]'
+              : 'border-[var(--tb-border-strong)] bg-[var(--tb-surface-subtle)]'
+          )}
         >
-          {quota.active
-            ? `娱乐中 ${formatElapsedTime(quotaSec)} · 退出`
-            : quotaSec > 0
-              ? `娱乐模式 · ${formatElapsedTime(quotaSec)}`
-              : '额度已用完'}
-        </Button>
-      )}
-      {start !== null && state.focusHudHidden && !rest && (
-        <Button tone="neutral" className="!min-h-7 !px-2.5 !text-[12px]" onClick={() => void call('showFocusHud').catch(() => {})}>
-          <Icon name="eye" className="size-3.5" />显示浮窗
-        </Button>
-      )}
-      {start !== null && !rest && (
-        <div className="ml-auto flex flex-wrap gap-1.5">
-          <Button tone="neutral" className="!min-h-7 !rounded-full !border-[var(--tb-gold-border)] !bg-[var(--tb-gold-surface)]/70 !px-2.5 !text-[11.5px] !font-medium !text-[var(--tb-gold)]"
-            onClick={() => void call('activeStopScrolling').catch(() => {})}>
-            停下刷屏 +{stopScrollPts}
-          </Button>
-          <Button tone="neutral" className="!min-h-7 !rounded-full !border-[var(--tb-gold-border)] !bg-[var(--tb-gold-surface)]/70 !px-2.5 !text-[11.5px] !font-medium !text-[var(--tb-gold)]"
-            onClick={() => void call('focusReturn').catch(() => {})}>
-            回到任务 +{focusReturnPts}
-          </Button>
+          <button
+            type="button"
+            data-entertainment-toggle
+            disabled={pending || (!quota.active && quotaSec <= 0)}
+            title={quota.active
+              ? '点击退出娱乐模式并保留剩余额度'
+              : `今日免费 ${formatElapsedTime(dailySec)}（当天有效） · 兑换余额 ${formatElapsedTime(bankSec)}（永久有效）`}
+            className={'inline-flex min-h-8 cursor-pointer items-center gap-1.5 border-0 bg-transparent px-3 font-[inherit] text-[12.5px] font-medium tabular-nums transition-colors disabled:cursor-default disabled:opacity-55 ' + (
+              quota.active
+                ? 'text-[var(--tb-success)] hover:bg-[var(--tb-success-surface)]/80'
+                : 'text-[var(--tb-text)] hover:bg-[var(--tb-nav-hover)]'
+            )}
+            onClick={() => {
+              if (pending) return
+              setPending(true)
+              void call('focusRound', { action: quota.active ? 'exitEntertainment' : 'enterEntertainment' })
+                .catch(() => {})
+                .finally(() => setPending(false))
+            }}
+          >
+            <span className={'size-1.5 shrink-0 rounded-full ' + (quota.active ? 'bg-[var(--tb-success)]' : quotaSec > 0 ? 'bg-[var(--tb-muted)]/60' : 'bg-[var(--tb-danger)]')} />
+            <span>
+              {quota.active
+                ? `娱乐中 ${formatElapsedTime(quotaSec)}`
+                : quotaSec > 0
+                  ? `娱乐 · ${formatElapsedTime(quotaSec)}`
+                  : '额度已用完'}
+            </span>
+          </button>
+          <button
+            type="button"
+            data-entertainment-redeem
+            disabled={pending}
+            title={`使用积分兑换永久娱乐时间（${quota.unitMinutes} 分钟 = ${quota.pricePoints} 积分）`}
+            className={'inline-flex min-h-8 cursor-pointer items-center gap-1 border-0 border-l border-solid px-2.5 font-[inherit] text-[12px] font-semibold transition-colors hover:bg-[var(--tb-gold-surface)] hover:text-[var(--tb-gold)] disabled:cursor-default disabled:opacity-55 ' + (
+              quota.active
+                ? 'border-[var(--tb-success-border)]/70 bg-transparent text-[var(--tb-success)]'
+                : 'border-[var(--tb-border)] bg-transparent text-[var(--tb-gold)]'
+            )}
+            onClick={() => {
+              setRedeemError('')
+              setRedeemMinutesText(String(Math.max(ENTERTAINMENT_MIN_MINUTES, quota.unitMinutes)))
+              setRedeemOpen(true)
+            }}
+          >
+            <Icon name="plus" className="size-3" />
+            兑换
+          </button>
         </div>
       )}
     </div>
@@ -189,6 +253,7 @@ export function FocusWidget({ state, call }: Props) {
         <div className="flex flex-wrap items-center gap-2">
           {activeLegacy && <span role="timer">{formatElapsedTime(elapsed)}</span>}
           {s && <span>手机限制 · {phone}</span>}
+          {!work && bankSec > 0 && <span>今日免费 {formatElapsedTime(dailySec)} · 永久余额 {formatElapsedTime(bankSec)}</span>}
         </div>
         {!work && (today > 0 || month > 0 || s) && <span>今日 {duration(today)} · 本月 {duration(month)}</span>}
       </div>
@@ -246,6 +311,68 @@ export function FocusWidget({ state, call }: Props) {
           <span title={restrictHint}>同时限制手机娱乐应用</span>
         </Checkbox>
       </div>}
+    </Dialog>}
+
+    {redeemOpen && <Dialog open size="sm" leading={<Icon name="spark" className="size-4 text-[var(--tb-gold)]" />} title="兑换娱乐时间" onClose={() => { if (!pending) setRedeemOpen(false) }}>
+      <form className="grid gap-3 text-[13px]" onSubmit={e => { e.preventDefault(); submitRedeem() }}>
+        <div className="grid gap-1 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-3 py-2 text-[12.5px] tabular-nums">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[var(--tb-muted)]">今日免费（当天有效）</span>
+            <strong className="font-semibold text-[var(--tb-text)]">{formatElapsedTime(dailySec)}</strong>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[var(--tb-muted)]">兑换余额（永久有效）</span>
+            <strong className="font-semibold text-[var(--tb-success)]">{formatElapsedTime(bankSec)}</strong>
+          </div>
+          <div className="flex items-center justify-between gap-2 border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-1">
+            <span className="text-[var(--tb-muted)]">当前价格 · 可用积分</span>
+            <span className="font-medium text-[var(--tb-gold)]">{quota.unitMinutes} 分钟 = {quota.pricePoints} 分 · 余额 {balance}</span>
+          </div>
+        </div>
+        <div className="grid grid-cols-4 gap-2">
+          {([10, 20, 30, 60] as const).map(minutes => {
+            const cost = entertainmentRedeemCost(minutes, quota.unitMinutes, quota.pricePoints)
+            const selected = parsedRedeemMinutes === minutes
+            return <Button
+              key={minutes}
+              type="button"
+              tone={selected ? 'warm' : 'neutral'}
+              disabled={pending}
+              className="!min-h-10 !flex-col !gap-0 !px-1 !py-1 !leading-tight tabular-nums"
+              onClick={() => { setRedeemMinutesText(String(minutes)); setRedeemError('') }}
+            >
+              <span className="text-[12.5px] font-semibold">+{minutes}分</span>
+              <span className="text-[10.5px] opacity-80">{cost}积分</span>
+            </Button>
+          })}
+        </div>
+        <label className="flex items-center gap-2 text-[12.5px] text-[var(--tb-muted)]">
+          <span className="shrink-0">自定义时长</span>
+          <Input
+            data-entertainment-redeem-input
+            inputMode="numeric"
+            type="number"
+            min={ENTERTAINMENT_MIN_MINUTES}
+            max={1440}
+            value={redeemMinutesText}
+            onChange={e => { setRedeemMinutesText(e.target.value); setRedeemError('') }}
+            placeholder="最低 10 分钟"
+            className="text-center tabular-nums"
+          />
+          <span className="shrink-0">分钟</span>
+        </label>
+        <div className="flex items-center justify-between text-[12.5px] tabular-nums">
+          <span className="text-[var(--tb-muted)]">{quota.active ? '将直接延长当前娱乐模式' : '兑换后存入永久余额，随时启用'}</span>
+          <strong className="font-semibold text-[var(--tb-gold)]">{validRedeem ? `需 ${redeemCost} 分` : '最低 10 分钟'}</strong>
+        </div>
+        {redeemError && <p role="alert" className="m-0 text-[12px] text-[var(--tb-danger)]">{redeemError}</p>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" tone="quiet" disabled={pending} onClick={() => setRedeemOpen(false)}>取消</Button>
+          <Button type="submit" tone="primary" data-entertainment-redeem-confirm disabled={pending || !validRedeem || balance < redeemCost}>
+            {validRedeem && balance < redeemCost ? `还差 ${redeemCost - balance} 分` : '确认兑换'}
+          </Button>
+        </div>
+      </form>
     </Dialog>}
   </section>
 }

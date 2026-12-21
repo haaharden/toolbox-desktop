@@ -323,12 +323,13 @@ export function reconcileRewardEntitlements(docs: Documents, now: number): numbe
     : (current > now ? current : 0)
   const clearPaused = maxUntil > now && paused > 0
   if (nextUntil === current && !clearPaused) return current
-  docs.focus.settings = focusSettings({
+  const nextSettings: Record<string, unknown> = {
     ...docs.focus.settings,
     peaceUntil: nextUntil,
-    peacePausedRemainingMs: clearPaused ? undefined : docs.focus.settings.peacePausedRemainingMs,
     updatedAt: Math.max(now, docs.focus.settings.updatedAt + 1),
-  })
+  }
+  if (clearPaused) delete nextSettings.peacePausedRemainingMs
+  docs.focus.settings = focusSettings(nextSettings)
   return nextUntil
 }
 

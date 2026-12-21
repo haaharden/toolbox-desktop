@@ -678,7 +678,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
         </>}
       </section>
       {range === 'today' && <aside className="grid min-w-0 gap-3.5">
-        <FocusWidget {...{ state, call }} />
+        <FocusWidget {...{ state, call, toast }} />
         {!tasksFolded && <QuickPoints {...{ state, call, open, toast, manageRules }} />}
       </aside>}
     </div>

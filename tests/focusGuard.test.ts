@@ -277,7 +277,7 @@ describe('GuardStateMachine 1-minute pass, cooldown escalation, and peace mode',
 })
 
 describe('peace redemption and early end ledger accounting', () => {
-  it('offers 10/20/30/60 minute tiers at one point per minute, keeps legacy default, and ends without refund', () => {
+  it('supports arbitrary minutes >= 10, editable exchange rate, legacy default, and ends without refund', () => {
     const docs = {
       focus: focusDocument({}),
       todos: documents.todos({}),
@@ -288,10 +288,10 @@ describe('peace redemption and early end ledger accounting', () => {
     const local = settingsDecoder({})
     const now = 1_797_470_000_000
 
-    // Insufficient balance rejected
+    // Insufficient balance and < 10 minutes rejected
     expect(PEACE_MINUTE_OPTIONS).toEqual([10, 20, 30, 60])
     expect(() => roundCommand(docs, local, now, { action: 'redeemPeace', minutes: 10 }, 'Asia/Shanghai')).toThrow('积分不足')
-    expect(() => roundCommand(docs, local, now, { action: 'redeemPeace', minutes: 15 }, 'Asia/Shanghai')).toThrow('安心玩时长仅支持')
+    expect(() => roundCommand(docs, local, now, { action: 'redeemPeace', minutes: 9 }, 'Asia/Shanghai')).toThrow('10 至 1440')
     expect(docs.focus.settings.peaceUntil).toBe(0)
     expect(docs.rewards.ledger).toHaveLength(0)
 
@@ -299,12 +299,17 @@ describe('peace redemption and early end ledger accounting', () => {
     awardPoints(docs.rewards, 100, '测试加分', null, '2026-12-18', now)
     expect(rewardBalance(docs.rewards)).toBe(100)
 
-    // First redemption (-10, +10min on top of 30min daily free quota = 40min)
-    const r1 = roundCommand(docs, local, now + 1000, { action: 'redeemPeace', minutes: 10 }, 'Asia/Shanghai')
-    expect(r1).toEqual({ peaceUntil: now + 1000 + 40 * 60_000, balance: 90 })
-    expect(docs.focus.settings.peaceUntil).toBe(now + 1000 + 40 * 60_000)
-    expect(docs.focus.settings.entertainmentBonusMs).toBe(10 * 60_000)
-    const redeemRow = docs.rewards.ledger.find(row => row.kind === 'redeem')
+    // Redeem 15 min without enter -> stored in permanent bank without forcing entry
+    const bankOnly = roundCommand(docs, local, now + 500, { action: 'redeemPeace', minutes: 15 }, 'Asia/Shanghai')
+    expect(bankOnly).toMatchObject({ peaceUntil: 0, balance: 85, bankMs: 15 * 60_000, dailyRemainingMs: 30 * 60_000 })
+    expect(docs.focus.settings.entertainmentBankMs).toBe(15 * 60_000)
+
+    // Redeem 10 min with enter: true -> enters entertainment mode with 30m free + 25m bank = 55m
+    const r1 = roundCommand(docs, local, now + 1000, { action: 'redeemPeace', minutes: 10, enter: true }, 'Asia/Shanghai')
+    expect(r1).toMatchObject({ peaceUntil: now + 1000 + 55 * 60_000, balance: 75, bankMs: 25 * 60_000 })
+    expect(docs.focus.settings.peaceUntil).toBe(now + 1000 + 55 * 60_000)
+    expect(docs.focus.settings.entertainmentBankMs).toBe(25 * 60_000)
+    const redeemRow = docs.rewards.ledger.find(row => row.kind === 'redeem' && row.pointsDelta === -10)
     expect(redeemRow).toMatchObject({
       kind: 'redeem',
       pointsDelta: -10,
@@ -315,27 +320,33 @@ describe('peace redemption and early end ledger accounting', () => {
     })
     expect(redeemRow?.sourceKey).toMatch(/^peace-play:/)
 
-    // Consecutive redemption stacks +20min onto existing remaining quota (40 + 20 = 60min)
+    // Consecutive redemption while active extends peaceUntil by +20m (55 + 20 = 75m)
     const r2 = roundCommand(docs, local, now + 5000, { action: 'redeemPeace', minutes: 20 }, 'Asia/Shanghai')
-    expect(r2).toEqual({ peaceUntil: now + 1000 + 60 * 60_000, balance: 70 })
+    expect(r2).toMatchObject({ peaceUntil: now + 1000 + 75 * 60_000, balance: 55, bankMs: 45 * 60_000 })
 
-    // Omitted minutes keeps the legacy 30-minute action while using 1 point per minute (60 + 30 = 90min).
+    // Omitted minutes keeps the legacy 30-minute action (75 + 30 = 105m).
     const r3 = roundCommand(docs, local, now + 6000, { action: 'redeemPeace' }, 'Asia/Shanghai')
-    expect(r3).toEqual({ peaceUntil: now + 1000 + 90 * 60_000, balance: 40 })
+    expect(r3).toMatchObject({ peaceUntil: now + 1000 + 105 * 60_000, balance: 25, bankMs: 75 * 60_000 })
 
-    // Now balance is 40 < 60 -> rejected
-    expect(() => roundCommand(docs, local, now + 7000, { action: 'redeemPeace', minutes: 60 }, 'Asia/Shanghai')).toThrow('积分不足')
+    // Custom exchange rate: 10 min = 15 pts -> 10 min costs 15 pts, 11 min costs 17 pts
+    roundCommand(docs, local, now + 6500, { action: 'guard', entertainmentUnitMinutes: 10, entertainmentPricePoints: 15 }, 'Asia/Shanghai')
+    expect(docs.focus.settings.entertainmentUnitMinutes).toBe(10)
+    expect(docs.focus.settings.entertainmentPricePoints).toBe(15)
+    const r4 = roundCommand(docs, local, now + 7000, { action: 'redeemPeace', minutes: 10 }, 'Asia/Shanghai')
+    expect(r4).toMatchObject({ balance: 10 })
+    expect(() => roundCommand(docs, local, now + 7500, { action: 'redeemPeace', minutes: 10 }, 'Asia/Shanghai')).toThrow('积分不足')
 
-    // Exiting entertainment mode returns to normal mode, preserves unused quota, increments updatedAt, no refund
+    // Exiting entertainment mode preserves unused quota, increments updatedAt, no refund
     const prevUpdatedAt = docs.focus.settings.updatedAt
     roundCommand(docs, local, now + 8000, { action: 'endPeace' }, 'Asia/Shanghai')
     expect(docs.focus.settings.peaceUntil).toBe(0)
     expect(docs.focus.settings.updatedAt).toBeGreaterThan(prevUpdatedAt)
     expect(docs.focus.settings.entertainmentUsedMs).toBe(7000)
-    expect(rewardBalance(docs.rewards)).toBe(40)
+    expect(docs.focus.settings.entertainmentBankMs).toBe(85 * 60_000)
+    expect(rewardBalance(docs.rewards)).toBe(10)
   })
 
-  it('tracks 30-minute daily free entertainment quota, enters/exits cleanly, stacks redemption, and resets next day', () => {
+  it('consumes daily free quota first, persists redeemed bank across midnight, splits running sessions, and settles expiry', () => {
     const docs = {
       focus: focusDocument({}),
       todos: documents.todos({}),
@@ -364,30 +375,68 @@ describe('peace redemption and early end ledger accounting', () => {
     })
     expect(docs.focus.settings.peaceEndedAt).toBe(day1 + 5 * 60_000)
 
-    // Re-enter after 10 min wall clock -> still 25 min left
+    // Redeem +20 min into bank (stays inactive), then re-enter -> 25m free + 20m bank = 45m
     const reenteredAt = day1 + 15 * 60_000
+    roundCommand(docs, local, day1 + 10 * 60_000, { action: 'redeemPeace', minutes: 20 }, 'Asia/Shanghai')
+    expect(docs.focus.settings.peaceUntil).toBe(0)
+    expect(docs.focus.settings.entertainmentBankMs).toBe(20 * 60_000)
     const reentered = roundCommand(docs, local, reenteredAt, { action: 'enterEntertainment' }, 'Asia/Shanghai')
     expect(reentered).toEqual({
-      peaceUntil: reenteredAt + 25 * 60_000,
-      remainingMs: 25 * 60_000,
-      totalMs: 30 * 60_000,
+      peaceUntil: reenteredAt + 45 * 60_000,
+      remainingMs: 45 * 60_000,
+      totalMs: 50 * 60_000,
     })
 
-    // Pause with 20 min left, then redeem +10 min -> 30 min left and active
-    roundCommand(docs, local, reenteredAt + 5 * 60_000, { action: 'pausePeace' }, 'Asia/Shanghai')
-    expect(docs.focus.settings.entertainmentUsedMs).toBe(10 * 60_000)
-    const stacked = roundCommand(docs, local, reenteredAt + 12 * 60_000, { action: 'redeemPeace', minutes: 10 }, 'Asia/Shanghai')
-    expect(stacked).toEqual({ peaceUntil: reenteredAt + 42 * 60_000, balance: 90 })
-    expect(docs.focus.settings.entertainmentBonusMs).toBe(10 * 60_000)
+    // Use 30 min (consumes remaining 25m daily free FIRST, then 5m of bank -> 15m bank left!)
+    roundCommand(docs, local, reenteredAt + 30 * 60_000, { action: 'exitEntertainment' }, 'Asia/Shanghai')
+    expect(docs.focus.settings.entertainmentUsedMs).toBe(30 * 60_000)
+    expect(docs.focus.settings.entertainmentBankMs).toBe(15 * 60_000)
 
-    // Next day resets to fresh 30-min free quota
+    // Next day: daily free quota resets to fresh 30m, unused daily expired, AND 15m bank persisted!
     const day2 = Date.parse('2026-12-19T02:00:00Z')
     const day2Enter = roundCommand(docs, local, day2, { action: 'enterEntertainment' }, 'Asia/Shanghai')
     expect(day2Enter).toEqual({
-      peaceUntil: day2 + 30 * 60_000,
-      remainingMs: 30 * 60_000,
-      totalMs: 30 * 60_000,
+      peaceUntil: day2 + 45 * 60_000,
+      remainingMs: 45 * 60_000,
+      totalMs: 45 * 60_000,
     })
+
+    // Let session expire naturally -> explicit settlement writes peaceUntil=0, used=30m, bank=0, updatedAt bumped!
+    const afterExpiry = day2 + 46 * 60_000
+    const prevStamp = docs.focus.settings.updatedAt
+    roundCommand(docs, local, afterExpiry, { action: 'enterEntertainment' }, 'Asia/Shanghai')
+    expect(docs.focus.settings.peaceUntil).toBe(0)
+    expect(docs.focus.settings.entertainmentUsedMs).toBe(30 * 60_000)
+    expect(docs.focus.settings.entertainmentBankMs).toBe(0)
+    expect(docs.focus.settings.entertainmentStartedAt).toBeUndefined()
+    expect(docs.focus.settings.updatedAt).toBeGreaterThan(prevStamp)
+
+    // Midnight rollover split while running: 23:50 with 5m free + 20m bank -> exit at 00:02 -> 2m day3 free used, 15m bank left!
+    const lateDocs = {
+      focus: focusDocument({
+        settings: {
+          updatedAt: 100,
+          entertainmentDay: '2026-12-18',
+          entertainmentUsedMs: 25 * 60_000,
+          entertainmentBankMs: 20 * 60_000,
+          entertainmentStartedAt: Date.parse('2026-12-18T15:50:00Z'), // 23:50 Asia/Shanghai
+          peaceUntil: Date.parse('2026-12-18T16:15:00Z'), // 00:15 Asia/Shanghai
+        },
+      }),
+      todos: documents.todos({}),
+      rewards: documents.rewards({}),
+      journals: documents.journals({}),
+      thoughts: documents.thoughts({}),
+    }
+    const splitExit = roundCommand(lateDocs, local, Date.parse('2026-12-18T16:02:00Z'), { action: 'exitEntertainment' }, 'Asia/Shanghai')
+    expect(splitExit).toEqual({
+      peaceUntil: 0,
+      remainingMs: 43 * 60_000,
+      totalMs: 45 * 60_000,
+    })
+    expect(lateDocs.focus.settings.entertainmentDay).toBe('2026-12-19')
+    expect(lateDocs.focus.settings.entertainmentUsedMs).toBe(2 * 60_000)
+    expect(lateDocs.focus.settings.entertainmentBankMs).toBe(15 * 60_000)
   })
 })
 

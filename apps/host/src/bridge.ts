@@ -114,6 +114,10 @@ export interface GuardPromptSnapshot {
   balance: number
   quotaRemainingMs: number
   quotaTotalMs: number
+  quotaDailyMs: number
+  quotaBankMs: number
+  unitMinutes: number
+  pricePoints: number
   theme: ResolvedTheme
 }
 export interface GuardPromptBridge {

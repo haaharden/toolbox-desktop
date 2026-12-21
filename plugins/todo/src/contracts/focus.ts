@@ -71,14 +71,78 @@ export function completeDay(day: PhoneDay, now: number) {
 }
 
 export const ENTERTAINMENT_DAILY_QUOTA_MS = 30 * 60_000
+export const ENTERTAINMENT_DEFAULT_UNIT_MINUTES = 10
+export const ENTERTAINMENT_DEFAULT_PRICE_POINTS = 10
+export const ENTERTAINMENT_MIN_MINUTES = 10
+export const ENTERTAINMENT_MAX_MINUTES = 1440
+
+export function entertainmentUnitMinutesOf(settings: Pick<FocusData['settings'], 'entertainmentUnitMinutes'>): number {
+  const raw = settings.entertainmentUnitMinutes
+  return typeof raw === 'number' && Number.isSafeInteger(raw) ? Math.max(1, Math.min(1440, raw)) : ENTERTAINMENT_DEFAULT_UNIT_MINUTES
+}
+
+export function entertainmentPricePointsOf(settings: Pick<FocusData['settings'], 'entertainmentPricePoints'>): number {
+  const raw = settings.entertainmentPricePoints
+  return typeof raw === 'number' && Number.isSafeInteger(raw) ? Math.max(1, Math.min(10000, raw)) : ENTERTAINMENT_DEFAULT_PRICE_POINTS
+}
+
+export function entertainmentRedeemCost(
+  minutes: number,
+  unitMinutes = ENTERTAINMENT_DEFAULT_UNIT_MINUTES,
+  pricePoints = ENTERTAINMENT_DEFAULT_PRICE_POINTS,
+): number {
+  const safeUnit = Math.max(1, Math.min(1440, Math.floor(unitMinutes)))
+  const safePrice = Math.max(1, Math.min(10000, Math.floor(pricePoints)))
+  const safeMinutes = Math.max(1, Math.floor(minutes))
+  return Math.floor((safeMinutes * safePrice + safeUnit - 1) / safeUnit)
+}
 
 export interface EntertainmentQuota {
   dayKey: string
   active: boolean
   totalMs: number
   usedMs: number
-  bonusMs: number
+  dailyUsedMs: number
+  dailyRemainingMs: number
+  bankMs: number
   remainingMs: number
+  unitMinutes: number
+  pricePoints: number
+}
+
+function consumeEntertainment(
+  rawDay: string | undefined,
+  usedBase: number,
+  bankBase: number,
+  startAt: number,
+  endAt: number,
+  targetDay: string,
+): { dailyUsedMs: number; bankMs: number } {
+  let cursor = startAt
+  let currentDay = dayKey(cursor, 'Asia/Shanghai')
+  let used = rawDay === currentDay ? Math.min(ENTERTAINMENT_DAILY_QUOTA_MS, Math.max(0, usedBase)) : 0
+  let bank = Math.max(0, bankBase)
+  if (endAt > cursor) {
+    while (cursor < endAt) {
+      const nextMidnight = wallToEpoch(addDays(currentDay, 1), '00:00', 'Asia/Shanghai')
+      const sliceEnd = nextMidnight !== null && nextMidnight > cursor && nextMidnight < endAt ? nextMidnight : endAt
+      const slice = sliceEnd - cursor
+      const freeLeft = Math.max(0, ENTERTAINMENT_DAILY_QUOTA_MS - used)
+      const takeFree = Math.min(freeLeft, slice)
+      used += takeFree
+      const overflow = slice - takeFree
+      if (overflow > 0) bank = Math.max(0, bank - overflow)
+      cursor = sliceEnd
+      if (cursor < endAt) {
+        currentDay = dayKey(cursor, 'Asia/Shanghai')
+        used = 0
+      }
+    }
+  }
+  return {
+    dailyUsedMs: currentDay === targetDay ? Math.min(ENTERTAINMENT_DAILY_QUOTA_MS, used) : 0,
+    bankMs: bank,
+  }
 }
 
 export function entertainmentQuotaState(
@@ -86,27 +150,103 @@ export function entertainmentQuotaState(
   now: number,
   day: string,
 ): EntertainmentQuota {
-  const sameDay = settings.entertainmentDay === day
-  const usedBase = sameDay ? Math.max(0, settings.entertainmentUsedMs ?? 0) : 0
-  const bonusMs = sameDay ? Math.max(0, settings.entertainmentBonusMs ?? 0) : 0
-  const startedAt = sameDay ? Math.max(0, settings.entertainmentStartedAt ?? 0) : 0
-  const totalMs = ENTERTAINMENT_DAILY_QUOTA_MS + bonusMs
+  const unitMinutes = entertainmentUnitMinutesOf(settings)
+  const pricePoints = entertainmentPricePointsOf(settings)
+  const rawDay = settings.entertainmentDay
+  const sameDay = rawDay === day
+  const usedBase = sameDay ? Math.min(ENTERTAINMENT_DAILY_QUOTA_MS, Math.max(0, settings.entertainmentUsedMs ?? 0)) : 0
+  const legacyBonus = sameDay ? Math.max(0, settings.entertainmentBonusMs ?? 0) : 0
+  const bankBase = Math.max(0, settings.entertainmentBankMs ?? 0) + legacyBonus
+  const startedAt = Math.max(0, settings.entertainmentStartedAt ?? 0)
   if (settings.peaceUntil > now) {
     const remainingMs = settings.peaceUntil - now
-    const totalDisplayMs = Math.max(totalMs, usedBase + remainingMs)
-    const usedMs = Math.max(usedBase, totalDisplayMs - remainingMs)
-    return { dayKey: day, active: true, totalMs: totalDisplayMs, usedMs, bonusMs, remainingMs }
+    if (startedAt > 0) {
+      const settled = consumeEntertainment(rawDay, Math.max(0, settings.entertainmentUsedMs ?? 0), bankBase, startedAt, Math.min(now, settings.peaceUntil), day)
+      const dailyRemainingMs = Math.max(0, ENTERTAINMENT_DAILY_QUOTA_MS - settled.dailyUsedMs)
+      const totalMs = Math.max(ENTERTAINMENT_DAILY_QUOTA_MS + settled.bankMs, settled.dailyUsedMs + remainingMs)
+      return {
+        dayKey: day,
+        active: true,
+        totalMs,
+        usedMs: settled.dailyUsedMs,
+        dailyUsedMs: settled.dailyUsedMs,
+        dailyRemainingMs,
+        bankMs: settled.bankMs,
+        remainingMs,
+        unitMinutes,
+        pricePoints,
+      }
+    }
+    const freeLeftAtBase = Math.max(0, ENTERTAINMENT_DAILY_QUOTA_MS - usedBase)
+    const dailyRemainingMs = Math.min(freeLeftAtBase, remainingMs)
+    const dailyUsedMs = ENTERTAINMENT_DAILY_QUOTA_MS - dailyRemainingMs
+    const bankMs = Math.max(0, remainingMs - dailyRemainingMs)
+    const totalMs = Math.max(ENTERTAINMENT_DAILY_QUOTA_MS + Math.max(bankBase, bankMs), usedBase + remainingMs)
+    return {
+      dayKey: day,
+      active: true,
+      totalMs,
+      usedMs: dailyUsedMs,
+      dailyUsedMs,
+      dailyRemainingMs,
+      bankMs,
+      remainingMs,
+      unitMinutes,
+      pricePoints,
+    }
   }
   if (startedAt > 0) {
-    return { dayKey: day, active: false, totalMs, usedMs: totalMs, bonusMs, remainingMs: 0 }
+    const effectiveEnd = settings.peaceUntil > 0 ? Math.min(now, settings.peaceUntil) : startedAt
+    const settled = consumeEntertainment(rawDay, Math.max(0, settings.entertainmentUsedMs ?? 0), bankBase, startedAt, effectiveEnd, day)
+    const dailyRemainingMs = Math.max(0, ENTERTAINMENT_DAILY_QUOTA_MS - settled.dailyUsedMs)
+    const totalMs = ENTERTAINMENT_DAILY_QUOTA_MS + settled.bankMs
+    return {
+      dayKey: day,
+      active: false,
+      totalMs,
+      usedMs: settled.dailyUsedMs,
+      dailyUsedMs: settled.dailyUsedMs,
+      dailyRemainingMs,
+      bankMs: settled.bankMs,
+      remainingMs: dailyRemainingMs + settled.bankMs,
+      unitMinutes,
+      pricePoints,
+    }
   }
   const legacyPaused = Math.max(0, settings.peacePausedRemainingMs ?? 0)
   if (legacyPaused > 0) {
-    const totalDisplayMs = Math.max(totalMs, usedBase + legacyPaused)
-    return { dayKey: day, active: false, totalMs: totalDisplayMs, usedMs: usedBase, bonusMs, remainingMs: legacyPaused }
+    const dailyRemainingBase = Math.max(0, ENTERTAINMENT_DAILY_QUOTA_MS - usedBase)
+    const dailyRemainingMs = Math.min(dailyRemainingBase, legacyPaused)
+    const bankMs = bankBase + Math.max(0, legacyPaused - dailyRemainingMs)
+    const dailyUsedMs = ENTERTAINMENT_DAILY_QUOTA_MS - dailyRemainingMs
+    const totalMs = ENTERTAINMENT_DAILY_QUOTA_MS + bankMs
+    return {
+      dayKey: day,
+      active: false,
+      totalMs,
+      usedMs: dailyUsedMs,
+      dailyUsedMs,
+      dailyRemainingMs,
+      bankMs,
+      remainingMs: dailyRemainingMs + bankMs,
+      unitMinutes,
+      pricePoints,
+    }
   }
-  const usedMs = Math.min(totalMs, usedBase)
-  return { dayKey: day, active: false, totalMs, usedMs, bonusMs, remainingMs: Math.max(0, totalMs - usedMs) }
+  const dailyRemainingMs = Math.max(0, ENTERTAINMENT_DAILY_QUOTA_MS - usedBase)
+  const totalMs = ENTERTAINMENT_DAILY_QUOTA_MS + bankBase
+  return {
+    dayKey: day,
+    active: false,
+    totalMs,
+    usedMs: usedBase,
+    dailyUsedMs: usedBase,
+    dailyRemainingMs,
+    bankMs: bankBase,
+    remainingMs: dailyRemainingMs + bankBase,
+    unitMinutes,
+    pricePoints,
+  }
 }
 
 export function baseline(data: FocusData, now: number, before = dayKey(now)) {

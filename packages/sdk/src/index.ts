@@ -125,6 +125,10 @@ export interface FocusGuardState {
   inBreak: boolean
   entertainmentRemainingMs: number
   entertainmentTotalMs: number
+  entertainmentDailyRemainingMs: number
+  entertainmentBankMs: number
+  entertainmentUnitMinutes: number
+  entertainmentPricePoints: number
   targets: {
     x: boolean
     bilibili: boolean
@@ -133,7 +137,7 @@ export interface FocusGuardState {
 }
 
 export interface FocusGuardControls {
-  redeemPeace(minutes: number): Promise<{ peaceUntil: number; balance: number }>
+  redeemPeace(minutes: number, enter?: boolean): Promise<{ peaceUntil: number; balance: number }>
   enterEntertainment?(): Promise<{ peaceUntil: number; remainingMs: number; totalMs: number }>
   openRewards?(): Promise<void> | void
 }

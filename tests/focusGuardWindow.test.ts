@@ -84,6 +84,10 @@ it('stops browser by closing tab first, falls back to minimize if still matching
     inBreak: false,
     entertainmentRemainingMs: 30 * 60_000,
     entertainmentTotalMs: 30 * 60_000,
+    entertainmentDailyRemainingMs: 30 * 60_000,
+    entertainmentBankMs: 0,
+    entertainmentUnitMinutes: 10,
+    entertainmentPricePoints: 10,
     targets: { x: true, bilibili: true, keywords: [] },
   })
 
@@ -118,6 +122,38 @@ it('stops browser by closing tab first, falls back to minimize if still matching
   await handlers.get('tb:guardPrompt:stop')!({ sender: win3.webContents, senderFrame: win3.webContents.mainFrame })
   expect(closeActiveTab).not.toHaveBeenCalled()
   expect(minimizeWindow).toHaveBeenCalledWith('303')
+
+  // Case 4: Switching foreground away from X while inspectWindow still reports X in background closes prompt immediately
+  const bgX: ActiveWindowInfo = { hwnd: '505', processName: 'chrome', title: 'Home / X - Google Chrome', minimized: false }
+  let fg: ActiveWindowInfo | null = bgX
+  const bgProbe: WindowProbe = {
+    getActiveWindow: async () => fg,
+    inspectWindow: async () => bgX,
+    closeActiveTab,
+    minimizeWindow,
+  }
+  const bgGuard = new FocusGuard('', new EventEmitter() as BrowserWindow, { probe: bgProbe, pollMs: 60_000, recheckDelayMs: 5 })
+  bgGuard.attach({ redeemPeace: async () => ({ peaceUntil: 0, balance: 0 }) }).update({
+    guardEnabled: true,
+    peaceUntil: 0,
+    peaceCost: 40,
+    balance: 100,
+    inBreak: false,
+    entertainmentRemainingMs: 30 * 60_000,
+    entertainmentTotalMs: 30 * 60_000,
+    entertainmentDailyRemainingMs: 30 * 60_000,
+    entertainmentBankMs: 0,
+    entertainmentUnitMinutes: 10,
+    entertainmentPricePoints: 10,
+    targets: { x: true, bilibili: true, keywords: [] },
+  })
+  await bgGuard.pollOnce()
+  const winBg = created.at(-1)!
+  expect(winBg.destroyed).toBe(false)
+  fg = { hwnd: '999', processName: 'Code', title: 'toolbox - Visual Studio Code', minimized: false }
+  await bgGuard.pollOnce()
+  expect(winBg.destroyed).toBe(true)
+  bgGuard.shutdown()
 
   // Main window close tears down cleanly
   active = { hwnd: '404', processName: 'chrome', title: 'Home / X - Google Chrome', minimized: false }

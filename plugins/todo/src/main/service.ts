@@ -19,7 +19,7 @@ import { awardMealLogged, disableLegacyAutoRules, reconcileDeletedMeals, reconci
 import type { Meal } from '../meals/shared'
 import { entertainmentQuotaState, lastRound, running } from '../contracts/focus'
 import { importFocusReviews } from './focusReviews'
-import { accountFocus, roundCommand, settleRounds } from './focusRounds'
+import { accountFocus, roundCommand, settleEntertainmentSettings, settleRounds } from './focusRounds'
 import { rolloverFocus } from './focus'
 import { settleExpiredStartFive } from './startFive'
 import { handlers } from './rpc'
@@ -41,6 +41,7 @@ export class TodoService {
   private settings!: Settings
   private chain = Promise.resolve()
   private focusTimer?: ReturnType<typeof setTimeout>
+  private peaceTimer?: ReturnType<typeof setTimeout>
   private reminderTimer?: ReturnType<typeof setTimeout>
   private backupTimer?: ReturnType<typeof setTimeout>
   private backupRun?: Promise<void>
@@ -98,12 +99,14 @@ export class TodoService {
     await this.change((draft, local, time) => {
       disableLegacyAutoRules(draft.rewards, time)
       settleExpiredStartFive(draft, local, time, this.zone)
+      draft.focus.settings = settleEntertainmentSettings(draft.focus.settings, time)
       reconcileRewardEntitlements(draft, time)
       rolloverFocus(draft.rewards, local.focusTracker, time, this.zone)
       accountFocus(draft, local, time)
       settleFitnessWeeks(draft, local, time, this.zone)
     })
     this.scheduleFocus()
+    this.schedulePeace()
     this.focusHud = this.ctx.window.attachFocusHud?.({
       stop: async () => {
         const s = running(this.docs.focus, this.clock())
@@ -117,7 +120,7 @@ export class TodoService {
       },
     })
     this.focusGuard = this.ctx.window.attachFocusGuard?.({
-      redeemPeace: async minutes => await this.rpc.focusRound({ action: 'redeemPeace', minutes }) as { peaceUntil: number; balance: number },
+      redeemPeace: async (minutes, enter) => await this.rpc.focusRound({ action: 'redeemPeace', minutes, enter: enter === true }) as { peaceUntil: number; balance: number },
       enterEntertainment: async () => await this.rpc.focusRound({ action: 'enterEntertainment' }) as { peaceUntil: number; remainingMs: number; totalMs: number },
       openRewards: () => {
         this.ctx.window.focusPlugin(this.ctx.pluginId)
@@ -174,6 +177,7 @@ export class TodoService {
     clearTimeout(this.reminderTimer)
     clearTimeout(this.backupTimer)
     clearTimeout(this.focusTimer)
+    clearTimeout(this.peaceTimer)
     clearTimeout(this.externalTimer)
     this.externalWatcher?.close()
     this.externalWatcher = undefined
@@ -227,6 +231,32 @@ export class TodoService {
     }
   }
 
+  private schedulePeace() {
+    clearTimeout(this.peaceTimer)
+    this.peaceTimer = undefined
+    if (this.stopping || this.suspended) return
+    const now = this.clock()
+    const peaceUntil = this.docs.focus.settings.peaceUntil
+    if (peaceUntil > now) {
+      const delay = Math.min(2_147_483_647, Math.max(50, peaceUntil - now + 100))
+      this.peaceTimer = setTimeout(() => void this.peaceTick(), delay)
+    } else if (peaceUntil > 0 || (this.docs.focus.settings.entertainmentStartedAt ?? 0) > 0) {
+      void this.peaceTick()
+    }
+  }
+
+  private async peaceTick() {
+    if (!this.ready || this.stopping) return
+    try {
+      await this.change((draft, _local, now) => {
+        draft.focus.settings = settleEntertainmentSettings(draft.focus.settings, now)
+      })
+      this.schedulePeace()
+    } catch {
+      if (this.ready && !this.stopping) this.peaceTimer = setTimeout(() => void this.peaceTick(), 5000)
+    }
+  }
+
   showFocusHud() { this.focusHud?.show() }
 
   private updateFocusHud() {
@@ -262,6 +292,10 @@ export class TodoService {
       inBreak: active?.kind === 'break',
       entertainmentRemainingMs: quota.remainingMs,
       entertainmentTotalMs: quota.totalMs,
+      entertainmentDailyRemainingMs: quota.dailyRemainingMs,
+      entertainmentBankMs: quota.bankMs,
+      entertainmentUnitMinutes: quota.unitMinutes,
+      entertainmentPricePoints: quota.pricePoints,
       targets: {
         x: videoSocialEnabled,
         bilibili: videoSocialEnabled,
@@ -343,6 +377,10 @@ export class TodoService {
       for (const key of documentKeys) await mergeKey(key)
       if (!Object.keys(changes).length) return
       const draft = { ...this.docs, ...changes }
+      if (changes.focus) {
+        draft.focus = structuredClone(draft.focus)
+        draft.focus.settings = settleEntertainmentSettings(draft.focus.settings, now)
+      }
       if (changes.rewards) {
         draft.focus = structuredClone(draft.focus)
         reconcileRewardEntitlements(draft, now)
@@ -394,6 +432,7 @@ export class TodoService {
     if (savedSettings || changes.focus) {
       this.updateFocusHud()
       this.scheduleFocus()
+      this.schedulePeace()
     }
     if (savedSettings || changes.focus || changes.rewards) {
       this.updateFocusGuard()
@@ -597,10 +636,11 @@ export class TodoService {
     if (activity === 'suspend') {
       this.suspended = true
       clearTimeout(this.focusTimer)
+      clearTimeout(this.peaceTimer)
       clearTimeout(this.reminderTimer)
       return
     }
-    if (activity === 'resume') { this.suspended = false; void this.focusTick(); this.updateFocusGuard(); void this.settleFitnessIfNeeded() }
+    if (activity === 'resume') { this.suspended = false; void this.focusTick(); void this.peaceTick(); this.updateFocusGuard(); void this.settleFitnessIfNeeded() }
     if (this.suspended || this.reminderSync) return
     const run = this.managed ? this.ctx.cloud?.sync() : undefined
     if (!run) {

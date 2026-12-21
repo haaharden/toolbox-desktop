@@ -348,7 +348,10 @@ export const focusSettings = object({ updatedAt: defaultTo(timestamp, 0), enable
   guardEnabled: flag, peaceUntil: defaultTo(timestamp, 0), peaceCost: defaultTo(bounded(1, 1000), 40),
   peaceEndedAt: omitUndefined(timestamp), peacePausedRemainingMs: omitUndefined(timestamp),
   entertainmentDay: omitUndefined(string), entertainmentUsedMs: omitUndefined(timestamp),
-  entertainmentBonusMs: omitUndefined(timestamp), entertainmentStartedAt: omitUndefined(timestamp) })
+  entertainmentBankMs: omitUndefined(timestamp), entertainmentBonusMs: omitUndefined(timestamp),
+  entertainmentStartedAt: omitUndefined(timestamp),
+  entertainmentUnitMinutes: omitUndefined(bounded(1, 1440)),
+  entertainmentPricePoints: omitUndefined(bounded(1, 10000)) })
 export const focusReview = object({ id: focusId, inputHash: string, summary: string, suggestions: array(string), updatedAt: timestamp })
 const focusShape = object({ version: version(1), sessions: unique(focusSession), ack: optional(focusAck), days: array(phoneDay),
   settings: defaultTo(focusSettings, () => focusSettings({})), reviews: unique(focusReview) })

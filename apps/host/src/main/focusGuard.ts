@@ -32,6 +32,7 @@ export function restoreGuardPromptBounds(saved: SavedBounds): Rectangle {
   return { x, y, width: Math.min(width, area.width), height: Math.min(height, area.height) }
 }
 const DEFAULT_POLL_MS = 1_500
+const PROMPT_POLL_MS = 350
 const DEFAULT_RECHECK_DELAY_MS = 250
 
 function localDayKey(ms: number): string {
@@ -222,6 +223,19 @@ export class FocusGuard {
     }, delayMs)
   }
 
+  private getPromptHwnd(): string | null {
+    const win = this.window
+    if (!win || win.isDestroyed() || typeof win.getNativeWindowHandle !== 'function') return null
+    try {
+      const buf = win.getNativeWindowHandle()
+      if (buf.length >= 8) return buf.readBigInt64LE(0).toString()
+      if (buf.length >= 4) return String(buf.readInt32LE(0))
+    } catch {
+      return null
+    }
+    return null
+  }
+
   async pollOnce() {
     if (this.polling || this.handlingAction || !this.shouldPoll()) return
     this.polling = true
@@ -234,10 +248,19 @@ export class FocusGuard {
       if (!current || this.stopped || this.handlingAction) return
       const match = matchGuardWindow(win, current.targets)
       const activePrompt = this.machine.activePrompt
-      if (activePrompt && this.probe.inspectWindow) {
-        const targetWindow = await this.probe.inspectWindow(activePrompt.hwnd)
-        const targetMatch = matchGuardWindow(targetWindow, current.targets)
-        if (targetMatch?.targetId !== activePrompt.targetId) {
+      if (activePrompt) {
+        const promptHwnd = this.getPromptHwnd()
+        if (promptHwnd !== null && win?.hwnd === promptHwnd) {
+          if (this.probe.inspectWindow) {
+            const targetWindow = await this.probe.inspectWindow(activePrompt.hwnd)
+            const targetMatch = matchGuardWindow(targetWindow, current.targets)
+            if (targetMatch?.targetId !== activePrompt.targetId) {
+              this.machine.dismissWithoutPass()
+              this.destroyWindow()
+              return
+            }
+          }
+        } else if (!match || win?.hwnd !== activePrompt.hwnd || match.targetId !== activePrompt.targetId) {
           this.machine.dismissWithoutPass()
           this.destroyWindow()
           return
@@ -259,7 +282,7 @@ export class FocusGuard {
       // Probe failures are tolerated and retried with probe-level backoff.
     } finally {
       this.polling = false
-      if (this.shouldPoll()) this.scheduleNextPoll(this.pollMs)
+      if (this.shouldPoll()) this.scheduleNextPoll(this.isPromptOpen ? PROMPT_POLL_MS : this.pollMs)
     }
   }
 
@@ -280,6 +303,10 @@ export class FocusGuard {
       balance: s.balance,
       quotaRemainingMs: s.entertainmentRemainingMs,
       quotaTotalMs: s.entertainmentTotalMs,
+      quotaDailyMs: s.entertainmentDailyRemainingMs,
+      quotaBankMs: s.entertainmentBankMs,
+      unitMinutes: s.entertainmentUnitMinutes,
+      pricePoints: s.entertainmentPricePoints,
       theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
     }
   }
@@ -362,6 +389,9 @@ export class FocusGuard {
     win.on('move', this.remember)
     win.on('resize', this.remember)
     win.on('close', this.remember)
+    win.on('blur', () => {
+      if (this.window === win && this.shouldPoll()) this.scheduleNextPoll(0)
+    })
     void win.loadURL(page).catch(error => {
       if (this.window !== win) return
       console.warn(error)
@@ -454,7 +484,7 @@ export class FocusGuard {
     try {
       const selectedMinutes = minutes === undefined ? 30 : minutes
       if (typeof selectedMinutes !== 'number' || !Number.isInteger(selectedMinutes)) throw new Error('安心玩时长无效')
-      const { peaceUntil, balance } = await this.controls.redeemPeace(selectedMinutes)
+      const { peaceUntil, balance } = await this.controls.redeemPeace(selectedMinutes, true)
       this.machine.resetPasses()
       if (this.state) {
         this.state = { ...this.state, peaceUntil, balance }
