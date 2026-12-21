@@ -665,6 +665,8 @@ export function Points({ state, call, open, toast }: ViewProps) {
         mealReward={state.docs.rewards.mealReward}
         fitnessGoal={state.docs.rewards.fitnessGoal}
         pointsRules={configuredPointRules}
+        rules={state.docs.rewards.rules}
+        focusUnlockGoal={state.docs.focus.settings.enabled && state.docs.focus.settings.unlockGoal !== null}
         call={call}
         toast={toast}
       />
@@ -699,11 +701,14 @@ export function Points({ state, call, open, toast }: ViewProps) {
           </div>
           {(() => {
             const extraRules = state.docs.rewards.rules.filter(rule =>
-              live(rule) && (rule.triggerKind === 'phone_usage' || (rule.triggerKind === 'manual_action' && !rule.enabled)))
+              live(rule) && (
+                (rule.triggerKind === 'phone_usage' && rule.usageMetric === 'both_under') ||
+                (rule.triggerKind === 'manual_action' && !rule.enabled)
+              ))
             if (!extraRules.length) return null
             return <details className="mt-3 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-3 py-2">
               <summary className="cursor-pointer text-[12px] font-medium text-[var(--tb-muted)]">
-                手机使用规则与已停用规则 · {extraRules.length}
+                其他规则与已停用规则 · {extraRules.length}
               </summary>
               <div className="mt-2 grid gap-1.5">
                 {extraRules.map(rule => <div key={rule.id} className="flex min-w-0 items-center gap-2 rounded-[8px] px-1 py-1 text-[12.5px]">

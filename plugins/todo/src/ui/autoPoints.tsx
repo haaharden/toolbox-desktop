@@ -4,9 +4,11 @@ import {
   effectiveExerciseScoring,
   effectiveFitnessGoal,
   effectiveMealReward,
+  live,
   type FitnessGoalConfig,
   type MealRewardConfig,
   type PointsRules,
+  type RewardRule,
 } from '../model'
 import { Icon } from './icons'
 import { errorText, quiet } from './shared'
@@ -23,6 +25,8 @@ type RuleRowId =
   | 'dailyExercise'
   | 'anaerobic'
   | 'meal'
+  | 'phoneUnlocks'
+  | 'phoneScreen'
   | 'reflection'
   | 'dailyThought'
   | 'procrastinationStart5m'
@@ -34,6 +38,8 @@ const DEFAULT_RULE_ORDER: readonly RuleRowId[] = [
   'dailyExercise',
   'anaerobic',
   'meal',
+  'phoneUnlocks',
+  'phoneScreen',
   'reflection',
   'dailyThought',
   'procrastinationStart5m',
@@ -70,12 +76,83 @@ const RULE_NAMES: Record<RuleRowId, string> = {
   dailyExercise: '每日运动',
   anaerobic: '无氧运动',
   meal: '记录饮食',
+  phoneUnlocks: '打开手机次数',
+  phoneScreen: '手机使用时间',
   reflection: '每日反思',
   dailyThought: '今日思考推进',
   procrastinationStart5m: '启动 5 分钟',
   tomorrowPlan: '明天计划',
   activeStopScrolling: '主动结束刷屏',
   focusReturn: '分心后回到任务',
+}
+
+type UsageMetricKind = 'unlocks_under' | 'screen_minutes_under'
+
+interface UsageTierDraft {
+  key: string
+  id?: string
+  enabled: boolean
+  threshold: string
+  points: string
+  iconKey: string
+  maxUnlocks: number
+  maxScreenMinutes: number
+  origin?: RewardRule
+}
+
+let nextTierDraftSeq = 0
+
+function makeTierDraftKey(): string {
+  nextTierDraftSeq += 1
+  return `usage-tier-${nextTierDraftSeq}`
+}
+
+function usageTierLabel(metric: UsageMetricKind, threshold: number): string {
+  return metric === 'unlocks_under' ? `全天解锁 ≤ ${threshold} 次` : `屏幕时长 ≤ ${threshold} 分钟`
+}
+
+function extractUsageTiers(rules: readonly RewardRule[], metric: UsageMetricKind): UsageTierDraft[] {
+  return rules
+    .filter(rule => live(rule) && rule.triggerKind === 'phone_usage' && rule.usageMetric === metric)
+    .sort((a, b) => {
+      const ta = metric === 'unlocks_under' ? a.maxUnlocks : a.maxScreenMinutes
+      const tb = metric === 'unlocks_under' ? b.maxUnlocks : b.maxScreenMinutes
+      return ta - tb || b.points - a.points || a.id.localeCompare(b.id)
+    })
+    .map(rule => ({
+      key: rule.id,
+      id: rule.id,
+      enabled: rule.enabled,
+      threshold: String(metric === 'unlocks_under' ? rule.maxUnlocks : rule.maxScreenMinutes),
+      points: String(Math.max(1, rule.points)),
+      iconKey: rule.iconKey || (metric === 'unlocks_under' ? 'phone' : 'timer'),
+      maxUnlocks: rule.maxUnlocks,
+      maxScreenMinutes: rule.maxScreenMinutes,
+      origin: rule,
+    }))
+}
+
+function defaultUsageTiers(metric: UsageMetricKind): UsageTierDraft[] {
+  const presets = metric === 'unlocks_under'
+    ? [{ threshold: 25, points: 30 }, { threshold: 40, points: 15 }]
+    : [{ threshold: 120, points: 30 }, { threshold: 210, points: 15 }]
+  return presets.map(preset => ({
+    key: makeTierDraftKey(),
+    enabled: true,
+    threshold: String(preset.threshold),
+    points: String(preset.points),
+    iconKey: metric === 'unlocks_under' ? 'phone' : 'timer',
+    maxUnlocks: metric === 'unlocks_under' ? preset.threshold : 25,
+    maxScreenMinutes: metric === 'screen_minutes_under' ? preset.threshold : 120,
+  }))
+}
+
+function tierDraftDiffers(tier: UsageTierDraft, metric: UsageMetricKind): boolean {
+  if (!tier.origin) return true
+  const threshold = parseWhole(tier.threshold)
+  const points = parseWhole(tier.points)
+  const prevThreshold = metric === 'unlocks_under' ? tier.origin.maxUnlocks : tier.origin.maxScreenMinutes
+  return tier.enabled !== tier.origin.enabled || threshold !== prevThreshold || points !== tier.origin.points
 }
 
 const CAPPED_KEYS = ['procrastinationStart5m', 'tomorrowPlan', 'activeStopScrolling', 'focusReturn'] as const
@@ -88,12 +165,16 @@ export function UnifiedPointsRulesCard({
   mealReward,
   fitnessGoal,
   pointsRules,
+  rules = [],
+  focusUnlockGoal = false,
   call,
   toast,
 }: {
   mealReward?: MealRewardConfig
   fitnessGoal?: FitnessGoalConfig
   pointsRules?: PointsRules
+  rules?: readonly RewardRule[]
+  focusUnlockGoal?: boolean
   call: Call
   toast?: (text: string) => void
 }) {
@@ -117,6 +198,18 @@ export function UnifiedPointsRulesCard({
 
   const [mealEnabled, setMealEnabled] = useState(mr.enabled)
   const [mealPoints, setMealPoints] = useState(String(mr.points > 0 ? mr.points : 5))
+
+  const [unlockTiersOpen, setUnlockTiersOpen] = useState(false)
+  const [screenTiersOpen, setScreenTiersOpen] = useState(false)
+  const [unlockTiers, setUnlockTiers] = useState<UsageTierDraft[]>(() => extractUsageTiers(rules, 'unlocks_under'))
+  const [screenTiers, setScreenTiers] = useState<UsageTierDraft[]>(() => extractUsageTiers(rules, 'screen_minutes_under'))
+  const [deletedTierIds, setDeletedTierIds] = useState<string[]>([])
+
+  const usageSignature = rules
+    .filter(rule => live(rule) && rule.triggerKind === 'phone_usage' && (rule.usageMetric === 'unlocks_under' || rule.usageMetric === 'screen_minutes_under'))
+    .map(rule => `${rule.id}:${rule.enabled}:${rule.usageMetric}:${rule.maxUnlocks}:${rule.maxScreenMinutes}:${rule.points}:${rule.updatedAt}`)
+    .sort()
+    .join('|')
 
   const [ruleDrafts, setRuleDrafts] = useState<Record<BehaviorKey, { enabled: boolean; points: string; dailyLimit: string }>>(() => ({
     reflection: { enabled: pointsRules?.reflection.enabled ?? true, points: String(pointsRules?.reflection.points ?? 15), dailyLimit: '' },
@@ -146,6 +239,12 @@ export function UnifiedPointsRulesCard({
   }, [mr.enabled, mr.points, mr.updatedAt])
 
   useEffect(() => {
+    setUnlockTiers(extractUsageTiers(rules, 'unlocks_under'))
+    setScreenTiers(extractUsageTiers(rules, 'screen_minutes_under'))
+    setDeletedTierIds([])
+  }, [usageSignature])
+
+  useEffect(() => {
     if (!pointsRules) return
     setRuleDrafts({
       reflection: { enabled: pointsRules.reflection.enabled, points: String(pointsRules.reflection.points), dailyLimit: '' },
@@ -173,7 +272,10 @@ export function UnifiedPointsRulesCard({
     const lim = 'dailyLimit' in cur ? (parseWhole(d.dailyLimit) ?? 0) : null
     return d.enabled !== cur.enabled || pts !== cur.points || (lim !== null && 'dailyLimit' in cur && lim !== cur.dailyLimit)
   }))
-  const anyDirty = mealDirty || exerciseDirty || behaviorDirty
+  const usageDirty = deletedTierIds.length > 0
+    || unlockTiers.some(t => tierDraftDiffers(t, 'unlocks_under'))
+    || screenTiers.some(t => tierDraftDiffers(t, 'screen_minutes_under'))
+  const anyDirty = mealDirty || exerciseDirty || behaviorDirty || usageDirty
 
   const moveItem = (fromIdx: number, toIdx: number) => {
     if (fromIdx === toIdx || toIdx < 0 || toIdx >= order.length) return
@@ -204,6 +306,26 @@ export function UnifiedPointsRulesCard({
     if (mealDirty) {
       if (mPts === null || mPts < 0 || mPts > 1000) { setError('记录饮食分值需为 0–1000 的整数'); return }
       if (mealEnabled && mPts < 1) { setError('开启记录饮食加分时分值需至少为 1'); return }
+    }
+    const validateTiers = (tiers: readonly UsageTierDraft[], metric: UsageMetricKind): string | null => {
+      const seen = new Set<number>()
+      const maxThreshold = metric === 'unlocks_under' ? 10000 : 1440
+      const label = metric === 'unlocks_under' ? '打开手机次数' : '手机使用时间'
+      for (const tier of tiers) {
+        const th = parseWhole(tier.threshold)
+        const pts = parseWhole(tier.points)
+        if (th === null || th < 1 || th > maxThreshold) return `${label}阈值需为 1–${maxThreshold} 的整数`
+        if (pts === null || pts < 1 || pts > 10000) return `${label}分值需为 1–10000 的整数`
+        if (seen.has(th)) return `${label}的梯度阈值不能重复`
+        seen.add(th)
+      }
+      return null
+    }
+    if (usageDirty) {
+      const unlockErr = validateTiers(unlockTiers, 'unlocks_under')
+      if (unlockErr) { setError(unlockErr); return }
+      const screenErr = validateTiers(screenTiers, 'screen_minutes_under')
+      if (screenErr) { setError(screenErr); return }
     }
 
     setSaving(true)
@@ -239,6 +361,33 @@ export function UnifiedPointsRulesCard({
         }
         await call('savePointsRules', payload, 'inline')
       }
+      if (usageDirty) {
+        const saveTierGroup = async (tiers: readonly UsageTierDraft[], metric: UsageMetricKind) => {
+          for (const tier of tiers) {
+            if (!tierDraftDiffers(tier, metric)) continue
+            const th = parseWhole(tier.threshold)!
+            const pts = parseWhole(tier.points)!
+            await call('saveRule', {
+              ...(tier.id ? { id: tier.id } : {}),
+              name: usageTierLabel(metric, th),
+              points: pts,
+              triggerKind: 'phone_usage',
+              enabled: tier.enabled,
+              dailyLimit: null,
+              iconKey: tier.iconKey,
+              usageMetric: metric,
+              maxUnlocks: metric === 'unlocks_under' ? th : tier.maxUnlocks,
+              maxScreenMinutes: metric === 'screen_minutes_under' ? th : tier.maxScreenMinutes,
+              tierGroup: true,
+            }, 'inline')
+          }
+        }
+        await saveTierGroup(unlockTiers, 'unlocks_under')
+        await saveTierGroup(screenTiers, 'screen_minutes_under')
+        for (const id of deletedTierIds) {
+          await call('deleteRule', { id }, 'inline')
+        }
+      }
       toast?.('积分规则已保存')
     } catch (err) {
       setError(errorText(err))
@@ -247,16 +396,23 @@ export function UnifiedPointsRulesCard({
     }
   }
 
+  const unlocksEnabled = unlockTiers.some(t => t.enabled)
+  const screenEnabled = screenTiers.some(t => t.enabled)
+
   const enabledCount =
     (dailyRateEnabled ? 1 : 0) +
     (anaerobicEnabled ? 1 : 0) +
     (mealEnabled ? 1 : 0) +
+    (unlocksEnabled ? 1 : 0) +
+    (screenEnabled ? 1 : 0) +
     behaviorKeys.filter(k => ruleDrafts[k].enabled).length
 
   const isEnabled = (id: RuleRowId) => {
     if (id === 'dailyExercise') return dailyRateEnabled
     if (id === 'anaerobic') return anaerobicEnabled
     if (id === 'meal') return mealEnabled
+    if (id === 'phoneUnlocks') return unlocksEnabled
+    if (id === 'phoneScreen') return screenEnabled
     return ruleDrafts[id].enabled
   }
 
@@ -265,7 +421,60 @@ export function UnifiedPointsRulesCard({
     if (id === 'dailyExercise') setDailyRateEnabled(checked)
     else if (id === 'anaerobic') setAnaerobicEnabled(checked)
     else if (id === 'meal') setMealEnabled(checked)
-    else setRuleDrafts(prev => ({ ...prev, [id]: { ...prev[id], enabled: checked } }))
+    else if (id === 'phoneUnlocks') {
+      setUnlockTiers(prev => {
+        const base = prev.length ? prev : (checked ? defaultUsageTiers('unlocks_under') : prev)
+        return base.map(t => ({ ...t, enabled: checked }))
+      })
+    } else if (id === 'phoneScreen') {
+      setScreenTiers(prev => {
+        const base = prev.length ? prev : (checked ? defaultUsageTiers('screen_minutes_under') : prev)
+        return base.map(t => ({ ...t, enabled: checked }))
+      })
+    } else setRuleDrafts(prev => ({ ...prev, [id]: { ...prev[id], enabled: checked } }))
+  }
+
+  const updateTierField = (
+    metric: UsageMetricKind,
+    key: string,
+    patch: Partial<Pick<UsageTierDraft, 'enabled' | 'threshold' | 'points'>>,
+  ) => {
+    setError('')
+    const setter = metric === 'unlocks_under' ? setUnlockTiers : setScreenTiers
+    setter(prev => prev.map(t => t.key === key ? { ...t, ...patch } : t))
+  }
+
+  const addTier = (metric: UsageMetricKind) => {
+    setError('')
+    const setter = metric === 'unlocks_under' ? setUnlockTiers : setScreenTiers
+    setter(prev => {
+      const last = prev[prev.length - 1]
+      const lastTh = last ? (parseWhole(last.threshold) ?? (metric === 'unlocks_under' ? 25 : 120)) : 0
+      const step = metric === 'unlocks_under' ? 15 : 60
+      const nextTh = last ? Math.min(metric === 'unlocks_under' ? 10000 : 1440, lastTh + step) : (metric === 'unlocks_under' ? 25 : 120)
+      const nextPts = last ? Math.max(5, (parseWhole(last.points) ?? 20) - 10) : 30
+      return [
+        ...prev,
+        {
+          key: makeTierDraftKey(),
+          enabled: true,
+          threshold: String(nextTh),
+          points: String(nextPts),
+          iconKey: metric === 'unlocks_under' ? 'phone' : 'timer',
+          maxUnlocks: metric === 'unlocks_under' ? nextTh : 25,
+          maxScreenMinutes: metric === 'screen_minutes_under' ? nextTh : 120,
+        },
+      ]
+    })
+  }
+
+  const removeTier = (metric: UsageMetricKind, tier: UsageTierDraft) => {
+    setError('')
+    const setter = metric === 'unlocks_under' ? setUnlockTiers : setScreenTiers
+    setter(prev => prev.filter(t => t.key !== tier.key))
+    if (tier.id) {
+      setDeletedTierIds(prev => prev.includes(tier.id!) ? prev : [...prev, tier.id!])
+    }
   }
 
   return (
@@ -449,7 +658,65 @@ export function UnifiedPointsRulesCard({
                       </label>
                     )}
 
-                    {id !== 'dailyExercise' && id !== 'anaerobic' && id !== 'meal' && (
+                    {(id === 'phoneUnlocks' || id === 'phoneScreen') && (() => {
+                      const metric: UsageMetricKind = id === 'phoneUnlocks' ? 'unlocks_under' : 'screen_minutes_under'
+                      const tiers = metric === 'unlocks_under' ? unlockTiers : screenTiers
+                      const expanded = metric === 'unlocks_under' ? unlockTiersOpen : screenTiersOpen
+                      const toggleOpen = () => metric === 'unlocks_under' ? setUnlockTiersOpen(v => !v) : setScreenTiersOpen(v => !v)
+                      const unit = metric === 'unlocks_under' ? '次' : '分钟'
+                      const maxVal = metric === 'unlocks_under' ? 10000 : 1440
+                      const primary = tiers[0]
+                      return (
+                        <>
+                          {primary && (
+                            <>
+                              <label className="inline-flex items-center gap-1 text-[var(--tb-muted)]">
+                                <span>≤</span>
+                                <Input
+                                  data-usage-primary-threshold={metric}
+                                  aria-label={RULE_NAMES[id] + '主档阈值'}
+                                  type="number"
+                                  min={1}
+                                  max={maxVal}
+                                  value={primary.threshold}
+                                  disabled={saving || !primary.enabled}
+                                  onChange={e => updateTierField(metric, primary.key, { threshold: e.currentTarget.value })}
+                                  onKeyDown={e => { if (e.key === 'Enter' && anyDirty) void saveAll() }}
+                                  className={quietNum + ' !w-[48px]'}
+                                />
+                                <span className="text-[12px]">{unit}</span>
+                              </label>
+                              <label className="inline-flex items-center gap-1 font-semibold text-[var(--tb-gold)]">
+                                <span>+</span>
+                                <Input
+                                  data-usage-primary-points={metric}
+                                  aria-label={RULE_NAMES[id] + '主档分值'}
+                                  type="number"
+                                  min={1}
+                                  max={10000}
+                                  value={primary.points}
+                                  disabled={saving || !primary.enabled}
+                                  onChange={e => updateTierField(metric, primary.key, { points: e.currentTarget.value })}
+                                  onKeyDown={e => { if (e.key === 'Enter' && anyDirty) void saveAll() }}
+                                  className={quietNum + ' !w-[44px] !font-semibold !text-[var(--tb-gold)]'}
+                                />
+                                <span className="text-[12px] font-medium opacity-85">分</span>
+                              </label>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            data-usage-tiers-toggle={metric}
+                            onClick={toggleOpen}
+                            className="inline-flex cursor-pointer items-center gap-0.5 rounded-[6px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-2)] px-1.5 py-0.5 font-[inherit] text-[11px] text-[var(--tb-muted)] hover:border-[var(--tb-border-strong)] hover:text-[var(--tb-text)]"
+                          >
+                            <span>{expanded ? '▾ 收起' : `▸ ${tiers.length} 档`}</span>
+                          </button>
+                        </>
+                      )
+                    })()}
+
+                    {id !== 'dailyExercise' && id !== 'anaerobic' && id !== 'meal' && id !== 'phoneUnlocks' && id !== 'phoneScreen' && (
                       <label className="inline-flex items-center gap-1 font-semibold text-[var(--tb-gold)]">
                         <span>+</span>
                         <Input
@@ -488,6 +755,89 @@ export function UnifiedPointsRulesCard({
                       >↓</button>
                     </div>
                   </div>
+
+                  {((id === 'phoneUnlocks' && unlockTiersOpen) || (id === 'phoneScreen' && screenTiersOpen)) && (() => {
+                    const metric: UsageMetricKind = id === 'phoneUnlocks' ? 'unlocks_under' : 'screen_minutes_under'
+                    const tiers = metric === 'unlocks_under' ? unlockTiers : screenTiers
+                    const unit = metric === 'unlocks_under' ? '次' : '分钟'
+                    const maxVal = metric === 'unlocks_under' ? 10000 : 1440
+                    return (
+                      <div
+                        data-usage-tiers-panel={metric}
+                        className="mt-1.5 basis-full rounded-[9px] border border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)] px-3 py-2 text-[12px]"
+                      >
+                        <div className="grid gap-1.5">
+                          {tiers.length === 0 && (
+                            <p className="m-0 text-[11.5px] text-[var(--tb-subtle)]">暂无梯度，点击下方按钮添加。</p>
+                          )}
+                          {tiers.map((tier, tierIdx) => (
+                            <div key={tier.key} className="flex flex-wrap items-center justify-between gap-2">
+                              <Checkbox
+                                checked={tier.enabled}
+                                disabled={saving}
+                                onChange={e => updateTierField(metric, tier.key, { enabled: e.currentTarget.checked })}
+                              >
+                                <span className="text-[12px] text-[var(--tb-muted)]">梯度 {tierIdx + 1}</span>
+                              </Checkbox>
+                              <div className="flex items-center gap-2 tabular-nums">
+                                <label className="inline-flex items-center gap-1 text-[var(--tb-muted)]">
+                                  <span>≤</span>
+                                  <Input
+                                    type="number"
+                                    min={1}
+                                    max={maxVal}
+                                    aria-label={`${RULE_NAMES[id]}梯度 ${tierIdx + 1} 阈值`}
+                                    value={tier.threshold}
+                                    disabled={saving}
+                                    onChange={e => updateTierField(metric, tier.key, { threshold: e.currentTarget.value })}
+                                    className={quietNum + ' !w-[48px]'}
+                                  />
+                                  <span>{unit}</span>
+                                </label>
+                                <label className="inline-flex items-center gap-1 font-semibold text-[var(--tb-gold)]">
+                                  <span>+</span>
+                                  <Input
+                                    type="number"
+                                    min={1}
+                                    max={10000}
+                                    aria-label={`${RULE_NAMES[id]}梯度 ${tierIdx + 1} 分值`}
+                                    value={tier.points}
+                                    disabled={saving}
+                                    onChange={e => updateTierField(metric, tier.key, { points: e.currentTarget.value })}
+                                    className={quietNum + ' !w-[44px] !font-semibold !text-[var(--tb-gold)]'}
+                                  />
+                                  <span>分</span>
+                                </label>
+                                <button
+                                  type="button"
+                                  disabled={saving}
+                                  onClick={() => removeTier(metric, tier)}
+                                  className="cursor-pointer rounded border-0 bg-transparent px-1 py-0.5 font-[inherit] text-[11.5px] text-[var(--tb-subtle)] hover:text-[var(--tb-danger)]"
+                                >
+                                  删除
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-1.5">
+                          <span className="text-[11px] text-[var(--tb-subtle)]">
+                            次日由手机端自动结算，仅取满足条件的最高一档
+                            {metric === 'unlocks_under' && focusUnlockGoal ? '（已设专注解锁目标时，默认解锁档位由专注目标奖代替）' : ''}
+                          </span>
+                          <Button
+                            tone="quiet"
+                            data-usage-tier-add={metric}
+                            disabled={saving}
+                            className="!min-h-6 !px-2 !text-[11.5px]"
+                            onClick={() => addTier(metric)}
+                          >
+                            + 添加梯度
+                          </Button>
+                        </div>
+                      </div>
+                    )
+                  })()}
                 </div>
               )
             })}
