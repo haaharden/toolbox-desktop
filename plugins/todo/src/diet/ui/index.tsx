@@ -264,7 +264,8 @@ function DietItemDialog({
   close: () => void
   onSaved: () => void
 }) {
-  const kind = 'minefield'
+  const kind = item?.kind ?? 'minefield'
+  const isMinefield = kind === 'minefield'
   const [name, setName] = useState(item?.name ?? '')
   const [category, setCategory] = useState(item?.category ?? '')
   const [severity, setSeverity] = useState<DietSeverity>(item?.severity ?? 'high')
@@ -288,12 +289,13 @@ function DietItemDialog({
         kind,
         name: name.trim(),
         category: category.trim(),
-        safety: 'avoid',
+        safety: isMinefield ? 'avoid' : (item?.safety ?? 'caution'),
         severity,
         safeAmount: safeAmount.trim(),
         reaction: reaction.trim(),
         note: note.trim(),
         pinned,
+        ...(item?.extra ? { extra: item.extra } : {}),
       })
       onSaved()
       close()
@@ -403,14 +405,17 @@ export function DietMenuLibrary(props: Pick<PluginUIProps, 'invoke'> & {
 }) {
   const { guide, invoke, toast, onChanged } = props
   const [recipe, setRecipe] = useState<DietRecipe | 'new'>()
+  const [editingItem, setEditingItem] = useState<DietItem>()
   async function copy() {
     try { await navigator.clipboard.writeText(buildCopyableMenu(guide)); toast?.('已复制菜单与个人雷区') }
     catch { toast?.('请检查剪贴板权限') }
   }
   return <>
-    <Library {...props} editRecipe={setRecipe} copy={copy} />
+    <Library {...props} editRecipe={setRecipe} editItem={setEditingItem} copy={copy} />
     {recipe && <RecipeDialog recipe={recipe === 'new' ? undefined : recipe} guide={guide}
       invoke={invoke} close={() => setRecipe(undefined)} onSaved={onChanged} />}
+    {editingItem && <DietItemDialog item={editingItem}
+      invoke={invoke} close={() => setEditingItem(undefined)} onSaved={onChanged} />}
   </>
 }
 

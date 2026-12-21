@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { computeWeeklyExerciseProgress, weekMondayOf } from '../contracts/dailyCheckins'
 import { addDays, dayKey, isoWeekKey, isoWeekStart } from '../dates'
 import { mealLabels, type Meal } from '../meals/shared'
+import { normalizePointsRuleKey } from '../contracts/pointsRules'
 import { DEFAULT_EXERCISE_TIERS, defaultPointsRules, documents, effectiveExerciseScoring, effectiveFitnessGoal, effectiveMealReward, focusSettings, ledgerEntry, live, normalizeExerciseTiers, normalizeSettledFitnessWeeks, pointsRules } from '../model'
 import type { Documents, FitnessGoalConfig, Habit, LedgerEntry, Plan, PointsRules, RewardRule, Settings, Todo } from '../model'
 import { rewardBalance } from '../points'
@@ -33,13 +34,12 @@ export function defaultRewardData(): Rewards {
   return documents.rewards({
     // Match merge order (createdAt, then id) so reading our first Drive revision is a no-op.
     rules: [
-      { id: 'rule_manual_study', name: '今日学习 25 分钟', points: 20, triggerKind: 'manual_action', dailyLimit: 6, iconKey: 'study', createdAt: 1 },
-      { id: 'rule_penalty_fingers', name: '咬手指', points: -5, triggerKind: 'manual_action', iconKey: 'alert', createdAt: 1 },
-      { id: 'rule_penalty_posture', name: '二郎腿', points: -5, triggerKind: 'manual_action', iconKey: 'alert', createdAt: 1 },
-      { id: 'rule_manual_start', name: '克服拖延启动 5 分钟', points: 10, triggerKind: 'manual_action', dailyLimit: 5, iconKey: 'bolt', createdAt: 2 },
-      { id: 'rule_manual_exercise', name: '运动 / 活动身体', points: 20, triggerKind: 'manual_action', dailyLimit: 2, iconKey: 'fitness', createdAt: 3 },
-      { id: 'rule_manual_putdown', name: '按时放下手机', points: 15, triggerKind: 'manual_action', dailyLimit: 2, iconKey: 'phone', createdAt: 4 },
-      { id: 'rule_manual_stop_sedentary', name: '停止久坐', points: 5, triggerKind: 'manual_action', dailyLimit: 4, iconKey: 'fitness', createdAt: 5 },
+      { id: 'rule_manual_study', name: '今日学习 25 分钟', points: 20, triggerKind: 'manual_action', dailyLimit: null, iconKey: 'study', createdAt: 1 },
+      { id: 'rule_penalty_fingers', name: '咬手指', points: -5, triggerKind: 'manual_action', enabled: false, iconKey: 'alert', createdAt: 1 },
+      { id: 'rule_penalty_posture', name: '二郎腿', points: -5, triggerKind: 'manual_action', enabled: false, iconKey: 'alert', createdAt: 1 },
+      { id: 'rule_manual_start', name: '克服拖延启动 5 分钟', points: 10, triggerKind: 'manual_action', dailyLimit: null, iconKey: 'bolt', createdAt: 2 },
+      { id: 'rule_manual_exercise', name: '运动 / 活动身体', points: 20, triggerKind: 'manual_action', dailyLimit: null, iconKey: 'fitness', createdAt: 3 },
+      { id: 'rule_manual_putdown', name: '按时放下手机', points: 15, triggerKind: 'manual_action', dailyLimit: null, iconKey: 'phone', createdAt: 4 },
       { id: 'rule_usage_unlocks_25', name: '全天解锁 ≤ 25 次', points: 30, triggerKind: 'phone_usage', iconKey: 'phone', usageMetric: 'unlocks_under', maxUnlocks: 25, createdAt: 31 },
       { id: 'rule_usage_unlocks_40', name: '全天解锁 ≤ 40 次', points: 15, triggerKind: 'phone_usage', iconKey: 'phone', usageMetric: 'unlocks_under', maxUnlocks: 40, createdAt: 32 },
       { id: 'rule_usage_screen_120', name: '屏幕时长 ≤ 120 分钟', points: 30, triggerKind: 'phone_usage', iconKey: 'timer', usageMetric: 'screen_minutes_under', maxScreenMinutes: 120, createdAt: 33 },
@@ -62,15 +62,6 @@ export function upsertRewardCatalog(data: Rewards, now: number): number {
     const existing = data.rewards.find(row => row.id === fields.id)
     if (existing) continue
     data.rewards.push({ ...fields, enabled: true, oneOff: false, content: '', createdAt: now, updatedAt: now, deletedAt: null })
-    count++
-  }
-  if (!data.rules.some(row => row.id === 'rule_manual_stop_sedentary')) {
-    data.rules.push({
-      id: 'rule_manual_stop_sedentary', name: '停止久坐', points: 5, triggerKind: 'manual_action',
-      enabled: true, dailyLimit: 4, iconKey: 'fitness', todoScope: 'any', categoryId: null, planId: null,
-      keyword: '', habitId: null, planScope: 'any', usageMetric: 'unlocks_under', maxUnlocks: 25,
-      maxScreenMinutes: 120, tierGroup: true, createdAt: 5, updatedAt: 5, deletedAt: null,
-    })
     count++
   }
   return count
@@ -130,12 +121,15 @@ export function awardPointRule(data: Rewards, key: PointRuleKey, sourceKey: stri
   if (data.ledger.some(row => row.sourceKey === sourceKey && row.revokedAt === null)) return
   if ('dailyLimit' in cfg && cfg.dailyLimit > 0) {
     const prefix = sourceKey.startsWith('behavior:') ? sourceKey.slice(0, sourceKey.lastIndexOf(':') + 1)
-      : key === 'procrastinationStart5m' ? 'focus-start-5m:' : null
+      : key === 'procrastinationStart5m' ? 'focus-start-5m:'
+        : key === 'sedentaryRecovery' ? 'sedentary-rest:' : null
     const count = data.ledger.filter(row => row.revokedAt === null && row.dayKey === day &&
-      ((prefix && row.sourceKey?.startsWith(prefix)) || row.sourceKey === sourceKey)).length
+      (normalizePointsRuleKey(row.ruleId) === key
+        || (prefix !== null && row.sourceKey?.startsWith(prefix) === true)
+        || row.sourceKey === sourceKey)).length
     if (count >= cfg.dailyLimit) return
   }
-  awardPoints(data, cfg.points, title, sourceKey, day, now, detail, 'points-rule:' + key)
+  awardPoints(data, cfg.points, title, sourceKey, day, now, detail, key)
 }
 
 /** Daily cumulative-minute tiers (unified across Windows & Android).
@@ -205,14 +199,11 @@ export function disableLegacyAutoRules(data: Rewards, now: number) {
       rule.updatedAt = monotonicTs(now, effectiveTs(rule))
     }
   }
-  ensurePointsRules(data)
 }
 
 export { rewardBalance }
 
 const activeRule = (rule: RewardRule) => live(rule) && rule.enabled && rule.points !== 0
-const atLimit = (data: Rewards, rule: RewardRule, day: string) => rule.dailyLimit !== null && rule.dailyLimit > 0 &&
-  data.ledger.filter(row => row.revokedAt === null && row.dayKey === day && row.ruleId === rule.id).length >= rule.dailyLimit
 
 function insert(data: Rewards, fields: Partial<LedgerEntry>, dayKey: string, now: number) {
   const source = fields.sourceKey
@@ -259,7 +250,6 @@ export function revokeSource(data: Rewards, kind: 'plan' | 'habit' | 'reflection
 export function manualEarn(data: Rewards, id: string, day: string, now: number, sourceKey?: string) {
   const rule = data.rules.find(row => row.id === id && activeRule(row) && row.triggerKind === 'manual_action')
   if (!rule) throw new Error('手动积分规则不可用')
-  if (atLimit(data, rule, day)) throw new Error('已达到今日记分上限')
   awardPoints(data, rule.points, rule.name, sourceKey ?? null, day, now, '', rule.id)
 }
 
@@ -313,20 +303,20 @@ export function redeemCustom(data: Rewards, content: string, cost: number, globa
 
 /** Restore the longest still-active shared unlock after startup or cloud replay. */
 export function reconcileRewardEntitlements(docs: Documents, now: number): number {
+  const endedAt = docs.focus.settings.peaceEndedAt ?? 0
   const maxUntil = docs.rewards.ledger.map(row => {
     if (row.revokedAt !== null) return 0
     try {
       const detail = JSON.parse(row.detail) as Record<string, unknown>
       if (detail.globalUnlock !== true || typeof detail.expiresAt !== 'number') return 0
+      const startedAt = typeof detail.startedAt === 'number' ? detail.startedAt : row.createdAt
+      if (endedAt > 0 && startedAt <= endedAt) return 0
       return detail.expiresAt > now ? detail.expiresAt : 0
     } catch {
       return 0
     }
   }).reduce((max, expiresAt) => Math.max(max, expiresAt), 0)
   const current = docs.focus.settings.peaceUntil
-  // A persisted peaceUntil must not survive its expiry when no active shared
-  // entitlement remains.  Guard runtime checks the timestamp, but clearing it
-  // here keeps the synced setting and the UI truthful after restart.
   const nextUntil = maxUntil > now ? Math.max(maxUntil, current > now ? current : 0) : (current > now ? current : 0)
   if (nextUntil === current) return current
   docs.focus.settings = focusSettings({

@@ -8,14 +8,15 @@ import { DragGrip, DropLine, useSortableList } from './dnd'
 import { Icon } from './icons'
 import { FocusWidget } from './focusTimer'
 import { QuickPoints } from './quickPoints'
+import { RhythmTableView, type RhythmKind } from './rhythmTables'
 import { appendGroup, dividers, formatMonthDay, formatWeekday, listCard, localTime, PointBadge, quiet } from './shared'
 import type { Call, Open, OpenDrawer, ViewProps } from './shared'
 
-export const ranges = { today: '今日', week: '周任务', future: '所有' } as const
+export const ranges = { today: '今日', week: '周任务', future: '所有', habits: '习惯' } as const
 export type TaskRange = keyof typeof ranges
 // Undefined follows the clock, null disables the reminder, and a selection holds both fields.
 export type QuickReminder = ReturnType<typeof defaultTodoReminder> | null | undefined
-const quickDays = { today: 0, week: 0, future: 0 } as const
+const quickDays = { today: 0, week: 0, future: 0, habits: 0 } as const
 const dateHeader = 'rounded-t-[calc(var(--tb-radius)-1px)] border-0 border-solid border-[var(--tb-border-subtle)]'
 const WEEKDAY_NAMES_MON = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'] as const
 
@@ -381,6 +382,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
   const [weekAddDay, setWeekAddDay] = useState<string | null>(null)
   const [weekAddText, setWeekAddText] = useState('')
   const [weekAdding, setWeekAdding] = useState(false)
+  const [rhythmKind, setRhythmKind] = useState<RhythmKind>('habit')
   const handledFocus = useRef(0)
 
 
@@ -405,12 +407,13 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
   const { today } = state
   const all = state.docs.todos.todos.filter(live)
   const byId = new Map(all.map(row => [row.id, row]))
-  const grouped: Record<TaskRange, Todo[]> = { today: [], week: [], future: [] }
+  const grouped: Record<TaskRange, Todo[]> = { today: [], week: [], future: [], habits: [] }
   for (const task of all) {
     if (inDoneList(task)) continue
     grouped.future.push(task)
     if (taskRange(task, today, byId) === 'today') grouped.today.push(task)
   }
+  const activeHabitCount = state.docs.todos.habits.filter(h => live(h) && !h.archived).length
 
   const viewedMonday = addDays(weekMondayOf(today), weekOffset * 7)
   const viewedWeekDays = Array.from({ length: 7 }, (_, i) => addDays(viewedMonday, i))
@@ -477,7 +480,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
             onClick={() => onRange(key)}>
             {ranges[key]}
             <span className={'text-[11.5px] font-medium tabular-nums ' + (active ? 'text-[var(--tb-text)]/80' : 'text-[var(--tb-subtle)]')}>
-              {key === 'week' ? viewedWeekTaskCount : grouped[key].length}
+              {key === 'week' ? viewedWeekTaskCount : key === 'habits' ? activeHabitCount : grouped[key].length}
             </span>
           </button>
         })}
@@ -524,8 +527,17 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
       <section data-week-schedule={range === 'week' ? '' : undefined}
         className={range === 'today' ? 'grid min-w-0 gap-3' : 'grid min-w-0 gap-3.5'}>
         {rangeHeader}
-        {composerNode}
-        {range === 'today' ? <>
+        {range !== 'habits' && composerNode}
+        {range === 'habits' ? <div className="grid min-w-0 gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {([['habit', '每日习惯'], ['week', '每周计划'], ['month', '每月计划']] as const).map(([key, label]) =>
+              <Button key={key} tone={rhythmKind === key ? 'warm' : 'neutral'} aria-pressed={rhythmKind === key}
+                className="!min-h-7 !px-3 !py-1 !text-[12px]" onClick={() => setRhythmKind(key)}>
+                {label}
+              </Button>)}
+          </div>
+          <RhythmTableView kind={rhythmKind} state={state} call={call} open={open} toast={toast} />
+        </div> : range === 'today' ? <>
 
         {overdue.length > 0 && <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-[10px] border border-solid border-[var(--tb-warning)]/25 bg-[var(--tb-warning-surface)] px-3.5 py-2 text-[12.5px] text-[var(--tb-warning)]">
           <span className="inline-flex items-center gap-1.5 font-medium">

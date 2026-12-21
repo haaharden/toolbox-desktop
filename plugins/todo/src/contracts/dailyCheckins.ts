@@ -150,20 +150,26 @@ export function computeWeeklyExerciseProgress(
     })
   }
   let aerobicMinutes = 0
+  let totalMinutes = 0
   let strengthDays = 0
   for (const day of byDate.values()) {
-    if (typeof day.aerobicMinutes === 'number' && Number.isFinite(day.aerobicMinutes) && day.aerobicMinutes > 0) {
-      aerobicMinutes += Math.floor(day.aerobicMinutes)
-    }
-    if (day.strengthDone === true || (day.strengthDone === null && (day.anaerobicMinutes ?? 0) > 0)) {
+    const aero = typeof day.aerobicMinutes === 'number' && Number.isFinite(day.aerobicMinutes) && day.aerobicMinutes > 0
+      ? Math.floor(day.aerobicMinutes) : 0
+    const anaero = typeof day.anaerobicMinutes === 'number' && Number.isFinite(day.anaerobicMinutes) && day.anaerobicMinutes > 0
+      ? Math.floor(day.anaerobicMinutes) : 0
+    aerobicMinutes += aero
+    totalMinutes += aero + anaero
+    if (day.strengthDone === true || (day.strengthDone === null && anaero > 0)) {
       strengthDays += 1
     }
   }
-  const aerobicRemaining = Math.max(0, aerobicTarget - aerobicMinutes)
-  const aerobicIdealRemaining = Math.max(0, aerobicIdeal - aerobicMinutes)
-  const aerobicMet = aerobicTarget > 0 && aerobicMinutes >= aerobicTarget
+  const unifiedAerobic = cfg.exerciseType === 'aerobic' && strengthTarget === 0
+  const effectiveMinutes = unifiedAerobic ? totalMinutes : aerobicMinutes
+  const aerobicRemaining = Math.max(0, aerobicTarget - effectiveMinutes)
+  const aerobicIdealRemaining = Math.max(0, aerobicIdeal - effectiveMinutes)
+  const aerobicMet = aerobicTarget > 0 && effectiveMinutes >= aerobicTarget
   const aerobicStatus: WeeklyExerciseProgress['aerobicStatus'] =
-    aerobicTarget > 0 && aerobicIdeal > aerobicTarget && aerobicMinutes >= aerobicIdeal
+    aerobicTarget > 0 && aerobicIdeal > aerobicTarget && effectiveMinutes >= aerobicIdeal
       ? 'ideal'
       : aerobicMet
         ? 'met'

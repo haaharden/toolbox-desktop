@@ -49,6 +49,7 @@ export type ArticleData = {
 }
 
 export const ARTICLE_ASSET_PREFIX = 'article-asset://'
+export const ARTICLE_ASSET_NAME_RE = /^[a-f0-9]{64}\.(jpg|jpeg|png|webp|gif)$/
 
 export function estimateReadingMinutes(markdown: string): number {
   const plain = markdown

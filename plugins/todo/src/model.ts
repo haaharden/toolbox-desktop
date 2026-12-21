@@ -123,7 +123,7 @@ export const dailyCheckin = timestamped({
   // Keep the old strengthDone flag for older clients while recording duration
   // and the exercise names entered in the check-in UI.
   anaerobicMinutes: optional((v, p) => Math.max(0, Math.min(2147483647, integer(v, p)))),
-  exerciseItems: text,
+  exerciseItems: (v, p) => text(v, p).replace(/\r\n?/g, '\n').trim(),
   strengthDone: optional(boolean),
   completedAt: nullableInt,
 })
@@ -345,7 +345,8 @@ const phoneDay = object({
 })
 export const focusSettings = object({ updatedAt: defaultTo(timestamp, 0), enabled: yes, cap: defaultTo(bounded(0, 500), 60),
   unlockGoal: optional(bounded(0, 2147483647)), funGoalMin: optional(bounded(0, 2147483647)), bedtimeGoal: flag,
-  guardEnabled: flag, peaceUntil: defaultTo(timestamp, 0), peaceCost: defaultTo(bounded(1, 1000), 40) })
+  guardEnabled: flag, peaceUntil: defaultTo(timestamp, 0), peaceCost: defaultTo(bounded(1, 1000), 40),
+  peaceEndedAt: omitUndefined(timestamp) })
 export const focusReview = object({ id: focusId, inputHash: string, summary: string, suggestions: array(string), updatedAt: timestamp })
 const focusShape = object({ version: version(1), sessions: unique(focusSession), ack: optional(focusAck), days: array(phoneDay),
   settings: defaultTo(focusSettings, () => focusSettings({})), reviews: unique(focusReview) })

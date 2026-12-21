@@ -1,9 +1,9 @@
 import { normalizeExt, parseEntityLink, type EntityLink } from '../../core/envelope'
 import { compareAscii, mergeAllHeads, mergeAspectMap } from '../../core/syncCollection'
-import type { Article, ArticleData, ArticleProgress, BotCommand, BotCommandStatus } from '../shared'
+import { ARTICLE_ASSET_NAME_RE, type Article, type ArticleData, type ArticleProgress, type BotCommand, type BotCommandStatus } from '../shared'
 
 const validId = /^[a-zA-Z0-9_-]{1,48}$/
-const validAsset = /^[a-f0-9]{64}\.(jpg|jpeg|png|webp|gif)$/
+const validAsset = ARTICLE_ASSET_NAME_RE
 const validCmdStatuses = new Set<BotCommandStatus>(['pending', 'done', 'failed'])
 
 export function isAssetName(value: unknown): value is string {

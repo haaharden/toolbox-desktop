@@ -143,7 +143,8 @@ export function sendPlanToTodayTodo(data: Documents['todos'], id: string, now: n
       existing.planId = item.id
       existing.updatedAt = monotonicTs(now, todoEffectiveTs(existing))
     }
-    return { task: existing, reused: true }
+    const reminderSummary = existing.reminder?.time ? `提醒 ${existing.reminder.time}` : ''
+    return { task: existing, reused: true, alreadyExists: true, reminderSummary }
   }
   const ordered = data.todos
     .filter(value => live(value) && !value.done && value.parentId === null && value.sortOrder !== undefined)
@@ -153,7 +154,8 @@ export function sendPlanToTodayTodo(data: Documents['todos'], id: string, now: n
     ...(ordered.length ? { sortOrder: Math.min(...ordered) - 1 } : {}),
   })
   data.todos.unshift(task)
-  return { task, reused: false }
+  const reminderSummary = task.reminder?.time ? `提醒 ${task.reminder.time}` : ''
+  return { task, reused: false, alreadyExists: false, reminderSummary }
 }
 
 const restoredLaterPlanTitles = new Set(['勃勃的项目', 'lx 的课程', 'RB'])
@@ -189,7 +191,10 @@ export function postpone(data: Documents['todos'], ids: string[], now: number, z
     value.planScope = 'day'
     value.planTarget = today
     value.updatedAt = monotonicTs(now, todoEffectiveTs(value))
-    if (value.reminder) value.reminder = onLocalDay(value.reminder, today, now, zone)
+    if (value.reminder) {
+      value.reminder = onLocalDay(value.reminder, today, now, zone)
+      if (!value.reminder) value.strongAlert = false
+    }
   }
 }
 

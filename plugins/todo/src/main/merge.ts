@@ -1,4 +1,4 @@
-import { category, dailyCheckin, decodeDocument, defaultFitnessGoal, defaultMealReward, fitnessGoal, habit, journal, ledgerEntry, mealReward, memo, normalizeSettledFitnessWeeks, plan, pointsRules, reflectionTopic, rewardItem, rewardRule, stageFocus, thought, todo } from '../model'
+import { category, dailyCheckin, decodeDocument, defaultFitnessGoal, defaultMealReward, defaultPointsRules, fitnessGoal, habit, journal, ledgerEntry, mealReward, memo, normalizeSettledFitnessWeeks, plan, pointsRules, reflectionTopic, rewardItem, rewardRule, stageFocus, thought, todo } from '../model'
 import type { Decoder, DocumentKey, Documents, Extensions, Habit, LedgerEntry, Plan, Todo } from '../model'
 import { planContentTime } from '../contracts/planMoves'
 import { categoryEffectiveTs, dailyCheckinEffectiveTs, effectiveTs, memoEffectiveTs, todoEffectiveTs } from './timestamps'
@@ -17,17 +17,31 @@ function isObject(value: unknown): value is Extensions {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-// Extend surviving records by ID. Explicit nulls, dynamic check logs and membership follow the merge.
-function extensions<T>(result: T, source: unknown, known: unknown, preferSource = false): T {
+const KNOWN_OPTIONAL_KEYS: Record<string, ReadonlySet<string>> = {
+  'todos[]': new Set(['hideable', 'sortOrder']),
+  'habits[]': new Set(['sortOrder']),
+  'plans[]': new Set(['planGroup', 'nowPlacement', 'laterPlacement', 'movedAt', 'contentAt', 'sortOrder']),
+  'fitnessGoal': new Set(['dailyTiers', 'dailyRateEnabled', 'dailyUnitMinutes', 'dailyUnitPoints', 'anaerobicEnabled', 'anaerobicMinMinutes', 'anaerobicPoints']),
+  'pointsRules': new Set(['updatedAt']),
+  'settings': new Set(['peaceEndedAt']),
+  '': new Set(['mealReward', 'fitnessGoal', 'pointsRules', 'settledFitnessWeeks']),
+}
+
+function isKnownKey(known: Extensions, key: string, path: string): boolean {
+  return Object.hasOwn(known, key) || (KNOWN_OPTIONAL_KEYS[path]?.has(key) ?? false)
+}
+
+function extensions<T>(result: T, source: unknown, known: unknown, preferSource = false, path = ''): T {
   if (Array.isArray(result) && Array.isArray(source) && Array.isArray(known)) {
     const byId = new Map(source.filter(isObject).map(item => [item.id, item]))
+    const nextPath = path + '[]'
     return result.map((value, i) => isObject(value) && Object.hasOwn(value, 'id')
-      ? extensions(value, byId.get(value.id), known[i], preferSource) : value) as T
+      ? extensions(value, byId.get(value.id), known[i], preferSource, nextPath) : value) as T
   }
   if (!isObject(result) || !isObject(source) || !isObject(known)) return result
-  const unknown = Object.entries(source).filter(([key]) => key !== 'sortOrder' && !Object.hasOwn(known, key))
+  const unknown = Object.entries(source).filter(([key]) => !isKnownKey(known, key, path))
   const fields = Object.entries(result).map(([key, value]) => [key, key === 'checkUpdatedAt' ? value
-    : Object.hasOwn(known, key) ? extensions(value, source[key], known[key], preferSource) : value])
+    : Object.hasOwn(known, key) ? extensions(value, source[key], known[key], preferSource, path ? path + '.' + key : key) : value])
   return Object.fromEntries(preferSource ? [...fields, ...unknown] : [...unknown, ...fields]) as T
 }
 
@@ -39,10 +53,10 @@ const newest = (a: Created, b: Created) => b.createdAt - a.createdAt || idOrder(
 const oldest = (a: Created, b: Created) => a.createdAt - b.createdAt || idOrder(a, b)
 const maxTimestamp = (a: number | null, b: number | null) => a === null ? b : b === null ? a : Math.max(a, b)
 
-function choose<T>(left: T, right: T, precedence: number, project: (value: T) => T): T {
+function choose<T>(left: T, right: T, precedence: number, project: (value: T) => T, path = ''): T {
   const a = project(left), b = project(right)
   const order = precedence || compare(canonical(a), canonical(b)) || compare(canonical(left), canonical(right))
-  return order >= 0 ? extensions(left, right, a) : extensions(right, left, b)
+  return order >= 0 ? extensions(left, right, a, false, path) : extensions(right, left, b, false, path)
 }
 
 function union<T extends Identified>(left: T[], right: T[], combine: (a: T, b: T) => T) {
@@ -66,17 +80,17 @@ function unionByKey<T>(left: T[], right: T[], keyOf: (item: T) => string, combin
 
 const tombstoneOrder = (a: Stamped, b: Stamped) => Number(a.deletedAt !== null) - Number(b.deletedAt !== null)
 
-function lww<T extends Stamped>(decode: Decoder<T>, project: (value: T) => T = value => value, effective: (value: T) => number = effectiveTs) {
+function lww<T extends Stamped>(decode: Decoder<T>, project: (value: T) => T = value => value, effective: (value: T) => number = effectiveTs, path = '') {
   return (a: T, b: T) => choose(a, b, effective(a) - effective(b) || tombstoneOrder(a, b),
-    value => project(decode(value, undefined, true)))
+    value => project(decode(value, undefined, true)), path)
 }
 
 const recent = <T extends Stamped>(items: T[], now: number) => items.filter(item => item.deletedAt === null || item.deletedAt >= now - 30 * dayMs)
-const pickCategory = lww(category, value => ({ ...value, collapsed: false }), categoryEffectiveTs)
-const pickHabit = lww(habit, value => ({ ...value, completedDates: [], checkUpdatedAt: {} }))
-const pickMemo = lww(memo, undefined, memoEffectiveTs)
-const pickDailyCheckin = lww(dailyCheckin, undefined, dailyCheckinEffectiveTs)
-const legacyPlan = lww(plan)
+const pickCategory = lww(category, value => ({ ...value, collapsed: false }), categoryEffectiveTs, 'categories[]')
+const pickHabit = lww(habit, value => ({ ...value, completedDates: [], checkUpdatedAt: {} }), effectiveTs, 'habits[]')
+const pickMemo = lww(memo, undefined, memoEffectiveTs, 'memos[]')
+const pickDailyCheckin = lww(dailyCheckin, undefined, dailyCheckinEffectiveTs, 'dailyCheckins[]')
+const legacyPlan = lww(plan, undefined, effectiveTs, 'plans[]')
 const contentTime = (row: Plan) => Math.max(row.createdAt, row.deletedAt ?? 0, planContentTime(row))
 const taskOrderKey = (row: Plan) => canonical({ parentId: row.parentId, stage: row.stage, sortOrder: row.sortOrder ?? null })
 
@@ -85,8 +99,8 @@ const taskOrderKey = (row: Plan) => canonical({ parentId: row.parentId, stage: r
 function pickPlan(a: Plan, b: Plan) {
   if (![a, b].some(p => p.nowPlacement || p.laterPlacement || p.movedAt !== undefined)) return legacyPlan(a, b)
   const winner = choose(a, b, contentTime(a) - contentTime(b) || tombstoneOrder(a, b),
-    p => plan(p, undefined, true))
-  const result = { ...winner, updatedAt: Math.max(a.updatedAt, b.updatedAt), contentAt: planContentTime(winner) }
+    p => plan(p, undefined, true), 'plans[]')
+  const result = { ...winner, updatedAt: Math.max(a.updatedAt, b.updatedAt), contentAt: Math.max(winner.createdAt, winner.deletedAt ?? 0, planContentTime(winner)) }
   for (const key of ['nowPlacement', 'laterPlacement'] as const) {
     const left = a[key], right = b[key]
     if (!left && !right) continue
@@ -119,7 +133,7 @@ function reminderOrder(a: Todo, b: Todo) {
 
 function pickTodo(a: Todo, b: Todo) {
   return choose(a, b, todoEffectiveTs(a) - todoEffectiveTs(b) || tombstoneOrder(a, b) || reminderOrder(a, b),
-    value => todo(value, undefined, true))
+    value => todo(value, undefined, true), 'todos[]')
 }
 
 export function mergeHabitCheckins(a: Habit, b: Habit, now: number) {
@@ -160,10 +174,14 @@ function mergeTodos(a: Documents['todos'], b: Documents['todos'], now: number): 
   const common = new Set(left.habits.map(item => item.id).filter(id => rightIds.has(id)))
   return {
     version: 6, categories: recent(union(a.categories, b.categories, mergeCategory), now).sort(idOrder),
-    completions: union(a.completions,b.completions,(a,b) => {
-      for (const k of ['revokedAt','time','zone','text'] as const) if (a[k] !== b[k]) return (a[k] ?? 0) > (b[k] ?? 0) ? a : b
-      return a
-    }).sort((a,b)=>a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    completions: union(a.completions, b.completions, (l, r) => {
+      const revokedDiff = Number(l.revokedAt !== null) - Number(r.revokedAt !== null)
+      if (revokedDiff !== 0) return revokedDiff > 0 ? l : r
+      for (const k of ['revokedAt', 'time', 'zone', 'text'] as const) {
+        if (l[k] !== r[k]) return (l[k] ?? 0) > (r[k] ?? 0) ? l : r
+      }
+      return compare(canonical(l), canonical(r)) >= 0 ? l : r
+    }).sort((l, r) => compare(l.id, r.id)),
     todos: recent(union(withMarker(left.todos, right.todos, 'hideable'), withMarker(right.todos, left.todos, 'hideable'), pickTodo), now).sort(newest),
     habits: recent(habits, now).map(value => common.has(value.id) ? value : { ...value, ...mergeHabitCheckins(value, value, now) }).sort(newest),
     memos: recent(union(a.memos, b.memos, pickMemo), now).sort(newest),
@@ -241,23 +259,26 @@ function pickOptionalLww<T extends { updatedAt: number }>(
   right: T | undefined,
   fallback: () => T,
   known: (v: T) => T,
+  path: string,
 ): T | undefined {
   if (left === undefined && right === undefined) return undefined
   const a = left ?? fallback()
   const b = right ?? fallback()
-  return choose(a, b, a.updatedAt - b.updatedAt, known)
+  return choose(a, b, a.updatedAt - b.updatedAt, known, path)
 }
 
 function mergeRewards(a: Documents['rewards'], b: Documents['rewards'], now: number): Documents['rewards'] {
-  const mr = pickOptionalLww(a.mealReward, b.mealReward, defaultMealReward, item => mealReward(item, undefined, true))
-  const fg = pickOptionalLww(a.fitnessGoal, b.fitnessGoal, defaultFitnessGoal, item => fitnessGoal(item, undefined, true))
+  const mr = pickOptionalLww(a.mealReward, b.mealReward, defaultMealReward, item => mealReward(item, undefined, true), 'mealReward')
+  const fg = pickOptionalLww(a.fitnessGoal, b.fitnessGoal, defaultFitnessGoal, item => fitnessGoal(item, undefined, true), 'fitnessGoal')
   const pr = a.pointsRules === undefined && b.pointsRules === undefined
     ? undefined
-    : a.pointsRules === undefined ? b.pointsRules
-      : b.pointsRules === undefined ? a.pointsRules
-        : (((a.pointsRules.updatedAt ?? 0) !== (b.pointsRules.updatedAt ?? 0))
-          ? ((a.pointsRules.updatedAt ?? 0) > (b.pointsRules.updatedAt ?? 0) ? a.pointsRules : b.pointsRules)
-          : (compare(canonical(a.pointsRules), canonical(b.pointsRules)) >= 0 ? a.pointsRules : b.pointsRules))
+    : choose(
+      a.pointsRules ?? defaultPointsRules(),
+      b.pointsRules ?? defaultPointsRules(),
+      (a.pointsRules?.updatedAt ?? 0) - (b.pointsRules?.updatedAt ?? 0),
+      item => pointsRules(item, undefined, true),
+      'pointsRules',
+    )
   const sw = a.settledFitnessWeeks === undefined && b.settledFitnessWeeks === undefined
     ? undefined
     : normalizeSettledFitnessWeeks([...(a.settledFitnessWeeks ?? []), ...(b.settledFitnessWeeks ?? [])])
@@ -270,7 +291,7 @@ function mergeRewards(a: Documents['rewards'], b: Documents['rewards'], now: num
   } as Documents['rewards']
   if (mr !== undefined) result.mealReward = mr
   if (fg !== undefined) result.fitnessGoal = fg
-  if (pr !== undefined) result.pointsRules = pointsRules(pr, undefined, true)
+  if (pr !== undefined) result.pointsRules = pr
   if (sw !== undefined) result.settledFitnessWeeks = sw
   return result
 }
@@ -295,7 +316,7 @@ export function merge<K extends DocumentKey>(key: K, left: unknown, right: unkno
   const result = mergers[key](a, b, now)
   // Record-level extensions were attached by their own winner. Top-level extensions have no record clock.
   const known = decodeDocument(key, result, true)
-  const top = (value: Documents[K]) => Object.fromEntries(Object.entries(value).filter(([field]) => !Object.hasOwn(known, field)))
+  const top = (value: Documents[K]) => Object.fromEntries(Object.entries(value).filter(([field]) => !isKnownKey(known, field, '')))
   const l = top(a), r = top(b)
   return { ...(compare(canonical(l), canonical(r)) >= 0 ? { ...r, ...l } : { ...l, ...r }), ...result }
 }

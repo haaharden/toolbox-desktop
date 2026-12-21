@@ -57,10 +57,22 @@ function TodoDetail({ task, state, call, open, onClose, openDrawer }: {
   task: Todo; state: Snapshot; call: Call; open: Open; onClose: () => void; openDrawer: OpenDrawer
 }) {
   const initial = useRef(task).current
+  const [snoozing, setSnoozing] = useState(false)
   const children = sortByOrder(state.docs.todos.todos.filter(row => live(row) && row.parentId === task.id))
+  const snooze = (mode: '10m' | '15m' | '1h' | 'tomorrow') => {
+    if (snoozing) return
+    setSnoozing(true)
+    void call('snoozeTodo', { id: task.id, mode }).then(() => onClose(), () => {}).finally(() => setSnoozing(false))
+  }
   return <Detail title="待办详情" onClose={onClose} save={async form => call('quickPatchTodo', { id: task.id, patch: taskForm(form, state.today, initial) })}
     remove={() => call('deleteTodo', { id: task.id })}>
     <TodoFields task={initial} state={state} />
+    {!task.done && task.reminder && <div className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-3 py-2">
+      <span className="mr-1 text-[12px] font-medium text-[var(--tb-muted)]">稍后提醒</span>
+      {([['10m', '+10 分'], ['15m', '+15 分'], ['1h', '+1 小时'], ['tomorrow', '明天']] as const).map(([mode, label]) =>
+        <Button key={mode} tone="neutral" disabled={snoozing} className="!min-h-7 !px-2.5 !py-0.5 !text-[12px]"
+          onClick={() => snooze(mode)}>{label}</Button>)}
+    </div>}
     {!task.parentId && <div className="rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5">
       <Section title="子任务" count={children.length} actions={<Button tone="quiet" className={quiet} onClick={() => open({ type: 'todo', parent: task.id, date: task.planTarget ?? state.today })}>
         <Icon name="plus" />添加子任务</Button>}>

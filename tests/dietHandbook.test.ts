@@ -100,7 +100,8 @@ describe('isolated diet contract', () => {
     expect(mealPrefill(r, items)).toBe('星豆小碗\n星豆 15 克、星粉 1 撮 （可省）')
     expect(warnings(r, items)).toEqual([])
     items[1]!.safety = 'avoid'
-    expect(warnings(r, items)).toMatchObject([{name:'月豆',substitute:true}])
+    expect(warnings(r, items)).toEqual([])
+    expect(warnings(r, items, true)).toMatchObject([{ name: '月豆', substitute: true }])
     expect(warnings(r, [{ ...items[0]!, name: '豆', kind: 'minefield' }])).toEqual([])
   })
   it('orders by an independent register through concurrent ties, legacy rewrites and replay', () => {

@@ -2,6 +2,8 @@ import { addDays, dayMs, isDateKey } from '../dates'
 import type { FocusData, PhoneDay } from '../model'
 import type { Documents } from '../model'
 import { completeDay, focusDays } from './focus'
+import { isDistractionApp } from './focusApps'
+import { isPeaceRedemptionEntry } from './pointsRules'
 
 type Metric = 'screenSec' | 'funSec' | 'unlocks' | 'giveUps' | 'longestSec' | 'focusOpens'
 export function focusReport(data: FocusData, from: string, to: string, now: number) {
@@ -63,12 +65,12 @@ export function reflectionSummary(data: FocusData, date: string, now: number) {
 
 export function reflectionMetrics(docs: Documents, date: string, now = Date.now()) {
   const report = focusReport(docs.focus, date, date, now)!
-  const computer = report.apps.filter(app => /x|twitter|哔哩|bili/i.test(app.name))
+  const computer = report.apps.filter(app => isDistractionApp(app.name))
   const ledger = docs.rewards.ledger.filter(row => row.revokedAt === null && row.dayKey === date)
   const sedentaryRecovery = ledger.filter(row => row.sourceKey?.startsWith('sedentary-rest:')).length
   const startFive = ledger.filter(row => row.sourceKey?.startsWith('focus-start-5m:')).length
-  const guardTriggers = ledger.filter(row => /防沉迷|拦截|guard/i.test(row.title + row.detail)).length
-  const guardReleases = ledger.filter(row => /安心玩|解除|peace/i.test(row.title + row.detail)).length
+  const guardReleases = ledger.filter(row => isPeaceRedemptionEntry(row) || /解除|peace/i.test(row.title + row.detail)).length
+  const guardTriggers = ledger.filter(row => !isPeaceRedemptionEntry(row) && /防沉迷|拦截|guard/i.test(row.title + row.detail)).length
   const dayExerciseMinutes = docs.journals.dailyCheckins.filter(row => row.deletedAt === null && row.dateKey === date)
     .reduce((max, row) => Math.max(max, (row.aerobicMinutes ?? 0) + (row.anaerobicMinutes ?? 0)), 0)
   const focusMinutes = Math.round((report.focus ?? 0) / 60)

@@ -162,7 +162,7 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
   const [habitMode, setHabitMode] = useState<'daily' | 'weeklyCount' | 'weekdays'>('daily')
   const [weeklyTarget, setWeeklyTarget] = useState(3)
   const [repeatPeriod, setRepeatPeriod] = useState(false)
-  const [pickedWeekdays, setPickedWeekdays] = useState<number[]>([0])
+  const [pickedWeekdays, setPickedWeekdays] = useState<number[]>([1, 2, 3, 4, 5])
   const [pickedMonthDays, setPickedMonthDays] = useState<number[]>([1])
   const [adding, setAdding] = useState(false)
   const [pendingIds, setPendingIds] = useState<string[]>([])

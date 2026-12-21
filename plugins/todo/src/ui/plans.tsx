@@ -122,8 +122,8 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
 
   const sendToToday = (id: string) => {
     void call('sendPlan', { id }).then(res => {
-      const r = res as { alreadyExists?: boolean; reminderSummary?: string } | undefined
-      toast?.(r?.alreadyExists ? '今日待办中已有此项' : `已发到今日待办${r?.reminderSummary ? `（${r.reminderSummary}）` : ''}`)
+      const r = res as { reused?: boolean; alreadyExists?: boolean; reminderSummary?: string } | undefined
+      toast?.((r?.alreadyExists || r?.reused) ? '今日待办中已有此项' : `已发到今日待办${r?.reminderSummary ? `（${r.reminderSummary}）` : ''}`)
     }, () => {})
   }
 
@@ -196,6 +196,7 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
   }
 
   async function removeTheme(theme: Plan) {
+    if (typeof window !== 'undefined' && !window.confirm(`确定删除主题「${theme.title}」吗？下级内容将上移一级。`)) return
     try {
       await call('deletePlan', { id: theme.id, preserveChildren: true })
       toast?.('已删除主题，下级内容已上移一级')

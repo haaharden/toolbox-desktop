@@ -1,5 +1,6 @@
 import type { Snapshot } from '../model'
 import { reflectionMetrics, reflectionSummary } from '../contracts/focusReport'
+import { isPointsRuleEntry } from '../contracts/pointsRules'
 import { duration } from './focusTimer'
 import { muted } from './shared'
 import { Icon } from './icons'
@@ -10,8 +11,7 @@ export function FocusSummary({ state, date }: { state: Snapshot; date: string })
   const { report, focus, unlocks, fun } = reflectionSummary(data, date, Date.now())
   const metrics = reflectionMetrics(state.docs, date)
   const behaviorRows = state.docs.rewards.ledger.filter(
-    row => row.revokedAt === null && row.dayKey === date && row.pointsDelta > 0 &&
-      (row.ruleId?.startsWith('points-rule:') || row.sourceKey?.startsWith('exercise-day:')),
+    row => row.revokedAt === null && row.dayKey === date && row.pointsDelta > 0 && isPointsRuleEntry(row),
   )
   const behaviorPoints = behaviorRows.reduce((sum, row) => sum + row.pointsDelta, 0)
   const behaviorNames = [...new Set(behaviorRows.map(row => row.title))]
@@ -20,7 +20,7 @@ export function FocusSummary({ state, date }: { state: Snapshot; date: string })
     <summary className="cursor-pointer font-medium text-[var(--tb-text)]">专注与数字健康{report.focus !== null && ' · ' + duration(report.focus)}</summary>
     <div className="mt-2 grid min-w-0 gap-1 text-[var(--tb-muted)]">
       <span>专注 {duration(report.focus)} · 娱乐 {duration(report.metric('funSec').value)} · 解锁 {report.metric('unlocks').value ?? '—'} 次</span>
-      <span>运动 {metrics.exerciseMinutes} 分钟 · 电脑 X/哔哩 {metrics.computerOpens} 次 / {metrics.computerMinutes} 分钟</span>
+      <span>运动 {metrics.exerciseMinutes} 分钟 · 手机 X/哔哩 {metrics.computerOpens} 次 / {metrics.computerMinutes} 分钟</span>
       <span>防沉迷触发 {metrics.guardTriggers} 次 / 解除 {metrics.guardReleases} 次 · 启动 5 分钟 {metrics.startFive} 次</span>
       {behaviorRows.length > 0 && <span>今日已计分 +{behaviorPoints} 分 · {behaviorNames.join('、')}</span>}
       <span>前 7 天日均 · 专注 {duration(focus)} · 娱乐 {duration(fun)} · 解锁 {unlocks ?? '—'} 次</span>

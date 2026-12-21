@@ -191,9 +191,9 @@ it('links and timestamps an unlinked Today todo reused by Send Plan, without ove
     const existing = await rpc.saveTodo({ text: plan.title, planScope: 'day', planTarget: today,
       reminder: { date: '2026-12-21', time: '19:00' } })
     const linked = { ...existing, planId: plan.id, updatedAt: existing.updatedAt + 1 }
-    expect(await rpc.sendPlan({ id: plan.id })).toEqual({ reused: true, task: linked })
+    expect(await rpc.sendPlan({ id: plan.id })).toEqual({ reused: true, alreadyExists: true, reminderSummary: '提醒 19:00', task: linked })
     const other = await rpc.savePlan({ title: plan.title })
-    expect(await rpc.sendPlan({ id: other.id })).toEqual({ reused: true, task: linked })
+    expect(await rpc.sendPlan({ id: other.id })).toEqual({ reused: true, alreadyExists: true, reminderSummary: '提醒 19:00', task: linked })
     expect(svc.snapshot().docs.todos.todos).toEqual([linked])
   })
 })
@@ -355,24 +355,24 @@ it('upserts a live journal by date only when rapid reflection writes opt in', as
 it('starts new profiles with Android’s reward catalog and stable merge timestamps', async () => {
   await withService(async (svc, rpc) => {
     const { rules, rewards } = svc.snapshot().docs.rewards
-    expect(rules.map(row => [row.id, row.points, row.dailyLimit, row.createdAt])).toEqual([
-      ['rule_manual_study', 20, 6, 1],
-      ['rule_penalty_fingers', -5, null, 1], ['rule_penalty_posture', -5, null, 1],
-      ['rule_manual_start', 10, 5, 2], ['rule_manual_exercise', 20, 2, 3], ['rule_manual_putdown', 15, 2, 4],
-      ['rule_manual_stop_sedentary', 5, 4, 5],
-      ['rule_usage_unlocks_25', 30, null, 31], ['rule_usage_unlocks_40', 15, null, 32],
-      ['rule_usage_screen_120', 30, null, 33], ['rule_usage_screen_210', 15, null, 34],
+    expect(rules.map(row => [row.id, row.points, row.dailyLimit, row.createdAt, row.enabled])).toEqual([
+      ['rule_manual_study', 20, null, 1, true],
+      ['rule_penalty_fingers', -5, null, 1, false], ['rule_penalty_posture', -5, null, 1, false],
+      ['rule_manual_start', 10, null, 2, true], ['rule_manual_exercise', 20, null, 3, true], ['rule_manual_putdown', 15, null, 4, true],
+      ['rule_usage_unlocks_25', 30, null, 31, true], ['rule_usage_unlocks_40', 15, null, 32, true],
+      ['rule_usage_screen_120', 30, null, 33, true], ['rule_usage_screen_210', 15, null, 34, true],
     ])
-    expect(rules.slice(0, 7).every(row => row.triggerKind === 'manual_action')).toBe(true)
-    expect(rules.slice(7).every(row => row.triggerKind === 'phone_usage' && row.tierGroup)).toBe(true)
-    expect(rules.slice(7)).toMatchObject([
+    expect(rules.slice(0, 6).every(row => row.triggerKind === 'manual_action')).toBe(true)
+    expect(rules.slice(6).every(row => row.triggerKind === 'phone_usage' && row.tierGroup)).toBe(true)
+    expect(rules.slice(6)).toMatchObject([
       { usageMetric: 'unlocks_under', maxUnlocks: 25 }, { usageMetric: 'unlocks_under', maxUnlocks: 40 },
       { usageMetric: 'screen_minutes_under', maxScreenMinutes: 120 }, { usageMetric: 'screen_minutes_under', maxScreenMinutes: 210 },
     ])
     expect(rewards.map(item => [item.id, item.cost, item.createdAt])).toEqual([
       ['reward_video_20m', 30, 1], ['reward_coffee', 80, 2], ['reward_treat', 120, 3], ['reward_game', 200, 4],
     ])
-    expect([...rules, ...rewards].every(row => row.updatedAt === row.createdAt && row.enabled && row.deletedAt === null)).toBe(true)
+    expect([...rules, ...rewards].every(row => row.updatedAt === row.createdAt && row.deletedAt === null)).toBe(true)
+    expect(rewards.every(row => row.enabled)).toBe(true)
     await rpc.saveRule({ id: 'rule_manual_start', name: '自定义' })
     expect(svc.snapshot().docs.rewards.rules.find(row => row.id === 'rule_manual_start')?.name).toBe('自定义')
   })

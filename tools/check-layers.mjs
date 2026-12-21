@@ -22,6 +22,7 @@ function classify(relPosix) {
   if (relPosix.startsWith('core/')) return 'core'
   if (relPosix === 'model.ts' || relPosix === 'dates.ts' || relPosix === 'points.ts' || relPosix === 'capture.ts') return 'contracts'
   if (relPosix.endsWith('/shared.ts') || relPosix.startsWith('contracts/')) return 'contracts'
+  if (relPosix.startsWith('domain/')) return 'domain'
   if (relPosix.startsWith('coordinators/')) return 'coordinators'
   if (relPosix.startsWith('ui/') || relPosix.includes('/ui/')) return 'ui'
   if (relPosix === 'main/index.ts') return 'assembly'
@@ -31,23 +32,25 @@ function classify(relPosix) {
 
 function featureOf(relPosix) {
   const parts = relPosix.split('/')
-  if (['articles', 'diet', 'meals'].includes(parts[0])) return parts[0]
+  if (['articles', 'diet', 'meals', 'symptoms'].includes(parts[0])) return parts[0]
   return 'todo'
 }
 
 const allowedDeps = {
   core: new Set(['core']),
   contracts: new Set(['core', 'contracts']),
-  service: new Set(['core', 'contracts', 'service']),
-  coordinators: new Set(['core', 'contracts', 'service', 'coordinators']),
-  ui: new Set(['core', 'contracts', 'ui']),
-  assembly: new Set(['core', 'contracts', 'service', 'coordinators', 'assembly']),
-  other: new Set(['core', 'contracts', 'service', 'coordinators', 'ui', 'assembly', 'other']),
+  domain: new Set(['core', 'contracts', 'domain']),
+  service: new Set(['core', 'contracts', 'domain', 'service']),
+  coordinators: new Set(['core', 'contracts', 'domain', 'service', 'coordinators']),
+  ui: new Set(['core', 'contracts', 'domain', 'ui']),
+  assembly: new Set(['core', 'contracts', 'domain', 'service', 'coordinators', 'assembly']),
+  other: new Set(['core', 'contracts', 'domain', 'service', 'coordinators', 'ui', 'assembly', 'other']),
 }
 
 const bannedExternal = {
-  core: /^(electron|react|react-dom|@toolbox\/ui)(\/|$)/,
-  contracts: /^(electron|react|react-dom|@toolbox\/ui)(\/|$)/,
+  core: /^(electron|react|react-dom|@toolbox\/ui|node:)(\/|$)/,
+  contracts: /^(electron|react|react-dom|@toolbox\/ui|node:)(\/|$)/,
+  domain: /^(electron|react|react-dom|@toolbox\/ui|node:)(\/|$)/,
   service: /^(electron|react|react-dom|@toolbox\/ui)(\/|$)/,
   coordinators: /^(electron|react|react-dom|@toolbox\/ui)(\/|$)/,
   ui: /^(electron|node:)(\/|$)?/,

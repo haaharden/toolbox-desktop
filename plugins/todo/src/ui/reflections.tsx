@@ -7,6 +7,7 @@ import {
 } from '../contracts/dailyCheckins'
 import { DAILY_THOUGHT_DEFAULT_TITLE, todayThoughtProgress } from '../contracts/dailyThought'
 import { addDays } from '../dates'
+import { isPointsRuleEntry } from '../contracts/pointsRules'
 import { live } from '../model'
 import type { Journal, ReflectionTopic, Snapshot } from '../model'
 import { DailyCheckinCard } from './dailyCheckin'
@@ -121,7 +122,8 @@ export function ReflectionField({ state, call, topic, date, compact, onEditTopic
     return () => registerHandle(topic.id, null)
   }, [registerHandle, topic.id])
   const filled = Boolean(writing.value.content.trim())
-  const settled = state.docs.rewards.ledger.find(row => row.revokedAt === null && row.sourceKey === 'reflection:' + topic.id + ':' + date + ':custom')
+  const settled = state.docs.rewards.ledger.find(row => row.revokedAt === null &&
+    (row.sourceKey === 'reflection:' + date || row.sourceKey === 'reflection:' + topic.id + ':' + date + ':custom'))
   const prompt = parsePromptCue(topic.prompt.trim())
   const hasSubTopics = prompt.subTopics.length > 0
   const [structured, setStructured] = useState(() => parseStructuredContent(writing.value.content, prompt.subTopics))
@@ -422,11 +424,7 @@ export function Reflections({ state, call, open, toast, focusTodayTick = 0, open
   for (const date of [...byDay.keys()].filter(day => day !== state.today).sort().reverse()) appendGroup(months, date.slice(0, 7), date)
   const earned = state.docs.rewards.ledger.filter(row => {
     if (row.revokedAt !== null || row.dayKey !== selected || row.pointsDelta <= 0) return false
-    return row.ruleId?.startsWith('points-rule:') === true
-      || row.sourceKey?.startsWith('reflection:') === true
-      || row.sourceKey?.startsWith('daily-thought:') === true
-      || row.sourceKey?.startsWith('tomorrow-plan:') === true
-      || row.sourceKey?.startsWith('exercise-day:') === true
+    return isPointsRuleEntry(row)
   }).reduce((sum, row) => sum + row.pointsDelta, 0)
   const selectedEntries = byDay.get(selected) ?? []
   const shownTopics = selected === state.today ? topics : [...topics, ...allTopics.filter(topic => topic.archived && selectedEntries.some(row => row.topicId === topic.id))]

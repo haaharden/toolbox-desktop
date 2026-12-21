@@ -24,8 +24,11 @@ export function saveReflection(docs: Documents, topic: ReflectionTopic, date: st
   const id = 'reflection:' + topic.id + ':' + date
   const previous = entries.filter(row => live(row) && row.dateKey === date && row.topicId === topic.id)
     .sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? entries.find(row => row.id === id)
+  const wasFilled = Boolean(previous && live(previous) && previous.content.trim().length > 0)
   if (previous && live(previous) && previous.title === topic.name && previous.content === content) {
-    settleDailyReflectionPoints(docs, date, now)
+    if (!wasFilled || !docs.rewards.ledger.some(row => row.sourceKey === pointSourceKey.reflection(date))) {
+      settleDailyReflectionPoints(docs, date, now)
+    }
     return previous
   }
   const entry = journal({ ...previous, id: previous?.id ?? id, createdAt: previous?.createdAt ?? now,
@@ -33,7 +36,9 @@ export function saveReflection(docs: Documents, topic: ReflectionTopic, date: st
     topicId: topic.id, dateKey: date, title: topic.name, content })
   if (previous) entries[entries.indexOf(previous)] = entry
   else entries.unshift(entry)
-  settleDailyReflectionPoints(docs, date, now)
+  if (!wasFilled || !content.trim() || !docs.rewards.ledger.some(row => row.sourceKey === pointSourceKey.reflection(date))) {
+    settleDailyReflectionPoints(docs, date, now)
+  }
   return entry
 }
 
@@ -41,9 +46,9 @@ export function saveReflection(docs: Documents, topic: ReflectionTopic, date: st
  * event array is added to the sync contract. */
 export function saveDailyThought(docs: Documents, date: string, answer: DailyThoughtAnswer, now: number, title = DAILY_THOUGHT_DEFAULT_TITLE): Journal {
   const id = 'daily-thought:' + date
-  const previous = docs.journals.entries.find(row => live(row) && row.id === id)
+  const previous = docs.journals.entries.find(row => row.id === id)
   const content = answer
-  if (previous && previous.title === title && previous.content === content) {
+  if (previous && live(previous) && previous.title === title && previous.content === content) {
     if (answer === 'yes') {
       const source = pointSourceKey.dailyThought(date)
       awardPointRule(docs.rewards, 'dailyThought', source, date, now, '今日思考推进', title)
@@ -95,7 +100,7 @@ export function saveDailyCheckin(docs: Documents, date: string, patch: DailyChec
   const strengthDone = Object.hasOwn(patch, 'strengthDone')
     ? patch.strengthDone ?? null
     : Object.hasOwn(patch, 'anaerobicMinutes')
-      ? ((anaerobicMinutes ?? 0) > 0)
+      ? (anaerobicMinutes !== null ? anaerobicMinutes > 0 : null)
       : wasLive ? previous!.strengthDone : null
 
   const prevTs = previous ? dailyCheckinEffectiveTs(previous) : 0

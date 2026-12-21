@@ -6,6 +6,7 @@ import type { Thought } from '../model'
 import { manualPointRules, rewardBalance } from '../points'
 import { UnifiedPointsRulesCard } from './autoPoints'
 import { Balance } from './Balance'
+import { formatLedgerDetail } from '../domain/ledgerDisplay'
 import { Icon } from './icons'
 import { dividers, localDateTime, muted, PointBadge, quiet, reveal, Section, signedPoints } from './shared'
 import type { Call, ViewProps } from './shared'
@@ -578,11 +579,11 @@ export function Points({ state, call, open, toast }: ViewProps) {
   const pendingFocusPoints = tracker.runningStartedAt !== null ? Math.floor(tracker.todaySeconds / 60) * tracker.pointsPerMinute : 0
   const configuredPointRules = state.docs.rewards.pointsRules
   useEffect(() => {
-    if (!rewards.some(row => row.id === 'reward_short_video') || !state.docs.rewards.rules.some(row => row.id === 'rule_manual_stop_sedentary')) {
+    if (!rewards.some(row => row.id === 'reward_short_video')) {
       void call('ensureRewardCatalog').catch(() => {})
     }
     if (!configuredPointRules) void call('ensurePointsRules').catch(() => {})
-  }, [call, configuredPointRules, rewards, state.docs.rewards.rules])
+  }, [call, configuredPointRules, rewards])
 
   const revoke = (id: string) => {
     setHiddenRevocations(ids => [...ids, id])
@@ -696,6 +697,25 @@ export function Points({ state, call, open, toast }: ViewProps) {
               </div>
             })}
           </div>
+          {(() => {
+            const extraRules = state.docs.rewards.rules.filter(rule =>
+              live(rule) && (rule.triggerKind === 'phone_usage' || (rule.triggerKind === 'manual_action' && !rule.enabled)))
+            if (!extraRules.length) return null
+            return <details className="mt-3 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-3 py-2">
+              <summary className="cursor-pointer text-[12px] font-medium text-[var(--tb-muted)]">
+                手机使用规则与已停用规则 · {extraRules.length}
+              </summary>
+              <div className="mt-2 grid gap-1.5">
+                {extraRules.map(rule => <div key={rule.id} className="flex min-w-0 items-center gap-2 rounded-[8px] px-1 py-1 text-[12.5px]">
+                  <span className="min-w-0 flex-1 truncate text-[var(--tb-text)]">{rule.name}</span>
+                  <span className="text-[11.5px] tabular-nums text-[var(--tb-subtle)]">
+                    {rule.triggerKind === 'phone_usage' ? '手机使用' : '已停用'} · {signedPoints(rule.points)} 分
+                  </span>
+                  <Button tone="quiet" className={quiet} onClick={() => open({ type: 'rule', id: rule.id })}>编辑</Button>
+                </div>)}
+              </div>
+            </details>
+          })()}
         </Section>
       </Card>
 
@@ -775,7 +795,10 @@ export function Points({ state, call, open, toast }: ViewProps) {
                 <Button tone="quiet" className={quiet + ' opacity-65 transition-opacity group-hover/row:opacity-100 !text-[var(--tb-muted)] hover:!text-[var(--tb-danger)]'} onClick={() => revoke(row.id)}>撤销</Button>
               </div>
               <time dateTime={row.dayKey} className="text-[11.5px] tabular-nums text-[var(--tb-subtle)]">{localDateTime.format(row.createdAt)}<span className="sr-only"> {signedPoints(row.pointsDelta)}</span></time>
-              {row.detail && <p className="m-0 text-[12px] leading-[1.5] text-[var(--tb-muted)] [overflow-wrap:anywhere]">{row.detail}</p>}
+              {(() => {
+                const text = formatLedgerDetail(row.detail)
+                return text ? <p className="m-0 text-[12px] leading-[1.5] text-[var(--tb-muted)] [overflow-wrap:anywhere]">{text}</p> : null
+              })()}
             </div>
           </Fragment>)}
         </div>

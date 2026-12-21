@@ -42,14 +42,7 @@ export function reconcile(id: Scope, local: unknown, heads: unknown[], now: numb
 export function todoScope(id: Scope, service: TodoService): CloudAdapter {
   return {
     id, title: id === 'todo' ? '待办与积分' : '习惯与反思',
-    snapshot: async () => {
-      // Apply the legacy negative-behaviour migration before the first cloud
-      // checkpoint.  Doing this at snapshot time keeps the checkpoint stable
-      // across a retry while leaving a newly opened local profile unchanged
-      // until it participates in sync.
-      if (id === 'todo') await service.change((draft, _settings, now) => disableLegacyAutoRules(draft.rewards, now), false, 'cloud')
-      return project(id, service.snapshot().docs)
-    },
+    snapshot: async () => project(id, service.snapshot().docs),
     details: raw => {
       const {todos,thoughts,rewards,journals} = decode(id,raw)
       const file = (folder:string,key:string,title:string,rows:unknown[]) => ({ path:[folder],key,title:title+'.txt',

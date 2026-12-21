@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Button, Dialog, SegmentTrack } from '@toolbox/ui'
 import { Icon } from '../../ui/icons'
 import { errorText } from '../../ui/shared'
-import { ARTICLE_ASSET_PREFIX, type Article, type BotCommand } from '../shared'
+import { ARTICLE_ASSET_NAME_RE, ARTICLE_ASSET_PREFIX, type Article, type BotCommand } from '../shared'
 
 type Invoke = (method: string, payload?: unknown) => Promise<unknown>
 type OnEvent = (name: string, listener: (payload: unknown) => void) => () => void
@@ -129,7 +129,7 @@ function ArticleImage({
       return
     }
     const filename = src.slice(ARTICLE_ASSET_PREFIX.length)
-    if (typeof location !== 'undefined' && location.protocol === 'toolbox:' && /^a-[a-f0-9]{64}\.(jpg|jpeg|png|webp|gif)$/.test(filename)) {
+    if (typeof location !== 'undefined' && location.protocol === 'toolbox:' && ARTICLE_ASSET_NAME_RE.test(filename)) {
       setResolvedUrl(`toolbox://host/media/articles/${filename}`)
       return
     }
@@ -575,6 +575,7 @@ export function Articles({
   }
 
   async function removeArticle(article: Article) {
+    if (typeof window !== 'undefined' && !window.confirm(`确定删除「${article.title}」吗？`)) return
     try {
       await invoke('deleteArticle', article.id)
       toast('已删除文章')
@@ -721,6 +722,9 @@ export function Articles({
               </div>
               <div className="flex items-center gap-2 pl-3.5 text-[11.5px] text-[var(--tb-muted)]">
                 <span>约 {article.readingMinutes} 分钟</span>
+                {article.contentMarkdownZh && (
+                  <span className="rounded-[5px] bg-[var(--tb-surface-2)] px-1.5 py-[1px] text-[10px] leading-[1.2] text-[var(--tb-muted)]">双语</span>
+                )}
                 {(() => {
                   const p = resolveSavedProgress(article)
                   const pct = Math.round(p * 100)

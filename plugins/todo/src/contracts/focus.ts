@@ -71,7 +71,9 @@ export function completeDay(day: PhoneDay, now: number) {
 }
 
 export function baseline(data: FocusData, now: number, before = dayKey(now)) {
-  const days = data.days.filter(d => d.day < before && completeDay(d, now) && d.unlocks !== null && d.funSec !== null).slice(0, 7)
+  const days = data.days.filter(d => d.day < before && completeDay(d, now) && d.unlocks !== null && d.funSec !== null)
+    .sort((a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : 0)
+    .slice(-7)
   if (days.length < 7) return { count: days.length }
   return { count: 7, unlocks: Math.round(days.reduce((n,d) => n + d.unlocks!,0) / 7),
     funMin: Math.round(days.reduce((n,d) => n + d.funSec!,0) / 420) }

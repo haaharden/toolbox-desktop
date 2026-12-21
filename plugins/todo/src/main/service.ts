@@ -15,7 +15,7 @@ import { DEFAULT_ZONE, documentKeys, live, settingsDecoder, validZone } from '..
 import type { DocumentKey, Documents, Settings, Snapshot, Todo } from '../model'
 import { rewardBalance } from '../points'
 import { canonical, merge } from './merge'
-import { awardMealLogged, reconcileDeletedMeals, reconcileRewardEntitlements, revoke, revokeMealPoints, settleFitnessWeeks } from './rewards'
+import { awardMealLogged, disableLegacyAutoRules, reconcileDeletedMeals, reconcileRewardEntitlements, revoke, revokeMealPoints, settleFitnessWeeks } from './rewards'
 import type { Meal } from '../meals/shared'
 import { lastRound, running } from '../contracts/focus'
 import { importFocusReviews } from './focusReviews'
@@ -24,7 +24,7 @@ import { rolloverFocus } from './focus'
 import { settleExpiredStartFive } from './startFive'
 import { handlers } from './rpc'
 import { advanceReminders, dueReminders, enqueueDueAlerts, nextReminderWakeAt, reflectionStatus } from './scheduler'
-import { ensureNamedPlansLater, habitDueOn } from './state'
+import { habitDueOn } from './state'
 import { Storage } from './storage'
 import { monotonicTs, todoEffectiveTs } from './timestamps'
 
@@ -96,10 +96,7 @@ export class TodoService {
     if (this.stopping) throw new Error('待办插件已停止')
     this.ready = true
     await this.change((draft, local, time) => {
-      ensureNamedPlansLater(draft, time)
-      // Resolve a 5-minute starter that expired while the app was closed.
-      // This keeps the reward and reflection counters independent of the next
-      // reminder tick or a second user action.
+      disableLegacyAutoRules(draft.rewards, time)
       settleExpiredStartFive(draft, local, time, this.zone)
       reconcileRewardEntitlements(draft, time)
       rolloverFocus(draft.rewards, local.focusTracker, time, this.zone)
@@ -656,7 +653,7 @@ export class TodoService {
         const sundayAtReport = new Date(date + 'T00:00:00Z').getUTCDay() === 0 && wall.time >= '22:00'
         const reportWeek = addDays(date, -6)
         const reportCandidate = sundayAtReport && this.settings.weeklyReportNotifiedOn !== reportWeek
-          ? weeklyReport(draftDocs, reportWeek, this.zone) : undefined
+          ? weeklyReport(draftDocs, reportWeek, this.zone, now) : undefined
         // Sunday 22:00 is an explicit weekly-report schedule. Send the report
         // even for an empty week so the user gets a stable check-in and a
         // meaningful zero baseline for the following week.
@@ -717,9 +714,9 @@ export class TodoService {
         const body = [
           `专注 ${row.focusMinutes} 分钟 / ${row.focusCount} 次（${signed(delta.focusMinutes)} 分钟）`,
           `反思 ${row.reflectionCount} 次（${signed(delta.reflectionCount)}）`,
-          `运动 ${row.exerciseMinutes} 分钟（${signed(delta.exerciseMinutes)}） · 久坐恢复 ${row.sedentaryRecovery} 次（${signed(delta.sedentaryRecovery)}）`,
+          `运动 ${row.exerciseMinutes} 分钟（${signed(delta.exerciseMinutes)}）`,
           `拖延启动 ${row.startFiveCount} 次（${signed(delta.startFiveCount)}） · 正式专注 ${row.formalFocusCount} 次（${signed(delta.formalFocusCount)}）`,
-          `手机解锁 ${row.phoneUnlocks} 次（${signed(delta.phoneUnlocks)}） · 电脑 X/哔哩 ${row.computerOpens} 次 / ${row.computerMinutes} 分钟（${signed(delta.computerOpens)} 次 / ${signed(delta.computerMinutes)} 分钟）`,
+          `手机解锁 ${row.phoneUnlocks} 次（${signed(delta.phoneUnlocks)}） · 手机 X/哔哩 ${row.computerOpens} 次 / ${row.computerMinutes} 分钟（${signed(delta.computerOpens)} 次 / ${signed(delta.computerMinutes)} 分钟）`,
           `跨端合计 ${row.crossDeviceMinutes} 分钟（${signed(delta.crossDeviceMinutes)}）`,
         ].join(' · ')
         this.notify('本周效率周报', body, { domain: 'reflections' }, 'weekly-report:' + weeklyReportToNotify.weekStart)

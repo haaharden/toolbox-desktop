@@ -16,7 +16,7 @@
 
 系统记录在 `_系统`，餐照在 `饮食/照片`。内部逻辑键以 `Toolbox-v1-<scope>-` 开头，`r-<digest>` 为记录，`b-<digest>` 为原件，摘要是实际字节 SHA-256 的 64 位小写十六进制表示。文件名仅用于展示。先核对并传输附件，再发布引用。
 
-Windows 和 Android 的待办插件均提供下列三组。Windows 饮食数据保存在 `plugins/todo/data/meals`，远端 `meals` 分组及其文件键保持不变。
+Windows 和 Android 的待办插件现提供七个独立可选分组（沿用同一 `drive.file` 权限，默认不勾选）：`todo`、`habits`、`meals`、`diet`、`symptoms`、`articles`、`focus`。Windows 饮食数据保存在 `plugins/todo/data/meals`，远端 `meals` 分组及其文件键保持不变。其余四组详见 [饮食契约](../diet-v1.md)、[文章契约](../articles-v1.md)、[专注契约](../focus-contract-v1.md) 及上一级 [业务契约](../sync-contract.md)。
 
 | scope | 内容 | 合并与边界 |
 | --- | --- | --- |

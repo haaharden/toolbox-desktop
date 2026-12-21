@@ -138,7 +138,7 @@ export function roundCommand(docs: Documents, local: Settings, now: number, raw:
   switch (p.action) {
     case 'settings': {
       if (local.tasksFolded) throw Error('当前视图不可用')
-      const next = focusSettings({ ...data.settings, ...record(p.settings), updatedAt: Math.max(now, data.settings.updatedAt + 1) }, '设置', true)
+      const next = focusSettings({ ...data.settings, ...record(p.settings), updatedAt: Math.max(now, data.settings.updatedAt + 1) }, '设置')
       const changedGoal = next.unlockGoal !== data.settings.unlockGoal || next.funGoalMin !== data.settings.funGoalMin ||
         next.bedtimeGoal !== data.settings.bedtimeGoal
       if (changedGoal && (next.unlockGoal !== null || next.funGoalMin !== null || next.bedtimeGoal) && baseline(data, now).count < 7)
@@ -153,7 +153,7 @@ export function roundCommand(docs: Documents, local: Settings, now: number, raw:
       if (Object.hasOwn(p, 'guardEnabled')) patch.guardEnabled = boolean(p.guardEnabled, '防沉迷开关')
       if (Object.hasOwn(p, 'peaceCost')) patch.peaceCost = integer(p.peaceCost, '安心玩单价')
       if (Object.keys(patch).length) {
-        const candidate = focusSettings({ ...data.settings, ...patch, updatedAt: Math.max(now, data.settings.updatedAt + 1) }, '防沉迷设置', true)
+        const candidate = focusSettings({ ...data.settings, ...patch, updatedAt: Math.max(now, data.settings.updatedAt + 1) }, '防沉迷设置')
         if (candidate.guardEnabled !== data.settings.guardEnabled || candidate.peaceCost !== data.settings.peaceCost) {
           data.settings = candidate
         }
@@ -171,12 +171,12 @@ export function roundCommand(docs: Documents, local: Settings, now: number, raw:
         id: randomUUID(),
         kind: 'redeem',
         pointsDelta: -cost,
-        title: `兑换 ${minutes} 分钟安心玩`,
-        detail: `防沉迷安心玩免打扰 ${minutes} 分钟`,
+        title: `安心玩 ${minutes} 分钟`,
+        detail: `全局防沉迷免打扰 ${minutes} 分钟`,
         ruleId: null,
         rewardItemId: null,
         dayKey: dayKey(now, zone),
-        sourceKey: null,
+        sourceKey: 'peace-play:' + randomUUID(),
         createdAt: now,
         revokedAt: null,
       })
@@ -185,7 +185,7 @@ export function roundCommand(docs: Documents, local: Settings, now: number, raw:
         ...data.settings,
         peaceUntil: Math.max(now, data.settings.peaceUntil) + minutes * 60_000,
         updatedAt: Math.max(now, data.settings.updatedAt + 1),
-      }, '设置', true)
+      }, '设置')
       result = { peaceUntil: data.settings.peaceUntil, balance: rewardBalance(docs.rewards) }
       break
     }
@@ -194,8 +194,9 @@ export function roundCommand(docs: Documents, local: Settings, now: number, raw:
         data.settings = focusSettings({
           ...data.settings,
           peaceUntil: 0,
+          peaceEndedAt: Math.max(now, data.settings.peaceEndedAt ?? 0),
           updatedAt: Math.max(now, data.settings.updatedAt + 1),
-        }, '设置', true)
+        }, '设置')
       }
       result = { peaceUntil: data.settings.peaceUntil }
       break

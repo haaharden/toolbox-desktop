@@ -18,7 +18,7 @@ const types: Record<string, string> = {
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 const mealMediaRe = /^media\/meals\/([a-f0-9]{64})\.jpg$/
-const articleMediaRe = /^media\/articles\/(a-[a-f0-9]{64}\.(jpg|jpeg|png|webp|gif))$/
+const articleMediaRe = /^media\/articles\/([a-f0-9]{64}\.(jpg|jpeg|png|webp|gif))$/
 
 export function installProtocols(renderer: string, userData: string, canRead: (scope: 'meals' | 'articles') => boolean) {
   protocol.handle('toolbox', async request => {

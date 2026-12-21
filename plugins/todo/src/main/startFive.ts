@@ -1,3 +1,4 @@
+import { startFiveFocusSessionId } from '../contracts/focusApps'
 import type { Documents, Settings, Todo } from '../model'
 import { awardPointRule, pointSourceKey } from './rewards'
 import { dayKey, localZone } from '../dates'
@@ -53,8 +54,7 @@ export function finishStartFive(docs: Documents, settings: Settings, id: string,
   if (outcome === 'formal') {
     // Materialize the confirmed five minutes in the shared focus document so
     // focus summaries and weekly reports count it exactly once across devices.
-    const safeTodoId = session.todoId.replace(/[^\w.:-]/g, '_').slice(0, 80)
-    const focusId = `focus-start-5m:${safeTodoId}:${session.startedAt}`
+    const focusId = startFiveFocusSessionId(session.todoId, session.startedAt)
     if (!docs.focus.sessions.some(row => row.id === focusId)) {
       docs.focus.sessions.push({
         id: focusId,

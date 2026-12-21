@@ -307,12 +307,12 @@ describe('peace redemption and early end ledger accounting', () => {
     expect(redeemRow).toMatchObject({
       kind: 'redeem',
       pointsDelta: -10,
-      title: '兑换 10 分钟安心玩',
-      detail: '防沉迷安心玩免打扰 10 分钟',
-      sourceKey: null,
+      title: '安心玩 10 分钟',
+      detail: '全局防沉迷免打扰 10 分钟',
       ruleId: null,
       rewardItemId: null,
     })
+    expect(redeemRow?.sourceKey).toMatch(/^peace-play:/)
 
     // Consecutive redemption stacks +20min onto peaceUntil
     const r2 = roundCommand(docs, local, now + 5000, { action: 'redeemPeace', minutes: 20 }, 'Asia/Shanghai')
@@ -336,7 +336,7 @@ describe('peace redemption and early end ledger accounting', () => {
 
 describe('Todo 所有 (future) tab labeling and section grouping', () => {
   it('labels third tab as 所有 and groups all pending tasks chronologically including overdue and today', () => {
-    expect(ranges).toEqual({ today: '今日', week: '周任务', future: '所有' })
+    expect(ranges).toEqual({ today: '今日', week: '周任务', future: '所有', habits: '习惯' })
 
     const today = '2026-12-18'
     expect(allTaskSectionLabel('2026-12-15', today)).toBe('往日')

@@ -13,12 +13,19 @@ export function TodoFields({ state, task, date, autoFocus = false }: { state: Sn
   const [newReminder] = useState(() => task ? null : defaultTodoReminder())
   const reminder = task?.reminder
   const [time, setTime] = useState(reminder?.time ?? newReminder?.time ?? '')
+  const [repeatKind, setRepeatKind] = useState<string>(reminder?.repeat.kind ?? 'none')
+  const [repeatWeekdays, setRepeatWeekdays] = useState<number[]>(
+    reminder?.repeat.weekdays?.length ? reminder.repeat.weekdays : [1, 2, 3, 4, 5],
+  )
   const reminderTime = reminder && reminderDisplay(reminder)
   const target = task ? (task.planScope === 'day' ? task.planTarget : reminderTime != null ? dayKey(reminderTime) : null)
     : date && date !== state.today ? date : newReminder?.date
   const plans = state.docs.todos.plans.filter(live)
   const options = [{ value: '', label: '不关联规划' }, ...plans.map(row => ({ value: row.id, label: row.title }))]
   if (task?.planId && !plans.some(row => row.id === task.planId)) options.push({ value: task.planId, label: '原规划已删除' })
+  const categories = state.docs.todos.categories.filter(live)
+  const categoryOptions = [{ value: '', label: '收集箱' }, ...categories.map(row => ({ value: row.id, label: row.name }))]
+  if (task?.categoryId && !categories.some(row => row.id === task.categoryId)) categoryOptions.push({ value: task.categoryId, label: '原分类已删除' })
   return <>
     <TextField label="标题" name="text" value={task?.text} area rows={2} autoGrow required autoFocus={autoFocus} />
     <div className="grid min-w-0 gap-3 min-[410px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -29,30 +36,73 @@ export function TodoFields({ state, task, date, autoFocus = false }: { state: Sn
       title="手机按闹钟提醒，电脑保持通知。" aria-description="手机按闹钟提醒，电脑保持通知。">
       <span title="手机按闹钟提醒，电脑保持通知。">手机闹钟级强提醒</span>
     </Checkbox>}
-    <Options label="重复提醒" name="repeat" value={reminder?.repeat.kind ?? 'none'} choices={recurrenceLabels} />
+    <FieldGroup label="重复提醒">{id => <Select aria-labelledby={id} name="repeat" value={repeatKind}
+      options={Object.entries(recurrenceLabels).map(([value, label]) => ({ value, label }))}
+      onChange={e => setRepeatKind(e.currentTarget.value)} />}</FieldGroup>
+    {repeatKind !== 'none' && <TextField label="重复间隔（默认 1）" name="repeatInterval" type="number" min={1} value={reminder?.repeat.interval ?? 1} />}
+    {repeatKind === 'weekly' && <div className="grid gap-1.5">
+      <span className="text-[12.5px] font-medium text-[var(--tb-muted)]">每周重复日</span>
+      <input type="hidden" name="repeatWeekdaysCsv" value={repeatWeekdays.join(',')} />
+      <div className="flex flex-wrap gap-1.5">
+        {[1, 2, 3, 4, 5, 6, 0].map(day => {
+          const on = repeatWeekdays.includes(day)
+          return <button key={day} type="button" aria-pressed={on}
+            onClick={() => setRepeatWeekdays(prev => prev.includes(day) ? (prev.length > 1 ? prev.filter(x => x !== day) : prev) : [...prev, day])}
+            className={'cursor-pointer rounded-full border border-solid px-2.5 py-1 font-[inherit] text-[12px] ' +
+              (on ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] font-semibold text-[var(--tb-warm)]'
+                : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)]')}>
+            周{weekdayLabels[day]}
+          </button>
+        })}
+      </div>
+    </div>}
+    {categories.length > 0 || task?.categoryId ? <FieldGroup label="分类">{id => <Select aria-labelledby={id} name="categoryId" options={categoryOptions} defaultValue={task?.categoryId ?? ''} />}</FieldGroup> : null}
     <FieldGroup label="关联规划">{id => <Select aria-labelledby={id} name="planId" options={options} defaultValue={task?.planId ?? ''} />}</FieldGroup>
-    <TextField label="完成加分 (默认 0)" name="rewardPoints" type="number" value={task?.rewardPoints ?? 0} />
+    <div className="flex flex-wrap items-center gap-4">
+      <div className="min-w-[140px] flex-1"><TextField label="完成加分 (默认 0)" name="rewardPoints" type="number" value={task?.rewardPoints ?? 0} /></div>
+      <input type="hidden" name="pinnedPresent" value="1" />
+      <Checkbox name="pinned" defaultChecked={task?.pinned ?? false}>置顶</Checkbox>
+    </div>
   </>
 }
 
 export function taskForm(form: FormData, today: string, initial?: Todo) {
   const target = formOptional(form, 'planTarget'), time = formOptional(form, 'reminderTime')
   const repeat = formText(form, 'repeat') || 'none'
+  const rawInterval = formNumber(form, 'repeatInterval')
+  const interval = repeat === 'none' ? 1 : Math.max(1, rawInterval ?? initial?.reminder?.repeat.interval ?? 1)
+  const weekdays = repeat === 'weekly'
+    ? (form.has('repeatWeekdaysCsv')
+      ? formText(form, 'repeatWeekdaysCsv').split(',').map(v => Number.parseInt(v.trim(), 10)).filter(v => Number.isInteger(v) && v >= 0 && v <= 6)
+      : (initial?.reminder?.repeat.weekdays ?? []))
+    : []
   const update: Record<string, unknown> = {}
   const text = formText(form, 'text').trim()
   const planId = formOptional(form, 'planId')
+  const categoryId = form.has('categoryId') ? formOptional(form, 'categoryId') : initial?.categoryId ?? null
+  const pinned = form.has('pinnedPresent') ? formCheck(form, 'pinned') : (initial?.pinned ?? false)
   const rewardPoints = formNumber(form, 'rewardPoints') ?? 0
   if (!initial || initial.text !== text) update.text = text
   if (!initial || initial.planId !== planId) update.planId = planId
+  if (!initial || initial.categoryId !== categoryId) update.categoryId = categoryId
+  if (!initial || initial.pinned !== pinned) update.pinned = pinned
   if (!initial || initial.rewardPoints !== rewardPoints) update.rewardPoints = rewardPoints
   const reminder = initial?.reminder
   const reminderAt = reminder && reminderDisplay(reminder)
   const initialTarget = initial?.planScope === 'day' ? initial.planTarget : reminderAt != null ? dayKey(reminderAt) : null
   if (!initial || initialTarget !== target) Object.assign(update, { planScope: target ? 'day' : 'backlog', planTarget: target })
-  if (time && (!reminder || target !== initialTarget || time !== reminder.time || repeat !== reminder.repeat.kind)) {
+  const prevWeekdays = reminder?.repeat.weekdays ?? []
+  const repeatChanged = repeat !== (reminder?.repeat.kind ?? 'none')
+    || (repeat !== 'none' && interval !== (reminder?.repeat.interval ?? 1))
+    || (repeat === 'weekly' && weekdays.join(',') !== prevWeekdays.join(','))
+  if (time && (!reminder || target !== initialTarget || time !== reminder.time || repeatChanged)) {
     const date = target === initialTarget && reminder ? reminder.date : target ?? today
-    // A saved reminder keeps its zone and advanced recurrence settings.
-    update.reminder = { date, time, timeZone: reminder?.timeZone, repeat: { ...reminder?.repeat, kind: repeat } }
+    update.reminder = {
+      date,
+      time,
+      timeZone: reminder?.timeZone,
+      repeat: { ...reminder?.repeat, kind: repeat, interval, weekdays },
+    }
   } else if (!time && reminder) update.reminder = null
   const strongAlert = !!time && formCheck(form, 'strongAlert')
   if (strongAlert !== (initial?.strongAlert ?? false)) update.strongAlert = strongAlert
@@ -71,7 +121,7 @@ const MONTH_DAY_CHOICES = [1, 5, 10, 15, 20, 25, -1] as const
 
 function HabitFields({ item, defaultFreq }: { item?: Habit; defaultFreq?: Habit['frequencyKind'] }) {
   const [freq, setFreq] = useState<Habit['frequencyKind']>(item?.frequencyKind ?? defaultFreq ?? 'daily')
-  const [weekdays, setWeekdays] = useState<number[]>(item?.weekdays.length ? item.weekdays : [0])
+  const [weekdays, setWeekdays] = useState<number[]>(item?.weekdays.length ? item.weekdays : [1, 2, 3, 4, 5])
   const [monthDays, setMonthDays] = useState<number[]>(item?.monthDays.length ? item.monthDays : [1])
   const [reminderTime, setReminderTime] = useState(item?.reminderTime ?? '')
   return <>
@@ -260,21 +310,84 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
   if (type === 'adjustPoints') return <AdjustPointsDialog {...{ call, close, toast }} />
   if (type === 'rule') {
     const item = row(state.docs.rewards.rules)
-    return dialog(item ? '编辑手动记分项' : '新增扣分/加分项', <>
+    const isPhoneUsage = item?.triggerKind === 'phone_usage'
+    const ruleIcons = [
+      { value: 'bolt', label: '启动' },
+      { value: 'study', label: '学习' },
+      { value: 'fitness', label: '运动' },
+      { value: 'phone', label: '手机' },
+      { value: 'timer', label: '时长' },
+      { value: 'alert', label: '提醒' },
+      { value: 'star', label: '特别' },
+    ]
+    if (item?.iconKey && !ruleIcons.some(option => option.value === item.iconKey)) {
+      ruleIcons.push({ value: item.iconKey, label: item.iconKey })
+    }
+    return dialog(item ? (isPhoneUsage ? '编辑手机使用规则' : '编辑手动记分项') : '新增扣分/加分项', <>
       <TextField label="名称" name="name" value={item?.name} required autoFocus />
       <TextField label="积分（负数扣分，正数加分）" name="points" value={item?.points} type="number" placeholder="-5" required />
-    </>, form => send('saveRule', { name: formText(form, 'name'), points: formNumber(form, 'points'), triggerKind: 'manual_action' }),
+      <FieldGroup label="图标">{id => <Select aria-labelledby={id} name="iconKey" options={ruleIcons} defaultValue={item?.iconKey ?? 'bolt'} />}</FieldGroup>
+      {isPhoneUsage && <>
+        <FieldGroup label="统计指标">{id => <Select aria-labelledby={id} name="usageMetric" defaultValue={item?.usageMetric ?? 'unlocks_under'} options={[
+          { value: 'unlocks_under', label: '全天解锁次数上限' },
+          { value: 'screen_minutes_under', label: '全天屏幕时长上限（分钟）' },
+        ]} />}</FieldGroup>
+        <TextField label="解锁次数上限（解锁规则）" name="maxUnlocks" value={item?.maxUnlocks ?? ''} type="number" min={1} />
+        <TextField label="屏幕分钟上限（时长规则）" name="maxScreenMinutes" value={item?.maxScreenMinutes ?? ''} type="number" min={1} />
+      </>}
+      <Checkbox name="enabled" defaultChecked={item?.enabled ?? true}>启用规则</Checkbox>
+    </>, form => {
+      const iconKey = formText(form, 'iconKey') || 'bolt'
+      const enabled = formCheck(form, 'enabled')
+      if (isPhoneUsage) {
+        const usageMetric = formText(form, 'usageMetric') || 'unlocks_under'
+        return send('saveRule', {
+          name: formText(form, 'name'),
+          points: formNumber(form, 'points'),
+          triggerKind: 'phone_usage',
+          iconKey,
+          enabled,
+          usageMetric,
+          maxUnlocks: usageMetric === 'unlocks_under' ? (formNumber(form, 'maxUnlocks') ?? item?.maxUnlocks ?? 40) : null,
+          maxScreenMinutes: usageMetric === 'screen_minutes_under' ? (formNumber(form, 'maxScreenMinutes') ?? item?.maxScreenMinutes ?? 210) : null,
+        })
+      }
+      return send('saveRule', {
+        name: formText(form, 'name'),
+        points: formNumber(form, 'points'),
+        triggerKind: 'manual_action',
+        iconKey,
+        enabled,
+      })
+    },
     item ? () => send('deleteRule', {}) : undefined)
   }
   if (type === 'reward') {
     const item = row(state.docs.rewards.rewards)
+    const iconOptions = [
+      { value: 'gift', label: '礼物' },
+      { value: 'video', label: '视频' },
+      { value: 'coffee', label: '饮品' },
+      { value: 'food', label: '美食' },
+      { value: 'game', label: '游戏' },
+      { value: 'star', label: '特别' },
+      { value: 'movie', label: '电影' },
+      { value: 'sparkles', label: '兴趣' },
+      { value: 'book', label: '学习' },
+    ]
+    if (item?.iconKey && !iconOptions.some(option => option.value === item.iconKey)) {
+      iconOptions.push({ value: item.iconKey, label: item.iconKey })
+    }
     return dialog(item ? '编辑奖励' : '新建奖励', <>
       <TextField label="奖励名称" name="name" value={item?.name} required autoFocus />
       <TextField label="所需积分" name="cost" value={item?.cost} type="number" min={1} required />
       <TextField label="备注" name="note" value={item?.note} area rows={2} autoGrow />
+      <TextField label="奖励内容（可选）" name="content" value={item?.content} area rows={2} autoGrow />
+      <FieldGroup label="图标">{id => <Select aria-labelledby={id} name="iconKey" options={iconOptions} defaultValue={item?.iconKey ?? 'gift'} />}</FieldGroup>
       <Checkbox name="globalUnlock" defaultChecked={item?.globalUnlock}>兑换后全局解除防沉迷</Checkbox>
       <TextField label="解除时长（分钟）" name="durationMinutes" value={item?.durationMinutes ?? 0} type="number" min={0} />
     </>, form => send('saveReward', { name: formText(form, 'name'), cost: formNumber(form, 'cost'), note: formText(form, 'note'),
+      content: formText(form, 'content'), iconKey: formText(form, 'iconKey') || 'gift',
       globalUnlock: formCheck(form, 'globalUnlock'), durationMinutes: formNumber(form, 'durationMinutes') ?? 0 }),
     item ? () => send('deleteReward', {}) : undefined)
   }

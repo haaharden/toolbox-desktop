@@ -15,6 +15,7 @@ type LibraryProps = Pick<PluginUIProps,'invoke'> & {
   toast?: (text: string) => void
   record: (recipe: DietRecipe) => void
   editRecipe: (r: DietRecipe | 'new') => void
+  editItem: (item: DietItem) => void
   copy: () => void
 }
 type Selection = { recipe: string } | { item: string }
@@ -105,7 +106,11 @@ function ItemPage({ item, guide, open }: { item: DietItem; guide: DietView; open
   const links = guide.recipes.flatMap(r => recipeParts(r,guide.items)
     .filter(part => linkedItem(part,guide.items)?.id === item.id).map(part => ({ r, part })))
   return <div data-item-detail className={detail}>
-    <div>单餐安全量　{item.safeAmount || '未填'}</div>
+    <div><strong>单餐安全量　</strong>{item.safeAmount || '未填'}</div>
+    {item.extra?.pairing && <div className="whitespace-pre-wrap"><strong>搭配与条件　</strong>{item.extra.pairing}</div>}
+    {item.extra?.usage && <div className="whitespace-pre-wrap"><strong>用法　</strong>{item.extra.usage}</div>}
+    {item.reaction && <div className="whitespace-pre-wrap"><strong>个人反应　</strong>{item.reaction}</div>}
+    {item.note && <div className="whitespace-pre-wrap"><strong>个人备注　</strong>{item.note}</div>}
     <strong>关联食谱 · {links.length}</strong>
     {links.map(({r,part},i) => <div className={row} key={i}>
       <span className={tag}>{part.substitute ? '可替换' : '原料'}</span>
@@ -115,7 +120,7 @@ function ItemPage({ item, guide, open }: { item: DietItem; guide: DietView; open
   </div>
 }
 
-export function Library({ guide, section, invoke, toast, record, editRecipe, copy }: LibraryProps) {
+export function Library({ guide, section, invoke, toast, record, editRecipe, editItem, copy }: LibraryProps) {
   const [query,setQuery] = useState('')
   const [category,setCategory] = useState('')
   const [favorites,setFavorites] = useState(false)
@@ -203,6 +208,7 @@ export function Library({ guide, section, invoke, toast, record, editRecipe, cop
         {history.length > 1 && <Button tone="quiet" onClick={() => setHistory(history.slice(0,-1))}>返回</Button>}
         <Button className="ml-auto" onClick={close}>关闭</Button>
         {recipe && <Button data-diet-edit onClick={() => { close(); editRecipe(recipe) }}>编辑</Button>}
+        {item && <Button data-diet-edit onClick={() => { close(); editItem(item) }}>编辑</Button>}
         {recipe && <Button data-record-recipe tone="primary" onClick={() => { close(); record(recipe) }}>记录这一餐</Button>}
       </div>}>
       {recipe ? <RecipePage key={recipe.id} r={recipe} guide={guide} open={open} />

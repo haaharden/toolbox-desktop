@@ -162,13 +162,32 @@ export function linkedItem(part: Part, items: DietItem[]) {
   return items.find(i => i.id === part.itemId && i.kind === part.kind && i.deletedAt == null)
 }
 
-export function warnings(recipe: DietRecipe, items: DietItem[]) {
+export function warnings(recipe: DietRecipe, items: DietItem[], substitutes = false) {
   const avoid = items.filter(i => i.deletedAt == null && (i.kind === 'minefield' || i.safety === 'avoid'))
-  return recipeParts(recipe, items).filter(p => {
+  const recipeHit = !substitutes && avoid.some(i => i.name.trim().toLowerCase() === recipe.name.trim().toLowerCase())
+  const seen = new Set<string>()
+  const out: Part[] = []
+  if (recipeHit) {
+    out.push({ itemId: '', kind: 'ingredient', name: recipe.name, amount: '', optional: false, substitute: false })
+    seen.add(recipe.name.trim().toLowerCase())
+  }
+  for (const p of recipeParts(recipe, items)) {
+    if (Boolean(p.substitute) !== substitutes) continue
     const linked = linkedItem(p, items)
-    return avoid.some(i => i === linked || i.name === p.name || i.name === linked?.name ||
-      (!p.itemId && p.name.startsWith(i.name) && /^[\s\d（(]/.test(p.name.slice(i.name.length))))
-  })
+    const pName = p.name.trim().toLowerCase()
+    const lName = linked?.name.trim().toLowerCase()
+    const hit = avoid.some(i => {
+      const iName = i.name.trim().toLowerCase()
+      return i === linked || iName === pName || (lName !== undefined && iName === lName) ||
+        (!p.itemId && pName.startsWith(iName) && /^[\s\d（(]/.test(p.name.trim().slice(i.name.trim().length)))
+    })
+    const key = (linked?.name ?? p.name).trim().toLowerCase()
+    if (hit && !seen.has(key)) {
+      seen.add(key)
+      out.push(p)
+    }
+  }
+  return out
 }
 
 export function mealPrefill(r: DietRecipe, items: DietItem[]) {

@@ -134,7 +134,7 @@ export async function guardSmoke() {
   const afterPeace = await snapshot()
   assert(afterPeace.docs.focus.settings.peaceUntil > Date.now() + 5 * 60_000)
   const redeemEntry = afterPeace.docs.rewards.ledger.find(row => row.kind === 'redeem')
-  assert(redeemEntry && redeemEntry.pointsDelta === -10 && redeemEntry.title === '兑换 10 分钟安心玩' && redeemEntry.sourceKey === null && redeemEntry.ruleId === null && redeemEntry.rewardItemId === null)
+  assert(redeemEntry && redeemEntry.pointsDelta === -10 && redeemEntry.title === '安心玩 10 分钟' && redeemEntry.sourceKey?.startsWith('peace-play:') && redeemEntry.ruleId === null && redeemEntry.rewardItemId === null)
   await until(() => mainJS('document.querySelector("[data-guard-status]").textContent.includes("安心玩免打扰中")'), 'peace status on focus page')
 
   // 4. End peace early from Focus page -> peaceUntil becomes 0 and guard resumes.
