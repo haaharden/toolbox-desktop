@@ -45,7 +45,7 @@ internal class GuardOverlay(
     private var opened = 0L
     private var attached = false
     private val isApp get() = surface == Surface.APP
-    private val wait = gate?.waitSec ?: if (renewal) 5 else 2
+    private val wait = gate?.waitSec ?: GUARD_WAIT_SECONDS
     private val delayLabel = if (isApp) "继续看" else "继续使用"
 
     private fun dp(v: Int) = (v * app.resources.displayMetrics.density).toInt()
@@ -106,7 +106,7 @@ internal class GuardOverlay(
         } else {
             val appName = app.label(pkg) ?: pkg.substringAfterLast('.')
             val title = when {
-                !isApp && renewal -> "用手机满 5 分钟了，要停下来吗？"
+                !isApp && renewal -> "用手机满 ${GUARD_PASS_MINUTES} 分钟了，要停下来吗？"
                 !isApp -> "刚打开手机，现在要看什么？"
                 gate?.mode == "schedule" -> "定时保护中 · 暂停「$appName」"
                 gate?.strong == true -> "专注进行中 · 暂停「$appName」"
@@ -151,7 +151,7 @@ internal class GuardOverlay(
                     }
                 }
             } else if (gate?.limit != true) {
-                proceed = actions.button("$delayLabel · 5 分钟后再提醒") {
+                proceed = actions.button("$delayLabel · ${GUARD_PASS_MINUTES} 分钟后再提醒") {
                     finish()
                     if (gate != null) repo.pass(pkg, gate) else repo.grantUnlockPass()
                 }.apply { isEnabled = false }
@@ -253,7 +253,7 @@ internal class GuardOverlay(
         }
         proceed?.let {
             val left = (opened + wait * 1000L - now + 999) / 1000
-            val caption = if (left > 0) "$delayLabel · 等待 ${left} 秒" else "$delayLabel · 5 分钟后再提醒"
+            val caption = if (left > 0) "$delayLabel · 等待 ${left} 秒" else "$delayLabel · ${GUARD_PASS_MINUTES} 分钟后再提醒"
             if (it.text != caption) it.text = caption
             it.isEnabled = left <= 0
             it.alpha = if (it.isEnabled) 1f else 0.55f

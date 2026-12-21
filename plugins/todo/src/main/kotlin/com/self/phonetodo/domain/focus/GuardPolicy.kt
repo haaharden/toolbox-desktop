@@ -68,16 +68,16 @@ import kotlinx.serialization.Serializable
     }
 }
 
-internal const val UNLOCK_PASS_MS = 5 * MINUTE
+internal const val GUARD_PASS_MINUTES = 2
+internal const val GUARD_WAIT_SECONDS = 8
+internal const val UNLOCK_PASS_MS = GUARD_PASS_MINUTES * MINUTE
 
 @Serializable internal data class Pass(val until: Long, val mode: String, val renewals: Int)
 internal data class Gate(val mode: String, val waitSec: Int, val renewals: Int, val limit: Boolean) {
     val strong get() = mode != "daily"
     val renewal get() = renewals > 0
-    fun grant(now: Long, minutes: Int = 5): Pass {
-        val length = if (strong) 3 else 5
-        return Pass(now + length * MINUTE, mode, renewals)
-    }
+    fun grant(now: Long, minutes: Int = GUARD_PASS_MINUTES): Pass =
+        Pass(now + GUARD_PASS_MINUTES * MINUTE, mode, renewals)
 }
 
 // Platform handlers and system apps are also filtered through PackageManager at display time.
@@ -339,12 +339,7 @@ internal fun Preferences.gate(
     val matched = pass?.takeIf { it.mode == mode && it.until >= at.toLocalDate().start(at.zone) }
     if (matched != null && matched.until > now && (!limit || mode != "daily")) return null
     val count = (matched?.renewals ?: -1) + 1
-    val wait = when (count) {
-        0 -> rule.waitSec
-        1 -> 10
-        2 -> 20
-        else -> 120
-    }
+    val wait = GUARD_WAIT_SECONDS
     return Gate(mode, wait, count, limit)
 }
 

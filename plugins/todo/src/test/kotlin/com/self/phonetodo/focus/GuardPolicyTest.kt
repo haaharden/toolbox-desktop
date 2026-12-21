@@ -92,7 +92,7 @@ class GuardPolicyTest {
         // while NECESSARY apps and sensitive system/payment/launcher apps are exempt.
         val unconfiguredGate = prefs.gate("other.app", at, null, null, null, 0)
         assertNotNull(unconfiguredGate)
-        assertEquals(3, unconfiguredGate!!.waitSec)
+        assertEquals(8, unconfiguredGate!!.waitSec)
         assertNull(prefs.copy(rules = prefs.rules + ("other.app" to AppRule(Group.NECESSARY))).gate("other.app", at, null, null, null, 0))
         assertNull(prefs.copy(guardAllApps = false).gate("other.app", at, null, null, null, 0))
         for (system in listOf(
@@ -116,13 +116,12 @@ class GuardPolicyTest {
     @Test fun reentryAndIncreasingRenewals() {
         var now = base
         var pass: Pass? = null
-        for (wait in listOf(5, 10, 20, 120)) {
+        repeat(4) {
             val g = prefs.gate(video, now.local(zone), null, null, pass, 0)!!
-            assertEquals(wait, g.waitSec)
+            assertEquals(8, g.waitSec)
             pass = g.grant(now, 15)
             assertNull(prefs.gate(video, (now + 5000).local(zone), null, null, pass, 0))
-            // Daily and renewal modes always grant a fixed 5-minute pass.
-            assertEquals(now + 5 * MINUTE, pass.until)
+            assertEquals(now + 2 * MINUTE, pass.until)
             now = pass.until
         }
         val capped = prefs.copy(rules = mapOf(video to AppRule(Group.HOOKED, limitMin = 10)))
@@ -139,7 +138,7 @@ class GuardPolicyTest {
         val gate = prefs.gate(video, base.local(zone), r, r.id, Pass(base + LIMIT, "daily", 0), 0)!!
         assertTrue(gate.strong)
         val pass = gate.grant(base, 60)
-        assertEquals(base + 3 * MINUTE, pass.until)
+        assertEquals(base + 2 * MINUTE, pass.until)
         assertNotNull(prefs.gate(video, pass.until.local(zone), r, r.id, pass, 0))
         val stale = FocusBook(data = FocusData(sessions = listOf(r), ack = Receipt(r.id, r.opId, "applied", base)), executing = r.id)
         assertTrue(stale.status(base).contains("已生效"))
@@ -284,8 +283,8 @@ class GuardPolicyTest {
         assertFalse(sensitive("com.tencent.mobileqq"))
         assertTrue(prefs.shouldGuardApp("com.tencent.mm"))
         assertTrue(prefs.shouldGuardApp("com.tencent.mobileqq"))
-        assertEquals(3, prefs.gate("com.tencent.mm", at, null, null, null, 0)?.waitSec)
-        assertEquals(3, prefs.gate("com.tencent.mobileqq", at, null, null, null, 0)?.waitSec)
+        assertEquals(8, prefs.gate("com.tencent.mm", at, null, null, null, 0)?.waitSec)
+        assertEquals(8, prefs.gate("com.tencent.mobileqq", at, null, null, null, 0)?.waitSec)
 
         // Normal WeChat/QQ screens must NOT bypass.
         for (normalCls in listOf(

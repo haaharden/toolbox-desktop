@@ -397,7 +397,7 @@ internal class FocusRepository(
         refresh(true)
     }
 
-    fun pass(pkg: String, gate: Gate, minutes: Int = 5) = mutate { b, now ->
+    fun pass(pkg: String, gate: Gate, minutes: Int = GUARD_PASS_MINUTES) = mutate { b, now ->
         val granted = gate.grant(now, minutes)
         b.copy(
             passes = b.passes + (pkg to granted),

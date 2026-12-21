@@ -324,12 +324,7 @@ import kotlinx.coroutines.withContext
                 if (rule.entertainment) {
                     Toggle("日常打开提醒", rule.daily) { rule = rule.copy(daily = it) }
                     Toggle("专注期加强提醒", rule.focus) { rule = rule.copy(focus = it) }
-                    Counter(
-                        "冷静秒数",
-                        rule.waitSec,
-                        1..60,
-                        tooltip = "续用依次等 10 秒、20 秒、2 分钟。",
-                    ) { rule = rule.copy(waitSec = it) }
+                    Note("每次等待 $GUARD_WAIT_SECONDS 秒，继续看放行 $GUARD_PASS_MINUTES 分钟")
                     NumberField("每日上限（留空不限）", limit, suffix = "分") { limit = it }
                 }
                 TextButton({ done(null) }) { Text("移除规则") }
