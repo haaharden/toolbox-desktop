@@ -6,7 +6,6 @@ import {
   enumOf,
   exerciseTypes,
   fitnessGoal,
-  focusSettings,
   integer,
   live,
   mealReward,
@@ -17,6 +16,7 @@ import {
   string,
 } from '../../model'
 import { canonical } from '../merge'
+import { extendPeaceSettings } from '../focusRounds'
 import {
   awardPointRule,
   awardPoints,
@@ -114,11 +114,7 @@ export function rewardHandlers(service: TodoService) {
       const result = redeem(docs.rewards, rewardId, dayKey(now, service.zone), now, { redemptionId, startedAt })
       if (item?.globalUnlock && item.durationMinutes > 0 && !alreadyRedeemed) {
         const duration = rewardDurationMinutes(item.durationMinutes, true)
-        docs.focus.settings = focusSettings({
-          ...docs.focus.settings,
-          peaceUntil: Math.max(docs.focus.settings.peaceUntil, startedAt + duration * 60_000),
-          updatedAt: Math.max(now, docs.focus.settings.updatedAt + 1),
-        })
+        docs.focus.settings = extendPeaceSettings(docs.focus.settings, now, duration * 60_000)
       }
       return result
     }),
@@ -138,11 +134,7 @@ export function rewardHandlers(service: TodoService) {
       const result = redeemCustom(docs.rewards, content, cost, globalUnlock, durationMinutes, day, now, { redemptionId, startedAt })
       if (globalUnlock && durationMinutes > 0 && !alreadyRedeemed) {
         const duration = rewardDurationMinutes(durationMinutes, true)
-        docs.focus.settings = focusSettings({
-          ...docs.focus.settings,
-          peaceUntil: Math.max(docs.focus.settings.peaceUntil, startedAt + duration * 60_000),
-          updatedAt: Math.max(now, docs.focus.settings.updatedAt + 1),
-        })
+        docs.focus.settings = extendPeaceSettings(docs.focus.settings, now, duration * 60_000)
       }
       return result
     }),

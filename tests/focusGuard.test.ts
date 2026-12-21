@@ -332,6 +332,51 @@ describe('peace redemption and early end ledger accounting', () => {
     expect(docs.focus.settings.updatedAt).toBeGreaterThan(prevUpdatedAt)
     expect(rewardBalance(docs.rewards)).toBe(40)
   })
+
+  it('pauses, preserves remaining duration, resumes, stacks redemption while paused, and ends cleanly', () => {
+    const docs = {
+      focus: focusDocument({}),
+      todos: documents.todos({}),
+      rewards: documents.rewards({}),
+      journals: documents.journals({}),
+      thoughts: documents.thoughts({}),
+    }
+    const local = settingsDecoder({})
+    const now = 1_797_500_000_000
+    awardPoints(docs.rewards, 100, '测试加分', null, '2026-12-18', now)
+
+    roundCommand(docs, local, now, { action: 'redeemPeace', minutes: 20 }, 'Asia/Shanghai')
+    expect(docs.focus.settings.peaceUntil).toBe(now + 20 * 60_000)
+
+    const paused = roundCommand(docs, local, now + 5 * 60_000, { action: 'pausePeace' }, 'Asia/Shanghai')
+    expect(paused).toEqual({ peaceUntil: 0, peacePausedRemainingMs: 15 * 60_000 })
+    expect(docs.focus.settings.peaceUntil).toBe(0)
+    expect(docs.focus.settings.peacePausedRemainingMs).toBe(15 * 60_000)
+    expect(docs.focus.settings.peaceEndedAt).toBe(now + 5 * 60_000)
+
+    // Idempotent pause when already paused
+    const pausedAgain = roundCommand(docs, local, now + 6 * 60_000, { action: 'pausePeace' }, 'Asia/Shanghai')
+    expect(pausedAgain).toEqual({ peaceUntil: 0, peacePausedRemainingMs: 15 * 60_000 })
+
+    // Resume after 10 minutes wall clock preserves the 15 minutes remaining
+    const resumedAt = now + 15 * 60_000
+    const resumed = roundCommand(docs, local, resumedAt, { action: 'resumePeace' }, 'Asia/Shanghai')
+    expect(resumed).toEqual({ peaceUntil: resumedAt + 15 * 60_000, peacePausedRemainingMs: 0 })
+    expect(docs.focus.settings.peacePausedRemainingMs).toBeUndefined()
+
+    // Pause again with 10 min left, then redeem +10 min -> stacks to 20 min and resumes
+    roundCommand(docs, local, resumedAt + 5 * 60_000, { action: 'pausePeace' }, 'Asia/Shanghai')
+    expect(docs.focus.settings.peacePausedRemainingMs).toBe(10 * 60_000)
+    roundCommand(docs, local, resumedAt + 12 * 60_000, { action: 'redeemPeace', minutes: 10 }, 'Asia/Shanghai')
+    expect(docs.focus.settings.peaceUntil).toBe(resumedAt + 32 * 60_000)
+    expect(docs.focus.settings.peacePausedRemainingMs).toBeUndefined()
+
+    // Pause then end clears both peaceUntil and peacePausedRemainingMs
+    roundCommand(docs, local, resumedAt + 13 * 60_000, { action: 'pausePeace' }, 'Asia/Shanghai')
+    roundCommand(docs, local, resumedAt + 14 * 60_000, { action: 'endPeace' }, 'Asia/Shanghai')
+    expect(docs.focus.settings.peaceUntil).toBe(0)
+    expect(docs.focus.settings.peacePausedRemainingMs).toBeUndefined()
+  })
 })
 
 describe('Todo 所有 (future) tab labeling and section grouping', () => {

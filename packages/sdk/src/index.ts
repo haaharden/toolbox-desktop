@@ -114,6 +114,7 @@ export interface FocusTimer {
   startedAt: number
   todaySeconds: number
   peaceUntil?: number
+  peacePausedRemainingMs?: number
 }
 
 export interface FocusGuardState {

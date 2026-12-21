@@ -121,6 +121,51 @@ describe('cross-platform parity regressions', () => {
     expect(rewardItem({ id: 'r', name: 'x', cost: 1, globalUnlock: true, durationMinutes: 0 }).durationMinutes).toBe(0)
   })
 
+  it('keeps paused peace state against older ledger entries and merges newer ones', () => {
+    const docs = emptyDocs()
+    const local = settingsDecoder({})
+    const now = 1_797_500_000_000
+    docs.rewards.ledger.push({
+      id: 'old-peace',
+      kind: 'redeem',
+      pointsDelta: -20,
+      title: '短时视频 / 安心玩',
+      detail: JSON.stringify({
+        content: '', cost: 20, globalUnlock: true, durationMinutes: 20,
+        startedAt: now, expiresAt: now + 20 * 60_000, redemptionId: 'old', oneOff: false,
+      }),
+      ruleId: null,
+      rewardItemId: 'reward_short_video',
+      dayKey: '2026-12-21',
+      sourceKey: 'reward-redeem:reward_short_video:old',
+      createdAt: now,
+      revokedAt: null,
+    })
+    docs.focus.settings = focusSettings({ ...docs.focus.settings, peaceUntil: now + 20 * 60_000, updatedAt: now })
+    roundCommand(docs, local, now + 5 * 60_000, { action: 'pausePeace' }, 'Asia/Shanghai')
+    expect(reconcileRewardEntitlements(docs, now + 6 * 60_000)).toBe(0)
+    expect(docs.focus.settings.peacePausedRemainingMs).toBe(15 * 60_000)
+
+    docs.rewards.ledger.push({
+      id: 'new-peace',
+      kind: 'redeem',
+      pointsDelta: -10,
+      title: '短时视频 / 安心玩',
+      detail: JSON.stringify({
+        content: '', cost: 10, globalUnlock: true, durationMinutes: 10,
+        startedAt: now + 7 * 60_000, expiresAt: now + 17 * 60_000, redemptionId: 'new', oneOff: false,
+      }),
+      ruleId: null,
+      rewardItemId: 'reward_short_video',
+      dayKey: '2026-12-21',
+      sourceKey: 'reward-redeem:reward_short_video:new',
+      createdAt: now + 7 * 60_000,
+      revokedAt: null,
+    })
+    expect(reconcileRewardEntitlements(docs, now + 8 * 60_000)).toBe(now + 32 * 60_000)
+    expect(docs.focus.settings.peacePausedRemainingMs).toBeUndefined()
+  })
+
   it('replaces tombstoned daily-thought entry instead of creating duplicate IDs', () => {
     const docs = emptyDocs()
     docs.journals.entries.push({

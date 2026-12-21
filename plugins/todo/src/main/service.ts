@@ -230,7 +230,12 @@ export class TodoService {
 
   private updateFocusHud() {
     const peaceUntil = this.docs.focus.settings.peaceUntil
-    const peace = peaceUntil > 0 ? { peaceUntil } : {}
+    const peacePausedRemainingMs = this.docs.focus.settings.peacePausedRemainingMs ?? 0
+    const peace = peaceUntil > 0
+      ? { peaceUntil }
+      : peacePausedRemainingMs > 0
+        ? { peacePausedRemainingMs }
+        : {}
     const s = running(this.docs.focus, this.clock())
     if (s?.kind === 'focus') {
       this.focusHud?.update({ startedAt: s.startedAt, todaySeconds: 0, ...peace })

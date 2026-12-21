@@ -127,7 +127,12 @@ export class FocusHud {
     const old = this.timer
     this.timer = timer
     if (timer && timer.startedAt !== old?.startedAt) this.open()
-    else if (timer && (timer.todaySeconds !== old?.todaySeconds || timer.peaceUntil !== old?.peaceUntil)) this.repaint()
+    else if (
+      timer &&
+      (timer.todaySeconds !== old?.todaySeconds ||
+        timer.peaceUntil !== old?.peaceUntil ||
+        timer.peacePausedRemainingMs !== old?.peacePausedRemainingMs)
+    ) this.repaint()
     else if (!timer && old && this.window) {
       const began = Date.now()
       this.fade = setInterval(() => {

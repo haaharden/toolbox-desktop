@@ -106,6 +106,51 @@ export const PEACE_MINUTE_OPTIONS = [10, 20, 30, 60] as const
 
 type PeaceMinutes = typeof PEACE_MINUTE_OPTIONS[number]
 
+type PeaceSettings = FocusData['settings']
+
+export function extendPeaceSettings(settings: PeaceSettings, now: number, durationMs: number): PeaceSettings {
+  const paused = settings.peaceUntil <= now ? (settings.peacePausedRemainingMs ?? 0) : 0
+  return focusSettings({
+    ...settings,
+    peaceUntil: Math.max(now, settings.peaceUntil) + paused + durationMs,
+    peacePausedRemainingMs: undefined,
+    updatedAt: Math.max(now, settings.updatedAt + 1),
+  }, '设置')
+}
+
+export function pausePeaceSettings(settings: PeaceSettings, now: number): PeaceSettings {
+  if (settings.peaceUntil <= now) return settings
+  return focusSettings({
+    ...settings,
+    peaceUntil: 0,
+    peacePausedRemainingMs: settings.peaceUntil - now,
+    peaceEndedAt: Math.max(now, settings.peaceEndedAt ?? 0),
+    updatedAt: Math.max(now, settings.updatedAt + 1),
+  }, '设置')
+}
+
+export function resumePeaceSettings(settings: PeaceSettings, now: number): PeaceSettings {
+  const paused = settings.peacePausedRemainingMs ?? 0
+  if (paused <= 0 || settings.peaceUntil > now) return settings
+  return focusSettings({
+    ...settings,
+    peaceUntil: now + paused,
+    peacePausedRemainingMs: undefined,
+    updatedAt: Math.max(now, settings.updatedAt + 1),
+  }, '设置')
+}
+
+export function endPeaceSettings(settings: PeaceSettings, now: number): PeaceSettings {
+  if (settings.peaceUntil === 0 && (settings.peacePausedRemainingMs ?? 0) === 0) return settings
+  return focusSettings({
+    ...settings,
+    peaceUntil: 0,
+    peacePausedRemainingMs: undefined,
+    peaceEndedAt: Math.max(now, settings.peaceEndedAt ?? 0),
+    updatedAt: Math.max(now, settings.updatedAt + 1),
+  }, '设置')
+}
+
 function parsePeaceMinutes(raw: unknown): PeaceMinutes {
   // Keep an omitted minutes field compatible with the previous 30-minute action.
   const minutes = raw === undefined ? 30 : integer(raw, '安心玩时长')
@@ -181,24 +226,23 @@ export function roundCommand(docs: Documents, local: Settings, now: number, raw:
         revokedAt: null,
       })
       docs.rewards.ledger = mergeLedger(docs.rewards.ledger, [entry])
-      data.settings = focusSettings({
-        ...data.settings,
-        peaceUntil: Math.max(now, data.settings.peaceUntil) + minutes * 60_000,
-        updatedAt: Math.max(now, data.settings.updatedAt + 1),
-      }, '设置')
+      data.settings = extendPeaceSettings(data.settings, now, minutes * 60_000)
       result = { peaceUntil: data.settings.peaceUntil, balance: rewardBalance(docs.rewards) }
       break
     }
+    case 'pausePeace': {
+      data.settings = pausePeaceSettings(data.settings, now)
+      result = { peaceUntil: data.settings.peaceUntil, peacePausedRemainingMs: data.settings.peacePausedRemainingMs ?? 0 }
+      break
+    }
+    case 'resumePeace': {
+      data.settings = resumePeaceSettings(data.settings, now)
+      result = { peaceUntil: data.settings.peaceUntil, peacePausedRemainingMs: data.settings.peacePausedRemainingMs ?? 0 }
+      break
+    }
     case 'endPeace': {
-      if (data.settings.peaceUntil !== 0) {
-        data.settings = focusSettings({
-          ...data.settings,
-          peaceUntil: 0,
-          peaceEndedAt: Math.max(now, data.settings.peaceEndedAt ?? 0),
-          updatedAt: Math.max(now, data.settings.updatedAt + 1),
-        }, '设置')
-      }
-      result = { peaceUntil: data.settings.peaceUntil }
+      data.settings = endPeaceSettings(data.settings, now)
+      result = { peaceUntil: data.settings.peaceUntil, peacePausedRemainingMs: data.settings.peacePausedRemainingMs ?? 0 }
       break
     }
     case 'begin':
