@@ -62,7 +62,7 @@ private val knownOptionalFields: Map<String, Set<String>> = mapOf(
         "anaerobicPoints",
     ),
     "pointsRules" to setOf("updatedAt"),
-    "settings" to setOf("peaceEndedAt"),
+    "settings" to setOf("peaceEndedAt", "peacePausedRemainingMs"),
     "" to setOf("mealReward", "fitnessGoal", "pointsRules", "settledFitnessWeeks"),
 )
 

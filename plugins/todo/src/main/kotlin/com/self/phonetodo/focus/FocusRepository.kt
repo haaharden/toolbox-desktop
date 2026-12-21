@@ -329,23 +329,45 @@ internal class FocusRepository(
 
     /** Replays active shared entitlement details after restart, disk merge, or cloud sync. */
     @Synchronized internal fun reconcileRewardEntitlements(nowMs: Long) {
-        val current = state.value.data.settings.peaceUntil
-        val endedAt = state.value.data.settings.peaceEndedAt ?: 0L
+        val settings = state.value.data.settings
+        val current = settings.peaceUntil
+        val endedAt = settings.peaceEndedAt ?: 0L
+        val paused = settings.peacePausedMs(nowMs)
         val maxUntil = activeRewardEntitlementUntil(rewards.data.value, nowMs, endedAt)
-        val nextUntil = if (maxUntil > nowMs) maxOf(maxUntil, if (current > nowMs) current else 0L)
+        val nextUntil = if (maxUntil > nowMs) maxOf(maxUntil, if (current > nowMs) current else 0L) + paused
         else if (current > nowMs) current else 0L
-        if (nextUntil == current) return
+        val clearPaused = maxUntil > nowMs && paused > 0L
+        if (nextUntil == current && !clearPaused) return
         mutate { b, now ->
             b.copy(data = b.data.copy(settings = b.data.settings.copy(
                 peaceUntil = nextUntil,
+                peacePausedRemainingMs = if (clearPaused) null else b.data.settings.peacePausedRemainingMs,
                 updatedAt = maxOf(now, b.data.settings.updatedAt + 1),
             )))
         }
     }
 
+    fun pausePeacePlay() {
+        mutate { b, now ->
+            val next = b.data.settings.withPeacePaused(now)
+            if (next == b.data.settings) b
+            else b.copy(data = b.data.copy(settings = next))
+        }
+        reminders?.renew()
+    }
+
+    fun resumePeacePlay() {
+        mutate { b, now ->
+            val next = b.data.settings.withPeaceResumed(now)
+            if (next == b.data.settings) b
+            else b.copy(data = b.data.copy(settings = next))
+        }
+        reminders?.clearGuard()
+    }
+
     fun endPeacePlayEarly() {
         mutate { b, now ->
-            if (b.data.settings.peaceUntil <= 0L) b
+            if (b.data.settings.peaceUntil <= 0L && (b.data.settings.peacePausedRemainingMs ?: 0L) <= 0L) b
             else b.copy(data = b.data.copy(settings = b.data.settings.withPeaceEnded(now)))
         }
         reminders?.renew()

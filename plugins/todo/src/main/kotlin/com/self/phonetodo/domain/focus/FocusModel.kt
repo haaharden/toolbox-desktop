@@ -77,16 +77,48 @@ internal data class Round(
     val guardEnabled: Boolean = false, val peaceUntil: Long = 0, val peaceCost: Int = 40,
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val peaceEndedAt: Long? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val peacePausedRemainingMs: Long? = null,
 ) {
     fun peaceActive(now: Long): Boolean = peaceUntil > now
+    fun peacePausedMs(now: Long): Long = if (!peaceActive(now)) (peacePausedRemainingMs ?: 0L).coerceAtLeast(0L) else 0L
+    fun peacePaused(now: Long): Boolean = peacePausedMs(now) > 0L
     fun withGuardEnabled(enabled: Boolean, now: Long): Goals =
         copy(guardEnabled = enabled, updatedAt = maxOf(now, updatedAt + 1))
     fun withPeaceExtended(now: Long, minutes: Int = DEFAULT_PEACE_MINUTES): Goals {
         val duration = normalizePeaceMinutes(minutes) * MINUTE
-        return copy(peaceUntil = maxOf(now, peaceUntil) + duration, updatedAt = maxOf(now, updatedAt + 1))
+        val paused = peacePausedMs(now)
+        return copy(
+            peaceUntil = maxOf(now, peaceUntil) + paused + duration,
+            peacePausedRemainingMs = null,
+            updatedAt = maxOf(now, updatedAt + 1),
+        )
+    }
+    fun withPeacePaused(now: Long): Goals {
+        if (!peaceActive(now)) return this
+        return copy(
+            peaceUntil = 0L,
+            peacePausedRemainingMs = peaceUntil - now,
+            peaceEndedAt = maxOf(now, peaceEndedAt ?: 0L),
+            updatedAt = maxOf(now, updatedAt + 1),
+        )
+    }
+    fun withPeaceResumed(now: Long): Goals {
+        val paused = peacePausedMs(now)
+        if (paused <= 0L) return this
+        return copy(
+            peaceUntil = now + paused,
+            peacePausedRemainingMs = null,
+            updatedAt = maxOf(now, updatedAt + 1),
+        )
     }
     fun withPeaceEnded(now: Long): Goals =
-        copy(peaceUntil = 0L, peaceEndedAt = maxOf(now, peaceEndedAt ?: 0L), updatedAt = maxOf(now, updatedAt + 1))
+        copy(
+            peaceUntil = 0L,
+            peacePausedRemainingMs = null,
+            peaceEndedAt = maxOf(now, peaceEndedAt ?: 0L),
+            updatedAt = maxOf(now, updatedAt + 1),
+        )
 }
 @Serializable internal data class Review(
     val id: String, val inputHash: String, val summary: String, val suggestions: List<String>, val updatedAt: Long,
@@ -108,6 +140,7 @@ internal data class Round(
         require(reviews.distinctBy { it.id }.size == reviews.size)
         require(version == 1 && settings.cap in 0..500 && settings.updatedAt >= 0)
         require(settings.peaceUntil >= 0 && settings.peaceCost in 1..1000)
+        require((settings.peacePausedRemainingMs ?: 0L) >= 0L)
         require((settings.unlockGoal ?: 0) >= 0 && (settings.funGoalMin ?: 0) >= 0)
         sessions.forEach {
             require(it.id.isNotBlank() && it.opId.isNotBlank() && it.revision in 1..Int.MAX_VALUE)

@@ -547,6 +547,8 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
     val settings = book.data.settings
     val guardOn = settings.guardEnabled || book.prefs.guard
     val peaceActive = settings.peaceActive(now)
+    val pausedRemainingMs = settings.peacePausedMs(now)
+    val peacePaused = pausedRemainingMs > 0L
     var peaceMinutes by remember { mutableIntStateOf(DEFAULT_PEACE_MINUTES) }
     val peaceCost = peaceMinutes
     val studio = MaterialTheme.studioColors
@@ -561,6 +563,7 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
     }
 
     val (pillLabel, pillAccent) = when {
+        peacePaused -> "已暂停 ${peaceCountdown(pausedRemainingMs)}" to studio.warning
         !guardOn -> "已关闭" to colors.onSurfaceVariant
         peaceActive -> "免打扰 ${peaceCountdown(settings.peaceUntil - now)}" to studio.success
         !perm.ready -> "缺权限" to studio.terracotta
@@ -671,11 +674,46 @@ internal fun compareUsage(all: List<PhoneDay>, span: Span, past: Span): String {
                         ) { Text("续兑 $peaceMinutes 分 · -$peaceCost 分") }
                         OutlinedButton(
                             onClick = {
+                                repo.pausePeacePlay()
+                                Toast.makeText(app, "已暂停安心玩，防沉迷已恢复", Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                        ) { Text("暂停") }
+                        OutlinedButton(
+                            onClick = {
                                 repo.endPeacePlayEarly()
                                 Toast.makeText(app, "已提前结束安心玩", Toast.LENGTH_SHORT).show()
                             },
                             shape = RoundedCornerShape(999.dp),
                         ) { Text("提前结束") }
+                    }
+                } else if (peacePaused) {
+                    Actions {
+                        Button(
+                            onClick = {
+                                repo.resumePeacePlay()
+                                Toast.makeText(app, "已继续安心玩", Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                        ) { Text("继续 · 剩 ${peaceCountdown(pausedRemainingMs)}") }
+                        FilledTonalButton(
+                            onClick = {
+                                repo.redeemPeacePlay(peaceMinutes).onSuccess {
+                                    Toast.makeText(app, "已加兑 $peaceMinutes 分钟并继续安心玩", Toast.LENGTH_SHORT).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(app, err.message ?: "积分不足", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            enabled = balance >= peaceCost,
+                            shape = RoundedCornerShape(999.dp),
+                        ) { Text("加兑并继续 · -$peaceCost 分") }
+                        OutlinedButton(
+                            onClick = {
+                                repo.endPeacePlayEarly()
+                                Toast.makeText(app, "已结束安心玩", Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                        ) { Text("结束") }
                     }
                 } else {
                     Button(
