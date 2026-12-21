@@ -134,8 +134,8 @@ function GlobalGuardCard({ state, call, toast, now }: Props & { now: number }) {
 
     <details data-guard-config className="border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-2.5">
       <summary
-        title="仅检查活动窗口标题与进程名，命中后 1 分钟复提醒。"
-        aria-description="仅检查活动窗口标题与进程名，命中后 1 分钟复提醒。"
+        title="仅检查活动窗口标题与进程名，命中后 2 分钟复提醒。"
+        aria-description="仅检查活动窗口标题与进程名，命中后 2 分钟复提醒。"
         className="cursor-pointer text-[12.5px] font-medium text-[var(--tb-muted)] hover:text-[var(--tb-text)]"
       >
         防沉迷规则与目标设置

@@ -106,9 +106,9 @@ export async function guardSmoke() {
   assert.equal(await promptJS('document.querySelector("[data-guard-continue]").disabled'), true)
   assert.match(await promptJS<string>('document.querySelector("[data-guard-continue]").textContent'), /冷静 \d 秒后可继续/)
 
-  // Wait for 3s cooldown to finish, then click continue.
-  await until(() => promptJS('!document.querySelector("[data-guard-continue]").disabled'), 'cooldown finished', 6000)
-  assert.equal(await promptJS('document.querySelector("[data-guard-continue]").textContent'), '继续看 · 1 分钟后再提醒')
+  // Wait for 8s cooldown to finish, then click continue.
+  await until(() => promptJS('!document.querySelector("[data-guard-continue]").disabled'), 'cooldown finished', 11000)
+  assert.equal(await promptJS('document.querySelector("[data-guard-continue]").textContent'), '继续看 · 2 分钟后再提醒')
   guardNow = Date.now()
   await promptJS('setTimeout(() => document.querySelector("[data-guard-continue]").click(), 0)')
   await until(() => promptWin.isDestroyed(), 'prompt closed after continue')
@@ -119,7 +119,7 @@ export async function guardSmoke() {
   guardNow += GUARD_PASS_MS
   currentWin = { hwnd: '2002', processName: 'msedge', title: '科技视频_哔哩哔哩_bilibili - 个人 - Microsoft\u200b Edge', minimized: false }
   promptWin = await waitPrompt()
-  assert.equal(await promptWin.webContents.executeJavaScript('document.querySelector("[data-guard-title]").textContent'), '1 分钟到了，还要继续看 bilibili 吗？')
+  assert.equal(await promptWin.webContents.executeJavaScript('document.querySelector("[data-guard-title]").textContent'), '2 分钟到了，还要继续看 bilibili 吗？')
   await promptWin.webContents.executeJavaScript('setTimeout(() => document.querySelector("[data-guard-stop]").click(), 0)')
   await until(() => promptWin.isDestroyed(), 'prompt closed after stop')
   await until(() => closedTabs.includes('2002') && minimizedWindows.includes('2002'), 'close tab and fallback minimize')

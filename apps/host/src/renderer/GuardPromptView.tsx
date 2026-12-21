@@ -49,7 +49,7 @@ export function GuardPromptView() {
   const peaceOptions = [10, 20, 30, 60] as const
 
   const title = state.reason === 'recheck'
-    ? `1 分钟到了，还要继续看 ${state.label} 吗？`
+    ? `2 分钟到了，还要继续看 ${state.label} 吗？`
     : `正在浏览 ${state.label}，现在要停下来吗？`
 
   const run = (kind: 'stop' | 'continue' | 'peace', action: () => Promise<void>) => {
@@ -124,7 +124,7 @@ export function GuardPromptView() {
             ? '正在放行…'
             : remainingSec > 0
               ? `冷静 ${remainingSec} 秒后可继续…`
-              : '继续看 · 1 分钟后再提醒'}
+              : '继续看 · 2 分钟后再提醒'}
         </Button>
 
         <div data-guard-peace-options className="grid grid-cols-2 gap-2">

@@ -41,7 +41,8 @@ export interface ActiveGuardPrompt {
 
 // Continuing a protected window grants a short pass before the next reminder.
 // Keep this separate from focus rounds, break timers, and peace duration.
-export const GUARD_PASS_MS = 1 * 60_000
+export const GUARD_PASS_MS = 2 * 60_000
+export const GUARD_WAIT_SECONDS = 8
 
 const EXCLUDED_PROCESSES = new Set([
   'toolboxnext',
@@ -150,10 +151,8 @@ export function matchGuardWindow(win: ActiveWindowInfo | null, config: GuardTarg
   return null
 }
 
-export function cooldownForStreak(streak: number): number {
-  if (streak <= 0) return 3
-  if (streak === 1) return 5
-  return 10
+export function cooldownForStreak(_streak: number): number {
+  return GUARD_WAIT_SECONDS
 }
 
 interface TargetRecord {

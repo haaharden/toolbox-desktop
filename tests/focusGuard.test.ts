@@ -198,24 +198,24 @@ describe('GuardStateMachine 1-minute pass, cooldown escalation, and peace mode',
     const first = machine.evaluate(matchX, ctx())
     expect(first.action).toBe('show')
     if (first.action === 'show') {
-      expect(first.prompt).toMatchObject({ reason: 'initial', cooldownSeconds: 3, todayCount: 1, continueStreak: 0 })
+      expect(first.prompt).toMatchObject({ reason: 'initial', cooldownSeconds: 8, todayCount: 1, continueStreak: 0 })
     }
     expect(() => machine.chooseContinue(now + 1000)).toThrow()
 
-    // Continue after 3s -> 1-minute pass
-    now += 3_000
+    // Continue after 8s -> 2-minute pass
+    now += 8_000
     const pass1 = machine.chooseContinue(now)
     expect(pass1).toEqual({ passUntil: now + GUARD_PASS_MS, continueStreak: 1 })
     expect(machine.evaluate(matchX, ctx({ now: now + GUARD_PASS_MS - 1 })).action).toBe('none')
 
-    // At 1 minute -> recheck with 5s cooldown
+    // At 2 minutes -> recheck with 8s cooldown
     now += GUARD_PASS_MS
     const second = machine.evaluate(matchX, ctx())
     expect(second.action).toBe('show')
     if (second.action === 'show') {
-      expect(second.prompt).toMatchObject({ reason: 'recheck', cooldownSeconds: 5, todayCount: 2, continueStreak: 1 })
+      expect(second.prompt).toMatchObject({ reason: 'recheck', cooldownSeconds: 8, todayCount: 2, continueStreak: 1 })
     }
-    now += 5_000
+    now += 8_000
     expect(machine.chooseContinue(now)).toEqual({ passUntil: now + GUARD_PASS_MS, continueStreak: 2 })
 
     // Third time -> 10s cooldown
@@ -223,9 +223,9 @@ describe('GuardStateMachine 1-minute pass, cooldown escalation, and peace mode',
     const third = machine.evaluate(matchX, ctx())
     expect(third.action).toBe('show')
     if (third.action === 'show') {
-      expect(third.prompt).toMatchObject({ reason: 'recheck', cooldownSeconds: 10, todayCount: 3, continueStreak: 2 })
+      expect(third.prompt).toMatchObject({ reason: 'recheck', cooldownSeconds: 8, todayCount: 3, continueStreak: 2 })
     }
-    expect(cooldownForStreak(5)).toBe(10)
+    expect(cooldownForStreak(5)).toBe(8)
 
     // Clicking stop resets pass and streak, keeps todayCount
     const stopped = machine.chooseStop()
@@ -234,7 +234,7 @@ describe('GuardStateMachine 1-minute pass, cooldown escalation, and peace mode',
     const afterStop = machine.evaluate(matchX, ctx())
     expect(afterStop.action).toBe('show')
     if (afterStop.action === 'show') {
-      expect(afterStop.prompt).toMatchObject({ reason: 'initial', cooldownSeconds: 3, todayCount: 4, continueStreak: 0 })
+      expect(afterStop.prompt).toMatchObject({ reason: 'initial', cooldownSeconds: 8, todayCount: 4, continueStreak: 0 })
     }
 
     // Peace time closes open prompt and silences guard
@@ -265,7 +265,7 @@ describe('GuardStateMachine 1-minute pass, cooldown escalation, and peace mode',
     })
 
     expect(machine.evaluate(x, ctx()).action).toBe('show')
-    now += 3_000
+    now += 8_000
     expect(machine.chooseContinue(now)?.passUntil).toBe(now + GUARD_PASS_MS)
 
     // Switching target during the shared pass must not create a second prompt.
