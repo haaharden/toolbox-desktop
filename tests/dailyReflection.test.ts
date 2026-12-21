@@ -224,12 +224,12 @@ describe('evening reflection reminder, default 21:00, snooze, explicit completio
       expect(edited.aerobicMinutes).toBe(60)
       expect(edited.updatedAt).toBeGreaterThan(completed.updatedAt)
       const activeLedger = svc.snapshot().docs.rewards.ledger.filter(r => r.revokedAt === null)
-      // Reflection keeps its unified daily award while the cumulative exercise
-      // ladder credits only newly crossed daily tiers (15->5, 30->10, 60->20, 120->30).
+      // Reflection keeps its unified daily award while daily exercise credits
+      // cumulative per-unit points (default: every 10 min -> +5 pts).
       expect(activeLedger).toHaveLength(3)
       expect(activeLedger).toContainEqual(expect.objectContaining({ sourceKey: 'reflection:2026-12-19', pointsDelta: 15 }))
-      expect(activeLedger).toContainEqual(expect.objectContaining({ sourceKey: 'exercise-day:2026-12-19:tier:30', pointsDelta: 10 }))
-      expect(activeLedger).toContainEqual(expect.objectContaining({ sourceKey: 'exercise-day:2026-12-19:tier:60', pointsDelta: 10 }))
+      expect(activeLedger).toContainEqual(expect.objectContaining({ sourceKey: 'exercise-day:2026-12-19:rate:40', pointsDelta: 20 }))
+      expect(activeLedger).toContainEqual(expect.objectContaining({ sourceKey: 'exercise-day:2026-12-19:rate:60', pointsDelta: 10 }))
 
       // Next day (2026-12-20) at 23:45: snoozing 30 min crosses midnight -> must NOT spill to 2026-12-21!
       tick = Date.parse('2026-12-20T23:45:00Z')

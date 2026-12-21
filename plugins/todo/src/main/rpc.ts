@@ -4,10 +4,10 @@ import { hiddenIds, personalPlans } from '../contracts/visibility'
 import { movePlan, planColumn, planContentTime, promotePlanChildren, undoPlanMove, type PlanMoveUndo } from '../contracts/planMoves'
 import { parseQuickCapture } from '../capture'
 import { addDays, dayKey, isCarryoverTodo, isClockTime, isDateKey, isoWeekKey, nextOccurrence, wallParts, wallToEpoch } from '../dates'
-import { boolean, category, effectiveExerciseTiers, effectiveFitnessGoal, effectiveMealReward, enumOf, exerciseTypes, fitnessGoal, focusSettings, habit, integer, journal, live, mealReward, memo, normalizeExerciseTiers, plan, planDone, pointsRules, record, reflectionTopic, reminder, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
+import { boolean, category, effectiveFitnessGoal, effectiveMealReward, enumOf, exerciseTypes, fitnessGoal, focusSettings, habit, integer, journal, live, mealReward, memo, normalizeExerciseTiers, plan, planDone, pointsRules, record, reflectionTopic, reminder, rewardItem, rewardRule, stageFocus, string, thought, todo } from '../model'
 import type { Decoder, Documents, Extensions, Settings, Todo } from '../model'
 import { canonical } from './merge'
-import { awardExerciseMinuteTier, awardPointRule, awardPoints, catalogRewardSourceKey, customRewardSourceKey, ensurePointsRules, manualEarn, pointSourceKey, redeem, redeemCustom, rememberRevokedPointSource, rewardDurationMinutes, revoke, settleFitnessWeeks, upsertRewardCatalog } from './rewards'
+import { awardDailyExercisePoints, awardPointRule, awardPoints, catalogRewardSourceKey, customRewardSourceKey, ensurePointsRules, manualEarn, pointSourceKey, redeem, redeemCustom, rememberRevokedPointSource, rewardDurationMinutes, revoke, settleFitnessWeeks, upsertRewardCatalog } from './rewards'
 import { roundCommand } from './focusRounds'
 import { running } from '../contracts/focus'
 import { DAILY_THOUGHT_DEFAULT_TITLE, dailyThoughtAnswers, todayThoughtProgress } from '../contracts/dailyThought'
@@ -663,8 +663,8 @@ export function handlers(service: TodoService) {
       }
       const totalExerciseMinutes = (saved.aerobicMinutes ?? 0) + (saved.anaerobicMinutes ?? 0)
       const currentGoal = effectiveFitnessGoal(docs.rewards)
-      if (!currentGoal.weeklyRewardEnabled && totalExerciseMinutes > 0) {
-        awardExerciseMinuteTier(docs.rewards, date, totalExerciseMinutes, effectiveExerciseTiers(currentGoal), now)
+      if (!currentGoal.weeklyRewardEnabled && (totalExerciseMinutes > 0 || (saved.anaerobicMinutes ?? 0) > 0)) {
+        awardDailyExercisePoints(docs.rewards, date, totalExerciseMinutes, saved.anaerobicMinutes ?? 0, currentGoal, now)
       }
       settleFitnessWeeks(docs, settings, now, service.zone)
       if (saved.completedAt !== null && date === dayKey(now, service.zone)) {
@@ -870,6 +870,16 @@ export function handlers(service: TodoService) {
           throw new Error('运动梯度格式无效')
         }
       }
+      const dailyRateEnabled = Object.hasOwn(p, 'dailyRateEnabled') ? boolean(p.dailyRateEnabled, '每日运动开关') : prev.dailyRateEnabled
+      const dailyUnitMinutes = Object.hasOwn(p, 'dailyUnitMinutes') ? integer(p.dailyUnitMinutes, '每日运动单位分钟') : prev.dailyUnitMinutes
+      const dailyUnitPoints = Object.hasOwn(p, 'dailyUnitPoints') ? integer(p.dailyUnitPoints, '每日运动单位分值') : prev.dailyUnitPoints
+      const anaerobicEnabled = Object.hasOwn(p, 'anaerobicEnabled') ? boolean(p.anaerobicEnabled, '无氧运动开关') : prev.anaerobicEnabled
+      const anaerobicMinMinutes = Object.hasOwn(p, 'anaerobicMinMinutes') ? integer(p.anaerobicMinMinutes, '无氧运动门槛分钟') : prev.anaerobicMinMinutes
+      const anaerobicPoints = Object.hasOwn(p, 'anaerobicPoints') ? integer(p.anaerobicPoints, '无氧运动分值') : prev.anaerobicPoints
+      if (dailyUnitMinutes !== undefined && (dailyUnitMinutes < 1 || dailyUnitMinutes > 180)) throw new Error('每日运动分钟需在 1 至 180 之间')
+      if (dailyUnitPoints !== undefined && (dailyUnitPoints < 0 || dailyUnitPoints > 1000)) throw new Error('每日运动分值需在 0 至 1000 之间')
+      if (anaerobicMinMinutes !== undefined && (anaerobicMinMinutes < 1 || anaerobicMinMinutes > 300)) throw new Error('无氧门槛分钟需在 1 至 300 之间')
+      if (anaerobicPoints !== undefined && (anaerobicPoints < 0 || anaerobicPoints > 1000)) throw new Error('无氧分值需在 0 至 1000 之间')
       const currentWeek = isoWeekKey(dayKey(now, service.zone))
       const rewardStartWeek = prev.rewardStartWeek ?? (weeklyRewardEnabled ? currentWeek : null)
       const changed = exerciseType !== prev.exerciseType
@@ -881,6 +891,12 @@ export function handlers(service: TodoService) {
         || weeklyRewardPoints !== prev.weeklyRewardPoints
         || rewardStartWeek !== prev.rewardStartWeek
         || canonical(dailyTiers ?? null) !== canonical(prev.dailyTiers ?? null)
+        || dailyRateEnabled !== prev.dailyRateEnabled
+        || dailyUnitMinutes !== prev.dailyUnitMinutes
+        || dailyUnitPoints !== prev.dailyUnitPoints
+        || anaerobicEnabled !== prev.anaerobicEnabled
+        || anaerobicMinMinutes !== prev.anaerobicMinMinutes
+        || anaerobicPoints !== prev.anaerobicPoints
       if (docs.rewards.fitnessGoal && !changed) return docs.rewards.fitnessGoal
       const next = fitnessGoal({
         version: docs.rewards.fitnessGoal ? prev.version + 1 : 1,
@@ -894,6 +910,12 @@ export function handlers(service: TodoService) {
         rewardStartWeek,
         updatedAt: monotonicTs(now, prev.updatedAt),
         ...(dailyTiers ? { dailyTiers } : {}),
+        ...(dailyRateEnabled !== undefined ? { dailyRateEnabled } : {}),
+        ...(dailyUnitMinutes !== undefined ? { dailyUnitMinutes } : {}),
+        ...(dailyUnitPoints !== undefined ? { dailyUnitPoints } : {}),
+        ...(anaerobicEnabled !== undefined ? { anaerobicEnabled } : {}),
+        ...(anaerobicMinMinutes !== undefined ? { anaerobicMinMinutes } : {}),
+        ...(anaerobicPoints !== undefined ? { anaerobicPoints } : {}),
       })
       docs.rewards.fitnessGoal = next
       return next

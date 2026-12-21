@@ -3,7 +3,7 @@ import { defaultPointsRules, decodeDocument, effectiveExerciseTiers, fitnessGoal
 import { todayThoughtProgress } from '../plugins/todo/src/contracts/dailyThought'
 import { merge } from '../plugins/todo/src/main/merge'
 import { saveDailyThought } from '../plugins/todo/src/main/reflections'
-import { awardExerciseMinuteTier, awardPoints, catalogRewardSourceKey, customRewardSourceKey, defaultRewardData, EXERCISE_MINUTE_TIERS, redeem, redeemCustom, reconcileRewardEntitlements, upsertRewardCatalog } from '../plugins/todo/src/main/rewards'
+import { awardDailyExercisePoints, awardExerciseMinuteTier, awardPoints, catalogRewardSourceKey, customRewardSourceKey, defaultRewardData, EXERCISE_MINUTE_TIERS, redeem, redeemCustom, reconcileRewardEntitlements, upsertRewardCatalog } from '../plugins/todo/src/main/rewards'
 import { beginStartFive, finishStartFive, settleExpiredStartFive } from '../plugins/todo/src/main/startFive'
 
 function docs() {
@@ -127,5 +127,26 @@ describe('item 191 Windows candidate primitives', () => {
     const progress = todayThoughtProgress(data, '2026-12-20', 'Asia/Shanghai')
     expect(progress.progressed).toBe(true)
     expect(progress.summary).toBe('推进《系统架构思考》')
+  })
+
+  it('awards editable per-minute daily exercise and anaerobic bonus idempotently', () => {
+    const data = docs()
+    const goal = fitnessGoal({})
+    // 25 total min (20 anaerobic) -> 2*5 = +10 rate + 10 anaerobic = +20
+    expect(awardDailyExercisePoints(data.rewards, '2026-12-21', 25, 20, goal, 100)).toBe(20)
+    // Repeating same values awards 0
+    expect(awardDailyExercisePoints(data.rewards, '2026-12-21', 25, 20, goal, 101)).toBe(0)
+    // Increasing to 35 total min & 30 anaerobic awards only the 10-min rate diff (+5), anaerobic stays once/day
+    expect(awardDailyExercisePoints(data.rewards, '2026-12-21', 35, 30, goal, 102)).toBe(5)
+    expect(data.rewards.ledger.filter(r => r.sourceKey === 'exercise-day:2026-12-21:anaerobic')).toHaveLength(1)
+
+    // Custom config: every 15 min +8, anaerobic >= 30 min +12
+    const custom = fitnessGoal({ dailyRateEnabled: true, dailyUnitMinutes: 15, dailyUnitPoints: 8, anaerobicEnabled: true, anaerobicMinMinutes: 30, anaerobicPoints: 12 })
+    expect(awardDailyExercisePoints(data.rewards, '2026-12-22', 30, 25, custom, 200)).toBe(16)
+    expect(awardDailyExercisePoints(data.rewards, '2026-12-22', 45, 30, custom, 201)).toBe(20)
+
+    // Disabled rules award 0
+    const off = fitnessGoal({ dailyRateEnabled: false, anaerobicEnabled: false })
+    expect(awardDailyExercisePoints(data.rewards, '2026-12-23', 60, 40, off, 300)).toBe(0)
   })
 })

@@ -258,6 +258,12 @@ const rawFitnessGoal = object({
   }),
   updatedAt: defaultTo(clamped(0, 253402300799999), 0),
   dailyTiers: omitUndefined(array(exerciseTier)),
+  dailyRateEnabled: omitUndefined(boolean),
+  dailyUnitMinutes: omitUndefined(clamped(1, 180)),
+  dailyUnitPoints: omitUndefined(clamped(0, 1000)),
+  anaerobicEnabled: omitUndefined(boolean),
+  anaerobicMinMinutes: omitUndefined(clamped(1, 300)),
+  anaerobicPoints: omitUndefined(clamped(0, 1000)),
 })
 export const fitnessGoal: Decoder<Decoded<typeof rawFitnessGoal>> = (v, p, known) => {
   const g = rawFitnessGoal(v, p, known)
@@ -276,6 +282,24 @@ export const fitnessGoal: Decoder<Decoded<typeof rawFitnessGoal>> = (v, p, known
 export function effectiveExerciseTiers(goal?: Pick<FitnessGoalConfig, 'dailyTiers'> | null): ExerciseTier[] {
   const clean = goal?.dailyTiers ? normalizeExerciseTiers(goal.dailyTiers) : []
   return clean.length ? clean : DEFAULT_EXERCISE_TIERS.map(row => ({ ...row }))
+}
+export interface ExerciseScoringConfig {
+  dailyRateEnabled: boolean
+  dailyUnitMinutes: number
+  dailyUnitPoints: number
+  anaerobicEnabled: boolean
+  anaerobicMinMinutes: number
+  anaerobicPoints: number
+}
+export function effectiveExerciseScoring(goal?: Partial<FitnessGoalConfig> | null): ExerciseScoringConfig {
+  return {
+    dailyRateEnabled: goal?.dailyRateEnabled ?? true,
+    dailyUnitMinutes: Math.max(1, Math.min(180, goal?.dailyUnitMinutes ?? 10)),
+    dailyUnitPoints: Math.max(0, Math.min(1000, goal?.dailyUnitPoints ?? 5)),
+    anaerobicEnabled: goal?.anaerobicEnabled ?? true,
+    anaerobicMinMinutes: Math.max(1, Math.min(300, goal?.anaerobicMinMinutes ?? 20)),
+    anaerobicPoints: Math.max(0, Math.min(1000, goal?.anaerobicPoints ?? 10)),
+  }
 }
 export type MealRewardConfig = Decoded<typeof mealReward>
 export type FitnessGoalConfig = Decoded<typeof fitnessGoal>

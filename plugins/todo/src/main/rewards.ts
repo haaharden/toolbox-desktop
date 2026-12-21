@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { computeWeeklyExerciseProgress, weekMondayOf } from '../contracts/dailyCheckins'
 import { addDays, dayKey, isoWeekKey, isoWeekStart } from '../dates'
 import { mealLabels, type Meal } from '../meals/shared'
-import { DEFAULT_EXERCISE_TIERS, defaultPointsRules, documents, effectiveFitnessGoal, effectiveMealReward, focusSettings, ledgerEntry, live, normalizeExerciseTiers, normalizeSettledFitnessWeeks, pointsRules } from '../model'
-import type { Documents, Habit, LedgerEntry, Plan, PointsRules, RewardRule, Settings, Todo } from '../model'
+import { DEFAULT_EXERCISE_TIERS, defaultPointsRules, documents, effectiveExerciseScoring, effectiveFitnessGoal, effectiveMealReward, focusSettings, ledgerEntry, live, normalizeExerciseTiers, normalizeSettledFitnessWeeks, pointsRules } from '../model'
+import type { Documents, FitnessGoalConfig, Habit, LedgerEntry, Plan, PointsRules, RewardRule, Settings, Todo } from '../model'
 import { rewardBalance } from '../points'
 import { mergeLedger } from './merge'
 import { effectiveTs, monotonicTs } from './timestamps'
@@ -149,13 +149,53 @@ export function awardExerciseMinuteTier(data: Rewards, day: string, totalMinutes
   const highest = reached[reached.length - 1]
   if (!highest) return 0
   const already = data.ledger
-    .filter(row => row.revokedAt === null && row.sourceKey?.startsWith(`exercise-day:${day}:`))
+    .filter(row => row.revokedAt === null && row.sourceKey?.startsWith(`exercise-day:${day}:`) && row.sourceKey !== `exercise-day:${day}:anaerobic`)
     .reduce((sum, row) => sum + row.pointsDelta, 0)
   const delta = Math.max(0, highest.points - already)
   if (delta <= 0) return 0
   const source = `exercise-day:${day}:tier:${highest.minutes}`
   if (data.ledger.some(row => row.sourceKey === source && row.revokedAt === null)) return 0
   return awardPoints(data, delta, '运动分钟奖励', source, day, now, `${day}：累计运动 ${clean} 分钟`) ? delta : 0
+}
+
+/** Unified daily exercise scoring (Windows & Android):
+ * 1) Daily rate: +dailyUnitPoints per dailyUnitMinutes of total movement (cumulative diff per day).
+ * 2) Anaerobic bonus: +anaerobicPoints once per day when anaerobicMinutes >= anaerobicMinMinutes. */
+export function awardDailyExercisePoints(
+  data: Rewards,
+  day: string,
+  totalMinutes: number,
+  anaerobicMinutes: number,
+  goal: Partial<FitnessGoalConfig> | null | undefined,
+  now: number,
+) {
+  const cfg = effectiveExerciseScoring(goal)
+  let awarded = 0
+  const cleanTotal = Math.max(0, Math.floor(totalMinutes))
+  if (cfg.dailyRateEnabled && cfg.dailyUnitPoints > 0 && cleanTotal >= cfg.dailyUnitMinutes) {
+    const units = Math.floor(cleanTotal / cfg.dailyUnitMinutes)
+    const target = units * cfg.dailyUnitPoints
+    const already = data.ledger
+      .filter(row => row.revokedAt === null && row.sourceKey?.startsWith(`exercise-day:${day}:`) && row.sourceKey !== `exercise-day:${day}:anaerobic`)
+      .reduce((sum, row) => sum + row.pointsDelta, 0)
+    const delta = Math.max(0, target - already)
+    if (delta > 0) {
+      const source = `exercise-day:${day}:rate:${units * cfg.dailyUnitMinutes}`
+      if (!data.ledger.some(row => row.sourceKey === source && row.revokedAt === null)
+        && awardPoints(data, delta, '每日运动', source, day, now, `${day}：累计运动 ${cleanTotal} 分钟`)) {
+        awarded += delta
+      }
+    }
+  }
+  const cleanAnaerobic = Math.max(0, Math.floor(anaerobicMinutes))
+  if (cfg.anaerobicEnabled && cfg.anaerobicPoints > 0 && cleanAnaerobic >= cfg.anaerobicMinMinutes) {
+    const source = `exercise-day:${day}:anaerobic`
+    if (!data.ledger.some(row => row.sourceKey === source && row.revokedAt === null)
+      && awardPoints(data, cfg.anaerobicPoints, '无氧运动', source, day, now, `${day}：无氧 ${cleanAnaerobic} 分钟`)) {
+      awarded += cfg.anaerobicPoints
+    }
+  }
+  return awarded
 }
 
 export function disableLegacyAutoRules(data: Rewards, now: number) {

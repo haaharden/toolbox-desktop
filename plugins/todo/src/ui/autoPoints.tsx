@@ -1,14 +1,12 @@
 import { useEffect, useState } from 'react'
-import { Button, Checkbox, Dialog, Input } from '@toolbox/ui'
+import { Button, Card, Checkbox, Dialog, Input } from '@toolbox/ui'
 import {
-  DEFAULT_EXERCISE_TIERS,
-  effectiveExerciseTiers,
+  effectiveExerciseScoring,
   effectiveFitnessGoal,
   effectiveMealReward,
-  normalizeExerciseTiers,
-  type ExerciseTier,
   type FitnessGoalConfig,
   type MealRewardConfig,
+  type PointsRules,
 } from '../model'
 import { Icon } from './icons'
 import { errorText, quiet } from './shared'
@@ -21,83 +19,227 @@ function parseWhole(raw: string): number | null {
   return Number.isSafeInteger(num) ? num : null
 }
 
-function ExerciseTiersDialog({
-  current,
+type RuleRowId =
+  | 'dailyExercise'
+  | 'anaerobic'
+  | 'meal'
+  | 'reflection'
+  | 'dailyThought'
+  | 'procrastinationStart5m'
+  | 'tomorrowPlan'
+  | 'activeStopScrolling'
+  | 'focusReturn'
+
+const DEFAULT_RULE_ORDER: readonly RuleRowId[] = [
+  'dailyExercise',
+  'anaerobic',
+  'meal',
+  'reflection',
+  'dailyThought',
+  'procrastinationStart5m',
+  'tomorrowPlan',
+  'activeStopScrolling',
+  'focusReturn',
+]
+
+const ORDER_STORAGE_KEY = 'toolbox:points-rules-order:v1'
+
+function readRuleOrder(): RuleRowId[] {
+  try {
+    const raw = window.localStorage.getItem(ORDER_STORAGE_KEY)
+    if (!raw) return [...DEFAULT_RULE_ORDER]
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return [...DEFAULT_RULE_ORDER]
+    const valid = parsed.filter((id): id is RuleRowId =>
+      typeof id === 'string' && (DEFAULT_RULE_ORDER as readonly string[]).includes(id),
+    )
+    const missing = DEFAULT_RULE_ORDER.filter(id => !valid.includes(id))
+    return [...new Set([...valid, ...missing])]
+  } catch {
+    return [...DEFAULT_RULE_ORDER]
+  }
+}
+
+function writeRuleOrder(order: readonly RuleRowId[]) {
+  try {
+    window.localStorage.setItem(ORDER_STORAGE_KEY, JSON.stringify(order))
+  } catch { /* ignore */ }
+}
+
+const RULE_NAMES: Record<RuleRowId, string> = {
+  dailyExercise: '每日运动',
+  anaerobic: '无氧运动',
+  meal: '记录饮食',
+  reflection: '每日反思',
+  dailyThought: '今日思考推进',
+  procrastinationStart5m: '启动 5 分钟',
+  tomorrowPlan: '明天计划',
+  activeStopScrolling: '主动结束刷屏',
+  focusReturn: '分心后回到任务',
+}
+
+const CAPPED_KEYS = ['procrastinationStart5m', 'tomorrowPlan', 'activeStopScrolling', 'focusReturn'] as const
+type CappedKey = typeof CAPPED_KEYS[number]
+type BehaviorKey = 'reflection' | 'dailyThought' | CappedKey
+
+const quietNum = '!h-[26px] !px-1 !py-0 text-center !text-[12.5px] tabular-nums !border-transparent !bg-[var(--tb-surface-2)] hover:!border-[var(--tb-border-strong)] focus:!border-[var(--tb-warm)] focus:!bg-[var(--tb-surface-subtle)]'
+
+export function UnifiedPointsRulesCard({
+  mealReward,
+  fitnessGoal,
+  pointsRules,
   call,
   toast,
-  close,
 }: {
-  current: FitnessGoalConfig
+  mealReward?: MealRewardConfig
+  fitnessGoal?: FitnessGoalConfig
+  pointsRules?: PointsRules
   call: Call
   toast?: (text: string) => void
-  close: () => void
 }) {
-  const [rows, setRows] = useState<Array<{ minutes: string; points: string }>>(() =>
-    effectiveExerciseTiers(current).map(row => ({ minutes: String(row.minutes), points: String(row.points) })),
-  )
+  const mr = effectiveMealReward({ mealReward })
+  const fg = effectiveFitnessGoal({ fitnessGoal })
+  const ex = effectiveExerciseScoring(fg)
+
+  const [open, setOpen] = useState(true)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [order, setOrder] = useState<RuleRowId[]>(readRuleOrder)
+  const [dragId, setDragId] = useState<RuleRowId | null>(null)
+  const [dropHint, setDropHint] = useState<{ id: RuleRowId; pos: 'above' | 'below' } | null>(null)
+
+  const [dailyRateEnabled, setDailyRateEnabled] = useState(ex.dailyRateEnabled)
+  const [dailyUnitMinutes, setDailyUnitMinutes] = useState(String(ex.dailyUnitMinutes))
+  const [dailyUnitPoints, setDailyUnitPoints] = useState(String(ex.dailyUnitPoints))
+  const [anaerobicEnabled, setAnaerobicEnabled] = useState(ex.anaerobicEnabled)
+  const [anaerobicMinMinutes, setAnaerobicMinMinutes] = useState(String(ex.anaerobicMinMinutes))
+  const [anaerobicPoints, setAnaerobicPoints] = useState(String(ex.anaerobicPoints))
+  const [weeklyGoalMin, setWeeklyGoalMin] = useState(String(fg.weeklyAerobicMinutes))
+
+  const [mealEnabled, setMealEnabled] = useState(mr.enabled)
+  const [mealPoints, setMealPoints] = useState(String(mr.points > 0 ? mr.points : 5))
+
+  const [ruleDrafts, setRuleDrafts] = useState<Record<BehaviorKey, { enabled: boolean; points: string; dailyLimit: string }>>(() => ({
+    reflection: { enabled: pointsRules?.reflection.enabled ?? true, points: String(pointsRules?.reflection.points ?? 15), dailyLimit: '' },
+    dailyThought: { enabled: pointsRules?.dailyThought.enabled ?? true, points: String(pointsRules?.dailyThought.points ?? 20), dailyLimit: '' },
+    procrastinationStart5m: { enabled: pointsRules?.procrastinationStart5m.enabled ?? true, points: String(pointsRules?.procrastinationStart5m.points ?? 5), dailyLimit: String(pointsRules?.procrastinationStart5m.dailyLimit ?? 3) },
+    tomorrowPlan: { enabled: pointsRules?.tomorrowPlan.enabled ?? true, points: String(pointsRules?.tomorrowPlan.points ?? 3), dailyLimit: String(pointsRules?.tomorrowPlan.dailyLimit ?? 1) },
+    activeStopScrolling: { enabled: pointsRules?.activeStopScrolling.enabled ?? true, points: String(pointsRules?.activeStopScrolling.points ?? 5), dailyLimit: String(pointsRules?.activeStopScrolling.dailyLimit ?? 1) },
+    focusReturn: { enabled: pointsRules?.focusReturn.enabled ?? true, points: String(pointsRules?.focusReturn.points ?? 5), dailyLimit: String(pointsRules?.focusReturn.dailyLimit ?? 1) },
+  }))
+
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
-  const updateRow = (index: number, field: 'minutes' | 'points', value: string) => {
-    setRows(prev => prev.map((row, idx) => idx === index ? { ...row, [field]: value } : row))
-    setError('')
+  useEffect(() => {
+    setDailyRateEnabled(ex.dailyRateEnabled)
+    setDailyUnitMinutes(String(ex.dailyUnitMinutes))
+    setDailyUnitPoints(String(ex.dailyUnitPoints))
+    setAnaerobicEnabled(ex.anaerobicEnabled)
+    setAnaerobicMinMinutes(String(ex.anaerobicMinMinutes))
+    setAnaerobicPoints(String(ex.anaerobicPoints))
+    setWeeklyGoalMin(String(fg.weeklyAerobicMinutes))
+  }, [fg.updatedAt, fg.version, fg.weeklyAerobicMinutes, ex.dailyRateEnabled, ex.dailyUnitMinutes, ex.dailyUnitPoints, ex.anaerobicEnabled, ex.anaerobicMinMinutes, ex.anaerobicPoints])
+
+  useEffect(() => {
+    setMealEnabled(mr.enabled)
+    setMealPoints(String(mr.points > 0 ? mr.points : 5))
+  }, [mr.enabled, mr.points, mr.updatedAt])
+
+  useEffect(() => {
+    if (!pointsRules) return
+    setRuleDrafts({
+      reflection: { enabled: pointsRules.reflection.enabled, points: String(pointsRules.reflection.points), dailyLimit: '' },
+      dailyThought: { enabled: pointsRules.dailyThought.enabled, points: String(pointsRules.dailyThought.points), dailyLimit: '' },
+      procrastinationStart5m: { enabled: pointsRules.procrastinationStart5m.enabled, points: String(pointsRules.procrastinationStart5m.points), dailyLimit: String(pointsRules.procrastinationStart5m.dailyLimit) },
+      tomorrowPlan: { enabled: pointsRules.tomorrowPlan.enabled, points: String(pointsRules.tomorrowPlan.points), dailyLimit: String(pointsRules.tomorrowPlan.dailyLimit) },
+      activeStopScrolling: { enabled: pointsRules.activeStopScrolling.enabled, points: String(pointsRules.activeStopScrolling.points), dailyLimit: String(pointsRules.activeStopScrolling.dailyLimit) },
+      focusReturn: { enabled: pointsRules.focusReturn.enabled, points: String(pointsRules.focusReturn.points), dailyLimit: String(pointsRules.focusReturn.dailyLimit) },
+    })
+  }, [pointsRules])
+
+  const mealDirty = mealEnabled !== mr.enabled || (parseWhole(mealPoints) !== mr.points)
+  const exerciseDirty = dailyRateEnabled !== ex.dailyRateEnabled
+    || parseWhole(dailyUnitMinutes) !== ex.dailyUnitMinutes
+    || parseWhole(dailyUnitPoints) !== ex.dailyUnitPoints
+    || anaerobicEnabled !== ex.anaerobicEnabled
+    || parseWhole(anaerobicMinMinutes) !== ex.anaerobicMinMinutes
+    || parseWhole(anaerobicPoints) !== ex.anaerobicPoints
+    || parseWhole(weeklyGoalMin) !== fg.weeklyAerobicMinutes
+  const behaviorKeys: BehaviorKey[] = ['reflection', 'dailyThought', 'procrastinationStart5m', 'tomorrowPlan', 'activeStopScrolling', 'focusReturn']
+  const behaviorDirty = Boolean(pointsRules && behaviorKeys.some(key => {
+    const d = ruleDrafts[key]
+    const cur = pointsRules[key]
+    const pts = parseWhole(d.points) ?? 0
+    const lim = 'dailyLimit' in cur ? (parseWhole(d.dailyLimit) ?? 0) : null
+    return d.enabled !== cur.enabled || pts !== cur.points || (lim !== null && 'dailyLimit' in cur && lim !== cur.dailyLimit)
+  }))
+  const anyDirty = mealDirty || exerciseDirty || behaviorDirty
+
+  const moveItem = (fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx || toIdx < 0 || toIdx >= order.length) return
+    const next = [...order]
+    const [moved] = next.splice(fromIdx, 1)
+    next.splice(toIdx, 0, moved!)
+    setOrder(next)
+    writeRuleOrder(next)
   }
 
-  const addRow = () => {
-    const last = rows[rows.length - 1]
-    const nextMin = Math.min(1440, (parseWhole(last?.minutes ?? '') ?? 120) + 30)
-    const nextPts = Math.min(10000, (parseWhole(last?.points ?? '') ?? 30) + 10)
-    setRows(prev => [...prev, { minutes: String(nextMin), points: String(nextPts) }])
-    setError('')
-  }
-
-  const removeRow = (index: number) => {
-    if (rows.length <= 1) return
-    setRows(prev => prev.filter((_, idx) => idx !== index))
-    setError('')
-  }
-
-  const resetDefaults = () => {
-    setRows(DEFAULT_EXERCISE_TIERS.map(row => ({ minutes: String(row.minutes), points: String(row.points) })))
-    setError('')
-  }
-
-  async function save() {
+  async function saveAll() {
     if (saving) return
-    const parsed: ExerciseTier[] = []
-    for (let i = 0; i < rows.length; i++) {
-      const m = parseWhole(rows[i]!.minutes)
-      const p = parseWhole(rows[i]!.points)
-      if (m === null || m < 1 || m > 1440) {
-        setError(`第 ${i + 1} 档的分钟需为 1–1440 的整数`)
-        return
-      }
-      if (p === null || p < 1 || p > 10000) {
-        setError(`第 ${i + 1} 档的分值需为 1–10000 的整数`)
-        return
-      }
-      parsed.push({ minutes: m, points: p })
-    }
-    const normalized = normalizeExerciseTiers(parsed)
-    if (!normalized.length) {
-      setError('至少保留一个运动梯度档位')
-      return
-    }
-    setSaving(true)
     setError('')
+    const uMin = parseWhole(dailyUnitMinutes)
+    const uPts = parseWhole(dailyUnitPoints)
+    const aMin = parseWhole(anaerobicMinMinutes)
+    const aPts = parseWhole(anaerobicPoints)
+    const wMin = parseWhole(weeklyGoalMin)
+    const mPts = parseWhole(mealPoints)
+
+    if (exerciseDirty) {
+      if (uMin === null || uMin < 1 || uMin > 180) { setError('每日运动分钟需为 1–180 的整数'); return }
+      if (uPts === null || uPts < 0 || uPts > 1000) { setError('每日运动分值需为 0–1000 的整数'); return }
+      if (aMin === null || aMin < 1 || aMin > 300) { setError('无氧门槛分钟需为 1–300 的整数'); return }
+      if (aPts === null || aPts < 0 || aPts > 1000) { setError('无氧分值需为 0–1000 的整数'); return }
+      if (wMin === null || wMin < 1 || wMin > 10080) { setError('每周运动目标需为 1–10080 的整数分钟'); return }
+    }
+    if (mealDirty) {
+      if (mPts === null || mPts < 0 || mPts > 1000) { setError('记录饮食分值需为 0–1000 的整数'); return }
+      if (mealEnabled && mPts < 1) { setError('开启记录饮食加分时分值需至少为 1'); return }
+    }
+
+    setSaving(true)
     try {
-      await call('saveFitnessGoal', {
-        exerciseType: 'aerobic',
-        weeklyAerobicMinutes: Math.max(1, current.weeklyAerobicMinutes),
-        weeklyStrengthSessions: 0,
-        weeklyAerobicIdealMinutes: Math.max(1, current.weeklyAerobicMinutes),
-        weeklyStrengthIdealSessions: 0,
-        weeklyRewardEnabled: false,
-        weeklyRewardPoints: 0,
-        dailyTiers: normalized,
-      }, 'inline')
-      toast?.('每日运动梯度已保存')
-      close()
+      if (exerciseDirty) {
+        await call('saveFitnessGoal', {
+          exerciseType: 'aerobic',
+          weeklyAerobicMinutes: wMin!,
+          weeklyStrengthSessions: 0,
+          weeklyAerobicIdealMinutes: wMin!,
+          weeklyStrengthIdealSessions: 0,
+          weeklyRewardEnabled: false,
+          weeklyRewardPoints: 0,
+          dailyRateEnabled,
+          dailyUnitMinutes: uMin!,
+          dailyUnitPoints: uPts!,
+          anaerobicEnabled,
+          anaerobicMinMinutes: aMin!,
+          anaerobicPoints: aPts!,
+        }, 'inline')
+      }
+      if (mealDirty) {
+        await call('saveMealReward', { enabled: mealEnabled, points: mPts! }, 'inline')
+      }
+      if (behaviorDirty && pointsRules) {
+        const payload: Record<string, unknown> = {}
+        for (const key of behaviorKeys) {
+          const d = ruleDrafts[key]
+          const pts = Math.max(0, Math.min(10000, parseWhole(d.points) ?? 0))
+          payload[key] = (CAPPED_KEYS as readonly string[]).includes(key)
+            ? { enabled: d.enabled, points: pts, dailyLimit: Math.max(0, Math.min(1000, parseWhole(d.dailyLimit) ?? 0)) }
+            : { enabled: d.enabled, points: pts }
+        }
+        await call('savePointsRules', payload, 'inline')
+      }
+      toast?.('积分规则已保存')
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -105,291 +247,313 @@ function ExerciseTiersDialog({
     }
   }
 
+  const enabledCount =
+    (dailyRateEnabled ? 1 : 0) +
+    (anaerobicEnabled ? 1 : 0) +
+    (mealEnabled ? 1 : 0) +
+    behaviorKeys.filter(k => ruleDrafts[k].enabled).length
+
+  const isEnabled = (id: RuleRowId) => {
+    if (id === 'dailyExercise') return dailyRateEnabled
+    if (id === 'anaerobic') return anaerobicEnabled
+    if (id === 'meal') return mealEnabled
+    return ruleDrafts[id].enabled
+  }
+
+  const setRowEnabled = (id: RuleRowId, checked: boolean) => {
+    setError('')
+    if (id === 'dailyExercise') setDailyRateEnabled(checked)
+    else if (id === 'anaerobic') setAnaerobicEnabled(checked)
+    else if (id === 'meal') setMealEnabled(checked)
+    else setRuleDrafts(prev => ({ ...prev, [id]: { ...prev[id], enabled: checked } }))
+  }
+
   return (
-    <Dialog
-      open
-      size="sm"
-      title="每日运动加分梯度"
-      leading={<Icon name="pulse" className="size-4 text-[var(--tb-warm)]" />}
-      onClose={close}
-      footer={
-        <div className="flex items-center justify-between gap-2">
-          <Button tone="quiet" disabled={saving} onClick={resetDefaults}>恢复默认</Button>
-          <div className="flex items-center gap-2">
-            <Button tone="quiet" disabled={saving} onClick={close}>取消</Button>
-            <Button tone="primary" data-exercise-tiers-save disabled={saving} onClick={() => void save()}>保存梯度</Button>
-          </div>
-        </div>
-      }
-    >
-      <div className="grid gap-3">
-        <p className="m-0 text-[12.5px] leading-relaxed text-[var(--tb-muted)]">
-          按当天累计运动分钟（有氧 + 无氧）达标自动补差发分，保存即生效。
-        </p>
-        <div className="grid gap-2">
-          {rows.map((row, idx) => (
-            <div key={idx} className="flex items-center gap-2">
-              <span className="w-10 text-[12px] text-[var(--tb-subtle)] tabular-nums">档 {idx + 1}</span>
-              <label className="flex items-center gap-1.5 text-[12.5px] text-[var(--tb-muted)]">
-                <span>满</span>
-                <Input
-                  aria-label={`档位 ${idx + 1} 分钟`}
-                  type="number"
-                  min={1}
-                  max={1440}
-                  value={row.minutes}
-                  disabled={saving}
-                  className="!w-[72px] !py-1 text-center !text-[13px] tabular-nums"
-                  onChange={e => updateRow(idx, 'minutes', e.currentTarget.value)}
-                />
-                <span>分钟</span>
-              </label>
-              <span className="text-[12px] text-[var(--tb-subtle)]">→</span>
-              <label className="flex items-center gap-1.5 text-[12.5px] text-[var(--tb-muted)]">
-                <span>累计</span>
-                <Input
-                  aria-label={`档位 ${idx + 1} 分值`}
-                  type="number"
-                  min={1}
-                  max={10000}
-                  value={row.points}
-                  disabled={saving}
-                  className="!w-[72px] !py-1 text-center !text-[13px] tabular-nums"
-                  onChange={e => updateRow(idx, 'points', e.currentTarget.value)}
-                />
-                <span>分</span>
-              </label>
-              {rows.length > 1 && (
-                <Button tone="quiet" disabled={saving} className="ml-auto !min-h-7 !px-2 !text-[12px] !text-[var(--tb-muted)] hover:!text-[var(--tb-danger)]" onClick={() => removeRow(idx)}>
-                  删
-                </Button>
-              )}
-            </div>
-          ))}
-        </div>
-        {rows.length < 12 && (
-          <div>
-            <Button tone="neutral" disabled={saving} className="!min-h-7 !px-2.5 !text-[12px]" onClick={addRow}>
-              <Icon name="plus" className="size-3.5" />添加档位
-            </Button>
-          </div>
+    <Card className="min-w-0 !p-4" data-points-rules data-auto-points-card>
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setOpen(v => !v)}
+          className="flex cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left font-[inherit]"
+        >
+          <h2 className="m-0 font-[family-name:var(--tb-display)] text-[14px] font-semibold text-[var(--tb-text)]">自动与行为积分</h2>
+          <span className="rounded-full bg-[var(--tb-surface-2)] px-2 py-[1px] text-[11px] font-medium tabular-nums text-[var(--tb-muted)]">
+            {enabledCount}/{order.length}
+          </span>
+        </button>
+        {anyDirty && (
+          <Button
+            tone="primary"
+            data-points-rules-save
+            disabled={saving}
+            className="!min-h-7 !px-3 !text-[12px]"
+            onClick={() => void saveAll()}
+          >
+            保存
+          </Button>
         )}
-        {error && <p role="alert" className="m-0 text-[12px] text-[var(--tb-danger)]">{error}</p>}
       </div>
-    </Dialog>
-  )
-}
 
-export function AutoPointsRows({
-  mealReward,
-  fitnessGoal,
-  call,
-  toast,
-}: {
-  mealReward?: MealRewardConfig
-  fitnessGoal?: FitnessGoalConfig
-  call: Call
-  toast?: (text: string) => void
-}) {
-  const mr = effectiveMealReward({ mealReward })
-  const fg = effectiveFitnessGoal({ fitnessGoal })
-  const tiers = effectiveExerciseTiers(fg)
+      {open && (
+        <>
+          <div className="mt-2.5 divide-y divide-[var(--tb-border-subtle)] border-0 border-t border-solid border-[var(--tb-border-subtle)]">
+            {order.map((id, idx) => {
+              const checked = isEnabled(id)
+              const dropPos = dropHint?.id === id ? dropHint.pos : null
+              return (
+                <div
+                  key={id}
+                  draggable
+                  data-point-rule-row={id}
+                  onDragStart={e => {
+                    if ((e.target as HTMLElement)?.tagName === 'INPUT') { e.preventDefault(); return }
+                    setDragId(id)
+                    e.dataTransfer.effectAllowed = 'move'
+                  }}
+                  onDragEnd={() => { setDragId(null); setDropHint(null) }}
+                  onDragOver={e => {
+                    e.preventDefault()
+                    if (!dragId || dragId === id) return
+                    const rect = e.currentTarget.getBoundingClientRect()
+                    setDropHint({ id, pos: e.clientY < rect.top + rect.height / 2 ? 'above' : 'below' })
+                  }}
+                  onDragLeave={() => { if (dropHint?.id === id) setDropHint(null) }}
+                  onDrop={e => {
+                    e.preventDefault()
+                    if (!dragId || dragId === id) return
+                    const fromIdx = order.indexOf(dragId)
+                    let toIdx = order.indexOf(id)
+                    if (dropHint?.pos === 'below') toIdx += 1
+                    if (fromIdx < toIdx) toIdx -= 1
+                    moveItem(fromIdx, toIdx)
+                    setDragId(null)
+                    setDropHint(null)
+                  }}
+                  className={
+                    'group/pr relative flex min-h-[40px] min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-[7px] px-1 py-1.5 transition-[background-color,opacity] duration-100 hover:bg-[var(--tb-row-hover)] ' +
+                    (dragId === id ? 'opacity-35 ' : '') +
+                    (dropPos === 'above' ? 'before:absolute before:inset-x-1 before:top-0 before:h-[2px] before:rounded before:bg-[var(--tb-warm)] ' : '') +
+                    (dropPos === 'below' ? 'after:absolute after:inset-x-1 after:bottom-0 after:h-[2px] after:rounded after:bg-[var(--tb-warm)] ' : '')
+                  }
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className="grid w-4 shrink-0 cursor-grab place-items-center text-[var(--tb-subtle)] opacity-40 transition-opacity group-hover/pr:opacity-100 active:cursor-grabbing"
+                    >
+                      <Icon name="grip" className="size-3.5" />
+                    </span>
+                    <Checkbox
+                      data-meal-reward-toggle={id === 'meal' ? true : undefined}
+                      checked={checked}
+                      disabled={saving}
+                      onChange={e => setRowEnabled(id, e.currentTarget.checked)}
+                    >
+                      <span className={checked ? 'text-[13.5px] font-medium text-[var(--tb-text)]' : 'text-[13.5px] text-[var(--tb-subtle)]'}>
+                        {RULE_NAMES[id]}
+                      </span>
+                    </Checkbox>
+                  </div>
 
-  const [mealEnabled, setMealEnabled] = useState(mr.enabled)
-  const [mealPointsText, setMealPointsText] = useState(String(mr.points > 0 ? mr.points : 5))
-  const [mealSaving, setMealSaving] = useState(false)
-  const [mealError, setMealError] = useState('')
+                  <div className="flex shrink-0 items-center gap-2.5 text-[12.5px] tabular-nums">
+                    {id === 'dailyExercise' && (
+                      <>
+                        <label className="inline-flex items-center gap-1 text-[var(--tb-muted)]">
+                          <span>每</span>
+                          <Input
+                            data-exercise-unit-minutes
+                            aria-label="每日运动单位分钟"
+                            type="number"
+                            min={1}
+                            max={180}
+                            value={dailyUnitMinutes}
+                            disabled={saving || !checked}
+                            onChange={e => { setDailyUnitMinutes(e.currentTarget.value); setError('') }}
+                            onKeyDown={e => { if (e.key === 'Enter' && anyDirty) void saveAll() }}
+                            className={quietNum + ' !w-[44px]'}
+                          />
+                          <span className="text-[12px]">分钟</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1 font-semibold text-[var(--tb-gold)]">
+                          <span>+</span>
+                          <Input
+                            data-exercise-unit-points
+                            aria-label="每日运动单位分值"
+                            type="number"
+                            min={0}
+                            max={1000}
+                            value={dailyUnitPoints}
+                            disabled={saving || !checked}
+                            onChange={e => { setDailyUnitPoints(e.currentTarget.value); setError('') }}
+                            onKeyDown={e => { if (e.key === 'Enter' && anyDirty) void saveAll() }}
+                            className={quietNum + ' !w-[44px] !font-semibold !text-[var(--tb-gold)]'}
+                          />
+                          <span className="text-[12px] font-medium opacity-85">分</span>
+                        </label>
+                      </>
+                    )}
 
-  const [goalMinutesText, setGoalMinutesText] = useState(String(fg.weeklyAerobicMinutes))
-  const [goalSaving, setGoalSaving] = useState(false)
-  const [goalError, setGoalError] = useState('')
-  const [tiersOpen, setTiersOpen] = useState(false)
+                    {id === 'anaerobic' && (
+                      <>
+                        <label className="inline-flex items-center gap-1 text-[var(--tb-muted)]">
+                          <span>满</span>
+                          <Input
+                            data-anaerobic-min-minutes
+                            aria-label="无氧运动门槛分钟"
+                            type="number"
+                            min={1}
+                            max={300}
+                            value={anaerobicMinMinutes}
+                            disabled={saving || !checked}
+                            onChange={e => { setAnaerobicMinMinutes(e.currentTarget.value); setError('') }}
+                            onKeyDown={e => { if (e.key === 'Enter' && anyDirty) void saveAll() }}
+                            className={quietNum + ' !w-[44px]'}
+                          />
+                          <span className="text-[12px]">分钟</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1 font-semibold text-[var(--tb-gold)]">
+                          <span>+</span>
+                          <Input
+                            data-anaerobic-points
+                            aria-label="无氧运动分值"
+                            type="number"
+                            min={0}
+                            max={1000}
+                            value={anaerobicPoints}
+                            disabled={saving || !checked}
+                            onChange={e => { setAnaerobicPoints(e.currentTarget.value); setError('') }}
+                            onKeyDown={e => { if (e.key === 'Enter' && anyDirty) void saveAll() }}
+                            className={quietNum + ' !w-[44px] !font-semibold !text-[var(--tb-gold)]'}
+                          />
+                          <span className="text-[12px] font-medium opacity-85">分</span>
+                        </label>
+                      </>
+                    )}
 
-  useEffect(() => {
-    setMealEnabled(mr.enabled)
-    setMealPointsText(String(mr.points > 0 ? mr.points : 5))
-  }, [mr.enabled, mr.points, mr.updatedAt])
+                    {id === 'meal' && (
+                      <label className="inline-flex items-center gap-1 font-semibold text-[var(--tb-gold)]">
+                        <span>+</span>
+                        <Input
+                          data-meal-reward-points
+                          aria-label="记录饮食每次加分"
+                          type="number"
+                          min={checked ? 1 : 0}
+                          max={1000}
+                          value={mealPoints}
+                          disabled={saving || !checked}
+                          onChange={e => { setMealPoints(e.currentTarget.value); setError('') }}
+                          onKeyDown={e => { if (e.key === 'Enter' && anyDirty) void saveAll() }}
+                          className={quietNum + ' !w-[44px] !font-semibold !text-[var(--tb-gold)]'}
+                        />
+                        <span className="text-[12px] font-medium opacity-85">分</span>
+                      </label>
+                    )}
 
-  useEffect(() => {
-    setGoalMinutesText(String(fg.weeklyAerobicMinutes))
-  }, [fg.weeklyAerobicMinutes, fg.updatedAt, fg.version])
+                    {id !== 'dailyExercise' && id !== 'anaerobic' && id !== 'meal' && (
+                      <label className="inline-flex items-center gap-1 font-semibold text-[var(--tb-gold)]">
+                        <span>+</span>
+                        <Input
+                          aria-label={RULE_NAMES[id] + '分值'}
+                          type="number"
+                          min={0}
+                          max={10000}
+                          value={ruleDrafts[id].points}
+                          disabled={saving || !checked}
+                          onChange={e => {
+                            const val = e.currentTarget.value
+                            setRuleDrafts(prev => ({ ...prev, [id]: { ...prev[id], points: val } }))
+                            setError('')
+                          }}
+                          onKeyDown={e => { if (e.key === 'Enter' && anyDirty) void saveAll() }}
+                          className={quietNum + ' !w-[44px] !font-semibold !text-[var(--tb-gold)]'}
+                        />
+                        <span className="text-[12px] font-medium opacity-85">分</span>
+                      </label>
+                    )}
 
-  const parsedMealPts = parseWhole(mealPointsText)
-  const mealDirty = mealEnabled !== mr.enabled || (parsedMealPts !== null && parsedMealPts !== mr.points) || (parsedMealPts === null && mealPointsText.trim() !== String(mr.points))
-
-  const parsedGoalMin = parseWhole(goalMinutesText)
-  const goalDirty = parsedGoalMin !== null ? parsedGoalMin !== fg.weeklyAerobicMinutes : goalMinutesText.trim() !== String(fg.weeklyAerobicMinutes)
-
-  async function saveMeal(nextEnabled = mealEnabled, rawText = mealPointsText) {
-    if (mealSaving) return
-    const pts = parseWhole(rawText)
-    if (pts === null || pts < 0 || pts > 1000) { setMealError('需为 0–1000 整数'); return }
-    if (nextEnabled && pts < 1) { setMealError('开启时至少 1 分'); return }
-    setMealSaving(true)
-    setMealError('')
-    try {
-      await call('saveMealReward', { enabled: nextEnabled, points: pts }, 'inline')
-      toast?.(nextEnabled ? `饮食自动加分已设为 +${pts} 分/餐` : '已关闭饮食自动加分')
-    } catch (err) {
-      setMealError(errorText(err))
-    } finally {
-      setMealSaving(false)
-    }
-  }
-
-  async function saveGoal() {
-    if (goalSaving) return
-    const totalMinutes = parseWhole(goalMinutesText)
-    if (totalMinutes === null || totalMinutes < 1 || totalMinutes > 10080) {
-      setGoalError('需为 1–10080 整数分钟')
-      return
-    }
-    setGoalSaving(true)
-    setGoalError('')
-    try {
-      await call('saveFitnessGoal', {
-        exerciseType: 'aerobic',
-        weeklyAerobicMinutes: totalMinutes,
-        weeklyStrengthSessions: 0,
-        weeklyAerobicIdealMinutes: totalMinutes,
-        weeklyStrengthIdealSessions: 0,
-        weeklyRewardEnabled: false,
-        weeklyRewardPoints: 0,
-        dailyTiers: tiers,
-      }, 'inline')
-      toast?.('每周运动目标已保存')
-    } catch (err) {
-      setGoalError(errorText(err))
-    } finally {
-      setGoalSaving(false)
-    }
-  }
-
-  return (
-    <>
-      <form
-        noValidate
-        data-meal-reward-form
-        className="grid min-w-0 gap-1 py-2"
-        onSubmit={e => { e.preventDefault(); void saveMeal() }}
-      >
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <Checkbox
-              data-meal-reward-toggle
-              checked={mealEnabled}
-              disabled={mealSaving}
-              onChange={e => {
-                const next = e.currentTarget.checked
-                setMealEnabled(next)
-                setMealError('')
-                const pts = parseWhole(mealPointsText)
-                if (pts !== null && pts >= (next ? 1 : 0) && pts <= 1000) {
-                  void saveMeal(next, mealPointsText)
-                }
-              }}
-            >
-              记录饮食自动加分
-            </Checkbox>
-            <span className="rounded bg-[var(--tb-surface-2)] px-1.5 py-[1px] text-[10.5px] text-[var(--tb-subtle)]">饮食</span>
-            <span
-              data-meal-reward-badge={mr.enabled ? 'on' : 'off'}
-              className={'rounded-full px-1.5 py-[1px] text-[10.5px] font-semibold tabular-nums ' +
-                (mr.enabled ? 'bg-[var(--tb-success-surface)] text-[var(--tb-success)]' : 'bg-[var(--tb-surface-2)] text-[var(--tb-muted)]')}
-            >
-              {mr.enabled ? `+${mr.points}/餐` : '关'}
-            </span>
+                    <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/pr:opacity-100">
+                      <button
+                        type="button"
+                        aria-label={`上移 ${RULE_NAMES[id]}`}
+                        disabled={idx === 0}
+                        onClick={() => moveItem(idx, idx - 1)}
+                        className="grid size-5 cursor-pointer place-items-center rounded border-0 bg-transparent p-0 text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-surface-2)] hover:text-[var(--tb-text)] disabled:cursor-default disabled:opacity-25"
+                      >↑</button>
+                      <button
+                        type="button"
+                        aria-label={`下移 ${RULE_NAMES[id]}`}
+                        disabled={idx === order.length - 1}
+                        onClick={() => moveItem(idx, idx + 1)}
+                        className="grid size-5 cursor-pointer place-items-center rounded border-0 bg-transparent p-0 text-[11px] text-[var(--tb-subtle)] hover:bg-[var(--tb-surface-2)] hover:text-[var(--tb-text)] disabled:cursor-default disabled:opacity-25"
+                      >↓</button>
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
           </div>
-          <div className="flex shrink-0 items-center gap-2 text-[12px] text-[var(--tb-muted)] tabular-nums">
-            <label className="flex items-center gap-1">
-              <span>每餐</span>
-              <Input
-                data-meal-reward-points
-                aria-label="记录饮食每次加分"
-                type="number"
-                min={mealEnabled ? 1 : 0}
-                max={1000}
-                step={1}
-                value={mealPointsText}
-                disabled={mealSaving}
-                className="!w-[56px] !px-2 !py-0.5 text-center !text-[12.5px] tabular-nums"
-                onChange={e => { setMealPointsText(e.currentTarget.value); setMealError('') }}
-              />
-              <span>分</span>
-            </label>
-            <Button
-              type="submit"
-              tone={mealDirty ? 'primary' : 'neutral'}
-              data-meal-reward-save
-              disabled={mealSaving || !mealDirty}
-              className="!min-h-7 !w-[52px] !px-2 !text-[12px]"
-            >
-              保存
-            </Button>
-          </div>
-        </div>
-        {mealError && <p role="alert" data-meal-reward-error className="m-0 text-[11.5px] text-[var(--tb-danger)]">{mealError}</p>}
-      </form>
 
-      <form
-        noValidate
-        data-fitness-goal-form
-        className="grid min-w-0 gap-1.5 py-2"
-        onSubmit={e => { e.preventDefault(); void saveGoal() }}
-      >
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-            <span className="text-[13px] font-medium text-[var(--tb-text)]">每日运动梯度</span>
-            <span className="rounded bg-[var(--tb-surface-2)] px-1.5 py-[1px] text-[10.5px] text-[var(--tb-subtle)]">运动</span>
-            <div className="flex flex-wrap items-center gap-1 text-[11px] tabular-nums">
-              {tiers.map(tier => (
-                <span key={tier.minutes} className="rounded-[5px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-1.5 py-[1px] text-[var(--tb-muted)]">
-                  {tier.minutes}分→{tier.points}分
-                </span>
-              ))}
-            </div>
-            <Button
-              tone="quiet"
-              data-exercise-tiers-edit
-              className={quiet + ' !min-h-6 !px-1.5 !text-[11.5px]'}
-              onClick={() => setTiersOpen(true)}
+          <div className="mt-2 border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-2">
+            <button
+              type="button"
+              data-points-more-toggle
+              onClick={() => setMoreOpen(v => !v)}
+              className="inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent px-1 py-0.5 font-[inherit] text-[12px] text-[var(--tb-subtle)] hover:text-[var(--tb-muted)]"
             >
-              <Icon name="edit" className="size-3" />改梯度
-            </Button>
+              <span>{moreOpen ? '▾' : '▸'}</span>
+              <span>更多条件</span>
+            </button>
+            {moreOpen && (
+              <div className="mt-2 grid gap-2 rounded-[10px] border border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)] px-3 py-2.5 text-[12.5px] tabular-nums text-[var(--tb-muted)]">
+                <div className="flex items-center justify-between gap-2">
+                  <span>每周运动目标</span>
+                  <label className="inline-flex items-center gap-1">
+                    <Input
+                      data-fitness-total-target
+                      aria-label="每周运动总目标分钟"
+                      type="number"
+                      min={1}
+                      max={10080}
+                      value={weeklyGoalMin}
+                      disabled={saving}
+                      onChange={e => { setWeeklyGoalMin(e.currentTarget.value); setError('') }}
+                      onKeyDown={e => { if (e.key === 'Enter' && anyDirty) void saveAll() }}
+                      className={quietNum + ' !w-[56px]'}
+                    />
+                    <span className="text-[12px]">分钟</span>
+                  </label>
+                </div>
+                {CAPPED_KEYS.map(key => (
+                  <div key={key} className="flex items-center justify-between gap-2">
+                    <span>{RULE_NAMES[key]} · 每日次数</span>
+                    <label className="inline-flex items-center gap-1">
+                      <Input
+                        aria-label={RULE_NAMES[key] + '每日次数'}
+                        type="number"
+                        min={0}
+                        max={1000}
+                        value={ruleDrafts[key].dailyLimit}
+                        disabled={saving}
+                        onChange={e => {
+                          const val = e.currentTarget.value
+                          setRuleDrafts(prev => ({ ...prev, [key]: { ...prev[key], dailyLimit: val } }))
+                          setError('')
+                        }}
+                        onKeyDown={e => { if (e.key === 'Enter' && anyDirty) void saveAll() }}
+                        className={quietNum + ' !w-[44px]'}
+                      />
+                      <span className="text-[12px]">次</span>
+                    </label>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
-          <div className="flex shrink-0 items-center gap-2 text-[12px] text-[var(--tb-muted)] tabular-nums">
-            <label className="flex items-center gap-1">
-              <span>周目标</span>
-              <Input
-                data-fitness-total-target
-                aria-label="每周运动总目标分钟"
-                type="number"
-                min={1}
-                max={10080}
-                step={1}
-                value={goalMinutesText}
-                disabled={goalSaving}
-                className="!w-[60px] !px-2 !py-0.5 text-center !text-[12.5px] tabular-nums"
-                onChange={e => { setGoalMinutesText(e.currentTarget.value); setGoalError('') }}
-              />
-              <span>分</span>
-            </label>
-            <Button
-              type="submit"
-              tone={goalDirty ? 'primary' : 'neutral'}
-              data-fitness-goal-save
-              disabled={goalSaving || !goalDirty}
-              className="!min-h-7 !w-[52px] !px-2 !text-[12px]"
-            >
-              保存
-            </Button>
-          </div>
-        </div>
-        {goalError && <p role="alert" data-fitness-goal-error className="m-0 text-[11.5px] text-[var(--tb-danger)]">{goalError}</p>}
-      </form>
 
-      {tiersOpen && <ExerciseTiersDialog current={fg} call={call} toast={toast} close={() => setTiersOpen(false)} />}
-    </>
+          {error && <p role="alert" data-meal-reward-error className="m-0 mt-2 text-[12px] text-[var(--tb-danger)]">{error}</p>}
+        </>
+      )}
+    </Card>
   )
 }
 
@@ -432,9 +596,9 @@ export function MealRewardDialog({
     <Dialog open size="sm" title="记录饮食自动加分" leading={<Icon name="meals" className="size-4 text-[var(--tb-warm)]" />} onClose={close}>
       <form noValidate data-meal-reward-form className="grid gap-3" onSubmit={e => { e.preventDefault(); void save() }}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Checkbox checked={enabled} disabled={saving} onChange={e => setEnabled(e.currentTarget.checked)}>记录饮食自动加分</Checkbox>
+          <Checkbox checked={enabled} disabled={saving} onChange={e => setEnabled(e.currentTarget.checked)}>记录饮食</Checkbox>
           <label className="flex items-center gap-1.5 text-[12.5px] text-[var(--tb-muted)]">
-            <span>每餐</span>
+            <span>+</span>
             <Input type="number" min={enabled ? 1 : 0} max={1000} value={pointsText} disabled={saving}
               className="!w-[64px] !py-1 text-center tabular-nums" onChange={e => { setPointsText(e.currentTarget.value); setError('') }} />
             <span>分</span>
@@ -496,10 +660,10 @@ export function FitnessGoalDialog({
   }
 
   return (
-    <Dialog open size="sm" title="每周运动总分钟" leading={<Icon name="pulse" className="size-4 text-[var(--tb-warm)]" />} onClose={close}>
+    <Dialog open size="sm" title="每周运动目标" leading={<Icon name="pulse" className="size-4 text-[var(--tb-warm)]" />} onClose={close}>
       <form noValidate data-fitness-goal-form className="grid gap-3" onSubmit={e => { e.preventDefault(); void save() }}>
         <label className="flex items-center gap-2 text-[13px] text-[var(--tb-muted)]">
-          <span>每周运动总目标</span>
+          <span>每周运动目标</span>
           <Input type="number" min={1} max={10080} value={minutesText} disabled={saving}
             className="!w-[78px] !py-1 text-center tabular-nums" onChange={e => { setMinutesText(e.currentTarget.value); setError('') }} />
           <span>分钟</span>
