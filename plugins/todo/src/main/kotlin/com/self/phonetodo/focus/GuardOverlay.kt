@@ -16,7 +16,6 @@ import com.self.phonetodo.domain.MealRequest
 import com.self.phonetodo.domain.focus.*
 import com.self.phonetodo.model.ThemeMode
 
-/** One secure window. Only the checklist scrolls on a phone. A short landscape screen can scroll the card. */
 internal class GuardOverlay(
     private val repo: FocusRepository, val pkg: String, val surface: Surface,
     val meal: MealRequest?, private val gate: Gate?, private val round: Round?, private val usage: Usage,
@@ -37,6 +36,8 @@ internal class GuardOverlay(
     private val soft = if (dark) "#423731" else "#F4E9E1"
     private val accent = if (dark) "#FFAB88" else "#A5472C"
     private val onAccent = if (dark) "#422012" else "#FFFFFF"
+    private val greenBg = if (dark) "#263D34" else "#E7F1E9"
+    private val greenFg = if (dark) "#B3E3CA" else "#23573E"
     private val root = FrameLayout(app)
     private val card = column()
     private var mealBlock: LinearLayout? = null
@@ -49,6 +50,12 @@ internal class GuardOverlay(
     private val delayLabel = if (isApp) "继续看" else "继续使用"
 
     private fun dp(v: Int) = (v * app.resources.displayMetrics.density).toInt()
+    private fun formatCountdown(ms: Long): String {
+        val totalSec = ((ms + 999L) / 1000L).coerceAtLeast(0L)
+        val m = totalSec / 60L
+        val s = totalSec % 60L
+        return "%d:%02d".format(m, s)
+    }
     private fun column() = LinearLayout(app).apply { orientation = LinearLayout.VERTICAL }
     private fun rounded(color: String, radius: Int) = GradientDrawable().apply {
         setColor(Color.parseColor(color))
@@ -78,12 +85,12 @@ internal class GuardOverlay(
         btn.background = rounded(bg, 13)
         btn.stateListAnimator = null
         btn.setOnClickListener { if (active()) action() }
-        addView(btn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(7) })
+        addView(btn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
     }
 
     fun show() {
         val metrics = app.resources.displayMetrics
-        card.setPadding(dp(18), dp(16), dp(18), dp(12))
+        card.setPadding(dp(18), dp(18), dp(18), dp(18))
         card.background = rounded(paper, 24)
         card.isClickable = true
         val head = column()
@@ -105,24 +112,33 @@ internal class GuardOverlay(
             actions.button("先不拍") { skip(requireNotNull(meal)) }
         } else {
             val appName = app.label(pkg) ?: pkg.substringAfterLast('.')
+            val quota = repo.state.value.data.settings.entertainmentQuota(now)
+            val hasQuota = quota.remainingMs > 0L
+            val balance = repo.rewardBalance()
             val title = when {
-                !isApp && renewal -> "用手机满 ${GUARD_PASS_MINUTES} 分钟了，要停下来吗？"
+                !hasQuota -> "今日娱乐额度已用完"
+                !isApp && renewal -> "用手机满 ${GUARD_PASS_MINUTES} 分钟了"
                 !isApp -> "刚打开手机，现在要看什么？"
-                gate?.mode == "schedule" -> "定时保护中 · 暂停「$appName」"
-                gate?.strong == true -> "专注进行中 · 暂停「$appName」"
-                gate?.limit == true -> "「$appName」今日额度已用完"
-                gate?.renewal == true -> "时间到了，还要继续看「$appName」吗？"
-                else -> "正在打开「$appName」，要继续吗？"
+                gate?.mode == "schedule" -> "定时保护中 ·「$appName」"
+                gate?.strong == true -> "专注进行中 ·「$appName」"
+                gate?.limit == true -> "「$appName」今日限额已用完"
+                gate?.renewal == true -> "${GUARD_PASS_MINUTES} 分钟到了，继续吗？"
+                else -> "正在打开「$appName」"
             }
-            val (count, millis) = repo.todayGuardStats(now)
-            val stats = if (isApp) "今日已打开 ${usage.opens} 次 · 已用 ${duration(usage.millis)}"
-                else "今日已解锁 ${maxOf(count, 1)} 次 · 娱乐已用 ${duration(millis)}"
+            val quotaText = if (hasQuota) {
+                "今日娱乐额度 · 剩 ${formatCountdown(quota.remainingMs)}"
+            } else {
+                "可用积分 $balance · 1 积分 = 1 分钟"
+            }
             actions.addView(line(title, if (meal == null) 21 else 16, bold = true).apply {
                 if (meal != null) setPadding(0, dp(14), 0, dp(4))
             })
-            detail = line(stats, 13, secondary).also { actions.addView(it) }
-            actions.button(if (isApp) "停下来 · 返回桌面" else "停下来 · 锁屏放下",
-                if (meal == null) accent else soft, if (meal == null) onAccent else ink) {
+            detail = line(quotaText, 13, secondary).also { actions.addView(it) }
+            actions.button(
+                if (isApp) "停下来 · 返回桌面" else "停下来 · 锁屏放下",
+                if (meal == null) accent else soft,
+                if (meal == null) onAccent else ink,
+            ) {
                 val service = GuardService.instance ?: return@button
                 finish()
                 if (isApp) {
@@ -150,63 +166,55 @@ internal class GuardOverlay(
                         repo.recordFocusReturn()
                     }
                 }
-            } else if (gate?.limit != true) {
-                proceed = actions.button("$delayLabel · ${GUARD_PASS_MINUTES} 分钟后再提醒") {
-                    finish()
-                    if (gate != null) repo.pass(pkg, gate) else repo.grantUnlockPass()
-                }.apply { isEnabled = false }
-            }
-            val balance = repo.rewardBalance()
-            actions.addView(line("安心玩：1 积分 = 1 分钟 · 余额 $balance", 13, secondary))
-            val peaceRow = LinearLayout(app).apply {
-                orientation = LinearLayout.HORIZONTAL
-                weightSum = PEACE_REDEMPTION_MINUTES.size.toFloat()
-                setPadding(0, dp(2), 0, 0)
-            }
-            PEACE_REDEMPTION_MINUTES.forEach { minutes ->
-                val button = Button(app).apply {
-                    isAllCaps = false
-                    textSize = 14f
-                    text = "$minutes 分"
-                    setTextColor(Color.parseColor(if (dark) "#B3E3CA" else "#23573E"))
-                    minHeight = dp(42)
-                    minimumHeight = dp(42)
-                    setPadding(dp(2), dp(6), dp(2), dp(6))
-                    background = rounded(if (dark) "#263D34" else "#E7F1E9", 13)
-                    stateListAnimator = null
-                    isEnabled = balance >= minutes
-                    alpha = if (isEnabled) 1f else 0.68f
-                    setOnClickListener {
-                        if (!active()) return@setOnClickListener
-                        repo.redeemPeacePlay(minutes).onSuccess {
-                            finish()
-                            Toast.makeText(app, "已兑换 $minutes 分钟安心玩", Toast.LENGTH_SHORT).show()
-                        }.onFailure { Toast.makeText(app, it.message ?: "积分不足", Toast.LENGTH_SHORT).show() }
+            } else {
+                if (hasQuota) {
+                    actions.button("进入娱乐模式 · 剩 ${formatCountdown(quota.remainingMs)}", greenBg, greenFg) {
+                        finish()
+                        repo.enterEntertainmentMode()
                     }
-                }
-                peaceRow.addView(button, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
-                    marginStart = if (minutes == PEACE_REDEMPTION_MINUTES.first()) 0 else dp(3)
-                })
-            }
-            actions.addView(peaceRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(3) })
-            actions.button("查看完整奖励目录或自定义奖励", paper, secondary) {
-                finish()
-                runCatching {
-                    val launch = app.packageManager.getLaunchIntentForPackage(app.packageName)
-                        ?.apply {
-                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                            putExtra("open_tab", "rewards")
+                } else {
+                    val peaceRow = LinearLayout(app).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        weightSum = PEACE_REDEMPTION_MINUTES.size.toFloat()
+                        setPadding(0, dp(4), 0, 0)
+                    }
+                    PEACE_REDEMPTION_MINUTES.forEach { minutes ->
+                        val button = Button(app).apply {
+                            isAllCaps = false
+                            textSize = 13f
+                            text = "+${minutes} 分"
+                            setTextColor(Color.parseColor(greenFg))
+                            minHeight = dp(42)
+                            minimumHeight = dp(42)
+                            setPadding(dp(2), dp(6), dp(2), dp(6))
+                            background = rounded(greenBg, 13)
+                            stateListAnimator = null
+                            isEnabled = balance >= minutes
+                            alpha = if (isEnabled) 1f else 0.55f
+                            setOnClickListener {
+                                if (!active()) return@setOnClickListener
+                                repo.redeemPeacePlay(minutes).onSuccess {
+                                    finish()
+                                    Toast.makeText(app, "已加兑 $minutes 分钟并进入娱乐模式", Toast.LENGTH_SHORT).show()
+                                }.onFailure { Toast.makeText(app, it.message ?: "积分不足", Toast.LENGTH_SHORT).show() }
+                            }
                         }
-                    if (launch != null) app.startActivity(launch)
+                        peaceRow.addView(button, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
+                            marginStart = if (minutes == PEACE_REDEMPTION_MINUTES.first()) 0 else dp(4)
+                        })
+                    }
+                    actions.addView(peaceRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
                 }
-            }.textSize = 13f
-            actions.button("紧急暂停 ${EMERGENCY_PAUSE_MINUTES} 分钟", paper, secondary) {
-                finish()
-                repo.preferences { it.copy(pausedUntil = emergencyPauseUntil(System.currentTimeMillis())) }
-            }.textSize = 13f
+                if (gate?.limit != true) {
+                    proceed = actions.button("$delayLabel · ${GUARD_PASS_MINUTES} 分钟后再提醒") {
+                        finish()
+                        if (gate != null) repo.pass(pkg, gate) else repo.grantUnlockPass()
+                    }.apply { isEnabled = false }
+                }
+            }
         }
         card.addView(actions)
-        val width = minOf(dp(390), metrics.widthPixels - dp(24))
+        val width = minOf(dp(380), metrics.widthPixels - dp(24))
         root.apply {
             setBackgroundColor(Color.parseColor("#A618120E"))
             isClickable = true
@@ -240,7 +248,6 @@ internal class GuardOverlay(
     }
 
     fun expireMeal() {
-        // Leave guard controls in place, including while a finger is down.
         mealBlock?.visibility = View.INVISIBLE
     }
 

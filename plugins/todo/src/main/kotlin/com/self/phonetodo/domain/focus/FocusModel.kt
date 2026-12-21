@@ -70,6 +70,17 @@ internal data class Round(
     val longestSec: Int?, val focusOpens: Int?, val bedtimeMet: Boolean?,
     val hourlyFunSec: List<Int>?, val apps: List<AppTotal> = emptyList(),
 )
+internal const val ENTERTAINMENT_DAILY_QUOTA_MS = 30 * MINUTE
+
+internal data class EntertainmentQuota(
+    val dayKey: String,
+    val active: Boolean,
+    val totalMs: Long,
+    val usedMs: Long,
+    val bonusMs: Long,
+    val remainingMs: Long,
+)
+
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable internal data class Goals(
     val updatedAt: Long = 0, val enabled: Boolean = true, val cap: Int = 60,
@@ -79,46 +90,97 @@ internal data class Round(
     val peaceEndedAt: Long? = null,
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val peacePausedRemainingMs: Long? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val entertainmentDay: String? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val entertainmentUsedMs: Long? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val entertainmentBonusMs: Long? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val entertainmentStartedAt: Long? = null,
 ) {
     fun peaceActive(now: Long): Boolean = peaceUntil > now
     fun peacePausedMs(now: Long): Long = if (!peaceActive(now)) (peacePausedRemainingMs ?: 0L).coerceAtLeast(0L) else 0L
     fun peacePaused(now: Long): Boolean = peacePausedMs(now) > 0L
+
+    fun entertainmentQuota(now: Long, dayKey: String = now.local(ZoneId.of("Asia/Shanghai")).toLocalDate().toString()): EntertainmentQuota {
+        val sameDay = entertainmentDay == dayKey
+        val usedBase = if (sameDay) (entertainmentUsedMs ?: 0L).coerceAtLeast(0L) else 0L
+        val bonusMs = if (sameDay) (entertainmentBonusMs ?: 0L).coerceAtLeast(0L) else 0L
+        val startedAt = if (sameDay) (entertainmentStartedAt ?: 0L).coerceAtLeast(0L) else 0L
+        val totalMs = ENTERTAINMENT_DAILY_QUOTA_MS + bonusMs
+        if (peaceUntil > now) {
+            val remainingMs = peaceUntil - now
+            val totalDisplayMs = maxOf(totalMs, usedBase + remainingMs)
+            val usedMs = maxOf(usedBase, totalDisplayMs - remainingMs)
+            return EntertainmentQuota(dayKey, active = true, totalMs = totalDisplayMs, usedMs = usedMs, bonusMs = bonusMs, remainingMs = remainingMs)
+        }
+        if (startedAt > 0L) {
+            return EntertainmentQuota(dayKey, active = false, totalMs = totalMs, usedMs = totalMs, bonusMs = bonusMs, remainingMs = 0L)
+        }
+        val legacyPaused = (peacePausedRemainingMs ?: 0L).coerceAtLeast(0L)
+        if (legacyPaused > 0L) {
+            val totalDisplayMs = maxOf(totalMs, usedBase + legacyPaused)
+            return EntertainmentQuota(dayKey, active = false, totalMs = totalDisplayMs, usedMs = usedBase, bonusMs = bonusMs, remainingMs = legacyPaused)
+        }
+        val usedMs = usedBase.coerceAtMost(totalMs)
+        return EntertainmentQuota(dayKey, active = false, totalMs = totalMs, usedMs = usedMs, bonusMs = bonusMs, remainingMs = (totalMs - usedMs).coerceAtLeast(0L))
+    }
+
     fun withGuardEnabled(enabled: Boolean, now: Long): Goals =
         copy(guardEnabled = enabled, updatedAt = maxOf(now, updatedAt + 1))
-    fun withPeaceExtended(now: Long, minutes: Int = DEFAULT_PEACE_MINUTES): Goals {
+
+    fun withEntertainmentEntered(now: Long, dayKey: String = now.local(ZoneId.of("Asia/Shanghai")).toLocalDate().toString()): Goals {
+        val q = entertainmentQuota(now, dayKey)
+        if (q.active || q.remainingMs <= 0L) return this
+        return copy(
+            peaceUntil = now + q.remainingMs,
+            peacePausedRemainingMs = null,
+            entertainmentDay = dayKey,
+            entertainmentUsedMs = q.usedMs,
+            entertainmentBonusMs = q.bonusMs,
+            entertainmentStartedAt = now,
+            updatedAt = maxOf(now, updatedAt + 1),
+        )
+    }
+
+    fun withEntertainmentExited(now: Long, dayKey: String = now.local(ZoneId.of("Asia/Shanghai")).toLocalDate().toString()): Goals {
+        val q = entertainmentQuota(now, dayKey)
+        if (!q.active && (peacePausedRemainingMs ?: 0L) <= 0L) return this
+        return copy(
+            peaceUntil = 0L,
+            peacePausedRemainingMs = null,
+            peaceEndedAt = maxOf(now, peaceEndedAt ?: 0L),
+            entertainmentDay = dayKey,
+            entertainmentUsedMs = q.usedMs,
+            entertainmentBonusMs = q.bonusMs,
+            entertainmentStartedAt = null,
+            updatedAt = maxOf(now, updatedAt + 1),
+        )
+    }
+
+    fun withPeaceExtended(
+        now: Long,
+        minutes: Int = DEFAULT_PEACE_MINUTES,
+        dayKey: String = now.local(ZoneId.of("Asia/Shanghai")).toLocalDate().toString(),
+    ): Goals {
         val duration = normalizePeaceMinutes(minutes) * MINUTE
-        val paused = peacePausedMs(now)
+        val q = entertainmentQuota(now, dayKey)
+        val nextRemaining = q.remainingMs + duration
         return copy(
-            peaceUntil = maxOf(now, peaceUntil) + paused + duration,
+            peaceUntil = now + nextRemaining,
             peacePausedRemainingMs = null,
+            entertainmentDay = dayKey,
+            entertainmentUsedMs = q.usedMs,
+            entertainmentBonusMs = q.bonusMs + duration,
+            entertainmentStartedAt = now,
             updatedAt = maxOf(now, updatedAt + 1),
         )
     }
-    fun withPeacePaused(now: Long): Goals {
-        if (!peaceActive(now)) return this
-        return copy(
-            peaceUntil = 0L,
-            peacePausedRemainingMs = peaceUntil - now,
-            peaceEndedAt = maxOf(now, peaceEndedAt ?: 0L),
-            updatedAt = maxOf(now, updatedAt + 1),
-        )
-    }
-    fun withPeaceResumed(now: Long): Goals {
-        val paused = peacePausedMs(now)
-        if (paused <= 0L) return this
-        return copy(
-            peaceUntil = now + paused,
-            peacePausedRemainingMs = null,
-            updatedAt = maxOf(now, updatedAt + 1),
-        )
-    }
-    fun withPeaceEnded(now: Long): Goals =
-        copy(
-            peaceUntil = 0L,
-            peacePausedRemainingMs = null,
-            peaceEndedAt = maxOf(now, peaceEndedAt ?: 0L),
-            updatedAt = maxOf(now, updatedAt + 1),
-        )
+
+    fun withPeacePaused(now: Long): Goals = withEntertainmentExited(now)
+    fun withPeaceResumed(now: Long): Goals = withEntertainmentEntered(now)
+    fun withPeaceEnded(now: Long): Goals = withEntertainmentExited(now)
 }
 @Serializable internal data class Review(
     val id: String, val inputHash: String, val summary: String, val suggestions: List<String>, val updatedAt: Long,
@@ -141,6 +203,9 @@ internal data class Round(
         require(version == 1 && settings.cap in 0..500 && settings.updatedAt >= 0)
         require(settings.peaceUntil >= 0 && settings.peaceCost in 1..1000)
         require((settings.peacePausedRemainingMs ?: 0L) >= 0L)
+        require((settings.entertainmentUsedMs ?: 0L) >= 0L)
+        require((settings.entertainmentBonusMs ?: 0L) >= 0L)
+        require((settings.entertainmentStartedAt ?: 0L) >= 0L)
         require((settings.unlockGoal ?: 0) >= 0 && (settings.funGoalMin ?: 0) >= 0)
         sessions.forEach {
             require(it.id.isNotBlank() && it.opId.isNotBlank() && it.revision in 1..Int.MAX_VALUE)

@@ -347,31 +347,29 @@ internal class FocusRepository(
         }
     }
 
-    fun pausePeacePlay() {
+    fun enterEntertainmentMode() {
         mutate { b, now ->
-            val next = b.data.settings.withPeacePaused(now)
-            if (next == b.data.settings) b
-            else b.copy(data = b.data.copy(settings = next))
-        }
-        reminders?.renew()
-    }
-
-    fun resumePeacePlay() {
-        mutate { b, now ->
-            val next = b.data.settings.withPeaceResumed(now)
+            val next = b.data.settings.withEntertainmentEntered(now)
             if (next == b.data.settings) b
             else b.copy(data = b.data.copy(settings = next))
         }
         reminders?.clearGuard()
     }
 
-    fun endPeacePlayEarly() {
+    fun exitEntertainmentMode() {
         mutate { b, now ->
-            if (b.data.settings.peaceUntil <= 0L && (b.data.settings.peacePausedRemainingMs ?: 0L) <= 0L) b
-            else b.copy(data = b.data.copy(settings = b.data.settings.withPeaceEnded(now)))
+            val next = b.data.settings.withEntertainmentExited(now)
+            if (next == b.data.settings) b
+            else b.copy(data = b.data.copy(settings = next))
         }
         reminders?.renew()
     }
+
+    fun pausePeacePlay() = exitEntertainmentMode()
+
+    fun resumePeacePlay() = enterEntertainmentMode()
+
+    fun endPeacePlayEarly() = exitEntertainmentMode()
 
     fun grantUnlockPass(nowMs: Long = System.currentTimeMillis()) = mutate { b, now ->
         val at = maxOf(now, nowMs)

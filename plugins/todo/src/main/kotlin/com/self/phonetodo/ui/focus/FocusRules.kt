@@ -77,8 +77,8 @@ import kotlinx.coroutines.withContext
                 }
                 if (guardOn) {
                     val stateLabel = when {
-                        b.data.settings.peaceActive(now) -> "免打扰 ${peaceCountdown(b.data.settings.peaceUntil - now)}"
-                        b.data.settings.peacePaused(now) -> "已暂停 ${peaceCountdown(b.data.settings.peacePausedMs(now))}"
+                        b.data.settings.peaceActive(now) -> "娱乐中 ${peaceCountdown(b.data.settings.peaceUntil - now)}"
+                        b.data.settings.entertainmentQuota(now).remainingMs <= 0L -> "今日额度已用完"
                         p.pausedUntil > now -> "暂停 ${duration(p.pausedUntil - now)}"
                         !perm.ready -> "缺权限"
                         !p.guardAllApps && p.rules.none { it.value.entertainment } -> "未选娱乐应用"

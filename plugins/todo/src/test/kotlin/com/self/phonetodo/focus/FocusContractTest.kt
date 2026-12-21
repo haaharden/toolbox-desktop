@@ -23,9 +23,9 @@ class FocusContractTest {
         assertEquals(10, normalizePeaceMinutes(10))
         assertEquals(60, normalizePeaceMinutes(60))
         assertEquals(DEFAULT_PEACE_MINUTES, normalizePeaceMinutes(40))
-        assertEquals(now + 10 * MINUTE, data.settings.withPeaceExtended(now, 10).peaceUntil)
-        assertEquals(now + 60 * MINUTE, data.settings.withPeaceExtended(now, 60).peaceUntil)
-        assertEquals(now + PEACE_DURATION_MS, data.settings.withPeaceExtended(now, 40).peaceUntil)
+        assertEquals(now + ENTERTAINMENT_DAILY_QUOTA_MS + 10 * MINUTE, data.settings.withPeaceExtended(now, 10).peaceUntil)
+        assertEquals(now + ENTERTAINMENT_DAILY_QUOTA_MS + 60 * MINUTE, data.settings.withPeaceExtended(now, 60).peaceUntil)
+        assertEquals(now + ENTERTAINMENT_DAILY_QUOTA_MS + PEACE_DURATION_MS, data.settings.withPeaceExtended(now, 40).peaceUntil)
     }
 
     @Test fun androidProjection() {
@@ -141,11 +141,11 @@ class FocusContractTest {
         val t1 = 1_797_470_000_000L
         val enabled = decoded.copy(settings = decoded.settings.withGuardEnabled(true, t1).copy(peaceCost = 55)).checked()
         val peace = enabled.copy(settings = enabled.settings.withPeaceExtended(t1 + 1000)).checked()
-        assertEquals(t1 + 1000 + PEACE_DURATION_MS, peace.settings.peaceUntil)
+        assertEquals(t1 + 1000 + ENTERTAINMENT_DAILY_QUOTA_MS + PEACE_DURATION_MS, peace.settings.peaceUntil)
         assertTrue(peace.settings.peaceActive(t1 + 2000))
         assertFalse(peace.settings.peaceActive(peace.settings.peaceUntil))
 
-        // Stacking peace extends from existing peaceUntil rather than losing remaining time.
+        // Stacking peace extends from existing remaining quota rather than losing remaining time.
         val stacked = peace.settings.withPeaceExtended(t1 + 5000)
         assertEquals(peace.settings.peaceUntil + PEACE_DURATION_MS, stacked.peaceUntil)
 

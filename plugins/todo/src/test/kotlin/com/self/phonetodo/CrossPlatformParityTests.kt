@@ -7,8 +7,10 @@ import com.self.phonetodo.domain.PointsRuleKeys
 import com.self.phonetodo.domain.PointsRulesEngine
 import com.self.phonetodo.domain.RewardEngine
 import com.self.phonetodo.domain.WeeklyReportEngine
+import com.self.phonetodo.domain.focus.ENTERTAINMENT_DAILY_QUOTA_MS
 import com.self.phonetodo.domain.focus.FocusData
 import com.self.phonetodo.domain.focus.Goals
+import com.self.phonetodo.domain.focus.MINUTE
 import com.self.phonetodo.domain.focus.Round
 import com.self.phonetodo.domain.isReflectionCompleted
 import com.self.phonetodo.model.DietGuideData
@@ -145,20 +147,23 @@ class CrossPlatformParityTests {
         val ended = Goals(peaceUntil = 5000L).withPeaceEnded(2000L)
         assertEquals(0L, ended.peaceUntil)
         assertEquals(2000L, ended.peaceEndedAt)
-        val paused = Goals(peaceUntil = 25_000L).withPeacePaused(5_000L)
-        assertEquals(0L, paused.peaceUntil)
-        assertEquals(20_000L, paused.peacePausedRemainingMs)
-        assertEquals(5_000L, paused.peaceEndedAt)
-        val resumed = paused.withPeaceResumed(15_000L)
-        assertEquals(35_000L, resumed.peaceUntil)
-        assertEquals(null, resumed.peacePausedRemainingMs)
-        val stacked = paused.withPeaceExtended(10_000L, 10)
-        assertEquals(10_000L + 20_000L + 600_000L, stacked.peaceUntil)
-        assertEquals(null, stacked.peacePausedRemainingMs)
-        val endedFromPaused = paused.withPeaceEnded(12_000L)
-        assertEquals(0L, endedFromPaused.peaceUntil)
-        assertEquals(null, endedFromPaused.peacePausedRemainingMs)
-        assertEquals(12_000L, endedFromPaused.peaceEndedAt)
+        val day1 = "2026-12-18"
+        val t0 = 1_797_559_200_000L // 2026-12-18 10:00 Asia/Shanghai
+        val entered = Goals().withEntertainmentEntered(t0, day1)
+        assertEquals(t0 + ENTERTAINMENT_DAILY_QUOTA_MS, entered.peaceUntil)
+        assertEquals(t0, entered.entertainmentStartedAt)
+        val exited = entered.withEntertainmentExited(t0 + 5 * MINUTE, day1)
+        assertEquals(0L, exited.peaceUntil)
+        assertEquals(5 * MINUTE, exited.entertainmentUsedMs)
+        assertEquals(25 * MINUTE, exited.entertainmentQuota(t0 + 10 * MINUTE, day1).remainingMs)
+        val resumed = exited.withEntertainmentEntered(t0 + 15 * MINUTE, day1)
+        assertEquals(t0 + 40 * MINUTE, resumed.peaceUntil)
+        val stacked = resumed.withPeaceExtended(t0 + 20 * MINUTE, 10, day1)
+        assertEquals(10 * MINUTE, stacked.entertainmentBonusMs)
+        assertEquals(t0 + 50 * MINUTE, stacked.peaceUntil)
+        val nextDay = stacked.entertainmentQuota(t0 + 24 * 3600_000L, "2026-12-19")
+        assertEquals(ENTERTAINMENT_DAILY_QUOTA_MS, nextDay.remainingMs)
+        assertEquals(0L, nextDay.usedMs)
         val text = LedgerDisplay.formatDetail("""{"content":"看电影","cost":30,"globalUnlock":true,"durationMinutes":20,"startedAt":1,"expiresAt":2,"redemptionId":"r","oneOff":true}""")
         assertTrue(text.contains("看电影"))
         assertTrue(text.contains("全局免打扰 20 分钟"))

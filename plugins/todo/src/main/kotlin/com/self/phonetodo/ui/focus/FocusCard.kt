@@ -284,15 +284,16 @@ internal fun FocusRepository.syncLabel(now: Long): String {
     var now by remember(latest) { mutableLongStateOf(System.currentTimeMillis()) }
     val r = b.current(now)
     val today = now.local(ZoneId.systemDefault()).toLocalDate().toString()
-    LaunchedEffect(latest, dialog) {
+    LaunchedEffect(latest, dialog, b.data.settings.peaceUntil) {
         do {
             now = System.currentTimeMillis()
             if (latest != null && latest.endedAt == null && latest.endsAt <= now &&
                 (!latest.countingUp || latest.id !in b.released)
             ) repo.tick()
-            delay(if (r == null) 5_000 else 1_000)
-        } while (dialog || latest?.active(now) == true)
+            delay(if (r == null && !b.data.settings.peaceActive(now)) 5_000 else 1_000)
+        } while (dialog || latest?.active(now) == true || b.data.settings.peaceActive(now))
     }
+    val quota = b.data.settings.entertainmentQuota(now)
     val total = b.today(now) + if (legacy?.dayKey == today) legacy.todaySeconds * 1000 else 0
     val month = remember(latest, today, now / MINUTE) {
         b.data.intervals(now, ZoneId.systemDefault()).filterKeys { it.toString().startsWith(today.take(7)) }
@@ -504,12 +505,45 @@ internal fun FocusRepository.syncLabel(now: Long): String {
                         color = colors.onSurface,
                     )
                     Spacer(Modifier.weight(1f))
+                    val entertainmentLabel = when {
+                        quota.active -> "娱乐中 ${peaceCountdown(quota.remainingMs)}"
+                        quota.remainingMs > 0L -> "娱乐 ${peaceCountdown(quota.remainingMs)}"
+                        else -> "额度用完"
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (quota.active) {
+                            studio.success.copy(alpha = if (studio.isDark) 0.22f else 0.14f)
+                        } else {
+                            studio.surfaceSubtle
+                        },
+                        border = BorderStroke(
+                            0.5.dp,
+                            if (quota.active) studio.success.copy(alpha = 0.5f) else colors.outlineVariant,
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(role = Role.Button) {
+                                TodoHaptics.confirm(view)
+                                when {
+                                    quota.active -> repo.exitEntertainmentMode()
+                                    quota.remainingMs > 0L -> repo.enterEntertainmentMode()
+                                    else -> open?.invoke()
+                                }
+                            },
+                    ) {
+                        Text(
+                            text = entertainmentLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Medium,
+                            color = if (quota.active) studio.success else colors.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        )
+                    }
                     if (startFiveMinute != null) {
-                        TextButton(onClick = { TodoHaptics.confirm(view); startFiveMinute.invoke() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                            Text("启动 5 分钟", style = MaterialTheme.typography.labelSmall)
+                        TextButton(onClick = { TodoHaptics.confirm(view); startFiveMinute.invoke() }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                            Text("启动 5 分", style = MaterialTheme.typography.labelSmall)
                         }
-                    } else {
-                        Text("开始一轮专注", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                     }
                 }
             }
