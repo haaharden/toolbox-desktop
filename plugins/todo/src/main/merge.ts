@@ -23,7 +23,7 @@ const KNOWN_OPTIONAL_KEYS: Record<string, ReadonlySet<string>> = {
   'plans[]': new Set(['planGroup', 'nowPlacement', 'laterPlacement', 'movedAt', 'contentAt', 'sortOrder']),
   'fitnessGoal': new Set(['dailyTiers', 'dailyRateEnabled', 'dailyUnitMinutes', 'dailyUnitPoints', 'anaerobicEnabled', 'anaerobicMinMinutes', 'anaerobicPoints']),
   'pointsRules': new Set(['updatedAt']),
-  'settings': new Set(['peaceEndedAt', 'peacePausedRemainingMs']),
+  'settings': new Set(['peaceEndedAt', 'peacePausedRemainingMs', 'entertainmentDay', 'entertainmentUsedMs', 'entertainmentBonusMs', 'entertainmentStartedAt']),
   '': new Set(['mealReward', 'fitnessGoal', 'pointsRules', 'settledFitnessWeeks']),
 }
 

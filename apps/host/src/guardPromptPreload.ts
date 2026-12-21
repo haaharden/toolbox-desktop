@@ -6,6 +6,7 @@ const prompt: GuardPromptBridge = {
   ready: () => ipcRenderer.invoke('tb:guardPrompt:ready'),
   stop: () => ipcRenderer.invoke('tb:guardPrompt:stop'),
   continueWatching: () => ipcRenderer.invoke('tb:guardPrompt:continueWatching'),
+  enterEntertainment: () => ipcRenderer.invoke('tb:guardPrompt:enterEntertainment'),
   redeemPeace: (minutes: number) => ipcRenderer.invoke('tb:guardPrompt:redeemPeace', minutes),
   openRewards: () => ipcRenderer.invoke('tb:guardPrompt:openRewards'),
   subscribe: listener => {

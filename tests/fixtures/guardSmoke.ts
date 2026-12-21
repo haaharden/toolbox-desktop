@@ -91,12 +91,14 @@ export async function guardSmoke() {
     return w
   }
 
-  // 1. Trigger X in Chrome -> verify centered big prompt & 3s cooldown -> continue for 1 minute.
+  // 1. Trigger X in Chrome -> verify centered clean prompt & 8s cooldown -> continue for 2 minutes.
   currentWin = { hwnd: '1001', processName: 'chrome', title: 'Home / X - Google Chrome', minimized: false }
   let promptWin = await waitPrompt()
   const promptJS = <T = unknown>(script: string) => promptWin.webContents.executeJavaScript(script) as Promise<T>
   assert.equal(await promptJS('typeof window.toolboxHost + "/" + typeof window.require'), 'undefined/undefined')
-  assert.equal(await promptJS('document.querySelector("[data-guard-title]").textContent'), '正在浏览 X，现在要停下来吗？')
+  assert.equal(await promptJS('document.querySelector("[data-guard-title]").textContent'), '正在浏览 X')
+  assert.equal(await promptJS('document.querySelector("[data-guard-open-rewards]")'), null, 'bottom rewards link must be removed')
+  assert.equal(await promptJS('document.querySelector("[data-guard-meta]")'), null, 'bottom meta row must be removed')
   const bounds = promptWin.getBounds()
   const area = screen.getPrimaryDisplay().workArea
   assert.equal(bounds.width, Math.min(GUARD_PROMPT_SIZE.width, area.width))
@@ -104,7 +106,7 @@ export async function guardSmoke() {
   assert(Math.abs(bounds.x - (area.x + Math.round((area.width - bounds.width) / 2))) <= 1)
   assert(Math.abs(bounds.y - (area.y + Math.round((area.height - bounds.height) / 2))) <= 1)
   assert.equal(await promptJS('document.querySelector("[data-guard-continue]").disabled'), true)
-  assert.match(await promptJS<string>('document.querySelector("[data-guard-continue]").textContent'), /冷静 \d 秒后可继续/)
+  assert.match(await promptJS<string>('document.querySelector("[data-guard-continue]").textContent'), /等待 \d+ 秒后可继续/)
 
   // Wait for 8s cooldown to finish, then click continue.
   await until(() => promptJS('!document.querySelector("[data-guard-continue]").disabled'), 'cooldown finished', 11000)
@@ -113,35 +115,40 @@ export async function guardSmoke() {
   await promptJS('setTimeout(() => document.querySelector("[data-guard-continue]").click(), 0)')
   await until(() => promptWin.isDestroyed(), 'prompt closed after continue')
   await delay(200)
-  assert.equal(getPrompt(), undefined, 'must stay closed during 1-minute pass')
+  assert.equal(getPrompt(), undefined, 'must stay closed during 2-minute pass')
 
-  // 2. Switch to bilibili after the shared 1-minute pass -> one recheck, then stop.
+  // 2. Switch to bilibili after the shared 2-minute pass -> one recheck, then stop.
   guardNow += GUARD_PASS_MS
   currentWin = { hwnd: '2002', processName: 'msedge', title: '科技视频_哔哩哔哩_bilibili - 个人 - Microsoft\u200b Edge', minimized: false }
   promptWin = await waitPrompt()
-  assert.equal(await promptWin.webContents.executeJavaScript('document.querySelector("[data-guard-title]").textContent'), '2 分钟到了，还要继续看 bilibili 吗？')
+  assert.equal(await promptWin.webContents.executeJavaScript('document.querySelector("[data-guard-title]").textContent'), '2 分钟到了，继续看 bilibili？')
   await promptWin.webContents.executeJavaScript('setTimeout(() => document.querySelector("[data-guard-stop]").click(), 0)')
   await until(() => promptWin.isDestroyed(), 'prompt closed after stop')
   await until(() => closedTabs.includes('2002') && minimizedWindows.includes('2002'), 'close tab and fallback minimize')
 
-  // 3. Trigger bilibili again -> redeem 10 min peace (costs 10 points) -> verify ledger + peaceUntil + Focus page status.
+  // 3. Trigger bilibili again -> enter entertainment mode using daily 30-min free quota -> verify Focus page status.
   currentWin = { hwnd: '3003', processName: 'bilibili', title: '哔哩哔哩', minimized: false }
   promptWin = await waitPrompt()
-  assert.equal(await promptWin.webContents.executeJavaScript('document.querySelectorAll("[data-guard-peace-minutes]").length'), 4)
-  assert.match(await promptWin.webContents.executeJavaScript('document.querySelector("[data-guard-peace]").textContent'), /安心玩 10 分钟（-10）/)
-  await promptWin.webContents.executeJavaScript('setTimeout(() => document.querySelector("[data-guard-peace]").click(), 0)')
-  await until(() => promptWin.isDestroyed(), 'prompt closed after redeem peace')
-  const afterPeace = await snapshot()
-  assert(afterPeace.docs.focus.settings.peaceUntil > Date.now() + 5 * 60_000)
-  const redeemEntry = afterPeace.docs.rewards.ledger.find(row => row.kind === 'redeem')
-  assert(redeemEntry && redeemEntry.pointsDelta === -10 && redeemEntry.title === '安心玩 10 分钟' && redeemEntry.sourceKey?.startsWith('peace-play:') && redeemEntry.ruleId === null && redeemEntry.rewardItemId === null)
-  await until(() => mainJS('document.querySelector("[data-guard-status]").textContent.includes("安心玩免打扰中")'), 'peace status on focus page')
+  assert.match(await promptWin.webContents.executeJavaScript('document.querySelector("[data-guard-enter-entertainment]").textContent'), /进入娱乐模式/)
+  await promptWin.webContents.executeJavaScript('setTimeout(() => document.querySelector("[data-guard-enter-entertainment]").click(), 0)')
+  await until(() => promptWin.isDestroyed(), 'prompt closed after entering entertainment mode')
+  const afterEnter = await snapshot()
+  assert(afterEnter.docs.focus.settings.peaceUntil > Date.now() + 25 * 60_000)
+  await until(() => mainJS('document.querySelector("[data-guard-status]").textContent.includes("娱乐模式中")'), 'entertainment status on focus page')
 
-  // 4. End peace early from Focus page -> peaceUntil becomes 0 and guard resumes.
+  // 4. Exit entertainment mode back to normal mode -> peaceUntil becomes 0 and guard resumes while quota is kept.
   await mainJS('document.querySelector("[data-guard-end-peace]").click()')
-  await until(() => mainJS('document.querySelector("[data-guard-status]").textContent.includes("守护中")'), 'guard resumed after early end peace')
+  await until(() => mainJS('document.querySelector("[data-guard-status]").textContent.includes("守护中")'), 'guard resumed after exiting entertainment mode')
   assert.equal((await snapshot()).docs.focus.settings.peaceUntil, 0)
 
-  console.log('Focus Guard | offscreen prompt, cooldown continue, closeTab+minimize stop, peace redemption, early end and Todo 所有 tab passed')
+  // 5. Redeem +10 min extra quota from Focus page -> ledger + bonus quota verified.
+  await mainJS('document.querySelector("[data-guard-redeem-peace]").click()')
+  await until(() => mainJS('document.querySelector("[data-guard-status]").textContent.includes("娱乐模式中")'), 'entertainment resumed after redeem')
+  const afterPeace = await snapshot()
+  const redeemEntry = afterPeace.docs.rewards.ledger.find(row => row.kind === 'redeem')
+  assert(redeemEntry && redeemEntry.pointsDelta === -10 && redeemEntry.title === '安心玩 10 分钟' && redeemEntry.sourceKey?.startsWith('peace-play:') && redeemEntry.ruleId === null && redeemEntry.rewardItemId === null)
+  assert.equal(afterPeace.docs.focus.settings.entertainmentBonusMs, 10 * 60_000)
+
+  console.log('Focus Guard | clean quota prompt, 8s wait, 2m continue, closeTab+minimize stop, 30m entertainment mode, redeem bonus and Todo 所有 tab passed')
   app.quit()
 }

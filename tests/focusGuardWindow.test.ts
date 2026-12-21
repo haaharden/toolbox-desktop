@@ -82,6 +82,8 @@ it('stops browser by closing tab first, falls back to minimize if still matching
     peaceCost: 40,
     balance: 100,
     inBreak: false,
+    entertainmentRemainingMs: 30 * 60_000,
+    entertainmentTotalMs: 30 * 60_000,
     targets: { x: true, bilibili: true, keywords: [] },
   })
 

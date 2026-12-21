@@ -11,8 +11,8 @@ import { noopWindowProbe, Win32WindowProbe } from './winWindowProbe'
 import { readJson, writeAtomic } from './storage'
 
 const page = HOST_PAGE + '?mode=guard-prompt'
-export const GUARD_PROMPT_SIZE = { width: 520, height: 360 } as const
-export const GUARD_PROMPT_LIMITS = { minWidth: 360, minHeight: 240, maxWidth: 900, maxHeight: 760 } as const
+export const GUARD_PROMPT_SIZE = { width: 460, height: 340 } as const
+export const GUARD_PROMPT_LIMITS = { minWidth: 360, minHeight: 260, maxWidth: 900, maxHeight: 760 } as const
 const boundsFile = 'guard-prompt.json'
 type SavedBounds = Partial<Rectangle> | null
 
@@ -112,6 +112,7 @@ export class FocusGuard {
       },
       stop: () => this.handleStop(),
       continueWatching: () => this.handleContinue(),
+      enterEntertainment: () => this.handleEnterEntertainment(),
       redeemPeace: (minutes: unknown) => this.handleRedeemPeace(minutes),
       openRewards: () => this.handleOpenRewards(),
     }
@@ -277,6 +278,8 @@ export class FocusGuard {
       continueStreak: prompt.continueStreak,
       peaceCost: s.peaceCost,
       balance: s.balance,
+      quotaRemainingMs: s.entertainmentRemainingMs,
+      quotaTotalMs: s.entertainmentTotalMs,
       theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
     }
   }
@@ -421,6 +424,27 @@ export class FocusGuard {
     } finally {
       this.handlingAction = false
       if (this.shouldPoll()) this.scheduleNextPoll(this.pollMs)
+    }
+  }
+
+  private async handleEnterEntertainment() {
+    if (this.handlingAction || !this.controls?.enterEntertainment) return
+    this.handlingAction = true
+    try {
+      const { peaceUntil, remainingMs, totalMs } = await this.controls.enterEntertainment()
+      this.machine.resetPasses()
+      if (this.state) {
+        this.state = {
+          ...this.state,
+          peaceUntil,
+          entertainmentRemainingMs: remainingMs,
+          entertainmentTotalMs: totalMs,
+        }
+      }
+      this.destroyWindow()
+    } finally {
+      this.handlingAction = false
+      this.syncScheduling()
     }
   }
 

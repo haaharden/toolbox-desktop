@@ -17,7 +17,7 @@ import { rewardBalance } from '../points'
 import { canonical, merge } from './merge'
 import { awardMealLogged, disableLegacyAutoRules, reconcileDeletedMeals, reconcileRewardEntitlements, revoke, revokeMealPoints, settleFitnessWeeks } from './rewards'
 import type { Meal } from '../meals/shared'
-import { lastRound, running } from '../contracts/focus'
+import { entertainmentQuotaState, lastRound, running } from '../contracts/focus'
 import { importFocusReviews } from './focusReviews'
 import { accountFocus, roundCommand, settleRounds } from './focusRounds'
 import { rolloverFocus } from './focus'
@@ -118,6 +118,7 @@ export class TodoService {
     })
     this.focusGuard = this.ctx.window.attachFocusGuard?.({
       redeemPeace: async minutes => await this.rpc.focusRound({ action: 'redeemPeace', minutes }) as { peaceUntil: number; balance: number },
+      enterEntertainment: async () => await this.rpc.focusRound({ action: 'enterEntertainment' }) as { peaceUntil: number; remainingMs: number; totalMs: number },
       openRewards: () => {
         this.ctx.window.focusPlugin(this.ctx.pluginId)
         this.ctx.window.show()
@@ -247,16 +248,20 @@ export class TodoService {
 
   private updateFocusGuard() {
     if (!this.focusGuard) return
+    const now = this.clock()
     const { guardEnabled, peaceUntil, peaceCost } = this.docs.focus.settings
+    const quota = entertainmentQuotaState(this.docs.focus.settings, now, dayKey(now, DEFAULT_ZONE))
     const { guardX, guardBilibili, guardKeywords } = this.settings.focusLocal
     const videoSocialEnabled = guardX || guardBilibili
-    const active = running(this.docs.focus, this.clock())
+    const active = running(this.docs.focus, now)
     this.focusGuard.update({
       guardEnabled,
       peaceUntil,
       peaceCost,
       balance: rewardBalance(this.docs.rewards),
       inBreak: active?.kind === 'break',
+      entertainmentRemainingMs: quota.remainingMs,
+      entertainmentTotalMs: quota.totalMs,
       targets: {
         x: videoSocialEnabled,
         bilibili: videoSocialEnabled,

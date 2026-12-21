@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type { CloudAdapter } from '@toolbox/sdk'
-import { baseline, completeDay, focusDays, hardLimit, lastRound, running, timerDeadline } from '../contracts/focus'
+import { baseline, completeDay, ENTERTAINMENT_DAILY_QUOTA_MS, entertainmentQuotaState, focusDays, hardLimit, lastRound, running, timerDeadline } from '../contracts/focus'
+export type { EntertainmentQuota } from '../contracts/focus'
+export { ENTERTAINMENT_DAILY_QUOTA_MS, entertainmentQuotaState }
 import { dayKey, localZone, wallToEpoch } from '../dates'
 import { boolean, DEFAULT_ZONE, focusDocument, focusSettings, integer, ledgerEntry, record, string } from '../model'
 import type { Documents, FocusData, FocusSession, Settings } from '../model'
@@ -108,47 +110,62 @@ type PeaceMinutes = typeof PEACE_MINUTE_OPTIONS[number]
 
 type PeaceSettings = FocusData['settings']
 
-export function extendPeaceSettings(settings: PeaceSettings, now: number, durationMs: number): PeaceSettings {
-  const paused = settings.peaceUntil <= now ? (settings.peacePausedRemainingMs ?? 0) : 0
+export function enterEntertainmentSettings(settings: PeaceSettings, now: number, day = dayKey(now, DEFAULT_ZONE)): PeaceSettings {
+  const q = entertainmentQuotaState(settings, now, day)
+  if (q.active || q.remainingMs <= 0) return settings
   return focusSettings({
     ...settings,
-    peaceUntil: Math.max(now, settings.peaceUntil) + paused + durationMs,
+    peaceUntil: now + q.remainingMs,
     peacePausedRemainingMs: undefined,
+    entertainmentDay: day,
+    entertainmentUsedMs: q.usedMs,
+    entertainmentBonusMs: q.bonusMs,
+    entertainmentStartedAt: now,
     updatedAt: Math.max(now, settings.updatedAt + 1),
   }, '设置')
 }
 
-export function pausePeaceSettings(settings: PeaceSettings, now: number): PeaceSettings {
-  if (settings.peaceUntil <= now) return settings
-  return focusSettings({
-    ...settings,
-    peaceUntil: 0,
-    peacePausedRemainingMs: settings.peaceUntil - now,
-    peaceEndedAt: Math.max(now, settings.peaceEndedAt ?? 0),
-    updatedAt: Math.max(now, settings.updatedAt + 1),
-  }, '设置')
-}
-
-export function resumePeaceSettings(settings: PeaceSettings, now: number): PeaceSettings {
-  const paused = settings.peacePausedRemainingMs ?? 0
-  if (paused <= 0 || settings.peaceUntil > now) return settings
-  return focusSettings({
-    ...settings,
-    peaceUntil: now + paused,
-    peacePausedRemainingMs: undefined,
-    updatedAt: Math.max(now, settings.updatedAt + 1),
-  }, '设置')
-}
-
-export function endPeaceSettings(settings: PeaceSettings, now: number): PeaceSettings {
-  if (settings.peaceUntil === 0 && (settings.peacePausedRemainingMs ?? 0) === 0) return settings
+export function exitEntertainmentSettings(settings: PeaceSettings, now: number, day = dayKey(now, DEFAULT_ZONE)): PeaceSettings {
+  const q = entertainmentQuotaState(settings, now, day)
+  if (!q.active && (settings.peacePausedRemainingMs ?? 0) <= 0) return settings
   return focusSettings({
     ...settings,
     peaceUntil: 0,
     peacePausedRemainingMs: undefined,
     peaceEndedAt: Math.max(now, settings.peaceEndedAt ?? 0),
+    entertainmentDay: day,
+    entertainmentUsedMs: q.usedMs,
+    entertainmentBonusMs: q.bonusMs,
+    entertainmentStartedAt: undefined,
     updatedAt: Math.max(now, settings.updatedAt + 1),
   }, '设置')
+}
+
+export function extendPeaceSettings(settings: PeaceSettings, now: number, durationMs: number, day = dayKey(now, DEFAULT_ZONE)): PeaceSettings {
+  const q = entertainmentQuotaState(settings, now, day)
+  const nextRemaining = q.remainingMs + Math.max(0, durationMs)
+  return focusSettings({
+    ...settings,
+    peaceUntil: now + nextRemaining,
+    peacePausedRemainingMs: undefined,
+    entertainmentDay: day,
+    entertainmentUsedMs: q.usedMs,
+    entertainmentBonusMs: q.bonusMs + Math.max(0, durationMs),
+    entertainmentStartedAt: now,
+    updatedAt: Math.max(now, settings.updatedAt + 1),
+  }, '设置')
+}
+
+export function pausePeaceSettings(settings: PeaceSettings, now: number, day = dayKey(now, DEFAULT_ZONE)): PeaceSettings {
+  return exitEntertainmentSettings(settings, now, day)
+}
+
+export function resumePeaceSettings(settings: PeaceSettings, now: number, day = dayKey(now, DEFAULT_ZONE)): PeaceSettings {
+  return enterEntertainmentSettings(settings, now, day)
+}
+
+export function endPeaceSettings(settings: PeaceSettings, now: number, day = dayKey(now, DEFAULT_ZONE)): PeaceSettings {
+  return exitEntertainmentSettings(settings, now, day)
 }
 
 function parsePeaceMinutes(raw: unknown): PeaceMinutes {
@@ -226,23 +243,44 @@ export function roundCommand(docs: Documents, local: Settings, now: number, raw:
         revokedAt: null,
       })
       docs.rewards.ledger = mergeLedger(docs.rewards.ledger, [entry])
-      data.settings = extendPeaceSettings(data.settings, now, minutes * 60_000)
+      const todayKey = dayKey(now, DEFAULT_ZONE)
+      data.settings = extendPeaceSettings(data.settings, now, minutes * 60_000, todayKey)
       result = { peaceUntil: data.settings.peaceUntil, balance: rewardBalance(docs.rewards) }
       break
     }
+    case 'enterEntertainment': {
+      const todayKey = dayKey(now, DEFAULT_ZONE)
+      data.settings = enterEntertainmentSettings(data.settings, now, todayKey)
+      const q = entertainmentQuotaState(data.settings, now, todayKey)
+      result = { peaceUntil: data.settings.peaceUntil, remainingMs: q.remainingMs, totalMs: q.totalMs }
+      break
+    }
+    case 'exitEntertainment': {
+      const todayKey = dayKey(now, DEFAULT_ZONE)
+      data.settings = exitEntertainmentSettings(data.settings, now, todayKey)
+      const q = entertainmentQuotaState(data.settings, now, todayKey)
+      result = { peaceUntil: data.settings.peaceUntil, remainingMs: q.remainingMs, totalMs: q.totalMs }
+      break
+    }
     case 'pausePeace': {
-      data.settings = pausePeaceSettings(data.settings, now)
-      result = { peaceUntil: data.settings.peaceUntil, peacePausedRemainingMs: data.settings.peacePausedRemainingMs ?? 0 }
+      const todayKey = dayKey(now, DEFAULT_ZONE)
+      data.settings = pausePeaceSettings(data.settings, now, todayKey)
+      const q = entertainmentQuotaState(data.settings, now, todayKey)
+      result = { peaceUntil: data.settings.peaceUntil, remainingMs: q.remainingMs, totalMs: q.totalMs }
       break
     }
     case 'resumePeace': {
-      data.settings = resumePeaceSettings(data.settings, now)
-      result = { peaceUntil: data.settings.peaceUntil, peacePausedRemainingMs: data.settings.peacePausedRemainingMs ?? 0 }
+      const todayKey = dayKey(now, DEFAULT_ZONE)
+      data.settings = resumePeaceSettings(data.settings, now, todayKey)
+      const q = entertainmentQuotaState(data.settings, now, todayKey)
+      result = { peaceUntil: data.settings.peaceUntil, remainingMs: q.remainingMs, totalMs: q.totalMs }
       break
     }
     case 'endPeace': {
-      data.settings = endPeaceSettings(data.settings, now)
-      result = { peaceUntil: data.settings.peaceUntil, peacePausedRemainingMs: data.settings.peacePausedRemainingMs ?? 0 }
+      const todayKey = dayKey(now, DEFAULT_ZONE)
+      data.settings = endPeaceSettings(data.settings, now, todayKey)
+      const q = entertainmentQuotaState(data.settings, now, todayKey)
+      result = { peaceUntil: data.settings.peaceUntil, remainingMs: q.remainingMs, totalMs: q.totalMs }
       break
     }
     case 'begin':

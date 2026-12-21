@@ -144,7 +144,7 @@ describe('cross-platform parity regressions', () => {
     docs.focus.settings = focusSettings({ ...docs.focus.settings, peaceUntil: now + 20 * 60_000, updatedAt: now })
     roundCommand(docs, local, now + 5 * 60_000, { action: 'pausePeace' }, 'Asia/Shanghai')
     expect(reconcileRewardEntitlements(docs, now + 6 * 60_000)).toBe(0)
-    expect(docs.focus.settings.peacePausedRemainingMs).toBe(15 * 60_000)
+    expect(docs.focus.settings.entertainmentUsedMs).toBe(15 * 60_000)
 
     docs.rewards.ledger.push({
       id: 'new-peace',
@@ -162,8 +162,8 @@ describe('cross-platform parity regressions', () => {
       createdAt: now + 7 * 60_000,
       revokedAt: null,
     })
-    expect(reconcileRewardEntitlements(docs, now + 8 * 60_000)).toBe(now + 32 * 60_000)
-    expect(docs.focus.settings.peacePausedRemainingMs).toBeUndefined()
+    expect(reconcileRewardEntitlements(docs, now + 8 * 60_000)).toBe(now + 17 * 60_000)
+    expect(docs.focus.settings.peaceUntil).toBe(now + 17 * 60_000)
   })
 
   it('replaces tombstoned daily-thought entry instead of creating duplicate IDs', () => {

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Button, Checkbox, Dialog, FocusGlyph, formatElapsedTime, IconButton, Input } from '@toolbox/ui'
-import { focusDays, hardLimit, lastRound, phoneStatus, running } from '../contracts/focus'
-import { live, type Snapshot } from '../model'
+import { entertainmentQuotaState, focusDays, hardLimit, lastRound, phoneStatus, running } from '../contracts/focus'
+import { dayKey } from '../dates'
+import { DEFAULT_ZONE, live, type Snapshot } from '../model'
 import { Icon } from './icons'
 import { listCard, localDateTime, localTime, muted, quiet, type Call } from './shared'
 
@@ -37,7 +38,10 @@ export function FocusWidget({ state, call }: Props) {
   const s = running(focus, Date.now())
   const startFiveSessions = state.settings.startFiveSessions ?? []
   const activeStartFive = [...startFiveSessions].reverse().find(row => row.status === 'running' || row.status === 'completed') ?? null
-  const now = useClock(!!s || activeLegacy || activeStartFive?.status === 'running')
+  const inEntertainmentInit = focus.settings.peaceUntil > Date.now()
+  const now = useClock(!!s || activeLegacy || activeStartFive?.status === 'running' || inEntertainmentInit)
+  const quota = entertainmentQuotaState(focus.settings, now, dayKey(now, DEFAULT_ZONE))
+  const quotaSec = Math.max(0, Math.ceil(quota.remainingMs / 1000))
   const start = s?.startedAt ?? legacy.sessionStartedAt ?? legacy.runningStartedAt
   const elapsed = start === null ? 0 : Math.max(0, Math.floor((now - start) / 1000))
   const rest = s?.kind === 'break'
@@ -106,6 +110,28 @@ export function FocusWidget({ state, call }: Props) {
         >
           <Icon name="spark" className="size-3.5 text-[var(--tb-warm)]" />
           启动 5 分钟
+        </Button>
+      )}
+      {!work && (
+        <Button
+          tone={quota.active ? 'primary' : 'neutral'}
+          data-entertainment-toggle
+          disabled={pending || (!quota.active && quotaSec <= 0)}
+          title={quota.active ? '点击回到正常模式并保留剩余额度' : quotaSec > 0 ? '点击进入娱乐模式，每天 30 分钟免费额度' : '今日免费额度已用完，可在专注页加兑'}
+          className="!min-h-8 !px-3 !text-[12.5px] !font-medium tabular-nums"
+          onClick={() => {
+            if (pending) return
+            setPending(true)
+            void call('focusRound', { action: quota.active ? 'exitEntertainment' : 'enterEntertainment' })
+              .catch(() => {})
+              .finally(() => setPending(false))
+          }}
+        >
+          {quota.active
+            ? `娱乐中 ${formatElapsedTime(quotaSec)} · 退出`
+            : quotaSec > 0
+              ? `娱乐模式 · ${formatElapsedTime(quotaSec)}`
+              : '额度已用完'}
         </Button>
       )}
       {start !== null && state.focusHudHidden && !rest && (

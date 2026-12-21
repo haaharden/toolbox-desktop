@@ -70,6 +70,45 @@ export function completeDay(day: PhoneDay, now: number) {
   return day.complete && end !== null && now >= end && day.updatedAt >= end
 }
 
+export const ENTERTAINMENT_DAILY_QUOTA_MS = 30 * 60_000
+
+export interface EntertainmentQuota {
+  dayKey: string
+  active: boolean
+  totalMs: number
+  usedMs: number
+  bonusMs: number
+  remainingMs: number
+}
+
+export function entertainmentQuotaState(
+  settings: FocusData['settings'],
+  now: number,
+  day: string,
+): EntertainmentQuota {
+  const sameDay = settings.entertainmentDay === day
+  const usedBase = sameDay ? Math.max(0, settings.entertainmentUsedMs ?? 0) : 0
+  const bonusMs = sameDay ? Math.max(0, settings.entertainmentBonusMs ?? 0) : 0
+  const startedAt = sameDay ? Math.max(0, settings.entertainmentStartedAt ?? 0) : 0
+  const totalMs = ENTERTAINMENT_DAILY_QUOTA_MS + bonusMs
+  if (settings.peaceUntil > now) {
+    const remainingMs = settings.peaceUntil - now
+    const totalDisplayMs = Math.max(totalMs, usedBase + remainingMs)
+    const usedMs = Math.max(usedBase, totalDisplayMs - remainingMs)
+    return { dayKey: day, active: true, totalMs: totalDisplayMs, usedMs, bonusMs, remainingMs }
+  }
+  if (startedAt > 0) {
+    return { dayKey: day, active: false, totalMs, usedMs: totalMs, bonusMs, remainingMs: 0 }
+  }
+  const legacyPaused = Math.max(0, settings.peacePausedRemainingMs ?? 0)
+  if (legacyPaused > 0) {
+    const totalDisplayMs = Math.max(totalMs, usedBase + legacyPaused)
+    return { dayKey: day, active: false, totalMs: totalDisplayMs, usedMs: usedBase, bonusMs, remainingMs: legacyPaused }
+  }
+  const usedMs = Math.min(totalMs, usedBase)
+  return { dayKey: day, active: false, totalMs, usedMs, bonusMs, remainingMs: Math.max(0, totalMs - usedMs) }
+}
+
 export function baseline(data: FocusData, now: number, before = dayKey(now)) {
   const days = data.days.filter(d => d.day < before && completeDay(d, now) && d.unlocks !== null && d.funSec !== null)
     .sort((a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : 0)

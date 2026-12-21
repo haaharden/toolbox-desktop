@@ -299,10 +299,11 @@ describe('peace redemption and early end ledger accounting', () => {
     awardPoints(docs.rewards, 100, '测试加分', null, '2026-12-18', now)
     expect(rewardBalance(docs.rewards)).toBe(100)
 
-    // First redemption (-10, +10min)
+    // First redemption (-10, +10min on top of 30min daily free quota = 40min)
     const r1 = roundCommand(docs, local, now + 1000, { action: 'redeemPeace', minutes: 10 }, 'Asia/Shanghai')
-    expect(r1).toEqual({ peaceUntil: now + 1000 + 10 * 60_000, balance: 90 })
-    expect(docs.focus.settings.peaceUntil).toBe(now + 1000 + 10 * 60_000)
+    expect(r1).toEqual({ peaceUntil: now + 1000 + 40 * 60_000, balance: 90 })
+    expect(docs.focus.settings.peaceUntil).toBe(now + 1000 + 40 * 60_000)
+    expect(docs.focus.settings.entertainmentBonusMs).toBe(10 * 60_000)
     const redeemRow = docs.rewards.ledger.find(row => row.kind === 'redeem')
     expect(redeemRow).toMatchObject({
       kind: 'redeem',
@@ -314,26 +315,27 @@ describe('peace redemption and early end ledger accounting', () => {
     })
     expect(redeemRow?.sourceKey).toMatch(/^peace-play:/)
 
-    // Consecutive redemption stacks +20min onto peaceUntil
+    // Consecutive redemption stacks +20min onto existing remaining quota (40 + 20 = 60min)
     const r2 = roundCommand(docs, local, now + 5000, { action: 'redeemPeace', minutes: 20 }, 'Asia/Shanghai')
-    expect(r2).toEqual({ peaceUntil: now + 1000 + 30 * 60_000, balance: 70 })
+    expect(r2).toEqual({ peaceUntil: now + 1000 + 60 * 60_000, balance: 70 })
 
-    // Omitted minutes keeps the legacy 30-minute action while using 1 point per minute.
+    // Omitted minutes keeps the legacy 30-minute action while using 1 point per minute (60 + 30 = 90min).
     const r3 = roundCommand(docs, local, now + 6000, { action: 'redeemPeace' }, 'Asia/Shanghai')
-    expect(r3).toEqual({ peaceUntil: now + 1000 + 60 * 60_000, balance: 40 })
+    expect(r3).toEqual({ peaceUntil: now + 1000 + 90 * 60_000, balance: 40 })
 
     // Now balance is 40 < 60 -> rejected
     expect(() => roundCommand(docs, local, now + 7000, { action: 'redeemPeace', minutes: 60 }, 'Asia/Shanghai')).toThrow('积分不足')
 
-    // End peace early: peaceUntil -> 0, updatedAt incremented, no refund
+    // Exiting entertainment mode returns to normal mode, preserves unused quota, increments updatedAt, no refund
     const prevUpdatedAt = docs.focus.settings.updatedAt
     roundCommand(docs, local, now + 8000, { action: 'endPeace' }, 'Asia/Shanghai')
     expect(docs.focus.settings.peaceUntil).toBe(0)
     expect(docs.focus.settings.updatedAt).toBeGreaterThan(prevUpdatedAt)
+    expect(docs.focus.settings.entertainmentUsedMs).toBe(7000)
     expect(rewardBalance(docs.rewards)).toBe(40)
   })
 
-  it('pauses, preserves remaining duration, resumes, stacks redemption while paused, and ends cleanly', () => {
+  it('tracks 30-minute daily free entertainment quota, enters/exits cleanly, stacks redemption, and resets next day', () => {
     const docs = {
       focus: focusDocument({}),
       todos: documents.todos({}),
@@ -342,40 +344,50 @@ describe('peace redemption and early end ledger accounting', () => {
       thoughts: documents.thoughts({}),
     }
     const local = settingsDecoder({})
-    const now = 1_797_500_000_000
-    awardPoints(docs.rewards, 100, '测试加分', null, '2026-12-18', now)
+    const day1 = Date.parse('2026-12-18T02:00:00Z') // 10:00 Asia/Shanghai
+    awardPoints(docs.rewards, 100, '测试加分', null, '2026-12-18', day1)
 
-    roundCommand(docs, local, now, { action: 'redeemPeace', minutes: 20 }, 'Asia/Shanghai')
-    expect(docs.focus.settings.peaceUntil).toBe(now + 20 * 60_000)
+    // Enter with free 30-min quota
+    const entered = roundCommand(docs, local, day1, { action: 'enterEntertainment' }, 'Asia/Shanghai')
+    expect(entered).toEqual({
+      peaceUntil: day1 + 30 * 60_000,
+      remainingMs: 30 * 60_000,
+      totalMs: 30 * 60_000,
+    })
 
-    const paused = roundCommand(docs, local, now + 5 * 60_000, { action: 'pausePeace' }, 'Asia/Shanghai')
-    expect(paused).toEqual({ peaceUntil: 0, peacePausedRemainingMs: 15 * 60_000 })
-    expect(docs.focus.settings.peaceUntil).toBe(0)
-    expect(docs.focus.settings.peacePausedRemainingMs).toBe(15 * 60_000)
-    expect(docs.focus.settings.peaceEndedAt).toBe(now + 5 * 60_000)
+    // Exit after 5 min -> 25 min preserved
+    const exited = roundCommand(docs, local, day1 + 5 * 60_000, { action: 'exitEntertainment' }, 'Asia/Shanghai')
+    expect(exited).toEqual({
+      peaceUntil: 0,
+      remainingMs: 25 * 60_000,
+      totalMs: 30 * 60_000,
+    })
+    expect(docs.focus.settings.peaceEndedAt).toBe(day1 + 5 * 60_000)
 
-    // Idempotent pause when already paused
-    const pausedAgain = roundCommand(docs, local, now + 6 * 60_000, { action: 'pausePeace' }, 'Asia/Shanghai')
-    expect(pausedAgain).toEqual({ peaceUntil: 0, peacePausedRemainingMs: 15 * 60_000 })
+    // Re-enter after 10 min wall clock -> still 25 min left
+    const reenteredAt = day1 + 15 * 60_000
+    const reentered = roundCommand(docs, local, reenteredAt, { action: 'enterEntertainment' }, 'Asia/Shanghai')
+    expect(reentered).toEqual({
+      peaceUntil: reenteredAt + 25 * 60_000,
+      remainingMs: 25 * 60_000,
+      totalMs: 30 * 60_000,
+    })
 
-    // Resume after 10 minutes wall clock preserves the 15 minutes remaining
-    const resumedAt = now + 15 * 60_000
-    const resumed = roundCommand(docs, local, resumedAt, { action: 'resumePeace' }, 'Asia/Shanghai')
-    expect(resumed).toEqual({ peaceUntil: resumedAt + 15 * 60_000, peacePausedRemainingMs: 0 })
-    expect(docs.focus.settings.peacePausedRemainingMs).toBeUndefined()
+    // Pause with 20 min left, then redeem +10 min -> 30 min left and active
+    roundCommand(docs, local, reenteredAt + 5 * 60_000, { action: 'pausePeace' }, 'Asia/Shanghai')
+    expect(docs.focus.settings.entertainmentUsedMs).toBe(10 * 60_000)
+    const stacked = roundCommand(docs, local, reenteredAt + 12 * 60_000, { action: 'redeemPeace', minutes: 10 }, 'Asia/Shanghai')
+    expect(stacked).toEqual({ peaceUntil: reenteredAt + 42 * 60_000, balance: 90 })
+    expect(docs.focus.settings.entertainmentBonusMs).toBe(10 * 60_000)
 
-    // Pause again with 10 min left, then redeem +10 min -> stacks to 20 min and resumes
-    roundCommand(docs, local, resumedAt + 5 * 60_000, { action: 'pausePeace' }, 'Asia/Shanghai')
-    expect(docs.focus.settings.peacePausedRemainingMs).toBe(10 * 60_000)
-    roundCommand(docs, local, resumedAt + 12 * 60_000, { action: 'redeemPeace', minutes: 10 }, 'Asia/Shanghai')
-    expect(docs.focus.settings.peaceUntil).toBe(resumedAt + 32 * 60_000)
-    expect(docs.focus.settings.peacePausedRemainingMs).toBeUndefined()
-
-    // Pause then end clears both peaceUntil and peacePausedRemainingMs
-    roundCommand(docs, local, resumedAt + 13 * 60_000, { action: 'pausePeace' }, 'Asia/Shanghai')
-    roundCommand(docs, local, resumedAt + 14 * 60_000, { action: 'endPeace' }, 'Asia/Shanghai')
-    expect(docs.focus.settings.peaceUntil).toBe(0)
-    expect(docs.focus.settings.peacePausedRemainingMs).toBeUndefined()
+    // Next day resets to fresh 30-min free quota
+    const day2 = Date.parse('2026-12-19T02:00:00Z')
+    const day2Enter = roundCommand(docs, local, day2, { action: 'enterEntertainment' }, 'Asia/Shanghai')
+    expect(day2Enter).toEqual({
+      peaceUntil: day2 + 30 * 60_000,
+      remainingMs: 30 * 60_000,
+      totalMs: 30 * 60_000,
+    })
   })
 })
 

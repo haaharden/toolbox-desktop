@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
 import { Badge, Button, Checkbox, formatElapsedTime, Input, SegmentTrack } from '@toolbox/ui'
 import { addDays, dayKey } from '../dates'
-import { baseline, intervals, running } from '../contracts/focus'
+import { baseline, entertainmentQuotaState, intervals, running } from '../contracts/focus'
 import { focusReport } from '../contracts/focusReport'
+import { DEFAULT_ZONE } from '../model'
 import { rewardBalance } from '../points'
 import { FocusSummary } from './focusSummary'
 import { FocusWidget, duration, useClock } from './focusTimer'
@@ -16,28 +17,29 @@ const line = 'flex min-w-0 flex-wrap items-center justify-between gap-2'
 const tab = 'cursor-pointer rounded-[7px] border-0 bg-transparent px-2.5 py-1 font-[inherit] text-[12.5px] text-[var(--tb-muted)] aria-pressed:font-semibold aria-pressed:text-[var(--tb-text)]'
 
 function GlobalGuardCard({ state, call, toast, now }: Props & { now: number }) {
-  const { guardEnabled, peaceUntil, peacePausedRemainingMs = 0 } = state.docs.focus.settings
+  const { guardEnabled } = state.docs.focus.settings
   const { guardX, guardBilibili, guardKeywords } = state.settings.focusLocal
   const videoSocialEnabled = guardX || guardBilibili
   const balance = rewardBalance(state.docs.rewards)
   const peaceOptions = [10, 20, 30, 60] as const
   const [pending, setPending] = useState(false)
-  const peaceRemaining = peaceUntil > now ? Math.ceil((peaceUntil - now) / 1000) : 0
-  const peacePaused = peaceRemaining === 0 && peacePausedRemainingMs > 0 ? Math.ceil(peacePausedRemainingMs / 1000) : 0
+  const quota = entertainmentQuotaState(state.docs.focus.settings, now, dayKey(now, DEFAULT_ZONE))
+  const remainingSec = Math.max(0, Math.ceil(quota.remainingMs / 1000))
+  const totalSec = Math.max(0, Math.ceil(quota.totalMs / 1000))
   const activeTargets = [
     ...(videoSocialEnabled ? ['视频与社交'] : []),
     ...guardKeywords,
   ]
-  const statusText = peacePaused > 0
-    ? `安心玩已暂停：剩余 ${formatElapsedTime(peacePaused)}`
+  const statusText = quota.active
+    ? `娱乐模式中：剩 ${formatElapsedTime(remainingSec)}`
     : !guardEnabled
       ? '已关闭'
-      : peaceRemaining > 0
-        ? `安心玩免打扰中：剩余 ${formatElapsedTime(peaceRemaining)}`
+      : remainingSec === 0
+        ? '守护中：今日额度已用完'
         : activeTargets.length
           ? `守护中：监测 ${activeTargets.join('、')}`
           : '守护中：尚未启用监测目标'
-  const statusTone = peacePaused > 0 ? 'warm' : !guardEnabled ? 'muted' : peaceRemaining > 0 ? 'warm' : 'success'
+  const statusTone = quota.active ? 'warm' : !guardEnabled ? 'muted' : remainingSec === 0 ? 'warm' : 'success'
 
   const run = (payload: Record<string, unknown>, message?: string) => {
     if (pending) return
@@ -49,11 +51,7 @@ function GlobalGuardCard({ state, call, toast, now }: Props & { now: number }) {
 
   const redeem = (minutes: number) => run(
     { action: 'redeemPeace', minutes },
-    peaceRemaining > 0
-      ? `已续兑 ${minutes} 分钟安心玩`
-      : peacePaused > 0
-        ? `已加兑 ${minutes} 分钟并继续安心玩`
-        : `已兑换 ${minutes} 分钟安心玩`,
+    `已加兑 ${minutes} 分钟并进入娱乐模式`,
   )
 
   return <section data-global-guard aria-label="全局防沉迷" className={box}>
@@ -77,9 +75,28 @@ function GlobalGuardCard({ state, call, toast, now }: Props & { now: number }) {
 
     <div className={line}>
       <span className={muted + ' tabular-nums'}>
-        当前可用积分 <strong className="font-semibold text-[var(--tb-text)]">{balance}</strong> · 1 积分 = 1 分钟
+        今日娱乐额度 <strong className="font-semibold text-[var(--tb-text)]">{formatElapsedTime(remainingSec)}</strong> / {formatElapsedTime(totalSec)} · 积分余额 <strong className="font-semibold text-[var(--tb-text)]">{balance}</strong>
       </span>
       <div className="flex flex-wrap items-center justify-end gap-2" data-guard-redeem-peace-options>
+        {quota.active ? (
+          <Button
+            tone="neutral"
+            data-guard-end-peace
+            disabled={pending}
+            onClick={() => run({ action: 'exitEntertainment' }, '已回到正常模式，剩余额度已保留')}
+          >
+            回到正常模式
+          </Button>
+        ) : remainingSec > 0 ? (
+          <Button
+            tone="primary"
+            data-guard-enter-entertainment
+            disabled={pending}
+            onClick={() => run({ action: 'enterEntertainment' }, '已进入娱乐模式')}
+          >
+            进入娱乐模式
+          </Button>
+        ) : null}
         {peaceOptions.map(minutes => (
           <Button
             key={minutes}
@@ -87,48 +104,11 @@ function GlobalGuardCard({ state, call, toast, now }: Props & { now: number }) {
             data-guard-redeem-peace={minutes === 10 ? true : undefined}
             data-guard-redeem-peace-minutes={minutes}
             disabled={pending || balance < minutes}
-            className={peaceRemaining === 0 && peacePaused === 0 && minutes === 20 ? '!border-[var(--tb-warm-border)] !bg-[var(--tb-warm-surface)] !text-[var(--tb-warm)]' : ''}
             onClick={() => redeem(minutes)}
           >
-            {peaceRemaining > 0 ? '续兑' : peacePaused > 0 ? '加兑并继续' : '兑换'} {minutes} 分钟（-{minutes}）
+            加兑 {minutes} 分钟（-{minutes}）
           </Button>
         ))}
-        {peaceRemaining > 0 && <>
-          <Button
-            tone="neutral"
-            data-guard-pause-peace
-            disabled={pending}
-            onClick={() => run({ action: 'pausePeace' }, '已暂停安心玩，防沉迷已恢复')}
-          >
-            暂停
-          </Button>
-          <Button
-            tone="danger"
-            data-guard-end-peace
-            disabled={pending}
-            onClick={() => run({ action: 'endPeace' }, '已提前结束安心玩')}
-          >
-            提前结束安心玩
-          </Button>
-        </>}
-        {peacePaused > 0 && <>
-          <Button
-            tone="primary"
-            data-guard-resume-peace
-            disabled={pending}
-            onClick={() => run({ action: 'resumePeace' }, '已继续安心玩')}
-          >
-            继续安心玩
-          </Button>
-          <Button
-            tone="danger"
-            data-guard-end-peace
-            disabled={pending}
-            onClick={() => run({ action: 'endPeace' }, '已结束安心玩')}
-          >
-            结束安心玩
-          </Button>
-        </>}
       </div>
     </div>
 
