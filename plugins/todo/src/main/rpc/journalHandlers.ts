@@ -1,25 +1,47 @@
 import { DAILY_THOUGHT_DEFAULT_TITLE, dailyThoughtAnswers, todayThoughtProgress } from '../../contracts/dailyThought'
 import { dayKey } from '../../dates'
-import { boolean, effectiveFitnessGoal, enumOf, integer, journal, live, reflectionTopic, string, thought } from '../../model'
+import { boolean, effectiveFitnessGoal, enumOf, integer, journal, live, reflectionTopic, string, thought, thoughtIdea } from '../../model'
 import { saveDailyCheckin, saveDailyThought, saveReflection, settleDailyReflectionPoints } from '../reflections'
 import type { DailyCheckinPatch } from '../reflections'
 import { awardDailyExercisePoints, awardPointRule, pointSourceKey, settleFitnessWeeks } from '../rewards'
 import type { TodoService } from '../service'
 import { active } from '../state'
-import { args, dateKey, fields, id, normalizeText, optional, remove, required, save } from './helpers'
+import { args, changeThinking, checkRevision, dateKey, fields, id, normalizeText, optional, remove, required, save } from './helpers'
 
 export function journalHandlers(service: TodoService) {
   return {
-    saveThought: (value: unknown) => service.change((docs, _settings, now) => {
+    saveThought: (value: unknown) => changeThinking(service, (docs, now) => {
       const p = args(value), existing = typeof p.id === 'string' ? active(docs.thoughts.thoughts, p.id) : undefined
       const patch = fields(p, ['id', 'content', 'pinned'])
       if (Object.hasOwn(patch, 'content')) patch.content = optional(patch.content, '正文')
       const saved = save(docs.thoughts.thoughts, { ...patch, title: required(p.title ?? existing?.title, '主题标题') }, thought, now)
+      if (existing) saved.contentAt = saved.content === existing.content ? existing.contentAt ?? existing.updatedAt : null
+      if (!existing && p.firstIdea !== undefined && string(p.firstIdea, '第一条想法').trim()) {
+        save(saved.ideas, { content: required(p.firstIdea, '第一条想法') }, thoughtIdea, now)
+      }
       const today = dayKey(now, service.zone)
       saveDailyThought(docs, today, 'yes', now, todayThoughtProgress(docs, today, service.zone).summary)
       return saved
     }),
-    deleteThought: (value: unknown) => service.change((docs, _settings, now) => remove(active(docs.thoughts.thoughts, id(args(value))), now)),
+    saveThoughtIdea: (value: unknown) => changeThinking(service, (docs, now) => {
+      const p = args(value), topic = active(docs.thoughts.thoughts, string(p.thoughtId, '主题 ID'))
+      if (p.id !== undefined) checkRevision(active(topic.ideas, id(p)), p.expected)
+      const saved = save(topic.ideas, { ...fields(p, ['id']), content: required(p.content, '想法') }, thoughtIdea, now)
+      const today = dayKey(now, service.zone)
+      saveDailyThought(docs, today, 'yes', now, todayThoughtProgress(docs, today, service.zone).summary)
+      return saved
+    }),
+    deleteThoughtIdea: (value: unknown) => changeThinking(service, (docs, now) => {
+      const p = args(value), topic = active(docs.thoughts.thoughts, string(p.thoughtId, '主题 ID'))
+      const idea = active(topic.ideas, id(p))
+      checkRevision(idea, p.expected)
+      remove(idea, now)
+    }),
+    deleteThought: (value: unknown) => changeThinking(service, (docs, now) => {
+      const topic = active(docs.thoughts.thoughts, id(args(value)))
+      topic.contentAt ??= topic.updatedAt
+      remove(topic, now)
+    }),
     saveJournal: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value), entries = docs.journals.entries
       const byId = typeof p.id === 'string' ? active(entries, p.id) : undefined

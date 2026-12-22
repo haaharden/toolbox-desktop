@@ -507,6 +507,7 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     await a.service.rpc.saveTodo({ text: '桌面发起', hideable: true, rewardPoints: 8, strongAlert: true,
       reminder: { date: '2031-01-02', time: '08:30', timeZone: 'UTC' } })
     await a.service.rpc.saveHabit({ name: '晨读' })
+    const shared = await a.service.rpc.saveThought({ title: '共同主题', content: '原稿', firstIdea: '旧想法' })
     await a.todo.run(cloud.drive)
     await a.habits.run(cloud.drive)
     const symptoms = new SymptomStore({ emit: vi.fn() } as unknown as PluginHostContext, join(root, 'symptoms'))
@@ -520,6 +521,8 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     await android('edit')
     // Offline phone moved this item. Edit its text on desktop before reconnecting.
     await a.service.rpc.savePlan({ id: leaf.id, note: '并发备注' })
+    await a.service.rpc.saveThought({ id: shared.id, content: '修订稿' })
+    await a.service.rpc.saveThoughtIdea({ thoughtId: shared.id, content: '电脑离线记录' })
     const privateFiles = cloud.records.filter(r => /^Toolbox-v1-meals-/.test(r.name))
     expect(privateFiles).toHaveLength(2)
     // Android exports one daily text file per meal date in the current Drive protocol.
@@ -569,6 +572,10 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     expect(docs.todos.habits[0]?.completedDates).toContain('2026-12-01')
     const fromPhone = docs.thoughts.thoughts.find(t => t.title === '手机发起')!
     expect(fromPhone).toBeTruthy()
+    const combined = docs.thoughts.thoughts.find(t => t.id === shared.id)!
+    expect(combined.content).toBe('修订稿')
+    expect(combined.ideas.filter(i => !i.deletedAt).map(i => i.content).sort()).toEqual(['手机离线记录', '电脑离线记录'])
+    expect(combined.ideas.find(i => i.content === '旧想法')?.deletedAt).toBeGreaterThan(0)
     await a.service.rpc.saveThought({ ...fromPhone, title: '桌面回写' })
     await a.todo.run(cloud.drive)
     for (const item of privateFiles) expect(cloud.requests).not.toContain('/drive/v3/files/' + item.id)

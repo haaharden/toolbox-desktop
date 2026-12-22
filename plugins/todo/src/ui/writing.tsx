@@ -91,7 +91,7 @@ class Draft<T extends object> {
   }
 }
 
-export function useWritingDraft<T extends object>(key: string, source: Revision<T>, save: Save<T>, validate?: (value: T) => string) {
+export function useWritingDraft<T extends Record<string, string | number | boolean | null>>(key: string, source: Revision<T>, save: Save<T>, validate?: (value: T) => string) {
   const session = useContext(WritingSession)
   const [draft] = useState(() => (session?.get(key) as Draft<T> | undefined) ?? new Draft(key, session, source, save))
   const [, render] = useReducer(n => n + 1, 0)
@@ -107,7 +107,10 @@ export function useWritingDraft<T extends object>(key: string, source: Revision<
   useLayoutEffect(() => {
     draft.save = save
     draft.validate = validate
-    if (source.stamp > draft.source.stamp) {
+    // A synced draft can change beneath a newer pin/rename without moving the topic clock.
+    const previous = draft.source
+    if (source.stamp > previous.stamp || (source.stamp === previous.stamp
+      && Object.keys(source.value).some(name => source.value[name] !== previous.value[name]))) {
       draft.source = source
       render()
     }

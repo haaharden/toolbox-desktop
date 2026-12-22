@@ -1,7 +1,7 @@
 import type { CloudAdapter } from '@toolbox/sdk'
 import { effectiveReflectionReminderTime, isDailyReflectionCompleted } from '../contracts/dailyCheckins'
 import { dayKey, wallToEpoch } from '../dates'
-import { decodeDocument, focusDocument, record } from '../model'
+import { decodeDocument, focusDocument, live, record } from '../model'
 import type { Documents } from '../model'
 import { canonical, merge, preserveLocalFold } from './merge'
 import { disableLegacyAutoRules, reconcileRewardEntitlements, settleFitnessWeeks } from './rewards'
@@ -50,7 +50,7 @@ export function todoScope(id: Scope, service: TodoService): CloudAdapter {
       if (id==='todo') return [
         file('待办','todo.current','当前任务',todos.todos.filter(r=>!r.deletedAt)),
         file('待办','todo.events','逐次完成',todos.completions),
-        file('待办','todo.ideas','想法',thoughts.thoughts.filter(r=>!r.deletedAt)),
+        file('待办','todo.ideas','想法',thoughts.thoughts.filter(live).map(t => ({ ...t, ideas: t.ideas.filter(live) }))),
         file('待办','todo.points','积分流水',rewards.ledger),
       ]
       const habits = todos.habits.filter(h=>!h.deletedAt)

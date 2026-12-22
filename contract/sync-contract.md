@@ -43,7 +43,7 @@ Todo 的 `planScope` 取 `day/backlog/week/month` 或 `null`。DAY 的 `planTarg
 | Category | `max(updatedAt, deletedAt)` |
 | Todo | `max(createdAt, updatedAt, doneAt, deletedAt)` |
 | Memo | `max(createdAt, updatedAt, archivedAt, deletedAt)` |
-| Habit 元数据、Plan、Thought、Journal、ReflectionTopic、RewardRule、RewardItem | `max(createdAt, updatedAt, deletedAt)` |
+| Habit 元数据、Plan、Thought、ThoughtIdea、Journal、ReflectionTopic、RewardRule、RewardItem | `max(createdAt, updatedAt, deletedAt)` |
 | DailyReflectionCheckin | `max(createdAt, updatedAt, completedAt, deletedAt)` |
 | StageFocus | `updatedAt` |
 | `journals.reflectionReminderTime` | `reflectionReminderUpdatedAt` |
@@ -61,12 +61,17 @@ Todo 的 `planScope` 取 `day/backlog/week/month` 或 `null`。DAY 的 `planTarg
 | `categories` | `id` 升序 |
 | `todos`、`habits`、`memos`、`plans` | `createdAt` 降序，`id` 升序 |
 | `thoughts` | `pinned`、`updatedAt`、`createdAt` 降序，`id` 升序 |
+| `thoughts[].ideas` | `createdAt` 降序，`id` 升序 |
 | Journal `entries` | `dateKey`、`createdAt`、`updatedAt` 降序，`id` 升序 |
 | `reflectionTopics` | `order`、`createdAt`、`id` 升序 |
 | `dailyCheckins` | `dateKey` 降序，`id` 升序 |
 | `rules`、`rewards` | `createdAt` 升序，`id` 升序 |
 | `ledger` | `createdAt` 降序，`id` 升序，保留前 600 条 |
 | `settledUsageDays` | 取并集并按日期升序，保留最后 180 天键 |
+
+思考主题的 `content` 保留为整理稿。每个主题的 `ideas`（旧文档缺省为 `[]`）含独立记录 `{id,content,createdAt,updatedAt,deletedAt}`，其中 `updatedAt` 缺省为 `createdAt`。合并主题时先将 `ideas` 置空裁决主题字段；再对该主题两端的全部想法按 ID 独立合并、清理墓碑和排序。增删改想法不推进主题的时间戳。主题删除后，其下所有想法均不可见。问题转入时，以 `<memo.id>:<memo.updatedAt>` 为来源，想法 ID 为 `idea:<来源>`，转为新主题时主题 ID 为 `topic:<来源>`，成功写入后归档原问题。
+
+Thought 整理稿和 Memo 问题文字的 `contentAt` 缺省为 `null`，表示文字时间取 `updatedAt`。置顶、改标题、归档、取消归档等不改正文的操作保留原文字时间；改正文时重置为 `null`。同 ID 两侧均未提供非空 `contentAt` 时仍按原记录规则合并。否则，记录裁决后独立取文字时间更大的 `content`，同时间以正文的规范 JSON 字典序较大者胜；将文字时间写入 `contentAt`，若等于结果的 `updatedAt` 则写 `null`。
 
 字符串排序均按 UTF-16 码元。以上是存储及传输顺序，手机待办、规划、思考及日记各有自己的视图排序，分类和习惯列表中直接消费数组的视图按同步后的顺序展示。数组顺序参与上传等价判断，JSON 对象属性顺序不参与。固定 `nowMs`，对于任意输入 `merge(A,B) == merge(B,A)`。`merge(A,A) == A` 对已规范化输入成立。乱序、旧版本和超出保留窗口的输入在第一次合并时规范化，结果再与自身合并完全相等。两端使用同一契约后，收敛的云文档保持零写入。
 

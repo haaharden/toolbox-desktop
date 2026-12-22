@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { isDateKey } from '../../dates'
 import { category, live, record, string } from '../../model'
-import type { Decoder, Extensions } from '../../model'
+import type { Decoder, Documents, Extensions } from '../../model'
+import type { TodoService } from '../service'
 import { active } from '../state'
 import { effectiveTs, monotonicTs } from '../timestamps'
 
@@ -27,6 +28,22 @@ export const dateKey = (value: unknown) => {
 export const args = (value: unknown) => record(value ?? {})
 export const stringArray = (value: unknown) => Array.isArray(value) ? value.map(item => string(item)) : []
 export const isChild = (child: TreeItem, parent: TreeItem) => child.parentId === parent.id && live(child)
+
+// Check inside the write lock: a queued request may outlive a switch away from the full view.
+export function changeThinking<T>(service: TodoService, mutate: (docs: Documents, now: number) => T) {
+  return service.change((docs, settings, now) => {
+    if (settings.tasksFolded || settings.lifeOnly) throw new Error('请在全部视图中操作思考内容')
+    return mutate(docs, now)
+  })
+}
+
+export function checkRevision(row: { updatedAt: number; content: string }, expected: unknown) {
+  if (expected === undefined) return
+  const previous = args(expected)
+  if (row.updatedAt !== previous.updatedAt || row.content !== previous.content) {
+    throw new Error('内容已变更，请先保留你的修改，再查看最新内容')
+  }
+}
 
 export function save<T extends Extensions & SoftDeletable>(
   values: T[],

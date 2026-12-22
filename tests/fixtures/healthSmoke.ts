@@ -179,6 +179,23 @@ export async function healthSmoke() {
 
   await writingSmoke(host.manager, today, peerDay, topic1.id, todoRpc, mainJS, until, screenshot)
 
+  // Keep capture within reach at narrow widths, even when many topics exist.
+  await mainJS('document.querySelector("[data-thought-tab=ideas]").click()')
+  await todoRpc('saveMemo', { content: '这条问题要放到哪个主题？' })
+  await mainJS('window.toolboxHost.updateSettings({ theme: "light" })')
+  main.setSize(560, 760)
+  await until(() => mainJS(`document.querySelector('[aria-label="切换思考主题"]')?.offsetWidth > 0`), 'compact topic picker')
+  await painted()
+  await assertNoOverflow()
+  await screenshot('thought-ideas-narrow')
+  await mainJS('document.querySelector("[data-question-id] [data-select-trigger]").click()')
+  await until(() => mainJS('!!document.querySelector("[data-select-popover] [role=option]")'), 'topic destinations')
+  await mainJS('document.querySelector("[data-select-popover] [role=option]").click()')
+  await until(() => mainJS('document.querySelectorAll("[data-thought-idea]").length === 2'), 'question captured in selected topic')
+  assert((await snapshot()).docs.todos.memos.some(row => row.archived && row.content === '这条问题要放到哪个主题？'))
+  main.setSize(1280, 760)
+  await mainJS('window.toolboxHost.updateSettings({ theme: "dark" })')
+
   // Work mode hides home weekly hint and reflections; sedentary auto-card is removed
   await todoRpc('configure', { tasksFolded: true })
   await mainJS('document.querySelector("[data-domain=focus]").click()')

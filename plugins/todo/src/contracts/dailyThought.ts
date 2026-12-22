@@ -21,7 +21,8 @@ export function todayThoughtProgress(
   const titles: string[] = []
   for (const item of docs.thoughts.thoughts) {
     if (!live(item)) continue
-    if (dayKey(item.updatedAt, zone) === dateKey || dayKey(item.createdAt, zone) === dateKey) {
+    if (dayKey(item.updatedAt, zone) === dateKey || dayKey(item.createdAt, zone) === dateKey
+      || item.ideas.some(idea => live(idea) && (dayKey(idea.createdAt, zone) === dateKey || dayKey(idea.updatedAt, zone) === dateKey))) {
       const label = item.title.trim()
       if (label) titles.push(label)
     }

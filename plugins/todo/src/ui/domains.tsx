@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import type { MutableRefObject, ReactNode } from 'react'
-import { Button, Card, Checkbox, formatElapsedTime, IconButton, Input, pressFeedback, SegmentTrack, Textarea } from '@toolbox/ui'
+import { Button, Card, Checkbox, formatElapsedTime, IconButton, Input, pressFeedback, SegmentTrack, Select, Textarea } from '@toolbox/ui'
 import { ENTERTAINMENT_MIN_MINUTES, entertainmentQuotaState, entertainmentRedeemCost } from '../contracts/focus'
 import { dayKey } from '../dates'
-import { DEFAULT_ZONE, live } from '../model'
+import { activeIdeas, DEFAULT_ZONE, live, thoughtActivity } from '../model'
 import type { Thought } from '../model'
 import { manualPointRules, rewardBalance } from '../points'
 import { UnifiedPointsRulesCard } from './autoPoints'
@@ -12,6 +12,8 @@ import { formatLedgerDetail } from '../domain/ledgerDisplay'
 import { Icon } from './icons'
 import { dividers, localDateTime, muted, PointBadge, quiet, reveal, Section, signedPoints } from './shared'
 import type { Call, ViewProps } from './shared'
+import { IdeaComposer, IdeaFeed } from './thoughtIdeas'
+import type { useIdeaDrafts } from './thoughtIdeas'
 import { useWritingDraft, WritingStatus } from './writing'
 
 function renderInlineMarkdown(line: string): ReactNode[] {
@@ -106,7 +108,10 @@ function serializeThoughtBlocks(parsed: ParsedThought): string {
   return chunks.join('\n\n')
 }
 
-function ThoughtDetail({ item, call, open, activeBlockIndex, appendSubRef }: {
+function ThoughtDetail({ item, call, open, activeBlockIndex, appendSubRef, showDraft, onDraftChange, ideaDrafts }: {
+  showDraft: boolean
+  onDraftChange: (show: boolean) => void
+  ideaDrafts: ReturnType<typeof useIdeaDrafts>
   item: Thought
   call: Call
   open: ViewProps['open']
@@ -121,14 +126,14 @@ function ThoughtDetail({ item, call, open, activeBlockIndex, appendSubRef }: {
   }, next => next.title.trim() ? '' : '标题不能为空')
   const [structured, setStructured] = useState<ParsedThought>(() => parseThoughtBlocks(item.content))
   const [syncedContent, setSyncedContent] = useState(item.content)
-  if (mode !== 'edit' && writing.value.content !== syncedContent) {
-    setSyncedContent(writing.value.content)
-    setStructured(parseThoughtBlocks(writing.value.content))
-  } else if (mode === 'edit' && writing.value.content !== syncedContent) {
-    // External sync or sub-topic added from sidebar while in edit mode
+  if (writing.value.content !== syncedContent) {
     setSyncedContent(writing.value.content)
     setStructured(parseThoughtBlocks(writing.value.content))
   }
+  const ideas = activeIdeas(item)
+  useEffect(() => {
+    if (activeBlockIndex !== null) setMode('edit')
+  }, [activeBlockIndex])
   const charCount = writing.value.content.replace(/\s+/g, '').length
   const parsed = structured
   const hasBlocks = parsed.blocks.length > 0
@@ -173,6 +178,22 @@ function ThoughtDetail({ item, call, open, activeBlockIndex, appendSubRef }: {
         <Input aria-label="思考标题" value={writing.value.title}
           className="w-full min-w-0 flex-1 !border-transparent !bg-transparent !px-0 !py-0.5 !font-[family-name:var(--tb-display)] !text-[20px] !leading-[1.3] !font-semibold !tracking-[-0.02em] !shadow-none !ring-0"
           onChange={event => writing.change({ title: event.currentTarget.value })} onBlur={() => { void writing.flush() }} />
+        {item.pinned && <Icon name="pin" className="size-4 shrink-0 text-[var(--tb-warm)]" />}
+        <IconButton label="编辑主题设置" className={quiet} onClick={() => open({ type: 'thought', id: item.id })}><Icon name="edit" /></IconButton>
+      </div>
+      <IdeaComposer thoughtId={item.id} call={call} session={ideaDrafts} onSaved={() => onDraftChange(false)} />
+      <div className="-mb-3.5 mt-1 flex min-w-0 flex-wrap items-center justify-between gap-x-4">
+        <div className="flex items-center gap-5" role="group" aria-label="主题内容">
+          {([['ideas', '想法记录', ideas.length], ['draft', '整理稿', charCount ? charCount + ' 字' : '']] as const).map(([key, label, count]) => {
+            const chosen = showDraft === (key === 'draft')
+            return <button type="button" data-thought-tab={key} key={key} aria-pressed={chosen} onClick={() => onDraftChange(key === 'draft')}
+              className={'flex cursor-pointer items-baseline gap-1.5 border-0 border-b-2 border-solid bg-transparent px-0 py-3 font-[inherit] text-[14px] transition-colors ' +
+                (chosen ? 'border-[var(--tb-warm)] font-semibold text-[var(--tb-text)]' : 'border-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
+              {label}<span className="text-[12px] font-normal text-[var(--tb-muted)] tabular-nums">{count}</span>
+            </button>
+          })}
+        </div>
+        {showDraft && <div className="py-1.5">
         <SegmentTrack value={mode} className="inline-flex shrink-0 items-center gap-0.5 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-segment-track)] p-[2px]">
           {([['edit', '编辑'], ['raw', '原文'], ['preview', '预览']] as const).map(([key, label]) => <button key={key}
             type="button" aria-pressed={mode === key} onClick={() => setMode(key)}
@@ -181,29 +202,24 @@ function ThoughtDetail({ item, call, open, activeBlockIndex, appendSubRef }: {
             {label}
           </button>)}
         </SegmentTrack>
-        <IconButton label="编辑主题设置" className={quiet} onClick={() => open({ type: 'thought', id: item.id })}><Icon name="edit" /></IconButton>
-      </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--tb-subtle)]">
-        {item.pinned && <span className="inline-flex items-center gap-1 font-medium text-[var(--tb-warm)]"><Icon name="pin" className="size-3" />已置顶</span>}
-        {hasBlocks && <span className="tabular-nums text-[var(--tb-muted)]">{parsed.blocks.length} 个子主题</span>}
-        <span className="tabular-nums">{charCount} 字</span>
-        {item.updatedAt > 0 && <span className="tabular-nums">更新于 {localDateTime.format(item.updatedAt)}</span>}
+        </div>}
       </div>
     </header>
 
-    {mode === 'preview' ? <MarkdownPreview content={writing.value.content} />
+    {!showDraft ? <IdeaFeed ideas={ideas} thoughtId={item.id} call={call} />
+      : mode === 'preview' ? <MarkdownPreview content={writing.value.content} />
       : mode === 'raw' ? <Textarea aria-label="思考正文" value={writing.value.content} autoGrow rows={16} maxHeight={760} placeholder="把一件事慢慢想清楚…"
         className="block w-full min-w-0 !rounded-none !border-0 !bg-transparent !px-5 !py-4 !text-[15px] !leading-[1.8] !shadow-none !ring-0 focus:!border-transparent focus:!bg-transparent @min-[700px]/workspace:!px-6 @min-[700px]/workspace:!py-5"
         onChange={event => writing.change({ content: event.currentTarget.value })}
         onBlur={() => { void writing.flush() }} />
       : hasBlocks ? <div className="grid min-w-0 gap-3.5 px-5 py-4 @min-[700px]/workspace:px-6 @min-[700px]/workspace:py-5">
-        {parsed.intro.trim() && <div className="grid gap-1.5 rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5">
+        <div className="grid gap-1.5 rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5">
           <span className="text-[12px] font-semibold text-[var(--tb-muted)]">总述</span>
           <Textarea aria-label="总述内容" value={parsed.intro} autoGrow rows={2} maxHeight={260}
             className="w-full min-w-0 !border-0 !bg-transparent !p-0 !text-[14.5px] !leading-[1.75] !shadow-none !ring-0"
             onChange={e => commitStructured({ intro: e.currentTarget.value, blocks: parsed.blocks })}
             onBlur={() => { void writing.flush() }} />
-        </div>}
+        </div>
 
         {parsed.blocks.map((block, index) => {
           const highlighted = activeBlockIndex === index
@@ -230,7 +246,7 @@ function ThoughtDetail({ item, call, open, activeBlockIndex, appendSubRef }: {
           </div>
         })}
       </div>
-      : <Textarea aria-label="思考正文" value={writing.value.content} autoGrow rows={16} maxHeight={760} placeholder="记录思考…"
+      : <Textarea aria-label="思考正文" value={writing.value.content} autoGrow rows={16} maxHeight={760} placeholder="在这里整理观点和结论，或添加子主题…"
         className="block w-full min-w-0 !rounded-none !border-0 !bg-transparent !px-5 !py-4 !text-[15px] !leading-[1.8] !shadow-none !ring-0 focus:!border-transparent focus:!bg-transparent @min-[700px]/workspace:!px-6 @min-[700px]/workspace:!py-5"
         onChange={event => writing.change({ content: event.currentTarget.value })}
         onBlur={() => { void writing.flush() }} />}
@@ -240,13 +256,24 @@ function ThoughtDetail({ item, call, open, activeBlockIndex, appendSubRef }: {
   </article>
 }
 
-export function Thinking({ state, call, open, toast, selected, onSelect }: ViewProps & { selected: string; onSelect: (id: string) => void }) {
-  const entries = [...state.docs.thoughts.thoughts.filter(live)].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt)
+export function Thinking({ state, call, open, toast, selected, onSelect, ideaDrafts }: ViewProps & {
+  selected: string; onSelect: (id: string) => void; ideaDrafts: ReturnType<typeof useIdeaDrafts>
+}) {
+  const entries = [...state.docs.thoughts.thoughts.filter(live)].sort((a, b) => Number(b.pinned) - Number(a.pinned) || thoughtActivity(b) - thoughtActivity(a) || b.createdAt - a.createdAt)
   const item = entries.find(row => row.id === selected) ?? entries[0]
+  const topicOptions = entries.map(row => ({ value: row.id, label: row.title }))
   // Keep the initially visible editor selected if a sync reorders the sidebar.
   useEffect(() => {
     if (item && item.id !== selected) onSelect(item.id)
   }, [item?.id, selected, onSelect])
+  const [draftFor, setDraftFor] = useState('')
+  const showDraft = !!item && draftFor === item.id
+  function onDraftChange(show: boolean) {
+    setDraftFor(show && item ? item.id : '')
+    setActiveBlockIndex(null)
+    setAddingSub(false)
+    setSubTitleDraft('')
+  }
   const [addingSub, setAddingSub] = useState(false)
   const [subTitleDraft, setSubTitleDraft] = useState('')
   const [activeBlockIndex, setActiveBlockIndex] = useState<number | null>(null)
@@ -262,6 +289,21 @@ export function Thinking({ state, call, open, toast, selected, onSelect }: ViewP
   const liveQuestions = state.docs.todos.memos.filter(live)
   const openQuestions = liveQuestions.filter(m => !m.archived).sort((a, b) => b.createdAt - a.createdAt)
   const archivedQuestions = liveQuestions.filter(m => m.archived).sort((a, b) => (b.archivedAt ?? b.updatedAt) - (a.archivedAt ?? a.updatedAt))
+
+  const [moving, setMoving] = useState('')
+  async function transfer(id: string, thoughtId?: string) {
+    const question = openQuestions.find(row => row.id === id)
+    if (!question || moving || questionDrafts.current.has(id)) return
+    setMoving(id)
+    try {
+      const topic = await call('triageMemo', { id, expected: question, target: 'thought', payload: thoughtId ? { thoughtId } : {} }) as Thought
+      onSelect(topic.id)
+      onDraftChange(false)
+      toast?.('已记入「' + topic.title + '」，原问题已归档')
+      requestAnimationFrame(() => document.querySelector('[data-thought-detail]')?.scrollIntoView({ block: 'start' }))
+    } catch { /* RPC wrapper shows error */ }
+    finally { setMoving('') }
+  }
 
   async function createQuestion() {
     const content = questionDraft.trim()
@@ -343,16 +385,16 @@ export function Thinking({ state, call, open, toast, selected, onSelect }: ViewP
           <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[2px] text-[10.5px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{entries.length}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {item && <Button tone="quiet" className="!min-h-6 !px-1.5 !py-0 !text-[11.5px]" onClick={() => setAddingSub(v => !v)}>
+          {showDraft && <Button tone="quiet" className="!min-h-6 !px-1.5 !py-0 !text-[11.5px]" onClick={() => setAddingSub(v => !v)}>
             <Icon name="plus" className="size-3" />子主题
           </Button>}
           <Button tone="quiet" className="!min-h-6 !px-1.5 !py-0 !text-[11.5px]" onClick={() => open({ type: 'thought' })}>
-            <Icon name="plus" className="size-3" />主题
+            <Icon name="plus" className="size-3" />{showDraft ? '主题' : '新建主题'}
           </Button>
         </div>
       </div>
 
-      {addingSub && item && <form onSubmit={e => { e.preventDefault(); void createSubTopic() }}
+      {addingSub && item && showDraft && <form onSubmit={e => { e.preventDefault(); void createSubTopic() }}
         className="flex items-center gap-1.5 border-0 border-b border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-warm-surface)]/30 px-2.5 py-2">
         <Input autoFocus aria-label="输入新子主题名称" placeholder="子主题名，Enter 确认…" value={subTitleDraft}
           onChange={e => setSubTitleDraft(e.currentTarget.value)}
@@ -361,26 +403,32 @@ export function Thinking({ state, call, open, toast, selected, onSelect }: ViewP
         <Button type="submit" tone="primary" disabled={!subTitleDraft.trim()} className="!min-h-7 !px-2 !py-0 !text-[11.5px]">加</Button>
       </form>}
 
-      <div className="p-2">
+      {item && <div className="p-2 @min-[680px]/workspace:hidden">
+        <Select aria-label="切换思考主题" value={item.id} options={topicOptions}
+          onValueChange={id => { onSelect(id); onDraftChange(false) }} />
+      </div>}
+      <div className="hidden max-h-[66vh] overflow-y-auto p-2 @min-[680px]/workspace:block">
         {entries.length === 0 ? <p className={muted + ' px-2 py-1.5 text-[12.5px]'}>还没有思考主题。</p>
           : <div className="grid min-w-0 gap-1">
             {entries.map(row => {
               const active = row.id === item?.id
-              const subBlocks = active ? parseThoughtBlocks(row.content).blocks : []
+              const subBlocks = active && showDraft ? parseThoughtBlocks(row.content).blocks : []
+              const count = row.ideas.filter(live).length
               return <div key={row.id} className="grid min-w-0 gap-0.5">
-                <button type="button" aria-pressed={active} onClick={() => { onSelect(row.id); setActiveBlockIndex(null) }}
+                <button type="button" aria-pressed={active} onClick={() => { onSelect(row.id); onDraftChange(false) }}
                   className={'flex min-w-0 cursor-pointer items-center gap-1.5 rounded-[9px] border border-solid px-2.5 py-2 text-left font-[inherit] transition-[background-color,border-color,box-shadow] duration-150 ' +
                     (active
                       ? 'border-[var(--tb-border-strong)] bg-[var(--tb-segment-active)] shadow-[var(--tb-segment-shadow)]'
                       : 'border-transparent bg-transparent hover:bg-[var(--tb-nav-hover)]')}>
                   {row.pinned && <Icon name="pin" className="size-3 shrink-0 text-[var(--tb-warm)]" />}
                   <span className={'min-w-0 flex-1 truncate text-[13.5px] ' + (active ? 'font-semibold text-[var(--tb-text)]' : 'font-medium text-[var(--tb-text)]/90')}>{row.title}</span>
+                  {count > 0 && <span className="shrink-0 text-[11.5px] text-[var(--tb-muted)] tabular-nums">{count}</span>}
                 </button>
                 {active && subBlocks.length > 0 && <div className="ml-3 grid gap-0.5 border-0 border-l border-solid border-[var(--tb-border)] pl-2 py-0.5">
                   {subBlocks.map((sb, idx) => <button key={idx} type="button"
                     onClick={() => {
                       setActiveBlockIndex(idx)
-                      document.getElementById(`thought-sub-${row.id}-${idx}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                      requestAnimationFrame(() => document.getElementById(`thought-sub-${row.id}-${idx}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
                     }}
                     className={'truncate cursor-pointer rounded-[6px] border-0 px-2 py-1 text-left font-[inherit] text-[12px] transition-colors ' +
                       (activeBlockIndex === idx
@@ -394,7 +442,7 @@ export function Thinking({ state, call, open, toast, selected, onSelect }: ViewP
           </div>}
       </div>
     </aside>
-    {item ? <ThoughtDetail key={item.id} activeBlockIndex={activeBlockIndex} appendSubRef={appendSubRef} {...{ item, open, call }} /> : <div className="flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-5 shadow-[var(--tb-shadow-sm)]">
+    {item ? <ThoughtDetail key={item.id} activeBlockIndex={activeBlockIndex} appendSubRef={appendSubRef} {...{ item, open, call, showDraft, onDraftChange, ideaDrafts }} /> : <div className="flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-5 shadow-[var(--tb-shadow-sm)]">
       <div className="flex min-w-0 items-center gap-3.5">
         <div className="grid size-9 shrink-0 place-items-center rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)]">
           <Icon name="thinking" className="size-4.5" />
@@ -435,7 +483,7 @@ export function Thinking({ state, call, open, toast, selected, onSelect }: ViewP
             const isEditing = editingQuestionId === q.id
             return (
               <div key={q.id} data-question-id={q.id}
-                className="group/row flex min-w-0 items-start gap-2.5 px-4 py-2.5 transition-colors hover:bg-[var(--tb-row-hover)]">
+                className="group/row flex min-w-0 flex-wrap items-start gap-2.5 px-4 py-2.5 transition-colors hover:bg-[var(--tb-row-hover)]">
                 <span className="mt-[2px] flex shrink-0 items-center">
                   <Checkbox aria-label={'归档问题 ' + q.content} checked={false}
                     onChange={() => {
@@ -469,7 +517,13 @@ export function Thinking({ state, call, open, toast, selected, onSelect }: ViewP
                   </button>
                 )}
                 {!isEditing && (
-                  <div className="flex shrink-0 items-center gap-0.5">
+                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-0.5 @max-[490px]/workspace:basis-full">
+                    <Button tone="quiet" disabled={!!moving || failedQuestions.includes(q.id)} className="!min-h-6 !px-1.5 !text-[12px]"
+                      onClick={() => void transfer(q.id)}>转为主题</Button>
+                    {entries.length > 0 && <Select value="" aria-label={'归入已有主题 ' + q.content} placeholder="归入主题"
+                      className="!min-h-6 !w-[128px] !px-2 !py-0.5 !text-[12px]" disabled={!!moving || failedQuestions.includes(q.id)}
+                      options={topicOptions}
+                      onValueChange={id => void transfer(q.id, id)} />}
                     <IconButton label={'编辑问题 ' + q.content}
                       className={'!size-6 !min-h-6 !p-0 text-[var(--tb-muted)] hover:text-[var(--tb-text)] ' + reveal}
                       onClick={() => startEditQuestion(q)}>

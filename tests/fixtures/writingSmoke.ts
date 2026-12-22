@@ -15,7 +15,8 @@ export async function writingSmoke(manager: PluginManager, today: string, peerDa
   const click = (selector: string) => js(select(selector) + '.click()')
   const reflection = '[data-reflection-topic="' + topic + '"] textarea'
   const other = '[data-reflection-topic]:not([data-reflection-topic="' + topic + '"]) textarea'
-  const thought = '[data-thought-detail] textarea'
+  const thought = '[data-thought-detail] textarea[aria-label="思考正文"]'
+  const composer = '[data-idea-input]'
   const minutes = '[data-aerobic-input]'
   const input = async (selector: string, text: string, focus = true) => js(`(() => {
     const field = ${select(selector)}
@@ -121,7 +122,27 @@ export async function writingSmoke(manager: PluginManager, today: string, peerDa
       && (await answer(otherId))?.includes('切日保留另题'), 'switching date + topic')
     const id = (await rpc<{ id: string }>('saveThought', { title: '示例推演', content: '正文' })).id
     await click('[data-domain=thinking]')
+    await check('!!' + select(composer))
+    await input(composer, '这是一个新想法')
+    await js(select(composer) + '.dispatchEvent(new KeyboardEvent("keydown", {bubbles:true, key:"Enter", ctrlKey:true}))')
+    await check(select('[data-thought-idea]') + '?.innerText.includes("这是一个新想法")')
+    await check(select(composer) + '.value === ""')
+    const captured = (await state()).docs.thoughts.thoughts.find(row => row.id === id)!
+    assert.equal(captured.content, '正文')
+    assert.equal(captured.ideas.length, 1)
+    await screenshot('thought-ideas')
+    await click('[data-thought-tab=draft]')
     await check('!!' + select(thought))
+    // A pin may be newer than an offline draft. Refresh the open editor even when updatedAt stays put.
+    await rpc('saveThought', { id, title: '置顶推演', pinned: true })
+    await check(select('[aria-label="思考标题"]') + '.value === "置顶推演"')
+    const todo = manager.adapters().find(row => row.id === 'todo')!
+    const pinned = await todo.snapshot() as { thoughts: Snapshot['docs']['thoughts'] }
+    const peer = structuredClone(pinned)
+    const edited = peer.thoughts.thoughts.find(row => row.id === id)!
+    Object.assign(edited, { ...captured, content: '另一端的整理稿', updatedAt: edited.updatedAt - 1 })
+    await todo.apply(pinned, reconcile('todo', pinned, [peer], Date.now()), () => {})
+    await check(select(thought) + '.value === "另一端的整理稿"')
     await stable('thought', thought, async () => (await state()).docs.thoughts.thoughts.find(row => row.id === id)?.content)
     console.log('Writing | rapid topic/date switching readback passed')
   } finally { manager.invoke = invoke }

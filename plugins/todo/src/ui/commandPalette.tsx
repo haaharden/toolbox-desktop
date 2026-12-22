@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { live } from '../model'
+import { activeIdeas, live } from '../model'
 import type { Snapshot } from '../model'
 import { Icon } from './icons'
 import type { IconName } from './icons'
@@ -12,6 +12,7 @@ export type PaletteItem = {
   group: string
   title: string
   subtitle?: string
+  searchText?: string
   icon: IconName
   badge?: string
   run: () => void
@@ -58,7 +59,9 @@ function collectItems(state: Snapshot, actions: PaletteProps['actions']): Palett
       icon: 'plans', run: () => actions.openPlan(row.id) })
   }
   for (const row of state.docs.thoughts.thoughts.filter(live)) {
-    items.push({ id: 'thought:' + row.id, group: '思考', title: row.title, subtitle: row.content.slice(0, 60).replace(/\s+/g, ' ') || undefined,
+    const texts = [...activeIdeas(row).map(idea => idea.content), row.content]
+    items.push({ id: 'thought:' + row.id, group: '思考', title: row.title,
+      subtitle: texts[0]?.slice(0, 60).replace(/\s+/g, ' ') || undefined, searchText: texts.join('\n'),
       icon: 'thinking', run: () => actions.openThought(row.id) })
   }
   return items.filter(item => (item.id !== 'act:new-thought' || available('thinking', state.settings))
@@ -72,7 +75,7 @@ function matchRank(item: PaletteItem, query: string, tokens: string[]) {
   if (title === query) return 0
   if (title.startsWith(query)) return 1
   if (tokens.every(token => title.includes(token))) return 2
-  const haystack = normalize(`${item.title} ${item.subtitle ?? ''} ${item.group} ${item.badge ?? ''}`)
+  const haystack = normalize(`${item.title} ${item.searchText ?? item.subtitle ?? ''} ${item.group} ${item.badge ?? ''}`)
   return tokens.every(token => haystack.includes(token)) ? 3 : -1
 }
 

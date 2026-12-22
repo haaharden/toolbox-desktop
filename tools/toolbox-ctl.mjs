@@ -651,8 +651,9 @@ if (domain === 'focus') {
 } else if (domain === 'thoughts') {
   const doc = await readJson(thoughtsFile, { version: 1, thoughts: [] })
   const active = (doc.thoughts || []).filter(t => !t.deletedAt)
+    .map(t => ({ ...t, ideas: (t.ideas || []).filter(i => !i.deletedAt).sort((a, b) => b.createdAt - a.createdAt) }))
   if (subcmd === 'list') {
-    console.log(JSON.stringify(active.map(t => ({ id: t.id, title: t.title, pinned: !!t.pinned, updatedAt: t.updatedAt })), null, 2))
+    console.log(JSON.stringify(active.map(t => ({ id: t.id, title: t.title, pinned: !!t.pinned, updatedAt: t.updatedAt, ideaCount: t.ideas.length })), null, 2))
   } else if (subcmd === 'get') {
     const found = active.find(t => t.id === rest[0])
     if (!found) throw Error(`Thought not found: ${rest[0]}`)
@@ -668,7 +669,7 @@ if (domain === 'focus') {
     const chunk = body ? `## ${heading}\n${body}` : `## ${heading}`
     const nextContent = cur.content?.trimEnd() ? `${cur.content.trimEnd()}\n\n${chunk}` : chunk
     const now = Date.now()
-    doc.thoughts[idx] = { ...cur, content: nextContent, updatedAt: Math.max(now, (cur.updatedAt || 0) + 1) }
+    doc.thoughts[idx] = { ...cur, content: nextContent, contentAt: null, updatedAt: Math.max(now, (cur.updatedAt || 0) + 1) }
     await writeAtomic(thoughtsFile, JSON.stringify(doc, null, 2))
     console.log(JSON.stringify({ ok: true, id }))
   } else {

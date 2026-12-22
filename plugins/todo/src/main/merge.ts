@@ -1,4 +1,4 @@
-import { category, dailyCheckin, decodeDocument, defaultFitnessGoal, defaultMealReward, defaultPointsRules, fitnessGoal, habit, journal, ledgerEntry, mealReward, memo, normalizeSettledFitnessWeeks, plan, pointsRules, reflectionTopic, rewardItem, rewardRule, stageFocus, thought, todo } from '../model'
+import { category, dailyCheckin, decodeDocument, defaultFitnessGoal, defaultMealReward, defaultPointsRules, fitnessGoal, habit, journal, ledgerEntry, mealReward, memo, normalizeSettledFitnessWeeks, plan, pointsRules, reflectionTopic, rewardItem, rewardRule, stageFocus, thought, thoughtIdea, todo } from '../model'
 import type { Decoder, DocumentKey, Documents, Extensions, Habit, LedgerEntry, Plan, Todo } from '../model'
 import { planContentTime } from '../contracts/planMoves'
 import { categoryEffectiveTs, dailyCheckinEffectiveTs, effectiveTs, memoEffectiveTs, todoEffectiveTs } from './timestamps'
@@ -88,7 +88,32 @@ function lww<T extends Stamped>(decode: Decoder<T>, project: (value: T) => T = v
 const recent = <T extends Stamped>(items: T[], now: number) => items.filter(item => item.deletedAt === null || item.deletedAt >= now - 30 * dayMs)
 const pickCategory = lww(category, value => ({ ...value, collapsed: false }), categoryEffectiveTs, 'categories[]')
 const pickHabit = lww(habit, value => ({ ...value, completedDates: [], checkUpdatedAt: {} }), effectiveTs, 'habits[]')
-const pickMemo = lww(memo, undefined, memoEffectiveTs, 'memos[]')
+// Pinning a topic or archiving a question changes metadata, not the text on the other device.
+// Preserve ordinary record LWW for legacy pairs with no independent text clock.
+function withTextClock<T extends Stamped & { content: string; contentAt: number | null }>(pick: (a: T, b: T) => T) {
+  return (a: T, b: T): T => {
+    const row = pick(a, b)
+    if (a.contentAt === null && b.contentAt === null) return row
+    const left = a.contentAt ?? a.updatedAt, right = b.contentAt ?? b.updatedAt
+    const text = (left - right || compare(canonical(a.content), canonical(b.content))) >= 0 ? a : b
+    const at = Math.max(left, right)
+    return { ...row, content: text.content, contentAt: at === row.updatedAt ? null : at }
+  }
+}
+const pickMemo = withTextClock(lww(memo, undefined, memoEffectiveTs, 'memos[]'))
+
+// An append must never compete with an edit to the topic's draft, even on a timestamp tie.
+const pickThought = withTextClock(lww(thought))
+const pickIdea = lww(thoughtIdea)
+function mergeThoughts(a: Documents['thoughts'], b: Documents['thoughts'], now: number): Documents['thoughts'] {
+  const topics = union(a.thoughts, b.thoughts, (left, right) => ({
+    ...pickThought({ ...left, ideas: [] }, { ...right, ideas: [] }),
+    ideas: union(left.ideas, right.ideas, pickIdea),
+  }))
+  return { version: 1, thoughts: recent(topics, now)
+    .map(row => ({ ...row, ideas: recent(row.ideas, now).sort(newest) }))
+    .sort((l, r) => Number(r.pinned) - Number(l.pinned) || r.updatedAt - l.updatedAt || newest(l, r)) }
+}
 const pickDailyCheckin = lww(dailyCheckin, undefined, dailyCheckinEffectiveTs, 'dailyCheckins[]')
 const legacyPlan = lww(plan, undefined, effectiveTs, 'plans[]')
 const contentTime = (row: Plan) => Math.max(row.createdAt, row.deletedAt ?? 0, planContentTime(row))
@@ -299,8 +324,7 @@ function mergeRewards(a: Documents['rewards'], b: Documents['rewards'], now: num
 const mergers: { [K in DocumentKey]: (a: Documents[K], b: Documents[K], now: number) => Documents[K] } = {
   focus: mergeFocus,
   todos: mergeTodos,
-  thoughts: (a, b, now) => ({ version: 1, thoughts: recent(union(a.thoughts, b.thoughts, lww(thought)), now)
-    .sort((l, r) => Number(r.pinned) - Number(l.pinned) || r.updatedAt - l.updatedAt || newest(l, r)) }),
+  thoughts: mergeThoughts,
   journals: (a, b, now) => ({ version: 1, entries: recent(union(a.entries, b.entries, lww(journal)), now)
     .sort((l, r) => compare(r.dateKey, l.dateKey) || r.createdAt - l.createdAt || r.updatedAt - l.updatedAt || idOrder(l, r)),
     reflectionTopics: recent(union(a.reflectionTopics, b.reflectionTopics, lww(reflectionTopic)), now)

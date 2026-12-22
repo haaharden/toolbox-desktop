@@ -99,7 +99,7 @@ export function effectiveHabitSection(item: { section?: HabitSection | null; fre
   if (item.frequencyKind === 'monthly') return 'month'
   return 'habit'
 }
-export const memo = timestamped({ content: string, archived: flag, archivedAt: nullableInt })
+export const memo = timestamped({ content: string, contentAt: nullableInt, archived: flag, archivedAt: nullableInt })
 export const planStatuses = ['idea', 'active', 'completed', 'archived'] as const
 export const horizonTypes = ['open', 'month', 'quarter', 'year', 'custom'] as const
 const placement = object({ parentId: nullableString, sortOrder: optional(int32), active: yes, updatedAt: integer })
@@ -110,7 +110,8 @@ export const plan = timestamped({ planGroup: omitUndefined(enumOf('company', 'pe
   color: paint, pinned: flag, manualProgress: nullableInt, milestones: unique(object({ id: string, title: string, done: flag })),
   stage: optional(enumOf('now', 'next', 'later')), weight: optional(enumOf('primary', 'secondary', 'maintenance')), rewardPoints: zero, sortOrder: omitUndefined(integer) })
 export const stageFocus = object({ text, updatedAt: zero, guardrails: array(string) })
-export const thought = timestamped({ title: string, content: text, pinned: flag })
+export const thoughtIdea = timestamped({ content: string })
+export const thought = timestamped({ title: string, content: text, contentAt: nullableInt, pinned: flag, ideas: unique(thoughtIdea) })
 export const moods = ['fulfilled', 'calm', 'happy', 'tired', 'lost'] as const
 export const moodLabels = { fulfilled: '充实', calm: '平静', happy: '开心', tired: '疲惫', lost: '迷茫' }
 export const journal = timestamped({ dateKey: string, title: text, content: text, mood: optional(enumOf(...moods)),
@@ -397,6 +398,15 @@ export type Habit = Decoded<typeof habit>
 export type Plan = Decoded<typeof plan>
 export type Reminder = Decoded<typeof reminder>
 export type Thought = Decoded<typeof thought>
+export type ThoughtIdea = Decoded<typeof thoughtIdea>
+
+export function activeIdeas(item: Thought) {
+  return item.ideas.filter(live).sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+}
+
+export function thoughtActivity(item: Thought) {
+  return item.ideas.reduce((time, idea) => live(idea) ? Math.max(time, idea.createdAt, idea.updatedAt) : time, item.updatedAt)
+}
 export type Journal = Decoded<typeof journal>
 export type ReflectionTopic = Decoded<typeof reflectionTopic>
 export type DailyReflectionCheckin = Decoded<typeof dailyCheckin>

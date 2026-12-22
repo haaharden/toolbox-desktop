@@ -19,6 +19,7 @@ import { available, domains, type Domain } from './navigation'
 import { Plans } from './plans'
 import { hiddenIds, visibleState } from '../contracts/visibility'
 import { WritingSession } from './writing'
+import { useIdeaDrafts } from './thoughtIdeas'
 import { Reflections } from './reflections'
 import { errorText } from './shared'
 import type { Call, DrawerTarget, Editor } from './shared'
@@ -227,6 +228,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
   const [range, setRange] = useState<TaskRange>('today')
   const [planSelected, setPlanSelected] = useState('')
   const [thoughtSelected, setThoughtSelected] = useState('')
+  const ideaDrafts = useIdeaDrafts()
   const [photoRequest, openPhotos] = useState<string>()
   const handledPhoto = useCallback(() => openPhotos(undefined), [])
   const [reflectionFocusTick, setReflectionFocusTick] = useState(0)
@@ -413,6 +415,11 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
       pendingScoreWrites.current++
       const finish = () => { pendingScoreWrites.current-- }
       void request.then(finish, finish)
+    }
+    if (method === 'saveThought' && payload && typeof payload === 'object' && !('id' in payload && payload.id)) {
+      void request.then(result => {
+        if (result && typeof result === 'object' && 'id' in result && typeof result.id === 'string') setThoughtSelected(result.id)
+      }, () => {})
     }
     if (method === 'movePlan' || method === 'undoPlanMove') {
       // Keep the token in this mode's session, even for a late RPC response.
@@ -629,7 +636,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
       {state && domain === 'meals' && <Meals request={photoRequest} onHandled={handledPhoto} invoke={invoke} onEvent={onEvent} toast={toast}
         mealReward={state.docs.rewards.mealReward} call={call} />}
       {state && domain === 'reflections' && <Reflections {...{ state, call, toast }} focusTodayTick={reflectionFocusTick} open={setEditor} openThinking={() => choose('thinking')} />}
-      {state && domain === 'thinking' && <Thinking {...{ state, call, toast }} open={setEditor} selected={thoughtSelected} onSelect={setThoughtSelected} />}
+      {state && domain === 'thinking' && <Thinking {...{ state, call, toast, ideaDrafts }} open={setEditor} selected={thoughtSelected} onSelect={setThoughtSelected} />}
       {state && domain === 'articles' && <Articles invoke={invoke} onEvent={onEvent} toast={toast} />}
       {state && domain === 'points' && <Points {...{ state, call, toast }} open={setEditor} />}
       </div>

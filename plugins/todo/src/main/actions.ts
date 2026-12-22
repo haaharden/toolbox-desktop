@@ -1,6 +1,6 @@
 import type { PluginAction } from '@toolbox/sdk'
 import { addDays, dayKey, isToday } from '../dates'
-import { integer, live, moodLabels, planDone, record } from '../model'
+import { activeIdeas, integer, live, moodLabels, planDone, record } from '../model'
 import type { Extensions, Plan, Todo } from '../model'
 import { rewardBalance } from './rewards'
 import { habitDue, toggleTodo } from './state'
@@ -93,8 +93,12 @@ export function pluginActions(getService: () => TodoService): PluginAction[] {
       return { total: plans.length, plans }
     }),
     action('thought_list', '查看思考主题', '返回思考主题及正文或摘要', { include_content: includeContent }, (p, svc) => {
-      const thoughts = svc.view().docs.thoughts.thoughts.filter(live).map(value => ({ id: value.id, title: value.title,
-        pinned: value.pinned, preview: preview(value.content), updated_at: value.updatedAt, ...(p.include_content === false ? {} : { content: value.content }) }))
+      const thoughts = svc.view().docs.thoughts.thoughts.filter(live).map(value => {
+        const ideas = activeIdeas(value)
+        return { id: value.id, title: value.title, pinned: value.pinned, idea_count: ideas.length,
+          preview: preview(ideas[0]?.content ?? value.content), updated_at: value.updatedAt,
+          ...(p.include_content === false ? {} : { content: value.content, ideas }) }
+      })
       return { total: thoughts.length, thoughts }
     }),
     action('journal_list', '查看日记', '按日期倒序查看最近日记', { include_content: includeContent, limit: prop('integer', '返回条数，默认 20') }, (p, svc) => {

@@ -302,10 +302,10 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
     const item = row(state.docs.thoughts.thoughts)
     return dialog(item ? '编辑思考主题' : '新建思考主题', <>
       <TextField label="标题" name="title" value={item?.title} required autoFocus />
-      {!item && <TextField label="正文" name="content" area rows={5} autoGrow />}
+      {!item && <TextField label="第一条想法（可选）" name="firstIdea" area rows={3} autoGrow />}
       <Checkbox name="pinned" defaultChecked={item?.pinned}>置顶</Checkbox>
     </>, form => send('saveThought', { title: formText(form, 'title'), pinned: formCheck(form, 'pinned'),
-      ...(item ? {} : { content: formText(form, 'content') }) }), item ? () => send('deleteThought', {}) : undefined)
+      ...(item ? {} : { firstIdea: formText(form, 'firstIdea') }) }), item ? () => send('deleteThought', {}) : undefined)
   }
   if (type === 'adjustPoints') return <AdjustPointsDialog {...{ call, close, toast }} />
   if (type === 'rule') {

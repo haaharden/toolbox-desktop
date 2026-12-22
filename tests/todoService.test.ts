@@ -1614,6 +1614,54 @@ it('keeps matching plan titles and hidden subitems separate while folded', async
   }, () => now, 'UTC')
 })
 
+it('captures independent ideas, tombstones edits and only archives successfully routed questions', async () => {
+  await withService(async (svc, rpc) => {
+    const topic = await rpc.saveThought({ title: '主题', content: '## 原稿', firstIdea: '起点' })
+    const current = () => svc.snapshot().docs.thoughts.thoughts.find(t => t.id === topic.id)!
+    const idea = await rpc.saveThoughtIdea({ thoughtId: topic.id, content: '  记录\r\n内容  ' })
+    expect(idea.content).toBe('记录\n内容')
+    await expect(rpc.saveThoughtIdea({ thoughtId: topic.id, content: ' ' })).rejects.toThrow()
+    const edited = await rpc.saveThoughtIdea({ thoughtId: topic.id, id: idea.id, content: '补充' })
+    expect(edited).toMatchObject({ createdAt: now, updatedAt: now + 1 })
+    await expect(rpc.saveThoughtIdea({ thoughtId: topic.id, id: idea.id, content: '过期修改', expected: idea })).rejects.toThrow('内容已变更')
+    await expect(rpc.deleteThoughtIdea({ thoughtId: topic.id, id: idea.id, expected: idea })).rejects.toThrow('内容已变更')
+    await rpc.deleteThoughtIdea({ thoughtId: topic.id, id: idea.id, expected: edited })
+    expect(current().ideas.find(i => i.id === idea.id)?.deletedAt).toBe(now + 2)
+    await expect(rpc.saveThoughtIdea({ thoughtId: topic.id, id: idea.id, content: '恢复' })).rejects.toThrow()
+    const q = await rpc.saveMemo({ content: '为什么？' })
+    const route = (thoughtId: string) => rpc.triageMemo({ id: q.id, target: 'thought', payload: { thoughtId } })
+    await expect(route('missing')).rejects.toThrow()
+    await expect(rpc.triageMemo({ id: q.id, target: 'thought', expected: { ...q, content: '旧问题' } })).rejects.toThrow('内容已变更')
+    expect(svc.snapshot().docs.todos.memos.find(m => m.id === q.id)?.archived).toBe(false)
+    await route(topic.id)
+    expect(svc.snapshot().docs.todos.memos.find(m => m.id === q.id)?.archived).toBe(true)
+    await expect(route(topic.id)).rejects.toThrow()
+    expect(current()).toMatchObject({ content: '## 原稿', updatedAt: now })
+    expect(current().ideas.filter(i => !i.deletedAt).map(i => i.content).sort()).toEqual(['为什么？', '起点'])
+    await rpc.saveThought({ id: topic.id, content: '改稿' })
+    expect(current().ideas).toHaveLength(3)
+    const q2 = await rpc.saveMemo({ content: '另一个问题\n详情' })
+    await rpc.triageMemo({ id: q2.id, target: 'thought' })
+    expect(svc.snapshot().docs.thoughts.thoughts.find(t => t.id !== topic.id)).toMatchObject({
+      title: '另一个问题', content: '', ideas: [{ content: q2.content }],
+    })
+    expect(svc.snapshot().docs.rewards.ledger.filter(row => row.sourceKey?.startsWith('daily-thought:'))).toHaveLength(1)
+  }, () => now, 'UTC')
+})
+
+it('denies stale thought and question requests after switching to a restricted view', async () => {
+  await withService(async (_svc, rpc) => {
+    const topic = await rpc.saveThought({ title: '主题', firstIdea: '想法' })
+    const q = await rpc.saveMemo({ content: '问题' })
+    for (const mode of [{ lifeOnly: true }, { tasksFolded: true, lifeOnly: false }]) {
+      await rpc.configure(mode)
+      await expect(rpc.saveThought({ id: topic.id })).rejects.toThrow('全部视图')
+      await expect(rpc.saveThoughtIdea({ thoughtId: topic.id, content: '修改' })).rejects.toThrow('全部视图')
+      await expect(rpc.triageMemo({ id: q.id, target: 'thought' })).rejects.toThrow('全部视图')
+    }
+  })
+})
+
 it('edits pending and archived questions in place via saveMemo with monotonic timestamps', async () => {
   let tick = now
   await withService(async (svc, rpc) => {

@@ -2,7 +2,7 @@ import { parseQuickCapture } from '../../capture'
 import { todayThoughtProgress } from '../../contracts/dailyThought'
 import { hiddenIds } from '../../contracts/visibility'
 import { addDays, dayKey, isCarryoverTodo, isClockTime, nextOccurrence, wallParts, wallToEpoch } from '../../dates'
-import { boolean, category, enumOf, habit, live, memo, plan, reminder, string, thought, todo } from '../../model'
+import { boolean, category, enumOf, habit, live, memo, plan, reminder, string, thought, thoughtIdea, todo } from '../../model'
 import type { Documents, Extensions, Todo } from '../../model'
 import { canonical } from '../merge'
 import { saveDailyThought } from '../reflections'
@@ -12,6 +12,8 @@ import { active, checkHabit, migrateLegacy, postpone, toggleTodo } from '../stat
 import { categoryEffectiveTs, memoEffectiveTs, monotonicTs, todoEffectiveTs } from '../timestamps'
 import {
   args,
+  changeThinking,
+  checkRevision,
   dateKey,
   fields,
   id,
@@ -32,6 +34,7 @@ const todoPatchFields = ['hideable', 'text', 'categoryId', 'planId', 'strongAler
 function archiveMemo(docs: Documents, memoId: string, archived: boolean, now: number) {
   const row = active(docs.todos.memos, memoId)
   if (row.archived !== archived) {
+    row.contentAt ??= row.updatedAt
     row.updatedAt = monotonicTs(now, memoEffectiveTs(row))
     row.archivedAt = archived ? row.updatedAt : null
     row.archived = archived
@@ -121,14 +124,14 @@ function saveTask(service: TodoService, docs: Documents, p: Extensions, now: num
 export function todoHandlers(service: TodoService) {
   return {
     saveTodo: (value: unknown) => service.change((docs, _settings, now) => saveTask(service, docs, args(value), now)),
-    saveMemo: (value: unknown) => service.change((docs, _settings, now) => {
+    saveMemo: (value: unknown) => changeThinking(service, (docs, now) => {
       const p = args(value)
-      const saved = save(docs.todos.memos, { ...fields(p, ['id']), content: required(p.content, '收集内容') }, memo, now, memoEffectiveTs)
+      const saved = save(docs.todos.memos, { ...fields(p, ['id']), content: required(p.content, '收集内容'), contentAt: null }, memo, now, memoEffectiveTs)
       const today = dayKey(now, service.zone)
       saveDailyThought(docs, today, 'yes', now, todayThoughtProgress(docs, today, service.zone).summary)
       return saved
     }),
-    archiveMemo: (value: unknown) => service.change((docs, _settings, now) => {
+    archiveMemo: (value: unknown) => changeThinking(service, (docs, now) => {
       const p = args(value)
       const archived = p.archived === undefined || boolean(p.archived)
       const row = archiveMemo(docs, id(p), archived, now)
@@ -138,10 +141,11 @@ export function todoHandlers(service: TodoService) {
       }
       return row
     }),
-    deleteMemo: (value: unknown) => service.change((docs, _settings, now) => remove(active(docs.todos.memos, id(args(value))), now, memoEffectiveTs)),
-    triageMemo: (value: unknown) => service.change((docs, _settings, now) => {
+    deleteMemo: (value: unknown) => changeThinking(service, (docs, now) => remove(active(docs.todos.memos, id(args(value))), now, memoEffectiveTs)),
+    triageMemo: (value: unknown) => changeThinking(service, (docs, now) => {
       const p = args(value), row = active(docs.todos.memos, id(p)), patch = args(p.payload)
       if (row.archived) throw new Error('收集项已归档')
+      checkRevision(row, p.expected)
       const target = enumOf('todo', 'radar', 'plan', 'thought')(p.target)
       const today = dayKey(now, service.zone)
       const capture = parseQuickCapture(row.content, today)
@@ -166,11 +170,22 @@ export function todoHandlers(service: TodoService) {
           ...fields(patch, ['note', 'parentId', 'stage', 'weight', 'color', 'manualProgress', 'milestones', 'horizonType', 'periodKey', 'rewardPoints']),
         }, plan, now)
       } else {
-        result = save(docs.thoughts.thoughts, {
-          title: required(patch.title ?? row.content.split('\n')[0], '主题标题'),
-          content: row.content,
-          ...fields(patch, ['content', 'pinned']),
-        }, thought, now)
+        const topics = docs.thoughts.thoughts
+        const source = row.id + ':' + row.updatedAt
+        const topicId = 'topic:' + source
+        if (patch.thoughtId !== undefined) {
+          result = active(topics, string(patch.thoughtId, '主题 ID'))
+        } else if (topics.some(t => t.id === topicId)) {
+          result = active(topics, topicId)
+        } else {
+          result = thought({ id: topicId, title: required(patch.title ?? row.content.trim().split('\n')[0], '主题标题'),
+            ...fields(patch, ['content', 'pinned']), createdAt: now })
+          topics.unshift(result)
+        }
+        const ideaId = 'idea:' + source
+        const previous = result.ideas.find(idea => idea.id === ideaId)
+        if (previous && !live(previous)) throw new Error('该想法已删除，请先更新问题再转入')
+        if (!previous) result.ideas.unshift(thoughtIdea({ id: ideaId, content: required(row.content, '想法'), createdAt: now }))
       }
       archiveMemo(docs, row.id, true, now)
       saveDailyThought(docs, today, 'yes', now, todayThoughtProgress(docs, today, service.zone).summary)
