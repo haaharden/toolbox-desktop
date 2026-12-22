@@ -153,13 +153,13 @@ internal class GuardOverlay(
                 }
             }
             if (gate?.strong == true) {
-                actions.button("长按临时放行 3 分钟") {
-                    Toast.makeText(app, "请长按确认临时放行 3 分钟", Toast.LENGTH_SHORT).show()
+                actions.button("长按临时放行 $GUARD_PASS_MINUTES 分钟") {
+                    Toast.makeText(app, "请长按确认临时放行 $GUARD_PASS_MINUTES 分钟", Toast.LENGTH_SHORT).show()
                 }.setOnLongClickListener {
                     if (active()) {
                         finish()
                         repo.decision(pkg, false)
-                        repo.pass(pkg, gate, 3)
+                        repo.pass(pkg, gate)
                     }
                     true
                 }

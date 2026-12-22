@@ -24,11 +24,14 @@ internal fun Context.protectedHandlers(): Set<String> = buildSet {
 
 @Suppress("DEPRECATION")
 internal fun Context.eligible(pkg: String, protected: Set<String> = protectedHandlers()) =
-    !sensitive(pkg) && pkg !in protected && runCatching {
+    runCatching {
         val info = packageManager.getApplicationInfo(pkg, 0)
-        val name = packageManager.getApplicationLabel(info).toString()
-        info.flags and ApplicationInfo.FLAG_SYSTEM == 0 && packageManager.getLaunchIntentForPackage(pkg) != null &&
-            !Regex("银行|钱包|支付|地图|导航|相机|电话|急救|设置|权限|桌面|输入法|密码|认证|金融|安全中心").containsMatchIn(name)
+        eligibleGuardApp(
+            pkg, packageManager.getApplicationLabel(info).toString(),
+            system = info.flags and ApplicationInfo.FLAG_SYSTEM != 0,
+            protectedHandler = pkg in protected,
+            launchable = packageManager.getLaunchIntentForPackage(pkg) != null,
+        )
     }.getOrDefault(false)
 
 /** Only window state metadata. No content, screenshots or gestures. */
@@ -43,7 +46,10 @@ class GuardService : AccessibilityService() {
     override fun onServiceConnected() {
         instance = this
         available = true
-        repo?.refresh()
+        repo?.let {
+            it.refresh()
+            it.reminders?.resumePass()
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -52,6 +58,7 @@ class GuardService : AccessibilityService() {
         if (!available) {
             available = true
             owner.refresh()
+            owner.reminders?.resumePass()
         }
         owner.reminders?.window(event.packageName?.toString().orEmpty(), event.className?.toString())
     }

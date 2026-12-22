@@ -80,11 +80,23 @@ internal data class Gate(val mode: String, val waitSec: Int, val renewals: Int, 
         Pass(now + GUARD_PASS_MINUTES * MINUTE, mode, renewals)
 }
 
-// Platform handlers and system apps are also filtered through PackageManager at display time.
+// These launchable browsers are frequently shipped in the system image. Use exact package
+// names: a "chrome" substring or a generic VIEW handler is not a safe system-app exception.
+private val PREINSTALLED_BROWSERS = setOf(
+    "com.android.chrome", "com.android.browser", "com.miui.browser", "com.mi.globalbrowser",
+    "com.sec.android.app.sbrowser", "com.huawei.browser", "com.heytap.browser", "com.vivo.browser",
+)
+private val protectedLabel = Regex("银行|钱包|支付|地图|导航|相机|电话|急救|设置|权限|桌面|输入法|密码|认证|金融|安全中心")
+
+internal fun eligibleGuardApp(
+    pkg: String, label: String, system: Boolean, protectedHandler: Boolean, launchable: Boolean,
+): Boolean = launchable && !protectedHandler && !sensitive(pkg) &&
+    (!system || pkg in PREINSTALLED_BROWSERS) && !protectedLabel.containsMatchIn(label)
+
 internal fun sensitive(pkg: String): Boolean {
     val lower = pkg.lowercase()
     return lower.isBlank() || lower == "android" || lower == "com.self.toolbox" ||
-        lower.startsWith("com.android.") || lower.startsWith("com.miui.") ||
+        (lower.startsWith("com.android.") || lower.startsWith("com.miui.")) && pkg !in PREINSTALLED_BROWSERS ||
         listOf("permission", "installer", "security", "launcher", "settings", "camera", "emergency",
             "dialer", "phone", "incall", "telecom", "contacts", "sms", "messaging", "bank", "unionpay",
             "alipay", "wallet", "payment", ".pay", "financial", "autonavi", "map", "navigation",
@@ -287,6 +299,17 @@ internal fun shouldScheduleUnlockRenew(
     unlockPassOwnerPkg: String?,
     foregroundPkg: String,
 ): Boolean = unlockPassUntil > now && !unlockPassOwnerPkg.isNullOrBlank() && unlockPassOwnerPkg == foregroundPkg
+
+internal fun guardPassDeadline(
+    now: Long, foregroundPkg: String, pass: Pass?, unlockPassUntil: Long,
+    unlockPassOwnerPkg: String?, guardedAppWaiting: Boolean,
+): Long? {
+    // A shared pass can suppress an app on which no individual pass was ever granted.
+    val shared = unlockPassUntil.takeIf {
+        it > now && (guardedAppWaiting || shouldScheduleUnlockRenew(it, now, unlockPassOwnerPkg, foregroundPkg))
+    }
+    return listOfNotNull(pass?.until?.takeIf { it > now }, shared).minOrNull()
+}
 
 internal fun shouldPromptOnUnlock(
     prefs: Preferences,

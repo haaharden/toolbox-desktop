@@ -99,6 +99,7 @@ internal class FocusRepository(
         guardInterrupted()
         reminders?.lostPermission()
         refresh(true)
+        reminders?.resumePass()
     }
     @Volatile private var stopped = false
     private val syncTickPending = AtomicBoolean(false)
@@ -416,8 +417,8 @@ internal class FocusRepository(
         refresh(true)
     }
 
-    fun pass(pkg: String, gate: Gate, minutes: Int = GUARD_PASS_MINUTES) = mutate { b, now ->
-        val granted = gate.grant(now, minutes)
+    fun pass(pkg: String, gate: Gate) = mutate { b, now ->
+        val granted = gate.grant(now)
         b.copy(
             passes = b.passes + (pkg to granted),
             unlockPassUntil = coordinateUnlockPass(b.unlockPassUntil, granted.until),

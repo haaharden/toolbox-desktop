@@ -50,12 +50,14 @@ internal inline fun sliceHours(from: Long, end: Long, zone: ZoneId, block: (Int,
 internal fun measure(
     events: List<Mark>, date: LocalDate, zone: ZoneId, now: Long,
     prefs: Preferences, focus: List<Segment>, observedSince: Long, prior: Map<String, Usage> = emptyMap(),
-    guardSince: Long = 0,
+    guardSince: Long = 0, liveForeground: Boolean = false,
 ): Measured? {
     val start = date.start(zone)
     val midnight = date.plusDays(1).start(zone)
     val end = minOf(midnight, now)
-    if (end <= start || events.none { it.at in start until end }) return null
+    // A live app can span midnight with no event yet today. Historical reports still
+    // require evidence inside the day and must not infer usage from a prior day alone.
+    if (end <= start || events.isEmpty() || !liveForeground && events.none { it.at in start until end }) return null
     val apps = prior.mapValues { Usage(gives = it.value.gives, distractions = it.value.distractions) }.toMutableMap()
     val hours = LongArray(24)
     val screenHours = LongArray(24)

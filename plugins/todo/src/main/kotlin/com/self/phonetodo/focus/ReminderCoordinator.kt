@@ -37,6 +37,7 @@ internal class ReminderCoordinator(
     private var unlockCheck: Job? = null
     private var visible: GuardOverlay? = null
     private var lastWindow = ""
+    private var lastWindowAt = 0L
     private var lastClass: String? = null
     private var external = emptySet<String>()
     private var lastCall = 0L
@@ -96,6 +97,9 @@ internal class ReminderCoordinator(
                         if (Interruptions.inCall(app)) interruptCall()
                         delay(200)
                     }
+                } else {
+                    // Also restores a persisted pass when the process starts mid-session.
+                    resumePass()
                 }
             }
         }
@@ -217,6 +221,20 @@ internal class ReminderCoordinator(
         }
     }
 
+    private fun passPending(): Boolean {
+        val book = owner.state.value
+        val now = System.currentTimeMillis()
+        return book.hasRecentPass(now) && book.prefs.guardActive(book.data.settings, now) &&
+            book.current(now)?.resting != true && owner.readPermissions().ready &&
+            StrongAlertAudioController.activeTodoIdOrNull() == null
+    }
+
+    fun resumePass() {
+        scope.launch {
+            if (passPending() && visible == null) plan(Occasion.FOREGROUND, 350)
+        }
+    }
+
     fun lostPermission() { scope.launch { Interruptions.callWindow = false; cancelPending(); dismiss() } }
     fun clearGuard() {
         scope.launch {
@@ -251,17 +269,17 @@ internal class ReminderCoordinator(
             return
         }
         if (pkg.isBlank()) {
-            unlockPassOwnerPkg = null
             cancelPending()
             dismiss()
+            resumePass()
             return
         }
         // Own overlay and transient system events do not prove a task change.
         if (own(pkg) && cls != "com.self.toolbox.ToolboxActivity") return
         if (isTransientSystemWindow(pkg, cls) && !unsafeWindow(pkg, cls)) return
         val now = System.currentTimeMillis()
-        val previous = lastWindow
-        val changed = pkg != previous || cls != lastClass
+        val leftOwner = unlockPassOwnerPkg != null && pkg != unlockPassOwnerPkg
+        val changed = pkg != lastWindow || cls != lastClass || leftOwner
         val widget = cls.isNullOrBlank() || cls.startsWith("android.widget.") || cls.startsWith("android.view.")
         if (widget && !unsafeWindow(pkg, cls)) return
         if (Interruptions.callWindow && !widget) {
@@ -281,7 +299,8 @@ internal class ReminderCoordinator(
         }
         lastWindow = pkg
         lastClass = cls
-        if (unlockPassOwnerPkg != null && pkg != unlockPassOwnerPkg) {
+        if (changed) lastWindowAt = now
+        if (leftOwner) {
             unlockPassOwnerPkg = null
             deadline?.cancel()
             deadline = null
@@ -308,8 +327,7 @@ internal class ReminderCoordinator(
             if (visible != null || banner.visible) dismiss()
             plan(Occasion.FOREGROUND, 390)
         } else if (changed && own(pkg)) {
-            deadline?.cancel()
-            deadline = null
+            cancelPending()
         }
     }
 
@@ -321,13 +339,17 @@ internal class ReminderCoordinator(
             delay(wait)
             try {
                 if (cycle.protected || cycle.interrupted || !unlocked() || visible != null) return@launch
-                var top = foreground()
-                repeat(2) {
-                    if (top == null) { delay(180); top = foreground() }
-                }
-                if (!cycle.claim(reason)) return@launch
-                val fg = top ?: return@launch
-                evaluate(fg, reason)
+                val top = readGuardForeground(
+                    passPending = { reason == Occasion.FOREGROUND && unlocked() && passPending() },
+                    probe = {
+                        foreground()?.takeUnless {
+                            isTransientSystemWindow(it.pkg, it.cls) ||
+                                waitForWindowChange(it.pkg, lastWindow, System.currentTimeMillis() - lastWindowAt)
+                        }
+                    },
+                )
+                if (!cycle.claim(reason) || top == null) return@launch
+                evaluate(top, reason)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -349,7 +371,8 @@ internal class ReminderCoordinator(
         return withContext(Dispatchers.IO) {
             val marks = app.usageMarks(date.start(zone) - LIMIT, now + 1, safety = true) ?: return@withContext null
             val measured = measure(marks, date, zone, now + 1, book.prefs, book.data.intervals(now, zone)[date].orEmpty(),
-                book.observedSince, book.measured[date.toString()]?.apps.orEmpty()) ?: return@withContext null
+                book.observedSince, book.measured[date.toString()]?.apps.orEmpty(), liveForeground = true)
+                ?: return@withContext null
             val pkg = measured.top?.takeUnless { measured.split } ?: return@withContext null
             val cls = marks.lastOrNull { it.signal == Signal.RESUME && it.pkg == pkg }?.windowClass
             Top(pkg, cls, measured.apps[pkg] ?: Usage())
@@ -372,12 +395,13 @@ internal class ReminderCoordinator(
     private fun safe(top: Top): Boolean {
         if (!unlocked() || Interruptions.inCall(app) || cycle.protected || cycle.interrupted ||
             StrongAlertAudioController.activeTodoIdOrNull() != null) return false
+        if (resumed && !own(top.pkg)) return false
         if (isTransientSystemWindow(top.pkg, top.cls) || unsafeWindow(top.pkg, top.cls)) return false
         if (top.pkg == lastWindow && unsafeWindow(top.pkg, lastClass)) return false
         return own(top.pkg) || !isHardSafetyForeground(top.pkg, top.cls)
     }
 
-    private fun evaluate(top: Top, reason: Occasion) {
+    private fun evaluate(top: Top, occasion: Occasion) {
         if (!safe(top)) return
         val pkg = top.pkg
         lastTop = top
@@ -386,6 +410,12 @@ internal class ReminderCoordinator(
         val perm = owner.readPermissions()
         val at = now.local(ZoneId.systemDefault())
         val round = b.current(now)
+        // Only the original phone prompt can renew on the same foreground. A switch
+        // must evaluate the new app's own rules, not put a phone prompt over it.
+        val reason = if (occasion == Occasion.FOREGROUND && pkg == unlockPassOwnerPkg &&
+            shouldRecheckUnlock(b.prefs, b.data.settings, now, round, b.unlockPassUntil, pkg, top.cls)
+        ) Occasion.RENEW else occasion
+        if (pkg != unlockPassOwnerPkg || now >= b.unlockPassUntil) unlockPassOwnerPkg = null
         val pass = b.passes[pkg]
         val rule = b.prefs.rules[pkg]
         val eligible = !home(pkg) && !own(pkg) && b.prefs.shouldGuardApp(pkg) && app.eligible(pkg)
@@ -400,15 +430,10 @@ internal class ReminderCoordinator(
             perm.overlay, perm.usage, settings.settings.value.unlockBannerEnabled &&
                 now >= b.prefs.pausedUntil && !b.data.settings.peaceActive(now) && round?.resting != true &&
                 b.unlockPassUntil <= now)
-        if (unlockPassOwnerPkg != null && pkg != unlockPassOwnerPkg) {
-            unlockPassOwnerPkg = null
-        }
-        val allowUnlockRenew = shouldScheduleUnlockRenew(b.unlockPassUntil, now, unlockPassOwnerPkg, pkg)
-        val allowGuardedUnlockExpiry = eligible && b.unlockPassUntil > now && gate == null
         val edge = listOfNotNull(
             round?.endsAt,
-            pass?.until,
-            b.unlockPassUntil.takeIf { allowUnlockRenew || allowGuardedUnlockExpiry },
+            guardPassDeadline(now, pkg, pass, b.unlockPassUntil, unlockPassOwnerPkg,
+                guardedAppWaiting = eligible && gate == null),
             b.prefs.pausedUntil,
             b.data.settings.peaceUntil,
             b.prefs.periods.mapNotNull { it.nextChange(at) }.minOrNull(),
@@ -420,14 +445,9 @@ internal class ReminderCoordinator(
             delay(edge - now + 120)
             if (cycle.protected || cycle.awaiting || cycle.interrupted) return@launch
             if (visible?.surface == Surface.APP) dismiss()
-            if (visible != null) return@launch
-            if (allowUnlockRenew && edge == b.unlockPassUntil) {
-                if (unlockPassOwnerPkg == pkg && lastWindow == pkg) plan(Occasion.RENEW, 100)
-            } else if (allowGuardedUnlockExpiry && edge == b.unlockPassUntil) {
-                if (lastWindow == pkg) plan(Occasion.FOREGROUND, 100)
-            } else {
-                plan(Occasion.FOREGROUND, 100)
-            }
+            // lastWindow may be empty or stale even when the app is still in use.
+            // Always verify the live foreground before deciding whether to show a card.
+            if (visible == null) plan(Occasion.FOREGROUND, 100)
         }
         if (decision.surface == Surface.NONE) {
             if (!guarded && reason == Occasion.UNLOCK && meal == null && perm.overlay && round?.resting != true &&
