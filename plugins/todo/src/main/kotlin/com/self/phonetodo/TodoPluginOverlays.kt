@@ -567,7 +567,7 @@ internal fun TodoPluginDialogs(
                 if (initial == null) {
                     plugin.thoughtRepository.addThought(
                         title = title,
-                        content = content,
+                        firstIdea = content,
                         pinned = pinned,
                     )
                 } else {

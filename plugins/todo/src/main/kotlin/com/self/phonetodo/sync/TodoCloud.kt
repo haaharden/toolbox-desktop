@@ -82,7 +82,10 @@ class TodoCloud(
             "仅含已同步的有效明细。旧记录可能缺少时区、撤销或历史，空缺不代表零。时间戳为 Unix 毫秒。\n" + entries.joinToString("\n",transform=::canonical) + "\n")
         if (!habits) return listOf(file("待办","todo.current","当前任务",rows("todos","todos")),
             file("待办","todo.events","逐次完成",rows("todos","completions")),
-            file("待办","todo.ideas","想法",rows("thoughts","thoughts")),file("待办","todo.points","积分流水",rows("rewards","ledger")))
+            file("待办","todo.ideas","想法",rows("thoughts","thoughts").map { topic ->
+                val ideas = topic["ideas"]?.jsonArray.orEmpty().filter { (it.jsonObject["deletedAt"] ?: JsonNull) == JsonNull }
+                JsonObject(topic + ("ideas" to JsonArray(ideas)))
+            }),file("待办","todo.points","积分流水",rows("rewards","ledger")))
         val items = rows("todos","habits")
         val days = items.flatMap { h ->
             val done = h.getValue("completedDates").jsonArray.map { it.jsonPrimitive.content }.toSet()

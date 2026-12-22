@@ -783,22 +783,28 @@ class TodoRepository internal constructor(private val dataDir: File, private val
             if (existing == null || existing.content == trimmed) return@updateData current
             current.copy(
                 memos = current.memos.map { m ->
-                    if (m.id == memoId && m.deletedAt == null) m.copy(content = trimmed, updatedAt = monotonicTs(now, m.effectiveTs())) else m
+                    if (m.id == memoId && m.deletedAt == null) m.copy(content = trimmed, contentAt = null, updatedAt = monotonicTs(now, m.effectiveTs())) else m
                 },
             )
         }
     }
 
+    private fun Memo.withArchiveState(archived: Boolean, now: Long) = copy(
+        archived = archived, archivedAt = if (archived) now else null,
+        contentAt = contentAt ?: updatedAt, updatedAt = monotonicTs(now, effectiveTs()),
+    )
+
     /** Archives a single memo and advances memoLastTidiedAt (synced across devices). */
-    fun archiveMemo(memoId: String, now: Long = System.currentTimeMillis()): Memo? {
+    fun archiveMemo(memoId: String, now: Long = System.currentTimeMillis(), expected: Memo? = null): Memo? {
         var previous: Memo? = null
         updateData { current ->
             val target = current.memos.firstOrNull { it.id == memoId && it.deletedAt == null && !it.archived }
                 ?: return@updateData current
+            if (expected != null && target != expected) return@updateData current
             previous = target
             current.copy(
                 memos = current.memos.map { m ->
-                    if (m.id == memoId) m.copy(archived = true, archivedAt = now, updatedAt = monotonicTs(now, m.effectiveTs())) else m
+                    if (m.id == memoId) m.withArchiveState(true, now) else m
                 },
                 memoLastTidiedAt = maxOf(now, current.memoLastTidiedAt ?: 0L),
             )
@@ -812,7 +818,7 @@ class TodoRepository internal constructor(private val dataDir: File, private val
             current.copy(
                 memos = current.memos.map { m ->
                     if (m.id == memoId && m.deletedAt == null) {
-                        m.copy(archived = false, archivedAt = null, updatedAt = monotonicTs(now, m.effectiveTs()))
+                        m.withArchiveState(false, now)
                     } else {
                         m
                     }
@@ -827,7 +833,7 @@ class TodoRepository internal constructor(private val dataDir: File, private val
             val updated = current.memos.map { m ->
                 if (m.deletedAt == null && !m.archived) {
                     count++
-                    m.copy(archived = true, archivedAt = now, updatedAt = monotonicTs(now, m.effectiveTs()))
+                    m.withArchiveState(true, now)
                 } else {
                     m
                 }

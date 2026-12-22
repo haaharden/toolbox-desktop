@@ -186,6 +186,11 @@ class DriveInteropTest {
             assertNotNull(tasks.addPlan("手机节点", parentId = sub.id, stage = "later"))
             assertEquals("08:30", item.reminder?.time)
             tasks.toggleTodoDone(item.id)
+            val shared = thoughts.data.value.thoughts.single { it.title == "共同主题" }
+            assertEquals("原稿", shared.content)
+            assertEquals("旧想法", shared.ideas.single().content)
+            assertTrue(thoughts.deleteIdea(shared.id, shared.ideas.single().id))
+            assertNotNull(thoughts.saveIdea(shared.id, "手机离线记录"))
             thoughts.addThought("手机发起")
             habits.syncAndExport()
             tasks.toggleHabitCheck(tasks.data.value.habits.single { it.name == "晨读" }.id, "2026-12-01")
@@ -194,7 +199,13 @@ class DriveInteropTest {
             todo.syncAndExport()
             habits.syncAndExport()
         } else {
-            assertEquals("桌面回写", thoughts.data.value.thoughts.single().title)
+            val synced = thoughts.data.value.thoughts
+            assertEquals(2, synced.size)
+            assertTrue(synced.any { it.title == "桌面回写" })
+            val shared = synced.single { it.title == "共同主题" }
+            assertEquals("修订稿", shared.content)
+            assertEquals(listOf("手机离线记录", "电脑离线记录"), shared.activeIdeas().map { it.content }.sorted())
+            assertNotNull(shared.ideas.single { it.content == "旧想法" }.deletedAt)
             val cleared = tasks.data.value.todos.single { it.text == "桌面发起" }
             assertTrue(cleared.done)
             assertEquals(false, cleared.hideable)

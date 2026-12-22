@@ -3,6 +3,7 @@ package com.self.phonetodo.domain
 import com.self.phonetodo.model.THOUGHT_DATA_VERSION
 import com.self.phonetodo.model.Thought
 import com.self.phonetodo.model.ThoughtData
+import com.self.phonetodo.model.ThoughtIdea
 import java.time.Instant
 import java.time.ZoneId
 
@@ -15,6 +16,14 @@ object ThoughtEngine {
     private val recordOrder = syncRecordOrder(Thought.serializer(), Thought::deletedAt) {
         maxOf(it.createdAt, it.updatedAt, it.deletedAt ?: 0L)
     }
+
+    private val ideaOrder = syncRecordOrder(ThoughtIdea.serializer(), ThoughtIdea::deletedAt) {
+        maxOf(it.createdAt, it.updatedAt, it.deletedAt ?: 0L)
+    }
+
+    fun byActivity(thoughts: List<Thought>): List<Thought> =
+        thoughts.sortedWith(compareByDescending<Thought> { it.pinned }.thenByDescending { it.lastActivity() }
+            .thenByDescending { it.createdAt }.thenBy { it.id })
 
     private val DIVIDER_LINE_REGEX = Regex("""^[—\-=·\s]{2,}.*[—\-=·\s]{2,}$""")
 
@@ -139,9 +148,20 @@ object ThoughtEngine {
         remote: ThoughtData,
         nowMs: Long = System.currentTimeMillis(),
     ): ThoughtData {
-        val merged = mergeSyncRecords(
-            local.thoughts, remote.thoughts, Thought::id, Thought::deletedAt, nowMs - TOMBSTONE_TTL_MS, recordOrder,
-        )
+        val cutoff = nowMs - TOMBSTONE_TTL_MS
+        // Resolve draft/metadata without letting a concurrent capture break a tie.
+        val topics = (local.thoughts + remote.thoughts).groupBy { it.id }
+        val merged = topics.values.mapNotNull { versions ->
+            val topic = versions.map { it.copy(ideas = emptyList()) }.maxWith(recordOrder)
+            if (topic.deletedAt != null && topic.deletedAt < cutoff) return@mapNotNull null
+            val ideas = mergeSyncRecords(
+                versions.flatMap { it.ideas }, emptyList(), ThoughtIdea::id, ThoughtIdea::deletedAt, cutoff, ideaOrder,
+            ).sortedWith(compareByDescending<ThoughtIdea> { it.createdAt }.thenBy { it.id })
+            val merged = versions.mergeText(topic, Thought::content, Thought::contentAt, Thought::updatedAt) { content, at ->
+                topic.copy(content = content, contentAt = at)
+            }
+            merged.copy(ideas = ideas)
+        }
         return ThoughtData(version = THOUGHT_DATA_VERSION, thoughts = sortThoughts(merged))
     }
 }

@@ -594,6 +594,9 @@ private fun RenderThoughtPreview(mode: ThemeMode) {
             expandByDefault = true,
             bottomPadding = 92.dp,
             onEditThought = {},
+            onSaveIdea = { _, _, _ -> true },
+            onDeleteIdea = { _, _ -> true },
+            onTransferQuestion = { _, _ -> true },
             onTogglePin = {},
             onCreateNew = {},
         )

@@ -19,6 +19,7 @@ data class Memo(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt,
     val deletedAt: Long? = null,
+    val contentAt: Long? = null,
 )
 
 @Serializable

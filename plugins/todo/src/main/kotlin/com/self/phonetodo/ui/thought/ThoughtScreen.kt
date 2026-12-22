@@ -68,6 +68,8 @@ import androidx.compose.ui.unit.sp
 import com.self.phonetodo.domain.ThoughtEngine
 import com.self.phonetodo.model.Memo
 import com.self.phonetodo.model.Thought
+import com.self.phonetodo.model.ThoughtIdea
+import androidx.compose.material3.FilterChip
 import com.self.phonetodo.ui.components.SubtaskCheckbox
 import com.self.phonetodo.ui.components.TodoPageLayout
 import com.self.phonetodo.ui.components.TodoHaptics
@@ -88,6 +90,9 @@ fun ThoughtScreen(
     onEditThought: (Thought) -> Unit,
     onTogglePin: (Thought) -> Unit,
     onCreateNew: () -> Unit,
+    onSaveIdea: (String, ThoughtIdea?, String) -> Boolean,
+    onDeleteIdea: (String, ThoughtIdea) -> Boolean,
+    onTransferQuestion: (Memo, String?) -> Boolean,
     pendingQuestions: List<Memo> = emptyList(),
     archivedQuestions: List<Memo> = emptyList(),
     onAddQuestion: (String) -> Unit = {},
@@ -101,12 +106,13 @@ fun ThoughtScreen(
     val colors = MaterialTheme.colorScheme
     val studio = LocalStudioColors.current
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    val sorted = remember(thoughts) { ThoughtEngine.sortThoughts(thoughts) }
+    val sorted = remember(thoughts) { ThoughtEngine.byActivity(thoughts) }
     val filtered = remember(sorted, searchQuery) {
         val q = searchQuery.trim()
         if (q.isEmpty()) sorted
         else sorted.filter {
-            it.title.contains(q, ignoreCase = true) || it.content.contains(q, ignoreCase = true)
+            it.title.contains(q, ignoreCase = true) || it.content.contains(q, ignoreCase = true) ||
+                it.ideas.any { idea -> idea.deletedAt == null && idea.content.contains(q, ignoreCase = true) }
         }
     }
     var toggledIds by remember(expandByDefault) { mutableStateOf(setOf<String>()) }
@@ -176,7 +182,7 @@ fun ThoughtScreen(
                                     },
                             ) {
                                 Text(
-                                    text = "写下第一条思考",
+                                    text = "新建第一个主题",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                     color = colors.onPrimary,
@@ -219,7 +225,7 @@ fun ThoughtScreen(
                                 ) {
                                     if (searchQuery.isEmpty()) {
                                         Text(
-                                            text = "搜索思考标题或正文…",
+                                            text = "搜索主题、想法或整理稿…",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = colors.onSurfaceVariant.copy(alpha = 0.72f),
                                             maxLines = 1,
@@ -269,7 +275,7 @@ fun ThoughtScreen(
                             ) {
                                 AddGlyph(creating, null, Modifier.size(17.dp), colors.onPrimary)
                                 Text(
-                                    text = "新建",
+                                    text = "新建主题",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                     color = colors.onPrimary,
@@ -303,6 +309,8 @@ fun ThoughtScreen(
                             thought = thought,
                             expanded = isExpanded(thought.id),
                             nowMillis = nowMillis,
+                            onSaveIdea = { idea, text -> onSaveIdea(thought.id, idea, text) },
+                            onDeleteIdea = { idea -> onDeleteIdea(thought.id, idea) },
                             onToggleExpand = { toggleExpand(thought.id) },
                             onEdit = {
                                 TodoHaptics.tap(view)
@@ -320,6 +328,8 @@ fun ThoughtScreen(
             // Bottom: Pending Questions Section (一条条分开，勾选即归档)
             item(key = "pending_questions_card") {
                 PendingQuestionsCard(
+                    topics = sorted,
+                    onTransfer = onTransferQuestion,
                     pending = pendingQuestions,
                     archived = archivedQuestions,
                     onAdd = onAddQuestion,
@@ -335,6 +345,8 @@ fun ThoughtScreen(
 
 @Composable
 private fun PendingQuestionsCard(
+    topics: List<Thought>,
+    onTransfer: (Memo, String?) -> Boolean,
     pending: List<Memo>,
     archived: List<Memo>,
     onAdd: (String) -> Unit,
@@ -349,6 +361,12 @@ private fun PendingQuestionsCard(
     var draft by rememberSaveable { mutableStateOf("") }
     var showArchived by rememberSaveable { mutableStateOf(false) }
     var editingQuestion by remember { mutableStateOf<Memo?>(null) }
+    var moving by remember { mutableStateOf<Memo?>(null) }
+    moving?.let { question ->
+        TransferQuestionDialog(question, topics, close = { moving = null }) { id ->
+            onTransfer(question, id)
+        }
+    }
 
     fun submit() {
         val clean = draft.trim()
@@ -491,6 +509,7 @@ private fun PendingQuestionsCard(
                                 }
                                 .padding(horizontal = 4.dp, vertical = 6.dp),
                         )
+                        TextButton(onClick = { moving = item }) { Text("转入主题") }
                         IconButton(
                             onClick = {
                                 TodoHaptics.tap(view)
@@ -679,10 +698,28 @@ private fun ThoughtCard(
     expanded: Boolean,
     nowMillis: Long,
     onToggleExpand: () -> Unit,
+    onSaveIdea: (ThoughtIdea?, String) -> Boolean,
+    onDeleteIdea: (ThoughtIdea) -> Boolean,
     onEdit: () -> Unit,
     onTogglePin: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val ideas = remember(thought.ideas) { thought.activeIdeas() }
+    var showDraft by rememberSaveable(thought.id) { mutableStateOf(false) }
+    var capture by rememberSaveable(thought.id) { mutableStateOf("") }
+    var quickAdd by rememberSaveable(thought.id) { mutableStateOf(false) }
+
+    fun saveCapture(): Boolean {
+        if (!onSaveIdea(null, capture)) return false
+        capture = ""
+        quickAdd = false
+        showDraft = false
+        return true
+    }
+
+    if (quickAdd) {
+        IdeaDialog(thought.title, capture, { capture = it }, { quickAdd = false }, { saveCapture() })
+    }
     val parsed = remember(thought.content) { ThoughtEngine.parseStructuredThought(thought.content) }
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
@@ -743,7 +780,7 @@ private fun ThoughtCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Edit,
-                            contentDescription = "编辑思考",
+                            contentDescription = "编辑主题与整理稿",
                             tint = colors.onSurfaceVariant,
                             modifier = Modifier.size(16.dp),
                         )
@@ -763,14 +800,25 @@ private fun ThoughtCard(
                     }
                 }
 
-                if (parsed.sections.isNotEmpty()) {
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = "${parsed.sections.size} 个子主题",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                    )
+                if (!expanded) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            val preview = ideas.firstOrNull()?.content ?: thought.content
+                            if (preview.isNotBlank()) Text(
+                                text = ThoughtEngine.previewLine(preview),
+                                style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${ideas.size} 条想法 · " + formatThoughtMeta(thought.lastActivity(), nowMillis),
+                                style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = { quickAdd = true }) {
+                            Icon(Icons.Rounded.Add, null, modifier = Modifier.size(17.dp))
+                            Text(if (capture.isBlank()) "记想法" else "继续写")
+                        }
+                    }
                 }
             }
 
@@ -788,7 +836,24 @@ private fun ThoughtCard(
                         .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (parsed.sections.isNotEmpty()) {
+                    IdeaComposer(capture, { capture = it }, ::saveCapture)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = !showDraft, onClick = { showDraft = false },
+                            label = { Text("想法记录 ${ideas.size}") },
+                        )
+                        FilterChip(
+                            selected = showDraft, onClick = { showDraft = true },
+                            label = { Text(if (thought.content.isBlank()) "整理稿" else "整理稿 · 有内容") },
+                        )
+                    }
+                    if (!showDraft) {
+                        IdeaStream(ideas, onEdit = { idea, text -> onSaveIdea(idea, text) }, onDelete = onDeleteIdea)
+                    } else if (parsed.sections.isNotEmpty()) {
                         if (parsed.intro.isNotBlank()) {
                             SelectionContainer {
                                 Text(
@@ -852,10 +917,13 @@ private fun ThoughtCard(
                         }
                     } else {
                         Text(
-                            text = "暂无正文",
+                            text = "把成熟的观点整理到这里，原始想法会保留。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.onSurfaceVariant,
                         )
+                    }
+                    if (showDraft) {
+                        TextButton(onClick = onEdit) { Text("编辑整理稿") }
                     }
                 }
             }
@@ -863,7 +931,7 @@ private fun ThoughtCard(
     }
 }
 
-private fun formatThoughtMeta(updatedAt: Long, nowMillis: Long, charCount: Int): String {
+private fun formatThoughtMeta(updatedAt: Long, nowMillis: Long): String {
     val zone = ZoneId.systemDefault()
     val updatedZoned = Instant.ofEpochMilli(updatedAt).atZone(zone)
     val nowZoned = Instant.ofEpochMilli(nowMillis).atZone(zone)
@@ -875,5 +943,5 @@ private fun formatThoughtMeta(updatedAt: Long, nowMillis: Long, charCount: Int):
         else ->
             "${updatedZoned.year}年${updatedZoned.monthValue}月${updatedZoned.dayOfMonth}日"
     }
-    return if (charCount > 0) "更新于 $datePart · $charCount 字" else "更新于 $datePart"
+    return datePart
 }

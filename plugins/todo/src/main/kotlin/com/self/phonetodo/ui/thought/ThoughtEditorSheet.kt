@@ -173,7 +173,7 @@ fun ThoughtEditorSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = if (editingThought == null) "新建思考" else "编辑思考",
+                    text = if (editingThought == null) "新建主题" else "主题与整理稿",
                     style = MaterialTheme.typography.titleLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -283,7 +283,7 @@ fun ThoughtEditorSheet(
                         },
                     )
 
-                    FilterChip(
+                    if (editingThought != null) FilterChip(
                         selected = rawMode,
                         onClick = {
                             TodoHaptics.tick(view)
@@ -302,7 +302,7 @@ fun ThoughtEditorSheet(
                         },
                     )
 
-                    if (rawMode || structured.sections.isEmpty()) {
+                    if (editingThought != null && (rawMode || structured.sections.isEmpty())) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.studioColors.surfaceSubtle,
@@ -353,20 +353,20 @@ fun ThoughtEditorSheet(
                     )
                 }
 
-                if (rawMode) {
+                if (editingThought == null || rawMode) {
                     OutlinedTextField(
                         value = contentValue,
                         onValueChange = { contentValue = it },
                         placeholder = {
                             Text(
-                                text = "在这里展开写下关于这个主题的思考、拆解或阶段结论…",
+                                text = if (editingThought == null) "第一条想法（可选）" else "在这里整理关于这个主题的思考、拆解或阶段结论…",
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         },
                         textStyle = MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp),
                         colors = warmStudioTextFieldColors(),
                         shape = RoundedCornerShape(16.dp),
-                        minLines = 8,
+                        minLines = if (editingThought == null) 3 else 8,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else {
@@ -420,16 +420,15 @@ fun ThoughtEditorSheet(
                         }
                     }
 
-                    if (structured.sections.isEmpty() || structured.intro.isNotBlank()) {
-                        OutlinedTextField(
+                    OutlinedTextField(
                             value = structured.intro,
                             onValueChange = { nextIntro ->
                                 commitStructured(structured.copy(intro = nextIntro))
                             },
-                            label = if (structured.sections.isNotEmpty()) ({ Text("引言 / 概览") }) else null,
+                            label = if (structured.sections.isNotEmpty()) ({ Text("总述") }) else null,
                             placeholder = {
                                 Text(
-                                    text = "自由写下想法，或点击上方「+ 子主题」新增子框…",
+                                    text = "在这里整理观点，或点击上方「+ 子主题」分段…",
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                             },
@@ -438,8 +437,7 @@ fun ThoughtEditorSheet(
                             shape = RoundedCornerShape(14.dp),
                             minLines = if (structured.sections.isEmpty()) 4 else 2,
                             modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
+                    )
 
                     structured.sections.forEachIndexed { idx, sec ->
                         Surface(

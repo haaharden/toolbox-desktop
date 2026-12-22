@@ -7,6 +7,8 @@ import com.self.phonetodo.domain.ThoughtEngine
 import com.self.phonetodo.model.THOUGHT_DATA_VERSION
 import com.self.phonetodo.model.Thought
 import com.self.phonetodo.model.ThoughtData
+import com.self.phonetodo.model.ThoughtIdea
+import com.self.phonetodo.model.Memo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,6 +61,7 @@ class ThoughtRepository internal constructor(private val dataDir: File) {
         content: String = "",
         pinned: Boolean = false,
         nowMs: Long = System.currentTimeMillis(),
+        firstIdea: String = "",
     ): Thought? {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return null
@@ -69,7 +72,9 @@ class ThoughtRepository internal constructor(private val dataDir: File) {
             pinned = pinned,
             createdAt = nowMs,
             updatedAt = nowMs,
-            deletedAt = null,
+            ideas = if (firstIdea.isBlank()) emptyList() else listOf(
+                ThoughtIdea(UUID.randomUUID().toString(), firstIdea.trim(), nowMs),
+            ),
         )
         mutate { cur ->
             cur.copy(thoughts = listOf(created) + cur.thoughts)
@@ -103,12 +108,77 @@ class ThoughtRepository internal constructor(private val dataDir: File) {
                 val draft = edit(existing)
                 if (draft.title.isBlank() && draft.title != existing.title) return@map existing
                 val updated = if (draft == existing) existing
-                else draft.copy(updatedAt = monotonicTs(nowMs, existing.effectiveTs()))
+                else draft.copy(
+                    updatedAt = monotonicTs(nowMs, existing.effectiveTs()),
+                    contentAt = if (draft.content == existing.content) existing.contentAt ?: existing.updatedAt else null,
+                )
                 updated.also { updatedItem = it }
             }
             cur.copy(thoughts = nextList)
         }
         return updatedItem
+    }
+
+    // Only the individual idea's clock advances. The draft may be changing on another device.
+    private fun changeIdeas(thoughtId: String, edit: (List<ThoughtIdea>) -> List<ThoughtIdea>?): Thought? {
+        var result: Thought? = null
+        mutate { cur ->
+            val topic = cur.thoughts.firstOrNull { it.id == thoughtId && it.deletedAt == null } ?: return@mutate cur
+            val next = topic.copy(ideas = edit(topic.ideas) ?: return@mutate cur)
+            result = next
+            cur.copy(thoughts = cur.thoughts.map { if (it.id == thoughtId) next else it })
+        }
+        return result
+    }
+
+    fun saveIdea(
+        thoughtId: String,
+        content: String,
+        ideaId: String? = null,
+        nowMs: Long = System.currentTimeMillis(),
+        expected: ThoughtIdea? = null,
+    ): Thought? {
+        val clean = content.trim()
+        if (clean.isEmpty()) return null
+        return changeIdeas(thoughtId) { ideas ->
+            if (ideaId == null) return@changeIdeas listOf(ThoughtIdea(UUID.randomUUID().toString(), clean, nowMs)) + ideas
+            val old = ideas.firstOrNull { it.id == ideaId && it.deletedAt == null } ?: return@changeIdeas null
+            if (clean == old.content) return@changeIdeas ideas
+            if (expected != null && old != expected) return@changeIdeas null
+            val at = monotonicTs(nowMs, maxOf(old.createdAt, old.updatedAt))
+            ideas.map { if (it.id == ideaId) it.copy(content = clean, updatedAt = at) else it }
+        }
+    }
+
+    fun deleteIdea(thoughtId: String, ideaId: String, nowMs: Long = System.currentTimeMillis(), expected: ThoughtIdea? = null): Boolean =
+        changeIdeas(thoughtId) { ideas ->
+            val old = ideas.firstOrNull { it.id == ideaId && it.deletedAt == null } ?: return@changeIdeas null
+            if (expected != null && old != expected) return@changeIdeas null
+            val at = monotonicTs(nowMs, maxOf(old.createdAt, old.updatedAt))
+            ideas.map { if (it.id == ideaId) it.copy(deletedAt = at, updatedAt = at) else it }
+        } != null
+
+    /** Write first, archive second. Retrying the same memo revision after an interrupted archive is safe. */
+    fun transferQuestion(todos: TodoRepository, question: Memo, thoughtId: String?, nowMs: Long = System.currentTimeMillis()): Thought? {
+        if (question.archived || question.deletedAt != null || question.content.isBlank() ||
+            todos.data.value.memos.none { it == question }) return null
+        val source = "${question.id}:${question.updatedAt}"
+        val idea = ThoughtIdea("idea:$source", question.content.trim(), nowMs)
+        val id = thoughtId ?: "topic:$source"
+        var result: Thought? = null
+        mutate { cur ->
+            val existing = cur.thoughts.firstOrNull { it.id == id }
+            if (existing == null && thoughtId != null || existing?.deletedAt != null) return@mutate cur
+            val topic = existing ?: Thought(id, idea.content.lineSequence().first(), createdAt = nowMs)
+            val previous = topic.ideas.firstOrNull { it.id == idea.id }
+            if (previous?.deletedAt != null) return@mutate cur
+            val next = if (previous != null) topic else topic.copy(ideas = listOf(idea) + topic.ideas)
+            result = next
+            cur.copy(thoughts = if (existing == null) listOf(next) + cur.thoughts
+                else cur.thoughts.map { if (it.id == id) next else it })
+        }
+        if (result == null || todos.archiveMemo(question.id, nowMs, expected = question) == null) return null
+        return result
     }
 
     fun togglePinned(thoughtId: String, nowMs: Long = System.currentTimeMillis()): Thought? {
@@ -118,6 +188,7 @@ class ThoughtRepository internal constructor(private val dataDir: File) {
                 if (existing.id == thoughtId && existing.deletedAt == null) {
                     existing.copy(
                         pinned = !existing.pinned,
+                        contentAt = existing.contentAt ?: existing.updatedAt,
                         updatedAt = monotonicTs(nowMs, existing.effectiveTs()),
                     ).also { updatedItem = it }
                 } else {
@@ -138,7 +209,7 @@ class ThoughtRepository internal constructor(private val dataDir: File) {
             previous = target
             cur.copy(
                 thoughts = cur.thoughts.map { item ->
-                    if (item.id == thoughtId) item.copy(deletedAt = at, updatedAt = at) else item
+                    if (item.id == thoughtId) item.copy(deletedAt = at, updatedAt = at, contentAt = item.contentAt ?: item.updatedAt) else item
                 },
             )
         }
@@ -148,8 +219,11 @@ class ThoughtRepository internal constructor(private val dataDir: File) {
     fun restoreThought(snapshot: Thought, nowMs: Long = System.currentTimeMillis()) {
         mutate { cur ->
             val previous = cur.thoughts.firstOrNull { it.id == snapshot.id }
+            // A sync may already have restored and edited this topic while the undo banner was open.
+            if (previous != null && previous.deletedAt == null) return@mutate cur
             val at = monotonicTs(nowMs, maxOf(snapshot.effectiveTs(), previous?.effectiveTs() ?: 0L))
-            val restored = snapshot.copy(deletedAt = null, updatedAt = at)
+            val latest = previous ?: snapshot
+            val restored = latest.copy(deletedAt = null, updatedAt = at, contentAt = latest.contentAt ?: latest.updatedAt)
             cur.copy(
                 thoughts = if (previous != null) {
                     cur.thoughts.map { if (it.id == snapshot.id) restored else it }

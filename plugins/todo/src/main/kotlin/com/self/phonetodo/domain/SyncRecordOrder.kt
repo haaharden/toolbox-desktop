@@ -27,6 +27,20 @@ internal fun <T> syncRecordOrder(
     .thenBy { deletedAt(it) != null }
     .thenComparator { a, b -> compareSyncPayload(a, b, serializer) }
 
+// Legacy pairs still use record LWW. A metadata-only write preserves the previous text clock.
+internal fun <T> List<T>.mergeText(
+    winner: T,
+    content: (T) -> String,
+    contentAt: (T) -> Long?,
+    updatedAt: (T) -> Long,
+    apply: (String, Long?) -> T,
+): T {
+    if (none { contentAt(it) != null }) return winner
+    fun stamp(item: T) = contentAt(item) ?: updatedAt(item)
+    val latest = maxWith(compareBy<T> { stamp(it) }.thenBy { kotlinx.serialization.json.JsonPrimitive(content(it)).toString() })
+    return apply(content(latest), stamp(latest).takeUnless { it == updatedAt(winner) })
+}
+
 internal fun <T> mergeSyncRecords(
     local: List<T>,
     remote: List<T>,

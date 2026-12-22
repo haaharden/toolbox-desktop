@@ -554,17 +554,23 @@ internal fun createTodoPluginActions(plugin: TodoPlugin): List<PluginAction> = l
             val repo = plugin.requireThoughtRepository()
             val args = runCatching { JSONObject(argsJson.ifBlank { "{}" }) }.getOrDefault(JSONObject())
             val includeContent = args.optBoolean("include_content", true)
-            val list = ThoughtEngine.sortThoughts(repo.data.value.activeThoughts())
+            val list = ThoughtEngine.byActivity(repo.data.value.activeThoughts())
             val arr = JSONArray()
             list.forEach { t ->
+                val ideas = t.activeIdeas()
                 val obj = JSONObject()
                     .put("id", t.id)
                     .put("title", t.title)
                     .put("pinned", t.pinned)
-                    .put("preview", ThoughtEngine.previewLine(t.content))
+                    .put("idea_count", ideas.size)
+                    .put("preview", ThoughtEngine.previewLine(ideas.firstOrNull()?.content ?: t.content))
                     .put("updated_at", t.updatedAt)
                 if (includeContent) {
                     obj.put("content", t.content)
+                    obj.put("ideas", JSONArray(ideas.map { idea ->
+                        JSONObject().put("id", idea.id).put("content", idea.content)
+                            .put("createdAt", idea.createdAt).put("updatedAt", idea.updatedAt)
+                    }))
                 }
                 arr.put(obj)
             }

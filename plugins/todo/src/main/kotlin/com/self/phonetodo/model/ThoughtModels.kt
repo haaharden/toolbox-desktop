@@ -4,10 +4,16 @@ import kotlinx.serialization.Serializable
 
 const val THOUGHT_DATA_VERSION = 1
 
-/**
- * A topic-centered long-form thinking note ("思考").
- * Designed to stay lightweight: a topic title, a collapsible body of prose, and optional pin.
- */
+@Serializable
+data class ThoughtIdea(
+    val id: String,
+    val content: String,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = createdAt,
+    val deletedAt: Long? = null,
+)
+
+/** content is the editable draft. Ideas use their own clocks, not the draft's updatedAt. */
 @Serializable
 data class Thought(
     val id: String,
@@ -17,7 +23,15 @@ data class Thought(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt,
     val deletedAt: Long? = null,
-)
+    val ideas: List<ThoughtIdea> = emptyList(),
+    val contentAt: Long? = null,
+) {
+    fun activeIdeas(): List<ThoughtIdea> = ideas.filter { it.deletedAt == null }
+        .sortedWith(compareByDescending<ThoughtIdea> { it.createdAt }.thenBy { it.id })
+    fun lastActivity(): Long = ideas.fold(updatedAt) { latest, idea ->
+        if (idea.deletedAt == null) maxOf(latest, idea.updatedAt, idea.createdAt) else latest
+    }
+}
 
 @Serializable
 data class ThoughtData(

@@ -45,7 +45,7 @@ class CanonicalReplayTests {
     fun windowsCanonicalFixture_isByteExactAndAllPointEventsReplayIdempotently() {
         val syncBytes = Files.readAllBytes(Path.of("contract/sync-contract.md"))
         assertEquals(
-            "AD40507D6E8A51736F683718A3E80B1012EFECCFB0D3A903C1E1242C29AE7D56",
+            "3D15B1AC68F9DC77B18289A977E27FB75B066E41E61FBEA58D9185280A29F64A",
             sha256(syncBytes),
         )
         assertFalse(syncBytes.contains(13.toByte()))

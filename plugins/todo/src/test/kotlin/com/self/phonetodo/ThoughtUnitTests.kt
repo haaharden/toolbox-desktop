@@ -1,6 +1,7 @@
 package com.self.phonetodo
 
 import com.self.phonetodo.data.ThoughtRepository
+import com.self.phonetodo.data.TodoRepository
 import com.self.phonetodo.domain.ThoughtEngine
 import com.self.phonetodo.model.Thought
 import com.self.phonetodo.model.ThoughtData
@@ -88,6 +89,65 @@ class ThoughtUnitTests {
         assertNull(byId["t3"])
         assertEquals("仅云端新增", byId["t4"]?.title)
         assertEquals(2, merged.activeThoughts().size)
+    }
+
+    @Test
+    fun ideasPersistIndependentlyOfDraftAndRejectStaleEdits() {
+        val dir = Files.createTempDirectory("thought-ideas").toFile()
+        try {
+            val repo = ThoughtRepository(dir)
+            val topic = repo.addThought("主题", "## 子主题", nowMs = 100L, firstIdea = "起点")!!
+            assertNull(repo.saveIdea(topic.id, "  "))
+            val captured = repo.saveIdea(topic.id, "  随记  ", nowMs = 200L)!!
+            val idea = captured.activeIdeas().first()
+            assertEquals("随记", idea.content)
+            assertEquals(topic.updatedAt, captured.updatedAt)
+            assertEquals(200L, captured.lastActivity())
+            val updated = repo.saveIdea(topic.id, "修改", idea.id, 150L, idea)!!.activeIdeas().first()
+            assertEquals(201L, updated.updatedAt)
+            assertNull(repo.saveIdea(topic.id, "过期编辑", idea.id, 300L, idea))
+            assertFalse(repo.deleteIdea(topic.id, idea.id, 300L, idea))
+            assertTrue(repo.deleteIdea(topic.id, idea.id, 150L, updated))
+            assertNull(repo.saveIdea(topic.id, "恢复", idea.id))
+            val snapshot = repo.deleteThought(topic.id, 250L)!!
+            assertNull(repo.saveIdea(topic.id, "已删除"))
+            repo.restoreThought(snapshot, 300L)
+            repo.updateThought(topic.id, "主题", "## 新稿", false, 350L)
+            repo.restoreThought(snapshot, 400L)
+            val persisted = ThoughtRepository(dir).data.value.activeThoughts().single()
+            assertEquals("## 新稿", persisted.content)
+            assertEquals(202L, persisted.ideas.single { it.id == idea.id }.deletedAt)
+            assertEquals("起点", persisted.activeIdeas().single().content)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun transferArchivesOnlyTheSavedQuestionRevision() {
+        val dir = Files.createTempDirectory("thought-transfer").toFile()
+        try {
+            val repo = ThoughtRepository(dir)
+            val todos = TodoRepository(dir)
+            val initial = todos.addMemo("原问题")!!
+            todos.updateMemo(initial.id, "第一个问题\n详情")
+            assertNull(repo.transferQuestion(todos, initial, null))
+            val question = todos.data.value.memos.single()
+            assertNull(repo.transferQuestion(todos, question, "missing"))
+            assertFalse(todos.data.value.memos.single().archived)
+            val topic = repo.transferQuestion(todos, question, null)!!
+            assertEquals("第一个问题", topic.title)
+            assertEquals("", topic.content)
+            assertEquals(question.content, topic.activeIdeas().single().content)
+            assertEquals("idea:${question.id}:${question.updatedAt}", topic.ideas.single().id)
+            assertNull(repo.transferQuestion(todos, question, null))
+            val second = todos.addMemo("补充问题")!!
+            assertEquals(2, repo.transferQuestion(todos, second, topic.id)!!.activeIdeas().size)
+            assertTrue(TodoRepository(dir).data.value.memos.all { it.archived })
+            assertEquals(2, ThoughtRepository(dir).data.value.activeThoughts().single().activeIdeas().size)
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test

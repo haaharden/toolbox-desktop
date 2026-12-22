@@ -251,6 +251,20 @@ internal fun TodoPluginRoot(
         }
     }
 
+    fun saveIdea(write: () -> Thought?): Boolean {
+        val topic = runCatching(write).getOrNull()
+        if (topic == null) {
+            Toast.makeText(activity, "未能保存，请检查内容是否已变更后重试", Toast.LENGTH_SHORT).show()
+            return false
+        }
+        // Once the idea is durable, a separate points write must not ask the user to submit it again.
+        runCatching {
+            plugin.reflectionCoordinator.saveDailyThought(todayKey, "推进《${topic.title.trim().take(24)}》", "yes")
+            noteScoreChange()
+        }.onFailure { Toast.makeText(activity, "想法已保存，暂时无法记分", Toast.LENGTH_SHORT).show() }
+        return true
+    }
+
     fun triggerManualRule(rule: RewardRule) {
         coordinator.triggerManualRule(rule, todayKey).onSuccess { outcome ->
             noteScoreChange()
@@ -845,7 +859,11 @@ internal fun TodoPluginRoot(
                                 val todayThoughtTitles = remember(activeThoughts, todoData.memos, todayKey) {
                                     val fromThoughts = activeThoughts.filter {
                                         PlannerEngine.todayDayKey(it.updatedAt) == todayKey ||
-                                            PlannerEngine.todayDayKey(it.createdAt) == todayKey
+                                            PlannerEngine.todayDayKey(it.createdAt) == todayKey ||
+                                            it.ideas.any { idea ->
+                                                idea.deletedAt == null && (PlannerEngine.todayDayKey(idea.createdAt) == todayKey ||
+                                                    PlannerEngine.todayDayKey(idea.updatedAt) == todayKey)
+                                            }
                                     }.mapNotNull { it.title.trim().takeIf(String::isNotEmpty) }
                                     val fromMemos = todoData.memos.filter { memo ->
                                         memo.deletedAt == null && (
@@ -955,6 +973,23 @@ internal fun TodoPluginRoot(
                                             expandByDefault = settings.thoughtsExpandByDefault,
                                             bottomPadding = pageBottomPadding,
                                             onEditThought = { editingThought = it; showThoughtEditor = true },
+                                            onSaveIdea = { topicId, idea, content ->
+                                                saveIdea { plugin.thoughtRepository.saveIdea(topicId, content, idea?.id, expected = idea) }
+                                            },
+                                            onDeleteIdea = { topicId, idea ->
+                                                runCatching {
+                                                    plugin.thoughtRepository.deleteIdea(topicId, idea.id, expected = idea)
+                                                }.getOrDefault(false).also { ok ->
+                                                    if (!ok) Toast.makeText(activity, "删除失败，请检查想法是否已变更", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            onTransferQuestion = { question, topicId ->
+                                                saveIdea {
+                                                    plugin.thoughtRepository.transferQuestion(plugin.todoRepository, question, topicId)
+                                                }.also { ok ->
+                                                    if (ok) Toast.makeText(activity, "已转入主题，原问题已归档", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
                                             onTogglePin = { item ->
                                                 plugin.thoughtRepository.togglePinned(item.id)
                                                 plugin.reflectionCoordinator.saveDailyThought(

@@ -114,7 +114,12 @@ object SyncMerger {
                 entries.maxWith(compareBy({ it.revokedAt ?: 0 }, { it.time }, { it.zone }, { it.text }))
             },
             habits = habits,
-            memos = mergeSyncRecords(left.memos, right.memos, Memo::id, Memo::deletedAt, cutoff, memoOrder)
+            memos = (left.memos + right.memos).groupBy(Memo::id).values.map { versions ->
+                val memo = versions.maxWith(memoOrder)
+                versions.mergeText(memo, Memo::content, Memo::contentAt, Memo::updatedAt) { content, at ->
+                    memo.copy(content = content, contentAt = at)
+                }
+            }.filter { (it.deletedAt ?: Long.MAX_VALUE) >= cutoff }
                 .sortedWith(compareByDescending(Memo::createdAt).thenBy(Memo::id)),
             memoLastTidiedAt = listOfNotNull(left.memoLastTidiedAt, right.memoLastTidiedAt).maxOrNull(),
             plans = (left.plans + right.plans).groupBy(Plan::id).values.map(::mergePlan)
