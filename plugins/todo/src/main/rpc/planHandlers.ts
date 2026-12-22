@@ -23,7 +23,7 @@ export function planHandlers(service: TodoService) {
         keepPath: p.keepPath === undefined ? false : boolean(p.keepPath),
         parentId: p.parentId == null ? null : string(p.parentId),
         beforeId: p.beforeId == null ? null : string(p.beforeId),
-      }, now)
+      }, now, mode() === 'all')
       if (!undo) return null
       const token = randomUUID()
       lastMove = { token, undo, mode: mode() }
@@ -63,7 +63,8 @@ export function planHandlers(service: TodoService) {
         const targetParent = typeof parentId === 'string' ? parentId : null
         const group = patch.planGroup === 'personal' || targetParent && personalPlans(data.plans).has(targetParent) ? 'personal' : 'company'
         const periodKind = patch.stage === 'later' || patch.stage === 'next' || p.themeStage === 'later' ? 'later' : 'now'
-        const leading = nextLeadingOrder(planColumn(data.plans, periodKind, group).filter(row => row.parentId === targetParent))
+        const scope = periodKind === 'later' && !targetParent && mode() === 'all' ? 'all' : group
+        const leading = nextLeadingOrder(planColumn(data.plans, periodKind, scope).filter(row => row.parentId === targetParent))
         if (leading !== undefined) patch.sortOrder = Math.max(-2147483648, leading)
         if (!patch.stage && p.themeStage === 'later') {
           const base = { parentId: targetParent, sortOrder: patch.sortOrder ?? null, updatedAt: now }

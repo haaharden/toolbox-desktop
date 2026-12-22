@@ -29,8 +29,7 @@ export const planContentTime = (row: Plan) =>
 
 // Decode the legacy theme convention before filtering. A hidden or missing ancestor
 // is never added to another group's column just to complete a path.
-function columns(plans: Plan[], group: PlanGroup) {
-  const personal = personalPlans(plans)
+function columns(plans: Plan[], group: PlanGroup, personal = personalPlans(plans)) {
   const rows = plans.filter(p => current(p) && personal.has(p.id) === (group === 'personal'))
   const parents = new Set(rows.map(p => p.parentId))
   const themes = new Set(rows.filter(p => !p.stage &&
@@ -69,25 +68,37 @@ function columns(plans: Plan[], group: PlanGroup) {
   }
 }
 
-export function planColumn(plans: Plan[], stage: Period, group: PlanGroup) {
-  return columns(plans, group)(stage)
+// Merge only after projection: the two scopes share sibling order, not ancestry.
+export function planColumn(plans: Plan[], stage: Period, group: PlanGroup | 'all') {
+  if (group !== 'all') return columns(plans, group)(stage)
+  const personal = personalPlans(plans)
+  return [...columns(plans, 'company', personal)(stage), ...columns(plans, 'personal', personal)(stage)].sort(order)
 }
 
 type Location = Pick<Plan, 'parentId' | 'sortOrder' | 'stage'>
-type Delta = { id: string; key: Slot; before: Placement; after: Placement } |
-  { id: string; key: 'task'; before: Location; after: Location }
-export type PlanMoveUndo = { group: PlanGroup; changes: Delta[] }
+type Delta = { id: string; group: PlanGroup } & (
+  { key: Slot; before: Placement; after: Placement } |
+  { key: 'task'; before: Location; after: Location }
+)
+export type PlanMoveUndo = { changes: Delta[] }
 const taskLocation = ({ parentId, stage, sortOrder }: Plan): Location => ({ parentId, stage, sortOrder })
 const same = (a: Location, b: Location) => a.parentId === b.parentId && a.stage === b.stage && a.sortOrder === b.sortOrder
 const samePlace = (a: Placement, b: Placement) =>
   a.parentId === b.parentId && a.active === b.active && a.sortOrder === b.sortOrder
 
-function prepare(plans: Plan[], move: PlanMove) {
+function prepare(plans: Plan[], move: PlanMove, allGroups: boolean) {
   const { from, to, group, id, keepPath, beforeId, parentId = null } = move
   if (keepPath && (from === to || parentId != null || beforeId != null)) return
-  const column = columns(plans, group)
+  const personal = personalPlans(plans)
+  const column = columns(plans, group, personal)
   const source = column(from)
-  const target = from === to ? source : column(to)
+  // An explicit Future root insertion can use any visible root as an anchor.
+  // Moving into a parent or keeping a path still stays within the source scope.
+  let target = from === to ? source : column(to)
+  if (allGroups && to === 'later' && !keepPath && parentId === null) {
+    const other = columns(plans, group === 'company' ? 'personal' : 'company', personal)(to)
+    target = [...target, ...other.filter(p => p.parentId === null)].sort(order)
+  }
   const src = new Map(source.map(p => [p.id, p]))
   const dest = new Map(target.map(p => [p.id, p]))
   const raw = new Map(plans.map(p => [p.id, p]))
@@ -105,16 +116,18 @@ function prepare(plans: Plan[], move: PlanMove) {
   for (const key of branch) for (const child of children.get(key) ?? []) branch.add(child)
   if (parentId && branch.has(parentId) || beforeId && branch.has(beforeId)) return
 
+  // Rebalancing adjacent sort keys may also touch roots in the other scope.
+  const groupOf = (id: string): PlanGroup => personal.has(id) ? 'personal' : 'company'
   const changes: Delta[] = []
   const place = (p: Plan, key: Slot, patch: Partial<Placement>) => {
     const before = position(raw.get(p.id)!, key)
     const after = { ...before, ...patch }
-    if (!samePlace(before, after)) changes.push({ id: p.id, key, before, after })
+    if (!samePlace(before, after)) changes.push({ id: p.id, group: groupOf(p.id), key, before, after })
   }
   const task = (p: Plan, patch: Partial<Location>) => {
     const before = taskLocation(raw.get(p.id)!)
     const after = { ...before, ...patch }
-    if (!same(before, after)) changes.push({ id: p.id, key: 'task', before, after })
+    if (!same(before, after)) changes.push({ id: p.id, group: groupOf(p.id), key: 'task', before, after })
   }
   const parent = keepPath ? (dest.get(id) ?? root).parentId : parentId
   const orders = new Map<string, number>()
@@ -172,7 +185,7 @@ function prepare(plans: Plan[], move: PlanMove) {
     if (p.parentId && !dest.has(p.parentId) && !branch.has(p.parentId)) needed.add(p.parentId)
   }
   if (!changes.length || !validLinks(raw, changes, false)) return
-  return { count: Math.max(1, count), changes, group }
+  return { count: Math.max(1, count), changes }
 }
 
 // Validate the final graph, including links through collapsed / inactive themes.
@@ -199,9 +212,10 @@ function validLinks(raw: Map<string, Plan>, changes: Delta[], undo: boolean) {
   return true
 }
 
-export const planMoveCount = (plans: Plan[], move: PlanMove) => prepare(plans, move)?.count ?? 0
+// The renderer can preview all roots in its already-filtered snapshot.
+export const planMoveCount = (plans: Plan[], move: PlanMove) => prepare(plans, move, true)?.count ?? 0
 
-function apply(raw: Map<string, Plan>, changes: Delta[], now: number, undo: boolean, group: PlanGroup) {
+function apply(raw: Map<string, Plan>, changes: Delta[], now: number, undo: boolean) {
   const touched = new Set<string>()
   for (const change of changes) {
     const p = raw.get(change.id)!
@@ -212,7 +226,7 @@ function apply(raw: Map<string, Plan>, changes: Delta[], now: number, undo: bool
     }
     if (change.key === 'task') {
       Object.assign(p, undo ? change.before : change.after)
-      if (group === 'personal' && change.before.parentId !== change.after.parentId) p.planGroup = 'personal'
+      if (change.group === 'personal' && change.before.parentId !== change.after.parentId) p.planGroup = 'personal'
       if (p.sortOrder === undefined) delete p.sortOrder
       p.movedAt = p.updatedAt
     } else {
@@ -221,11 +235,11 @@ function apply(raw: Map<string, Plan>, changes: Delta[], now: number, undo: bool
   }
 }
 
-export function movePlan(plans: Plan[], move: PlanMove, now: number) {
-  const result = prepare(plans, move)
+export function movePlan(plans: Plan[], move: PlanMove, now: number, allGroups = true) {
+  const result = prepare(plans, move, allGroups)
   if (!result) return null
   const raw = new Map(plans.map(p => [p.id, p]))
-  apply(raw, result.changes, now, false, result.group)
+  apply(raw, result.changes, now, false)
   return result
 }
 
@@ -234,16 +248,16 @@ export function undoPlanMove(plans: Plan[], undo: PlanMoveUndo, now: number) {
   const personal = personalPlans(plans)
   for (const change of undo.changes) {
     const p = raw.get(change.id)
-    if (!p || !current(p) || personal.has(p.id) !== (undo.group === 'personal')) return false
+    if (!p || !current(p) || personal.has(p.id) !== (change.group === 'personal')) return false
     if (change.key === 'task' ? !same(change.after, p) : !samePlace(change.after, position(p, change.key))) return false
     const parent = change.before.parentId
     if (parent && parent !== change.after.parentId) {
       const row = raw.get(parent)
-      if (!row || !current(row) || row.stage || personal.has(parent) !== (undo.group === 'personal')) return false
+      if (!row || !current(row) || row.stage || personal.has(parent) !== (change.group === 'personal')) return false
     }
   }
   if (!validLinks(raw, undo.changes, true)) return false
-  apply(raw, undo.changes, now, true, undo.group)
+  apply(raw, undo.changes, now, true)
   return true
 }
 

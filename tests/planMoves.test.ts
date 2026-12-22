@@ -64,6 +64,27 @@ describe('period-specific placement of a single plan graph', () => {
     expect(later()).toEqual(before)
   })
 
+  it('sorts Future roots together and undoes a mixed-scope rebalance without reclassifying them', () => {
+    const plans = [
+      row('a', null, 'later', { sortOrder: 0 }),
+      row('b', null, 'next', { sortOrder: 1, planGroup: 'personal' }),
+      row('c', null, 'later', { sortOrder: 2 }),
+      row('d', null, null, { planGroup: 'personal' }), row('e', 'd', 'later'),
+    ]
+    const roots = () => planColumn(plans, 'later', 'all').filter(p => !p.parentId).map(p => p.id)
+    const request = move('c', { from: 'later', keepPath: false, beforeId: 'b' })
+    expect(roots()).toEqual(['a', 'b', 'c', 'd'])
+    expect(movePlan(plans, { ...request, parentId: 'd', beforeId: null }, 4)).toBeNull()
+    expect(planMoveCount(plans, request)).toBe(1)
+    const undo = movePlan(plans, request, 5)!
+    expect(roots()).toEqual(['a', 'c', 'b', 'd'])
+    expect(find(plans, 'b')).toMatchObject({ stage: 'next', planGroup: 'personal', sortOrder: 2048 })
+    expect(column(plans, 'later').map(p => p.id)).toEqual(['a', 'c'])
+    expect(undoPlanMove(plans, undo, 6)).toBe(true)
+    expect(roots()).toEqual(['a', 'b', 'c', 'd'])
+    expect(find(plans, 'b')).toMatchObject({ stage: 'next', planGroup: 'personal', sortOrder: 1 })
+  })
+
   it('rejects descendants, cross-group, stale anchors and self atomically', () => {
     const plans = nested()
     const before = structuredClone(plans)

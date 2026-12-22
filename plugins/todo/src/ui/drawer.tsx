@@ -118,6 +118,7 @@ function PlanDetail({ plan, plans, period, placement, call, onClose, allowGroup 
   const isRoot = theme && !initialParent
   const isSubTheme = theme && !!initialParent
   const inheritsPersonal = theme && !!initial.parentId && personal.has(initial.parentId)
+  const showGroup = allowGroup && !inheritsPersonal && (theme ? period : planPeriod(stage)) !== 'later'
   const to = planPeriod(stage) ?? period
   const removeSafely = () => call('deletePlan', { id: plan.id, preserveChildren: theme })
   return <Detail title={isRoot ? '主题详情' : isSubTheme ? '子主题详情' : '规划详情'} onClose={onClose} remove={removeSafely}
@@ -153,7 +154,7 @@ function PlanDetail({ plan, plans, period, placement, call, onClose, allowGroup 
       if (Object.keys(patch).length) await call('savePlan', { id: plan.id, ...patch })
     }}>
     <TextField label="标题" name="title" value={initial.title} required />
-    {allowGroup && !inheritsPersonal && <div className="flex gap-1.5" role="group" aria-label="规划分组">
+    {showGroup && <div className="flex gap-1.5" role="group" aria-label="规划分组">
       {(['company', 'personal'] as const).map(value =>
         <Button key={value} tone={group === value ? 'primary' : 'neutral'} aria-pressed={group === value}
           data-plan-group-option={value} className="!min-h-7 !px-3 !py-1 !text-[12px]" onClick={() => {

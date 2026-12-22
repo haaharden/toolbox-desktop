@@ -100,7 +100,8 @@ export async function todoSmoke() {
     assert(widths.every(({ excess }) => excess === 0), JSON.stringify(widths))
   }
 
-  window.setSize(1280, 760)
+  // Keep both stacked periods out of the drag auto-scroll zones for precise drop tests.
+  window.setSize(1280, gestures ? 900 : 760)
   await wait('[data-desk-todo]')
   await painted()
 
@@ -128,6 +129,8 @@ export async function todoSmoke() {
   const focus = '[data-period-focus=now]'
   const editor = '[data-focus-editor]'
   const savedFocus = '每周安排两次散步 —— 日落前出门'
+  const futureSection = '[data-plan-period=later]'
+  const addedFuture = futureSection + ' [data-plan-title][title="核对下期交付日"]'
   async function noMainline() {
     const forbidden = /主线|最重要的一件事|检查主线隔离|两次散步|日落前出门|编辑中草稿|未来备注/
     assert(!forbidden.test(await evaluate<string>('document.body.innerHTML')))
@@ -156,6 +159,8 @@ export async function todoSmoke() {
     await wait('[data-plans-view]')
     if (mode === 'work') await noMainline()
     else await checkFocus(savedFocus)
+    if (mode === 'life') assert(await evaluate('!' + query(addedFuture)))
+    else await wait(addedFuture)
     await click('[data-domain=tasks]')
     if (mode === 'work') {
       assert.deepEqual(await evaluate('document.body.innerHTML.match(/.{0,30}(相机测试项|旅行|SIBO|反思|腹部咕噜声|快速记分|计分测试项|当前余额).{0,30}/g)'), null)
@@ -412,10 +417,44 @@ export async function todoSmoke() {
   await click('[data-domain="plans"]')
   await wait('[data-plan-group="personal"] [data-plan-id="' + privatePlan.id + '"]')
   assert.equal(await evaluate('document.querySelectorAll("[data-plan-period]").length'), 2)
-  assert.equal(await evaluate('document.querySelectorAll("[data-plan-stage=later][data-plan-id] input[type=checkbox]").length'), 1)
+  // Future is one unlabelled tree with one set of root actions.
+  assert.equal(await evaluate(query(futureSection) + '.querySelectorAll("[data-plan-root=start]").length'), 1)
+  assert.doesNotMatch(await evaluate<string>(query(futureSection) + '.innerText'), /公司|个人/)
+  // Both legacy "next" and "later" company plans, plus the personal one.
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll("[data-plan-stage=later][data-plan-id]:has(input[type=checkbox])")]
+    .map(row => [row.dataset.planGroup, row.querySelector("[data-plan-title]").title]).sort()`),
+    [['company', '指南测试项'], ['company', '远期测试项'], ['personal', '旅行远期测试项']])
   assert(await evaluate('Math.abs(document.querySelector("[data-plan-period=now]").offsetWidth - document.querySelector("[data-plan-period=later]").offsetWidth) < 4'))
   assert(await evaluate('document.querySelector("[data-plan-period=now]").getBoundingClientRect().top < document.querySelector("[data-plan-period=later]").getBoundingClientRect().top'))
   await wait('[data-plan-draft-pool]')
+  await assertNoOverflow()
+
+  const clickByLabel = async (container: string, label: string) => {
+    const target = '[...' + query(container) + '.querySelectorAll("button")].find(b => b.textContent.trim() === ' + JSON.stringify(label) + ')'
+    await until('!!' + target)
+    await evaluate(target + '.click()')
+  }
+  const dialog = 'dialog[open]'
+  await clickByLabel('[data-plans-view] > header', '管理主题')
+  await wait(dialog)
+  await clickByLabel(dialog, '未来')
+  await wait('dialog[open] [title="旅行测试主题"]')
+  await wait('dialog[open] [title="交付测试主题"]')
+  assert.doesNotMatch(await evaluate<string>(query(dialog) + '.innerText'), /公司|个人/)
+  await click('dialog[open] [aria-label="关闭"]')
+  await until('!' + query(dialog))
+
+  await clickByLabel('[data-plans-view] > header', '规划')
+  await wait('[data-select-trigger=planGroup]')
+  await click('[data-select-trigger=stage]')
+  await click('[data-select-popover=stage] [data-value=later]')
+  await until('!' + query('[data-select-trigger=planGroup]'))
+  await fill('dialog[open] input[name=title]', '旅行准备清单')
+  await click('dialog[open] [data-plan-parent-picker] [aria-haspopup=tree]')
+  await wait('[data-plan-choice] button[title="交付测试主题"]')
+  await click('[data-plan-choice] button[title="旅行测试主题"]')
+  await click('dialog[open] button[type=submit]')
+  await wait(futureSection + ' [data-plan-group=personal] [data-plan-title][title="旅行准备清单"]')
   await assertNoOverflow()
   await click(focus + ' button')
   await fill(editor, testFocus)
@@ -465,8 +504,15 @@ export async function todoSmoke() {
   await todoRpc('configure', { tasksFolded: true })
   await wait('[data-mode=work][aria-checked=true]')
   await noMainline()
+  assert(!await evaluate('document.body.innerText.includes("旅行准备清单")'))
+  await click(futureSection + ' [data-plan-root=start] [data-plan-add=plan]')
+  const futureInput = futureSection + ' input[placeholder]'
+  await fill(futureInput, '核对下期交付日')
+  await evaluate(query(futureInput) + '.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true}))')
+  await wait(addedFuture)
   await click('[data-mode=both]')
   await checkFocus(testFocus)
+  await wait(addedFuture)
   assert(!await evaluate('!!document.querySelector("[data-focus-editor]")'))
   await click('[data-domain="tasks"]')
   const fold = '[data-mode=work]'

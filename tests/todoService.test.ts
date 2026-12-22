@@ -101,6 +101,24 @@ it('persists scoped branch moves alongside a command-line JSON edit, and guards 
   } finally { await svc.stop() }
 })
 
+it('uses only visible Future roots for insertion, including anchors from the other scope in All', async () => {
+  let tick = now
+  await withService(async (svc, rpc) => {
+    const work = await rpc.savePlan({ title: 'Work', stage: 'later' })
+    const hidden = await rpc.savePlan({ title: 'Private', themeStage: 'later', planGroup: 'personal' })
+    const request = { id: work.id, from: 'later', to: 'later', group: 'company', parentId: null, beforeId: hidden.id }
+    await rpc.configure({ tasksFolded: true })
+    expect(await rpc.movePlan(request)).toBeNull()
+    expect(svc.snapshot().docs.todos.plans.find(p => p.id === hidden.id)).toEqual(hidden)
+    await rpc.configure({ tasksFolded: false })
+    const roots = () => planColumn(svc.snapshot().docs.todos.plans, 'later', 'all').map(p => p.id)
+    expect(roots()).toEqual([hidden.id, work.id])
+    expect(await rpc.movePlan(request)).toBeTruthy()
+    const added = await rpc.savePlan({ title: 'New private root', stage: 'later', planGroup: 'personal' })
+    expect(roots()).toEqual([added.id, work.id, hidden.id])
+  }, () => tick++)
+})
+
 it('uses the moved hierarchy for completion and lifts children through each period when removing a theme', async () => {
   await withService(async (svc, rpc) => {
     const a = await rpc.savePlan({ title: 'A' })

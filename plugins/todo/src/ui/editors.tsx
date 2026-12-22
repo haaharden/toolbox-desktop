@@ -4,6 +4,7 @@ import { dayKey, defaultTodoReminder, reminderDisplay } from '../dates'
 import { live } from '../model'
 import type { Habit, Snapshot, Todo } from '../model'
 import { PlanParentPicker } from './PlanParentPicker'
+import { futureRootGroup } from './planColumns'
 import { personalPlans, type PlanGroup } from '../contracts/visibility'
 import { EditorDialog, Field, FieldGroup, formCheck, formNumber, formOptional, formText, errorText,
   Options, pointFeedback, recurrenceLabels, signedNumber, TextField, weekdayLabels } from './shared'
@@ -206,17 +207,23 @@ function PlanPlacementFields({ state, itemId, parent, stage, theme }: {
   const [group, setGroup] = useState<PlanGroup>(state.settings.lifeOnly || personal.has(itemId ?? parent) ? 'personal' : 'company')
   const [parentId, setParentId] = useState(parent)
   const [period, setPeriod] = useState(stage === 'next' ? 'later' : stage)
+  const allParents = period === 'later' && !itemId
+  const chooseParent = (id: string) => {
+    setParentId(id)
+    if (allParents && id) setGroup(personal.has(id) ? 'personal' : 'company')
+  }
   return <>
     <div className="flex min-w-0 flex-wrap items-center gap-3">
       {!theme && <div className="min-w-0 flex-1"><FieldGroup label="所属时期">{labelId => <Select aria-labelledby={labelId} name="stage" value={period}
         options={[{ value: 'now', label: '当前' }, { value: 'later', label: '未来' }, { value: '', label: '未挂树（草稿池）' }]}
         onChange={e => setPeriod(e.target.value)} />}</FieldGroup></div>}
-      {!state.settings.tasksFolded && !state.settings.lifeOnly ? <div className="min-w-0 flex-1"><FieldGroup label="规划分组">{labelId => <Select aria-labelledby={labelId} name="planGroup" value={group}
+      {period !== 'later' && !state.settings.tasksFolded && !state.settings.lifeOnly ? <div className="min-w-0 flex-1"><FieldGroup label="规划分组">{labelId => <Select aria-labelledby={labelId} name="planGroup" value={group}
         options={[{ value: 'company', label: '公司' }, { value: 'personal', label: '个人' }]}
-        onChange={e => { setGroup(e.target.value as PlanGroup); setParentId('') }} />}</FieldGroup></div> : <input type="hidden" name="planGroup" value={group} />}
+        onChange={e => { setGroup(e.target.value as PlanGroup); setParentId('') }} />}</FieldGroup></div>
+        : <input type="hidden" name="planGroup" value={allParents && !parentId ? futureRootGroup(state.settings) : group} />}
     </div>
-    {(!theme || parent) && <PlanParentPicker key={group} {...{ plans, group, theme }} stage={period === 'later' ? 'later' : 'now'}
-      excludeId={itemId} value={parentId} onChange={setParentId} />}
+    {(!theme || parent) && <PlanParentPicker key={group} plans={plans} theme={theme} group={allParents ? 'all' : group}
+      stage={period === 'later' ? 'later' : 'now'} excludeId={itemId} value={parentId} onChange={chooseParent} />}
   </>
 }
 

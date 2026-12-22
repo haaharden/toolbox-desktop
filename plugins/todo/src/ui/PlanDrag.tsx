@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { planMoveCount, type PlanMove } from '../contracts/planMoves'
 import type { PlanGroup } from '../contracts/visibility'
 import type { Plan } from '../model'
-import { periodLabel, type Columns } from './planColumns'
+import { columnFor, periodLabel, type Columns } from './planColumns'
 import type { StageId } from './planTree'
 
 type Source = { id: string; group: PlanGroup; from: StageId | 'draft' }
@@ -29,15 +29,15 @@ function sourceOf(target: EventTarget | null): Source | undefined {
 // sibling list, so the line after an open heading clears its entire subtree.
 function destination({ id, from, group }: Source, hit: Element, y: number, actions: Actions, validate: (move: PlanMove) => number) {
   const targetGroup = hit.closest<HTMLElement>('[data-plan-group]')?.dataset.planGroup
-  if (targetGroup && targetGroup !== group) return
   if (hit.closest('[data-plan-draft-pool]')) {
-    if (from === 'draft' || !actions.columns[from].find(c => c.group === group)?.byId.get(id)?.stage) return
+    if (targetGroup && targetGroup !== group) return
+    if (from === 'draft' || !columnFor(actions.columns, from, group)?.byId.get(id)?.stage) return
     return { label: '移回草稿池', commit: () => actions.draft(id, null) }
   }
   const section = hit.closest<HTMLElement>('[data-plan-period]')
   const to = section?.dataset.planPeriod
   if (!section || (to !== 'now' && to !== 'later')) return
-  const column = actions.columns[to].find(c => c.group === group)
+  const column = columnFor(actions.columns, to, group)
   if (!column) return
   const row = hit.closest<HTMLElement>('[data-plan-id]')
   const target = row && column.byId.get(row.dataset.planId!)
@@ -72,6 +72,10 @@ function destination({ id, from, group }: Source, hit: Element, y: number, actio
   } else {
     if (from === to || hit.closest('[data-plan-children], [data-period-focus], form')) return
     marker = section.querySelector('[data-plan-header]')
+  }
+  if (targetGroup && targetGroup !== group) {
+    if (to !== 'later') return
+    if (parentId !== null) return { label: '无法移到此处 · 会改变可见范围' }
   }
   const suffix = parentId === undefined ? '保留归属' : parentId === null ? '顶层' : column.byId.get(parentId)?.title
   const place = '移至' + periodLabel[to]
@@ -189,7 +193,7 @@ export function PlanDrag({ board, ...actions }: Actions & { board: RefObject<HTM
       if (!press || press.pointerId !== event.pointerId) return
       const result = source && over(event.clientX, event.clientY)
       clear()
-      result?.commit()
+      result?.commit?.()
     }
     function suppress(event: MouseEvent) {
       if (!blockClick || !event.detail) return
@@ -214,7 +218,7 @@ export function PlanDrag({ board, ...actions }: Actions & { board: RefObject<HTM
       const result = over(event.clientX, event.clientY, event.target as Element)
       if (event.type === 'drop') {
         clear()
-        result?.commit()
+        result?.commit?.()
       }
     }
     const controller = new AbortController()

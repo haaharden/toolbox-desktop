@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { BrowserWindow } from 'electron'
-import type { Plan, Snapshot } from '../../plugins/todo/src/model'
+import { live, type Plan, type Snapshot } from '../../plugins/todo/src/model'
 import { planColumn } from '../../plugins/todo/src/contracts/planMoves'
 
 type Stage = 'now' | 'later'
@@ -146,17 +146,40 @@ export async function planGestures(h: Harness) {
   await until(q('[data-period-focus=now]') + '.innerText.includes("校对两册样张")')
   await wait(row(first))
 
-  // Future is now a single personal section shown below the current section.
-  // Keep the smoke assertion aligned with that product shape instead of using
-  // the former right-hand company column as a drag target.
-  if (await evaluate('document.querySelector("[data-plan-period=later] [data-plan-group=company]") === null')) {
-    await wait('[data-period-focus=future]')
-    assert.equal(await evaluate('document.querySelectorAll("[data-period-focus]").length'), 2)
-    assert(await evaluate('document.querySelector("[data-plan-period=now]").getBoundingClientRect().top < document.querySelector("[data-plan-period=later]").getBoundingClientRect().top'))
-    console.log('Future | unified personal section below current and company mode hidden')
-    cdp.detach()
-    return
-  }
+  await wait('[data-period-focus=future]')
+  assert.equal(await evaluate('document.querySelectorAll("[data-period-focus]").length'), 2)
+  assert(await evaluate('document.querySelector("[data-plan-period=now]").getBoundingClientRect().top < document.querySelector("[data-plan-period=later]").getBoundingClientRect().top'))
+
+  // Android can create a root plan without an explicit planGroup. It belongs
+  // to the company projection, even when there are no other future plans.
+  const future = await save('核对再版日期', { stage: 'later', weight: 'secondary' })
+  await placed(future, 'later', null)
+  await wait(row(future, 'later'))
+  await unique(row(future, 'later'))
+  await absent(row(future))
+
+  // One root list: a private theme can sit on either side of an ungrouped
+  // plan. Pinning in Future is position-only and can be undone.
+  await click('[data-plan-period=later] [data-plan-root=start] [data-plan-add=theme]')
+  await wait('[data-plan-period=later] input[placeholder]')
+  await type('湖边周末')
+  await key('Enter')
+  await wait('[data-plan-title][title="湖边周末"]')
+  const weekend = (await plans()).find(p => p.title === '湖边周末')!
+  const themeRow = row(weekend.id, 'later', 'personal')
+  const firstRoot = (selector: string) => until(q('[data-plan-stage=later]') + ' === ' + q(selector))
+  await wait(themeRow)
+  await firstRoot(themeRow)
+  await drag(row(future, 'later'), themeRow, 'top', () => insertion(themeRow))
+  await firstRoot(row(future, 'later'))
+  await hover(themeRow)
+  await click(themeRow + ' button[aria-label="置顶"]')
+  await firstRoot(themeRow)
+  assert.equal((await plans()).find(p => p.id === weekend.id)?.pinned, weekend.pinned)
+  await key('z')
+  await firstRoot(row(future, 'later'))
+  await todoRpc('deletePlan', { id: weekend.id })
+  await todoRpc('deletePlan', { id: future })
 
   await absent('[data-plan-id][data-plan-stage=later]')
   await drag(row(first), header('later'), undefined, () => preview('保留归属'))
@@ -169,7 +192,7 @@ export async function planGestures(h: Harness) {
   await wait(row(first))
   await absent(row(first, 'later'))
   await absent(row(atlas, 'later'))
-  await drag(row(review), '[data-plan-period=later] [data-plan-group=company] [data-plan-root=start]', undefined, async () => {
+  await drag(row(review), '[data-plan-period=later] [data-plan-root=start]', undefined, async () => {
     await preview('顶层')
     await wait('[data-plan-insertion]')
   })
@@ -260,7 +283,7 @@ export async function planGestures(h: Harness) {
   await drag(disclosure(row(atlas)), row(nested), undefined, rejected)
   await drag(row(first) + ' input[type=checkbox]', personalNow(trail), undefined, rejected)
   await drag(row(first), personalNow(trail), undefined, rejected)
-  await drag(personalNow(walk), row(other, 'later'), undefined, rejected)
+  await drag(personalNow(walk), row(other, 'later'), undefined, () => preview('会改变可见范围'))
   await drag(row(first), header('later'), undefined, async () => {
     await preview('保留归属')
     await key('Escape')
@@ -431,6 +454,12 @@ export async function planGestures(h: Harness) {
     await click('[data-ui-drawer] button[form][type=submit]')
     await absent('[data-ui-drawer]')
   }
+  await openPicker(personalLater(sunset))
+  await absent('[data-plan-group-option]')
+  await wait(choice(trail) + '[aria-selected=true]')
+  await key('Escape')
+  await key('Escape')
+  await absent('[data-ui-drawer]')
   await openPicker(row(first))
   await wait(choice(atlas) + '[aria-expanded=true]')
   await wait(choice(review) + '[aria-selected=true]')
@@ -493,7 +522,7 @@ export async function planGestures(h: Harness) {
     const filtered = await plans()
     assert.doesNotMatch(JSON.stringify(filtered), forbidden)
     for (const stage of ['now', 'later'] as const) {
-      const count = filtered.filter(p => p.stage && (p.stage === 'now') === (stage === 'now')).length
+      const count = filtered.filter(p => live(p) && p.status !== 'archived' && p.stage && (p.stage === 'now') === (stage === 'now')).length
       assert.equal(await evaluate(q(header(stage)) + '.innerText.match(/\\d+/)?.[0]'), String(count))
     }
     await key('z')

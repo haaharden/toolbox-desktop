@@ -7,7 +7,7 @@ import type { PlanMove } from '../contracts/planMoves'
 import { settle, sortByOrder } from './dnd'
 import { Icon } from './icons'
 import { PlanDrag } from './PlanDrag'
-import { branchKey, indexColumn, otherStage, periodLabel, type Columns, type PlanColumn } from './planColumns'
+import { branchKey, columnFor, futureRootGroup, indexColumn, otherStage, periodLabel, type Columns, type PlanColumn } from './planColumns'
 import type { StageId } from './planTree'
 import { PointBadge } from './shared'
 import type { OpenDrawer, ViewProps } from './shared'
@@ -99,14 +99,15 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
     state.settings.lifeOnly ? ['personal'] : ['company', 'personal'], [state.settings.tasksFolded, state.settings.lifeOnly])
   const columns = useMemo<Columns>(() => ({
     now: groups.map(group => indexColumn(plans, 'now', group)),
-    later: groups.map(group => indexColumn(plans, 'later', group)),
+    later: indexColumn(plans, 'later'),
   }), [plans, groups])
   const byId = useMemo(() => new Map(plans.map(p => [p.id, p])), [plans])
   const personal = useMemo(() => personalPlans(plans), [plans])
   const groupOf = (row: Plan): PlanGroup => personal.has(row.id) ? 'personal' : 'company'
   const nowPlans = columns.now.flatMap(c => c.tasks)
+  const laterPlans = columns.later.tasks
   const unmounted = useMemo(() => {
-    const mounted = new Set([...columns.now, ...columns.later].flatMap(c => c.rows.map(p => p.id)))
+    const mounted = new Set([...columns.now, columns.later].flatMap(c => c.rows.map(p => p.id)))
     return sortByOrder(plans.filter(p => live(p) && p.status !== 'archived' && !p.stage && p.weight && !mounted.has(p.id)
       && groups.includes(personal.has(p.id) ? 'personal' : 'company')))
   }, [columns, plans, groups, personal])
@@ -148,7 +149,7 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
 
 
   function expand(stage: StageId, group: PlanGroup, id: string) {
-    const path = columns[stage].find(c => c.group === group)?.path(id) ?? []
+    const path = columnFor(columns, stage, group)?.path(id) ?? []
     setCollapsed(prev => {
       const next = { ...prev }
       for (const key of path) next[branchKey(stage, group, key)] = false
@@ -185,12 +186,15 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
   async function pinTheme(theme: Plan, column: PlanColumn) {
     const roots = column.children.get(null) ?? []
     try {
-      for (const row of roots) {
-        if (!row.stage && row.pinned && row.id !== theme.id) await call('savePlan', { id: row.id, pinned: false })
+      // The legacy pinned flag also affects Current. Future uses its own order only.
+      if (column.stage === 'now') {
+        for (const row of roots) {
+          if (!row.stage && row.pinned && row.id !== theme.id) await call('savePlan', { id: row.id, pinned: false })
+        }
+        await call('savePlan', { id: theme.id, pinned: true })
       }
-      await call('savePlan', { id: theme.id, pinned: true })
       if (roots[0]?.id !== theme.id) {
-        move({ id: theme.id, from: column.stage, to: column.stage, group: column.group, parentId: null, beforeId: roots[0]?.id })
+        move({ id: theme.id, from: column.stage, to: column.stage, group: groupOf(theme), parentId: null, beforeId: roots[0]?.id })
       } else toast?.('已置顶主题')
     } catch { /* RPC wrapper shows error */ }
   }
@@ -218,7 +222,8 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
   }
 
   function inline(column: PlanColumn, parentId: string | null) {
-    if (!inlineAdd || inlineAdd.parentId !== parentId || inlineAdd.stage !== column.stage || inlineAdd.group !== column.group) return null
+    if (!inlineAdd || inlineAdd.parentId !== parentId || inlineAdd.stage !== column.stage) return null
+    if (column.group && inlineAdd.group !== column.group) return null
     const label = inlineAdd.mode === 'theme' ? '主题' : inlineAdd.mode === 'subtheme' ? '子主题' : '规划'
     return <InlineQuickAdd key={inlineAdd.mode} placeholder={parentId
       ? '在「' + byId.get(parentId)?.title + '」下新增' + label + '…'
@@ -247,7 +252,8 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
     state.docs.todos.stageFocus.guardrails.find(line => line.startsWith('next:'))?.slice('next:'.length).trim() || ''
 
   function renderRow(item: Plan, column: PlanColumn, depth: number, inheritedColor?: string): ReactNode {
-    const { stage, group } = column
+    const { stage } = column
+    const group = groupOf(item)
     const id = item.id
     const rail = stage === 'later'
     const other = otherStage(stage)
@@ -297,22 +303,22 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
               <span className="size-[7px] rounded-full" style={{ backgroundColor: dot }} />
             </button>
             {!rail && <button type="button" className={smallAction} onClick={() => sendToToday(id)}>发今日</button>}
-            {!(stage === 'now' && group === 'company') && <button type="button" className={smallAction} onClick={() => move({ id, from: stage, to: other, group, keepPath: true })}>
+            <button type="button" className={smallAction} onClick={() => move({ id, from: stage, to: other, group, keepPath: true })}>
               {rail ? '← 当前' : '未来'}
-            </button>}
+            </button>
           </div>
         </div>
       </div>
     }
 
-    const shared = columns[other].some(c => c.group === group && c.byId.has(id))
+    const shared = columnFor(columns, other, group)?.byId.has(id)
     const add = (mode: 'plan' | 'subtheme') => {
       expand(stage, group, id)
       setInlineAdd({ mode, stage, group, parentId: id })
     }
     const children = column.children.get(id) ?? []
     const creating = !manageThemesOpen && inline(column, id)
-    const pinned = depth === 0 && item.pinned && column.children.get(null)?.[0]?.id === id
+    const pinned = depth === 0 && (rail || item.pinned) && column.children.get(null)?.[0]?.id === id
     return <div key={id} {...(depth ? { 'data-subtheme-group': id } : { 'data-theme-group': id })}
       data-branch-depth={depth} className={'tb-branch-group ' + branchClass}>
       <div {...attrs}
@@ -328,7 +334,7 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
             (depth ? 'text-[12.5px] font-medium' : 'text-[13px] font-semibold')}>
           {item.title}
         </button>
-        {!depth && <Icon name="pin" filled={pinned} className={pinned ? 'size-3 text-[var(--tb-warm)]' : 'absolute invisible size-3'} />}
+        {!depth && !rail && <Icon name="pin" filled={pinned} className={pinned ? 'size-3 text-[var(--tb-warm)]' : 'absolute invisible size-3'} />}
         <span className="shrink-0 px-0.5 text-[11px] tabular-nums text-[var(--tb-muted)]">{column.counts.get(id) ?? 0}</span>
         <div data-plan-tools className={tools}>
           {shared && <button type="button" data-plan-jump={other} title={'定位到' + periodLabel[other] + '的同一主题'}
@@ -357,21 +363,28 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
     </div>
   }
 
-  function renderGroup(column: PlanColumn, showGroupLabel = true) {
+  function renderColumn(column: PlanColumn) {
     const { stage, group } = column
     const roots = column.children.get(null) ?? []
     const creating = !manageThemesOpen && inline(column, null)
-    return <div key={group} data-plan-group={group} className="min-w-0">
-      {showGroupLabel && <div data-plan-root="start" className="flex min-h-6 min-w-0 items-center gap-1.5">
-        <span className="text-[12.5px] font-semibold text-[var(--tb-muted)]">{group === 'personal' ? '个人' : '公司'}</span>
-        <span aria-hidden className="h-px flex-1 bg-[var(--tb-border)]" />
-        <button type="button" className={smallAction} onClick={() => setInlineAdd({ mode: 'theme', stage, group, parentId: null })}>+ 主题</button>
-        <button type="button" className={smallAction} onClick={() => setInlineAdd({ mode: 'plan', stage, group, parentId: null })}>+ 记一条</button>
-      </div>}
+    const add = (mode: 'plan' | 'theme') => setInlineAdd({ mode, stage, group: group ?? futureRootGroup(state.settings), parentId: null })
+    return <div key={group ?? stage} data-plan-group={group} className="min-w-0">
+      <div className={'flex min-w-0 items-center gap-2 ' + (group ? '' : 'mb-2')}>
+        {!group && header(stage, column.tasks.length)}
+        <div data-plan-root="start" className="flex min-h-6 min-w-0 flex-1 items-center justify-end gap-1.5">
+          {group && <>
+            <span className="text-[12.5px] font-semibold text-[var(--tb-muted)]">{group === 'personal' ? '个人' : '公司'}</span>
+            <span aria-hidden className="h-px flex-1 bg-[var(--tb-border)]" />
+          </>}
+          <button type="button" data-plan-add="theme" className={smallAction} onClick={() => add('theme')}>+ 主题</button>
+          <button type="button" data-plan-add="plan" className={smallAction} onClick={() => add('plan')}>+ 记一条</button>
+        </div>
+      </div>
       {creating}
       {roots.map(item => renderRow(item, column, 0))}
       <div data-plan-root="end" className={'flex min-h-4 items-center text-[11px] text-[var(--tb-muted)] ' +
-        (group === 'company' ? 'group-data-[plan-dragging=company]/board:opacity-100' : 'group-data-[plan-dragging=personal]/board:opacity-100') +
+        (!group ? 'group-data-[plan-dragging]/board:opacity-100' :
+          group === 'company' ? 'group-data-[plan-dragging=company]/board:opacity-100' : 'group-data-[plan-dragging=personal]/board:opacity-100') +
         (roots.length || creating ? ' opacity-0' : '')}>
         {roots.length || creating ? '移到顶层' : '空 · 可拖入顶层'}
       </div>
@@ -385,12 +398,13 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
     <span className="text-[11px] font-normal tabular-nums text-[var(--tb-subtle)]">{count}</span>
   </h2>
 
-  const manager = columns[managerStage].find(c => c.group === managerGroup) ?? columns[managerStage][0]!
+  const manager = columnFor(columns, managerStage, managerGroup) ?? columns.now[0]!
   function manage(parentId: string | null, depth: number): ReactNode {
     const themes = manager.children.get(parentId)?.filter(p => !p.stage) ?? []
     return themes.map(theme => {
       const { id } = theme
-      const { stage, group } = manager
+      const { stage } = manager
+      const group = groupOf(theme)
       return <div key={id} className="min-w-0">
         <div className="flex min-h-8 min-w-0 items-center gap-1 border-0 border-b border-solid border-[var(--tb-border)]"
           style={{ paddingInlineStart: 'min(' + depth * 14 + 'px,25%)' }}>
@@ -398,7 +412,7 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
           <span className="min-w-0 flex-1 truncate text-[12.5px] text-[var(--tb-text)]" title={theme.title}>{theme.title}</span>
           <span className="shrink-0 text-[11px] text-[var(--tb-muted)]">{manager.counts.get(id) ?? 0} 项</span>
           {!depth && <button type="button" className={smallAction} onClick={() => void pinTheme(theme, manager)}>
-            {theme.pinned && manager.children.get(null)?.[0]?.id === id ? '已置顶' : '置顶'}
+            {(stage === 'later' || theme.pinned) && manager.children.get(null)?.[0]?.id === id ? '已置顶' : '置顶'}
           </button>}
           <button type="button" className={smallAction} onClick={() => setInlineAdd({ mode: 'subtheme', stage, group, parentId: id })}>+子主题</button>
           <button type="button" className={smallAction} onClick={() => {
@@ -413,9 +427,7 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
     })
   }
   const undoneNow = nowPlans.filter(p => !planDone(p)).length
-  const futureColumn = columns.later.find(column => column.group === 'personal')
-  const visibleLaterPlans = state.settings.tasksFolded ? [] : futureColumn?.tasks ?? []
-  const undoneLater = visibleLaterPlans.filter(p => !planDone(p)).length
+  const undoneLater = laterPlans.filter(p => !planDone(p)).length
 
   function focusCard(kind: 'now' | 'future') {
     const isFuture = kind === 'future'
@@ -496,14 +508,13 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
           {focusCard('future')}
         </div>}
         <div className={'grid min-w-0 gap-4 ' + (columns.now.length > 1 ? '@min-[540px]/workspace:grid-cols-2' : '')}>
-          {columns.now.map(column => renderGroup(column))}
+          {columns.now.map(renderColumn)}
         </div>
       </section>
-      {!state.settings.tasksFolded && futureColumn && <section data-plan-period="later"
+      <section data-plan-period="later"
         className="tb-branch-rail grid min-h-[180px] min-w-0 content-start gap-2 border-0 border-t border-solid border-[var(--tb-border)] pt-4 pb-3">
-        {header('later', visibleLaterPlans.length)}
-        {renderGroup(futureColumn, false)}
-      </section>}
+        {renderColumn(columns.later)}
+      </section>
     </div>
 
     <footer data-plan-draft-pool className="grid min-w-0 gap-2 border-0 border-t border-solid border-[var(--tb-border)] pt-2.5">
@@ -548,7 +559,7 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
           {(['now', 'later'] as const).map(stage => <Button key={stage} tone={stage === managerStage ? 'primary' : 'quiet'}
             onClick={() => setManagerStage(stage)}>{periodLabel[stage]}</Button>)}
           <span className="flex-1" />
-          {groups.map(group => <Button key={group} tone={group === manager.group ? 'primary' : 'quiet'}
+          {managerStage === 'now' && groups.map(group => <Button key={group} tone={group === manager.group ? 'primary' : 'quiet'}
             onClick={() => setManagerGroup(group)}>{group === 'personal' ? '个人' : '公司'}</Button>)}
         </div>
         <form onSubmit={e => {
@@ -556,7 +567,7 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
           const clean = managerThemeName.trim()
           if (!clean) return
           setManagerThemeName('')
-          void commitInlineAdd({ mode: 'theme', stage: manager.stage, group: manager.group, parentId: null }, clean)
+          void commitInlineAdd({ mode: 'theme', stage: manager.stage, group: manager.group ?? futureRootGroup(state.settings), parentId: null }, clean)
         }} className="flex items-center gap-2">
           <Input value={managerThemeName} placeholder="输入新主题名称…" aria-label="新建主题名称"
             onChange={e => setManagerThemeName(e.currentTarget.value)} className="min-w-0 flex-1 !py-1.5 !text-[13px]" />

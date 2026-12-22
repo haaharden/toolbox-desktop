@@ -8,7 +8,7 @@ import type { StageId } from './planTree'
 
 type Choice = { id: string; title: string; ancestors: string[]; path: string; children: boolean }
 
-function parentChoices(plans: Plan[], group: PlanGroup, stage: StageId, excludeId?: string, theme?: boolean) {
+function parentChoices(plans: Plan[], group: PlanGroup | 'all', stage: StageId, excludeId?: string, theme?: boolean) {
   // A task can also establish a path through themes that only exist in the
   // opposite column. Always prefer this column's position for a shared theme.
   const rows = new Map<string, Plan>()
@@ -41,7 +41,7 @@ const normalize = (value: string) => value.trim().normalize('NFKC').toLocaleLowe
 
 export function PlanParentPicker({ plans, group, stage, excludeId, theme, value, onChange }: {
   plans: Plan[]
-  group: PlanGroup
+  group: PlanGroup | 'all'
   stage: StageId
   excludeId?: string
   theme?: boolean
@@ -160,7 +160,9 @@ export function PlanParentPicker({ plans, group, stage, excludeId, theme, value,
           </div>
         })}
       </div>
-      {!entries.length && <span className="px-2 py-1 text-[12px] text-[var(--tb-muted)]">未找到主题</span>}
+      {!entries.length && <span className="px-2 py-1 text-[12px] text-[var(--tb-muted)]">
+        {stage === 'later' && group !== 'all' ? '未找到主题。只能移到可见范围相同的主题下。' : '未找到主题'}
+      </span>}
     </div>}
   </div>
 }

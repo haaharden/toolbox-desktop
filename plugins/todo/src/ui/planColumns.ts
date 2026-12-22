@@ -1,16 +1,18 @@
-import type { Plan } from '../model'
+import type { Plan, Snapshot } from '../model'
 import { planColumn } from '../contracts/planMoves'
 import type { PlanGroup } from '../contracts/visibility'
 import type { StageId } from './planTree'
 
+// Future used to be private. New roots must not appear in Work by accident.
+export const futureRootGroup = (settings: Snapshot['settings']): PlanGroup => settings.tasksFolded ? 'company' : 'personal'
 export const periodLabel = { now: '当前', later: '未来' }
 export const otherStage = (stage: StageId) => stage === 'now' ? 'later' : 'now'
 export const branchKey = (stage: StageId, group: PlanGroup, id: string) => stage + ':' + group + ':' + id
 
 // The projection supplies mixed sibling order and prunes inaccessible paths.
 // Never rebuild paths from raw parentId, even when the same theme is in both columns.
-export function indexColumn(plans: Plan[], stage: StageId, group: PlanGroup) {
-  const rows = planColumn(plans, stage, group)
+export function indexColumn(plans: Plan[], stage: StageId, group?: PlanGroup) {
+  const rows = planColumn(plans, stage, group ?? 'all')
   const byId = new Map(rows.map(row => [row.id, row]))
   const children = new Map<string | null, Plan[]>()
   const counts = new Map<string, number>()
@@ -34,4 +36,8 @@ export function indexColumn(plans: Plan[], stage: StageId, group: PlanGroup) {
 }
 
 export type PlanColumn = ReturnType<typeof indexColumn>
-export type Columns = Record<StageId, PlanColumn[]>
+export type Columns = { now: PlanColumn[]; later: PlanColumn }
+
+export function columnFor(columns: Columns, stage: StageId, group: PlanGroup) {
+  return stage === 'later' ? columns.later : columns.now.find(c => c.group === group)
+}
