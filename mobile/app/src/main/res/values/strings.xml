@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Toolbox Next</string>
+    <string name="local_recovery">本机恢复中心</string>
+</resources>
