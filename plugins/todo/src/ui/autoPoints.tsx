@@ -10,6 +10,7 @@ import {
   type PointsRules,
   type RewardRule,
 } from '../model'
+import { usageTierDefaults, usageTierLabel, type UsageMetricKind } from '../contracts/phoneUsageTiers'
 import { Icon } from './icons'
 import { errorText, quiet } from './shared'
 import type { Call } from './shared'
@@ -86,8 +87,6 @@ const RULE_NAMES: Record<RuleRowId, string> = {
   focusReturn: '分心后回到任务',
 }
 
-type UsageMetricKind = 'unlocks_under' | 'screen_minutes_under'
-
 interface UsageTierDraft {
   key: string
   id?: string
@@ -105,10 +104,6 @@ let nextTierDraftSeq = 0
 function makeTierDraftKey(): string {
   nextTierDraftSeq += 1
   return `usage-tier-${nextTierDraftSeq}`
-}
-
-function usageTierLabel(metric: UsageMetricKind, threshold: number): string {
-  return metric === 'unlocks_under' ? `全天解锁 ≤ ${threshold} 次` : `屏幕时长 ≤ ${threshold} 分钟`
 }
 
 function extractUsageTiers(rules: readonly RewardRule[], metric: UsageMetricKind): UsageTierDraft[] {
@@ -133,10 +128,7 @@ function extractUsageTiers(rules: readonly RewardRule[], metric: UsageMetricKind
 }
 
 function defaultUsageTiers(metric: UsageMetricKind): UsageTierDraft[] {
-  const presets = metric === 'unlocks_under'
-    ? [{ threshold: 25, points: 30 }, { threshold: 40, points: 15 }]
-    : [{ threshold: 120, points: 30 }, { threshold: 210, points: 15 }]
-  return presets.map(preset => ({
+  return usageTierDefaults[metric].tiers.map(preset => ({
     key: makeTierDraftKey(),
     enabled: true,
     threshold: String(preset.threshold),
@@ -323,7 +315,7 @@ export function UnifiedPointsRulesCard({
     }
     const validateTiers = (tiers: readonly UsageTierDraft[], metric: UsageMetricKind): string | null => {
       const seen = new Set<number>()
-      const maxThreshold = metric === 'unlocks_under' ? 10000 : 1440
+      const { maxThreshold } = usageTierDefaults[metric]
       const label = metric === 'unlocks_under' ? '打开手机次数' : '手机使用时间'
       for (const tier of tiers) {
         const th = parseWhole(tier.threshold)
@@ -476,10 +468,10 @@ export function UnifiedPointsRulesCard({
     const setter = metric === 'unlocks_under' ? setUnlockTiers : setScreenTiers
     setter(prev => {
       const last = prev[prev.length - 1]
-      const lastTh = last ? (parseWhole(last.threshold) ?? (metric === 'unlocks_under' ? 25 : 120)) : 0
-      const step = metric === 'unlocks_under' ? 15 : 60
-      const nextTh = last ? Math.min(metric === 'unlocks_under' ? 10000 : 1440, lastTh + step) : (metric === 'unlocks_under' ? 25 : 120)
-      const nextPts = last ? Math.max(5, (parseWhole(last.points) ?? 20) - 10) : 30
+      const { step, maxThreshold, tiers } = usageTierDefaults[metric]
+      const first = tiers[0]!
+      const nextTh = last ? Math.min(maxThreshold, (parseWhole(last.threshold) ?? first.threshold) + step) : first.threshold
+      const nextPts = last ? Math.max(5, (parseWhole(last.points) ?? 20) - 10) : first.points
       return [
         ...prev,
         {
@@ -691,7 +683,7 @@ export function UnifiedPointsRulesCard({
                       const expanded = metric === 'unlocks_under' ? unlockTiersOpen : screenTiersOpen
                       const toggleOpen = () => metric === 'unlocks_under' ? setUnlockTiersOpen(v => !v) : setScreenTiersOpen(v => !v)
                       const unit = metric === 'unlocks_under' ? '次' : '分钟'
-                      const maxVal = metric === 'unlocks_under' ? 10000 : 1440
+                      const maxVal = usageTierDefaults[metric].maxThreshold
                       const primary = tiers[0]
                       return (
                         <>
@@ -787,7 +779,7 @@ export function UnifiedPointsRulesCard({
                     const metric: UsageMetricKind = id === 'phoneUnlocks' ? 'unlocks_under' : 'screen_minutes_under'
                     const tiers = metric === 'unlocks_under' ? unlockTiers : screenTiers
                     const unit = metric === 'unlocks_under' ? '次' : '分钟'
-                    const maxVal = metric === 'unlocks_under' ? 10000 : 1440
+                    const maxVal = usageTierDefaults[metric].maxThreshold
                     return (
                       <div
                         data-usage-tiers-panel={metric}

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { computeWeeklyExerciseProgress, weekMondayOf } from '../contracts/dailyCheckins'
 import { addDays, dayKey, isoWeekKey, isoWeekStart } from '../dates'
 import { mealLabels, type Meal } from '../meals/shared'
+import { defaultPhoneUsageRules } from '../contracts/phoneUsageTiers'
 import { normalizePointsRuleKey } from '../contracts/pointsRules'
 import { DEFAULT_EXERCISE_TIERS, defaultPointsRules, documents, effectiveExerciseScoring, effectiveFitnessGoal, effectiveMealReward, focusSettings, ledgerEntry, live, normalizeExerciseTiers, normalizeSettledFitnessWeeks, pointsRules } from '../model'
 import type { Documents, FitnessGoalConfig, Habit, LedgerEntry, Plan, PointsRules, RewardRule, Settings, Todo } from '../model'
@@ -40,10 +41,7 @@ export function defaultRewardData(): Rewards {
       { id: 'rule_manual_start', name: '克服拖延启动 5 分钟', points: 10, triggerKind: 'manual_action', dailyLimit: null, iconKey: 'bolt', createdAt: 2 },
       { id: 'rule_manual_exercise', name: '运动 / 活动身体', points: 20, triggerKind: 'manual_action', dailyLimit: null, iconKey: 'fitness', createdAt: 3 },
       { id: 'rule_manual_putdown', name: '按时放下手机', points: 15, triggerKind: 'manual_action', dailyLimit: null, iconKey: 'phone', createdAt: 4 },
-      { id: 'rule_usage_unlocks_25', name: '全天解锁 ≤ 25 次', points: 30, triggerKind: 'phone_usage', iconKey: 'phone', usageMetric: 'unlocks_under', maxUnlocks: 25, createdAt: 31 },
-      { id: 'rule_usage_unlocks_40', name: '全天解锁 ≤ 40 次', points: 15, triggerKind: 'phone_usage', iconKey: 'phone', usageMetric: 'unlocks_under', maxUnlocks: 40, createdAt: 32 },
-      { id: 'rule_usage_screen_120', name: '屏幕时长 ≤ 120 分钟', points: 30, triggerKind: 'phone_usage', iconKey: 'timer', usageMetric: 'screen_minutes_under', maxScreenMinutes: 120, createdAt: 33 },
-      { id: 'rule_usage_screen_210', name: '屏幕时长 ≤ 210 分钟', points: 15, triggerKind: 'phone_usage', iconKey: 'timer', usageMetric: 'screen_minutes_under', maxScreenMinutes: 210, createdAt: 34 },
+      ...defaultPhoneUsageRules(),
     ],
     rewards: items.map((fields, index) => ({ ...fields, createdAt: 1 + index })),
     pointsRules: defaultPointsRules(),
