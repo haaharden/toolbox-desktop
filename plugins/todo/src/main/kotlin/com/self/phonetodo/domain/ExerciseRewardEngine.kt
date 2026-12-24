@@ -74,56 +74,31 @@ object ExerciseRewardEngine {
         val created = mutableListOf<RewardLedgerEntry>()
         var ledger = data.ledger
 
-        if (goal.effectiveDailyRateEnabled() && cleanTotal > 0) {
-            val unitMin = goal.effectiveDailyUnitMinutes()
-            val unitPts = goal.effectiveDailyUnitPoints()
-            val units = cleanTotal / unitMin
-            val target = units * unitPts
-            if (units > 0 && target > 0) {
-                val already = ledger
-                    .filter {
-                        it.revokedAt == null &&
-                            it.sourceKey?.startsWith("exercise-day:$dayKey:") == true &&
-                            it.sourceKey != "exercise-day:$dayKey:anaerobic"
-                    }
-                    .sumOf { it.pointsDelta }
-                val delta = (target - already).coerceAtLeast(0)
-                val source = "exercise-day:$dayKey:rate:${units * unitMin}"
-                if (delta > 0 && ledger.none { it.sourceKey == source && it.revokedAt == null }) {
-                    val entry = RewardLedgerEntry(
-                        id = "points:$source",
-                        kind = RewardLedgerKind.EARN,
-                        pointsDelta = delta,
-                        title = "每日运动",
-                        detail = "$dayKey：累计运动 $cleanTotal 分钟",
-                        dayKey = dayKey,
-                        sourceKey = source,
-                        createdAt = nowMs.coerceAtLeast(0L),
-                    )
-                    created += entry
-                    ledger = RewardEngine.normalizeLedger(ledger + entry)
-                }
-            }
+        val prefix = "exercise-day:$dayKey:"
+        val bonusKey = "${prefix}anaerobic"
+        val award = exerciseAward(cleanTotal, cleanAnaerobic, goal) {
+            ledger.filter {
+                it.revokedAt == null && it.sourceKey?.startsWith(prefix) == true && it.sourceKey != bonusKey
+            }.sumOf { it.pointsDelta }
         }
 
-        if (goal.effectiveAnaerobicEnabled() && cleanAnaerobic >= goal.effectiveAnaerobicMinMinutes()) {
-            val pts = goal.effectiveAnaerobicPoints()
-            val source = "exercise-day:$dayKey:anaerobic"
-            if (pts > 0 && ledger.none { it.sourceKey == source && it.revokedAt == null }) {
-                val entry = RewardLedgerEntry(
-                    id = "points:$source",
-                    kind = RewardLedgerKind.EARN,
-                    pointsDelta = pts,
-                    title = "无氧运动",
-                    detail = "$dayKey：无氧 $cleanAnaerobic 分钟",
-                    dayKey = dayKey,
-                    sourceKey = source,
-                    createdAt = nowMs.coerceAtLeast(0L),
-                )
-                created += entry
-                ledger = RewardEngine.normalizeLedger(ledger + entry)
-            }
+        fun grant(points: Int, source: String, title: String, detail: String) {
+            if (points <= 0 || ledger.any { it.sourceKey == source && it.revokedAt == null }) return
+            val entry = RewardLedgerEntry(
+                id = "points:$source",
+                kind = RewardLedgerKind.EARN,
+                pointsDelta = points,
+                title = title,
+                detail = detail,
+                dayKey = dayKey,
+                sourceKey = source,
+                createdAt = nowMs.coerceAtLeast(0L),
+            )
+            created += entry
+            ledger = RewardEngine.normalizeLedger(ledger + entry)
         }
+        grant(award.ratePoints, "${prefix}rate:${award.rateMinutes}", "每日运动", "$dayKey：累计运动 $cleanTotal 分钟")
+        grant(award.bonusPoints, bonusKey, "无氧运动", "$dayKey：无氧 $cleanAnaerobic 分钟")
 
         if (created.isEmpty()) return ExerciseRewardSettlement(data, emptyList())
         return ExerciseRewardSettlement(data.copy(ledger = ledger), created)

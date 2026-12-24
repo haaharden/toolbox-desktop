@@ -37,7 +37,7 @@ class ExerciseScoringCasesTest {
         val cases = Json.decodeFromString<List<ExerciseCase>>(fixture.readText())
         val expectedIds = listOf(
             "daily-boundaries", "anaerobic-boundary", "next-day", "custom-units",
-            "rate-disabled", "anaerobic-disabled", "zero-points", "legacy-tier", "revoked-rate",
+            "rate-disabled", "anaerobic-disabled", "zero-points", "legacy-tier", "revoked-rate", "integer-extremes", "partial-units",
         )
         assertEquals(expectedIds.sorted(), cases.map { it.id }.sorted())
 
