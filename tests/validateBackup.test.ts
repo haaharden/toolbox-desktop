@@ -89,6 +89,16 @@ it.each(['.pending-transaction.json', '.diet-import-v1/pending.dpapi', '.diet-pr
   expect(await readFile(join(dir, name), 'utf8')).toContain('settings')
 })
 
+it('limits the optional SQLite comparison by original bytes, not compacted length', async () => {
+  const counts: (number | null)[] = []
+  const content = '{"version":1,"records":[]}'
+  for (const size of [1_000_000, 1_000_001]) {
+    await put('symptoms/symptoms.json', Buffer.from(content.padEnd(size)))
+    await validateTodoBackup(dir, count => counts.push(count))
+  }
+  expect(counts).toEqual([0, null])
+})
+
 it('validates committed documents before materialization, without editing the journal', async () => {
   const name = '.pending-transaction.json'
   const pair = { todos: { todos: [] }, rewards: { ledger: [] } }
