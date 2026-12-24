@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { expect, it } from 'vitest'
 import { scratch } from './support'
 
-it('checks raw contract bytes and only regenerates validated tier data', async () => {
+it('checks raw contract bytes and only regenerates validated defaults', async () => {
   // Exercise both sides without requiring a mobile checkout or touching either working tree.
   const root = await scratch()
   const cli = join(root, 'desktop/tools/workspace.mjs')
@@ -12,9 +12,13 @@ it('checks raw contract bytes and only regenerates validated tier data', async (
   const mobile = join(root, 'mobile/plugins/todo')
   const mirror = join(mobile, 'contract/phone-usage-tiers.json')
   const output = join(mobile, 'src/main/kotlin/com/self/phonetodo/domain/PhoneUsageDefaults.generated.kt')
-  for (const file of [cli, source, mirror, output]) await mkdir(dirname(file), { recursive: true })
+  const scoring = join(dirname(source), 'exercise-scoring.json')
+  const scoringMirror = join(dirname(mirror), 'exercise-scoring.json')
+  const scoringOutput = join(mobile, 'src/main/kotlin/com/self/phonetodo/model/ExerciseScoringDefaults.generated.kt')
+  for (const file of [cli, source, mirror, output, scoringOutput]) await mkdir(dirname(file), { recursive: true })
   await copyFile('tools/workspace.mjs', cli)
   await copyFile('contract/phone-usage-tiers.json', source)
+  await copyFile('contract/exercise-scoring.json', scoring)
   const run = (action: string) => spawnSync(process.execPath, [cli, action], { encoding: 'utf8', windowsHide: true })
   expect(run('check').status).toBe(1)
   expect(run('sync').status).toBe(0)
@@ -36,8 +40,39 @@ it('checks raw contract bytes and only regenerates validated tier data', async (
   expect(await readFile(mirror, 'utf8')).toBe(bytes)
   config.unlocks_under.tiers[0].points = 37
   await writeFile(source, JSON.stringify(config))
+  // A bad second input must not update even the valid first pair.
+  const original = await readFile(scoring, 'utf8')
+  const spec = JSON.parse(original)
+  const generated = await readFile(scoringOutput, 'utf8')
+  const invalid = [
+    { ...spec, typo: 1 }, { ...spec, anaerobicEnabled: undefined }, { ...spec, dailyRateEnabled: 1 },
+    ...[{ default: 2.5 }, { default: 181 }, { min: 0 }, { max: 181 }, { extra: true }, { min: undefined }]
+      .map(change => ({ ...spec, dailyUnitMinutes: { ...spec.dailyUnitMinutes, ...change } })),
+  ]
+  for (const broken of invalid) {
+    await writeFile(scoring, JSON.stringify(broken))
+    expect(run('sync').status).toBe(1)
+  }
+  expect(await readFile(scoringOutput, 'utf8')).toBe(generated)
+  expect(await readFile(scoringMirror, 'utf8')).toBe(original)
+  expect(await readFile(output, 'utf8')).toBe(kotlin)
+  expect(await readFile(mirror, 'utf8')).toBe(bytes)
+  spec.dailyUnitMinutes.default = 17
+  spec.anaerobicPoints.default = 0
+  spec.dailyRateEnabled = false
+  await writeFile(scoring, JSON.stringify(spec))
   expect(run('sync').status).toBe(0)
   expect(await readFile(output, 'utf8')).toContain(', 37),')
+  expect(await readFile(scoringMirror, 'utf8')).toBe(JSON.stringify(spec))
+  const changed = await readFile(scoringOutput, 'utf8')
+  expect(changed).toContain('dailyUnitMinutes = ExerciseSetting(17, 1..180)')
+  expect(changed).toContain('anaerobicPoints = ExerciseSetting(0, 0..1000)')
+  expect(changed).toContain('dailyRateEnabled = false')
+  expect(run('sync').stdout).not.toContain('Updated')
+  await writeFile(scoringOutput, '// drift')
+  expect(run('check').status).toBe(1)
+  expect(run('sync').status).toBe(0)
+  expect(await readFile(scoringOutput, 'utf8')).toBe(changed)
   const extra = join(dirname(mirror), 'mobile-only.md')
   await writeFile(extra, 'local changes')
   expect(run('sync').stderr).toContain('mobile-only.md')

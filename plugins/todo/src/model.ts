@@ -1,3 +1,5 @@
+import { exercise, exerciseValue } from './contracts/exerciseScoring'
+
 export type Extensions = Record<string, unknown>
 export type Decoder<T> = (value: unknown, path?: string, knownOnly?: boolean) => T
 export type Decoded<D> = D extends Decoder<infer T> ? T : never
@@ -260,11 +262,11 @@ const rawFitnessGoal = object({
   updatedAt: defaultTo(clamped(0, 253402300799999), 0),
   dailyTiers: omitUndefined(array(exerciseTier)),
   dailyRateEnabled: omitUndefined(boolean),
-  dailyUnitMinutes: omitUndefined(clamped(1, 180)),
-  dailyUnitPoints: omitUndefined(clamped(0, 1000)),
+  dailyUnitMinutes: omitUndefined(clamped(exercise.dailyUnitMinutes.min, exercise.dailyUnitMinutes.max)),
+  dailyUnitPoints: omitUndefined(clamped(exercise.dailyUnitPoints.min, exercise.dailyUnitPoints.max)),
   anaerobicEnabled: omitUndefined(boolean),
-  anaerobicMinMinutes: omitUndefined(clamped(1, 300)),
-  anaerobicPoints: omitUndefined(clamped(0, 1000)),
+  anaerobicMinMinutes: omitUndefined(clamped(exercise.anaerobicMinMinutes.min, exercise.anaerobicMinMinutes.max)),
+  anaerobicPoints: omitUndefined(clamped(exercise.anaerobicPoints.min, exercise.anaerobicPoints.max)),
 })
 export const fitnessGoal: Decoder<Decoded<typeof rawFitnessGoal>> = (v, p, known) => {
   const g = rawFitnessGoal(v, p, known)
@@ -294,12 +296,12 @@ export interface ExerciseScoringConfig {
 }
 export function effectiveExerciseScoring(goal?: Partial<FitnessGoalConfig> | null): ExerciseScoringConfig {
   return {
-    dailyRateEnabled: goal?.dailyRateEnabled ?? true,
-    dailyUnitMinutes: Math.max(1, Math.min(180, goal?.dailyUnitMinutes ?? 10)),
-    dailyUnitPoints: Math.max(0, Math.min(1000, goal?.dailyUnitPoints ?? 5)),
-    anaerobicEnabled: goal?.anaerobicEnabled ?? true,
-    anaerobicMinMinutes: Math.max(1, Math.min(300, goal?.anaerobicMinMinutes ?? 20)),
-    anaerobicPoints: Math.max(0, Math.min(1000, goal?.anaerobicPoints ?? 10)),
+    dailyRateEnabled: goal?.dailyRateEnabled ?? exercise.dailyRateEnabled,
+    dailyUnitMinutes: exerciseValue(goal?.dailyUnitMinutes, exercise.dailyUnitMinutes),
+    dailyUnitPoints: exerciseValue(goal?.dailyUnitPoints, exercise.dailyUnitPoints),
+    anaerobicEnabled: goal?.anaerobicEnabled ?? exercise.anaerobicEnabled,
+    anaerobicMinMinutes: exerciseValue(goal?.anaerobicMinMinutes, exercise.anaerobicMinMinutes),
+    anaerobicPoints: exerciseValue(goal?.anaerobicPoints, exercise.anaerobicPoints),
   }
 }
 export type MealRewardConfig = Decoded<typeof mealReward>

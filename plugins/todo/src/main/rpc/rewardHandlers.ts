@@ -1,3 +1,4 @@
+import { exercise, exerciseRange, inExerciseRange } from '../../contracts/exerciseScoring'
 import { dayKey, isoWeekKey } from '../../dates'
 import {
   boolean,
@@ -219,10 +220,10 @@ export function rewardHandlers(service: TodoService) {
       const anaerobicEnabled = Object.hasOwn(p, 'anaerobicEnabled') ? boolean(p.anaerobicEnabled, '无氧运动开关') : prev.anaerobicEnabled
       const anaerobicMinMinutes = Object.hasOwn(p, 'anaerobicMinMinutes') ? integer(p.anaerobicMinMinutes, '无氧运动门槛分钟') : prev.anaerobicMinMinutes
       const anaerobicPoints = Object.hasOwn(p, 'anaerobicPoints') ? integer(p.anaerobicPoints, '无氧运动分值') : prev.anaerobicPoints
-      if (dailyUnitMinutes !== undefined && (dailyUnitMinutes < 1 || dailyUnitMinutes > 180)) throw new Error('每日运动分钟需在 1 至 180 之间')
-      if (dailyUnitPoints !== undefined && (dailyUnitPoints < 0 || dailyUnitPoints > 1000)) throw new Error('每日运动分值需在 0 至 1000 之间')
-      if (anaerobicMinMinutes !== undefined && (anaerobicMinMinutes < 1 || anaerobicMinMinutes > 300)) throw new Error('无氧门槛分钟需在 1 至 300 之间')
-      if (anaerobicPoints !== undefined && (anaerobicPoints < 0 || anaerobicPoints > 1000)) throw new Error('无氧分值需在 0 至 1000 之间')
+      if (dailyUnitMinutes !== undefined && !inExerciseRange(dailyUnitMinutes, exercise.dailyUnitMinutes)) throw new Error(`每日运动分钟需在 ${exerciseRange(exercise.dailyUnitMinutes, ' 至 ')} 之间`)
+      if (dailyUnitPoints !== undefined && !inExerciseRange(dailyUnitPoints, exercise.dailyUnitPoints)) throw new Error(`每日运动分值需在 ${exerciseRange(exercise.dailyUnitPoints, ' 至 ')} 之间`)
+      if (anaerobicMinMinutes !== undefined && !inExerciseRange(anaerobicMinMinutes, exercise.anaerobicMinMinutes)) throw new Error(`无氧门槛分钟需在 ${exerciseRange(exercise.anaerobicMinMinutes, ' 至 ')} 之间`)
+      if (anaerobicPoints !== undefined && !inExerciseRange(anaerobicPoints, exercise.anaerobicPoints)) throw new Error(`无氧分值需在 ${exerciseRange(exercise.anaerobicPoints, ' 至 ')} 之间`)
       const currentWeek = isoWeekKey(dayKey(now, service.zone))
       const rewardStartWeek = prev.rewardStartWeek ?? (weeklyRewardEnabled ? currentWeek : null)
       const changed = exerciseType !== prev.exerciseType

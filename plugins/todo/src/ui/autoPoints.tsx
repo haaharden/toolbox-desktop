@@ -10,6 +10,7 @@ import {
   type PointsRules,
   type RewardRule,
 } from '../model'
+import { exercise, exerciseRange, inExerciseRange } from '../contracts/exerciseScoring'
 import { usageTierDefaults, usageTierLabel, type UsageMetricKind } from '../contracts/phoneUsageTiers'
 import { Icon } from './icons'
 import { errorText, quiet } from './shared'
@@ -303,10 +304,10 @@ export function UnifiedPointsRulesCard({
     const mPts = parseWhole(mealPoints)
 
     if (exerciseDirty) {
-      if (uMin === null || uMin < 1 || uMin > 180) { setError('每日运动分钟需为 1–180 的整数'); return }
-      if (uPts === null || uPts < 0 || uPts > 1000) { setError('每日运动分值需为 0–1000 的整数'); return }
-      if (aMin === null || aMin < 1 || aMin > 300) { setError('无氧门槛分钟需为 1–300 的整数'); return }
-      if (aPts === null || aPts < 0 || aPts > 1000) { setError('无氧分值需为 0–1000 的整数'); return }
+      if (!inExerciseRange(uMin, exercise.dailyUnitMinutes)) { setError(`每日运动分钟需为 ${exerciseRange(exercise.dailyUnitMinutes)} 的整数`); return }
+      if (!inExerciseRange(uPts, exercise.dailyUnitPoints)) { setError(`每日运动分值需为 ${exerciseRange(exercise.dailyUnitPoints)} 的整数`); return }
+      if (!inExerciseRange(aMin, exercise.anaerobicMinMinutes)) { setError(`无氧门槛分钟需为 ${exerciseRange(exercise.anaerobicMinMinutes)} 的整数`); return }
+      if (!inExerciseRange(aPts, exercise.anaerobicPoints)) { setError(`无氧分值需为 ${exerciseRange(exercise.anaerobicPoints)} 的整数`); return }
       if (wMin === null || wMin < 1 || wMin > 10080) { setError('每周运动目标需为 1–10080 的整数分钟'); return }
     }
     if (mealDirty) {
@@ -592,8 +593,8 @@ export function UnifiedPointsRulesCard({
                             data-exercise-unit-minutes
                             aria-label="每日运动单位分钟"
                             type="number"
-                            min={1}
-                            max={180}
+                            min={exercise.dailyUnitMinutes.min}
+                            max={exercise.dailyUnitMinutes.max}
                             value={dailyUnitMinutes}
                             disabled={saving || !checked}
                             onChange={e => { setDailyUnitMinutes(e.currentTarget.value); setError('') }}
@@ -608,8 +609,8 @@ export function UnifiedPointsRulesCard({
                             data-exercise-unit-points
                             aria-label="每日运动单位分值"
                             type="number"
-                            min={0}
-                            max={1000}
+                            min={exercise.dailyUnitPoints.min}
+                            max={exercise.dailyUnitPoints.max}
                             value={dailyUnitPoints}
                             disabled={saving || !checked}
                             onChange={e => { setDailyUnitPoints(e.currentTarget.value); setError('') }}
@@ -629,8 +630,8 @@ export function UnifiedPointsRulesCard({
                             data-anaerobic-min-minutes
                             aria-label="无氧运动门槛分钟"
                             type="number"
-                            min={1}
-                            max={300}
+                            min={exercise.anaerobicMinMinutes.min}
+                            max={exercise.anaerobicMinMinutes.max}
                             value={anaerobicMinMinutes}
                             disabled={saving || !checked}
                             onChange={e => { setAnaerobicMinMinutes(e.currentTarget.value); setError('') }}
@@ -645,8 +646,8 @@ export function UnifiedPointsRulesCard({
                             data-anaerobic-points
                             aria-label="无氧运动分值"
                             type="number"
-                            min={0}
-                            max={1000}
+                            min={exercise.anaerobicPoints.min}
+                            max={exercise.anaerobicPoints.max}
                             value={anaerobicPoints}
                             disabled={saving || !checked}
                             onChange={e => { setAnaerobicPoints(e.currentTarget.value); setError('') }}

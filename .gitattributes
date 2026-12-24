@@ -6,4 +6,6 @@
 /contract/focus-contract-v1.md text eol=lf
 /contract/diet-v1.md text eol=lf
 /contract/phone-usage-tiers.json text eol=lf
+/contract/exercise-scoring.json text eol=lf
+/contract/golden/cases/*.json text eol=lf
 /tests/fixtures/focus/* text eol=lf

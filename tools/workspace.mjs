@@ -11,7 +11,8 @@ const todo = join(mobile, 'plugins/todo')
 const source = join(desktop, 'contract')
 const mirror = join(todo, 'contract')
 const tiers = 'phone-usage-tiers.json'
-const kotlin = join(todo, 'src/main/kotlin/com/self/phonetodo/domain/PhoneUsageDefaults.generated.kt')
+const exercise = 'exercise-scoring.json'
+const kotlin = join(todo, 'src/main/kotlin/com/self/phonetodo')
 
 // Emit only validated numeric literals, known enum names and restricted IDs.
 // Commit the output: Android builds remain independent of Node and of this checkout.
@@ -53,17 +54,50 @@ function renderDefaults(bytes) {
   return Buffer.from([...lines, ')', ''].join('\n'))
 }
 
+function renderExercise(bytes) {
+  const spec = JSON.parse(bytes.toString('utf8'))
+  // Safety envelope for the existing wire fields. Editors and decoders use the contract ranges.
+  const fields = {
+    dailyRateEnabled: null, dailyUnitMinutes: [1, 180], dailyUnitPoints: [0, 1000],
+    anaerobicEnabled: null, anaerobicMinMinutes: [1, 300], anaerobicPoints: [0, 1000],
+  }
+  assert.deepEqual(Object.keys(spec).sort(), Object.keys(fields).sort())
+  const lines = [
+    '// Generated from contract/exercise-scoring.json by desktop/tools/workspace.mjs sync. Do not edit.',
+    'package com.self.phonetodo.model', '', 'internal object ExerciseScoringDefaults {',
+  ]
+  for (const [key, bounds] of Object.entries(fields)) {
+    const field = spec[key]
+    if (!bounds) {
+      assert(typeof field === 'boolean', `${key}: expected boolean`)
+      lines.push(`    const val ${key} = ${field}`)
+      continue
+    }
+    assert.deepEqual(Object.keys(field).sort(), ['default', 'max', 'min'])
+    const { default: value, min, max } = field
+    assert([min, value, max].every(Number.isInteger) &&
+      bounds[0] <= min && min <= value && value <= max && max <= bounds[1], `${key}: invalid range or default`)
+    lines.push(`    val ${key} = ExerciseSetting(${value}, ${min}..${max})`)
+  }
+  return Buffer.from([...lines, '}', ''].join('\n'))
+}
+
 function files(dir) {
   return readdirSync(dir, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
     .map(entry => join(entry.parentPath, entry.name).slice(dir.length + 1))
 }
 
 function check(sync) {
-  const bytes = readFileSync(join(source, tiers))
-  const generated = renderDefaults(bytes)
+  // Render every output before touching the mirror, including on sync.
+  const phoneBytes = readFileSync(join(source, tiers))
+  const exerciseBytes = readFileSync(join(source, exercise))
+  const generated = [
+    [join(kotlin, 'domain/PhoneUsageDefaults.generated.kt'), renderDefaults(phoneBytes)],
+    [join(kotlin, 'model/ExerciseScoringDefaults.generated.kt'), renderExercise(exerciseBytes)],
+  ]
   if (sync) {
     // Deliberately not a directory copy: other contract edits need explicit review.
-    for (const [path, content] of [[join(mirror, tiers), bytes], [kotlin, generated]]) {
+    for (const [path, content] of [[join(mirror, tiers), phoneBytes], [join(mirror, exercise), exerciseBytes], ...generated]) {
       if (existsSync(path) && readFileSync(path).equals(content)) continue
       writeFileSync(path, content)
       console.log('Updated', path)
@@ -75,9 +109,11 @@ function check(sync) {
     const a = join(source, path), b = join(mirror, path)
     if (!existsSync(a) || !existsSync(b) || !readFileSync(a).equals(readFileSync(b))) drift.push(path)
   }
-  if (!existsSync(kotlin) || !readFileSync(kotlin).equals(generated)) drift.push(kotlin)
+  for (const [path, content] of generated) {
+    if (!existsSync(path) || !readFileSync(path).equals(content)) drift.push(path)
+  }
   if (drift.length) throw new Error(`Contract or generated data mismatch:\n${drift.join('\n')}`)
-  console.log(`OK: ${paths.size} matching contract files; Android tier defaults up to date`)
+  console.log(`OK: ${paths.size} matching contract files; Android defaults up to date`)
 }
 
 function run(cwd, command, env = {}) {
