@@ -6,6 +6,7 @@ import { decode as decodeDiet } from '../diet/main/model'
 import { decode as decodeMeals } from '../meals/main/model'
 import { decodeDocument, documentKeys, record, settingsDecoder } from '../model'
 import { mergeSymptoms } from '../symptoms/main'
+import { checkSymptomSqlite } from '../symptoms/main/sqlite'
 
 const maxMediaBytes = 24 * 1024 * 1024
 
@@ -52,7 +53,7 @@ async function checkOwner(path: string) {
 }
 
 // Never open a store here: startup can replay transactions or replace corrupt files.
-export async function validateTodoBackup(dataDir: string): Promise<void> {
+export async function validateTodoBackup(dataDir: string, reportSqlite?: (records: number | null) => void): Promise<void> {
   if (!(await inspect(dataDir))?.isDirectory()) throw Error('待办备份目录无效')
   const stages = ['.diet-import-v1', '.diet-prune-notices-v1']
   for (const dir of ['meals', 'articles', 'diet', 'symptoms', ...stages]) {
@@ -119,7 +120,20 @@ export async function validateTodoBackup(dataDir: string): Promise<void> {
     }
   })
   if (await check('diet/diet-guide.json', value => requireCollection(value, decodeDiet(value)))) primary = true
-  if (await check('symptoms/symptoms.json', value => mergeSymptoms([value]))) primary = true
+  if (await check('symptoms/symptoms.json', async value => {
+    const doc = mergeSymptoms([value]) // Existing file validation must always fail closed.
+    if (!reportSqlite) return
+    // Only a manual preview exercises SQLite. Never affect install, restore or normal startup.
+    let count: number | null = null
+    try {
+      const raw = value as typeof doc
+      if (doc.records.length <= 5000 && Object.keys(raw).length === 2 &&
+          raw.records.every(row => Object.keys(row).length === 8) && JSON.stringify(raw).length <= 1_000_000) {
+        count = await checkSymptomSqlite(doc)
+      }
+    } catch { /* Unsupported rows or unavailable SQLite: retain the original backup. */ }
+    reportSqlite(count)
+  })) primary = true
   if (await check('meals/meals.json', async value => {
     // Text cards also have a stored JPEG. Only tombstones stop referencing it.
     const hashes = new Set(decodeMeals(value).records.filter(r => r.deletedAt === null).map(r => r.hash!))

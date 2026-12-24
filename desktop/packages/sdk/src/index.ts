@@ -236,7 +236,7 @@ export type HostActivity = 'focus' | 'suspend' | 'resume' | 'unlock'
 
 export interface DesktopPluginMain {
   /** Validate a private staged copy without activating services or writing data. */
-  validateLocalBackup?(dataDir: string): Promise<void>
+  validateLocalBackup?(dataDir: string, reportSqlite?: (records: number | null) => void): Promise<void>
   cloud?: (ctx: PluginHostContext) => CloudAdapter[]
   onActivate(ctx: PluginHostContext): void | Promise<void>
   onDeactivate?(): void | Promise<void>

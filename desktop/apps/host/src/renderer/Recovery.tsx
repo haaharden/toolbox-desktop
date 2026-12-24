@@ -68,6 +68,10 @@ function Recovery() {
         </div>
       </div>
       {verified === p.id && diff && <div className="mt-2 text-[var(--tb-muted)]">恢复后文件变化：新增 {diff.added}，替换 {diff.changed}，移出 {diff.removed}。按文件计，不是记录条数。</div>}
+      {verified === p.id && diff?.sqlite && <div className="mt-1 text-[var(--tb-muted)]">
+        {diff.sqlite.records === null ? '症状记录的 SQLite 试验未完成，不影响原文件恢复。' :
+          `症状记录：${diff.sqlite.records} 条（含删除标记）通过 SQLite 读写比对。仅在内存试验，未迁移。`}
+      </div>}
       {pending?.id === p.id && <div role="alert" className="mt-2 bg-[var(--tb-surface-subtle)] p-3">
         {pending.action === 'restore' ? '恢复到上方时间？当前本机目录会先独立保存，新改动不会合并。请预留足够空间。' : '永久删除这个恢复点？当前正在使用的数据不受影响。'}
         <div className="mt-2 flex gap-2">

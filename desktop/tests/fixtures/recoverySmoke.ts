@@ -19,6 +19,13 @@ export async function recoverySmoke() {
   const original = JSON.stringify({ todos: [], extension: 'original' })
   const changed = JSON.stringify({ todos: [], extension: 'changed' })
   writeFileSync(file, original)
+  mkdirSync(join(data, 'symptoms'))
+  const symptomFile = join(data, 'symptoms', 'symptoms.json')
+  const symptomBytes = JSON.stringify({ version: 1, records: [{
+    id: '00000000-0000-4000-8000-000000000001', occurredAt: '2024-02-29T11:11',
+    labels: ['标签'], severity: '', note: 'offline-only', createdAt: 1, updatedAt: 2, deletedAt: 2,
+  }] })
+  writeFileSync(symptomFile, symptomBytes)
   const pause = join(profile, 'sync-paused-after-recovery')
   assert.equal(await launch(), undefined)
   assert.equal(readFileSync(join(profile, 'local-recovery-mode'), 'utf8'), '1')
@@ -48,6 +55,9 @@ export async function recoverySmoke() {
   await click('核验', manual)
   await until(`!!${button('已核验', manual)}`)
   await until(`document.querySelector('${manual}').textContent.includes('新增 0，替换 1，移出 0')`)
+  await until(`document.querySelector('${manual}').textContent.includes('1 条（含删除标记）通过 SQLite 读写比对')`)
+  assert(!(await js("document.body.innerText.includes('offline-only')")))
+  assert.equal(readFileSync(symptomFile, 'utf8'), symptomBytes)
   await click('恢复…', manual)
   await until(`!!document.querySelector('${manual} [role="alert"]')`)
   assert.equal(readFileSync(file, 'utf8'), changed)

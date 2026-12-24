@@ -23,12 +23,16 @@ async function scratchWorkspace() {
   await copyFile('contract/phone-usage-tiers.json', source)
   await copyFile('contract/exercise-scoring.json', scoring)
   const run = (action: string) => spawnSync(process.execPath, [cli, action], { encoding: 'utf8', windowsHide: true })
+  const sql = join(dirname(source), 'symptoms-sqlite.json')
+  const sqlOutput = join(dirname(output), '../data/SymptomSql.generated.kt')
+  await mkdir(dirname(sqlOutput), { recursive: true })
+  await copyFile('contract/symptoms-sqlite.json', sql)
   const catalog = join(dirname(source), 'reward-catalog.json')
   await copyFile('contract/reward-catalog.json', catalog)
   const catalogMirror = join(dirname(mirror), 'reward-catalog.json')
   const catalogOutput = join(dirname(output), 'RewardCatalog.generated.kt')
   return { source, mirror, output, scoring, scoringMirror, scoringOutput, ruleTs, ruleKt,
-    catalog, catalogMirror, catalogOutput, run }
+    catalog, catalogMirror, catalogOutput, sql, sqlOutput, run }
 }
 
 it('checks raw contract bytes and regenerates only declared outputs', async () => {
@@ -98,6 +102,24 @@ it('checks raw contract bytes and regenerates only declared outputs', async () =
   await writeFile(extra, 'local changes')
   expect(run('sync').stderr).toContain('mobile-only.md')
   expect(await readFile(extra, 'utf8')).toBe('local changes')
+})
+
+it('checks the SQLite program before updating mirrors and detects stale Kotlin', async () => {
+  const { run, sql, sqlOutput } = await scratchWorkspace()
+  expect(run('sync').status).toBe(0)
+  const bytes = await readFile(sql, 'utf8')
+  const initial = await readFile(sqlOutput, 'utf8')
+  const spec = JSON.parse(bytes)
+  for (const insert of [spec.insert.replace('?', 'NULL'), spec.insert + '; SELECT 1']) {
+    await writeFile(sql, JSON.stringify({ ...spec, insert }))
+    expect(run('sync').status).toBe(1)
+    expect(await readFile(sqlOutput, 'utf8')).toBe(initial)
+  }
+  await writeFile(sql, bytes)
+  await writeFile(sqlOutput, '// stale')
+  expect(run('check').status).toBe(1)
+  expect(run('sync').status).toBe(0)
+  expect(await readFile(sqlOutput, 'utf8')).toBe(initial)
 })
 
 it('checks reward seed identity, escaping, and Android order', async () => {
