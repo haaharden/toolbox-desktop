@@ -8,6 +8,7 @@
 /contract/phone-usage-tiers.json text eol=lf
 /contract/exercise-scoring.json text eol=lf
 /contract/reward-catalog.json text eol=lf
+/contract/symptoms-sqlite.json text eol=lf
 /contract/README.md text eol=lf
 /contract/golden/points-rules-v2.json text eol=lf
 /contract/golden/cases/*.json text eol=lf

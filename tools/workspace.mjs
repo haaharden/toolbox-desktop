@@ -122,6 +122,31 @@ function renderCatalog(bytes) {
   return Buffer.from([...lines, ')', ''].join('\n'))
 }
 
+// Checked-in program text only. User content is never interpolated into these statements.
+function renderSymptomSql(bytes) {
+  const spec = JSON.parse(bytes.toString('utf8'))
+  const queries = ['insert', 'list', 'visible', 'version', 'integrity']
+  assert.deepEqual(Object.keys(spec).sort(), ['schema', 'create', ...queries].sort())
+  assert.equal(spec.schema, 1)
+  assert(Array.isArray(spec.create) && spec.create.length === 3)
+  assert.equal(spec.create[2], 'PRAGMA user_version = 1')
+  assert.equal(spec.version, 'PRAGMA user_version')
+  assert.equal(spec.integrity, 'PRAGMA integrity_check')
+  assert.equal(spec.insert.match(/\?/g)?.length, 8)
+  const quote = text => {
+    assert(typeof text === 'string' && text.trim() && text.isWellFormed() && !/[;\0\r]/.test(text))
+    return JSON.stringify(text).replaceAll('$', '\\$')
+  }
+  return Buffer.from([
+    '// Generated from contract/symptoms-sqlite.json by desktop/tools/workspace.mjs sync. Do not edit.',
+    'package com.self.phonetodo.data', '', 'internal object SymptomSql {',
+    '    const val schema = 1', '    val create = listOf(',
+    ...spec.create.map(sql => '        ' + quote(sql) + ','), '    )',
+    ...queries.map(name => '    const val ' + name + ' = ' + quote(spec[name])),
+    '}', '',
+  ].join('\n'))
+}
+
 function files(dir) {
   return readdirSync(dir, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
     .map(entry => join(entry.parentPath, entry.name).slice(dir.length + 1))
@@ -132,7 +157,10 @@ function check(sync) {
   const phoneBytes = readFileSync(join(source, tiers))
   const exerciseBytes = readFileSync(join(source, exercise))
   const catalogBytes = readFileSync(join(source, catalog))
+  const sql = 'symptoms-sqlite.json'
+  const sqlBytes = readFileSync(join(source, sql))
   const generated = [
+    [join(kotlin, 'data/SymptomSql.generated.kt'), renderSymptomSql(sqlBytes)],
     [join(kotlin, 'domain/RewardCatalog.generated.kt'), renderCatalog(catalogBytes)],
     [join(kotlin, 'domain/PhoneUsageDefaults.generated.kt'), renderDefaults(phoneBytes)],
     [join(kotlin, 'model/ExerciseScoringDefaults.generated.kt'), renderExercise(exerciseBytes)],
@@ -142,7 +170,7 @@ function check(sync) {
   if (sync) {
     // Deliberately not a directory copy: other contract edits need explicit review.
     for (const [path, content] of [
-      [join(mirror, tiers), phoneBytes], [join(mirror, exercise), exerciseBytes], [join(mirror, catalog), catalogBytes],
+      [join(mirror, sql), sqlBytes], [join(mirror, tiers), phoneBytes], [join(mirror, exercise), exerciseBytes], [join(mirror, catalog), catalogBytes],
       ...generated,
     ]) {
       if (existsSync(path) && readFileSync(path).equals(content)) continue

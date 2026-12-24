@@ -99,7 +99,7 @@ export class LocalRecovery {
   private readonly root: string
   private readonly pending: string
 
-  constructor(profile: string, private readonly version: string, private readonly validate: (dataDir: string) => Promise<void>) {
+  constructor(profile: string, private readonly version: string, private readonly validate: (dataDir: string, reportSqlite?: (records: number | null) => void) => Promise<void>) {
     this.live = resolve(profile, 'plugins/todo/data')
     this.root = resolve(profile, 'local-recovery')
     this.pending = join(this.root, 'pending')
@@ -161,10 +161,10 @@ export class LocalRecovery {
     })
   }
 
-  private async validated(path: string, expected: Tree) {
+  private async validated(path: string, expected: Tree, reportSqlite?: (records: number | null) => void) {
     check(expected.files > 0)
     match(await tree(path), expected)
-    await this.validate(path)
+    await this.validate(path, reportSqlite)
     match(await tree(path), expected)
   }
 
@@ -179,7 +179,8 @@ export class LocalRecovery {
   async preview(id: string) {
     return this.run(async () => {
       const { payload, expected } = await this.manifest(id)
-      await this.validated(payload, expected)
+      let sqlite: { records: number | null } | undefined
+      await this.validated(payload, expected, records => { sqlite = { records } })
       const current = await directory(this.live) ? await tree(this.live) : undefined
       const remaining = new Map<string, string>()
       for (const file of current?.entries ?? []) if ('sha256' in file) remaining.set(file.path, file.sha256)
@@ -190,7 +191,7 @@ export class LocalRecovery {
         else if (remaining.get(file.path) !== file.sha256) changed++
         remaining.delete(file.path)
       }
-      return { id, current, diff: { added, changed, removed: remaining.size } }
+      return { id, current, diff: { added, changed, removed: remaining.size, ...(sqlite ? { sqlite } : {}) } }
     })
   }
 

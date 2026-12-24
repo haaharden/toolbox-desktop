@@ -22,7 +22,7 @@ export class RecoverySession {
   private current = false
   paused = false
 
-  constructor(root: string, version: string, validate: (dir: string) => Promise<void>) {
+  constructor(root: string, version: string, validate: ConstructorParameters<typeof LocalRecovery>[2]) {
     // The host profile may itself be redirected by Windows. Anchor at its
     // physical path once; all links below it are still rejected by the engine.
     root = realpathSync.native(root)

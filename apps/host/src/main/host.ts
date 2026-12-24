@@ -214,11 +214,11 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     globalThis.fetch = async () => { throw Error('Offline profile') }
   }
   const root = app.getPath('userData')
-  const recovery = new RecoverySession(root, app.getVersion(), async dir => {
+  const recovery = new RecoverySession(root, app.getVersion(), async (dir, report) => {
     const todo = plugins.find(plugin => plugin.manifest.id === 'todo')
     const validate = (await todo?.load())?.default.validateLocalBackup
     if (!validate) throw Error('待办插件不可用，无法校验备份')
-    await validate(dir)
+    await validate(dir, report)
   })
   if (await recovery.boot(process.argv.includes('--toolbox-recovery'))) {
     const safe = await openRecoveryWindow(dist, recovery)

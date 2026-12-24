@@ -69,7 +69,7 @@ export interface RecoveryPoint {
   kind: 'manual' | 'upgrade' | 'before-restore'
 }
 export type RecoveryAction = 'list' | 'create' | 'verify' | 'restore' | 'remove' | 'leave'
-export type RecoveryDiff = { added: number; changed: number; removed: number }
+export type RecoveryDiff = { added: number; changed: number; removed: number; sqlite?: { records: number | null } }
 export interface RecoveryBridge {
   execute(action: RecoveryAction, id?: string): Promise<{ points: RecoveryPoint[]; inaccessible: number; paused: boolean; diff?: RecoveryDiff | undefined }>
 }
