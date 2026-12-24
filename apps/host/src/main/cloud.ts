@@ -170,6 +170,14 @@ export class Cloud implements CloudControl {
       try { await this.start() } finally { this.mutating = false }
     }
   }
+  async drainForUpgrade() {
+    // The host has stopped admitting commands and drained existing RPCs.
+    if (this.mutating) throw Error('请等待同步设置保存后重试')
+    this.ready = false
+    this.stop()
+    await this.activeRun
+    await this.detailRun?.promise
+  }
   stop() {
     clearTimeout(this.timer)
     this.queued = undefined

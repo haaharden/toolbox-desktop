@@ -7,6 +7,7 @@ ipcRenderer.on('tb:event', (_event, id: string, name: string, payload: unknown) 
 })
 
 const host: ToolboxHost = {
+  restartForRecovery: action => ipcRenderer.invoke('tb:restartForRecovery', action),
   cloud: (...args) => ipcRenderer.invoke('tb:cloud', ...args),
   snapshot: () => ipcRenderer.invoke('tb:snapshot'),
   rendererReady: () => ipcRenderer.invoke('tb:rendererReady'),
@@ -33,4 +34,8 @@ const host: ToolboxHost = {
   toggleFullscreen: () => ipcRenderer.invoke('tb:toggleFullscreen'),
   close: () => ipcRenderer.invoke('tb:close'),
 }
-contextBridge.exposeInMainWorld('toolboxHost', host)
+if (location.search === '?mode=local-recovery') {
+  contextBridge.exposeInMainWorld('recovery', {
+    execute: (action: string, id?: string) => ipcRenderer.invoke('tb:localRecovery', action, id),
+  })
+} else contextBridge.exposeInMainWorld('toolboxHost', host)

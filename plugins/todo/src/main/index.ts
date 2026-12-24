@@ -1,3 +1,4 @@
+import { validateTodoBackup } from '../coordinators/validateBackup'
 import { join } from 'node:path'
 import type { DesktopPluginMain, PluginHostContext } from '@toolbox/sdk'
 import { ArticleStore } from '../articles/main'
@@ -83,6 +84,7 @@ const current = () => {
 }
 
 const entry: DesktopPluginMain = {
+  validateLocalBackup: validateTodoBackup,
   async onActivate(ctx) {
     const services = createServices(ctx)
     await Promise.all([services.symptoms.start(), services.meals.start(), services.diet.start(), services.articles.start()])

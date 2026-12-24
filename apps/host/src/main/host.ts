@@ -1,4 +1,6 @@
 import { isolated } from './runMode'
+import { RecoverySession } from './recoverySession'
+import { openRecoveryWindow, restartToolbox } from './recoveryWindow'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
@@ -212,6 +214,17 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     globalThis.fetch = async () => { throw Error('Offline profile') }
   }
   const root = app.getPath('userData')
+  const recovery = new RecoverySession(root, app.getVersion(), async dir => {
+    const todo = plugins.find(plugin => plugin.manifest.id === 'todo')
+    const validate = (await todo?.load())?.default.validateLocalBackup
+    if (!validate) throw Error('待办插件不可用，无法校验备份')
+    await validate(dir)
+  })
+  if (await recovery.boot(process.argv.includes('--toolbox-recovery'))) {
+    const safe = await openRecoveryWindow(dist, recovery)
+    if (!isolated) open = () => safe.show()
+    return
+  }
   const file = join(root, 'settings.json')
   const [savedSettings, savedWindow, savedHud, savedHealth, savedGuard] = await Promise.all([
     readJson<Partial<Settings>>(file, {}).catch(() => ({})), readWindowBounds(root), readFocusHudBounds(root), readHealthPromptBounds(root), readGuardPromptBounds(root),
@@ -263,7 +276,12 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   const manager: PluginManager = new PluginManager({
     root, plugins, changed,
     services: id => ({
-      secrets: secrets.forPlugin(id),
+      // Restoring pending meal/article commands must not replay webhooks.
+      secrets: recovery.paused ? {
+        get: async () => undefined,
+        set: async () => { throw Error('恢复后暂不可修改凭据') },
+        delete: async () => { throw Error('恢复后暂不可修改凭据') },
+      } : secrets.forPlugin(id),
       cloud: {
         owns: cloud.owns, active: cloud.active, edited: cloud.edited, sync: () => cloud.sync(), open: cloud.open,
         setHistoryDetailHidden(scopes, hidden) {
@@ -336,8 +354,22 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     }),
   })
 
+  let installing = false
+  const writers = new Set<Promise<unknown>>()
   const updater = new Updater({
-    version: app.getVersion(), repo: () => settings.updateRepo, tempDir: app.getPath('temp'), changed,
+    version: app.getVersion(), repo: () => settings.updateRepo, tempDir: join(root, 'update-staging'), changed,
+    beforeInstall: async () => {
+      // Close admission before the first await. The updater itself is not a
+      // writer. On failure we relaunch rather than reuse stopped repositories.
+      if (exiting || installing || recovery.running) throw Error('暂时无法安装')
+      installing = true
+      cloud.stop()
+      await Promise.allSettled(writers)
+      await cloud.drainForUpgrade()
+      stopInputs()
+      await manager.stop()
+      await recovery.beforeInstall()
+    },
     launchInstaller: async path => {
       const error = await shell.openPath(path)
       if (error) throw new Error(error)
@@ -347,7 +379,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
   })
 
   function snapshot(): HostSnapshot {
-    const view = maskedHistory.size ? {
+    const view = recovery.paused ? { ...cloud.view, recoveryPaused: true, rows: [] } : maskedHistory.size ? {
       ...cloud.view,
       rows: [], restricted: true,
       running: cloud.view.running ? '同步中' : undefined, error: cloud.view.error ? '同步暂停' : undefined,
@@ -416,10 +448,31 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
       await startup
       return manager.invoke(id, revision, method, payload)
     },
-    cloud: async (...args) => { await startup; await cloud.command(...args) },
+    cloud: async (...args) => {
+      await startup
+      if (recovery.paused) {
+        if (args[0] === 'sync') return
+        throw Error('本机恢复后云同步已暂停')
+      }
+      await cloud.command(...args)
+    },
+    restartForRecovery: async action => {
+      if (isolated || exiting || updater.snapshot().host.status === 'downloading') throw Error('暂时无法重启')
+      await recovery.request(action, restartToolbox)
+    },
     updateSettings,
     checkUpdates: async () => { await startup; return updater.checkUpdates() },
-    installHostUpdate: async () => { await startup; return updater.installHostUpdate() },
+    installHostUpdate: async () => {
+      await startup
+      try { return await updater.installHostUpdate() }
+      catch (error) {
+        if (installing && !exiting) {
+          dialog.showErrorBox('未安装更新', '安装或升级前备份未完成，应用将重新启动。请检查磁盘空间、本机数据与外部写入后再试。')
+          try { restartToolbox() } catch { app.quit() }
+        }
+        throw error
+      }
+    },
     openDataDir: async () => {
       const error = await shell.openPath(root)
       if (error) throw new Error(error)
@@ -435,7 +488,12 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
       if (event.sender !== win.window.webContents || event.senderFrame !== win.window.webContents.mainFrame
         || event.senderFrame?.url !== HOST_PAGE) throw new Error('Unauthorized Toolbox IPC sender')
       if (isolated && ['cloud', 'checkUpdates', 'installHostUpdate', 'openDataDir'].includes(method)) throw Error('Offline profile')
-      return (handler as (...payload: unknown[]) => unknown)(...args)
+      const call = handler as (...payload: unknown[]) => unknown
+      if (installing && !['snapshot', 'minimize', 'show'].includes(method)) throw Error('正在备份和更新，请稍候')
+      if (!['invoke', 'cloud', 'setEnabled', 'activate', 'updateSettings', 'restartForRecovery'].includes(method)) return call(...args)
+      const writer = Promise.resolve(call(...args))
+      writers.add(writer)
+      return writer.finally(() => writers.delete(writer))
     })
   }
 
@@ -458,15 +516,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     if (exiting) return
     exiting = true
     cloud.stop()
-    hud.shutdown()
-    guard.shutdown()
-    healthPrompt.shutdown()
-    win.window.off('focus', focusPlugins)
-    powerMonitor.off('unlock-screen', unlockPlugins)
-    powerMonitor.off('suspend', suspendPlugins)
-    powerMonitor.off('resume', resumePlugins)
-    clearTimeout(updateTimer)
-    if (!isolated) globalShortcut.unregisterAll()
+    stopInputs()
     const timeout = setTimeout(() => app.exit(0), 4_000)
     const stopPlugins = startup.catch(() => {}).then(() => manager.stop())
     void Promise.allSettled([stopPlugins, updater.stop(), win.stop(), hud.flushed(), updating]).then(() => {
@@ -476,13 +526,30 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
     })
   })
 
+  let inputsStopped = false
+  function stopInputs() {
+    if (inputsStopped) return
+    inputsStopped = true
+    hud.shutdown()
+    guard.shutdown()
+    healthPrompt.shutdown()
+    win.window.off('focus', focusPlugins)
+    powerMonitor.off('unlock-screen', unlockPlugins)
+    powerMonitor.off('suspend', suspendPlugins)
+    powerMonitor.off('resume', resumePlugins)
+    clearTimeout(updateTimer)
+    if (!isolated) globalShortcut.unregisterAll()
+  }
+
   installProtocols(join(dist, 'renderer'), root, scope => !maskedHistory.has(scope)
     && manager.list().some(plugin => plugin.id === 'todo' && plugin.status === 'active'))
   open = show
   const readyToShow = new Promise<void>(resolve => { win.window.once('ready-to-show', resolve) })
-  const startup = cloud.load().then(() => manager.start()).then(async () => {
-    await manager.prepareCloud()
-    await cloud.start()
+  const startup = (recovery.paused ? Promise.resolve() : cloud.load()).then(() => manager.start()).then(async () => {
+    if (!recovery.paused) {
+      await manager.prepareCloud()
+      await cloud.start()
+    }
     startupComplete = true
   })
   let fallbackTimer: ReturnType<typeof setTimeout> | undefined

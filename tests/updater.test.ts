@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, readdir } from 'node:fs/promises'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { DEFAULT_UPDATE_REPO as repo, Updater } from '../apps/host/src/main/updater'
@@ -120,6 +120,30 @@ it('downloads the installer after a GitHub redirect, then launches and quits exa
   expect(await readdir(tempDir)).toContain('toolbox-host-update-old')
 })
 
+it('checks the exact approved digest again after the snapshot and before handoff', async () => {
+  const fetch = mockFetch({ [api(repo)]: () => release(), [setup.browser_download_url]: () => new Response('valid'),
+    [manifest.browser_download_url]: () => yamlFor('valid') })
+  const { updater, tempDir, launchInstaller, quit } = await updaterFor(fetch, { beforeInstall: async () => {
+    await writeFile(join(tempDir, (await readdir(tempDir))[0]!, setup.name), 'changed')
+  } })
+  await expect(updater.installHostUpdate()).rejects.toThrow('SHA-512')
+  expect(launchInstaller).not.toHaveBeenCalled()
+  expect(quit).not.toHaveBeenCalled()
+  expect(await readdir(tempDir)).toEqual([])
+})
+
+it('blocks a verified installer if an upgrade snapshot fails', async () => {
+  const fetch = mockFetch({ [api(repo)]: () => release(), [setup.browser_download_url]: () => new Response('installer fixture'),
+    [manifest.browser_download_url]: () => yamlFor('installer fixture') })
+  const beforeInstall = vi.fn(async () => { throw new Error('snapshot unavailable') })
+  const { updater, tempDir, launchInstaller, quit } = await updaterFor(fetch, { beforeInstall })
+  await expect(updater.installHostUpdate()).rejects.toThrow('snapshot unavailable')
+  expect(beforeInstall).toHaveBeenCalledOnce()
+  expect(launchInstaller).not.toHaveBeenCalled()
+  expect(quit).not.toHaveBeenCalled()
+  expect(await readdir(tempDir)).toEqual([])
+})
+
 it.each(['top-level', 'files'])('verifies the downloaded installer with its %s SHA-512 before launch', async format => {
   const installer = setup, bytes = 'installer fixture', digest = digestOf(bytes)
   const yaml = format === 'top-level' ? `path: '${installer.name}'\nsha512: ${digest}`
@@ -145,8 +169,10 @@ it.each([
 ])('deletes the unlaunched installer when latest.yml has a %s', async (_reason, yaml) => {
   const fetch = mockFetch({ [api(repo)]: () => release([setup, manifest]), [setup.browser_download_url]: () => new Response('installer fixture'),
     [manifest.browser_download_url]: () => new Response('version: 0.4.0\n' + yaml) })
-  const { updater, tempDir, launchInstaller, quit } = await updaterFor(fetch)
+  const beforeInstall = vi.fn(async () => {})
+  const { updater, tempDir, launchInstaller, quit } = await updaterFor(fetch, { beforeInstall })
   await expect(updater.installHostUpdate()).rejects.toThrow('SHA-512')
+  expect(beforeInstall).not.toHaveBeenCalled()
   expect(updater.snapshot().host.status).toBe('error')
   expect(launchInstaller).not.toHaveBeenCalled()
   expect(quit).not.toHaveBeenCalled()

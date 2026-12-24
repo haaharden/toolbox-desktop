@@ -46,6 +46,7 @@ export interface CloudRow {
   history: { time: number; digest: string; detail: string }[]
 }
 export interface CloudState {
+  recoveryPaused?: boolean
   restricted?: boolean
   connected: boolean; authorizing: boolean; running?: string; pending: boolean
   accountTag?: string; accountEmail?: string; needsLogin?: boolean
@@ -63,7 +64,17 @@ export interface HostSnapshot {
   destinationId: number
 }
 
+export interface RecoveryPoint {
+  id: string; createdAt: number; version: string; bytes: number; files: number
+  kind: 'manual' | 'upgrade' | 'before-restore'
+}
+export type RecoveryAction = 'list' | 'create' | 'verify' | 'restore' | 'remove' | 'leave'
+export type RecoveryDiff = { added: number; changed: number; removed: number }
+export interface RecoveryBridge {
+  execute(action: RecoveryAction, id?: string): Promise<{ points: RecoveryPoint[]; inaccessible: number; paused: boolean; diff?: RecoveryDiff | undefined }>
+}
 export interface ToolboxHost {
+  restartForRecovery(action: 'enter' | 'resumeSync'): Promise<void>
   cloud(action: CloudCommand, scopes?: string[], digest?: string): Promise<void>
   snapshot(): Promise<HostSnapshot>
   rendererReady(): Promise<void>
@@ -152,6 +163,7 @@ export interface HealthPromptBridge {
 declare global {
   interface Window {
     toolboxHost: ToolboxHost
+    recovery?: RecoveryBridge
     focusHud: FocusHudBridge
     guardPrompt: GuardPromptBridge
     healthPrompt: HealthPromptBridge

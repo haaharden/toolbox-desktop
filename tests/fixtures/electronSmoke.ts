@@ -12,6 +12,7 @@ import { desktopCipher, launch } from '../../apps/host/src/main/host'
 import { focusHudSmoke } from './focusHudSmoke'
 import { guardSmoke } from './guardSmoke'
 import { healthSmoke } from './healthSmoke'
+import { recoverySmoke } from './recoverySmoke'
 import { todoSmoke } from './electronTodoSmoke'
 import sampleManifest from './sample/plugin.json'
 
@@ -240,5 +241,6 @@ verifySilentWindows()
 const smoke = process.argv.includes('--focus-hud-smoke') ? focusHudSmoke
   : process.argv.includes('--guard-smoke') ? guardSmoke
     : process.argv.includes('--health-smoke') ? healthSmoke
-      : process.argv.includes('--todo-smoke') ? todoSmoke : run
+      : process.argv.includes('--toolbox-recovery') ? recoverySmoke
+        : process.argv.includes('--todo-smoke') ? todoSmoke : run
 void smoke().catch(error => { console.error(error); app.exit(1) })

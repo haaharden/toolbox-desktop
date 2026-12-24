@@ -36,7 +36,7 @@ export function Management({ plugins, updates, updateRepo, toast }: { plugins: I
   const actionDisabled = busy || updates.checking || downloading || ready
   const checkError = update.status === 'error' && !update.latestVersion ? update.error : undefined
   const inlineError = !checkError && update.error ? update.error : undefined
-  const updateLabel = downloading ? '下载中…' : ready ? '准备安装…' : '更新应用'
+  const updateLabel = downloading ? '下载与备份中…' : ready ? '准备安装…' : '更新应用'
 
   async function run(task: () => Promise<unknown>, success?: string) {
     setBusy(true)
@@ -107,6 +107,7 @@ export function Management({ plugins, updates, updateRepo, toast }: { plugins: I
 }
 
 export function GlobalSettings({ settings, cloud, dataDir, toast, back, dark }: { dark: boolean; back?: () => void; cloud?: import('../bridge').CloudState; settings: Settings; dataDir: string; toast: Feedback }) {
+  const [restart, setRestart] = useState<'enter' | 'resumeSync'>()
   const themeId = useId()
   const autoStartId = useId()
   const shortcutId = useId()
@@ -139,7 +140,11 @@ export function GlobalSettings({ settings, cloud, dataDir, toast, back, dark }: 
       <h1 id="settings-heading" className={heading}>全局设置</h1>
     </div>
     <div className={'grid min-w-0 grid-cols-1 items-start gap-y-7 ' + (cloud ? 'min-[916px]:grid-cols-[minmax(0,1fr)_minmax(0,0.95fr)] min-[916px]:gap-x-10' : '')}>
-      {cloud && <CloudSettings state={cloud} />}
+      {cloud?.recoveryPaused ? <section>
+        <h2 className={groupTitle}>恢复后已暂停云同步和通知推送</h2>
+        <p className="my-2 leading-relaxed">先核对本机内容。继续后将按原有分组合并云端数据，其他设备的较新记录可能再次出现，待处理的餐食和文章也可能重新通知外部服务。</p>
+        <Button onClick={() => setRestart('resumeSync')}>继续同步…</Button>
+      </section> : cloud && <CloudSettings state={cloud} />}
       <div className="grid min-w-0 gap-6">
       <section>
         <h2 className={groupTitle}>外观与启动</h2>
@@ -191,6 +196,18 @@ export function GlobalSettings({ settings, cloud, dataDir, toast, back, dark }: 
       </section>
       <section className="min-w-0">
         <h2 className={groupTitle}>本机数据与更新</h2>
+        <div className={settingRow}>
+          <div><div>本机备份与恢复</div><p className={caption}>重启到安全模式，创建、核验或恢复本机数据。</p></div>
+          <Button className={compactControl} onClick={() => setRestart('enter')}>恢复中心…</Button>
+        </div>
+        {restart && <div role="alert" className="grid gap-2 bg-[var(--tb-surface-subtle)] p-3">
+          {restart === 'enter' ? '请先保存编辑并暂停外部写入。重启进入恢复中心后，将暂停业务和同步。' : '确认数据无误后，重启并恢复原有同步与推送。'}
+          <div className="flex gap-2"><Button onClick={() => setRestart(undefined)}>取消</Button>
+            <Button tone="primary" onClick={() => {
+              setRestart(undefined)
+              void host.restartForRecovery(restart).catch(error => toast(message(error)))
+            }}>{restart === 'enter' ? '重启进入恢复中心' : '重启并继续同步'}</Button></div>
+        </div>}
         <div className={settingRow}>
           <div className="min-w-0">
             <div>数据目录</div>

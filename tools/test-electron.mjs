@@ -9,7 +9,8 @@ import { build as buildRenderer } from 'vite'
 // Focused runs use current sources without replacing host/dist.
 const plansOnly = process.argv.includes('--plans-only')
 const todoOnly = process.argv.includes('--todo-only')
-const focused = plansOnly || todoOnly
+const recoveryOnly = process.argv.includes('--recovery-only')
+const focused = plansOnly || todoOnly || recoveryOnly
 const native = process.argv.includes('--native-windows')
 if (focused && native) throw Error('Focused smoke checks require an offscreen window')
 const parent = resolve('apps/host/build')
@@ -52,6 +53,8 @@ try {
       ...(native ? ['--native-windows'] : []), ...args], { timeout, windowsHide: true, env })
     if (stdout) process.stdout.write(stdout)
     if (!native && !stdout.includes('Silent windows verified')) throw Error('Missing silent window verification')
+    if (args.includes('--toolbox-recovery') && !stdout.includes('Recovery | backup, verification, confirmed restore'))
+      throw Error('Recovery smoke exited before completing restore')
     if (stderr) process.stderr.write(stderr)
   }
   if (!focused) {
@@ -59,7 +62,8 @@ try {
     await rm(renderer, { recursive: true, force: true })
     await cp('apps/host/dist/renderer', renderer, { recursive: true })
   }
-  if (!plansOnly) {
+  if (!native && (!focused || recoveryOnly)) await smoke('--toolbox-recovery')
+  if (!plansOnly && !recoveryOnly) {
     // Stage via a separate Node process. The production Electron plugin must
     // import before the first RPC, even if an older writer created data later.
     const file = join(work, 'manual.json')
@@ -92,7 +96,7 @@ try {
   if (!focused) await smoke('--focus-hud-smoke')
   if (!focused && !native) await smoke('--guard-smoke')
   if (!focused && !native) await smoke('--health-smoke')
-  if (!native) await smoke('--todo-smoke', '--plan-gestures')
+  if (!native && !recoveryOnly) await smoke('--todo-smoke', '--plan-gestures')
 } catch (error) {
   if (error.stdout) process.stdout.write(error.stdout)
   if (error.stderr) process.stderr.write(error.stderr)

@@ -4,7 +4,9 @@ import { GuardPromptView } from './GuardPromptView'
 import { HealthPromptView } from './HealthPromptView'
 import './styles.css'
 
-if (window.focusHud) {
+if (window.recovery) {
+  void import('./Recovery')
+} else if (window.focusHud) {
   createRoot(document.querySelector('[data-toolbox-root]')!).render(<FocusHudView />)
 } else if (window.guardPrompt) {
   createRoot(document.querySelector('[data-toolbox-root]')!).render(<GuardPromptView />)

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { FAILSAFE_SCHEMA, load } from 'js-yaml'
@@ -20,6 +20,7 @@ interface Options {
   tempDir: string
   fetch?: typeof fetch
   changed?: () => void
+  beforeInstall?: () => Promise<void>
   launchInstaller: (path: string) => Promise<void>
   openRelease: (url: string) => Promise<void>
   quit: () => void
@@ -205,6 +206,11 @@ export class Updater {
     const chunks: Uint8Array[] = []
     for await (const chunk of boundedBytes(response, 256 * 1024)) chunks.push(chunk)
     const expected = installerDigest(Buffer.concat(chunks).toString('utf8'), setupName, version)
+    await this.checkDigest(path, expected, signal)
+    return expected
+  }
+
+  private async checkDigest(path: string, expected: string, signal: AbortSignal) {
     const hash = createHash('sha512')
     for await (const chunk of createReadStream(path, { signal })) hash.update(chunk)
     if (hash.digest('base64') !== expected) throw new Error('安装程序 SHA-512 校验失败')
@@ -229,6 +235,7 @@ export class Updater {
         host.status = 'downloading'
         host.error = undefined
         this.changed()
+        await mkdir(this.options.tempDir, { recursive: true, mode: 0o700 })
         const entries = await readdir(this.options.tempDir, { withFileTypes: true }).catch(() => [])
         await Promise.all(entries.filter(entry => entry.isDirectory() && entry.name.startsWith(tempPrefix))
           .map(entry => rm(join(this.options.tempDir, entry.name), { recursive: true, force: true }).catch(() => {})))
@@ -238,7 +245,13 @@ export class Updater {
         const timeout = AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)])
         const response = await this.download(url, timeout)
         await pipeline(boundedBytes(response, installerLimit), createWriteStream(path, { flags: 'wx', mode: 0o600 }), { signal: timeout })
-        await this.verifyInstaller(path, host.latestVersion, host.manifestUrl, signal)
+        const digest = await this.verifyInstaller(path, host.latestVersion, host.manifestUrl, signal)
+        signal.throwIfAborted()
+        if (this.options.beforeInstall) {
+          await this.options.beforeInstall()
+          // The backup can take minutes. Never trust the pre-backup bytes at handoff.
+          await this.checkDigest(path, digest, signal)
+        }
         signal.throwIfAborted()
         await this.options.launchInstaller(path)
         host.status = 'ready'
