@@ -87,7 +87,7 @@ export async function validateTodoBackup(dataDir: string, reportSqlite?: (record
     } catch (cause) { throw Error('待办备份有未完成事务：主文档', { cause }) }
   }
 
-  async function check(name: string, decode: (value: unknown) => unknown) {
+  async function check(name: string, decode: (value: unknown, size: number) => unknown) {
     const path = join(dataDir, name)
     const info = await inspect(path)
     if (committed.has(name)) {
@@ -97,8 +97,9 @@ export async function validateTodoBackup(dataDir: string, reportSqlite?: (record
     if (!info) return false
     try {
       if (!info.isFile()) throw Error('不是普通文件')
-      const text = new TextDecoder('utf8', { fatal: true }).decode(await readFile(path))
-      await decode(JSON.parse(text))
+      const bytes = await readFile(path)
+      const text = new TextDecoder('utf8', { fatal: true }).decode(bytes)
+      await decode(JSON.parse(text), bytes.length)
       return true
     } catch (cause) { throw new Error(`待办备份校验失败：${name}`, { cause }) }
   }
@@ -110,7 +111,7 @@ export async function validateTodoBackup(dataDir: string, reportSqlite?: (record
     })
     if (present) primary = true
   }
-  await check('settings.json', settingsDecoder)
+  await check('settings.json', value => settingsDecoder(value))
   // Preserve the optional focus-ai.json inbox as opaque bytes, not a business document.
   // Same startup checks as DietGuideStore; a valid undo window is not a torn commit.
   await check('diet/diet-undo.json', value => {
@@ -120,16 +121,14 @@ export async function validateTodoBackup(dataDir: string, reportSqlite?: (record
     }
   })
   if (await check('diet/diet-guide.json', value => requireCollection(value, decodeDiet(value)))) primary = true
-  if (await check('symptoms/symptoms.json', async value => {
+  if (await check('symptoms/symptoms.json', async (value, size) => {
     const doc = mergeSymptoms([value]) // Existing file validation must always fail closed.
     if (!reportSqlite) return
     // Only a manual preview exercises SQLite. Never affect install, restore or normal startup.
     let count: number | null = null
     try {
-      const raw = value as typeof doc
-      if (doc.records.length <= 5000 && Object.keys(raw).length === 2 &&
-          raw.records.every(row => Object.keys(row).length === 8) && JSON.stringify(raw).length <= 1_000_000) {
-        count = await checkSymptomSqlite(doc)
+      if (doc.records.length <= 5000 && size <= 1_000_000) {
+        count = await checkSymptomSqlite(value as typeof doc)
       }
     } catch { /* Unsupported rows or unavailable SQLite: retain the original backup. */ }
     reportSqlite(count)
