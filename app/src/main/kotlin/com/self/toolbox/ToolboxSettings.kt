@@ -14,8 +14,8 @@ import kotlinx.serialization.json.Json
 data class ToolboxSettings(
     val themeMode: ToolboxThemeMode = ToolboxThemeMode.SYSTEM,
     val startDestination: ToolboxStartDestination = ToolboxStartDestination.LAST_PLUGIN,
-    val fixedStartPluginId: String = "zai",
-    val lastPluginId: String = "zai",
+    val fixedStartPluginId: String = "todo",
+    val lastPluginId: String = "todo",
     val disabledPluginIds: Set<String> = emptySet(),
     val githubUpdateRepo: String = DEFAULT_UPDATE_REPO,
 ) {

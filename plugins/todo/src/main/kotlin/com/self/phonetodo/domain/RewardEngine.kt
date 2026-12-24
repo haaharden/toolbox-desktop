@@ -102,7 +102,7 @@ object RewardEngine {
     )
 
     // Match desktop's stable timestamps and merge order from the very first save.
-    fun defaultRules(): List<RewardRule> = listOf(
+    fun defaultRules(): List<RewardRule> = (listOf(
         // 1. One-tap Manual Actions (ADHD-friendly: reward starting & studying!)
         RewardRule(
             id = "rule_manual_study",
@@ -142,52 +142,7 @@ object RewardEngine {
         ),
         RewardRule("rule_penalty_fingers", "咬手指", -5, RewardTriggerKind.MANUAL_ACTION, enabled = false, iconKey = "alert", createdAt = 1L),
         RewardRule("rule_penalty_posture", "二郎腿", -5, RewardTriggerKind.MANUAL_ACTION, enabled = false, iconKey = "alert", createdAt = 1L),
-        // Phone discipline rules
-        RewardRule(
-            id = "rule_usage_unlocks_25",
-            name = "全天解锁 ≤ 25 次",
-            points = 30,
-            triggerKind = RewardTriggerKind.PHONE_USAGE,
-            iconKey = "phone",
-            usageMetric = PhoneUsageMetric.UNLOCKS_UNDER,
-            maxUnlocks = 25,
-            tierGroup = true,
-            createdAt = 31L,
-        ),
-        RewardRule(
-            id = "rule_usage_unlocks_40",
-            name = "全天解锁 ≤ 40 次",
-            points = 15,
-            triggerKind = RewardTriggerKind.PHONE_USAGE,
-            iconKey = "phone",
-            usageMetric = PhoneUsageMetric.UNLOCKS_UNDER,
-            maxUnlocks = 40,
-            tierGroup = true,
-            createdAt = 32L,
-        ),
-        RewardRule(
-            id = "rule_usage_screen_120",
-            name = "屏幕时长 ≤ 120 分钟",
-            points = 30,
-            triggerKind = RewardTriggerKind.PHONE_USAGE,
-            iconKey = "timer",
-            usageMetric = PhoneUsageMetric.SCREEN_MINUTES_UNDER,
-            maxScreenMinutes = 120,
-            tierGroup = true,
-            createdAt = 33L,
-        ),
-        RewardRule(
-            id = "rule_usage_screen_210",
-            name = "屏幕时长 ≤ 210 分钟",
-            points = 15,
-            triggerKind = RewardTriggerKind.PHONE_USAGE,
-            iconKey = "timer",
-            usageMetric = PhoneUsageMetric.SCREEN_MINUTES_UNDER,
-            maxScreenMinutes = 210,
-            tierGroup = true,
-            createdAt = 34L,
-        ),
-    ).sortedWith(ruleOutputOrder)
+    ) + defaultPhoneUsageRules()).sortedWith(ruleOutputOrder)
 
     fun defaultRewards(): List<RewardItem> = listOf(
         RewardItem(
@@ -391,10 +346,10 @@ object RewardEngine {
         return (bestPerMetric + stacked).sortedBy { it.createdAt }
     }
 
+    private val defaultUnlockIds = usageTierDefaults.getValue(PhoneUsageMetric.UNLOCKS_UNDER).tiers.map { it.id }.toSet()
+
     fun phoneRules(rules: List<RewardRule>, focusUnlockGoal: Boolean): List<RewardRule> =
-        if (!focusUnlockGoal) rules else rules.filterNot {
-            it.id == "rule_usage_unlocks_25" || it.id == "rule_usage_unlocks_40"
-        }
+        if (!focusUnlockGoal) rules else rules.filterNot { it.id in defaultUnlockIds }
 
     fun buildTodayUsagePreview(
         unlocks: Int,

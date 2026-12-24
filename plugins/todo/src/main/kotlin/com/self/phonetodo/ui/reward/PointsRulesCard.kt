@@ -51,6 +51,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.self.phonetodo.domain.usageRuleName
+import com.self.phonetodo.domain.usageTierDefaults
 import com.self.phonetodo.model.FitnessGoalSettings
 import com.self.phonetodo.model.MAX_MEAL_REWARD_POINTS
 import com.self.phonetodo.model.MAX_WEEKLY_AEROBIC_MINUTES
@@ -96,9 +98,6 @@ private data class UsageTierDraft(
     val maxScreenMinutes: Int,
 )
 
-private fun usageRuleName(metric: PhoneUsageMetric, threshold: Int): String =
-    if (metric == PhoneUsageMetric.UNLOCKS_UNDER) "全天解锁 ≤ $threshold 次" else "屏幕时长 ≤ $threshold 分钟"
-
 private fun extractUsageTiers(rules: List<RewardRule>, metric: PhoneUsageMetric): List<UsageTierDraft> = rules
     .filter { it.deletedAt == null && it.triggerKind == RewardTriggerKind.PHONE_USAGE && it.usageMetric == metric }
     .sortedWith(
@@ -120,18 +119,14 @@ private fun extractUsageTiers(rules: List<RewardRule>, metric: PhoneUsageMetric)
     }
 
 private fun defaultUsageTiers(metric: PhoneUsageMetric, nextKey: () -> String): List<UsageTierDraft> {
-    val presets = if (metric == PhoneUsageMetric.UNLOCKS_UNDER) {
-        listOf(25 to 30, 40 to 15)
-    } else {
-        listOf(120 to 30, 210 to 15)
-    }
-    return presets.map { (threshold, points) ->
+    return usageTierDefaults.getValue(metric).tiers.map { tier ->
+        val threshold = tier.threshold
         UsageTierDraft(
             key = nextKey(),
             origin = null,
             enabled = true,
             threshold = threshold.toString(),
-            points = points.toString(),
+            points = tier.points.toString(),
             iconKey = if (metric == PhoneUsageMetric.UNLOCKS_UNDER) "phone" else "timer",
             maxUnlocks = if (metric == PhoneUsageMetric.UNLOCKS_UNDER) threshold else 25,
             maxScreenMinutes = if (metric == PhoneUsageMetric.SCREEN_MINUTES_UNDER) threshold else 120,
@@ -324,7 +319,7 @@ internal fun UnifiedPointsRulesCard(
 
     fun validateTiers(tiers: List<UsageTierDraft>, metric: PhoneUsageMetric): String? {
         val label = if (metric == PhoneUsageMetric.UNLOCKS_UNDER) "打开手机次数" else "手机使用时间"
-        val maxThreshold = if (metric == PhoneUsageMetric.UNLOCKS_UNDER) 10000 else 1440
+        val maxThreshold = usageTierDefaults.getValue(metric).maxThreshold
         val seen = mutableSetOf<Int>()
         for (tier in tiers) {
             val th = tier.threshold.toIntOrNull()
@@ -350,18 +345,15 @@ internal fun UnifiedPointsRulesCard(
         val isUnlocks = metric == PhoneUsageMetric.UNLOCKS_UNDER
         val current = if (isUnlocks) unlockTiers else screenTiers
         val last = current.lastOrNull()
-        val maxThreshold = if (isUnlocks) 10000 else 1440
-        val step = if (isUnlocks) 15 else 60
+        val defaults = usageTierDefaults.getValue(metric)
+        val first = defaults.tiers.first()
         val nextThreshold = if (last != null) {
-            ((last.threshold.toIntOrNull() ?: if (isUnlocks) 25 else 120) + step).coerceAtMost(maxThreshold)
-        } else {
-            if (isUnlocks) 25 else 120
-        }
+            val previous = last.threshold.toIntOrNull() ?: first.threshold
+            (previous.toLong() + defaults.step).coerceAtMost(defaults.maxThreshold.toLong()).toInt()
+        } else first.threshold
         val nextPoints = if (last != null) {
             ((last.points.toIntOrNull() ?: 20) - 10).coerceAtLeast(5)
-        } else {
-            30
-        }
+        } else first.points
         val created = UsageTierDraft(
             key = nextKey(),
             origin = null,

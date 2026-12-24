@@ -76,6 +76,26 @@ class ToolboxUnitTests {
         assertEquals(ResolvedRoute.Plugin("zai"), route)
     }
 
+    @Test fun todoOnlyUpgradeHandlesOldZaiPreferencesAndStaleIntents() {
+        val installed = discoverBuiltInPlugins(javaClass.classLoader!!).map { it.id }
+        val fresh = decodeToolboxSettings("{}")
+        assertEquals("todo", fresh.lastPluginId)
+        assertEquals("todo", fresh.fixedStartPluginId)
+        val old = decodeToolboxSettings("""{"lastPluginId":"zai","fixedStartPluginId":"zai","githubUpdateRepo":"custom/repo"}""")
+        val migrated = old.withInstalledPlugins(installed)
+        assertEquals(fresh.copy(githubUpdateRepo = "custom/repo"), migrated)
+        assertEquals(migrated, migrated.withInstalledPlugins(installed))
+        val disabled = old.copy(disabledPluginIds = setOf("todo")).withInstalledPlugins(installed)
+        assertFalse(disabled.isPluginEnabled("todo"))
+        for (mode in ToolboxStartDestination.entries) {
+            val expected = if (mode == ToolboxStartDestination.HUB) ResolvedRoute.Hub else ResolvedRoute.Plugin("todo")
+            assertEquals(expected, ToolboxRouter.resolveInitialRoute(migrated.copy(startDestination = mode), installed, "zai"))
+            assertEquals(ResolvedRoute.Hub, ToolboxRouter.resolveInitialRoute(
+                disabled.copy(startDestination = mode), installed.filter(disabled::isPluginEnabled), "zai",
+            ))
+        }
+    }
+
     @Test fun removedPluginFallsBackWithoutEnablingDisabledPlugins() {
         val old = decodeToolboxSettings("""{"lastPluginId":"retired","fixedStartPluginId":"retired","disabledPluginIds":["todo","retired","zai"]}""")
         val installed = listOf("zai", "todo")
@@ -211,8 +231,8 @@ class ToolboxUnitTests {
     fun `ServiceLoader discovers all built-in plugins in deterministic order`() {
         val discovered = discoverBuiltInPlugins(javaClass.classLoader!!)
         val ids = discovered.map { it.id }
-        assertEquals(listOf("zai", "todo"), ids)
-        assertEquals(listOf("Zai", "待办"), discovered.map { it.shortLabel })
+        assertEquals(listOf("todo"), ids)
+        assertEquals(listOf("待办"), discovered.map { it.shortLabel })
         assertTrue(discovered.all { !it.isActivated })
         assertEquals(setOf(BuildConfig.VERSION_NAME), discovered.map { it.versionName }.toSet())
     }
@@ -291,10 +311,8 @@ class ToolboxUnitTests {
     fun `architecture guardrail - zero cross-plugin imports and zero plugin imports in app host`() {
         val projectRoot = findProjectRoot()
         val appSrc = File(projectRoot, "app/src/main/kotlin")
-        val zaiSrc = File(projectRoot, "plugins/zai/src/main/kotlin")
         val todoSrc = File(projectRoot, "plugins/todo/src/main/kotlin")
         assertTrue("app source root exists", appSrc.isDirectory)
-        assertTrue("plugins/zai source root exists", zaiSrc.isDirectory)
         assertTrue("plugins/todo source root exists", todoSrc.isDirectory)
 
         // 1. :app host must NOT import ANY concrete plugin!
@@ -304,16 +322,7 @@ class ToolboxUnitTests {
             assertFalse("${file.name} in :app must not import plugin-todo", text.contains("import com.self.phonetodo"))
         }
 
-        // 2. :plugins:zai must NOT import sibling plugins, :app host, or Android R.* resources
-        zaiSrc.walkTopDown().filter { it.extension == "kt" }.forEach { file ->
-            val text = file.readText()
-            assertFalse("${file.name} must not import plugin-todo", text.contains("import com.self.phonetodo"))
-            assertFalse("${file.name} must not import ToolboxActivity", text.contains("import com.self.toolbox.ToolboxActivity"))
-            assertFalse("${file.name} must not import ToolboxApplication", text.contains("import com.self.toolbox.ToolboxApplication"))
-            assertFalse("${file.name} must not import R", text.contains("import com.self.zai.R"))
-        }
-
-        // 3. :plugins:todo must NOT import sibling plugins, :app host, or Android R.* resources
+        // 2. :plugins:todo must NOT import sibling plugins, :app host, or Android R.* resources
         todoSrc.walkTopDown().filter { it.extension == "kt" }.forEach { file ->
             val text = file.readText()
             assertFalse("${file.name} must not import plugin-zai", text.contains("import com.self.zai"))
@@ -322,17 +331,24 @@ class ToolboxUnitTests {
             assertFalse("${file.name} must not import R", text.contains("import com.self.phonetodo.R"))
         }
 
-        // 4. Every plugin owns its own consumer-rules.pro and ServiceLoader descriptor
-        listOf("plugins/zai", "plugins/todo").forEach { moduleName ->
-            assertTrue(
-                "$moduleName must own consumer-rules.pro",
-                File(projectRoot, "$moduleName/consumer-rules.pro").isFile,
-            )
-            assertTrue(
-                "$moduleName must expose META-INF/services descriptor",
-                File(projectRoot, "$moduleName/src/main/resources/META-INF/services/com.self.toolbox.pluginapi.ToolboxPlugin").isFile,
-            )
-        }
+        // 3. Keep the service descriptor and R8 rules in the active plugin, not the archive.
+        val todo = File(projectRoot, "plugins/todo")
+        assertTrue(File(todo, "consumer-rules.pro").isFile)
+        assertTrue(File(todo, "src/main/resources/META-INF/services/com.self.toolbox.pluginapi.ToolboxPlugin").isFile)
+    }
+
+    @Test fun archivedAssistantDoesNotClaimSystemEvents() {
+        val root = findProjectRoot()
+        val host = File(root, "app/src/main/AndroidManifest.xml").readText()
+        val shell = File(root, "platform/shell-components/src/main/AndroidManifest.xml").readText()
+        val todo = File(root, "plugins/todo/src/main/AndroidManifest.xml").readText()
+        assertFalse(host.contains("android.intent.action.SEND"))
+        assertFalse(shell.contains("com.self.zai."))
+        assertFalse(shell.contains("android.permission.RECORD_AUDIO"))
+        assertTrue(shell.contains("com.self.phonetodo.reminder.ReminderReceiver"))
+        assertTrue(shell.contains("com.self.phonetodo.widget.PhoneTodoWidgetReceiver"))
+        assertTrue(shell.contains("rikka.shizuku.ShizukuProvider"))
+        assertTrue(todo.contains(".focus.GuardService"))
     }
 
     private fun findProjectRoot(): File {

@@ -1,5 +1,7 @@
 /plugins/todo/contract/sync-contract.md text eol=lf
 /plugins/todo/contract/diet-v1.md text eol=lf
+/plugins/todo/contract/phone-usage-tiers.json text eol=lf
+/plugins/todo/src/main/kotlin/com/self/phonetodo/domain/PhoneUsageDefaults.generated.kt text eol=lf
 /plugins/todo/contract/focus-contract-v1.md text eol=lf
 /plugins/todo/src/test/kotlin/com/self/phonetodo/focus/*.json text eol=lf
 /plugins/todo/contract/drive/* text eol=lf

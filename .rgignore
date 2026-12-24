@@ -1,0 +1,2 @@
+# Frozen sources, not active Gradle modules. Use rg --no-ignore archive/zai for restoration.
+/archive/zai/

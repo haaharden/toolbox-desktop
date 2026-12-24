@@ -34,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,9 +51,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.self.toolbox.coreui.ToolboxHeaderIconButton
 import com.self.toolbox.coreui.ToolboxSettingsGroup
 import com.self.toolbox.coreui.ToolboxTheme
+import com.self.toolbox.pluginapi.HostShellBridge
 import com.self.toolbox.pluginapi.ToolboxServiceRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -303,6 +306,7 @@ fun ToolboxUpdateCenterScreen(
                             ) {
                                 Text("检查更新")
                             }
+                            ShizukuUpdateOption(services, busy, onToast)
                         }
                     }
 
@@ -385,4 +389,29 @@ fun ToolboxUpdateCenterScreen(
             }
         }
     }
+}
+
+@Composable
+private fun ShizukuUpdateOption(services: ToolboxServiceRegistry, busy: Boolean, onToast: (String) -> Unit) {
+    val shell = remember(services) { services.find(HostShellBridge::class.java) } ?: return
+    val status by shell.status.collectAsState()
+    LifecycleResumeEffect(shell) {
+        shell.refreshStatus()
+        onPauseOrDispose {}
+    }
+    if (!status.binderAlive || status.permissionGranted) return
+
+    Text(
+        "可选：授权 Shizuku 后可静默安装更新。不授权时仍可使用系统安装器。",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    TextButton(
+        enabled = !busy,
+        onClick = {
+            // Register the permission callback only on explicit opt-in, never on page load.
+            shell.register()
+            if (!shell.requestPermission()) onToast("请检查 Shizuku 服务和授权设置")
+        },
+    ) { Text("申请 Shizuku 授权") }
 }
