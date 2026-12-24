@@ -8,7 +8,7 @@ import { decode as decodeArticles, merge as mergeArticles } from '../plugins/tod
 import { TodoService } from '../plugins/todo/src/main/service'
 import { scratch } from './support'
 
-const fixturePath = resolve('tests/fixtures/golden-vectors.json')
+const fixturePath = resolve('contract/golden/cases/golden-vectors.json')
 const golden = JSON.parse(readFileSync(fixturePath, 'utf8'))
 
 describe('cross-platform golden contract vectors', () => {
