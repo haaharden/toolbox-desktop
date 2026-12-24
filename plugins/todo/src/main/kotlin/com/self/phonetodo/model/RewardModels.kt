@@ -107,6 +107,11 @@ val DEFAULT_EXERCISE_TIERS: List<ExerciseTier> = listOf(
     ExerciseTier(120, 30),
 )
 
+internal class ExerciseSetting(val default: Int, val range: IntRange) {
+    fun resolve(value: Int?) = (value ?: default).coerceIn(range)
+    val label: String get() = "${range.first}–${range.last}"
+}
+
 fun normalizeExerciseTiers(tiers: List<ExerciseTier>): List<ExerciseTier> {
     val byMin = linkedMapOf<Int, Int>()
     for (row in tiers) {
@@ -158,12 +163,12 @@ data class FitnessGoalSettings(
         return clean.ifEmpty { DEFAULT_EXERCISE_TIERS }
     }
 
-    fun effectiveDailyRateEnabled(): Boolean = dailyRateEnabled ?: true
-    fun effectiveDailyUnitMinutes(): Int = (dailyUnitMinutes ?: 10).coerceIn(1, 180)
-    fun effectiveDailyUnitPoints(): Int = (dailyUnitPoints ?: 5).coerceIn(0, 1000)
-    fun effectiveAnaerobicEnabled(): Boolean = anaerobicEnabled ?: true
-    fun effectiveAnaerobicMinMinutes(): Int = (anaerobicMinMinutes ?: 20).coerceIn(1, 300)
-    fun effectiveAnaerobicPoints(): Int = (anaerobicPoints ?: 10).coerceIn(0, 1000)
+    fun effectiveDailyRateEnabled(): Boolean = dailyRateEnabled ?: ExerciseScoringDefaults.dailyRateEnabled
+    fun effectiveDailyUnitMinutes(): Int = ExerciseScoringDefaults.dailyUnitMinutes.resolve(dailyUnitMinutes)
+    fun effectiveDailyUnitPoints(): Int = ExerciseScoringDefaults.dailyUnitPoints.resolve(dailyUnitPoints)
+    fun effectiveAnaerobicEnabled(): Boolean = anaerobicEnabled ?: ExerciseScoringDefaults.anaerobicEnabled
+    fun effectiveAnaerobicMinMinutes(): Int = ExerciseScoringDefaults.anaerobicMinMinutes.resolve(anaerobicMinMinutes)
+    fun effectiveAnaerobicPoints(): Int = ExerciseScoringDefaults.anaerobicPoints.resolve(anaerobicPoints)
 
     fun normalized(): FitnessGoalSettings {
         val aeroTarget = weeklyAerobicMinutes.coerceIn(0, MAX_WEEKLY_AEROBIC_MINUTES)
@@ -181,11 +186,11 @@ data class FitnessGoalSettings(
             updatedAt = updatedAt.coerceAtLeast(0L),
             dailyTiers = cleanTiers,
             dailyRateEnabled = dailyRateEnabled,
-            dailyUnitMinutes = dailyUnitMinutes?.coerceIn(1, 180),
-            dailyUnitPoints = dailyUnitPoints?.coerceIn(0, 1000),
+            dailyUnitMinutes = dailyUnitMinutes?.coerceIn(ExerciseScoringDefaults.dailyUnitMinutes.range),
+            dailyUnitPoints = dailyUnitPoints?.coerceIn(ExerciseScoringDefaults.dailyUnitPoints.range),
             anaerobicEnabled = anaerobicEnabled,
-            anaerobicMinMinutes = anaerobicMinMinutes?.coerceIn(1, 300),
-            anaerobicPoints = anaerobicPoints?.coerceIn(0, 1000),
+            anaerobicMinMinutes = anaerobicMinMinutes?.coerceIn(ExerciseScoringDefaults.anaerobicMinMinutes.range),
+            anaerobicPoints = anaerobicPoints?.coerceIn(ExerciseScoringDefaults.anaerobicPoints.range),
         )
     }
 

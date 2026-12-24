@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.self.phonetodo.domain.usageRuleName
 import com.self.phonetodo.domain.usageTierDefaults
+import com.self.phonetodo.model.ExerciseScoringDefaults as Exercise
 import com.self.phonetodo.model.FitnessGoalSettings
 import com.self.phonetodo.model.MAX_MEAL_REWARD_POINTS
 import com.self.phonetodo.model.MAX_WEEKLY_AEROBIC_MINUTES
@@ -390,10 +391,10 @@ internal fun UnifiedPointsRulesCard(
         val mPts = mealPts.toIntOrNull()
 
         val exUpdate = if (exerciseDirty) {
-            if (uMin == null || uMin !in 1..180) { errorText = "每日运动分钟需在 1–180"; return }
-            if (uPts == null || uPts !in 0..1000) { errorText = "每日运动分值需在 0–1000"; return }
-            if (aMin == null || aMin !in 1..300) { errorText = "无氧门槛分钟需在 1–300"; return }
-            if (aPts == null || aPts !in 0..1000) { errorText = "无氧分值需在 0–1000"; return }
+            if (uMin == null || uMin !in Exercise.dailyUnitMinutes.range) { errorText = "每日运动分钟需在 ${Exercise.dailyUnitMinutes.label}"; return }
+            if (uPts == null || uPts !in Exercise.dailyUnitPoints.range) { errorText = "每日运动分值需在 ${Exercise.dailyUnitPoints.label}"; return }
+            if (aMin == null || aMin !in Exercise.anaerobicMinMinutes.range) { errorText = "无氧门槛分钟需在 ${Exercise.anaerobicMinMinutes.label}"; return }
+            if (aPts == null || aPts !in Exercise.anaerobicPoints.range) { errorText = "无氧分值需在 ${Exercise.anaerobicPoints.label}"; return }
             if (wMin == null || wMin !in 1..MAX_WEEKLY_AEROBIC_MINUTES) {
                 errorText = "每周运动目标需在 1–$MAX_WEEKLY_AEROBIC_MINUTES 分钟"
                 return

@@ -10,6 +10,7 @@ import com.self.phonetodo.domain.PointsRulesEngine
 import com.self.phonetodo.domain.ExerciseRewardEngine
 import com.self.phonetodo.domain.RewardEngine
 import com.self.phonetodo.model.DailyReflectionCheckin
+import com.self.phonetodo.model.ExerciseScoringDefaults
 import com.self.phonetodo.model.ExerciseTier
 import com.self.phonetodo.model.FitnessExerciseType
 import com.self.phonetodo.model.FitnessGoalSettings
@@ -443,11 +444,11 @@ class RewardRepository internal constructor(private val dataDir: File) {
             val current = cur.fitnessGoal.normalized()
             val resolvedTiers = cleanTiers ?: current.dailyTiers
             val nextDailyRateEnabled = dailyRateEnabled ?: current.dailyRateEnabled
-            val nextDailyUnitMinutes = dailyUnitMinutes?.coerceIn(1, 180) ?: current.dailyUnitMinutes
-            val nextDailyUnitPoints = dailyUnitPoints?.coerceIn(0, 1000) ?: current.dailyUnitPoints
+            val nextDailyUnitMinutes = dailyUnitMinutes?.coerceIn(ExerciseScoringDefaults.dailyUnitMinutes.range) ?: current.dailyUnitMinutes
+            val nextDailyUnitPoints = dailyUnitPoints?.coerceIn(ExerciseScoringDefaults.dailyUnitPoints.range) ?: current.dailyUnitPoints
             val nextAnaerobicEnabled = anaerobicEnabled ?: current.anaerobicEnabled
-            val nextAnaerobicMinMinutes = anaerobicMinMinutes?.coerceIn(1, 300) ?: current.anaerobicMinMinutes
-            val nextAnaerobicPoints = anaerobicPoints?.coerceIn(0, 1000) ?: current.anaerobicPoints
+            val nextAnaerobicMinMinutes = anaerobicMinMinutes?.coerceIn(ExerciseScoringDefaults.anaerobicMinMinutes.range) ?: current.anaerobicMinMinutes
+            val nextAnaerobicPoints = anaerobicPoints?.coerceIn(ExerciseScoringDefaults.anaerobicPoints.range) ?: current.anaerobicPoints
             val nextStartWeek = when {
                 !weeklyRewardEnabled -> current.rewardStartWeek
                 !current.weeklyRewardEnabled || current.rewardStartWeek == null -> currentWeek
