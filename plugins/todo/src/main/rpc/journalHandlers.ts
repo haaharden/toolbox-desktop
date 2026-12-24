@@ -4,11 +4,11 @@ import { boolean, effectiveFitnessGoal, enumOf, integer, journal, live, reflecti
 import { saveDailyCheckin, saveDailyThought, saveReflection, settleDailyReflectionPoints } from '../reflections'
 import type { DailyCheckinPatch } from '../reflections'
 import { awardDailyExercisePoints, awardPointRule, pointSourceKey, settleFitnessWeeks } from '../rewards'
-import type { TodoService } from '../service'
+import type { JournalPort } from '../servicePorts'
 import { active } from '../state'
 import { args, changeThinking, checkRevision, dateKey, fields, id, normalizeText, optional, remove, required, save } from './helpers'
 
-export function journalHandlers(service: TodoService) {
+export function journalHandlers(service: JournalPort) {
   return {
     saveThought: (value: unknown) => changeThinking(service, (docs, now) => {
       const p = args(value), existing = typeof p.id === 'string' ? active(docs.thoughts.thoughts, p.id) : undefined

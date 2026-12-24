@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { isDateKey } from '../../dates'
 import { category, live, record, string } from '../../model'
 import type { Decoder, Documents, Extensions } from '../../model'
-import type { TodoService } from '../service'
+import type { ChangePort } from '../servicePorts'
 import { active } from '../state'
 import { effectiveTs, monotonicTs } from '../timestamps'
 
@@ -30,7 +30,7 @@ export const stringArray = (value: unknown) => Array.isArray(value) ? value.map(
 export const isChild = (child: TreeItem, parent: TreeItem) => child.parentId === parent.id && live(child)
 
 // Check inside the write lock: a queued request may outlive a switch away from the full view.
-export function changeThinking<T>(service: TodoService, mutate: (docs: Documents, now: number) => T) {
+export function changeThinking<T>(service: ChangePort, mutate: (docs: Documents, now: number) => T) {
   return service.change((docs, settings, now) => {
     if (settings.tasksFolded || settings.lifeOnly) throw new Error('请在全部视图中操作思考内容')
     return mutate(docs, now)

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { Button, Checkbox, DatePicker, motionEnabled, SegmentTrack, Strike, IconButton, Input, TimePicker } from '@toolbox/ui'
-import { addDays, dayKey, defaultTodoReminder, localZone, reminderDisplay, scheduledTodoDay, wallParts } from '../dates'
+import { addDays, dayKey, defaultTodoReminder, localZone, reminderDisplay } from '../dates'
+import { sortTasks, taskDay, taskLists } from '../domain/taskSchedule'
 import { live } from '../model'
 import type { Snapshot, Todo } from '../model'
 import { DragGrip, DropLine, useSortableList } from './dnd'
@@ -19,86 +20,6 @@ export type QuickReminder = ReturnType<typeof defaultTodoReminder> | null | unde
 const quickDays = { today: 0, week: 0, future: 0, habits: 0 } as const
 const dateHeader = 'rounded-t-[calc(var(--tb-radius)-1px)] border-0 border-solid border-[var(--tb-border-subtle)]'
 const WEEKDAY_NAMES_MON = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'] as const
-
-function weekMondayOf(date: string): string {
-  const wd = new Date(date + 'T00:00:00Z').getUTCDay()
-  return addDays(date, -((wd + 6) % 7))
-}
-
-function todoOccursOnDay(task: Todo, day: string, byId: ReadonlyMap<string, Todo>): boolean {
-  return taskDay(task, byId) === day
-}
-
-export function taskDay(task: Todo, all?: ReadonlyMap<string, Todo>, zone = localZone): string | null {
-  const date = scheduledTodoDay(task, zone)
-  if (date !== null || task.planScope !== null) return date
-  const parent = task.parentId && all?.get(task.parentId)
-  return parent ? scheduledTodoDay(parent, zone) : null
-}
-export function taskRange(task: Todo, today: string, all?: ReadonlyMap<string, Todo>): TaskRange {
-  const date = taskDay(task, all)
-  return date === null || date > today ? 'future' : 'today'
-}
-
-function taskReminderSort(task: Todo, zone = localZone): { has: 0 | 1; epoch: number; time: string } {
-  if (!task.reminder) return { has: 1, epoch: Infinity, time: '' }
-  const epoch = reminderDisplay(task.reminder)
-  const time = epoch !== null ? wallParts(epoch, zone).time : task.reminder.time
-  return { has: 0, epoch: epoch ?? Infinity, time }
-}
-
-export function compareTodoSchedule(a: Todo, b: Todo, byId?: ReadonlyMap<string, Todo>, zone = localZone) {
-  const aDate = taskDay(a, byId, zone) ?? '9999'
-  const bDate = taskDay(b, byId, zone) ?? '9999'
-  if (aDate !== bDate) return aDate < bDate ? -1 : 1
-  const aRem = taskReminderSort(a, zone)
-  const bRem = taskReminderSort(b, zone)
-  if (aRem.has !== bRem.has) return aRem.has - bRem.has
-  if (aRem.has === 0) {
-    if (aRem.epoch !== bRem.epoch) return aRem.epoch - bRem.epoch
-    if (aRem.time !== bRem.time) return aRem.time < bRem.time ? -1 : 1
-  }
-  return b.createdAt - a.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-}
-
-export function allTaskSectionLabel(date: string | null, today: string): string {
-  if (!date) return '未定日期'
-  if (date < today) return '往日'
-  if (date === today) return '今天'
-  const tomorrow = addDays(today, 1)
-  if (date === tomorrow) return '明天'
-  const weekEnd = addDays(today, 7)
-  if (date <= weekEnd) return '近七日'
-  if (date.slice(0, 7) === today.slice(0, 7)) return '本月'
-  return '更远 · ' + date.slice(0, 7)
-}
-
-export function groupAllPendingTasks(rows: readonly Todo[], today: string, byId?: ReadonlyMap<string, Todo>, zone = localZone): Map<string, Todo[]> {
-  const sections = new Map<string, Todo[]>()
-  const ordered = sortTasks(rows, byId, false, zone)
-  for (const task of ordered) {
-    const label = allTaskSectionLabel(taskDay(task, byId, zone), today)
-    appendGroup(sections, label, task)
-  }
-  return sections
-}
-
-export function sortTasks(rows: readonly Todo[], byId?: ReadonlyMap<string, Todo>, allowReorder = true, zone = localZone): Todo[] {
-  const compareSchedule = (a: Todo, b: Todo) => compareTodoSchedule(a, b, byId, zone)
-  if (!allowReorder) return [...rows].sort(compareSchedule)
-  const manual = rows.filter(row => row.sortOrder !== undefined)
-    .sort((a, b) => a.sortOrder! - b.sortOrder! || compareSchedule(a, b))
-  const auto = rows.filter(row => row.sortOrder === undefined).sort(compareSchedule)
-  if (!manual.length) return auto
-  if (!auto.length) return manual
-  const result = [...manual]
-  for (const item of auto) {
-    const index = result.findIndex(existing => compareSchedule(item, existing) < 0)
-    if (index === -1) result.push(item)
-    else result.splice(index, 0, item)
-  }
-  return result
-}
 
 const TASKS_PRIVACY_KEY = 'tb:tasks:privacy'
 function readFlag(key: string) {
@@ -218,15 +139,16 @@ function TaskGroupList({ groupKey, items, byId, call, openDrawer, planName, toas
   privacyPeek?: boolean
   occurrenceDay?: string
 }) {
-  const ordered = (rows: Todo[]) => sortTasks(rows, byId, allowReorder)
-
-  const map = new Map(items.map(row => [row.id, row]))
-  const children = new Map<string, Todo[]>()
-  const parents = ordered(items).filter(row => {
-    if (!row.parentId || !map.has(row.parentId) || map.get(row.parentId)?.parentId) return true
-    appendGroup(children, row.parentId, row)
-    return false
-  })
+  const { parents, children } = useMemo(() => {
+    const map = new Map(items.map(row => [row.id, row]))
+    const children = new Map<string, Todo[]>()
+    const parents = sortTasks(items, byId, allowReorder).filter(row => {
+      if (!row.parentId || !map.has(row.parentId) || map.get(row.parentId)?.parentId) return true
+      appendGroup(children, row.parentId, row)
+      return false
+    })
+    return { parents, children }
+  }, [items, byId, allowReorder])
   const reorder = (nextIds: string[]) => { void call('reorder', { kind: 'todo', ids: nextIds }).catch(() => {}) }
   const sortable = useSortableList(groupKey, parents.map(row => row.id), reorder, !allowReorder)
 
@@ -339,10 +261,10 @@ function QuickComposer({ call, input, range, draft, onDraft, selection, onRemind
   </form>
 }
 
-export function Tasks({ state, call, open, toast, openDrawer, input, range, onRange, draft, onDraft, selection, onReminder, manageReflections, manageRules, focusRequest }: ViewProps & {
+export function Tasks({ state, call, open, toast, openDrawer, input, range, onRange, draft, onDraft, selection, onReminder, manageRules, focusRequest }: ViewProps & {
   openDrawer: OpenDrawer; input: RefObject<HTMLInputElement | null>; range: TaskRange; onRange: (next: TaskRange) => void
   draft: string; onDraft: (next: string) => void; selection: QuickReminder; onReminder: (next: QuickReminder) => void
-  manageReflections: () => void; manageRules: () => void; focusRequest: number
+  manageRules: () => void; focusRequest: number
 }) {
   // Place a locally checked row in its original group for one stroke.
   // The RPC, counts and displayed state are immediate. Keep only the ID
@@ -369,10 +291,6 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
     releases.current.set(id, window.setTimeout(() => { releases.current.delete(id); release() }, 254))
     void request.catch(release)
     return request
-  }
-  const inDoneList = (task: Todo) => {
-    const held = placement.get(task.id)
-    return held?.range === range ? held.done : task.done
   }
   const [moving, setMoving] = useState(false)
   const [composerOpen, setComposerOpen] = useState(() => Boolean(draft.trim()))
@@ -405,35 +323,12 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
   const showComposer = composerOpen || Boolean(draft.trim())
 
   const { today } = state
-  const all = state.docs.todos.todos.filter(live)
-  const byId = new Map(all.map(row => [row.id, row]))
-  const grouped: Record<TaskRange, Todo[]> = { today: [], week: [], future: [], habits: [] }
-  for (const task of all) {
-    if (inDoneList(task)) continue
-    grouped.future.push(task)
-    if (taskRange(task, today, byId) === 'today') grouped.today.push(task)
-  }
-  const activeHabitCount = state.docs.todos.habits.filter(h => live(h) && !h.archived).length
-
-  const viewedMonday = addDays(weekMondayOf(today), weekOffset * 7)
-  const viewedWeekDays = Array.from({ length: 7 }, (_, i) => addDays(viewedMonday, i))
-  const weekTasksByDay = viewedWeekDays.map((day, idx) => {
-    const rows = sortTasks(
-      all.filter(task => !inDoneList(task) && todoOccursOnDay(task, day, byId)),
-      byId,
-      false,
-    )
-    return { day, weekdayLabel: WEEKDAY_NAMES_MON[idx]!, tasks: rows }
-  })
-  const viewedWeekTaskCount = weekTasksByDay.reduce((sum, d) => sum + d.tasks.length, 0)
-  grouped.week = weekTasksByDay.flatMap(d => d.tasks)
-
-  const planNames = new Map(state.docs.todos.plans.filter(live).map(plan => [plan.id, plan.title]))
+  const data = state.docs.todos
+  const { byId, grouped, completed, overdue, weekTasksByDay, viewedWeekTaskCount, sections, todayDoneCount, todayTotalCount } =
+    useMemo(() => taskLists(data.todos, today, weekOffset, range, placement), [data.todos, today, weekOffset, range, placement])
+  const activeHabitCount = data.habits.filter(h => live(h) && !h.archived).length
+  const planNames = useMemo(() => new Map(data.plans.filter(live).map(plan => [plan.id, plan.title])), [data.plans])
   const planName = (row: Todo) => planNames.get(row.planId ?? '')
-  const overdue = grouped.today.filter(row => !row.done && (taskDay(row, byId) ?? today) < today)
-  const completed = all.filter(row => inDoneList(row) && (row.doneAt !== null ? dayKey(row.doneAt) : taskDay(row, byId)) === today)
-
-  const sections = range === 'future' ? groupAllPendingTasks(grouped.future, today, byId) : new Map<string, Todo[]>()
 
   async function addWeekDayTask(day: string) {
     const text = weekAddText.trim()
@@ -451,15 +346,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
     : weekOffset === 1 ? '下周'
       : weekOffset === -1 ? '上周'
         : weekOffset > 1 ? `${weekOffset}周后` : `${Math.abs(weekOffset)}周前`
-  const weekSpanText = `${formatMonthDay(viewedWeekDays[0]!)} – ${formatMonthDay(viewedWeekDays[6]!)}`
-
-  const todayDoneCount = placement.size
-    ? all.filter(row => row.done && (row.doneAt !== null ? dayKey(row.doneAt) : taskDay(row, byId)) === today).length
-    : completed.length
-  const todayPendingCount = placement.size
-    ? all.filter(row => !row.done && taskRange(row, today, byId) === 'today').length
-    : grouped.today.length
-  const todayTotalCount = todayDoneCount + todayPendingCount
+  const weekSpanText = `${formatMonthDay(weekTasksByDay[0]!.day)} – ${formatMonthDay(weekTasksByDay[6]!.day)}`
 
   const openComposer = () => {
     setComposerOpen(true)
@@ -613,7 +500,8 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
 
       {/* Monday -> Sunday 7-day breakdown */}
       <div className="grid min-w-0 gap-2.5">
-        {weekTasksByDay.map(({ day, weekdayLabel, tasks }) => {
+        {weekTasksByDay.map(({ day, tasks }, index) => {
+          const weekdayLabel = WEEKDAY_NAMES_MON[index]!
           const isTodayDay = day === today
           const isPast = day < today
           const addingHere = weekAddDay === day

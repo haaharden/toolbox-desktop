@@ -3,12 +3,12 @@ import { movePlan, planColumn, planContentTime, promotePlanChildren, undoPlanMov
 import { hiddenIds, personalPlans } from '../../contracts/visibility'
 import { boolean, enumOf, live, plan, planDone, stageFocus, string } from '../../model'
 import { canonical } from '../merge'
-import type { TodoService } from '../service'
+import type { PlanPort } from '../servicePorts'
 import { active, sendPlanToTodayTodo, setPlanDone } from '../state'
 import { effectiveTs, monotonicTs, todoEffectiveTs } from '../timestamps'
 import { args, dateKey, fields, id, isChild, nextLeadingOrder, normalizeText, optional, remove, removeBranch, requireParent, required, save, stringArray } from './helpers'
 
-export function planHandlers(service: TodoService) {
+export function planHandlers(service: PlanPort) {
   let lastMove: { token: string; undo: PlanMoveUndo; mode: string } | undefined
   const mode = () => service.workOnly ? 'company' : service.lifeOnly ? 'personal' : 'all'
 

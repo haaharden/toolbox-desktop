@@ -34,12 +34,12 @@ import {
   settleFitnessWeeks,
   upsertRewardCatalog,
 } from '../rewards'
-import type { TodoService } from '../service'
+import type { ZonedChangePort } from '../servicePorts'
 import { active } from '../state'
 import { monotonicTs } from '../timestamps'
 import { args, dateKey, fields, id, optional, remove, required, save } from './helpers'
 
-export function rewardHandlers(service: TodoService) {
+export function rewardHandlers(service: ZonedChangePort) {
   return {
     activeStopScrolling: (value?: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)

@@ -3,10 +3,10 @@ import { enumOf, integer } from '../../model'
 import type { Settings } from '../../model'
 import { rolloverFocus, stopFocus } from '../focus'
 import { roundCommand } from '../focusRounds'
-import type { TodoService } from '../service'
+import type { FocusRpcPort } from '../servicePorts'
 import { args, fields } from './helpers'
 
-export function focusHandlers(service: TodoService) {
+export function focusHandlers(service: FocusRpcPort) {
   return {
     state: () => structuredClone(service.view()),
     openCloud: () => service.openCloud(),

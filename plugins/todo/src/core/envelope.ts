@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto'
-
 export type ExtMap = Record<string, unknown>
 
 const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/
@@ -60,14 +58,4 @@ export function parseEntityLink(raw: unknown): EntityLink {
     deletedAt: (raw.deletedAt ?? null) as number | null,
     ext: normalizeExt(raw.ext),
   }
-}
-
-export function normalizeNoteForDigest(note: string): string {
-  return note.replace(/\r\n?/g, '\n').trim().replace(/\s+/g, ' ')
-}
-
-export function computeMealInputDigest(photoHash: string | null | undefined, note: string): string {
-  const hashPart = (photoHash ?? '').trim().toLowerCase()
-  const notePart = normalizeNoteForDigest(note)
-  return createHash('sha256').update(`${hashPart}\n${notePart}`, 'utf8').digest('hex')
 }

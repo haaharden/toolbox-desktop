@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { watch, type FSWatcher } from 'node:fs'
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { CloudAdapter, PluginHostContext } from '@toolbox/sdk'
+import { read, replace } from '../../infrastructure/jsonFile'
 import {
   dietItemKindLabels,
   dietMealTagLabels,
@@ -23,30 +24,6 @@ import { receiveStagedDiet } from './staged.mjs'
 const stale = () => { throw Error('记录已变更，请重新打开后再试') }
 function checkRevision(p: Record<string, unknown>, row?: { updatedAt: number }) {
   if (p.id && (!row || (p.updatedAt != null && p.updatedAt !== row.updatedAt))) stale()
-}
-
-async function read(path: string) {
-  try { return await readFile(path) }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    return undefined
-  }
-}
-
-async function replace(path: string, body: string, check?: () => void) {
-  const temp = path + '.' + randomUUID()
-  try {
-    await writeFile(temp, body, { flush: true })
-    for (let attempt = 0; ; attempt++) {
-      check?.()
-      try { await rename(temp, path); return }
-      catch (error) {
-        const code = (error as NodeJS.ErrnoException).code
-        if (attempt >= 4 || !['EPERM', 'EACCES', 'EBUSY'].includes(code ?? '')) throw error
-        await delay(15 * 2 ** attempt)
-      }
-    }
-  } finally { await rm(temp, { force: true }) }
 }
 
 const cleanList = (value: unknown): string[] =>
