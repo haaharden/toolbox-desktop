@@ -12,6 +12,11 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** Registers the built-in plugins without starting their heavy runtimes. */
 class ToolboxApplication : Application(), ToolboxHostApp, com.self.toolbox.pluginapi.CloudOwner {
+    internal val recovery by lazy {
+        RecoverySession(filesDir, noBackupFilesDir, BuildConfig.VERSION_NAME) { dir ->
+            plugins.single { it.id == "todo" }.validateLocalBackup(dir)
+        }
+    }
     internal val drive by lazy { GoogleCloud(this) }
     override val cloud: com.self.toolbox.pluginapi.CloudAccess get() = drive
 
@@ -39,21 +44,25 @@ class ToolboxApplication : Application(), ToolboxHostApp, com.self.toolbox.plugi
 
     override fun onCreate() {
         super.onCreate()
+        // Long-press recovery must be able to set the cold-start marker even
+        // if plugin registration or replay of a pending commit crashes.
+        if (getProcessName() == "$packageName:recoveryEntry") return
         settingsStore = ToolboxSettingsStore(this)
         ToolboxShellComponents.init(this, services)
         plugins = discoverBuiltInPlugins(classLoader)
+        if (recovery.maintenance) return
         settingsStore.update { it.withInstalledPlugins(plugins.map { plugin -> plugin.id }) }
         val enabled = enabledPlugins()
         enabled.forEach { it.onRegisterServices(this, services) }
         DynamicShortcutSync.publish(this, enabled)
-        drive.start()
+        if (!recovery.paused) drive.start()
     }
 
     override fun refreshShortcuts() = DynamicShortcutSync.publish(this, enabledPlugins())
 
     fun enabledPlugins(): List<ToolboxPlugin> {
         val settings = settingsStore.settings.value
-        return plugins.filter { settings.isPluginEnabled(it.id) }
+        return if (recovery.maintenance) emptyList() else plugins.filter { settings.isPluginEnabled(it.id) }
     }
 
     fun setPluginEnabled(pluginId: String, enabled: Boolean) {

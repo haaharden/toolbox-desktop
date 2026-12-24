@@ -22,7 +22,17 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/recovery_shortcut" />
         </activity>
+
+        <!-- This process only asks for confirmation and sets a marker. All
+             store access stays in the main process after a cold restart. -->
+        <activity
+            android:name="com.self.toolbox.RecoveryEntryActivity"
+            android:process=":recoveryEntry"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity="com.self.toolbox.recoveryEntry" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

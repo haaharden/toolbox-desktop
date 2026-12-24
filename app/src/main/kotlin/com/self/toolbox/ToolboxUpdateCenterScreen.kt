@@ -88,6 +88,7 @@ fun ToolboxUpdateCenterScreen(
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<Float?>(null) }
     var installing by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     var installError by remember(repo, downloadUrl, manifestUrl) { mutableStateOf<String?>(null) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var draft by rememberSaveable(repo) { mutableStateOf(repo) }
@@ -238,7 +239,19 @@ fun ToolboxUpdateCenterScreen(
                                                     }.also { downloaded = it }
                                                 }
                                                 installing = true
-                                                ToolboxUpdater.installApkSmart(context, services, file).onSuccess { outcome ->
+                                                ToolboxUpdater.installApkSmart(context, services, file) {
+                                                    saving = true
+                                                    val saved = withContext(Dispatchers.IO) {
+                                                        runCatching {
+                                                            (context.applicationContext as ToolboxApplication).recovery.beforeInstall()
+                                                        }.isSuccess
+                                                    }
+                                                    saving = false
+                                                    check(saved) { "未完成升级前备份，已停止安装。请暂停编辑、检查可用空间和本机数据，再重试。" }
+                                                    verifiedManifest?.let { manifest ->
+                                                        withContext(Dispatchers.IO) { ToolboxUpdater.verifyFileDigest(file, manifest) }
+                                                    }
+                                                }.onSuccess { outcome ->
                                                     when (outcome) {
                                                         ToolboxUpdater.ApkInstallOutcome.SHIZUKU_SILENT_SUCCESS -> onToast("更新已安装")
                                                         ToolboxUpdater.ApkInstallOutcome.SYSTEM_INSTALLER_LAUNCHED -> Unit
@@ -247,6 +260,7 @@ fun ToolboxUpdateCenterScreen(
                                                     }
                                                 }.onFailure { installError = it.message ?: "安装失败，请重试" }
                                             } finally {
+                                                saving = false
                                                 installing = false
                                                 busy = false
                                             }
@@ -266,7 +280,7 @@ fun ToolboxUpdateCenterScreen(
 
                             if (busy) {
                                 val pct = progress
-                                if (pct == null || installing) {
+                                if (pct == null || installing || saving) {
                                     LinearProgressIndicator(
                                         modifier = Modifier.fillMaxWidth(),
                                         color = ext.warm,
@@ -281,7 +295,7 @@ fun ToolboxUpdateCenterScreen(
                                     )
                                 }
                                 Text(
-                                    text = if (installing) {
+                                    text = if (saving) "正在备份并核验本机数据…" else if (installing) {
                                         "正在安装…"
                                     } else {
                                         pct?.let { "正在下载 ${(it * 100).toInt()}%" } ?: "正在下载…"

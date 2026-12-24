@@ -65,6 +65,12 @@ class ToolboxActivity : ComponentActivity() {
         }
 
         val app = toolboxApp
+        if (app.recovery.maintenance) {
+            setContent {
+                ToolboxTheme(themeMode = ToolboxThemeMode.SYSTEM) { RecoveryScreen(this, app.recovery) }
+            }
+            return
+        }
         val claimedId = dispatchIntentToPlugins(intent)
         val enabledIds = app.enabledPlugins().map { it.id }
         val resolved = ToolboxRouter.resolveInitialRoute(
@@ -150,6 +156,7 @@ class ToolboxActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (toolboxApp.recovery.maintenance) return
         toolboxApp.drive.visible = true
         toolboxApp.drive.schedule(800)
         toolboxApp.enabledPlugins().forEach { plugin ->
@@ -161,6 +168,7 @@ class ToolboxActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        if (toolboxApp.recovery.maintenance) return
         toolboxApp.drive.visible = false
         toolboxApp.enabledPlugins().forEach { plugin ->
             if (plugin.isActivated) {
@@ -180,6 +188,7 @@ class ToolboxActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (toolboxApp.recovery.maintenance) return
         setIntent(intent)
         val claimedId = dispatchIntentToPlugins(intent)
         if (claimedId != null && toolboxApp.settingsStore.settings.value.isPluginEnabled(claimedId)) {
@@ -331,6 +340,7 @@ private fun ToolboxAppHost(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     ToolboxSettingsScreen(
+                        activity = activity,
                         cloud = app.drive,
                         settings = settings,
                         allPlugins = allPlugins,

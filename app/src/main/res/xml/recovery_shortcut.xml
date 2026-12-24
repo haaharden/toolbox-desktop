@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="local_recovery" android:shortcutShortLabel="@string/local_recovery" android:icon="@mipmap/ic_launcher">
+        <intent android:action="com.self.toolbox.SHOW_RECOVERY_OPTIONS"
+            android:targetPackage="com.self.toolbox" android:targetClass="com.self.toolbox.RecoveryEntryActivity" />
+    </shortcut>
+</shortcuts>

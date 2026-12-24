@@ -337,6 +337,16 @@ class ToolboxUnitTests {
         assertTrue(File(todo, "src/main/resources/META-INF/services/com.self.toolbox.pluginapi.ToolboxPlugin").isFile)
     }
 
+    @Test fun maintenanceShortcutUsesIsolatedEntryNotTheNormalLauncher() {
+        val main = File(findProjectRoot(), "app/src/main")
+        val shortcut = File(main, "res/xml/recovery_shortcut.xml").readText()
+        val name = "com.self.toolbox.RecoveryEntryActivity"
+        assertTrue(shortcut.contains("android:targetClass=\"$name\""))
+        val entry = File(main, "AndroidManifest.xml").readText().substringAfter("android:name=\"$name\"").substringBefore("/>")
+        assertTrue(entry.contains("android:process=\":recoveryEntry\""))
+        assertTrue(entry.contains("android:exported=\"true\""))
+    }
+
     @Test fun archivedAssistantDoesNotClaimSystemEvents() {
         val root = findProjectRoot()
         val host = File(root, "app/src/main/AndroidManifest.xml").readText()

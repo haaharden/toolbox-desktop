@@ -37,6 +37,7 @@ import com.self.phonetodo.data.SymptomRepository
 import com.self.phonetodo.data.ThoughtRepository
 import com.self.phonetodo.data.TodoRepository
 import com.self.phonetodo.data.UsageRepository
+import com.self.phonetodo.data.validateTodoBackup
 import com.self.phonetodo.domain.MealRequest
 import com.self.phonetodo.domain.PlannerEngine
 import com.self.phonetodo.domain.ReminderCalculator
@@ -44,23 +45,14 @@ import com.self.phonetodo.domain.TodoRuntimeGate
 import com.self.phonetodo.domain.WeeklyReportEngine
 import com.self.phonetodo.domain.effectiveReflectionReminderTime
 import com.self.phonetodo.domain.reflectionPending
-import com.self.phonetodo.domain.validateJsonDocument
 import com.self.phonetodo.focus.*
-import com.self.phonetodo.model.ArticleData
-import com.self.phonetodo.model.DietGuideData
-import com.self.phonetodo.model.JournalData
 import com.self.phonetodo.model.MainTab
-import com.self.phonetodo.model.MealData
 import com.self.phonetodo.model.MealType
 import com.self.phonetodo.model.PhoneTodoComponentNames
 import com.self.phonetodo.model.PhoneTodoRuntimeHost
 import com.self.phonetodo.model.PlanStatus
-import com.self.phonetodo.model.RewardData
-import com.self.phonetodo.model.SymptomData
 import com.self.phonetodo.model.ThemeMode
-import com.self.phonetodo.model.ThoughtData
 import com.self.phonetodo.model.Todo
-import com.self.phonetodo.model.TodoData
 import com.self.phonetodo.model.UsageOverview
 import com.self.phonetodo.overlay.UnlockBannerController
 import com.self.phonetodo.permission.XiaomiPermissionHelper
@@ -103,33 +95,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.serialization.KSerializer
-import kotlinx.serialization.json.Json
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
 class TodoPlugin : ToolboxPlugin, PhoneTodoRuntimeHost {
-    override fun validateLocalBackup(root: File) {
-        val dir = File(root, "phone-todo-data")
-        val backupCodec = Json { ignoreUnknownKeys = true }
-        fun <T> validate(name: String, serializer: KSerializer<T>) {
-            val file = File(dir, name)
-            if (!file.isFile) return
-            val text = file.readText()
-            validateJsonDocument(text)
-            backupCodec.decodeFromString(serializer, text)
-        }
-        validate("data.json", TodoData.serializer())
-        validate("rewards.json", RewardData.serializer())
-        validate("thoughts.json", ThoughtData.serializer())
-        validate("journals.json", JournalData.serializer())
-        validate("symptoms/symptoms.json", SymptomData.serializer())
-        validate("diet/diet-guide.json", DietGuideData.serializer())
-        validate("meals/meals.json", MealData.serializer())
-        validate("articles/articles.json", ArticleData.serializer())
-    }
+    override fun validateLocalBackup(root: File) = validateTodoBackup(root)
 
     private val cloud get() = (appRef as? CloudOwner)?.cloud
     private val driveTodo get() = cloud?.active("todo") == true || cloud?.active("habits") == true

@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.self.toolbox.pluginapi.HostShellBridge
@@ -450,8 +449,9 @@ object ToolboxUpdater {
         context: Context,
         services: ToolboxServiceRegistry,
         apkFile: File,
+        beforeInstall: suspend () -> Unit,
     ): Result<ApkInstallOutcome> = runCatching {
-        withContext(Dispatchers.IO) {
+        suspend fun verifyIdentity() = withContext(Dispatchers.IO) {
             val pm = context.packageManager
             val flags = PackageManager.GET_SIGNING_CERTIFICATES
             val archive = requireNotNull(pm.getPackageArchiveInfo(apkFile.absolutePath, flags)) {
@@ -461,7 +461,16 @@ object ToolboxUpdater {
             installed.apkIdentity().requireValidUpdate(archive.apkIdentity())
         }
 
+        verifyIdentity()
         val shell = services.find(HostShellBridge::class.java)
+        shell?.refreshStatus()
+        val canUseShell = shell?.status?.value?.let { it.binderAlive && it.permissionGranted } == true
+        if (!canUseShell && !context.packageManager.canRequestPackageInstalls()) {
+            requestInstallPermission(context)
+            return@runCatching ApkInstallOutcome.PERMISSION_REQUIRED
+        }
+        beforeInstall()
+        verifyIdentity()
         when {
             shell?.installApk(apkFile)?.isSuccess == true -> ApkInstallOutcome.SHIZUKU_SILENT_SUCCESS
             launchSystemInstaller(context, apkFile) -> ApkInstallOutcome.SYSTEM_INSTALLER_LAUNCHED
@@ -469,15 +478,17 @@ object ToolboxUpdater {
         }
     }.onFailure { if (it is CancellationException) throw it }
 
+    private fun requestInstallPermission(context: Context) {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    }
+
     private fun launchSystemInstaller(context: Context, apkFile: File): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            !context.packageManager.canRequestPackageInstalls()
-        ) {
-            val permIntent = Intent(
-                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:${context.packageName}"),
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(permIntent)
+        if (!context.packageManager.canRequestPackageInstalls()) {
+            requestInstallPermission(context)
             return false
         }
 

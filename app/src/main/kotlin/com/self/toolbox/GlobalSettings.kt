@@ -37,6 +37,7 @@ private enum class SettingsPage(val title: String) {
 
 @Composable
 internal fun ToolboxSettingsScreen(
+    activity: androidx.activity.ComponentActivity,
     cloud: GoogleCloud,
     settings: ToolboxSettings,
     allPlugins: List<ToolboxPlugin>,
@@ -48,6 +49,8 @@ internal fun ToolboxSettingsScreen(
 ) {
     var page by rememberSaveable { mutableStateOf(SettingsPage.HOME) }
     val state by cloud.state.collectAsState()
+    var gate by remember { mutableStateOf<Boolean?>(null) }
+    gate?.let { resume -> RecoveryGate(activity, resume) { gate = null } }
     val scroll = rememberScrollState()
     val back: () -> Unit = {
         if (page == SettingsPage.HOME) onBack() else {
@@ -76,10 +79,12 @@ internal fun ToolboxSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     when (page) {
-                        SettingsPage.DRIVE -> CloudSettings(cloud)
+                        SettingsPage.DRIVE -> if (!cloud.recoveryPaused) CloudSettings(cloud) else Text("本机恢复后云同步已暂停")
                         SettingsPage.HOME -> {
                             SettingsBlock {
-                                DriveAccountRow(state, onClick = { page = SettingsPage.DRIVE })
+                                if (cloud.recoveryPaused) {
+                                    SettingsLink(Icons.Rounded.Cloud, "恢复后已暂停同步", "继续…") { gate = true }
+                                } else DriveAccountRow(state, onClick = { page = SettingsPage.DRIVE })
                             }
                             SettingsBlock {
                                 val modes = listOf(
@@ -131,6 +136,8 @@ internal fun ToolboxSettingsScreen(
                                 }
                             }
                             SettingsBlock {
+                                SettingsLink(Icons.Rounded.Restore, "本机备份与恢复", "安全模式") { gate = false }
+                                SettingsDivider()
                                 SettingsLink(Icons.Rounded.SystemUpdateAlt, "更新中心",
                                     if (hasAnyUpdate) "发现新版本" else BuildConfig.VERSION_NAME, onOpenUpdateCenter)
                             }

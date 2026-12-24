@@ -117,7 +117,8 @@ private fun Exception.canRetry() = this is LocalEdit || this is java.io.IOExcept
 internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
     private val root = File(app.noBackupFilesDir, "drive")
     private val prefs = File(root, "settings.json")
-    private val initial = runCatching { if (prefs.exists()) wire.decodeFromString<Selection>(prefs.readText()) else Selection() }
+    val recoveryPaused = app.recovery.paused
+    private val initial = runCatching { if (!recoveryPaused && prefs.exists()) wire.decodeFromString<Selection>(prefs.readText()) else Selection() }
     @Volatile private var selection = initial.mapCatching { it.validated() }.getOrDefault(Selection())
     private val worker = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
@@ -135,6 +136,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
     private fun adapters() = app.enabledPlugins().flatMap { it.cloudScopes(app, app.storageFor(it.id)) }
     fun showHistoryDetail(id: String) = adapters().firstOrNull { it.id == id }?.showHistoryDetail() == true
     private fun save(next: Selection) {
+        check(!recoveryPaused)
         prefs.atomic(wire.encodeToString(next))
         selection = next
     }
@@ -261,7 +263,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
         if ("focus" in scopes && active("focus")) focusScheduler.schedule(0)
         if (scopes.any { it != "focus" && active(it) }) schedule(2500)
     }
-    fun schedule(ms: Long = 0) = scheduler.schedule(ms)
+    fun schedule(ms: Long = 0) { if (!recoveryPaused) scheduler.schedule(ms) }
     private fun invalidate() {
         checkedFocus = 0L
         generation++
@@ -272,6 +274,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
         focusScheduler.clear()
     }
     fun pluginsChanged() {
+        if (recoveryPaused) return
         invalidate()
         worker.launch { mutex.withLock { refresh() }; sync() }
     }
@@ -294,6 +297,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
         if (generation != version) throw CancellationException()
     }
     fun login(name: String?, prompt: (IntentSenderRequest) -> Unit) {
+        if (recoveryPaused) return
         invalidate()
         val version = generation
         loginJob = worker.launch {
@@ -320,6 +324,7 @@ internal class GoogleCloud(private val app: ToolboxApplication) : CloudAccess {
     }
     fun cancel() { loginJob?.cancel(); invalidate() }
     fun choose(enabled: Set<String>?) {
+        if (recoveryPaused) return
         invalidate()
         val version = generation
         worker.launch {

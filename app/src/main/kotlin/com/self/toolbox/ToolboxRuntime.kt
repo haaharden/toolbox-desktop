@@ -142,7 +142,8 @@ class DefaultPluginStorageSandbox(
 object DynamicShortcutSync {
     fun publish(context: Context, enabledPlugins: List<ToolboxPlugin>) {
         runCatching {
-            val maxCount = ShortcutManagerCompat.getMaxShortcutCountPerActivity(context).coerceIn(1, 4)
+            // One static shortcut opens recovery without rendering the plugin UI.
+            val maxCount = (ShortcutManagerCompat.getMaxShortcutCountPerActivity(context) - 1).coerceIn(0, 4)
             val icon = IconCompat.createWithResource(context, R.mipmap.ic_launcher)
             val shortcuts = enabledPlugins
                 .flatMap { plugin -> plugin.shortcuts }
