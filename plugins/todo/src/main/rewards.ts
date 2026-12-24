@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { exerciseAward } from '../contracts/exerciseAward.generated'
 import { computeWeeklyExerciseProgress, weekMondayOf } from '../contracts/dailyCheckins'
 import { addDays, dayKey, isoWeekKey, isoWeekStart } from '../dates'
 import { mealLabels, type Meal } from '../meals/shared'
@@ -161,32 +162,20 @@ export function awardDailyExercisePoints(
   goal: Partial<FitnessGoalConfig> | null | undefined,
   now: number,
 ) {
-  const cfg = effectiveExerciseScoring(goal)
-  let awarded = 0
   const cleanTotal = Math.max(0, Math.floor(totalMinutes))
-  if (cfg.dailyRateEnabled && cfg.dailyUnitPoints > 0 && cleanTotal >= cfg.dailyUnitMinutes) {
-    const units = Math.floor(cleanTotal / cfg.dailyUnitMinutes)
-    const target = units * cfg.dailyUnitPoints
-    const already = data.ledger
-      .filter(row => row.revokedAt === null && row.sourceKey?.startsWith(`exercise-day:${day}:`) && row.sourceKey !== `exercise-day:${day}:anaerobic`)
-      .reduce((sum, row) => sum + row.pointsDelta, 0)
-    const delta = Math.max(0, target - already)
-    if (delta > 0) {
-      const source = `exercise-day:${day}:rate:${units * cfg.dailyUnitMinutes}`
-      if (!data.ledger.some(row => row.sourceKey === source && row.revokedAt === null)
-        && awardPoints(data, delta, '每日运动', source, day, now, `${day}：累计运动 ${cleanTotal} 分钟`)) {
-        awarded += delta
-      }
-    }
-  }
   const cleanAnaerobic = Math.max(0, Math.floor(anaerobicMinutes))
-  if (cfg.anaerobicEnabled && cfg.anaerobicPoints > 0 && cleanAnaerobic >= cfg.anaerobicMinMinutes) {
-    const source = `exercise-day:${day}:anaerobic`
-    if (!data.ledger.some(row => row.sourceKey === source && row.revokedAt === null)
-      && awardPoints(data, cfg.anaerobicPoints, '无氧运动', source, day, now, `${day}：无氧 ${cleanAnaerobic} 分钟`)) {
-      awarded += cfg.anaerobicPoints
-    }
+  const prefix = `exercise-day:${day}:`
+  const bonusKey = prefix + 'anaerobic'
+  const { rateMinutes, ratePoints, bonusPoints } = exerciseAward(cleanTotal, cleanAnaerobic, effectiveExerciseScoring(goal),
+    () => data.ledger.filter(row => row.revokedAt === null && row.sourceKey?.startsWith(prefix) && row.sourceKey !== bonusKey)
+      .reduce((sum, row) => sum + row.pointsDelta, 0))
+  let awarded = 0
+  function grant(points: number, key: string, title: string, detail: string) {
+    if (points > 0 && !data.ledger.some(row => row.sourceKey === key && row.revokedAt === null)
+      && awardPoints(data, points, title, key, day, now, detail)) awarded += points
   }
+  grant(ratePoints, prefix + 'rate:' + rateMinutes, '每日运动', `${day}：累计运动 ${cleanTotal} 分钟`)
+  grant(bonusPoints, bonusKey, '无氧运动', `${day}：无氧 ${cleanAnaerobic} 分钟`)
   return awarded
 }
 

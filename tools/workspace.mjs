@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { execSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { renderExerciseAward } from './exercise-award.mjs'
 
 const desktop = resolve(import.meta.dirname, '..')
 const mobile = resolve(desktop, '../mobile')
@@ -94,6 +95,8 @@ function check(sync) {
   const generated = [
     [join(kotlin, 'domain/PhoneUsageDefaults.generated.kt'), renderDefaults(phoneBytes)],
     [join(kotlin, 'model/ExerciseScoringDefaults.generated.kt'), renderExercise(exerciseBytes)],
+    [join(desktop, 'plugins/todo/src/contracts/exerciseAward.generated.ts'), renderExerciseAward(false)],
+    [join(kotlin, 'domain/ExerciseAward.generated.kt'), renderExerciseAward(true)],
   ]
   if (sync) {
     // Deliberately not a directory copy: other contract edits need explicit review.
@@ -113,7 +116,7 @@ function check(sync) {
     if (!existsSync(path) || !readFileSync(path).equals(content)) drift.push(path)
   }
   if (drift.length) throw new Error(`Contract or generated data mismatch:\n${drift.join('\n')}`)
-  console.log(`OK: ${paths.size} matching contract files; Android defaults up to date`)
+  console.log(`OK: ${paths.size} matching contract files; generated files up to date`)
 }
 
 function run(cwd, command, env = {}) {

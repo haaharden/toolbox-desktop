@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { expect, it } from 'vitest'
 import { scratch } from './support'
 
-it('checks raw contract bytes and only regenerates validated defaults', async () => {
+it('checks raw contract bytes and regenerates only declared outputs', async () => {
   // Exercise both sides without requiring a mobile checkout or touching either working tree.
   const root = await scratch()
   const cli = join(root, 'desktop/tools/workspace.mjs')
@@ -15,14 +15,25 @@ it('checks raw contract bytes and only regenerates validated defaults', async ()
   const scoring = join(dirname(source), 'exercise-scoring.json')
   const scoringMirror = join(dirname(mirror), 'exercise-scoring.json')
   const scoringOutput = join(mobile, 'src/main/kotlin/com/self/phonetodo/model/ExerciseScoringDefaults.generated.kt')
-  for (const file of [cli, source, mirror, output, scoringOutput]) await mkdir(dirname(file), { recursive: true })
+  const ruleTs = join(root, 'desktop/plugins/todo/src/contracts/exerciseAward.generated.ts')
+  const ruleKt = join(dirname(output), 'ExerciseAward.generated.kt')
+  for (const file of [cli, source, mirror, output, scoringOutput, ruleTs]) await mkdir(dirname(file), { recursive: true })
   await copyFile('tools/workspace.mjs', cli)
+  await copyFile('tools/exercise-award.mjs', join(dirname(cli), 'exercise-award.mjs'))
   await copyFile('contract/phone-usage-tiers.json', source)
   await copyFile('contract/exercise-scoring.json', scoring)
   const run = (action: string) => spawnSync(process.execPath, [cli, action], { encoding: 'utf8', windowsHide: true })
   expect(run('check').status).toBe(1)
   expect(run('sync').status).toBe(0)
   expect(run('check').status).toBe(0)
+  for (const rule of [ruleTs, ruleKt]) {
+    const originalRule = await readFile(rule, 'utf8')
+    if (rule === ruleTs) expect(originalRule).toBe(await readFile('plugins/todo/src/contracts/exerciseAward.generated.ts', 'utf8'))
+    await writeFile(rule, '// drift')
+    expect(run('check').status).toBe(1)
+    expect(run('sync').status).toBe(0)
+    expect(await readFile(rule, 'utf8')).toBe(originalRule)
+  }
   const bytes = await readFile(source, 'utf8')
   const kotlin = await readFile(output, 'utf8')
   expect(await readFile(mirror, 'utf8')).toBe(bytes)

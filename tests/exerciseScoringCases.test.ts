@@ -23,7 +23,7 @@ const cases: ExerciseCase[] = JSON.parse(readFileSync(fixture, 'utf8'))
 test('exercise case IDs are complete and unique', () => {
   expect(cases.map(c => c.id).sort()).toEqual([
     'daily-boundaries', 'anaerobic-boundary', 'next-day', 'custom-units',
-    'rate-disabled', 'anaerobic-disabled', 'zero-points', 'legacy-tier', 'revoked-rate',
+    'rate-disabled', 'anaerobic-disabled', 'zero-points', 'legacy-tier', 'revoked-rate', 'integer-extremes', 'partial-units',
   ].sort())
 })
 
