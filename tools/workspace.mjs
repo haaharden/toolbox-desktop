@@ -13,6 +13,7 @@ const source = join(desktop, 'contract')
 const mirror = join(todo, 'contract')
 const tiers = 'phone-usage-tiers.json'
 const exercise = 'exercise-scoring.json'
+const catalog = 'reward-catalog.json'
 const kotlin = join(todo, 'src/main/kotlin/com/self/phonetodo')
 
 // Emit only validated numeric literals, known enum names and restricted IDs.
@@ -83,6 +84,44 @@ function renderExercise(bytes) {
   return Buffer.from([...lines, '}', ''].join('\n'))
 }
 
+function renderCatalog(bytes) {
+  const spec = JSON.parse(bytes.toString('utf8'))
+  assert.deepEqual(Object.keys(spec).sort(), ['additional', 'initial'])
+  assert(Array.isArray(spec.initial) && spec.initial.length && Array.isArray(spec.additional), 'Invalid catalog groups')
+  const items = [...spec.initial, ...spec.additional]
+  const ids = new Set(), times = new Set()
+  for (const item of items) {
+    assert.deepEqual(Object.keys(item).sort(),
+      ['cost', 'createdAt', 'durationMinutes', 'globalUnlock', 'iconKey', 'id', 'name', 'note'])
+    const { id, name, cost, note, iconKey, globalUnlock, durationMinutes, createdAt } = item
+    assert(typeof id === 'string' && /^reward_[a-z0-9_]+$/.test(id) && !ids.has(id), 'Invalid/duplicate catalog ID')
+    assert(Number.isSafeInteger(createdAt) && createdAt > 0 && !times.has(createdAt), id + ': invalid/duplicate seed time')
+    assert(typeof iconKey === 'string' && /^[a-z][a-z0-9_]*$/.test(iconKey), id + ': invalid icon')
+    assert([name, note].every(s => typeof s === 'string' && s.isWellFormed() && !/\p{Cc}/u.test(s)) &&
+      name.trim(), id + ': invalid catalog text')
+    assert(Number.isInteger(cost) && cost >= 1 && cost <= 2_147_483_647, id + ': invalid cost')
+    assert(typeof globalUnlock === 'boolean' && Number.isInteger(durationMinutes) &&
+      (globalUnlock ? durationMinutes > 0 && durationMinutes <= 1440 : durationMinutes === 0), id + ': invalid duration')
+    ids.add(id)
+    times.add(createdAt)
+  }
+  // Android seeds the full set by stable creation time; desktop appends in declaration order.
+  const quote = text => JSON.stringify(text).replaceAll('$', '\\$')
+  const lines = [
+    '// Generated from contract/reward-catalog.json by desktop/tools/workspace.mjs sync. Do not edit.',
+    'package com.self.phonetodo.domain', '', 'import com.self.phonetodo.model.RewardItem', '',
+    'internal fun defaultCatalogItems(): List<RewardItem> = listOf(',
+  ]
+  for (const r of items.sort((a, b) => a.createdAt - b.createdAt)) {
+    lines.push('    RewardItem(',
+      `        id = ${quote(r.id)}, name = ${quote(r.name)}, cost = ${r.cost},`,
+      `        note = ${quote(r.note)}, iconKey = ${quote(r.iconKey)},`,
+      `        globalUnlock = ${r.globalUnlock}, durationMinutes = ${r.durationMinutes}, createdAt = ${r.createdAt}L,`,
+      '    ),')
+  }
+  return Buffer.from([...lines, ')', ''].join('\n'))
+}
+
 function files(dir) {
   return readdirSync(dir, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
     .map(entry => join(entry.parentPath, entry.name).slice(dir.length + 1))
@@ -92,7 +131,9 @@ function check(sync) {
   // Render every output before touching the mirror, including on sync.
   const phoneBytes = readFileSync(join(source, tiers))
   const exerciseBytes = readFileSync(join(source, exercise))
+  const catalogBytes = readFileSync(join(source, catalog))
   const generated = [
+    [join(kotlin, 'domain/RewardCatalog.generated.kt'), renderCatalog(catalogBytes)],
     [join(kotlin, 'domain/PhoneUsageDefaults.generated.kt'), renderDefaults(phoneBytes)],
     [join(kotlin, 'model/ExerciseScoringDefaults.generated.kt'), renderExercise(exerciseBytes)],
     [join(desktop, 'plugins/todo/src/contracts/exerciseAward.generated.ts'), renderExerciseAward(false)],
@@ -100,7 +141,10 @@ function check(sync) {
   ]
   if (sync) {
     // Deliberately not a directory copy: other contract edits need explicit review.
-    for (const [path, content] of [[join(mirror, tiers), phoneBytes], [join(mirror, exercise), exerciseBytes], ...generated]) {
+    for (const [path, content] of [
+      [join(mirror, tiers), phoneBytes], [join(mirror, exercise), exerciseBytes], [join(mirror, catalog), catalogBytes],
+      ...generated,
+    ]) {
       if (existsSync(path) && readFileSync(path).equals(content)) continue
       writeFileSync(path, content)
       console.log('Updated', path)

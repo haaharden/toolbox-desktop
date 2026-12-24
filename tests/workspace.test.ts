@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { expect, it } from 'vitest'
 import { scratch } from './support'
 
-it('checks raw contract bytes and regenerates only declared outputs', async () => {
+async function scratchWorkspace() {
   // Exercise both sides without requiring a mobile checkout or touching either working tree.
   const root = await scratch()
   const cli = join(root, 'desktop/tools/workspace.mjs')
@@ -23,6 +23,16 @@ it('checks raw contract bytes and regenerates only declared outputs', async () =
   await copyFile('contract/phone-usage-tiers.json', source)
   await copyFile('contract/exercise-scoring.json', scoring)
   const run = (action: string) => spawnSync(process.execPath, [cli, action], { encoding: 'utf8', windowsHide: true })
+  const catalog = join(dirname(source), 'reward-catalog.json')
+  await copyFile('contract/reward-catalog.json', catalog)
+  const catalogMirror = join(dirname(mirror), 'reward-catalog.json')
+  const catalogOutput = join(dirname(output), 'RewardCatalog.generated.kt')
+  return { source, mirror, output, scoring, scoringMirror, scoringOutput, ruleTs, ruleKt,
+    catalog, catalogMirror, catalogOutput, run }
+}
+
+it('checks raw contract bytes and regenerates only declared outputs', async () => {
+  const { source, mirror, output, scoring, scoringMirror, scoringOutput, ruleTs, ruleKt, run } = await scratchWorkspace()
   expect(run('check').status).toBe(1)
   expect(run('sync').status).toBe(0)
   expect(run('check').status).toBe(0)
@@ -88,6 +98,34 @@ it('checks raw contract bytes and regenerates only declared outputs', async () =
   await writeFile(extra, 'local changes')
   expect(run('sync').stderr).toContain('mobile-only.md')
   expect(await readFile(extra, 'utf8')).toBe('local changes')
+})
+
+it('checks reward seed identity, escaping, and Android order', async () => {
+  const { catalog: source, catalogMirror: mirror, catalogOutput: kotlin, run } = await scratchWorkspace()
+  expect(run('sync').status).toBe(0)
+  const bytes = await readFile(source, 'utf8')
+  const spec = JSON.parse(bytes)
+  const generated = await readFile(kotlin, 'utf8')
+  for (const patch of [{ id: spec.initial[0].id }, { createdAt: 1 }, { name: 'bad\nname' }, { cost: -1 }, { cost: 2 ** 31 },
+    { durationMinutes: 0 }, { globalUnlock: false }, { extra: 1 }]) {
+    const changed = structuredClone(spec)
+    Object.assign(changed.additional[0], patch)
+    await writeFile(source, JSON.stringify(changed))
+    expect(run('sync').status).toBe(1)
+  }
+  expect(await readFile(mirror, 'utf8')).toBe(bytes)
+  expect(await readFile(kotlin, 'utf8')).toBe(generated)
+  spec.initial[0].name = '价格 "$5" / ${sample}'
+  await writeFile(source, JSON.stringify(spec))
+  expect(run('sync').status).toBe(0)
+  const output = await readFile(kotlin, 'utf8')
+  expect(output).toContain('价格 \\"\\$5\\" / \\${sample}')
+  expect(output.indexOf('reward_interest_time')).toBeLessThan(output.indexOf('reward_short_video'))
+  expect(await readFile(mirror, 'utf8')).toEqual(JSON.stringify(spec))
+  await writeFile(kotlin, '// drift')
+  expect(run('check').status).toBe(1)
+  expect(run('sync').status).toBe(0)
+  expect(await readFile(kotlin, 'utf8')).toBe(output)
 })
 
 it('previews the version bump and rejects inconsistent package metadata before writing', async () => {

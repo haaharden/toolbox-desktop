@@ -7,6 +7,8 @@
 /contract/diet-v1.md text eol=lf
 /contract/phone-usage-tiers.json text eol=lf
 /contract/exercise-scoring.json text eol=lf
+/contract/reward-catalog.json text eol=lf
+/contract/README.md text eol=lf
 /contract/golden/cases/*.json text eol=lf
 /plugins/todo/src/contracts/exerciseAward.generated.ts text eol=lf
 /tests/fixtures/focus/* text eol=lf
