@@ -1,0 +1,14 @@
+{
+  "name": "toolbox-unified",
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "check": "node desktop/tools/workspace.mjs check",
+    "sync": "node desktop/tools/workspace.mjs sync",
+    "verify": "node --test tools/channel.test.mjs && node desktop/tools/workspace.mjs verify",
+    "interop": "node desktop/tools/workspace.mjs interop",
+    "bump": "node tools/bump.mjs"
+  }
+}
