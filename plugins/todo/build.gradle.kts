@@ -13,6 +13,7 @@ dependencies {
 tasks.withType<Test>().configureEach {
   inputs.file(layout.projectDirectory.file("contract/phone-usage-tiers.json")).withPathSensitivity(PathSensitivity.RELATIVE)
   inputs.file(layout.projectDirectory.file("contract/exercise-scoring.json")).withPathSensitivity(PathSensitivity.RELATIVE)
+  inputs.file(layout.projectDirectory.file("contract/reward-catalog.json")).withPathSensitivity(PathSensitivity.RELATIVE)
   inputs.dir(layout.projectDirectory.dir("contract/golden")).withPathSensitivity(PathSensitivity.RELATIVE)
   inputs.file(layout.projectDirectory.file("contract/drive/diet.json")).withPathSensitivity(PathSensitivity.RELATIVE)
 }
