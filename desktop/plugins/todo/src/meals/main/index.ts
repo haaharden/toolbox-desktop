@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import type { CloudAdapter, CloudFiles, PluginHostContext } from '@toolbox/sdk'
-import { computeMealInputDigest } from '../../core/envelope'
+import { loadJson, read, replace, type JsonCache } from '../../infrastructure/jsonFile'
+import { computeMealInputDigest } from './inputDigest.mjs'
 import { mealLabels, pendingPhoto, textOnly, type Meal, type MealData, type MealType } from '../shared'
 import { data, decode, details, isHash, merge } from './model'
 
@@ -13,31 +13,6 @@ const jpeg = (bytes: Uint8Array) => bytes.length >= 4 && bytes.length <= maxByte
   bytes[0] === 255 && bytes[1] === 216 && bytes.at(-2) === 255 && bytes.at(-1) === 217
 const pad = (n: number) => String(n).padStart(2, '0')
 const active = (r: Meal) => r.deletedAt === null
-
-async function read(path: string) {
-  try { return await readFile(path) }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    return undefined
-  }
-}
-async function replace(path: string, body: string | Uint8Array, check?: () => void) {
-  const temp = path + '.' + randomUUID()
-  try {
-    await writeFile(temp, body, { flush: true })
-    // Windows can briefly deny replacement while a list refresh still holds the file.
-    // Retry the atomic rename only, and always recheck cancellation before committing.
-    for (let attempt = 0; ; attempt++) {
-      check?.()
-      try { await rename(temp, path); return }
-      catch (error) {
-        const code = (error as NodeJS.ErrnoException).code
-        if (attempt >= 4 || !['EPERM', 'EACCES', 'EBUSY'].includes(code ?? '')) throw error
-        await delay(15 * 2 ** attempt)
-      }
-    }
-  } finally { await rm(temp, { force: true }) }
-}
 
 const webhookKey = 'mealWebhookUrl'
 function parseWebhookUrl(raw: unknown): string {
@@ -64,7 +39,7 @@ export class MealStore {
   onMealsSynced?: (records: Meal[]) => Promise<void>
   canAttach?: (key: string) => boolean
   private readonly notified = new Set<string>()
-  private cache?: { ino: number; mtimeMs: number; size: number; doc: MealData; body: string }
+  private cache?: JsonCache<MealData>
   constructor(
     private readonly ctx: PluginHostContext,
     private readonly dataDir: string,
@@ -79,28 +54,8 @@ export class MealStore {
     return this.tail
   }
 
-  private async load(): Promise<MealData> {
-    const info = await stat(this.file).catch(error => {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-      throw error
-    })
-    if (!info) {
-      this.cache = undefined
-      return data([])
-    }
-    if (this.cache && info.ino > 0 && info.ino === this.cache.ino
-      && info.mtimeMs === this.cache.mtimeMs && info.size === this.cache.size) {
-      return this.cache.doc
-    }
-    const raw = await read(this.file)
-    if (!raw) {
-      this.cache = undefined
-      return data([])
-    }
-    const text = new TextDecoder('utf8', { fatal: true }).decode(raw)
-    const doc = decode(JSON.parse(text))
-    this.cache = { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, doc, body: JSON.stringify(doc) }
-    return doc
+  private load(): Promise<MealData> {
+    return loadJson(this.file, decode, () => data([]), () => this.cache, entry => { this.cache = entry })
   }
   // A sync may wait on the network while edits continue. Serialize only local
   // commits and reject a stale snapshot before the atomic file replacement.

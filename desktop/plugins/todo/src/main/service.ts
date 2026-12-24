@@ -23,6 +23,7 @@ import { accountFocus, roundCommand, settleEntertainmentSettings, settleRounds }
 import { rolloverFocus } from './focus'
 import { settleExpiredStartFive } from './startFive'
 import { handlers } from './rpc'
+import type { ChangeOrigin, Mutation, UndoTodoId } from './servicePorts'
 import { advanceReminders, dueReminders, enqueueDueAlerts, nextReminderWakeAt, reflectionStatus } from './scheduler'
 import { habitDueOn } from './state'
 import { Storage } from './storage'
@@ -30,7 +31,6 @@ import { monotonicTs, todoEffectiveTs } from './timestamps'
 
 const flushTimeout = 2_500
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
-type ChangeOrigin = 'local' | 'cloud' | 'preferences'
 type Undo = { todoId: string; before: Todo[]; after: Map<string, Todo>; ledger: Set<string> }
 
 export class TodoService {
@@ -460,7 +460,7 @@ export class TodoService {
     return true
   }
 
-  change<T>(mutate: (docs: Documents, settings: Settings, now: number) => T | Promise<T>, undoTodoId: false | ((result: T) => string) = false, origin: ChangeOrigin = 'local') {
+  change<T>(mutate: Mutation<T>, undoTodoId: UndoTodoId<T> = false, origin: ChangeOrigin = 'local') {
     return this.locked(async () => {
       const before = this.docs
       const docs = structuredClone(before), settings = structuredClone(this.settings)

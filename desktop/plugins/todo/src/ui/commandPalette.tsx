@@ -5,7 +5,7 @@ import { Icon } from './icons'
 import type { IconName } from './icons'
 import { available, domains, type Domain } from './navigation'
 import { quietControl, signedPoints } from './shared'
-import { taskDay } from './tasks'
+import { taskDay } from '../domain/taskSchedule'
 
 export type PaletteItem = {
   id: string

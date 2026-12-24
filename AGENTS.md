@@ -8,13 +8,19 @@
 
 | 功能 | Windows | Android |
 | --- | --- | --- |
-| 待办、习惯 | `ui/tasks.tsx`、`main/service.ts` | `ui/todo/`、`coordinators/TodoCoordinator.kt` |
-| 规划、思考 | `ui/plans.tsx`、`ui/thoughtIdeas.tsx`、`contracts/planMoves.ts`、`contracts/dailyThought.ts` | `ui/plan/`、`ui/thought/`、`domain/PlanMoves.kt`、`domain/ThoughtEngine.kt` |
+| 待办、习惯 | `ui/tasks.tsx`、`domain/taskSchedule.ts`、`main/service.ts` | `ui/todo/`、`coordinators/TodoCoordinator.kt` |
+| 规划、思考 | `ui/plans.tsx`、`ui/thoughtIdeas.tsx`、`contracts/planMoves.ts`、`contracts/dailyThought.ts` | `ui/plan/`、`ui/thought/`、`domain/PlanMoves.kt`、`domain/PlanCompletion.kt`、`domain/ThoughtEngine.kt` |
 | 反思、打卡 | `ui/reflections.tsx`、`ui/dailyCheckin.tsx`、`main/reflections.ts` | `ui/journal/`、`domain/JournalEngine.kt` |
 | 积分、奖励 | `ui/autoPoints.tsx`、`main/rewards.ts` | `ui/reward/`、`domain/RewardEngine.kt` |
-| 专注、提醒 | `main/focus*.ts`、`main/scheduler.ts` | `focus/`、`reminder/`、`domain/focus/` |
+| 专注、提醒 | `main/focus*.ts`、`main/scheduler.ts` | `coordinators/FocusPort.kt`、`focus/`、`reminder/`、`domain/focus/` |
 | 餐食、饮食、症状、文章 | `meals/`、`diet/`、`symptoms/`、`articles/` | `ui/meals/`、`ui/article/`、`data/`、`sync/` |
 | 同步与合并 | `main/cloud.ts`、`main/merge.ts` | `sync/`、`domain/SyncMerger.kt` |
+
+## 单向依赖
+
+- Windows：界面和服务分别依赖纯规则（domain → contracts → core），不互相导入。RPC 依赖 `main/servicePorts.ts` 的窄接口；文件缓存和原子替换在 `infrastructure/jsonFile.ts`，跨功能编排放 coordinators。执行 `node desktop/tools/check-layers.mjs`，连类型导入、动态导入与重导出一起查环。
+- Android：UI 通过 coordinators 操作存储和专注服务，不直接导入 data、focus、sync。纯规则只依赖 model、core。包级允许依赖和反例见 `ArchitectureGuardTest.kt`，新增顶层包必须明确其位置。
+- 不要擅自统一两端规划级联：Windows 跳过已经完成的分支，Android 继续向下；移动后的列根（父级显式为空）与未投影条目不同。积分入账顺序、隐藏分组、撤销和单调时间戳均须覆盖测试。
 
 ## 改动范围与检查
 

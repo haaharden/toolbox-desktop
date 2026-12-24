@@ -23,7 +23,8 @@ import { useIdeaDrafts } from './thoughtIdeas'
 import { Reflections } from './reflections'
 import { errorText } from './shared'
 import type { Call, DrawerTarget, Editor } from './shared'
-import { taskRange, Tasks } from './tasks'
+import { taskRange } from '../domain/taskSchedule'
+import { Tasks } from './tasks'
 import type { QuickReminder, TaskRange } from './tasks'
 
 const SIDEBAR_STORAGE_KEY = 'toolbox.todo.sidebarWidth'
@@ -626,7 +627,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
       )}
       {state && domain === 'tasks' && <Tasks {...{ state, call, input, toast, draft, range, focusRequest }} open={setEditor} openDrawer={setDrawer}
         onRange={setRange} onDraft={setDraft} selection={quickReminder} onReminder={setQuickReminder}
-        manageReflections={() => { setReflectionFocusTick(v => v + 1); choose('reflections') }} manageRules={() => choose('points')} />}
+        manageRules={() => choose('points')} />}
       {state && domain === 'focus' && <FocusPage {...{ state, call, toast }} />}
       {state && domain === 'plans' && <Plans {...{ state, call, toast }} hideFocus={confirmed === 'work'} selected={planSelected} onSelect={setPlanSelected} open={setEditor} openDrawer={setDrawer} />}
       {domain === 'plans' && moveNotice && !drawer && !editor && !paletteOpen &&

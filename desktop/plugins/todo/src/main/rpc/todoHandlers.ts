@@ -6,7 +6,7 @@ import { boolean, category, enumOf, habit, live, memo, plan, reminder, string, t
 import type { Documents, Extensions, Todo } from '../../model'
 import { canonical } from '../merge'
 import { saveDailyThought } from '../reflections'
-import type { TodoService } from '../service'
+import type { TodoPort } from '../servicePorts'
 import { beginStartFive, finishStartFive, settleExpiredStartFive } from '../startFive'
 import { active, checkHabit, migrateLegacy, postpone, toggleTodo } from '../state'
 import { categoryEffectiveTs, memoEffectiveTs, monotonicTs, todoEffectiveTs } from '../timestamps'
@@ -63,7 +63,7 @@ function removeTodoBranch(items: Todo[], todoId: string, now: number) {
   removeBranch(items, todoId, now, todoEffectiveTs)
 }
 
-function saveTask(service: TodoService, docs: Documents, p: Extensions, now: number) {
+function saveTask(service: Pick<TodoPort, 'zone' | 'lifeOnly'>, docs: Documents, p: Extensions, now: number) {
   const data = docs.todos
   const previous = typeof p.id === 'string' ? active(data.todos, p.id) : undefined
   const patch = fields(p, ['id', 'parentId', ...todoPatchFields])
@@ -121,7 +121,7 @@ function saveTask(service: TodoService, docs: Documents, p: Extensions, now: num
   return item
 }
 
-export function todoHandlers(service: TodoService) {
+export function todoHandlers(service: TodoPort) {
   return {
     saveTodo: (value: unknown) => service.change((docs, _settings, now) => saveTask(service, docs, args(value), now)),
     saveMemo: (value: unknown) => changeThinking(service, (docs, now) => {

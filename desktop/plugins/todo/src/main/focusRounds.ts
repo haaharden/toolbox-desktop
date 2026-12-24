@@ -8,7 +8,7 @@ import { boolean, DEFAULT_ZONE, focusDocument, focusSettings, integer, ledgerEnt
 import type { Documents, FocusData, FocusSession, Settings } from '../model'
 import { rewardBalance } from '../points'
 import { canonical, merge, mergeLedger } from './merge'
-import type { TodoService } from './service'
+import type { FocusScopePort } from './servicePorts'
 import { stopFocus } from './focus'
 
 const slots = (minutes: number) => {
@@ -377,7 +377,7 @@ function decodeRemote(raw: unknown) {
   if (input.version !== 1 || !Array.isArray(input.sessions)) throw Error('专注数据格式无效')
   return focusDocument(input)
 }
-export function focusScope(service: TodoService): CloudAdapter {
+export function focusScope(service: FocusScopePort): CloudAdapter {
   return {
     id: 'focus', title: '专注与数字健康',
     snapshot: async () => service.focusSnapshot(),

@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { watch, type FSWatcher } from 'node:fs'
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import type { CloudAdapter, CloudFiles, PluginHostContext } from '@toolbox/sdk'
+import { loadJson, read, replace, type JsonCache } from '../../infrastructure/jsonFile'
 import { normalizeExt, type EntityLink } from '../../core/envelope'
 import type { WebhookNotifier } from '../../core/ports'
 import { estimateReadingMinutes, type Article, type ArticleData, type ArticleProgress, type BotCommand } from '../shared'
@@ -14,30 +14,6 @@ const webhookKey = 'mealWebhookUrl'
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const active = (a: Article) => a.deletedAt === null
 const activeCmd = (c: BotCommand) => c.deletedAt === null
-
-async function read(path: string) {
-  try { return await readFile(path) }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    return undefined
-  }
-}
-
-async function replace(path: string, body: string | Uint8Array, check?: () => void) {
-  const temp = path + '.' + randomUUID()
-  try {
-    await writeFile(temp, body, { flush: true })
-    for (let attempt = 0; ; attempt++) {
-      check?.()
-      try { await rename(temp, path); return }
-      catch (error) {
-        const code = (error as NodeJS.ErrnoException).code
-        if (attempt >= 4 || !['EPERM', 'EACCES', 'EBUSY'].includes(code ?? '')) throw error
-        await delay(15 * 2 ** attempt)
-      }
-    }
-  } finally { await rm(temp, { force: true }) }
-}
 
 type SaveArticleInput = {
   id?: string
@@ -59,7 +35,7 @@ export class ArticleStore {
   private watcher?: FSWatcher
   private watchTimer?: ReturnType<typeof setTimeout>
   private lastWrittenBody = ''
-  private cache?: { ino: number; mtimeMs: number; size: number; doc: ArticleData; body: string }
+  private cache?: JsonCache<ArticleData>
   private readonly notifiedCommands = new Set<string>()
 
   constructor(
@@ -124,28 +100,8 @@ export class ArticleStore {
     }
   }
 
-  private async load(): Promise<ArticleData> {
-    const info = await stat(this.file).catch(error => {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-      throw error
-    })
-    if (!info) {
-      this.cache = undefined
-      return data([])
-    }
-    if (this.cache && info.ino > 0 && info.ino === this.cache.ino
-      && info.mtimeMs === this.cache.mtimeMs && info.size === this.cache.size) {
-      return this.cache.doc
-    }
-    const raw = await read(this.file)
-    if (!raw) {
-      this.cache = undefined
-      return data([])
-    }
-    const text = new TextDecoder('utf8', { fatal: true }).decode(raw)
-    const doc = decode(JSON.parse(text))
-    this.cache = { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, doc, body: JSON.stringify(doc) }
-    return doc
+  private load(): Promise<ArticleData> {
+    return loadJson(this.file, decode, () => data([]), () => this.cache, entry => { this.cache = entry })
   }
 
   private commit(change: (current: ArticleData) => Promise<ArticleData>, check?: () => void) {

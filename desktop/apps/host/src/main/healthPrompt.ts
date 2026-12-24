@@ -34,18 +34,6 @@ export function restoreHealthPromptBounds(saved: SavedBounds): Rectangle {
   return { x, y, width: Math.min(width, area.width), height: Math.min(height, area.height) }
 }
 
-export function bottomRightPromptBounds(): Rectangle {
-  const area = screen.getPrimaryDisplay().workArea
-  const width = Math.min(HEALTH_PROMPT_SIZE.width, area.width)
-  const height = Math.min(HEALTH_PROMPT_SIZE.height, area.height)
-  return {
-    x: area.x + Math.max(0, area.width - width - MARGIN),
-    y: area.y + Math.max(0, area.height - height - MARGIN),
-    width,
-    height,
-  }
-}
-
 export interface HealthPromptOptions {
   isGuardPromptOpen?: () => boolean
   root?: string

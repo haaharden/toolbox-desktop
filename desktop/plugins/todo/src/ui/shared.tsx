@@ -34,11 +34,7 @@ export function errorText(reason: unknown) {
   return message.replace(/^(?:Error: )?Error invoking remote method '[^']+': (?:Error: )?/, '')
 }
 
-export function appendGroup<K, V>(groups: Map<K, V[]>, key: K, value: V) {
-  const group = groups.get(key)
-  if (group) group.push(value)
-  else groups.set(key, [value])
-}
+export { appendGroup } from '../core/groups'
 
 export const weekdayLabels = ['日', '一', '二', '三', '四', '五', '六']
 export const recurrenceLabels = { none: '不重复', daily: '每日', weekly: '每周', monthly: '每月', yearly: '每年' }

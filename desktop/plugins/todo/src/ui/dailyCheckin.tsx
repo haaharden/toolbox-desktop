@@ -7,34 +7,14 @@ import {
   computeUnifiedExerciseProgress,
   isDailyReflectionCompleted,
 } from '../contracts/dailyCheckins'
-import type { ExerciseDayOverride, UnifiedExerciseProgress, WeeklyExerciseProgress } from '../contracts/dailyCheckins'
+import type { ExerciseDayOverride, UnifiedExerciseProgress } from '../contracts/dailyCheckins'
 import { effectiveFitnessGoal } from '../model'
-import type { DailyReflectionCheckin, FitnessGoalConfig, Snapshot } from '../model'
+import type { DailyReflectionCheckin, Snapshot } from '../model'
 import { FitnessGoalDialog } from './autoPoints'
 import { useWritingDraft, WritingStatus } from './writing'
 import { Icon } from './icons'
 import { formatMonthDay, quiet } from './shared'
 import type { Call } from './shared'
-
-export function formatAerobicNote(p: WeeklyExerciseProgress): string {
-  if (p.aerobicStatus === 'below') return `还差 ${p.aerobicRemaining} 分钟达标（目标 ${p.aerobicTarget}）`
-  if (p.aerobicStatus === 'met') {
-    return p.aerobicIdeal > p.aerobicTarget
-      ? `已达标 · 理想 ${p.aerobicIdeal} 分钟（+${p.aerobicIdealRemaining}）`
-      : '已达标'
-  }
-  return `已达理想（≥ ${p.aerobicIdeal} 分钟）`
-}
-
-export function formatStrengthNote(p: WeeklyExerciseProgress): string {
-  if (p.strengthStatus === 'below') return `还差 ${p.strengthRemaining} 次达标（目标 ${p.strengthTarget}）`
-  if (p.strengthStatus === 'met') {
-    return p.strengthIdeal > p.strengthTarget
-      ? `已达标 · 理想 ${p.strengthIdeal} 次（+${p.strengthIdealRemaining}）`
-      : '已达标'
-  }
-  return `已达理想（≥ ${p.strengthIdeal} 次）`
-}
 
 export function WeeklyExerciseBar({
   progress,
@@ -97,43 +77,6 @@ export function WeeklyExerciseBar({
         </span>
       </div>
     </div>
-  )
-}
-
-export function WeeklyExerciseHint({ state, onOpenReflection }: { state: Snapshot; onOpenReflection: () => void }) {
-  const goal: FitnessGoalConfig = effectiveFitnessGoal(state.docs.rewards)
-  const progress = computeUnifiedExerciseProgress(state.docs.journals.dailyCheckins, state.today, goal.weeklyAerobicMinutes || 150)
-
-  return (
-    <section
-      data-home-weekly-exercise
-      aria-label="本周运动进度"
-      className="grid min-w-0 gap-2 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-3.5 py-3 shadow-[var(--tb-shadow-sm)]"
-    >
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <Icon name="pulse" className="size-3.5 text-[var(--tb-warm)]" />
-          <h3 className="m-0 font-[family-name:var(--tb-display)] text-[13px] font-semibold text-[var(--tb-text)]">
-            本周运动
-          </h3>
-          <span className="text-[11px] tabular-nums text-[var(--tb-subtle)]">
-            {formatMonthDay(progress.weekStart)}–{formatMonthDay(progress.weekEnd)}
-          </span>
-        </div>
-        <Button tone="quiet" className={quiet + ' !px-1.5 !text-[11.5px]'} onClick={onOpenReflection}>
-          记录 →
-        </Button>
-      </div>
-      <div data-home-weekly-total className="grid min-w-0 gap-0.5 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2.5 py-1.5 text-[12px] tabular-nums">
-        <div className="flex items-baseline justify-between gap-1">
-          <span className="text-[11px] text-[var(--tb-muted)]">每周总运动</span>
-          <strong className="font-semibold text-[var(--tb-text)]">{progress.totalMinutes}/{progress.targetMinutes} 分钟</strong>
-        </div>
-        <span data-home-total-status className={'truncate text-[11px] ' + (progress.totalMinutes >= progress.targetMinutes ? 'font-medium text-[var(--tb-success)]' : 'text-[var(--tb-muted)]')}>
-          {progress.totalMinutes >= progress.targetMinutes ? '已达标' : `还差 ${progress.remainingMinutes} 分钟`}
-        </span>
-      </div>
-    </section>
   )
 }
 
@@ -206,7 +149,6 @@ export function DailyCheckinCard({
   const adjustAerobic = (delta: number) => setAerobicExact(Math.max(0, Math.min(1440, (parsedAerobic ?? 0) + delta)))
   const setAnaerobicExact = (value: number | null) => commit({ anaerobicText: value?.toString() ?? '' })
   const adjustAnaerobic = (delta: number) => setAnaerobicExact(Math.max(0, Math.min(1440, (parsedAnaerobic ?? 0) + delta)))
-  const pickStrength = (strengthDone: boolean | null) => commit({ strengthDone })
   const flushAerobicInput = () => {
     const current = writing.value.aerobicText
     const normalized = minutes(current)?.toString() ?? ''

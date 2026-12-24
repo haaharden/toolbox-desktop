@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { appendGroup } from '../core/groups'
 import { hiddenIds, personalPlans } from '../contracts/visibility'
 import { planColumn } from '../contracts/planMoves'
 import { addDays, dayKey, defaultPlanReminder, isoWeekKey, nextOccurrence, onLocalDay, scheduledTodoDay } from '../dates'
@@ -102,14 +103,24 @@ export function setPlanDone(docs: Documents, id: string, done: boolean, now: num
     markPlan(value, false)
   }
   const byId = new Map(values.map(value => [value.id, value]))
-  const completeTree = (root: Plan) => {
-    complete(root)
-    for (const child of values) if (parentOf(child) === root.id && !planDone(child)) completeTree(child)
-  }
   if (done) {
-    completeTree(item)
+    const children = new Map<string, Plan[]>()
+    for (const row of values) {
+      const parent = parentOf(row)
+      if (parent != null) appendGroup(children, parent, row)
+    }
+    // Preserve the original depth-first reward order. Already completed branches
+    // stay untouched, including their children. No recursive calls on deep plans.
+    const stack = [item]
+    while (stack.length) {
+      const current = stack.pop()!
+      if (current !== item && planDone(current)) continue
+      complete(current)
+      const rows = children.get(current.id) ?? []
+      for (let i = rows.length - 1; i >= 0; i--) if (!planDone(rows[i]!)) stack.push(rows[i]!)
+    }
     let ancestor = byId.get(parentOf(item) ?? '')
-    while (ancestor && !planDone(ancestor) && values.every(value => parentOf(value) !== ancestor!.id || planDone(value))) {
+    while (ancestor && !planDone(ancestor) && (children.get(ancestor.id) ?? []).every(planDone)) {
       complete(ancestor)
       ancestor = byId.get(parentOf(ancestor) ?? '')
     }
@@ -156,31 +167,6 @@ export function sendPlanToTodayTodo(data: Documents['todos'], id: string, now: n
   data.todos.unshift(task)
   const reminderSummary = task.reminder?.time ? `提醒 ${task.reminder.time}` : ''
   return { task, reused: false, alreadyExists: false, reminderSummary }
-}
-
-const restoredLaterPlanTitles = new Set(['勃勃的项目', 'lx 的课程', 'RB'])
-export function ensureNamedPlansLater(docs: Documents, now: number) {
-  let changed = 0
-  for (const item of docs.todos.plans) {
-    if (!live(item) || !restoredLaterPlanTitles.has(item.title.trim()) || planDone(item)) continue
-    const root = item.parentId !== null || item.planGroup !== 'personal'
-    if (item.stage === 'later' && !root) continue
-    const updatedAt = monotonicTs(now, effectiveTs(item))
-    item.stage = 'later'
-    item.parentId = null
-    item.planGroup = 'personal'
-    item.updatedAt = updatedAt
-    item.movedAt = updatedAt
-    item.laterPlacement = {
-      ...(item.laterPlacement ?? { parentId: null, sortOrder: item.sortOrder ?? null, active: true, updatedAt }),
-      parentId: null,
-      sortOrder: item.laterPlacement?.sortOrder ?? item.sortOrder ?? null,
-      active: true,
-      updatedAt,
-    }
-    changed++
-  }
-  return changed
 }
 
 export function postpone(data: Documents['todos'], ids: string[], now: number, zone: string) {

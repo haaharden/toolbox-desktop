@@ -351,32 +351,6 @@ function ReflectionReminderControl({ journals, call, variant = 'compact' }: {
     }} />
 }
 
-export function TodayReflections({ state, call, open, manage }: ViewProps & { manage: () => void }) {
-  const topics = activeTopics(state)
-  const completed = isDailyReflectionCompleted(state.docs.journals, state.today)
-
-  return <div data-today-reflections className="min-w-0">
-    <Section title="今晚反思" actions={<div className="flex shrink-0 items-center gap-1">
-      <span
-        data-today-reflection-badge={completed ? 'completed' : 'pending'}
-        className={'rounded-full px-1.5 py-[2px] text-[10.5px] font-semibold leading-none ' +
-          (completed
-            ? 'bg-[var(--tb-success-surface)] text-[var(--tb-success)]'
-            : 'bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]')}
-      >
-        {completed ? '已完成' : '待完成'}
-      </span>
-      <ReflectionReminderControl journals={state.docs.journals} call={call} variant="compact" />
-      <Button tone="quiet" className={quiet} onClick={manage}>{completed ? '查看 →' : '填写 →'}</Button>
-    </div>}>
-      <FocusSummary state={state} date={state.today} />
-      {topics.length ? <div className="grid min-w-0 gap-2.5">
-        {topics.map(topic => <ReflectionField key={state.today + topic.id} {...{ topic, state, call }} date={state.today} compact />)}
-      </div> : <Button tone="quiet" className={quiet + ' justify-self-start'} onClick={() => open({ type: 'topic' })}><Icon name="plus" />添加反思主题</Button>}
-    </Section>
-  </div>
-}
-
 function formatDate(date: string) {
   const [year, month, day] = date.split('-').map(Number)
   return year + '年' + month + '月' + day + '日'

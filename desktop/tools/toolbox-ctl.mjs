@@ -5,6 +5,7 @@
  * thoughts, rewards, and articles with offline images).
  */
 import { createHash, randomUUID } from 'node:crypto'
+import { computeMealInputDigest } from '../plugins/todo/src/meals/main/inputDigest.mjs'
 import { existsSync } from 'node:fs'
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
@@ -102,12 +103,6 @@ async function readStdin() {
 function getFlag(args, name) {
   const idx = args.indexOf(name)
   return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : undefined
-}
-
-function computeMealInputDigest(photoHash, note) {
-  const hashPart = String(photoHash || '').trim().toLowerCase()
-  const notePart = String(note || '').replace(/\r\n?/g, '\n').trim().replace(/\s+/g, ' ')
-  return createHash('sha256').update(`${hashPart}\n${notePart}`, 'utf8').digest('hex')
 }
 
 function estimateReadingMinutes(markdown) {

@@ -12,7 +12,8 @@ import { documents, focusDocument, focusSettings, settingsDecoder, todo } from '
 import { merge } from '../plugins/todo/src/main/merge'
 import { PEACE_MINUTE_OPTIONS, roundCommand } from '../plugins/todo/src/main/focusRounds'
 import { awardPoints, rewardBalance } from '../plugins/todo/src/main/rewards'
-import { allTaskSectionLabel, groupAllPendingTasks, ranges } from '../plugins/todo/src/ui/tasks'
+import { allTaskSectionLabel, groupAllPendingTasks } from '../plugins/todo/src/domain/taskSchedule'
+import { ranges } from '../plugins/todo/src/ui/tasks'
 
 const defaultTargets: GuardTargetConfig = { x: true, bilibili: true, keywords: [] }
 
