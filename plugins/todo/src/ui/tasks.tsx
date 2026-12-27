@@ -110,7 +110,7 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, focus,
             </span>}
           {focus?.start && !task.done && !projectedFuture &&
             <IconButton data-todo-start-five label={'专注 5 分钟 · ' + title}
-              title="先专注 5 分钟" disabled={pending} className="!size-[24px] !rounded-md !text-[var(--tb-muted)] hover:!text-[var(--tb-warm)]"
+              title="专注 5 分钟" disabled={pending} className="!size-[24px] !rounded-md !text-[var(--tb-muted)] hover:!text-[var(--tb-warm)]"
               onClick={event => {
                 event.stopPropagation()
                 clearTimeout(timer.current)
@@ -118,7 +118,7 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, focus,
               }}>
               <Icon name="play" className="size-4" />
             </IconButton>}
-          <IconButton label={task.hideable ? '取消可隐藏标记' : '标记为可隐藏'} title=""
+          <IconButton label={task.hideable ? '取消私密标记' : '标记为私密'} title={task.hideable ? '取消私密标记' : '开启隐私遮挡时隐藏此待办及其子项'}
             data-todo-hideable aria-pressed={Boolean(task.hideable)} disabled={pending}
             className={'!size-[22px] !rounded-md ' + (task.hideable
               ? '!bg-[var(--tb-warm-surface)] !text-[var(--tb-warm)]'
@@ -293,9 +293,11 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
   const [composerOpen, setComposerOpen] = useState<boolean>()
   const [starting, setStarting] = useState(false)
   const session = state.settings.startFiveSessions?.findLast(row => row.status === 'running' || row.status === 'completed')
-  const timerActive = !!session || !!running(state.docs.focus, Date.now()) || state.settings.focusTracker.runningStartedAt !== null
+  const round = running(state.docs.focus, Date.now())
+  const timerActive = !!session || !!round || state.settings.focusTracker.runningStartedAt !== null
   const focus: TaskFocus = {
-    activeId: session?.status === 'running' ? session.todoId : undefined,
+    activeId: round && state.settings.taskFocus?.id === round.id ? state.settings.taskFocus.todoId :
+      session?.status === 'running' ? session.todoId : undefined,
     start: timerActive || starting ? undefined : id => {
       setStarting(true)
       void call('startTodoFive', { id }).catch(() => {}).finally(() => setStarting(false))
@@ -425,7 +427,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
         className={range === 'today' ? 'grid min-w-0 gap-3' : 'grid min-w-0 gap-3.5'}>
         {rangeHeader}
         {composerNode}
-        {timerActive && <FocusWidget compact {...{ state, call, toast }} />}
+        {timerActive && <FocusWidget compact {...{ state, call, toast, privacyPeek }} />}
         {range === 'habits' ? <div className="grid min-w-0 gap-3">
           <div className="flex flex-wrap items-center gap-1.5">
             {([['habit', '每日习惯'], ['week', '每周计划'], ['month', '每月计划']] as const).map(([key, label]) =>

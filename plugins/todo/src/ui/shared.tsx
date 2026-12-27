@@ -6,7 +6,7 @@ import type { Snapshot } from '../model'
 
 export type Call = (method: string, payload?: unknown, feedback?: 'inline') => Promise<unknown>
 export type Editor = {
-  type: 'todo' | 'habit' | 'plan' | 'thought' | 'topic' | 'rule' | 'reward' | 'focusRate' | 'adjustPoints'
+  type: 'todo' | 'habit' | 'plan' | 'thought' | 'topic'
   id?: string
   parent?: string
   date?: string
@@ -177,17 +177,4 @@ export const formOptional = (form: FormData, name: string) => formText(form, nam
 export const formCheck = (form: FormData, name: string) => form.has(name)
 export const quiet = '!min-h-7 !gap-1 !px-2.5 !text-[12px]'
 export const signedNumber = (points: number) => (points > 0 ? '+' : '') + points
-export const signedPoints = (points: number) => signedNumber(points) + '分'
-export const pointFeedback = (title: string, points: number) => (points < 0 ? '已扣分' : '已记分') + ' · ' + title + ' ' + signedNumber(points)
-export function PointBadge({ points, size = 'sm' }: { points: number; size?: 'sm' | 'md' }) {
-  if (points === 0) return null
-  const positive = points > 0
-  return <span className={
-    'inline-flex shrink-0 items-center rounded-full border border-solid font-semibold tabular-nums leading-none ' +
-    (size === 'md' ? 'px-2.5 py-1 text-[12.5px] ' : 'px-2 py-[3px] text-[11.5px] ') +
-    (positive
-      ? 'border-[var(--tb-gold-border)] bg-[var(--tb-gold-surface)] text-[var(--tb-gold)]'
-      : 'border-[var(--tb-danger-border)] bg-[var(--tb-danger-surface)] text-[var(--tb-danger)]')
-  }>{signedPoints(points)}</span>
-}
 export const formNumber = (form: FormData, name: string) => formOptional(form, name) === null ? null : Number(formText(form, name))

@@ -8,9 +8,9 @@ import { PluginManager } from '../apps/host/src/main/pluginManager'
 import { dayKey, isRadarTodo, isToday } from '../plugins/todo/src/dates'
 import { forCloud, merge } from '../plugins/todo/src/main/merge'
 import { reorderIds, sortByOrder } from '../plugins/todo/src/ui/dnd'
-import { rewardBalance } from '../plugins/todo/src/main/rewards'
+import { award, rewardBalance } from '../plugins/todo/src/main/rewards'
 import { advanceReminders } from '../plugins/todo/src/main/scheduler'
-import { decodeDocument, reminder, todo as decodeTodo } from '../plugins/todo/src/model'
+import { decodeDocument, defaultPointsRules, reminder, todo as decodeTodo } from '../plugins/todo/src/model'
 import { TodoService } from '../plugins/todo/src/main/service'
 import { Storage } from '../plugins/todo/src/main/storage'
 import { taskForm } from '../plugins/todo/src/ui/editors'
@@ -45,6 +45,11 @@ function context(dataDir: string) {
   } satisfies PluginHostContext
   return { ctx, secrets }
 }
+// Simulate an upgraded profile. Current RPCs cannot re-enable scoring.
+async function importOldPoints(svc: TodoService) {
+  await svc.change(docs => { docs.rewards.pointsRules = { ...defaultPointsRules(), autoSince: 1 } }, false, 'cloud')
+}
+
 async function withService(run: (service: TodoService, rpc: TodoService['rpc'], host: ReturnType<typeof context>) => Promise<void>, clock = () => now, zone = 'UTC') {
   const host = context(await scratch())
   const service = new TodoService(host.ctx, clock, zone)
@@ -203,6 +208,29 @@ it('uses a planned day before the reminder date when sorting Active and Radar to
   })
 })
 
+it('adds only a confirmed next step, de-duplicates by plan and keeps unrelated todos intact', async () => {
+  await withService(async (svc, rpc) => {
+    const plan = await rpc.savePlan({ title: '送审', stage: 'now' })
+    const sameName = await rpc.savePlan({ title: plan.title, stage: 'now' })
+    const next = '汇总反馈'
+    await rpc.editReading({ kind: 'plan', id: plan.id, expected: plan.updatedAt, summary: '本周交稿', next })
+    await rpc.saveTodo({ text: next, planScope: 'day', planTarget: svc.snapshot().today })
+    await rpc.saveTodo({ text: next, planId: sameName.id })
+    const original = structuredClone(svc.snapshot().docs.todos.todos)
+    await expect(rpc.sendPlan({ id: plan.id, next: '过期步骤' })).rejects.toThrow(/变更/)
+    const send = () => rpc.sendPlan({ id: plan.id, next })
+    const [added, second] = await Promise.all([send(), send()])
+    expect(added.task).toMatchObject({ planId: plan.id, text: next, reminder: null, planScope: 'day', planTarget: svc.snapshot().today })
+    expect(second).toMatchObject({ reused: true, task: { id: added.task.id } })
+    await rpc.toggleTodo({ id: added.task.id, done: true })
+    expect(await send()).toMatchObject({ reused: true, task: { id: added.task.id, done: true } })
+    expect(svc.snapshot().docs.todos.todos.filter(item => item.id !== added.task.id)).toEqual(original)
+    await rpc.configure({ tasksFolded: true })
+    await expect(send()).rejects.toThrow(/变更/)
+    expect(svc.snapshot().docs.todos.todos).toHaveLength(3)
+  })
+})
+
 it('links and timestamps an unlinked Today todo reused by Send Plan, without overwriting an existing link', async () => {
   await withService(async (svc, rpc) => {
     const today = svc.snapshot().today
@@ -251,13 +279,13 @@ it.each(['backlog', 'today'] as const)('moves only carryover children with their
   })
 })
 
-it('accumulates standalone focus independently of Todo changes and settles whole minutes next day', async () => {
+it('keeps standalone focus totals independently of tasks without awarding points next day', async () => {
   let tick = now
   await withService(async (svc, rpc) => {
-    await rpc.savePointsRules({ autoEnabled: true })
+    await importOldPoints(svc)
     const task = await rpc.saveTodo({ text: 'Unrelated task' })
-    await rpc.standaloneFocus({ action: 'setRate', pointsPerMinute: 3 })
-    expect(await rpc.standaloneFocus({ action: 'start' })).toMatchObject({ runningStartedAt: now, pointsPerMinute: 3 })
+    await expect(rpc.standaloneFocus({ action: 'setRate', pointsPerMinute: 3 })).rejects.toThrow()
+    expect(await rpc.standaloneFocus({ action: 'start' })).toMatchObject({ runningStartedAt: now })
     tick += 60_000
     await rpc.deleteTodo({ id: task.id })
     expect((await rpc.standaloneFocus({ action: 'start' })).runningStartedAt).toBe(now)
@@ -266,12 +294,11 @@ it('accumulates standalone focus independently of Todo changes and settles whole
     expect(svc.snapshot().docs.rewards.ledger).toEqual([])
     tick = Date.parse('2026-12-06T00:00:00Z')
     await svc.reminderTick()
-    expect(await rpc.standaloneFocus({ action: 'stop' })).toMatchObject({ dayKey: '2026-12-06', todaySeconds: 0, monthSeconds: 151, settledDays: ['2026-12-05'] })
-    expect(svc.snapshot().docs.rewards.ledger).toMatchObject([{ kind: 'earn', pointsDelta: 6, dayKey: '2026-12-05',
-      sourceKey: 'focus-daily:2026-12-05', title: '每日专注兑换', detail: '2 分钟 × 3 分/分钟' }])
+    expect(await rpc.standaloneFocus({ action: 'stop' })).toMatchObject({ dayKey: '2026-12-06', todaySeconds: 0, monthSeconds: 151, settledDays: [] })
+    expect(svc.snapshot().docs.rewards.ledger).toEqual([])
     tick = Date.parse('2027-01-01T00:00:00Z')
     expect(await rpc.standaloneFocus({ action: 'stop' })).toMatchObject({ monthKey: '2027-01', monthSeconds: 0, todaySeconds: 0 })
-    expect(svc.snapshot().docs.rewards.ledger).toHaveLength(1)
+    expect(svc.snapshot().docs.rewards.ledger).toHaveLength(0)
     await expect(rpc.standaloneFocus({ action: 'setRate', pointsPerMinute: -1 })).rejects.toThrow()
   }, () => tick)
 })
@@ -304,7 +331,7 @@ it('splits a persisted running focus session at midnight on startup and resets t
   let tick = Date.parse('2026-12-31T23:57:45Z')
   const first = new TodoService(host.ctx, () => tick, 'UTC')
   await first.start()
-  await first.rpc.savePointsRules({ autoEnabled: true })
+  await importOldPoints(first)
   await first.rpc.standaloneFocus({ action: 'start' })
   await first.stop()
   tick = Date.parse('2027-01-01T00:01:25Z')
@@ -314,7 +341,7 @@ it('splits a persisted running focus session at midnight on startup and resets t
     expect(second.snapshot().settings.focusTracker.sessionStartedAt).toBe(Date.parse('2026-12-31T23:57:45Z'))
     expect(second.snapshot().settings.focusTracker).toMatchObject({ dayKey: '2027-01-01', monthKey: '2027-01',
       todaySeconds: 0, monthSeconds: 0, runningStartedAt: Date.parse('2027-01-01T00:00:00Z') })
-    expect(second.snapshot().docs.rewards.ledger).toMatchObject([{ pointsDelta: 2, sourceKey: 'focus-daily:2026-12-31' }])
+    expect(second.snapshot().docs.rewards.ledger).toEqual([])
     expect(await second.rpc.standaloneFocus({ action: 'stop' })).toMatchObject({ todaySeconds: 85, monthSeconds: 85 })
   } finally { await second.stop() }
 })
@@ -344,6 +371,17 @@ it.each([{ mood: 'calm' }, { energyLevel: 4 }, { tomorrowOneThing: 'Finish the d
     })
   },
 )
+
+it('rejects stale review edits without overwriting a newer journal entry', async () => {
+  await withService(async (svc, rpc) => {
+    const source = await rpc.saveJournal({ content: 'Earlier review', dateKey: '2026-12-04' })
+    const expected = { updatedAt: source.updatedAt, content: source.content }
+    const latest = await rpc.saveJournal({ id: source.id, expected, content: 'New review' })
+    expect(latest.updatedAt).toBeGreaterThan(expected.updatedAt)
+    await expect(rpc.saveJournal({ id: source.id, expected, content: 'Stale review' })).rejects.toThrow('内容已变更')
+    expect(svc.snapshot().docs.journals.entries).toEqual([latest])
+  })
+})
 
 it('rejects an empty journal even when whitespace is supplied', async () => {
   await withService(async (svc, rpc) => {
@@ -394,8 +432,7 @@ it('starts new profiles with Android’s reward catalog and stable merge timesta
     ])
     expect([...rules, ...rewards].every(row => row.updatedAt === row.createdAt && row.deletedAt === null)).toBe(true)
     expect(rewards.every(row => row.enabled)).toBe(true)
-    await rpc.saveRule({ id: 'rule_manual_start', name: '自定义' })
-    expect(svc.snapshot().docs.rewards.rules.find(row => row.id === 'rule_manual_start')?.name).toBe('自定义')
+    expect(rpc).not.toHaveProperty('saveRule')
   })
 })
 
@@ -463,11 +500,11 @@ it('keeps the mobile alarm category independent of the reminder schedule', async
 
 it('keeps recurrence delivery metadata on non-reminder drawer changes', async () => {
   await withService(async (svc, rpc) => {
-    const task = await rpc.saveTodo({ text: 'Weekly reminder', planTarget: '2026-12-05', reminder: { date: '2026-12-20', time: '18:00', timeZone: 'UTC',
+    const task = await rpc.saveTodo({ text: 'Weekly reminder', rewardPoints: -5, planTarget: '2026-12-05', reminder: { date: '2026-12-20', time: '18:00', timeZone: 'UTC',
       repeat: { kind: 'weekly', interval: 2, weekdays: [0] } } })
     const form = new FormData()
-    for (const [key, value] of Object.entries({ text: task.text, planTarget: '2026-12-05', reminderTime: '18:00', repeat: 'weekly', planId: '', rewardPoints: '-5' })) form.set(key, value)
-    expect(taskForm(form, '2026-12-05', task)).toEqual({ rewardPoints: -5 })
+    for (const [key, value] of Object.entries({ text: task.text, planTarget: '2026-12-05', reminderTime: '18:00', repeat: 'weekly', planId: '', rewardPoints: '0' })) form.set(key, value)
+    expect(taskForm(form, '2026-12-05', task)).toEqual({})
     form.set('reminderTime', '19:00')
     await rpc.quickPatchTodo({ id: task.id, patch: taskForm(form, '2026-12-05', task) })
     expect(svc.snapshot().docs.todos.todos.find(row => row.id === task.id)).toMatchObject({ rewardPoints: -5,
@@ -514,14 +551,6 @@ it('normalizes CRLF and CR line endings to LF in formText and across all Todo RP
     const j = await rpc.saveJournal({ title: 'Journal 1\r\nSub', content: 'Para 1\r\n\r\nPara 2', dateKey: '2026-12-05' })
     expect(j.title).toBe('Journal 1\nSub')
     expect(j.content).toBe('Para 1\n\nPara 2')
-
-    const rule = await rpc.saveRule({ name: 'Rule\r\nName', triggerKind: 'todo_complete', points: 5, keyword: 'k1,\r\nk2' })
-    expect(rule.name).toBe('Rule\nName')
-    expect(rule.keyword).toBe('k1,\nk2')
-
-    const reward = await rpc.saveReward({ name: 'Reward\r\nName', cost: 10, note: 'Reward note 1\r\nReward note 2' })
-    expect(reward.name).toBe('Reward\nName')
-    expect(reward.note).toBe('Reward note 1\nReward note 2')
   })
 })
 
@@ -663,10 +692,10 @@ it('normalizes CRLF and standalone CR in next steps and guardrails without disca
   })
 })
 
-it('commits due reminders once, fires quick-add and reverses repeating parent and child rewards together', async () => {
+it('commits due reminders once, fires quick-add and undoes a repeating parent and child without scoring', async () => {
   let tick = now
   await withService(async (svc, rpc, { ctx }) => {
-    await rpc.savePointsRules({ autoEnabled: true })
+    await importOldPoints(svc)
     await rpc.configure({ reflectionReminderTime: null })
     const parent = await rpc.saveTodo({ text: 'Habitual task', rewardPoints: 5, strongAlert: true, reminder: { date: '2026-12-06', time: '00:00', timeZone: 'UTC', repeat: { kind: 'daily' } } })
     const child = await rpc.saveTodo({ text: 'Child task', rewardPoints: 2, parentId: parent.id })
@@ -678,10 +707,12 @@ it('commits due reminders once, fires quick-add and reverses repeating parent an
     expect(saved.todos.find((item: { id: string }) => item.id === parent.id)).toMatchObject({ updatedAt: parent.updatedAt,
       reminder: { lastFiredAt: parent.reminder?.nextAt, nextAt: Date.parse('2026-12-07T00:00:00Z') } })
     await rpc.toggleTodo({ id: child.id })
-    expect(svc.snapshot().docs.rewards.ledger.filter(value => value.revokedAt === null)).toHaveLength(2)
+    expect(svc.snapshot().docs.rewards.ledger).toEqual([])
+    expect(svc.snapshot().docs.todos.completions.map(event => event.todoId).sort()).toEqual([child.id, parent.id].sort())
     expect(svc.snapshot().docs.todos.todos.find(item => item.id === child.id)?.done).toBe(false)
     await rpc.undoTodo()
-    expect(svc.snapshot().docs.rewards.ledger.every(value => value.revokedAt !== null && value.revokedAt > value.createdAt)).toBe(true)
+    expect(svc.snapshot().docs.rewards.ledger).toEqual([])
+    expect(svc.snapshot().docs.todos.completions.map(event => event.revokedAt)).toEqual([tick, tick])
     const hotkey = ctx.registerHotkey.mock.calls.find(([name, keys]) => name === 'quick-add' && keys === 'Ctrl+Alt+N')
     hotkey?.[2]()
     expect(ctx.window.focusPlugin).toHaveBeenCalledWith('todo')
@@ -762,34 +793,35 @@ it('advances only matching due, live and unfinished reminders without changing t
   expect(untouched).toEqual(data.todos.slice(1))
 })
 
-it('revokes cross-time-zone points when unchecking a one-time child also reopens its parent', async () => {
+it('preserves historical cross-time-zone points when unchecking a one-time child also reopens its parent', async () => {
   let tick = now
   await withService(async (svc, rpc) => {
-    await rpc.savePointsRules({ autoEnabled: true })
+    await importOldPoints(svc)
     const parent = await rpc.saveTodo({ text: 'Parent', rewardPoints: 5 })
     const child = await rpc.saveTodo({ text: 'Child', parentId: parent.id, rewardPoints: 2 })
     await rpc.toggleTodo({ id: child.id, done: true })
-    expect(rewardBalance(svc.snapshot().docs.rewards)).toBe(7)
-    // The synced completion instant maps to December 5 locally, while the other device awarded on December 6.
+    expect(svc.snapshot().docs.rewards.ledger).toEqual([])
+    // Older devices awarded December 6 points for the same instant.
     await svc.change(docs => {
-      docs.rewards.ledger = docs.rewards.ledger.map(row => ({ ...row, dayKey: '2026-12-06',
-        sourceKey: row.sourceKey!.replace(':2026-12-05:', ':2026-12-06:') }))
+      for (const task of [parent, child]) award(docs.rewards, 'todo', task, '2026-12-06', now)
     }, false, 'cloud')
+    const history = svc.snapshot().docs.rewards.ledger
+    expect(history).toHaveLength(2)
     tick += 2 * 86_400_000
     await rpc.toggleTodo({ id: child.id, done: false })
     const { todos, rewards } = svc.snapshot().docs
     expect(todos.todos.every(row => !row.done)).toBe(true)
-    expect(rewardBalance(rewards)).toBe(0)
-    expect(rewards.ledger.every(row => row.revokedAt === tick)).toBe(true)
+    expect(rewards.ledger).toEqual(history)
     await rpc.toggleTodo({ id: child.id, done: true })
     expect(rewardBalance(svc.snapshot().docs.rewards)).toBe(7)
+    expect(svc.snapshot().docs.rewards.ledger).toEqual(history)
   }, () => tick)
 })
 
 it('keeps the first two daily Todo awards when a permanently ended third occurrence is unchecked', async () => {
   let tick = now
   await withService(async (svc, rpc) => {
-    await rpc.savePointsRules({ autoEnabled: true })
+    await importOldPoints(svc)
     const task = await rpc.saveTodo({ text: 'Daily task', rewardPoints: 5, reminder: { date: '2026-12-05', time: '23:55',
       timeZone: 'UTC', repeat: { kind: 'daily' } } })
     for (let day = 0; day < 3; day++) {
@@ -797,8 +829,11 @@ it('keeps the first two daily Todo awards when a permanently ended third occurre
       const permanent = day === 2
       expect((await rpc.toggleTodo({ id: task.id, done: true, permanent })).done).toBe(permanent)
     }
-    expect(rewardBalance(svc.snapshot().docs.rewards)).toBe(15)
-
+    expect(svc.snapshot().docs.rewards.ledger).toEqual([])
+    await svc.change(docs => {
+      award(docs.rewards, 'todo', task, '2026-12-05', now)
+      award(docs.rewards, 'todo', task, '2026-12-06', now + 86_400_000)
+    }, false, 'cloud')
     await rpc.toggleTodo({ id: task.id, done: false })
     const { rewards } = svc.snapshot().docs
     expect(rewardBalance(rewards)).toBe(10)
@@ -808,7 +843,11 @@ it('keeps the first two daily Todo awards when a permanently ended third occurre
 
 it('awards zero by default for both tree levels and habits even if legacy automatic rules are enabled', async () => {
   await withService(async (svc, rpc) => {
-    for (const triggerKind of ['todo_complete', 'plan_complete', 'habit_checkin']) await rpc.saveRule({ name: triggerKind, points: 50, triggerKind })
+    await importOldPoints(svc)
+    await svc.change(docs => {
+      docs.rewards.rules = decodeDocument('rewards', { rules: ['todo_complete', 'plan_complete', 'habit_checkin']
+        .map(triggerKind => ({ id: triggerKind, name: triggerKind, points: 50, triggerKind, enabled: true, createdAt: 1 })) }).rules
+    })
     const task = await rpc.saveTodo({ text: 'Task' })
     const subtask = await rpc.saveTodo({ text: 'Subtask', parentId: task.id })
     const plan = await rpc.savePlan({ title: 'Plan' })
@@ -822,68 +861,38 @@ it('awards zero by default for both tree levels and habits even if legacy automa
   })
 })
 
-it('keeps manual entries and scoring preferences while automatic rewards are opt-in', async () => {
-  let tick = now
+it('retires manual awards, penalties, redemptions and scoring configuration at the RPC boundary', async () => {
   await withService(async (svc, rpc) => {
-    const rewards = () => svc.snapshot().docs.rewards
-    expect(rewards().pointsRules?.autoSince).toBeUndefined()
-    const task = await rpc.saveTodo({ text: 'Task', rewardPoints: -5 })
-    const plan = await rpc.savePlan({ title: 'Plan', rewardPoints: 10 })
-    const habit = await rpc.saveHabit({ name: 'Stretch', rewardPoints: 3 })
-    const dateKey = '2026-12-05'
-    await rpc.toggleTodo({ id: task.id, done: true })
-    await rpc.togglePlan({ id: plan.id, done: true })
-    await rpc.checkHabit({ id: habit.id, day: dateKey })
-    await rpc.saveDailyThought({ dateKey, answer: 'yes' })
-    await rpc.saveDailyCheckin({ dateKey, aerobicMinutes: 50, anaerobicMinutes: 20, complete: true })
-    expect(rewards().ledger).toEqual([])
-    await rpc.earn({ id: 'rule_manual_study' })
-    const entry = await rpc.adjustPoints({ points: -4, title: 'Manual adjustment' })
-    expect(rewardBalance(rewards())).toBe(16)
-    await rpc.revoke({ id: entry })
-    expect(rewardBalance(rewards())).toBe(20)
-
-    await rpc.savePointsRules({ autoEnabled: true })
-    expect(rewards().pointsRules?.autoSince).toBe(tick)
-    tick += 1000
-    await rpc.savePointsRules({ reflection: { points: 42 } })
-    const enabled = rewards()
-    expect(enabled.pointsRules?.autoSince).toBe(now)
-    await rpc.saveDailyCheckin({ dateKey: '2026-12-04', aerobicMinutes: 80, complete: true })
-    expect(rewardBalance(rewards())).toBe(20)
-    const next = await rpc.saveTodo({ text: 'Next', rewardPoints: 7 })
-    await rpc.toggleTodo({ id: next.id, done: true })
-    expect(rewardBalance(rewards())).toBe(27)
-    await rpc.savePointsRules({ autoEnabled: false })
-    await rpc.toggleTodo({ id: next.id, done: false })
-    const disabled = rewards()
-    expect(rewardBalance(disabled)).toBe(27)
-    expect(disabled.pointsRules?.reflection.points).toBe(42)
-    for (const merged of [merge('rewards', enabled, disabled, tick), merge('rewards', disabled, enabled, tick)]) {
-      expect(merged.pointsRules?.autoSince).toBeUndefined()
-      expect(merged.pointsRules?.reflection.points).toBe(42)
-    }
-  }, () => tick)
+    await importOldPoints(svc)
+    for (const method of [
+      'activeStopScrolling', 'focusReturn', 'saveRule', 'savePointsRules', 'ensurePointsRules',
+      'deleteRule', 'saveReward', 'ensureRewardCatalog', 'deleteReward', 'adjustPoints',
+      'earn', 'redeem', 'redeemCustom', 'revoke', 'saveMealReward',
+    ]) expect(rpc).not.toHaveProperty(method)
+    await rpc.saveDailyThought({ answer: 'yes' })
+    await rpc.saveJournal({ content: 'Notes', tomorrowOneThing: 'Prepare' })
+    expect(svc.snapshot().docs.rewards.ledger).toEqual([])
+  })
 })
 
-it('excludes standalone focus time recorded before opt-in without discarding statistics', async () => {
+it('preserves standalone focus statistics when a legacy opt-in arrives mid-round', async () => {
   let tick = now
   await withService(async (svc, rpc) => {
     await rpc.standaloneFocus({ action: 'start' })
     tick += 5 * 60_000
-    await rpc.savePointsRules({ autoEnabled: true })
+    await importOldPoints(svc)
     tick += 60_000
     const tracker = await rpc.standaloneFocus({ action: 'stop' })
     expect(tracker.todaySeconds).toBe(360)
     tick = Date.parse('2026-12-06T00:00:00Z')
     await svc.reminderTick()
-    expect(rewardBalance(svc.snapshot().docs.rewards)).toBe(1)
+    expect(svc.snapshot().docs.rewards.ledger).toEqual([])
   }, () => tick)
 })
 
-it('writes and reverses signed custom points on all item types with no duplicate active awards', async () => {
+it('ignores legacy signed custom points on completion and reopening of all item types', async () => {
   await withService(async (svc, rpc) => {
-    await rpc.savePointsRules({ autoEnabled: true })
+    await importOldPoints(svc)
     const task = await rpc.saveTodo({ text: 'Task', rewardPoints: 20 })
     const subtask = await rpc.saveTodo({ text: 'Subtask', parentId: task.id, rewardPoints: -5 })
     const plan = await rpc.savePlan({ title: 'Plan', rewardPoints: 10 })
@@ -894,48 +903,15 @@ it('writes and reverses signed custom points on all item types with no duplicate
     await rpc.toggleTodo({ id: subtask.id, done: true })
     await rpc.togglePlan({ id: plan.id, done: true })
     await rpc.checkHabit({ id: habit.id, day })
-    const rows = () => svc.snapshot().docs.rewards.ledger.filter(row => row.revokedAt === null)
-    expect(rows().map(({ sourceKey, kind, pointsDelta, ruleId }) => [sourceKey, kind, pointsDelta, ruleId])).toEqual(expect.arrayContaining([
-      ['todo:' + task.id + ':' + day + ':custom', 'earn', 20, null],
-      ['todo:' + subtask.id + ':' + day + ':custom', 'adjust', -5, null],
-      ['plan:' + plan.id + ':custom', 'earn', 10, null],
-      ['plan:' + subplan.id + ':custom', 'adjust', -2, null],
-      ['habit:' + habit.id + ':' + day + ':custom', 'earn', 3, null],
-    ]))
-    expect(rows()).toHaveLength(5)
-    expect(rewardBalance(svc.snapshot().docs.rewards)).toBe(26)
+    expect(svc.snapshot().docs.rewards.ledger).toEqual([])
     await rpc.toggleTodo({ id: subtask.id, done: false })
     await rpc.togglePlan({ id: subplan.id, done: false })
     await rpc.checkHabit({ id: habit.id, day })
-    expect(rows()).toHaveLength(0)
+    expect(svc.snapshot().docs.rewards.ledger).toEqual([])
     await rpc.toggleTodo({ id: task.id, done: true })
-    expect(rows()).toHaveLength(2)
-    expect(rewardBalance(svc.snapshot().docs.rewards)).toBe(15)
+    expect(svc.snapshot().docs.rewards.ledger).toEqual([])
+    expect(svc.snapshot().docs.todos.todos.find(row => row.id === subtask.id)?.rewardPoints).toBe(-5)
   })
-})
-
-it('records independent signed adjustments on the local day, validates them and supports revocation', async () => {
-  await withService(async (svc, rpc) => {
-    const rewards = () => svc.snapshot().docs.rewards
-    const [credit, debit] = await Promise.all([
-      rpc.adjustPoints({ points: 12, title: '  认真复盘  ' }),
-      rpc.adjustPoints({ points: -5, title: '晚睡' }),
-    ])
-    expect(credit).not.toBe(debit)
-    expect(rewards().ledger).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: credit, kind: 'earn', title: '认真复盘', pointsDelta: 12, dayKey: '2026-12-06', ruleId: null, sourceKey: null }),
-      expect.objectContaining({ id: debit, kind: 'adjust', title: '晚睡', pointsDelta: -5, dayKey: '2026-12-06', ruleId: null, sourceKey: null }),
-    ]))
-    for (const points of [0, 0.5, '10', Number.MAX_SAFE_INTEGER + 1]) {
-      await expect(rpc.adjustPoints({ points, title: '无效分值' })).rejects.toThrow()
-    }
-    await expect(rpc.adjustPoints({ points: 1, title: '  ' })).rejects.toThrow('请填写记分事由')
-    expect(rewards().ledger).toHaveLength(2)
-    expect(rewardBalance(rewards())).toBe(7)
-    await rpc.revoke({ id: credit })
-    expect(rewardBalance(rewards())).toBe(0)
-    expect(rewards().ledger.find(row => row.id === credit)?.revokedAt).toBeGreaterThan(now)
-  }, () => now, 'Asia/Shanghai')
 })
 
 it('keeps a saved empty rewards document empty', async () => {
@@ -965,28 +941,22 @@ it('preserves imported, disabled and deleted rules and the 280-point ledger acro
     const { docs } = first.snapshot()
     expect(docs.rewards).toEqual(original)
     expect(rewardBalance(docs.rewards)).toBe(280)
-    const negative = await first.rpc.saveRule({ name: 'Penalty', points: -15, triggerKind: 'manual_action' })
-    const positive = await first.rpc.saveRule({ name: 'Earn', points: 10, triggerKind: 'manual_action' })
-    await expect(first.rpc.saveRule({ id: positive.id, points: 0 })).rejects.toThrow()
-    await first.rpc.earn({ id: negative.id })
-    await first.rpc.earn({ id: positive.id })
-    expect(rewardBalance(first.snapshot().docs.rewards)).toBe(275)
-    await first.rpc.deleteRule({ id: negative.id })
+    const task = await first.rpc.saveTodo({ text: 'New task', rewardPoints: 20 })
+    await first.rpc.toggleTodo({ id: task.id })
+    await first.rpc.undoTodo()
+    expect(first.snapshot().docs.rewards).toEqual(original)
   } finally { await first.stop() }
   const second = new TodoService(host.ctx, () => now + 1000, 'UTC')
   await second.start()
   try {
-    const { rules } = second.snapshot().docs.rewards
-    expect(rules).toHaveLength(original.rules.length + 2)
-    for (const rule of original.rules) expect(rules).toContainEqual(rule)
-    expect(rules.find(row => row.name === 'Penalty')?.deletedAt).toBeGreaterThan(0)
-    expect(rewardBalance(second.snapshot().docs.rewards)).toBe(275)
+    expect(second.snapshot().docs.rewards).toEqual(original)
+    expect(rewardBalance(second.snapshot().docs.rewards)).toBe(280)
   } finally { await second.stop() }
 })
 
-it('upserts reflections by date and topic, settles only once, clears points, and retains history', async () => {
+it('upserts reflections by date and topic and retains history without scoring', async () => {
   await withService(async (svc, rpc) => {
-    await rpc.savePointsRules({ autoEnabled: true })
+    await importOldPoints(svc)
     const dateKey = '2026-12-05'
     await rpc.saveJournal({ dateKey, title: 'Legacy entry' })
     const first = await rpc.saveReflectionTopic({ name: 'KC / 饮食', prompt: 'Lunch?', points: 12, order: 3 })
@@ -997,14 +967,12 @@ it('upserts reflections by date and topic, settles only once, clears points, and
     const item = await rpc.markReflectionDone({ dateKey, topicId: second.id })
     expect(item.content).toBe('今日已复盘')
     expect((await rpc.markReflectionDone({ dateKey, topicId: second.id })).id).toBe(item.id)
-    const active = () => svc.snapshot().docs.rewards.ledger.filter(row => row.revokedAt === null)
-    expect(active()).toHaveLength(1)
-    expect(active()).toContainEqual(expect.objectContaining({ sourceKey: 'reflection:' + dateKey, title: '每日反思', pointsDelta: 15 }))
+    expect(svc.snapshot().docs.rewards.ledger).toEqual([])
     await save('  \n ')
-    expect(active().map(row => row.pointsDelta)).toEqual([15])
+    expect(svc.snapshot().docs.rewards.ledger).toEqual([])
     await rpc.saveReflectionTopic({ id: first.id, name: '饮食', archived: true })
     await save('Filled again')
-    expect(active()).toHaveLength(1)
+    expect(svc.snapshot().docs.rewards.ledger).toEqual([])
     await rpc.deleteReflectionTopic({ id: second.id })
     const { entries, reflectionTopics } = svc.snapshot().docs.journals
     expect(entries).toHaveLength(3)
@@ -1073,6 +1041,9 @@ it('starts the built-in Todo plugin, executes actions from another plugin and ke
   try {
     const todo = host.list().find(item => item.id === 'todo')!
     expect(todo.status).toBe('active')
+    for (const method of ['savePointsRules', 'earn', 'adjustPoints', 'revoke', 'redeem', 'redeemCustom']) {
+      await expect(host.invoke('todo', todo.revision, method, {})).rejects.toThrow('插件调用不可用')
+    }
     expect(host.actions.listEnabledActions().map(item => item.id).sort()).toEqual([
       'journal_list', 'journal_save', 'plan_list', 'thought_list', 'todo_add_task', 'todo_complete_task', 'todo_list_today',
     ])
@@ -1215,7 +1186,7 @@ it('manages evening reflection reminders: save, clear, fire once, DND when compl
     await svc.reminderTick()
     await svc.reminderTick()
     expect(ctx.notify).toHaveBeenCalledTimes(1)
-    expect(ctx.notify).toHaveBeenCalledWith(expect.objectContaining({ title: '今晚反思提醒', body: expect.stringContaining('随记') }))
+    expect(ctx.notify).toHaveBeenCalledWith(expect.objectContaining({ title: '回顾提醒', body: expect.stringContaining('随记') }))
     expect(svc.snapshot().settings.reflectionRemindedOn).toBe(today)
     expect(svc.snapshot().dueAlerts.reflection).toMatchObject({ date: today, time: '21:30', pendingCount: 2, totalCount: 2 })
 
@@ -1234,8 +1205,7 @@ it('manages evening reflection reminders: save, clear, fire once, DND when compl
     await svc.reminderTick()
     expect(ctx.notify).toHaveBeenCalledTimes(1)
 
-    // Only an explicit snooze can trigger another interruption today. The
-    // Sunday 22:00 weekly report is a separate, stable notification.
+    // Neither rescheduling nor a Sunday 22:00 weekly report should cause a second interruption.
     await rpc.configure({ reflectionReminderTime: '22:00' })
     expect(svc.snapshot().docs.journals.reflectionReminderTime).toBe('22:00')
     expect(svc.snapshot().settings.reflectionRemindedOn).toBe(today)
@@ -1244,8 +1214,7 @@ it('manages evening reflection reminders: save, clear, fire once, DND when compl
     expect(ctx.notify).toHaveBeenCalledTimes(1)
     tick = Date.parse('2026-12-06T22:00:00Z')
     await svc.reminderTick()
-    expect(ctx.notify).toHaveBeenCalledTimes(2)
-    expect(ctx.notify).toHaveBeenCalledWith(expect.objectContaining({ title: '本周效率周报' }))
+    expect(ctx.notify).toHaveBeenCalledTimes(1)
     expect(svc.snapshot().dueAlerts.reflection).toBeNull()
 
     // Completing the remaining topic automatically clears the active reflection alert.
@@ -1258,7 +1227,7 @@ it('manages evening reflection reminders: save, clear, fire once, DND when compl
     expect(svc.snapshot().settings.reflectionRemindedOn).toBe(today)
     tick = Date.parse('2026-12-06T22:35:00Z')
     await svc.reminderTick()
-    expect(ctx.notify).toHaveBeenCalledTimes(2)
+    expect(ctx.notify).toHaveBeenCalledTimes(1)
     expect(svc.snapshot().dueAlerts.reflection).toBeNull()
 
     // Clearing removes reminder time cleanly.
@@ -1285,8 +1254,7 @@ it('applies reflection reminder DND when no active topics exist if today already
     await rpc.configure({ reflectionReminderTime: '22:00' })
     tick = Date.parse('2026-12-06T22:05:00Z')
     await svc.reminderTick()
-    expect(ctx.notify).toHaveBeenCalledTimes(2)
-    expect(ctx.notify).toHaveBeenCalledWith(expect.objectContaining({ title: '本周效率周报' }))
+    expect(ctx.notify).toHaveBeenCalledTimes(1)
     expect(svc.snapshot().dueAlerts.reflection).toBeNull()
   }, () => tick, 'UTC')
 })
@@ -1372,7 +1340,7 @@ it('sends audible notifications, keeps reflection body private, and emits naviga
     const [todoCall, habitCall, reflectionCall] = ctx.notify.mock.calls.map(([arg]) => arg)
     expect(todoCall).toMatchObject({ title: '待办提醒', body: task.text, silent: false })
     expect(habitCall).toMatchObject({ title: '习惯提醒', body: habit.name, silent: false })
-    expect(reflectionCall).toMatchObject({ title: '今晚反思提醒', silent: false })
+    expect(reflectionCall).toMatchObject({ title: '回顾提醒', silent: false })
     expect(reflectionCall?.body).toContain('随记')
     expect(reflectionCall?.body).not.toContain('私密情绪记录')
     expect(reflectionCall?.body).not.toContain('个人财务复盘')
@@ -1585,7 +1553,7 @@ it('folds linked branches and completion history before publishing, restores the
   await service.start()
   const { rpc } = service
   try {
-    await rpc.savePointsRules({ autoEnabled: true })
+    await importOldPoints(service)
     const work = await rpc.savePlan({ title: 'Work', stage: 'now' })
     const root = await rpc.savePlan({ title: 'Private theme', planGroup: 'personal' })
     const sub = await rpc.savePlan({ title: 'Private sub', parentId: root.id, pinned: true })
@@ -1596,6 +1564,7 @@ it('folds linked branches and completion history before publishing, restores the
     await rpc.saveHabit({ name: 'Private habit', planId: sub.id })
     const marked = await rpc.saveTodo({ text: 'Private done', hideable: true, rewardPoints: 4 })
     await rpc.toggleTodo({ id: marked.id })
+    await service.change(docs => award(docs.rewards, 'todo', marked, '2026-12-05', now), false, 'cloud')
     const normal = await rpc.saveTodo({ text: 'Work', planId: work.id })
     const other = await rpc.saveTodo({ text: 'Other' })
     expect(normal.hideable).toBeUndefined()
@@ -1702,7 +1671,7 @@ it('keeps matching plan titles and hidden subitems separate while folded', async
 
 it('captures independent ideas, tombstones edits and only archives successfully routed questions', async () => {
   await withService(async (svc, rpc) => {
-    await rpc.savePointsRules({ autoEnabled: true })
+    await importOldPoints(svc)
     const topic = await rpc.saveThought({ title: '主题', content: '## 原稿', firstIdea: '起点' })
     const current = () => svc.snapshot().docs.thoughts.thoughts.find(t => t.id === topic.id)!
     const idea = await rpc.saveThoughtIdea({ thoughtId: topic.id, content: '  记录\r\n内容  ' })
@@ -1732,7 +1701,11 @@ it('captures independent ideas, tombstones edits and only archives successfully 
     expect(svc.snapshot().docs.thoughts.thoughts.find(t => t.id !== topic.id)).toMatchObject({
       title: '另一个问题', content: '', ideas: [{ content: q2.content }],
     })
-    expect(svc.snapshot().docs.rewards.ledger.filter(row => row.sourceKey?.startsWith('daily-thought:'))).toHaveLength(1)
+    const q3 = await rpc.saveMemo({ content: '暂存' })
+    await rpc.archiveMemo({ id: q3.id })
+    expect(svc.snapshot().docs.rewards.ledger).toEqual([])
+    expect(svc.snapshot().docs.journals.entries).toEqual([])
+    expect(svc.snapshot().docs.journals.dailyCheckins).toEqual([])
   }, () => now, 'UTC')
 })
 
@@ -1788,6 +1761,11 @@ it('edits pending and archived questions in place via saveMemo with monotonic ti
     expect(edited.createdAt).toBe(now)
     expect(edited.updatedAt).toBe(now + 1)
     expect(edited.archived).toBe(false)
+
+    // An open memo dialog must not overwrite or delete a newer version from the other device.
+    await expect(rpc.saveMemo({ id: created.id, content: '旧草稿', expected: created })).rejects.toThrow('内容已变更')
+    await expect(rpc.deleteMemo({ id: created.id, expected: created })).rejects.toThrow('内容已变更')
+    expect(svc.snapshot().docs.todos.memos.find(row => row.id === created.id)).toEqual(edited)
 
     // Blank edit must be rejected rather than silently deleting
     await expect(rpc.saveMemo({ id: created.id, content: '   ' })).rejects.toThrow('请填写收集内容')

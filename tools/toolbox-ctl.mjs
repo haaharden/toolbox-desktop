@@ -449,7 +449,7 @@ if (domain === 'focus') {
     if (!existsSync(dataDir)) throw Error('尚未开启专注复盘')
     await withFileLock(inbox + '.submit', async () => {
       const state = await loadFocus(await settingsNow())
-      if (!state) throw Error('Dot 复盘未启用或处于工作档')
+      if (!state) throw Error('请确认已开启本机接口和 Dot 专注复盘，并关闭隐私遮挡')
       const job = state.jobs.find(j => j.id === response.id && j.inputHash === response.inputHash)
       if (!job) throw Error('输入已变更或超出回填窗口，请重新查询 pending')
       const duplicate = state.done(job)

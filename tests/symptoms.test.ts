@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import { writeFile } from 'node:fs/promises'
 import { expect, it, vi } from 'vitest'
 import type { PluginHostContext } from '@toolbox/sdk'
+import { award, awardPoints } from '../plugins/todo/src/main/rewards'
+import { defaultPointsRules, rewardRule } from '../plugins/todo/src/model'
 import { TodoService } from '../plugins/todo/src/main/service'
 import { mergeSymptoms, SymptomStore } from '../plugins/todo/src/symptoms/main'
 import { scratch } from './support'
@@ -83,13 +85,18 @@ it('clears the scoring snapshot at work and excludes company completion details 
   const svc = new TodoService(context(await scratch()))
   await svc.start()
   try {
-    await svc.rpc.savePointsRules({ autoEnabled: true })
-    const rule = await svc.rpc.saveRule({ name: 'Garden', points: 7, triggerKind: 'manual_action' })
-    await svc.rpc.earn({ id: rule.id })
+    const rule = rewardRule({ id: 'garden', name: 'Garden', points: 7, triggerKind: 'manual_action', createdAt: 1 })
     const work = await svc.rpc.saveTodo({ text: 'Office', rewardPoints: 5 })
     const life = await svc.rpc.saveTodo({ text: 'Water plants', hideable: true, rewardPoints: 4 })
     await svc.rpc.toggleTodo({ id: work.id })
     await svc.rpc.toggleTodo({ id: life.id })
+    // Replay an old ledger. Current completion RPCs cannot create these records.
+    await svc.change(docs => {
+      docs.rewards.pointsRules = { ...defaultPointsRules(), autoSince: 1 }
+      docs.rewards.rules.push(rule)
+      awardPoints(docs.rewards, 7, rule.name, null, '2026-12-05', 2, '', rule.id)
+      for (const task of [work, life]) award(docs.rewards, 'todo', task, '2026-12-05', 3)
+    }, false, 'cloud')
     const projected = async () => (await svc.rpc.state()).docs.rewards
     const all = await projected()
     await svc.rpc.configure({ tasksFolded: true })

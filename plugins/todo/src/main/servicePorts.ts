@@ -29,9 +29,7 @@ export interface PlanPort extends ZonedChangePort {
   readonly workOnly: boolean
 }
 
-export interface JournalPort extends ZonedChangePort {
-  snoozeReflection(minutes?: number): Promise<void>
-}
+export type JournalPort = ZonedChangePort
 
 export interface FocusRpcPort extends ZonedChangePort {
   view(): Snapshot

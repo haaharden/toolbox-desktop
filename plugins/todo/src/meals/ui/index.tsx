@@ -5,9 +5,7 @@ import { DietMenuLibrary, DietMinefieldView } from '../../diet/ui'
 import { QuickList, UndoRows } from '../../diet/ui/notices'
 import type { DietView } from '../../diet/shared'
 import { Icon } from '../../ui/icons'
-import { MealRewardButton } from '../../ui/autoPoints'
-import type { MealRewardConfig } from '../../model'
-import { errorText, muted, type Call } from '../../ui/shared'
+import { errorText, muted } from '../../ui/shared'
 import { mealLabels, type Meal } from '../shared'
 import { MealPrompt } from './prompt'
 import { MealDialog, type Entry } from './dialog'
@@ -84,8 +82,8 @@ function DotMeals({ invoke, items, close, open, dotEnabled }: Pick<PluginUIProps
   </Dialog>
 }
 
-export function Meals({ invoke, onEvent, toast, request, onHandled, mealReward, call, dotEnabled = true }: Pick<PluginUIProps, 'invoke' | 'onEvent'> & {
-  toast?: (text: string) => void; request?: string; onHandled?: () => void; mealReward?: MealRewardConfig; call?: Call; dotEnabled?: boolean
+export function Meals({ invoke, onEvent, toast, request, onHandled, dotEnabled = true }: Pick<PluginUIProps, 'invoke' | 'onEvent'> & {
+  toast?: (text: string) => void; request?: string; onHandled?: () => void; dotEnabled?: boolean
 }) {
   const [tab, setTab] = useState<'log' | 'ingredient' | 'seasoning' | 'recipe' | 'notices' | 'minefield'>('log')
   useEffect(() => { if (request) setTab('log') },[request])
@@ -173,7 +171,6 @@ export function Meals({ invoke, onEvent, toast, request, onHandled, mealReward, 
       </div>
 
       {tab === 'log' && <>
-        {call && <MealRewardButton mealReward={mealReward} call={call} toast={toast} />}
         <Button tone="quiet" data-meal-queue title="Dot 餐照队列" aria-label="Dot 餐照队列" disabled={!items} onClick={() => setQueueOpen(true)}><Icon name="spark" /></Button>
         <Button data-add-meal disabled={day > today || !items} onClick={() => setEntry({ day: selectedDay ?? '', mode: 'edit', candidates:items })}><Icon name="meals" />记饮食</Button>
         <Button tone="warm" data-add-symptom onClick={() => setSymptom(newSymptom(selectedDay ?? ''))}><Icon name="pulse" />记症状</Button>

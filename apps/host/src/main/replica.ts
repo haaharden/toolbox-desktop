@@ -16,6 +16,7 @@ interface Checkpoint extends Index {
   pendingDetails?: true | string[]
   dot?: DotCloudReceipt[]
   dotExported?: boolean
+  dotDetails?: string[]
 }
 interface Backup { time: number; digest: string; json: string; detail: string }
 export function canonical(value: unknown): string {
@@ -224,8 +225,12 @@ export class Replica {
     if (a.details && (first || dirty || changed || restore)) state.pendingDetails = true
     if (!a.dotEnabled?.() || canonical(state.dot ?? []) !== canonical(dot)) delete state.dotExported
     if (dot.length) state.dot = dot
-    if (a.dotEnabled?.() && !state.dotExported && state.pendingDetails !== true)
-      state.pendingDetails = [...new Set([...(state.pendingDetails ?? []), this.dotKey])]
+    if (!a.dotEnabled?.()) delete state.dotDetails
+    else if (state.pendingDetails !== true) {
+      const missing = a.dotDetailKeys?.filter(key => !state.dotDetails?.includes(key)) ?? []
+      if (!state.dotExported) missing.push(this.dotKey)
+      if (missing.length) state.pendingDetails = [...new Set([...(state.pendingDetails ?? []), ...missing])]
+    }
     state.fingerprint = fingerprint(saved)
     state.epoch = epoch
     state.success = Date.now()
@@ -254,9 +259,16 @@ export class Replica {
     let failure: unknown
     for (const doc of docs) {
       if (drive.signal.aborted) break
+      const dotDetail = this.adapter.dotDetailKeys?.includes(doc.key)
+      if ((doc.key === this.dotKey || dotDetail) && !this.adapter.dotEnabled?.()) {
+        // Details prepared before a privacy / opt-in change cannot be published as Dot data.
+        if (doc.key === this.dotKey || !this.adapter.details?.(saved).some(d => d.key === doc.key)) continue
+      }
       try {
         await drive.detail(state, doc.path, doc.key, doc.title, doc.content)
         if (doc.key === this.dotKey) state.dotExported = true
+        if (dotDetail && this.adapter.dotEnabled?.() && !state.dotDetails?.includes(doc.key))
+          (state.dotDetails ??= []).push(doc.key)
         remaining.delete(doc.key)
       } catch (error) {
         if (error instanceof NeedsLogin || stopsExportBatch(error)) {

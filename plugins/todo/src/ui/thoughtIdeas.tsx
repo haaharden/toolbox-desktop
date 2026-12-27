@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { Button, ConfirmDialog, IconButton, Textarea } from '@toolbox/ui'
-import type { Thought, ThoughtIdea, Todo } from '../model'
-import { draftIsCurrent, ideaSource, ideaTask, matchesIdea } from '../domain/thoughtHistory'
+import type { ThoughtIdea, Todo } from '../model'
+import { ideaSource, ideaTask, matchesIdea } from '../domain/thoughtHistory'
 import { Icon } from './icons'
 import { dividers, localDateTime, muted, quiet, reveal } from './shared'
 import type { Call, Open } from './shared'
@@ -46,8 +46,8 @@ export function IdeaComposer({ thoughtId, call, session, onSaved }: {
     } catch { session.update(thoughtId, text) }
   }
   return <div className="mt-2 grid min-w-0 gap-1 rounded-[12px] border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)]/30 px-3.5 pt-3 pb-2.5 transition-shadow focus-within:ring-2 focus-within:ring-[var(--tb-warm)]/15">
-    <Textarea ref={input} data-idea-input aria-label="记想法" rows={2} autoGrow maxHeight={280} value={text} readOnly={pending}
-      placeholder="关于这个主题，你有什么新想法？"
+    <Textarea ref={input} data-idea-input aria-label="记想法" rows={2} autoFocus autoGrow maxHeight={280} value={text} readOnly={pending}
+      placeholder="再记下一点想法…"
       className="block w-full min-w-0 !border-0 !bg-transparent !p-0 !text-[15px] !leading-[1.7] !shadow-none !ring-0"
       onChange={e => session.update(thoughtId, e.currentTarget.value)} onKeyDown={e => submitShortcut(e, save)} />
     <div className="flex items-center justify-between gap-2">
@@ -59,8 +59,8 @@ export function IdeaComposer({ thoughtId, call, session, onSaved }: {
 
 type IdeaActions = { call: Call; open: Open; todos: Map<string, Todo> }
 
-function IdeaRow({ idea, thoughtId, call, open, todos, current }: IdeaActions & {
-  idea: ThoughtIdea; thoughtId: string; current: boolean
+function IdeaRow({ idea, thoughtId, call, open, todos, current, title }: IdeaActions & {
+  idea: ThoughtIdea; thoughtId: string; current: boolean; title?: string
 }) {
   const link = ideaTask(thoughtId, idea.id)
   const linked = todos.get(link.id)
@@ -89,7 +89,7 @@ function IdeaRow({ idea, thoughtId, call, open, todos, current }: IdeaActions & 
   return <div data-thought-idea={idea.id} className="group/row grid min-w-0 grid-cols-1 gap-1 py-3">
     <div className="flex min-h-6 items-center justify-between gap-2 text-[12px] text-[var(--tb-muted)]">
       <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
-        {current && <strong className="text-[var(--tb-warm)]">当前认识</strong>}
+        {current && <strong className="text-[var(--tb-warm)]">最近的想法</strong>}
         <span>{ideaSource(idea.id)}</span>{localDateTime.format(idea.createdAt)}
         {idea.updatedAt > idea.createdAt && <span title={localDateTime.format(idea.updatedAt)}>已编辑</span>}
       </span>
@@ -109,7 +109,7 @@ function IdeaRow({ idea, thoughtId, call, open, todos, current }: IdeaActions & 
         <Button tone="primary" disabled={pending || !edit.trim()} onClick={commit}>保存</Button>
       </div>
     </> : <>
-      <p className={'m-0 leading-[1.75] whitespace-pre-wrap [overflow-wrap:anywhere] ' + (current ? 'text-[16px] font-medium' : 'text-[15px]')}>{idea.content}</p>
+      {idea.content !== title && <p className={'m-0 leading-[1.75] whitespace-pre-wrap [overflow-wrap:anywhere] ' + (current ? 'text-[16px] font-medium' : 'text-[15px]')}>{idea.content}</p>}
       {linked?.deletedAt != null || (!linked && link.external)
         ? <span className={muted}>{linked ? '关联待办已删除' : '关联待办尚未同步或已删除'}</span>
         : linked
@@ -120,33 +120,20 @@ function IdeaRow({ idea, thoughtId, call, open, todos, current }: IdeaActions & 
             <Icon name="plus" className="size-3" />转为今日待办
           </Button>}
     </>}
-    {deleting && <ConfirmDialog open title="删除这条想法？" description="整理稿、其他想法和关联待办都会保留。" confirmLabel="删除" cancelLabel="取消" onClose={() => setDeleting(false)} onConfirm={commit} />}
+    {deleting && <ConfirmDialog open title="删除这条想法？" description="原文、其他想法和关联待办都会保留。" confirmLabel="删除" cancelLabel="取消" onClose={() => setDeleting(false)} onConfirm={commit} />}
   </div>
 }
 
-export function IdeaFeed({ ideas, topic, query, onDraft, ...actions }: IdeaActions & {
-  ideas: ThoughtIdea[]; topic: Thought; query: string; onDraft: () => void
+export function IdeaFeed({ ideas, thoughtId, query, latest, ...actions }: IdeaActions & {
+  ideas: ThoughtIdea[]; thoughtId: string; query: string; latest?: boolean; title?: string
 }) {
   const [limit, setLimit] = useState(12)
-  const draft = draftIsCurrent(topic, ideas[0])
   const matching = query ? ideas.filter(idea => matchesIdea(idea, query)) : []
   const rows = matching.length ? matching : ideas
-  const hit = query ? topic.content.toLowerCase().indexOf(query) : -1
-  const showDraft = draft || hit >= 0
-  const preview = hit > 28 ? '…' + topic.content.slice(hit - 28).trimStart() : topic.content.trim()
-  return <div className="min-w-0 px-5 pb-2 @min-[700px]/workspace:px-6">
-    {showDraft && <div className="grid min-w-0 gap-1 border-0 border-b border-solid border-[var(--tb-border-subtle)] py-3">
-      <div className="flex flex-wrap items-center gap-x-2 text-[12px] text-[var(--tb-muted)]">
-        {draft && <strong className="text-[var(--tb-warm)]">当前认识</strong>}
-        整理稿 · {localDateTime.format(topic.contentAt ?? topic.updatedAt)}
-        <Button tone="quiet" className="ml-auto !min-h-7 !px-1 !text-[13px]" onClick={onDraft}>查看整理稿</Button>
-      </div>
-      <p className="m-0 line-clamp-3 text-[16px] leading-[1.75] [overflow-wrap:anywhere]">{preview}</p>
-    </div>}
-    {ideas.length === 0 && !showDraft && <p className={muted + ' py-5'}>可以在这里手写想法，也可以让 Dot 把聊出的结论记到这个主题。</p>}
+  return <div className="min-w-0">
     {matching.length > 0 && <p className={muted + ' pt-3'}>找到 {matching.length} 条想法</p>}
-    <div className={dividers}>{rows.slice(0, limit).map(idea => <IdeaRow key={idea.id} idea={idea} thoughtId={topic.id}
-      current={!draft && idea === ideas[0]} {...actions} />)}</div>
+    <div className={dividers}>{rows.slice(0, limit).map(idea => <IdeaRow key={idea.id} idea={idea} thoughtId={thoughtId}
+      current={!!latest && idea === ideas[0]} {...actions} />)}</div>
     {rows.length > limit && <Button tone="quiet" onClick={() => setLimit(limit + 12)}>显示更早的想法</Button>}
   </div>
 }

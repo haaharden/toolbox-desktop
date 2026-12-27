@@ -538,6 +538,7 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     const lines = [
       cloudTask, cloudTask,
       { action: 'thought_create', requestId: 'cloud-note', title: '读书安排', content: '每次读一章', todoId: 'dot-task:cloud-task' },
+      { action: 'plan_create', requestId: 'cloud-plan', title: '读完一本书', summary: '每周去一次图书馆', links: ['dot-task:cloud-task'] },
       { action: 'reflection_add', requestId: 'cloud-review', content: '周末留出阅读时间' },
       { action: 'todo_add', requestId: 'cloud-invalid', text: '无效日期', date: '2031-02-30' },
     ].map(input => JSON.stringify(input))
@@ -551,6 +552,7 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
       { requestId: 'cloud-invalid', action: 'todo_add', status: 'rejected', code: 'invalid' },
       { requestId: 'cloud-note', action: 'thought_create', status: 'applied', id: 'dot-topic:cloud-note',
         ideaId: 'dot:cloud-note:dot-task%3Acloud-task' },
+      { requestId: 'cloud-plan', action: 'plan_create', status: 'applied', id: 'dot-plan:cloud-plan' },
       { requestId: 'cloud-task', action: 'todo_add', status: 'applied', id: 'dot-task:cloud-task' },
     ]
     const reviewReceipts = [
@@ -598,7 +600,13 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     cloud.requests.length = 0
     await a.service.stop()
     a = await windows(join(root, 'desktop'))
-    // Windows receives the phone's receipts and acts only on the new line.
+    // Use the same preconditions Dot would read from the phone's detail files.
+    const exported = (name: string, id: string) => dotFile(name).bytes.toString().trim().split('\n').slice(1)
+      .map(line => JSON.parse(line)).find(row => row.id === id)
+    lines.push(JSON.stringify({ action: 'thought_update', requestId: 'cloud-brief', id: 'dot-topic:cloud-note',
+      expected: exported('todo.ideas', 'dot-topic:cloud-note').readingVersion, summary: '读完再写', detail: '每次读一章' }))
+    lines.push(JSON.stringify({ action: 'plan_update', requestId: 'cloud-goal', id: 'dot-plan:cloud-plan',
+      expected: exported('todo.plans', 'dot-plan:cloud-plan').readingVersion, summary: '本周读两章', next: '借书' }))
     lines.push(JSON.stringify({ action: 'thought_append', requestId: 'cloud-extra',
       id: 'dot-topic:cloud-note', content: '记下读后感' }))
     inbox.bytes = Buffer.from(lines.join('\n') + '\n')
@@ -606,7 +614,9 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     await a.habits.run(cloud.drive)
     const docs = a.service.snapshot().docs
     const mergedReceipts = [
+      { requestId: 'cloud-brief', action: 'thought_update', status: 'applied', id: 'dot-topic:cloud-note' },
       { requestId: 'cloud-extra', action: 'thought_append', status: 'applied', id: 'dot-topic:cloud-note', ideaId: 'dot:cloud-extra' },
+      { requestId: 'cloud-goal', action: 'plan_update', status: 'applied', id: 'dot-plan:cloud-plan' },
       ...phoneReceipts,
     ]
     expect(receipts('todo')).toEqual(mergedReceipts)
@@ -622,7 +632,10 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     expect(await dot(add)).toMatchObject({ ok: true, id: task.id, duplicate: true })
     expect(docs.todos.todos.filter(t => t.text === add.text)).toHaveLength(1)
     expect(docs.journals.entries.filter(e => e.id.startsWith('dot:') && e.content === '每天读两页就好')).toHaveLength(1)
-    expect(plans).toHaveLength(6)
+    expect(plans).toHaveLength(7)
+    expect(plans.find(p => p.id === 'dot-plan:cloud-plan')?.readings).toMatchObject([
+      { id: 'cloud-goal', next: '借书', links: ['dot-task:cloud-task'] }, { id: 'cloud-plan' }])
+    expect(topic.readings?.[0]?.summary).toBe('读完再写')
     const phoneLeaf = plans.find(p => p.title === '手机节点')!
     expect(phoneLeaf).toMatchObject({ parentId: sub.id, stage: 'later' })
     expect(plans.find(p => p.id === leaf.id)).toMatchObject({ parentId: future.id, note: '并发备注', stage: 'later' })
@@ -649,8 +662,9 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     expect(combined.ideas.find(i => i.content === '旧想法')?.deletedAt).toBeGreaterThan(0)
     await a.service.rpc.saveThought({ ...fromPhone, title: '桌面回写' })
     await a.todo.run(cloud.drive)
-    // The local title edit also refreshes the daily thought summary in journals.
-    // Publish both edited scopes before counting writes on a no-edit pass.
+    // Neither a Dot summary nor a local title correction should generate a check-in.
+    expect(a.service.snapshot().docs.journals.dailyCheckins).toEqual([])
+    // Publish both scopes before counting writes on a no-edit pass.
     await a.habits.run(cloud.drive)
     for (const item of privateFiles) expect(cloud.requests).not.toContain('/drive/v3/files/' + item.id)
     const mealCtx = {dataDir:await scratch(),emit:vi.fn(),cloud:{edited:vi.fn(),active:()=>true}} as unknown as PluginHostContext

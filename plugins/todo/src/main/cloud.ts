@@ -1,11 +1,10 @@
 import type { CloudAdapter } from '@toolbox/sdk'
-import { effectiveReflectionReminderTime, isDailyReflectionCompleted } from '../contracts/dailyCheckins'
 import { dayKey, wallToEpoch } from '../dates'
-import { decodeDocument, focusDocument, live, record } from '../model'
+import { decodeDocument, focusDocument, live, readingVersion, record } from '../model'
 import type { Documents } from '../model'
 import { consumeDotInbox } from './dotInbox'
 import { canonical, merge, preserveLocalFold } from './merge'
-import { disableLegacyAutoRules, settleFitnessWeeks } from './rewards'
+import { disableLegacyAutoRules } from './rewards'
 import type { TodoService } from './service'
 
 type Scope = 'todo' | 'habits'
@@ -43,9 +42,10 @@ export function reconcile(id: Scope, local: unknown, heads: unknown[], now: numb
 export function todoScope(id: Scope, service: TodoService): CloudAdapter {
   const dotEnabled = () => service.dotDriveEnabled && !service.workOnly && !service.lifeOnly
   return {
-    id, title: id === 'todo' ? '待办与积分' : '习惯与反思',
+    id, title: id === 'todo' ? '待办与规划' : '习惯与回顾',
     snapshot: async () => project(id, service.snapshot().docs),
     dotEnabled,
+    dotDetailKeys: id === 'todo' ? ['todo.plans', 'todo.ideas'] : [],
     receiveDot(data, text, known) {
       if (!dotEnabled() || !text.trim()) return { data, receipts: [] }
       const docs = decode(id, data)
@@ -59,7 +59,10 @@ export function todoScope(id: Scope, service: TodoService): CloudAdapter {
       if (id==='todo') return [
         file('待办','todo.current','当前任务',todos.todos.filter(r=>!r.deletedAt)),
         file('待办','todo.events','逐次完成',todos.completions),
-        file('待办','todo.ideas','想法',thoughts.thoughts.filter(live).map(t => ({ ...t, ideas: t.ideas.filter(live) }))),
+        ...(!service.workOnly && !service.lifeOnly ? [file('待办','todo.ideas','想法',thoughts.thoughts.filter(live)
+          .map(t => ({ ...t, ideas: t.ideas.filter(live), readingVersion: readingVersion(t) })))] : []),
+        ...(dotEnabled() ? [file('待办','todo.plans','规划',todos.plans.filter(live)
+          .map(t => ({ ...t, readingVersion: readingVersion(t) })))] : []),
         file('待办','todo.points','积分流水',rewards.ledger),
       ]
       const habits = todos.habits.filter(h=>!h.deletedAt)
@@ -89,11 +92,6 @@ export function todoScope(id: Scope, service: TodoService): CloudAdapter {
             const at = wallToEpoch(today, time, service.zone)
             return at !== null && at > now
           }
-          const nextReminder = effectiveReflectionReminderTime(next.journals)
-          if (isDailyReflectionCompleted(next.journals, today) || !nextReminder) {
-            settings.reflectionSnoozeDate = null
-            settings.reflectionSnoozeUntil = null
-          }
           const previous = new Map(draft.todos.habits.map(h => [h.id, h.reminderTime]))
           for (const h of next.todos.habits) {
             if (previous.get(h.id) !== h.reminderTime && isFutureToday(h.reminderTime)) {
@@ -102,12 +100,10 @@ export function todoScope(id: Scope, service: TodoService): CloudAdapter {
           }
           draft.todos.habits = next.todos.habits
           draft.journals = next.journals
-          settleFitnessWeeks(draft, settings, now, service.zone)
         } else {
           draft.todos = preserveLocalFold({ ...next.todos, habits: draft.todos.habits }, draft.todos)
           draft.rewards = next.rewards
           draft.thoughts = next.thoughts
-          settleFitnessWeeks(draft, settings, now, service.zone)
         }
         return project(id, draft)
       }, false, 'cloud')

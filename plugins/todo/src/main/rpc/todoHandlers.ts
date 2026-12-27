@@ -1,14 +1,14 @@
+import { randomUUID } from 'node:crypto'
 import { parseQuickCapture } from '../../capture'
-import { todayThoughtProgress } from '../../contracts/dailyThought'
+import { editReading } from '../dotInbox'
 import { hiddenIds } from '../../contracts/visibility'
 import { ideaTask } from '../../domain/thoughtHistory'
 import { addDays, dayKey, isCarryoverTodo, isClockTime, nextOccurrence, wallParts, wallToEpoch } from '../../dates'
 import { boolean, category, enumOf, habit, live, memo, plan, reminder, string, thought, thoughtIdea, todo } from '../../model'
 import type { Documents, Extensions, Todo } from '../../model'
 import { canonical } from '../merge'
-import { saveDailyThought } from '../reflections'
 import type { TodoPort } from '../servicePorts'
-import { beginStartFive, finishStartFive, settleExpiredStartFive } from '../startFive'
+import { beginTaskFocus, finishStartFive } from '../startFive'
 import { active, checkHabit, migrateLegacy, postpone, toggleTodo } from '../state'
 import { categoryEffectiveTs, memoEffectiveTs, monotonicTs, todoEffectiveTs } from '../timestamps'
 import {
@@ -124,6 +124,10 @@ export function saveTask(service: Pick<TodoPort, 'zone' | 'lifeOnly'>, docs: Doc
 
 export function todoHandlers(service: TodoPort) {
   return {
+    editReading: (value: unknown) => changeThinking(service, (docs, now) =>
+      editReading(docs, now, args(value), 'local-' + randomUUID(), false)),
+    restoreReading: (value: unknown) => changeThinking(service, (docs, now) =>
+      editReading(docs, now, args(value), 'local-' + randomUUID(), true)),
     saveTodo: (value: unknown) => service.change((docs, _settings, now) => saveTask(service, docs, args(value), now)),
     thoughtIdeaToTodo: (value: unknown) => changeThinking(service, (docs, now) => {
       const p = args(value), topic = active(docs.thoughts.thoughts, string(p.thoughtId, '主题 ID'))
@@ -139,22 +143,19 @@ export function todoHandlers(service: TodoPort) {
     }),
     saveMemo: (value: unknown) => changeThinking(service, (docs, now) => {
       const p = args(value)
-      const saved = save(docs.todos.memos, { ...fields(p, ['id']), content: required(p.content, '收集内容'), contentAt: null }, memo, now, memoEffectiveTs)
-      const today = dayKey(now, service.zone)
-      saveDailyThought(docs, today, 'yes', now, todayThoughtProgress(docs, today, service.zone).summary, service.zone)
-      return saved
+      if (typeof p.id === 'string') checkRevision(active(docs.todos.memos, p.id), p.expected)
+      return save(docs.todos.memos, { ...fields(p, ['id']), content: required(p.content, '收集内容'), contentAt: null }, memo, now, memoEffectiveTs)
     }),
     archiveMemo: (value: unknown) => changeThinking(service, (docs, now) => {
       const p = args(value)
       const archived = p.archived === undefined || boolean(p.archived)
-      const row = archiveMemo(docs, id(p), archived, now)
-      if (archived) {
-        const today = dayKey(now, service.zone)
-        saveDailyThought(docs, today, 'yes', now, todayThoughtProgress(docs, today, service.zone).summary, service.zone)
-      }
-      return row
+      return archiveMemo(docs, id(p), archived, now)
     }),
-    deleteMemo: (value: unknown) => changeThinking(service, (docs, now) => remove(active(docs.todos.memos, id(args(value))), now, memoEffectiveTs)),
+    deleteMemo: (value: unknown) => changeThinking(service, (docs, now) => {
+      const p = args(value), row = active(docs.todos.memos, id(p))
+      checkRevision(row, p.expected)
+      remove(row, now, memoEffectiveTs)
+    }),
     triageMemo: (value: unknown) => changeThinking(service, (docs, now) => {
       const p = args(value), row = active(docs.todos.memos, id(p)), patch = args(p.payload)
       if (row.archived) throw new Error('收集项已归档')
@@ -201,7 +202,6 @@ export function todoHandlers(service: TodoPort) {
         if (!previous) result.ideas.unshift(thoughtIdea({ id: ideaId, content: required(row.content, '想法'), createdAt: now }))
       }
       archiveMemo(docs, row.id, true, now)
-      saveDailyThought(docs, today, 'yes', now, todayThoughtProgress(docs, today, service.zone).summary, service.zone)
       return result
     }),
     quickPatchTodo: (value: unknown) => service.change((docs, _settings, now) => {
@@ -283,15 +283,14 @@ export function todoHandlers(service: TodoPort) {
       return toggleTodo(docs, task.id, now, service.zone, terminal)
     }, item => item.id),
     startTodoFive: (value: unknown) => service.change((docs, settings, now) => {
-      settleExpiredStartFive(docs, settings, now, service.zone)
       const task = active(docs.todos.todos, id(args(value)))
-      return beginStartFive(settings, task, now)
+      return beginTaskFocus(docs, settings, task, now)
     }),
     finishTodoFive: (value: unknown) => service.change((docs, settings, now) => {
       const p = args(value)
       const outcome = enumOf('formal', 'end', 'failed', 'cancel')(p.outcome, '启动结果')
       const sessionId = string(p.sessionId, '启动记录 ID')
-      return finishStartFive(docs, settings, sessionId, outcome, now, service.zone)
+      return finishStartFive(docs, settings, sessionId, outcome, now)
     }),
     undoTodo: (value?: unknown) => {
       const { todoId } = args(value)

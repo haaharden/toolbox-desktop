@@ -1,54 +1,49 @@
 import { startFiveFocusSessionId } from '../contracts/focusApps'
 import type { Documents, Settings, Todo } from '../model'
-import { awardPointRule, pointSourceKey } from './rewards'
-import { dayKey, localZone } from '../dates'
+import { lastRound } from '../contracts/focus'
+import { roundCommand } from './focusRounds'
 
-const duration = 5 * 60_000
 type StartFiveSession = NonNullable<Settings['startFiveSessions']>[number]
-export const startFiveId = (todoId: string, startedAt: number) => `start-five:${todoId}:${startedAt}`
 
-export function beginStartFive(settings: Settings, todo: Pick<Todo, 'id' | 'done'>, now: number) {
-  if (todo.done) throw new Error('已完成的待办不能启动')
-  const sessions = settings.startFiveSessions ?? []
-  const current = sessions.find(row => row.todoId === todo.id && row.status === 'running')
-  if (current) return current
-  const pendingChoice = [...sessions].reverse().find(row => row.todoId === todo.id && row.status === 'completed')
-  if (pendingChoice) return pendingChoice
-  const session = {
-    id: startFiveId(todo.id, now), todoId: todo.id, startedAt: now, endsAt: now + duration,
-    status: 'running' as const, completedAt: null, formalFocus: false,
+/** New starts use an ordinary shared round. Only the initiating device knows which task it belongs to. */
+export function beginTaskFocus(docs: Documents, settings: Settings, todo: Pick<Todo, 'id' | 'done'>, now: number) {
+  if (todo.done) throw Error('待办已完成')
+  if (settings.startFiveSessions?.some(row => row.status === 'running' || row.status === 'completed')) {
+    throw Error('请先结束升级前的计时')
   }
-  settings.startFiveSessions = [...sessions.filter(row => row.todoId !== todo.id || row.status === 'running'), session]
-  return session
+  const { lastMinutes, restrict } = settings.focusLocal
+  roundCommand(docs, settings, now, { action: 'begin', minutes: 5, restrict: false })
+  Object.assign(settings.focusLocal, { lastMinutes, restrict })
+  const round = lastRound(docs.focus)!
+  settings.taskFocus = { id: round.id, todoId: todo.id }
+  return round
 }
 
-function completeIfDue(docs: Documents, settings: Settings, session: StartFiveSession, now: number, zone = localZone) {
+// Pre-upgrade timers can still be saved or dismissed without creating a second running round.
+function completeIfDue(session: StartFiveSession, now: number) {
   if (session.status !== 'running' || session.endsAt > now) return false
   session.status = 'completed'
   session.completedAt = session.endsAt
-  if (session.startedAt < (docs.rewards.pointsRules?.autoSince ?? 0)) return true
-  awardPointRule(docs.rewards, 'procrastinationStart5m', pointSourceKey.startFive(session.todoId, session.startedAt),
-    dayKey(session.startedAt, zone), now, '拖延任务启动 5 分钟', session.todoId, zone)
   return true
 }
 
-export function settleExpiredStartFive(docs: Documents, settings: Settings, now: number, zone = localZone) {
+export function settleExpiredStartFive(settings: Settings, now: number) {
   let changed = false
-  for (const session of settings.startFiveSessions ?? []) changed = completeIfDue(docs, settings, session, now, zone) || changed
+  for (const session of settings.startFiveSessions ?? []) changed = completeIfDue(session, now) || changed
   return changed
 }
 
-export function finishStartFive(docs: Documents, settings: Settings, id: string, outcome: 'formal' | 'end' | 'failed' | 'cancel', now: number, zone = localZone) {
+export function finishStartFive(docs: Documents, settings: Settings, id: string, outcome: 'formal' | 'end' | 'failed' | 'cancel', now: number) {
   const session = (settings.startFiveSessions ?? []).find(row => row.id === id)
   if (!session) throw new Error('启动记录不存在')
-  completeIfDue(docs, settings, session, now, zone)
+  completeIfDue(session, now)
   if (session.status === 'running') {
     if (outcome === 'failed' || outcome === 'cancel') {
       session.status = outcome === 'failed' ? 'failed' : 'cancelled'
       session.completedAt = now
       return session
     }
-    throw new Error('请坚持满 5 分钟后再选择下一步')
+    throw new Error('计时尚未结束')
   }
   if (session.status !== 'completed' && session.status !== 'formal' && session.status !== 'ended') return session
   if (session.status === 'formal' || session.status === 'ended') return session

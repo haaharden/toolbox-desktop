@@ -1,784 +1,264 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import type { MutableRefObject, ReactNode } from 'react'
-import { Button, Card, Checkbox, formatElapsedTime, IconButton, Input, pressFeedback, SegmentTrack, Select, Textarea } from '@toolbox/ui'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import { Button, IconButton, Input, Textarea } from '@toolbox/ui'
 import { activeIdeas, live, thoughtActivity } from '../model'
 import type { Thought, Todo } from '../model'
-import { matchesThought } from '../domain/thoughtHistory'
-import { manualPointRules, rewardBalance } from '../points'
-import { UnifiedPointsRulesCard } from './autoPoints'
-import { Balance } from './Balance'
-import { formatLedgerDetail } from '../domain/ledgerDisplay'
+import { matchesIdea, matchesReading, thoughtEntries } from '../domain/thoughtHistory'
+import type { Memo } from '../domain/thoughtHistory'
 import { Icon } from './icons'
-import { dividers, localDateTime, muted, PointBadge, quiet, reveal, Section, signedPoints } from './shared'
+import { EditorDialog, formText, listCard, localDateTime, muted, quiet, TextField } from './shared'
 import type { Call, ViewProps } from './shared'
 import { IdeaComposer, IdeaFeed } from './thoughtIdeas'
 import type { useIdeaDrafts } from './thoughtIdeas'
 import { useWritingDraft, WritingStatus } from './writing'
+import { MarkdownPreview, ReadingControls, readingSource } from './reading'
 
-function renderInlineMarkdown(line: string): ReactNode[] {
-  const parts: ReactNode[] = []
-  const regex = /(\*\*[^*]+\*\*|`[^`]+`)/g
-  let lastIndex = 0
-  let match: RegExpExecArray | null
-  let key = 0
-  while ((match = regex.exec(line)) !== null) {
-    if (match.index > lastIndex) parts.push(line.slice(lastIndex, match.index))
-    const token = match[0]
-    if (token.startsWith('**')) {
-      parts.push(<strong key={key++} className="font-semibold text-[var(--tb-text)]">{token.slice(2, -2)}</strong>)
-    } else if (token.startsWith('`')) {
-      parts.push(<code key={key++} className="rounded-[5px] bg-[var(--tb-surface-2)] px-1.5 py-0.5 font-[family-name:var(--tb-mono)] text-[12.5px] text-[var(--tb-text)]">{token.slice(1, -1)}</code>)
-    }
-    lastIndex = match.index + token.length
-  }
-  if (lastIndex < line.length) parts.push(line.slice(lastIndex))
-  return parts
+type Drafts = ReturnType<typeof useIdeaDrafts>
+type Detail = Pick<ViewProps, 'call' | 'open' | 'toast'>
+const headline = 'm-0 font-[family-name:var(--tb-display)] text-[23px] leading-[1.4] font-semibold tracking-[-0.015em] [overflow-wrap:anywhere] @min-[880px]/workspace:text-[26px]'
+const subheading = 'm-0 mb-1.5 text-[14px] font-semibold text-[var(--tb-muted)]'
+const paper = listCard + ' px-5 py-5 @min-[880px]/workspace:px-10 @min-[880px]/workspace:py-8'
+const column = 'mx-auto grid min-w-0 max-w-[720px] grid-cols-1 gap-6'
+const monthDay = new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric' })
+
+function Sources({ label, expanded, children }: { label: string; expanded: boolean; children: ReactNode }) {
+  return <details open={expanded} className="group/sources min-w-0 border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-3">
+    <summary data-reading-sources className="flex w-full cursor-pointer list-none items-center gap-2 py-1.5 text-[13px] font-medium text-[var(--tb-muted)] hover:text-[var(--tb-text)]">
+      <Icon name="chevron" className="size-3.5 transition-transform group-open/sources:rotate-90" />{label}
+    </summary>
+    <div className="mt-3 grid min-w-0 grid-cols-1 gap-4">{children}</div>
+  </details>
 }
 
-function MarkdownPreview({ content }: { content: string }) {
-  const lines = content.split(/\r?\n/)
-  if (!content.trim()) return <p className={muted + ' px-5 py-4 @min-[700px]/workspace:px-6 @min-[700px]/workspace:py-5'}>暂无正文</p>
-  return <div data-thought-preview className="grid min-w-0 gap-2.5 px-5 py-4 text-[15px] leading-[1.8] text-[var(--tb-text)] [overflow-wrap:anywhere] @min-[700px]/workspace:px-6 @min-[700px]/workspace:py-5">
-    {lines.map((line, index) => {
-      const trimmed = line.trim()
-      if (!trimmed) return <div key={index} className="h-2" />
-      if (trimmed.startsWith('### ')) return <h3 key={index} className="m-0 pt-2 first:pt-0 font-[family-name:var(--tb-display)] text-[16px] font-semibold text-[var(--tb-text)]">{renderInlineMarkdown(trimmed.slice(4))}</h3>
-      if (trimmed.startsWith('## ')) return <h2 key={index} className="m-0 pt-3 first:pt-0 font-[family-name:var(--tb-display)] text-[18px] font-semibold tracking-[-0.01em] text-[var(--tb-text)]">{renderInlineMarkdown(trimmed.slice(3))}</h2>
-      if (trimmed.startsWith('# ')) return <h1 key={index} className="m-0 pt-3 first:pt-0 font-[family-name:var(--tb-display)] text-[21px] font-semibold tracking-[-0.015em] text-[var(--tb-text)]">{renderInlineMarkdown(trimmed.slice(2))}</h1>
-      if (trimmed.startsWith('> ')) return <blockquote key={index} className="m-0 border-0 border-l-2 border-solid border-[var(--tb-warm)]/50 pl-3.5 text-[var(--tb-muted)]">{renderInlineMarkdown(trimmed.slice(2))}</blockquote>
-      if (/^[-*]\s+/.test(trimmed)) return <div key={index} className="flex min-w-0 items-start gap-2.5 pl-1"><span aria-hidden="true" className="mt-[10px] size-1.5 shrink-0 rounded-full bg-[var(--tb-warm)]/80" /><span className="min-w-0 flex-1">{renderInlineMarkdown(trimmed.replace(/^[-*]\s+/, ''))}</span></div>
-      return <p key={index} className="m-0">{renderInlineMarkdown(line)}</p>
-    })}
-  </div>
-}
-
-interface ThoughtBlock {
-  level: 2 | 3
-  title: string
-  body: string
-}
-
-interface ParsedThought {
-  intro: string
-  blocks: ThoughtBlock[]
-}
-
-function parseThoughtBlocks(content: string): ParsedThought {
-  const lines = content.replace(/\r\n?/g, '\n').split('\n')
-  const introLines: string[] = []
-  const blocks: { level: 2 | 3; title: string; lines: string[] }[] = []
-  let current: { level: 2 | 3; title: string; lines: string[] } | null = null
-  for (const line of lines) {
-    const match = /^(#{2,3})\s+(.+?)\s*$/.exec(line)
-    if (match) {
-      current = { level: match[1]!.length === 2 ? 2 : 3, title: match[2]!, lines: [] }
-      blocks.push(current)
-    } else if (current) {
-      current.lines.push(line)
-    } else {
-      introLines.push(line)
-    }
-  }
-  // Remove only the single blank separator line inserted before the next heading,
-  // preserving intentional trailing blank lines inside each block.
-  const stripTrailingSeparator = (arr: string[], hasNextHeading: boolean) => {
-    const copy = [...arr]
-    if (hasNextHeading && copy.length > 0 && copy[copy.length - 1] === '') copy.pop()
-    return copy.join('\n')
-  }
-  return {
-    intro: stripTrailingSeparator(introLines, blocks.length > 0),
-    blocks: blocks.map((b, idx) => ({
-      level: b.level,
-      title: b.title,
-      body: stripTrailingSeparator(b.lines, idx < blocks.length - 1),
-    })),
-  }
-}
-
-function serializeThoughtBlocks(parsed: ParsedThought): string {
-  const chunks: string[] = []
-  if (parsed.intro.trim()) chunks.push(parsed.intro)
-  for (const block of parsed.blocks) {
-    const prefix = block.level === 2 ? '##' : '###'
-    const title = block.title.trim() || '未命名子主题'
-    chunks.push(block.body.length > 0 ? `${prefix} ${title}\n${block.body}` : `${prefix} ${title}`)
-  }
-  return chunks.join('\n\n')
-}
-
-function ThoughtDetail({ item, call, open, activeBlockIndex, appendSubRef, showDraft, onDraftChange, ideaDrafts, query, todos }: {
-  query: string
-  todos: Map<string, Todo>
-  showDraft: boolean
-  onDraftChange: (show: boolean) => void
-  ideaDrafts: ReturnType<typeof useIdeaDrafts>
-  item: Thought
-  call: Call
-  open: ViewProps['open']
-  activeBlockIndex: number | null
-  appendSubRef: MutableRefObject<((title: string) => Promise<number>) | null>
+function ThoughtDetail({ item, call, open, ideaDrafts, query, todos }: Detail & {
+  item: Thought; ideaDrafts: Drafts; query: string; todos: Map<string, Todo>
 }) {
-  const [mode, setMode] = useState<'edit' | 'raw' | 'preview'>('edit')
   const fields = (row: Thought) => ({ title: row.title, content: row.content })
   const writing = useWritingDraft('thought:' + item.id, { value: fields(item), stamp: item.updatedAt }, async patch => {
     const saved = await call('saveThought', { id: item.id, ...patch }, 'inline') as Thought
     return { value: fields(saved), stamp: saved.updatedAt }
   }, next => next.title.trim() ? '' : '标题不能为空')
-  const [structured, setStructured] = useState<ParsedThought>(() => parseThoughtBlocks(item.content))
-  const [syncedContent, setSyncedContent] = useState(item.content)
-  if (writing.value.content !== syncedContent) {
-    setSyncedContent(writing.value.content)
-    setStructured(parseThoughtBlocks(writing.value.content))
-  }
+  const [editing, setEditing] = useState(!!writing.error)
+  const [composing, setComposing] = useState(() => ideaDrafts.drafts.has(item.id))
+  const [showNotes, setShowNotes] = useState(false)
   const ideas = activeIdeas(item)
-  useEffect(() => {
-    if (activeBlockIndex !== null) setMode('edit')
-  }, [activeBlockIndex])
-  const charCount = writing.value.content.replace(/\s+/g, '').length
-  const parsed = structured
-  const hasBlocks = parsed.blocks.length > 0
-
-  const commitStructured = (next: ParsedThought) => {
-    const serialized = serializeThoughtBlocks(next)
-    setStructured(next)
-    setSyncedContent(serialized)
-    writing.change({ content: serialized })
-  }
-
-  appendSubRef.current = async (title: string) => {
-    const currentParsed = mode === 'edit' ? parsed : parseThoughtBlocks(writing.value.content)
-    const nextBlocks: ThoughtBlock[] = [...currentParsed.blocks, { level: 2, title, body: '' }]
-    const nextIndex = currentParsed.blocks.length
-    commitStructured({ intro: currentParsed.intro, blocks: nextBlocks })
-    if (!await writing.flush()) throw Error('请先保存思考草稿')
-    return nextIndex
-  }
-
-  const updateBlock = (index: number, patch: Partial<ThoughtBlock>) => {
-    const nextBlocks = parsed.blocks.map((b, i) => (i === index ? { ...b, ...patch } : b))
-    commitStructured({ intro: parsed.intro, blocks: nextBlocks })
-  }
-
-  const moveBlockUp = (index: number) => {
-    if (index <= 0) return
-    const nextBlocks = [...parsed.blocks]
-    const [moved] = nextBlocks.splice(index, 1)
-    nextBlocks.splice(index - 1, 0, moved!)
-    commitStructured({ intro: parsed.intro, blocks: nextBlocks })
-  }
-
-  const removeBlock = (index: number) => {
-    const nextBlocks = parsed.blocks.filter((_, i) => i !== index)
-    commitStructured({ intro: parsed.intro, blocks: nextBlocks })
-  }
-
-  return <article {...writing.composition} data-thought-detail className="min-w-0 overflow-clip rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)]">
-    <header className="grid min-w-0 gap-1.5 border-0 border-b border-solid border-[var(--tb-border-subtle)] px-5 pt-4 pb-3.5 @min-[700px]/workspace:px-6 @min-[700px]/workspace:pt-5 @min-[700px]/workspace:pb-3.5">
-      <div className="flex min-w-0 items-center gap-2">
-        <Input aria-label="思考标题" value={writing.value.title}
-          className="w-full min-w-0 flex-1 !border-transparent !bg-transparent !px-0 !py-0.5 !font-[family-name:var(--tb-display)] !text-[20px] !leading-[1.3] !font-semibold !tracking-[-0.02em] !shadow-none !ring-0"
-          onChange={event => writing.change({ title: event.currentTarget.value })} onBlur={() => { void writing.flush() }} />
-        {item.pinned && <Icon name="pin" className="size-4 shrink-0 text-[var(--tb-warm)]" />}
-        <IconButton label="编辑主题设置" className={quiet} onClick={() => open({ type: 'thought', id: item.id })}><Icon name="edit" /></IconButton>
-      </div>
-      <IdeaComposer thoughtId={item.id} call={call} session={ideaDrafts} onSaved={() => onDraftChange(false)} />
-      <div className="-mb-3.5 mt-1 flex min-w-0 flex-wrap items-center justify-between gap-x-4">
-        <div className="flex items-center gap-5" role="group" aria-label="主题内容">
-          {([['ideas', '想法历程', ideas.length], ['draft', '整理稿', charCount ? charCount + ' 字' : '']] as const).map(([key, label, count]) => {
-            const chosen = showDraft === (key === 'draft')
-            return <button type="button" data-thought-tab={key} key={key} aria-pressed={chosen} onClick={() => onDraftChange(key === 'draft')}
-              className={'flex cursor-pointer items-baseline gap-1.5 border-0 border-b-2 border-solid bg-transparent px-0 py-3 font-[inherit] text-[14px] transition-colors ' +
-                (chosen ? 'border-[var(--tb-warm)] font-semibold text-[var(--tb-text)]' : 'border-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
-              {label}<span className="text-[12px] font-normal text-[var(--tb-muted)] tabular-nums">{count}</span>
-            </button>
-          })}
+  const reading = item.readings?.[0]
+  const current = reading?.summary ? reading : undefined
+  const content = writing.value.content
+  const hasText = !!content.trim()
+  const updates = current && ((hasText && (item.contentAt ?? item.updatedAt) > current.at)
+    || ideas.some(row => Math.max(row.createdAt, row.updatedAt) > current.at))
+  const fromSearch = !!query && ((!!current && content.toLowerCase().includes(query)) || ideas.some(row => matchesIdea(row, query)))
+  const olderMatch = query && item.readings?.slice(1).some(row => matchesReading(row, query))
+  const latest = !current && !hasText ? ideas[0] : undefined
+  const previous = latest ? ideas.slice(1) : ideas
+  const ideaProps = { call, open, todos, thoughtId: item.id, query }
+  const linked = current?.links.map(id => todos.get(id)).filter((task): task is Todo => !!task && live(task)) ?? []
+  const review = <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-2">
+    <Button data-thought-edit tone="quiet" className={quiet} onClick={() => setEditing(true)}>
+      <Icon name="edit" className="size-3.5" />{hasText ? '编辑原文' : '写原文'}
+    </Button>
+    <IconButton label="标题、置顶与删除" className={quiet} onClick={() => open({ type: 'thought', id: item.id })}>
+      <Icon name="more" />
+    </IconButton>
+  </div>
+  return <article data-thought-detail={item.id} className={paper}>
+    <div className={column}>
+      {editing ? <div {...writing.composition} className="grid min-w-0 grid-cols-1 gap-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <Input aria-label="思考标题" value={writing.value.title} className="min-w-0 flex-1 !text-[18px] !font-semibold"
+            onChange={e => writing.change({ title: e.currentTarget.value })} onBlur={() => { void writing.flush() }} />
+          <Button data-thought-done tone="quiet" onClick={async () => { if (await writing.flush()) setEditing(false) }}>
+            <Icon name="check" />完成
+          </Button>
         </div>
-        {showDraft && <div className="py-1.5">
-        <SegmentTrack value={mode} className="inline-flex shrink-0 items-center gap-0.5 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-segment-track)] p-[2px]">
-          {([['edit', '编辑'], ['raw', '原文'], ['preview', '预览']] as const).map(([key, label]) => <button key={key}
-            type="button" aria-pressed={mode === key} onClick={() => setMode(key)}
-            className={'min-h-6 cursor-pointer rounded-[6px] border-0 px-2.5 py-0.5 font-[inherit] text-[12px] transition-[background-color,color,box-shadow] ' +
-              (mode === key ? 'bg-[var(--tb-segment-active)] font-semibold text-[var(--tb-text)] shadow-[var(--tb-segment-shadow)]' : 'bg-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
-            {label}
-          </button>)}
-        </SegmentTrack>
-        </div>}
-      </div>
-    </header>
-
-    {!showDraft ? <IdeaFeed topic={item} {...{ ideas, call, open, todos, query }} onDraft={() => onDraftChange(true)} />
-      : mode === 'preview' ? <MarkdownPreview content={writing.value.content} />
-      : mode === 'raw' ? <Textarea aria-label="思考正文" value={writing.value.content} autoGrow rows={16} maxHeight={760} placeholder="把一件事慢慢想清楚…"
-        className="block w-full min-w-0 !rounded-none !border-0 !bg-transparent !px-5 !py-4 !text-[15px] !leading-[1.8] !shadow-none !ring-0 focus:!border-transparent focus:!bg-transparent @min-[700px]/workspace:!px-6 @min-[700px]/workspace:!py-5"
-        onChange={event => writing.change({ content: event.currentTarget.value })}
-        onBlur={() => { void writing.flush() }} />
-      : hasBlocks ? <div className="grid min-w-0 gap-3.5 px-5 py-4 @min-[700px]/workspace:px-6 @min-[700px]/workspace:py-5">
-        <div className="grid gap-1.5 rounded-[12px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5">
-          <span className="text-[12px] font-semibold text-[var(--tb-muted)]">总述</span>
-          <Textarea aria-label="总述内容" value={parsed.intro} autoGrow rows={2} maxHeight={260}
-            className="w-full min-w-0 !border-0 !bg-transparent !p-0 !text-[14.5px] !leading-[1.75] !shadow-none !ring-0"
-            onChange={e => commitStructured({ intro: e.currentTarget.value, blocks: parsed.blocks })}
-            onBlur={() => { void writing.flush() }} />
-        </div>
-
-        {parsed.blocks.map((block, index) => {
-          const highlighted = activeBlockIndex === index
-          return <div key={index} id={`thought-sub-${item.id}-${index}`} data-thought-subtopic={index}
-            className={'grid min-w-0 gap-2.5 rounded-[12px] border border-solid bg-[var(--tb-surface-subtle)] p-4 transition-colors ' +
-              (highlighted ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)]/25' : 'border-[var(--tb-border)]')}>
-            <div className="flex min-w-0 items-center gap-2">
-              <input aria-label={`子主题 ${index + 1} 标题`} value={block.title}
-                onChange={e => updateBlock(index, { title: e.currentTarget.value })}
-                onBlur={() => { void writing.flush() }}
-                className="min-w-0 flex-1 border-0 bg-transparent p-0 font-[family-name:var(--tb-display)] text-[15px] font-semibold text-[var(--tb-text)] outline-none" />
-              <div className="flex shrink-0 items-center gap-0.5">
-                {index > 0 && <IconButton label="上移子主题" className="!size-6 !min-h-6 !p-0 text-[var(--tb-muted)]"
-                  onClick={() => moveBlockUp(index)}><Icon name="chevron" className="size-3 -rotate-90" /></IconButton>}
-                <IconButton label="删除子主题" className="!size-6 !min-h-6 !p-0 text-[var(--tb-muted)] hover:text-[var(--tb-danger)]"
-                  onClick={() => removeBlock(index)}><Icon name="close" className="size-3" /></IconButton>
-              </div>
+        <Textarea aria-label="思考正文" autoFocus rows={12} autoGrow maxHeight={680} value={content}
+          className="block w-full min-w-0 !text-[15.5px] !leading-[1.85]" placeholder="写下你的想法…"
+          onChange={e => writing.change({ content: e.currentTarget.value })} onBlur={() => { void writing.flush() }} />
+      </div> : <>
+        <header className="grid min-w-0 grid-cols-1 gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            {item.pinned && <Icon name="pin" className="size-3.5 text-[var(--tb-warm)]" />}
+            <span className={muted}>{reading ? readingSource(reading) + ' · ' : ''}{localDateTime.format(reading?.at ?? thoughtActivity(item))}</span>
+            <div className="ml-auto flex items-center">
+              <ReadingControls item={item} kind="thought" call={call} query={query} />
             </div>
-            <Textarea aria-label={block.title + ' 正文'} value={block.body} autoGrow rows={3} maxHeight={520}
-              placeholder={`写下关于「${block.title}」的内容…`}
-              className="w-full min-w-0 !rounded-[9px] !border-[var(--tb-border)] !bg-[var(--tb-surface)] !px-3.5 !py-2.5 !text-[14.5px] !leading-[1.8]"
-              onChange={e => updateBlock(index, { body: e.currentTarget.value })}
-              onBlur={() => { void writing.flush() }} />
           </div>
-        })}
-      </div>
-      : <Textarea aria-label="思考正文" value={writing.value.content} autoGrow rows={16} maxHeight={760} placeholder="在这里整理观点和结论，或添加子主题…"
-        className="block w-full min-w-0 !rounded-none !border-0 !bg-transparent !px-5 !py-4 !text-[15px] !leading-[1.8] !shadow-none !ring-0 focus:!border-transparent focus:!bg-transparent @min-[700px]/workspace:!px-6 @min-[700px]/workspace:!py-5"
-        onChange={event => writing.change({ content: event.currentTarget.value })}
-        onBlur={() => { void writing.flush() }} />}
-    {writing.error && <div className="sticky bottom-2 mx-3 mb-2 rounded-lg border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-elevated)] px-3 py-1 shadow-[var(--tb-shadow-sm)]">
-      <WritingStatus draft={writing} />
-    </div>}
+          <h1 className={headline}>{writing.value.title}</h1>
+          {olderMatch && <p className={muted}>历史版本中也有匹配内容</p>}
+        </header>
+        {current ? <>
+          <section data-thought-summary className="border-0 border-l-[3px] border-solid border-[var(--tb-warm)] pl-4">
+            <h2 className="m-0 mb-1 text-[13px] font-semibold text-[var(--tb-warm)]">目前的结论</h2>
+            <p className="m-0 text-[18px] leading-[1.7] font-medium whitespace-pre-wrap [overflow-wrap:anywhere] @min-[880px]/workspace:text-[20px]">{current.summary}</p>
+          </section>
+          {current.detail && <section><h2 className={subheading}>理由</h2><MarkdownPreview content={current.detail} /></section>}
+          {current.next && <section><h2 className={subheading}>还没想定的事</h2><MarkdownPreview content={current.next} /></section>}
+          {!!linked.length && <section>
+            <h2 className={subheading}>关联待办</h2>
+            {linked.map(task => <Button key={task.id} tone="quiet" className="!flex !w-full !justify-start !px-0"
+              onClick={() => open({ type: 'todo', id: task.id })}>
+              <Icon name={task.done ? 'check' : 'arrowUpRight'} />
+              <span className={'truncate ' + (task.done ? 'line-through' : '')}>{task.text}</span>
+            </Button>)}
+          </section>}
+        </> : hasText ? <div data-thought-preview><MarkdownPreview content={content} /></div>
+          : latest ? <IdeaFeed ideas={[latest]} {...ideaProps} latest title={writing.value.title} />
+          : <p className={muted}>还没有正文。可以先记下一点想法，或让 Dot 整理讨论结论。</p>}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button data-idea-toggle tone="quiet" aria-expanded={composing} className={quiet} onClick={() => setComposing(!composing)}>
+            <Icon name={composing ? 'close' : 'plus'} className="size-3.5" />
+            {composing ? '收起' : ideaDrafts.drafts.has(item.id) ? '继续写想法' : '补充想法'}
+          </Button>
+          {review}
+        </div>
+        {composing && <IdeaComposer thoughtId={item.id} call={call} session={ideaDrafts} onSaved={() => { setComposing(false); setShowNotes(true) }} />}
+        {((current && hasText) || previous.length > 0) && <Sources expanded={fromSearch || showNotes || (!current && !!ideas[0] && ideas[0].createdAt > (item.contentAt ?? item.updatedAt))}
+          label={(current && hasText ? '原文' + (previous.length ? '与想法' : '') : '想法记录')
+            + (previous.length ? ' · ' + previous.length : '') + (updates ? ' · 有新补充' : '')}>
+          {current && hasText && <div data-thought-preview><MarkdownPreview content={content} /></div>}
+          {!!previous.length && <IdeaFeed ideas={previous} {...ideaProps} />}
+        </Sources>}
+      </>}
+      {writing.error && <div className="sticky bottom-2 rounded-lg border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-elevated)] px-3 py-1 shadow-[var(--tb-shadow-sm)]">
+        <WritingStatus draft={writing} />
+      </div>}
+    </div>
+  </article>
+}
+
+function MemoDetail({ memo, call, select, toast }: {
+  memo: Memo; call: Call; select: (key: string) => void; toast: ViewProps['toast']
+}) {
+  const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState<Memo>()
+  async function convert() {
+    if (busy || memo.archived) return
+    setBusy(true)
+    try {
+      // Reuse the atomic, revision-checked conversion. It keeps the exact source
+      // in the archive and uses a stable idea ID for task linking on both ends.
+      const thought = await call('triageMemo', { id: memo.id, expected: memo, target: 'thought', payload: {} }) as Thought
+      select(thought.id)
+      toast?.('已展开为思考，随记原文已归档')
+    } catch { /* RPC wrapper shows the error. */ }
+    finally { setBusy(false) }
+  }
+  async function archive() {
+    if (busy) return
+    setBusy(true)
+    try {
+      await call('archiveMemo', { id: memo.id, archived: !memo.archived })
+      toast?.(memo.archived ? '随记已恢复' : '随记已归档')
+    } catch { /* RPC wrapper shows the error. */ }
+    finally { setBusy(false) }
+  }
+  return <article data-memo-detail={memo.id} className={paper}>
+    <div className={column}>
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className={muted}>{memo.archived ? '已归档的随记' : '随记'} · {localDateTime.format(memo.contentAt ?? memo.updatedAt)}</h1>
+        <Button data-memo-edit tone="quiet" className={quiet} disabled={busy} onClick={() => setEditing(memo)}><Icon name="edit" />编辑</Button>
+      </header>
+      <MarkdownPreview content={memo.content} />
+      <footer className="flex flex-wrap items-center gap-2 border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-4">
+        {!memo.archived && <Button data-memo-expand tone="quiet" disabled={busy} onClick={convert}>
+          <Icon name="arrowUpRight" />展开为思考
+        </Button>}
+        <Button data-memo-archive tone="quiet" className="ml-auto" disabled={busy} onClick={archive}>
+          <Icon name={memo.archived ? 'undo' : 'archive'} />{memo.archived ? '恢复' : '归档'}
+        </Button>
+      </footer>
+    </div>
+    {editing && <EditorDialog title="编辑随记" close={() => setEditing(undefined)}
+      save={form => call('saveMemo', { id: memo.id, expected: editing, content: formText(form, 'content') }, 'inline')}
+      remove={() => call('deleteMemo', { id: memo.id, expected: editing }, 'inline')}>
+      <TextField label="内容" name="content" area autoFocus required autoGrow value={editing.content} />
+    </EditorDialog>}
   </article>
 }
 
 export function Thinking({ state, call, open, toast, selected, onSelect, ideaDrafts }: ViewProps & {
-  selected: string; onSelect: (id: string) => void; ideaDrafts: ReturnType<typeof useIdeaDrafts>
+  selected: string; onSelect: (id: string) => void; ideaDrafts: Drafts
 }) {
-  const entries = [...state.docs.thoughts.thoughts.filter(live)].sort((a, b) => Number(b.pinned) - Number(a.pinned) || thoughtActivity(b) - thoughtActivity(a) || b.createdAt - a.createdAt)
   const [search, setSearch] = useState('')
+  const [showArchived, setShowArchived] = useState(false)
+  const [listing, setListing] = useState(false)
+  const [capturing, setCapturing] = useState(false)
   const query = search.trim().toLowerCase()
-  const results = query ? entries.filter(row => matchesThought(row, query)) : entries
-  const item = results.find(row => row.id === selected) ?? results[0]
-  const todos = useMemo(() => new Map(state.docs.todos.todos.map(row => [row.id, row])), [state.docs.todos.todos])
-  const topicOptions = entries.map(row => ({ value: row.id, label: row.title }))
-  // Keep the initially visible editor selected if a sync reorders the sidebar.
+  const { memos, todos } = state.docs.todos
+  const { thoughts } = state.docs.thoughts
+  const rows = useMemo(() => thoughtEntries(thoughts, memos, query, showArchived), [thoughts, memos, query, showArchived])
+  const entry = rows.find(row => row.key === selected) ?? rows[0]
+  const tasks = useMemo(() => new Map(todos.map(row => [row.id, row])), [todos])
+  // A new selection can arrive before the RPC's state snapshot. Anchor the
+  // first visible row, but never replace a selection still waiting to arrive.
+  const lastVisible = useRef('')
   useEffect(() => {
-    if (item && item.id !== selected) onSelect(item.id)
-  }, [item?.id, selected, onSelect])
-  const [draftFor, setDraftFor] = useState('')
-  const showDraft = !!item && draftFor === item.id
-  function onDraftChange(show: boolean) {
-    setDraftFor(show && item ? item.id : '')
-    setActiveBlockIndex(null)
-    setAddingSub(false)
-    setSubTitleDraft('')
+    if (entry?.key === selected) lastVisible.current = selected
+    else if (entry && !query && (!selected || lastVisible.current === selected)) onSelect(entry.key)
+  }, [entry?.key, selected, onSelect, query])
+  function select(key: string) {
+    onSelect(key)
+    setListing(false)
+    document.querySelector('[data-todo-workspace="thinking"]')?.scrollTo({ top: 0, behavior: 'instant' })
   }
-  const [addingSub, setAddingSub] = useState(false)
-  const [subTitleDraft, setSubTitleDraft] = useState('')
-  const [activeBlockIndex, setActiveBlockIndex] = useState<number | null>(null)
-  const [questionDraft, setQuestionDraft] = useState('')
-  const [addingQuestion, setAddingQuestion] = useState(false)
-  const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null)
-  const [editingQuestionDraft, setEditingQuestionDraft] = useState('')
-  const skipQuestionBlurRef = useRef(false)
-  const questionDrafts = useRef(new Map<string, string>())
-  const [failedQuestions, setFailedQuestions] = useState<string[]>([])
-  const appendSubRef = useRef<((title: string) => Promise<number>) | null>(null)
-
-  const liveQuestions = state.docs.todos.memos.filter(live)
-  const openQuestions = liveQuestions.filter(m => !m.archived).sort((a, b) => b.createdAt - a.createdAt)
-  const archivedQuestions = liveQuestions.filter(m => m.archived).sort((a, b) => (b.archivedAt ?? b.updatedAt) - (a.archivedAt ?? a.updatedAt))
-
-  const [moving, setMoving] = useState('')
-  async function transfer(id: string, thoughtId?: string) {
-    const question = openQuestions.find(row => row.id === id)
-    if (!question || moving || questionDrafts.current.has(id)) return
-    setMoving(id)
-    try {
-      const topic = await call('triageMemo', { id, expected: question, target: 'thought', payload: thoughtId ? { thoughtId } : {} }) as Thought
-      setSearch('')
-      onSelect(topic.id)
-      onDraftChange(false)
-      toast?.('已记入「' + topic.title + '」，原问题已归档')
-      requestAnimationFrame(() => document.querySelector('[data-thought-detail]')?.scrollIntoView({ block: 'start' }))
-    } catch { /* RPC wrapper shows error */ }
-    finally { setMoving('') }
+  function selectNew(key: string) {
+    setSearch('')
+    select(key)
   }
-
-  async function createQuestion() {
-    const content = questionDraft.trim()
-    if (!content || addingQuestion) return
-    setAddingQuestion(true)
-    try {
-      await call('saveMemo', { content })
-      setQuestionDraft('')
-    } catch { /* RPC wrapper shows error */ }
-    finally { setAddingQuestion(false) }
-  }
-
-  function startEditQuestion(q: { id: string; content: string }) {
-    skipQuestionBlurRef.current = false
-    setEditingQuestionId(q.id)
-    setFailedQuestions(ids => ids.filter(id => id !== q.id))
-    setEditingQuestionDraft(questionDrafts.current.get(q.id) ?? q.content)
-  }
-
-  function cancelEditQuestion(id: string) {
-    skipQuestionBlurRef.current = true
-    questionDrafts.current.delete(id)
-    setEditingQuestionId(curr => (curr === id ? null : curr))
-    setEditingQuestionDraft('')
-  }
-
-  function commitEditQuestion(q: { id: string; content: string }) {
-    if (skipQuestionBlurRef.current) {
-      skipQuestionBlurRef.current = false
-      return
-    }
-    skipQuestionBlurRef.current = true
-    const trimmed = editingQuestionDraft.trim()
-    setEditingQuestionId(curr => (curr === q.id ? null : curr))
-    setEditingQuestionDraft('')
-    if (!trimmed || trimmed === q.content.trim()) {
-      questionDrafts.current.delete(q.id)
-      return
-    }
-    questionDrafts.current.set(q.id, trimmed)
-    void call('saveMemo', { id: q.id, content: trimmed }).then(() => {
-      if (questionDrafts.current.get(q.id) === trimmed) questionDrafts.current.delete(q.id)
-    }, () => {
-      if (questionDrafts.current.get(q.id) === trimmed) setFailedQuestions(ids => [...ids, q.id])
-    })
-  }
-
-  async function createSubTopic() {
-    const clean = subTitleDraft.trim()
-    if (!clean || !item) return
-    try {
-      let nextIndex = 0
-      if (appendSubRef.current) {
-        nextIndex = await appendSubRef.current(clean)
-      } else {
-        const parsed = parseThoughtBlocks(item.content)
-        const nextContent = serializeThoughtBlocks({
-          intro: parsed.intro,
-          blocks: [...parsed.blocks, { level: 2, title: clean, body: '' }],
-        })
-        nextIndex = parsed.blocks.length
-        await call('saveThought', { id: item.id, title: item.title, content: nextContent })
-      }
-      setSubTitleDraft('')
-      setAddingSub(false)
-      setActiveBlockIndex(nextIndex)
-      requestAnimationFrame(() => {
-        document.getElementById(`thought-sub-${item.id}-${nextIndex}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      })
-    } catch { /* RPC wrapper shows error; keep draft */ }
-  }
-
-  return <div data-thinking-view className="grid min-w-0 gap-5">
-    <div className="grid min-w-0 items-start gap-5 @min-[680px]/workspace:grid-cols-[232px_minmax(0,1fr)]">
-    <aside className="min-w-0 overflow-hidden rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)]">
-      <div className="flex min-w-0 items-center justify-between gap-1.5 border-0 border-b border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/70 px-3 py-2.5">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <h2 className="m-0 font-[family-name:var(--tb-display)] text-[13.5px] font-semibold tracking-[-0.01em] text-[var(--tb-text)]">思考主题</h2>
-          <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[2px] text-[10.5px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{results.length}</span>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          {showDraft && <Button tone="quiet" className="!min-h-6 !px-1.5 !py-0 !text-[11.5px]" onClick={() => setAddingSub(v => !v)}>
-            <Icon name="plus" className="size-3" />子主题
-          </Button>}
-          <Button tone="quiet" className="!min-h-6 !px-1.5 !py-0 !text-[11.5px]" onClick={() => { setSearch(''); open({ type: 'thought' }) }}>
-            <Icon name="plus" className="size-3" />{showDraft ? '主题' : '新建主题'}
-          </Button>
-        </div>
-      </div>
-
-      {entries.length > 0 && <div className="px-2 pt-2">
-        <Input type="search" aria-label="搜索思考" placeholder="搜索主题、正文或来源" value={search}
-          className="w-full min-w-0 !text-[13px]" onChange={e => { setSearch(e.currentTarget.value); onDraftChange(false) }} />
-      </div>}
-      {addingSub && item && showDraft && <form onSubmit={e => { e.preventDefault(); void createSubTopic() }}
-        className="flex items-center gap-1.5 border-0 border-b border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-warm-surface)]/30 px-2.5 py-2">
-        <Input autoFocus aria-label="输入新子主题名称" placeholder="子主题名，Enter 确认…" value={subTitleDraft}
-          onChange={e => setSubTitleDraft(e.currentTarget.value)}
-          onKeyDown={e => { if (e.key === 'Escape') { setAddingSub(false); setSubTitleDraft('') } }}
-          className="min-w-0 flex-1 !py-1 !text-[12.5px]" />
-        <Button type="submit" tone="primary" disabled={!subTitleDraft.trim()} className="!min-h-7 !px-2 !py-0 !text-[11.5px]">加</Button>
-      </form>}
-
-      {item && <div className="p-2 @min-[680px]/workspace:hidden">
-        <Select aria-label="切换思考主题" value={item.id} options={results.map(row => ({ value: row.id, label: row.title }))}
-          onValueChange={id => { onSelect(id); onDraftChange(false) }} />
-      </div>}
-      <div className="hidden max-h-[66vh] overflow-y-auto p-2 @min-[680px]/workspace:block">
-        {entries.length === 0 ? <p className={muted + ' px-2 py-1.5 text-[12.5px]'}>还没有思考主题。</p>
-          : <div className="grid min-w-0 gap-1">
-            {results.map(row => {
-              const active = row.id === item?.id
-              const subBlocks = active && showDraft ? parseThoughtBlocks(row.content).blocks : []
-              const count = row.ideas.filter(live).length
-              return <div key={row.id} className="grid min-w-0 gap-0.5">
-                <button type="button" aria-pressed={active} onClick={() => { onSelect(row.id); onDraftChange(false) }}
-                  className={'flex min-w-0 cursor-pointer items-center gap-1.5 rounded-[9px] border border-solid px-2.5 py-2 text-left font-[inherit] transition-[background-color,border-color,box-shadow] duration-150 ' +
-                    (active
-                      ? 'border-[var(--tb-border-strong)] bg-[var(--tb-segment-active)] shadow-[var(--tb-segment-shadow)]'
-                      : 'border-transparent bg-transparent hover:bg-[var(--tb-nav-hover)]')}>
-                  {row.pinned && <Icon name="pin" className="size-3 shrink-0 text-[var(--tb-warm)]" />}
-                  <span className={'min-w-0 flex-1 truncate text-[13.5px] ' + (active ? 'font-semibold text-[var(--tb-text)]' : 'font-medium text-[var(--tb-text)]/90')}>{row.title}</span>
-                  {count > 0 && <span className="shrink-0 text-[11.5px] text-[var(--tb-muted)] tabular-nums">{count}</span>}
-                </button>
-                {active && subBlocks.length > 0 && <div className="ml-3 grid gap-0.5 border-0 border-l border-solid border-[var(--tb-border)] pl-2 py-0.5">
-                  {subBlocks.map((sb, idx) => <button key={idx} type="button"
-                    onClick={() => {
-                      setActiveBlockIndex(idx)
-                      requestAnimationFrame(() => document.getElementById(`thought-sub-${row.id}-${idx}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
-                    }}
-                    className={'truncate cursor-pointer rounded-[6px] border-0 px-2 py-1 text-left font-[inherit] text-[12px] transition-colors ' +
-                      (activeBlockIndex === idx
-                        ? 'bg-[var(--tb-warm-surface)] font-medium text-[var(--tb-warm)]'
-                        : 'bg-transparent text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]')}>
-                    {sb.title}
-                  </button>)}
-                </div>}
-              </div>
-            })}
-          </div>}
-      </div>
-    </aside>
-    {item ? <ThoughtDetail key={item.id} activeBlockIndex={activeBlockIndex} appendSubRef={appendSubRef} {...{ item, open, call, showDraft, onDraftChange, ideaDrafts, todos, query }} /> : <div className="flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-5 shadow-[var(--tb-shadow-sm)]">
-      <div className="flex min-w-0 items-center gap-3.5">
-        <div className="grid size-9 shrink-0 place-items-center rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)]">
-          <Icon name="thinking" className="size-4.5" />
-        </div>
-        <div className="grid gap-0.5">
-          <h2 className="m-0 font-[family-name:var(--tb-display)] text-[15px] font-semibold text-[var(--tb-text)]">{query ? '没有匹配的思考记录' : '暂无思考主题'}</h2>
-          {!query && <p className={muted}>可以让 Dot 记下聊出的结论，也可以自己新建主题。</p>}
-        </div>
-      </div>
-      {query ? <Button tone="quiet" onClick={() => setSearch('')}>清空搜索</Button> : <Button tone="primary" onClick={() => open({ type: 'thought' })}><Icon name="plus" />新建主题</Button>}
-    </div>}
-    </div>
-
-    {/* Bottom: Pending Questions to Think About (一条条分开，勾选即归档) */}
-    <section data-pending-questions className="min-w-0 overflow-hidden rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)]">
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-0 border-b border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/70 px-4 py-2.5">
-        <div className="flex items-center gap-2">
-          <h2 className="m-0 font-[family-name:var(--tb-display)] text-[14px] font-semibold tracking-[-0.01em] text-[var(--tb-text)]">待思考的问题</h2>
-          <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[2px] text-[11px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{openQuestions.length}</span>
-        </div>
-        <span className="text-[11.5px] text-[var(--tb-subtle)]">勾选即归档</span>
-      </div>
-
-      <form onSubmit={e => { e.preventDefault(); void createQuestion() }}
-        className="flex min-w-0 items-center gap-2 border-0 border-b border-solid border-[var(--tb-border-subtle)] px-4 py-2.5">
-        <Input value={questionDraft} onChange={e => setQuestionDraft(e.currentTarget.value)} disabled={addingQuestion}
-          aria-label="添加待思考的问题" placeholder="记下一个还没想清楚的问题，Enter 添加…"
-          className="min-w-0 flex-1 !py-1.5 !text-[13.5px]" />
-        <Button type="submit" tone="primary" disabled={addingQuestion || !questionDraft.trim()} className="!min-h-8 !px-3 !text-[12.5px]">
-          <Icon name="plus" className="size-3.5" />添加
+  const listVisible = listing || !entry
+  return <div data-thinking-view className="grid min-w-0 grid-cols-1 items-start gap-5 @min-[740px]/workspace:grid-cols-[clamp(218px,24cqw,280px)_minmax(0,1fr)]">
+    <aside className={(listVisible ? 'grid' : 'hidden') + ' min-w-0 grid-cols-1 gap-3 @min-[740px]/workspace:sticky @min-[740px]/workspace:top-0 @min-[740px]/workspace:grid'}>
+      <header className="flex min-w-0 flex-wrap items-center gap-1">
+        <h1 className="m-0 mr-auto font-[family-name:var(--tb-display)] text-[21px] font-semibold">思考</h1>
+        <Button data-memo-create className={quiet} tone="quiet" onClick={() => setCapturing(true)}><Icon name="edit" />随记</Button>
+        <Button className="!min-h-8 !px-2.5 !text-[13px]" onClick={() => { setSearch(''); setListing(false); open({ type: 'thought' }) }}>
+          <Icon name="plus" />新建
         </Button>
-      </form>
-
-      {openQuestions.length === 0 ? (
-        <p className={muted + ' m-0 px-4 py-4 text-[13px]'}>暂无待思考问题</p>
-      ) : (
-        <div className="divide-y divide-[var(--tb-border-subtle)]">
-          {openQuestions.map(q => {
-            const isEditing = editingQuestionId === q.id
-            return (
-              <div key={q.id} data-question-id={q.id}
-                className="group/row flex min-w-0 flex-wrap items-start gap-2.5 px-4 py-2.5 transition-colors hover:bg-[var(--tb-row-hover)]">
-                <span className="mt-[2px] flex shrink-0 items-center">
-                  <Checkbox aria-label={'归档问题 ' + q.content} checked={false}
-                    onChange={() => {
-                      void call('archiveMemo', { id: q.id, archived: true }).then(() => toast?.('已归档'), () => {})
-                    }} />
-                </span>
-                {isEditing ? (
-                  <Textarea data-question-edit aria-label="编辑待思考的问题" autoGrow rows={1} maxHeight={260} autoFocus
-                    value={editingQuestionDraft}
-                    className="min-w-0 flex-1 !px-2.5 !py-1 !text-[14px] !leading-[1.55]"
-                    onFocus={e => {
-                      const len = e.currentTarget.value.length
-                      e.currentTarget.setSelectionRange(len, len)
-                    }}
-                    onChange={e => setEditingQuestionDraft(e.currentTarget.value)}
-                    onBlur={() => commitEditQuestion(q)}
-                    onKeyDown={e => {
-                      if (e.key === 'Escape') {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        cancelEditQuestion(q.id)
-                      } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                        e.preventDefault()
-                        commitEditQuestion(q)
-                      }
-                    }} />
-                ) : (
-                  <button type="button" onClick={() => startEditQuestion(q)}
-                    className="min-w-0 flex-1 cursor-text border-0 bg-transparent p-0 text-left font-[inherit] text-[14px] leading-[1.55] text-[var(--tb-text)] whitespace-pre-wrap [overflow-wrap:anywhere]">
-                    {failedQuestions.includes(q.id) ? <><span className="text-[var(--tb-danger)]">未保存，点击重试　</span>{questionDrafts.current.get(q.id)}</> : q.content}
-                  </button>
-                )}
-                {!isEditing && (
-                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-0.5 @max-[490px]/workspace:basis-full">
-                    <Button tone="quiet" disabled={!!moving || failedQuestions.includes(q.id)} className="!min-h-6 !px-1.5 !text-[12px]"
-                      onClick={() => void transfer(q.id)}>转为主题</Button>
-                    {entries.length > 0 && <Select value="" aria-label={'归入已有主题 ' + q.content} placeholder="归入主题"
-                      className="!min-h-6 !w-[128px] !px-2 !py-0.5 !text-[12px]" disabled={!!moving || failedQuestions.includes(q.id)}
-                      options={topicOptions}
-                      onValueChange={id => void transfer(q.id, id)} />}
-                    <IconButton label={'编辑问题 ' + q.content}
-                      className={'!size-6 !min-h-6 !p-0 text-[var(--tb-muted)] hover:text-[var(--tb-text)] ' + reveal}
-                      onClick={() => startEditQuestion(q)}>
-                      <Icon name="edit" className="size-3.5" />
-                    </IconButton>
-                    <IconButton label={'删除问题 ' + q.content}
-                      className={'!size-6 !min-h-6 !p-0 text-[var(--tb-muted)] hover:text-[var(--tb-danger)] ' + reveal}
-                      onClick={() => { void call('deleteMemo', { id: q.id }).catch(() => {}) }}>
-                      <Icon name="trash" className="size-3.5" />
-                    </IconButton>
-                  </div>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      )}
-
-      {archivedQuestions.length > 0 && (
-        <details className="group/arch border-0 border-t border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/45">
-          <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-2 text-[12px] font-medium text-[var(--tb-muted)] select-none hover:text-[var(--tb-text)]">
-            <Icon name="chevron" className="size-3 text-[var(--tb-subtle)] transition-transform duration-150 group-open/arch:rotate-90" />
-            <span>已归档问题</span>
-            <span className="rounded-full bg-[var(--tb-surface-2)] px-1.5 py-0.5 text-[10.5px] leading-none tabular-nums">{archivedQuestions.length}</span>
-          </summary>
-          <div className="divide-y divide-[var(--tb-border-subtle)] border-0 border-t border-solid border-[var(--tb-border-subtle)]">
-            {archivedQuestions.map(q => {
-              const isEditing = editingQuestionId === q.id
-              return (
-                <div key={q.id} data-question-id={q.id}
-                  className="group/row flex min-w-0 items-start gap-2.5 px-4 py-2 opacity-75 focus-within:opacity-100 hover:opacity-100">
-                  <span className="mt-[2px] flex shrink-0 items-center">
-                    <Checkbox tone="success" aria-label={'取消归档 ' + q.content} checked={true}
-                      onChange={() => {
-                        void call('archiveMemo', { id: q.id, archived: false }).then(() => toast?.('已恢复到待思考'), () => {})
-                      }} />
-                  </span>
-                  {isEditing ? (
-                    <Textarea data-question-edit aria-label="编辑已归档的问题" autoGrow rows={1} maxHeight={260} autoFocus
-                      value={editingQuestionDraft}
-                      className="min-w-0 flex-1 !px-2.5 !py-1 !text-[13.5px] !leading-[1.5]"
-                      onFocus={e => {
-                        const len = e.currentTarget.value.length
-                        e.currentTarget.setSelectionRange(len, len)
-                      }}
-                      onChange={e => setEditingQuestionDraft(e.currentTarget.value)}
-                      onBlur={() => commitEditQuestion(q)}
-                      onKeyDown={e => {
-                        if (e.key === 'Escape') {
-                          e.preventDefault()
-                          e.stopPropagation()
-                          cancelEditQuestion(q.id)
-                        } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                          e.preventDefault()
-                          commitEditQuestion(q)
-                        }
-                      }} />
-                  ) : (
-                    <button type="button" onClick={() => startEditQuestion(q)}
-                      className="min-w-0 flex-1 cursor-text border-0 bg-transparent p-0 text-left font-[inherit] text-[13.5px] leading-[1.5] text-[var(--tb-muted)] line-through whitespace-pre-wrap [overflow-wrap:anywhere]">
-                      {q.content}
-                    </button>
-                  )}
-                  {!isEditing && (
-                    <div className="flex shrink-0 items-center gap-0.5">
-                      <IconButton label={'编辑问题 ' + q.content}
-                        className={'!size-6 !min-h-6 !p-0 text-[var(--tb-muted)] hover:text-[var(--tb-text)] ' + reveal}
-                        onClick={() => startEditQuestion(q)}>
-                        <Icon name="edit" className="size-3.5" />
-                      </IconButton>
-                      <IconButton label={'删除问题 ' + q.content}
-                        className={'!size-6 !min-h-6 !p-0 text-[var(--tb-muted)] hover:text-[var(--tb-danger)] ' + reveal}
-                        onClick={() => { void call('deleteMemo', { id: q.id }).catch(() => {}) }}>
-                        <Icon name="trash" className="size-3.5" />
-                      </IconButton>
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        </details>
-      )}
-    </section>
-  </div>
-}
-
-export function Points({ state, call, open, toast }: ViewProps) {
-  const { rules, ledger } = state.docs.rewards
-  const actions = manualPointRules(rules)
-  const [pending, setPending] = useState<string[]>([])
-  const [hiddenRevocations, setHiddenRevocations] = useState<string[]>([])
-  const [savingAuto, setSavingAuto] = useState(false)
-  const activeLedger = ledger.filter(row => row.revokedAt === null && !hiddenRevocations.includes(row.id))
-  const balance = rewardBalance({ ledger: activeLedger })
-  const todayLedger = activeLedger.filter(row => row.dayKey === state.today)
-  const todayEarned = todayLedger.filter(row => row.pointsDelta > 0).reduce((sum, row) => sum + row.pointsDelta, 0)
-  const todaySpent = todayLedger.filter(row => row.pointsDelta < 0).reduce((sum, row) => sum + row.pointsDelta, 0)
-  const configuredPointRules = state.docs.rewards.pointsRules
-  const autoEnabled = !!configuredPointRules?.autoSince
-  const tracker = state.settings.focusTracker
-  const pendingFocusPoints = autoEnabled && tracker.runningStartedAt !== null && tracker.scoring?.since === configuredPointRules?.autoSince
-    ? Math.floor((tracker.scoring?.seconds ?? 0) / 60) * tracker.pointsPerMinute : 0
-  const bankSec = Math.ceil((state.docs.focus.settings.entertainmentBankMs ?? 0) / 1000)
-
-  const saveAuto = (enabled: boolean) => {
-    setSavingAuto(true)
-    void call('savePointsRules', { autoEnabled: enabled })
-      .then(() => toast?.(enabled ? '已开启自动计分' : '已关闭自动计分'), () => {})
-      .finally(() => setSavingAuto(false))
-  }
-
-  const revoke = (id: string) => {
-    setHiddenRevocations(ids => [...ids, id])
-    void call('revoke', { id }).then(() => toast?.('已撤销'), () => setHiddenRevocations(ids => ids.filter(key => key !== id)))
-  }
-  const run = (method: string, id: string, message: string) => {
-    setPending(ids => [...ids, id])
-    void call(method, { id }).then(() => toast?.(message), () => {}).finally(() => setPending(ids => ids.filter(key => key !== id)))
-  }
-
-  return <div data-points-view className="grid min-w-0 items-start gap-5 @min-[820px]/workspace:grid-cols-[minmax(0,1fr)_344px]">
-    <div className="grid min-w-0 gap-4">
-      <Card className="relative min-w-0 overflow-hidden !bg-[linear-gradient(125deg,var(--tb-gold-surface)_0%,var(--tb-surface)_46%)] !px-5 !py-4">
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
-            <span className="text-[12.5px] font-semibold text-[var(--tb-muted)]">积分余额</span>
-            <p data-point-balance className="m-0 font-[family-name:var(--tb-display)] text-[34px] leading-none font-semibold tracking-[-0.03em] text-[var(--tb-text)] tabular-nums">
-              <Balance value={balance} />
-            </p>
-            <span className="text-[12.5px] font-medium text-[var(--tb-muted)]">分</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {todayEarned > 0 && <span className="inline-flex items-center rounded-full border border-solid border-[var(--tb-gold-border)] bg-[var(--tb-surface)] px-2.5 py-0.5 text-[11.5px] font-semibold tabular-nums text-[var(--tb-gold)]">
-              今日 +{todayEarned}
-            </span>}
-            {todaySpent < 0 && <span className="inline-flex items-center rounded-full border border-solid border-[var(--tb-danger-border)] bg-[var(--tb-surface)] px-2.5 py-0.5 text-[11.5px] font-semibold tabular-nums text-[var(--tb-danger)]">
-              今日 {todaySpent}
-            </span>}
-            {pendingFocusPoints > 0 && <span className="inline-flex items-center gap-1 rounded-full border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-surface)] px-2.5 py-0.5 text-[11.5px] font-medium tabular-nums text-[var(--tb-warm)]">
-              <Icon name="clock" className="size-3" />
-              专注进行中预计 +{pendingFocusPoints} 分
-            </span>}
-            <Button data-adjust-points onClick={() => open({ type: 'adjustPoints' })}>记一笔</Button>
-          </div>
-        </div>
-      </Card>
-
-      <Card className="min-w-0 !p-4" data-auto-points-toggle>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Checkbox checked={autoEnabled} disabled={savingAuto} onChange={event => saveAuto(event.currentTarget.checked)}>
-            自动计分
-          </Checkbox>
-          {bankSec > 0 && <span data-legacy-entertainment-balance className={muted}>历史娱乐余额 {formatElapsedTime(bankSec)}</span>}
-        </div>
-        <p className={muted + ' mt-1 text-[12px]'}>
-          {autoEnabled ? '按已保存的规则自动加分或扣分。关闭后保留规则和明细。' : '目前只手动记分。开启后，从今天起按已保存的规则计分。'}
-        </p>
-      </Card>
-
-      {autoEnabled && <UnifiedPointsRulesCard
-        mealReward={state.docs.rewards.mealReward}
-        fitnessGoal={state.docs.rewards.fitnessGoal}
-        pointsRules={configuredPointRules}
-        rules={state.docs.rewards.rules}
-        focusUnlockGoal={state.docs.focus.settings.enabled && state.docs.focus.settings.unlockGoal !== null}
-        call={call}
-        toast={toast}
-      />}
-
-      <Card className="min-w-0">
-        <Section title="手动记分" count={actions.length} actions={<Button tone="quiet" className={quiet} onClick={() => open({ type: 'rule' })}><Icon name="plus" />新增记分项</Button>}>
-          {!actions.length && <p className={muted}>没有手动记分项。</p>}
-          <div className="grid min-w-0 gap-2.5 @min-[520px]/workspace:grid-cols-2">
-            {actions.map(rule => {
-              const penalty = rule.points < 0
-              return <div key={rule.id} data-point-rule={rule.id}
-                className={'group/row flex min-w-0 items-center gap-1.5 rounded-[11px] border border-solid px-3.5 py-3 transition-[border-color,background-color] duration-150 ' +
-                  (penalty
-                    ? 'border-[var(--tb-danger-border)]/70 bg-[var(--tb-danger-surface)]/45 hover:border-[var(--tb-danger-border)]'
-                    : 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] hover:border-[var(--tb-border-strong)]')}>
-                <div className="min-w-0 flex-1 pr-1">
-                  <div className="text-[14px] font-medium text-[var(--tb-text)] [overflow-wrap:anywhere]">{rule.name}</div>
-                </div>
-                <IconButton className={quiet + ' ' + reveal} label={'编辑 ' + rule.name} onClick={() => open({ type: 'rule', id: rule.id })}><Icon name="edit" /></IconButton>
-                <Button tone={penalty ? 'danger' : 'neutral'} disabled={pending.includes(rule.id)}
-                  className={'!min-h-8 !px-3 !text-[12.5px] !font-semibold tabular-nums ' +
-                    (penalty ? '' : '!border-[var(--tb-gold-border)] !bg-[var(--tb-gold-surface)] !text-[var(--tb-gold)] hover:!bg-[var(--tb-gold-surface)]/80')}
-                  onClick={event => {
-                    if (event.detail > 1) return
-                    pressFeedback(event.currentTarget)
-                    run('earn', rule.id, penalty ? '已扣分' : '已记分')
-                  }}>
-                  {penalty ? '扣 ' + Math.abs(rule.points) + ' 分' : '+' + rule.points + ' 分'}
-                </Button>
-              </div>
-            })}
-          </div>
-          {(() => {
-            const extraRules = state.docs.rewards.rules.filter(rule =>
-              live(rule) && (
-                (autoEnabled && rule.triggerKind === 'phone_usage' && rule.usageMetric === 'both_under') ||
-                (rule.triggerKind === 'manual_action' && !rule.enabled)
-              ))
-            if (!extraRules.length) return null
-            return <details className="mt-3 rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-3 py-2">
-              <summary className="cursor-pointer text-[12px] font-medium text-[var(--tb-muted)]">
-                其他规则与已停用规则 · {extraRules.length}
-              </summary>
-              <div className="mt-2 grid gap-1.5">
-                {extraRules.map(rule => <div key={rule.id} className="flex min-w-0 items-center gap-2 rounded-[8px] px-1 py-1 text-[12.5px]">
-                  <span className="min-w-0 flex-1 truncate text-[var(--tb-text)]">{rule.name}</span>
-                  <span className="text-[11.5px] tabular-nums text-[var(--tb-subtle)]">
-                    {rule.triggerKind === 'phone_usage' ? '手机使用' : '已停用'} · {signedPoints(rule.points)} 分
-                  </span>
-                  <Button tone="quiet" className={quiet} onClick={() => open({ type: 'rule', id: rule.id })}>编辑</Button>
-                </div>)}
-              </div>
-            </details>
-          })()}
-        </Section>
-      </Card>
-    </div>
-
-    <Card className="min-w-0">
-      <Section title="积分明细" actions={<span data-ledger-count className="rounded-full bg-[var(--tb-surface-2)] px-2 py-0.5 text-[11.5px] font-medium tabular-nums text-[var(--tb-muted)]">{activeLedger.length} 条</span>}>
-        {!activeLedger.length && <p className={muted + ' py-3'}>还没有积分记录。</p>}
-        <div data-points-ledger className={'min-w-0 max-h-[68vh] overflow-y-auto overflow-x-hidden pr-0.5 ' + dividers}>
-          {activeLedger.map(row => <Fragment key={row.id}>
-            <div data-ledger-id={row.id} className="group/row grid min-w-0 gap-1 py-3">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <span className="min-w-[min(6rem,100%)] flex-1 text-[13.5px] font-medium text-[var(--tb-text)] [overflow-wrap:anywhere]">{row.title}</span>
-                <PointBadge points={row.pointsDelta} />
-                <Button tone="quiet" className={quiet + ' opacity-65 transition-opacity group-hover/row:opacity-100 !text-[var(--tb-muted)] hover:!text-[var(--tb-danger)]'} onClick={() => revoke(row.id)}>撤销</Button>
-              </div>
-              <time dateTime={row.dayKey} className="text-[11.5px] tabular-nums text-[var(--tb-subtle)]">{localDateTime.format(row.createdAt)}<span className="sr-only"> {signedPoints(row.pointsDelta)}</span></time>
-              {(() => {
-                const text = formatLedgerDetail(row.detail)
-                return text ? <p className="m-0 text-[12px] leading-[1.5] text-[var(--tb-muted)] [overflow-wrap:anywhere]">{text}</p> : null
-              })()}
-            </div>
-          </Fragment>)}
-        </div>
-      </Section>
-    </Card>
+      </header>
+      <div className="flex min-w-0 items-center gap-1">
+        <Input type="search" aria-label="搜索思考" placeholder="搜索思考与随记" className="w-full min-w-0 flex-1 !text-[13px]"
+          value={search} onChange={e => setSearch(e.currentTarget.value)} />
+        {memos.some(memo => live(memo) && memo.archived) && !query && <IconButton label="包含已归档随记"
+          aria-pressed={showArchived} className={showArchived ? '!bg-[var(--tb-warm-surface)] !text-[var(--tb-warm)]' : ''}
+          onClick={() => setShowArchived(!showArchived)}><Icon name="archive" /></IconButton>}
+      </div>
+      <nav aria-label="思考目录" className="grid min-w-0 grid-cols-1 gap-1 @min-[740px]/workspace:max-h-[calc(100dvh-200px)] @min-[740px]/workspace:overflow-y-auto">
+        {rows.map(row => {
+          const active = row.key === entry?.key
+          return <button key={row.key} type="button" data-thought-row={row.kind} data-entry-id={row.item.id}
+            aria-current={active ? 'true' : undefined} onClick={() => select(row.key)}
+            className={'grid min-w-0 cursor-pointer grid-cols-1 gap-1 rounded-[11px] border border-solid px-3 py-3 text-left font-[inherit] transition-colors ' +
+              (active ? 'border-[var(--tb-border)] bg-[var(--tb-surface)] shadow-[var(--tb-shadow-sm)]' : 'border-transparent bg-transparent hover:bg-[var(--tb-nav-hover)]')}>
+            <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-[var(--tb-muted)]">
+              {row.pinned && <Icon name="pin" className="size-3 text-[var(--tb-warm)]" />}
+              {row.kind === 'memo' && <span>{row.item.archived ? '已归档' : '随记'}</span>}
+              {row.kind === 'thought' && row.item.readings?.[0] && <span>{readingSource(row.item.readings[0])}</span>}
+              <time className="ml-auto tabular-nums" title={localDateTime.format(row.at)}>{monthDay.format(row.at)}</time>
+            </span>
+            <span className="line-clamp-2 min-w-0 text-[15px] leading-[1.55] font-semibold text-[var(--tb-text)] [overflow-wrap:anywhere]">{row.title}</span>
+            {row.preview && <span className="line-clamp-2 min-w-0 text-[13px] leading-[1.6] text-[var(--tb-muted)] [overflow-wrap:anywhere]">{row.preview}</span>}
+          </button>
+        })}
+      </nav>
+    </aside>
+    {entry ? <div className={(listing ? 'hidden' : 'grid') + ' min-w-0 grid-cols-1 gap-3 @min-[740px]/workspace:grid'}>
+      <Button data-thought-directory className="justify-self-start @min-[740px]/workspace:!hidden" tone="quiet" onClick={() => setListing(true)}>
+        <Icon name="back" />全部思考
+      </Button>
+      {entry.kind === 'thought'
+        ? <ThoughtDetail key={entry.key} item={entry.item} todos={tasks} {...{ call, open, ideaDrafts, query }} />
+        : <MemoDetail key={entry.key} memo={entry.item} select={selectNew} {...{ call, toast }} />}
+    </div> : <section className={paper}>
+      <h2 className={headline}>{query ? '没有找到匹配的记录' : '还没有思考记录'}</h2>
+      {query ? <Button className="mt-3" tone="quiet" onClick={() => setSearch('')}>清空搜索</Button>
+        : <p className={muted + ' mt-3'}>可以先写一条随记，或让 Dot 把聊出的结论记在这里。</p>}
+    </section>}
+    {capturing && <EditorDialog title="写随记" close={() => setCapturing(false)} submitLabel="记下" save={async form => {
+      const saved = await call('saveMemo', { content: formText(form, 'content') }, 'inline') as Memo
+      selectNew('memo:' + saved.id)
+    }}>
+      <TextField label="内容" name="content" area autoFocus required autoGrow placeholder="写下此刻的想法…" />
+    </EditorDialog>}
   </div>
 }

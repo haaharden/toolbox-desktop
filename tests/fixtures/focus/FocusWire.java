@@ -3,7 +3,7 @@ import com.self.phonetodo.domain.focus.FocusModelKt;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
+import java.time.ZoneId;
 
 // Source-file mode, using the Android test runtime classpath. No Android build,
 // account, profile, device, listening socket or generated file is required.
@@ -24,12 +24,9 @@ class FocusWire {
                 || !desktop.expire(stop).equals(desktop)
                 || !merged.latest().equals(mobile.latest()) || merged.latest().active(stop)
                 || merged.latest().until(stop + 1) != stop) throw new AssertionError("count-up deadline");
-            var beforeStop = FocusModelKt.awards(desktop, cutoff, Map.of());
-            if (!beforeStop.equals(Map.of("focus-v1:2026-12-17:m1", 3))) throw new AssertionError(beforeStop);
         }
         System.out.println(merged.wire());
-        Map<String, Integer> credits = FocusModelKt.awards(merged, Long.parseLong(args[2]), Map.of());
-        if (!FocusModelKt.awards(merged, Long.parseLong(args[2]), credits).isEmpty()) throw new AssertionError();
-        credits.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(System.out::println);
+        var days = FocusModelKt.intervals(merged, Long.parseLong(args[2]), ZoneId.of("Asia/Shanghai"));
+        days.forEach((day, rows) -> System.out.println(day + "=" + FocusModelKt.millis(rows)));
     }
 }

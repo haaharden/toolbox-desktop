@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { MutableRefObject } from 'react'
-import { Button, Input } from '@toolbox/ui'
+import { Button, Dialog, Input } from '@toolbox/ui'
 import {
   activeCheckinForDate,
   BREATH_SEVERITY_OPTIONS,
@@ -9,12 +9,69 @@ import {
 } from '../contracts/dailyCheckins'
 import type { ExerciseDayOverride, UnifiedExerciseProgress } from '../contracts/dailyCheckins'
 import { effectiveFitnessGoal } from '../model'
-import type { DailyReflectionCheckin, Snapshot } from '../model'
-import { FitnessGoalDialog } from './autoPoints'
+import type { DailyReflectionCheckin, FitnessGoalConfig, Snapshot } from '../model'
 import { useWritingDraft, WritingStatus } from './writing'
 import { Icon } from './icons'
-import { formatMonthDay, quiet } from './shared'
+import { errorText, formatMonthDay, quiet } from './shared'
 import type { Call } from './shared'
+
+function FitnessGoalDialog({
+  fitnessGoal,
+  call,
+  toast,
+  close,
+}: {
+  fitnessGoal?: FitnessGoalConfig
+  call: Call
+  toast?: (text: string) => void
+  close: () => void
+}) {
+  const current = effectiveFitnessGoal({ fitnessGoal })
+  const [minutesText, setMinutesText] = useState(String(current.weeklyAerobicMinutes))
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  async function save() {
+    if (saving) return
+    const totalMinutes = /^\d+$/.test(minutesText.trim()) ? Number(minutesText) : null
+    if (totalMinutes === null || totalMinutes < 1 || totalMinutes > 10080) {
+      setError('每周运动总目标需为 1–10080 的整数分钟')
+      return
+    }
+    setSaving(true)
+    setError('')
+    try {
+      await call('saveFitnessGoal', {
+        weeklyAerobicMinutes: totalMinutes,
+        weeklyAerobicIdealMinutes: totalMinutes,
+      }, 'inline')
+      toast?.('运动目标已保存')
+      close()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog open size="sm" title="每周运动目标" leading={<Icon name="pulse" className="size-4 text-[var(--tb-warm)]" />} onClose={close}>
+      <form noValidate data-fitness-goal-form className="grid gap-3" onSubmit={e => { e.preventDefault(); void save() }}>
+        <label className="flex items-center gap-2 text-[13px] text-[var(--tb-muted)]">
+          <span>每周运动目标</span>
+          <Input type="number" min={1} max={10080} value={minutesText} disabled={saving}
+            className="!w-[78px] !py-1 text-center tabular-nums" onChange={e => { setMinutesText(e.currentTarget.value); setError('') }} />
+          <span>分钟</span>
+        </label>
+        {error && <p role="alert" className="m-0 text-[12px] text-[var(--tb-danger)]">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button tone="quiet" disabled={saving} onClick={close}>取消</Button>
+          <Button type="submit" tone="primary" disabled={saving}>保存</Button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
 
 export function WeeklyExerciseBar({
   progress,
@@ -73,7 +130,7 @@ export function WeeklyExerciseBar({
           />
         </div>
         <span data-weekly-total-note className={'text-[11.5px] leading-snug tabular-nums ' + (progress.totalMinutes >= target ? 'font-medium text-[var(--tb-success)]' : 'text-[var(--tb-muted)]')}>
-          {progress.totalMinutes >= target ? '已达标' : `还差 ${progress.remainingMinutes} 分钟达标`}
+          {progress.totalMinutes >= target ? '已达标' : '本周累计'}
         </span>
       </div>
     </div>
@@ -81,7 +138,7 @@ export function WeeklyExerciseBar({
 }
 
 export interface DailyCheckinController {
-  saveDraft: (ensureRecord?: boolean) => Promise<boolean>
+  saveDraft: () => Promise<boolean>
 }
 
 const checkinFields = (row?: DailyReflectionCheckin | null) => ({
@@ -100,7 +157,6 @@ export function DailyCheckinCard({
   date,
   toast,
   compact = false,
-  hideFooter = false,
   controllerRef,
 }: {
   state: Snapshot
@@ -108,11 +164,9 @@ export function DailyCheckinCard({
   date: string
   toast?: (text: string) => void
   compact?: boolean
-  hideFooter?: boolean
   controllerRef?: MutableRefObject<DailyCheckinController | null>
 }) {
   const stored = activeCheckinForDate(state.docs.journals.dailyCheckins, date)
-  const [completing, setCompleting] = useState(false)
   const [goalOpen, setGoalOpen] = useState(false)
   const writing = useWritingDraft('checkin:' + date, { stamp: stored?.updatedAt ?? 0, value: checkinFields(stored) }, async patch => {
     const { aerobicText, anaerobicText, exerciseItemsText, ...fields } = patch
@@ -137,7 +191,6 @@ export function DailyCheckinCard({
   }
   const goal = effectiveFitnessGoal(state.docs.rewards)
   const progress = computeUnifiedExerciseProgress(state.docs.journals.dailyCheckins, date, goal.weeklyAerobicMinutes || 150, liveOverride)
-  const isToday = date === state.today
   const completed = isDailyReflectionCompleted(state.docs.journals, date)
 
   const commit = (patch: Partial<ReturnType<typeof checkinFields>>) => {
@@ -166,35 +219,11 @@ export function DailyCheckinCard({
     if (normalized !== writing.value.exerciseItemsText) writing.change({ exerciseItemsText: normalized }, false)
     return writing.flush()
   }
-  const completeToday = async () => {
-    setCompleting(true)
-    try {
-      if (!await flushAerobicInput()) return
-      if (!await flushAnaerobicInput()) return
-      if (!await flushExerciseItemsInput()) return
-      await call('saveDailyCheckin', { dateKey: date, complete: true })
-      toast?.(completed ? '已保存今日反思修改' : '已完成今日反思')
-    } catch { /* The RPC reports explicit completion errors. */ }
-    finally { setCompleting(false) }
-  }
-
-  const snoozeToday = () => {
-    setCompleting(true)
-    void call('snoozeReflection', { minutes: 30 })
-      .then(() => toast?.('已延后 30 分钟提醒（仅限今日）'), () => {})
-      .finally(() => setCompleting(false))
-  }
-
   if (controllerRef) controllerRef.current = {
-    saveDraft: async ensureRecord => {
+    saveDraft: async () => {
       if (!await flushAerobicInput()) return false
       if (!await flushAnaerobicInput()) return false
       if (!await flushExerciseItemsInput()) return false
-      // The unanswered-topics guard also used to persist a blank, unfinished check-in.
-      if (ensureRecord && !writing.source.stamp) {
-        try { await call('saveDailyCheckin', { dateKey: date }) }
-        catch { return false }
-      }
       return true
     },
   }
@@ -211,14 +240,14 @@ export function DailyCheckinCard({
     <section
       {...writing.composition}
       data-daily-checkin={date}
-      aria-label="每日状态与运动记录"
+      data-reflection-status={completed ? 'completed' : 'pending'}
+      aria-label="健康与运动记录"
       className={'grid min-w-0 gap-3 ' + (compact ? 'px-0 py-1' : 'px-5 py-4')}
     >
       <WeeklyExerciseBar progress={progress} compact={compact} onEditGoal={() => setGoalOpen(true)} />
       {goalOpen && (
         <FitnessGoalDialog
           fitnessGoal={state.docs.rewards.fitnessGoal}
-          settledWeeks={state.docs.rewards.settledFitnessWeeks}
           call={call}
           toast={toast}
           close={() => setGoalOpen(false)}
@@ -230,7 +259,7 @@ export function DailyCheckinCard({
         {/* Breath severity */}
         <div className="grid min-w-0 gap-2">
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-            <span className="text-[13px] font-semibold text-[var(--tb-text)]">今天的口气严重程度？</span>
+            <span className="text-[13px] font-semibold text-[var(--tb-text)]">口气程度</span>
             <div className="flex items-center gap-1.5">
               <span
                 data-breath-status={breath === null ? 'unfilled' : String(breath)}
@@ -241,13 +270,12 @@ export function DailyCheckinCard({
                       ? 'bg-[var(--tb-success-surface)] text-[var(--tb-success)]'
                       : 'bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]')}
               >
-                {breath === null ? '未填写' : BREATH_SEVERITY_OPTIONS[breath]!.label}
+                {breath === null ? '未记录' : BREATH_SEVERITY_OPTIONS[breath]!.label}
               </span>
               {breath !== null && (
                 <button
                   type="button"
                   data-breath-clear
-                  disabled={completing}
                   onClick={() => pickBreath(null)}
                   className="cursor-pointer border-0 bg-transparent px-1 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:text-[var(--tb-text)]"
                 >
@@ -256,14 +284,13 @@ export function DailyCheckinCard({
               )}
             </div>
           </div>
-          <div role="group" aria-label="今天的口气严重程度" className="flex flex-wrap gap-1.5">
+          <div role="group" aria-label="口气程度" className="flex flex-wrap gap-1.5">
             {BREATH_SEVERITY_OPTIONS.map(opt => (
               <button
                 key={opt.value}
                 type="button"
                 data-breath-level={opt.value}
                 aria-pressed={breath === opt.value}
-                disabled={completing}
                 className={pillClass(breath === opt.value, opt.value === 0 ? 'success' : 'default')}
                 onClick={() => pickBreath(opt.value)}
               >
@@ -291,7 +318,7 @@ export function DailyCheckinCard({
                       ? 'bg-[var(--tb-success-surface)] text-[var(--tb-success)]'
                       : 'bg-[var(--tb-surface-2)] text-[var(--tb-text)]')}
               >
-                {parsedAerobic === null ? '未填写' : `${parsedAerobic} 分钟`}
+                {parsedAerobic === null ? '未记录' : `${parsedAerobic} 分钟`}
               </span>
             </div>
             <Input
@@ -310,19 +337,18 @@ export function DailyCheckinCard({
               onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void flushAerobicInput() } }}
             />
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-              <Button tone="neutral" data-aerobic-dec disabled={completing} className="!min-h-7 !px-2 !text-[11.5px] tabular-nums" onClick={() => adjustAerobic(-15)}>
+              <Button tone="neutral" data-aerobic-dec className="!min-h-7 !px-2 !text-[11.5px] tabular-nums" onClick={() => adjustAerobic(-15)}>
                 -15
               </Button>
-              <Button tone="neutral" data-aerobic-inc-15 disabled={completing} className="!min-h-7 !px-2 !text-[11.5px] tabular-nums" onClick={() => adjustAerobic(15)}>
+              <Button tone="neutral" data-aerobic-inc-15 className="!min-h-7 !px-2 !text-[11.5px] tabular-nums" onClick={() => adjustAerobic(15)}>
                 +15
               </Button>
-              <Button tone="neutral" data-aerobic-inc-30 disabled={completing} className="!min-h-7 !px-2 !text-[11.5px] tabular-nums" onClick={() => adjustAerobic(30)}>
+              <Button tone="neutral" data-aerobic-inc-30 className="!min-h-7 !px-2 !text-[11.5px] tabular-nums" onClick={() => adjustAerobic(30)}>
                 +30
               </Button>
               <button
                 type="button"
                 data-aerobic-zero
-                disabled={completing}
                 aria-pressed={parsedAerobic === 0}
                 className={pillClass(parsedAerobic === 0)}
                 onClick={() => setAerobicExact(0)}
@@ -333,7 +359,6 @@ export function DailyCheckinCard({
                 <button
                   type="button"
                   data-aerobic-clear
-                  disabled={completing}
                   onClick={() => setAerobicExact(null)}
                   className="cursor-pointer border-0 bg-transparent px-1 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:text-[var(--tb-text)]"
                 >
@@ -361,14 +386,13 @@ export function DailyCheckinCard({
                         : 'bg-[var(--tb-surface-2)] text-[var(--tb-text)]')}
                 >
                   {parsedAnaerobic === null
-                    ? strength === null ? '未填写' : strength ? '已进行' : '未进行'
+                    ? strength === null ? '未记录' : strength ? '已进行' : '未进行'
                     : `${parsedAnaerobic} 分钟`}
                 </span>
                 {parsedAnaerobic !== null && (
                   <button
                     type="button"
                     data-strength-clear
-                    disabled={completing}
                     onClick={() => setAnaerobicExact(null)}
                     className="cursor-pointer border-0 bg-transparent px-1 py-0.5 font-[inherit] text-[11px] text-[var(--tb-subtle)] hover:text-[var(--tb-text)]"
                   >
@@ -393,16 +417,16 @@ export function DailyCheckinCard({
               onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void flushAnaerobicInput() } }}
             />
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-              <Button tone="neutral" data-anaerobic-dec disabled={completing} className="!min-h-7 !px-2 !text-[11.5px] tabular-nums" onClick={() => adjustAnaerobic(-15)}>
+              <Button tone="neutral" data-anaerobic-dec className="!min-h-7 !px-2 !text-[11.5px] tabular-nums" onClick={() => adjustAnaerobic(-15)}>
                 -15
               </Button>
-              <Button tone="neutral" data-anaerobic-inc-15 disabled={completing} className="!min-h-7 !px-2 !text-[11.5px] tabular-nums" onClick={() => adjustAnaerobic(15)}>
+              <Button tone="neutral" data-anaerobic-inc-15 className="!min-h-7 !px-2 !text-[11.5px] tabular-nums" onClick={() => adjustAnaerobic(15)}>
                 +15
               </Button>
-              <Button tone="neutral" data-anaerobic-inc-30 disabled={completing} className="!min-h-7 !px-2 !text-[11.5px] tabular-nums" onClick={() => adjustAnaerobic(30)}>
+              <Button tone="neutral" data-anaerobic-inc-30 className="!min-h-7 !px-2 !text-[11.5px] tabular-nums" onClick={() => adjustAnaerobic(30)}>
                 +30
               </Button>
-              <button type="button" data-anaerobic-zero disabled={completing} aria-pressed={parsedAnaerobic === 0}
+              <button type="button" data-anaerobic-zero aria-pressed={parsedAnaerobic === 0}
                 className={pillClass(parsedAnaerobic === 0)} onClick={() => setAnaerobicExact(0)}>0 分钟</button>
             </div>
           </div>
@@ -410,7 +434,7 @@ export function DailyCheckinCard({
 
         <div className="grid min-w-0 gap-2 border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-3">
           <label htmlFor={`exercise-items-${date}-${compact ? 'c' : 'f'}`} className="text-[13px] font-semibold text-[var(--tb-text)]">
-            今天练的项目
+            运动项目
           </label>
           <Input
             id={`exercise-items-${date}-${compact ? 'c' : 'f'}`}
@@ -425,43 +449,6 @@ export function DailyCheckinCard({
           />
         </div>
 
-        {/* Completion / Snooze action bar */}
-        {isToday && !hideFooter && (
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-2.5">
-            <span
-              data-reflection-status={completed ? 'completed' : 'pending'}
-              className={'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-semibold ' +
-                (completed
-                  ? 'bg-[var(--tb-success-surface)] text-[var(--tb-success)]'
-                  : 'bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]')}
-            >
-              <Icon name={completed ? 'check' : 'clock'} className="size-3.5" />
-              {completed ? '已完成' : '按需记录'}
-            </span>
-            <div className="flex flex-wrap items-center gap-2">
-              {!completed && state.docs.journals.reflectionReminderTime && (
-                <Button
-                  tone="neutral"
-                  data-snooze-reflection
-                  disabled={completing}
-                  className="!min-h-8 !rounded-[8px] !px-3 !text-[12.5px]"
-                  onClick={snoozeToday}
-                >
-                  稍后提醒
-                </Button>
-              )}
-              <Button
-                tone={completed ? 'neutral' : 'primary'}
-                data-complete-reflection
-                disabled={completing}
-                className="!min-h-8 !rounded-[8px] !px-3.5 !text-[12.5px]"
-                onClick={completeToday}
-              >
-                {completed ? '保存修改' : '完成今日反思'}
-              </Button>
-            </div>
-          </div>
-        )}
       </div>
     </section>
   )

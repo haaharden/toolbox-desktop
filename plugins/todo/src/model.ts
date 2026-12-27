@@ -105,7 +105,17 @@ export const memo = timestamped({ content: string, contentAt: nullableInt, archi
 export const planStatuses = ['idea', 'active', 'completed', 'archived'] as const
 export const horizonTypes = ['open', 'month', 'quarter', 'year', 'custom'] as const
 const placement = object({ parentId: nullableString, sortOrder: optional(int32), active: yes, updatedAt: integer })
-export const plan = timestamped({ planGroup: omitUndefined(enumOf('company', 'personal')), title: string, note: text, done: flag, doneAt: nullableInt, parentId: nullableString,
+export const readingRevision = object({ id: string, at: integer, summary: string, detail: text,
+  next: text, links: array(string), restoreOf: nullableString })
+export type ReadingRevision = Decoded<typeof readingRevision>
+export const newestReading = (a: ReadingRevision, b: ReadingRevision) =>
+  b.at - a.at || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
+const readings: Decoder<ReadingRevision[] | undefined> = (v, p, k) => {
+  if (v === undefined) return
+  const rows = unique(readingRevision)(v, p, k)
+  return rows.length ? rows.sort(newestReading) : undefined
+}
+export const plan = timestamped({ readings, planGroup: omitUndefined(enumOf('company', 'personal')), title: string, note: text, done: flag, doneAt: nullableInt, parentId: nullableString,
   nowPlacement: omitUndefined(placement), laterPlacement: omitUndefined(placement),
   movedAt: omitUndefined(integer), contentAt: omitUndefined(integer),
   status: defaultTo(enumOf(...planStatuses), 'active'), horizonType: defaultTo(enumOf(...horizonTypes), 'open'), periodKey: nullableString,
@@ -113,7 +123,7 @@ export const plan = timestamped({ planGroup: omitUndefined(enumOf('company', 'pe
   stage: optional(enumOf('now', 'next', 'later')), weight: optional(enumOf('primary', 'secondary', 'maintenance')), rewardPoints: zero, sortOrder: omitUndefined(integer) })
 export const stageFocus = object({ text, updatedAt: zero, guardrails: array(string) })
 export const thoughtIdea = timestamped({ content: string })
-export const thought = timestamped({ title: string, content: text, contentAt: nullableInt, pinned: flag, ideas: unique(thoughtIdea) })
+export const thought = timestamped({ readings, title: string, content: text, contentAt: nullableInt, pinned: flag, ideas: unique(thoughtIdea) })
 export const moods = ['fulfilled', 'calm', 'happy', 'tired', 'lost'] as const
 export const moodLabels = { fulfilled: '充实', calm: '平静', happy: '开心', tired: '疲惫', lost: '迷茫' }
 export const journal = timestamped({ dateKey: string, title: text, content: text, mood: optional(enumOf(...moods)),
@@ -410,7 +420,19 @@ export function activeIdeas(item: Thought) {
 }
 
 export function thoughtActivity(item: Thought) {
-  return item.ideas.reduce((time, idea) => live(idea) ? Math.max(time, idea.createdAt, idea.updatedAt) : time, item.updatedAt)
+  return item.ideas.reduce((time, idea) => live(idea) ? Math.max(time, idea.createdAt, idea.updatedAt) : time,
+    Math.max(item.updatedAt, item.readings?.[0]?.at ?? 0))
+}
+
+// Include deleted source notes so a stale summary cannot silently replace a correction.
+export function readingVersion(row: Plan | Thought): number {
+  let version = Math.max(row.updatedAt, row.createdAt, row.contentAt ?? 0)
+  for (const revision of row.readings ?? []) version = Math.max(version, revision.at)
+  const ideas = (row as Thought).ideas
+  if (Array.isArray(ideas)) for (const idea of ideas) {
+    version = Math.max(version, idea.createdAt, idea.updatedAt, idea.deletedAt ?? 0)
+  }
+  return version
 }
 export type Journal = Decoded<typeof journal>
 export type ReflectionTopic = Decoded<typeof reflectionTopic>
@@ -455,6 +477,7 @@ export interface Settings {
   weeklyReportNotifiedOn?: string | null
   morningResetDate: string | null
   mutedFocusId?: string
+  taskFocus?: { id: string; todoId: string }
   focusLocal: Decoded<typeof focusLocal>
   focusTracker: Decoded<typeof focusTracker>
   pointsLocal?: Decoded<typeof pointsLocal>
@@ -480,6 +503,7 @@ export const settingsDecoder: Decoder<Settings> = (v, p) => object({ tasksFolded
   reflectionSnoozeDate: nullableString, reflectionSnoozeUntil: nullableInt, weeklyReportNotifiedOn: omitUndefined(nullableString),
   morningResetDate: nullableString,
   mutedFocusId: omitUndefined(focusId),
+  taskFocus: omitUndefined(object({ id: focusId, todoId: string })),
   focusLocal: defaultTo(focusLocal, () => focusLocal({})),
   focusTracker: defaultTo(focusTracker, () => focusTracker({})),
   pointsLocal: omitUndefined(pointsLocal),

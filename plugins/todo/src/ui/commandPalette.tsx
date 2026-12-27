@@ -27,7 +27,7 @@ type PaletteProps = {
     newTodo: () => void
     newPlan: () => void
     newThought: () => void
-    newTopic: () => void
+    openReview: (day: string) => void
     navigate: (page: Domain) => void
     startFocus: () => void
     syncCloud: () => void
@@ -37,38 +37,52 @@ type PaletteProps = {
   }
 }
 
-function collectItems(state: Snapshot, actions: PaletteProps['actions']): PaletteItem[] {
+function searchable(texts: (string | undefined)[]) {
+  const parts = texts.filter((part): part is string => !!part?.trim())
+  return { subtitle: parts[0]?.slice(0, 70).replace(/\s+/g, ' '), searchText: parts.join('\n') }
+}
+
+export function collectItems(state: Snapshot, actions: PaletteProps['actions']): PaletteItem[] {
   const items: PaletteItem[] = [
     { id: 'act:new-todo', group: commands, title: '新建待办', subtitle: '打开添加待办输入框', icon: 'plus', run: actions.newTodo },
     { id: 'act:focus', group: commands, title: '开始专注', subtitle: '启动独立计时器', icon: 'play', run: actions.startFocus },
     ...domains.filter(item => available(item.id, state.settings)).map((item): PaletteItem => ({
-      id: `nav:${item.id}`, group: commands, title: `切换到：${item.title}`, icon: item.id,
-      searchText: 'hint' in item ? item.hint : item.id === 'tasks' ? '待办 今日' : undefined,
+      id: `nav:${item.id}`, group: commands, title: `切换到：${item.title}`, icon: item.id === 'dot' ? 'spark' : item.id,
+      searchText: item.hint,
       run: () => actions.navigate(item.id),
     })),
     { id: 'act:new-plan', group: commands, title: '新建规划', icon: 'plans', run: actions.newPlan },
     { id: 'act:new-thought', group: commands, title: '新建思考', icon: 'thinking', run: actions.newThought },
-    { id: 'act:new-topic', group: commands, title: '新建反思主题', icon: 'reflections', run: actions.newTopic },
     { id: 'act:sync', group: commands, title: '打开云同步设置', subtitle: 'Google Drive', icon: 'sync', run: actions.syncCloud },
   ]
-  const rows = state.docs.todos.todos.filter(row => live(row) && !row.done)
+  const rows = state.docs.todos.todos.filter(live)
   for (const row of rows) {
     items.push({ id: 'todo:' + row.id, group: '待办', title: row.text.split('\n')[0] ?? row.text,
-      subtitle: taskDay(row) ?? undefined, icon: 'tasks',
+      subtitle: [row.done && '已完成', taskDay(row)].filter(Boolean).join(' · '), searchText: row.text + '\n' + row.nextStep, icon: 'tasks',
       run: () => actions.openTodo(row.id) })
   }
-  for (const row of state.docs.todos.plans.filter(row => live(row) && row.status !== 'archived')) {
-    items.push({ id: 'plan:' + row.id, group: '规划', title: row.title, subtitle: row.note.split('\n')[0] || undefined,
+  for (const row of state.docs.todos.plans.filter(live)) {
+    const current = row.readings?.[0]
+    items.push({ id: 'plan:' + row.id, group: '规划', title: row.title,
+      ...searchable([current?.summary, current?.detail, current?.next, row.note, ...row.milestones.map(item => item.title)]),
       icon: 'plans', run: () => actions.openPlan(row.id) })
   }
-  for (const row of state.docs.thoughts.thoughts.filter(live)) {
-    const texts = [...activeIdeas(row).map(idea => idea.content), row.content]
+  if (available('thinking', state.settings)) for (const row of state.docs.thoughts.thoughts.filter(live)) {
+    const current = row.readings?.[0]
     items.push({ id: 'thought:' + row.id, group: '思考', title: row.title,
-      subtitle: texts[0]?.slice(0, 60).replace(/\s+/g, ' ') || undefined, searchText: texts.join('\n'),
+      ...searchable([current?.summary, current?.detail, current?.next, ...activeIdeas(row).map(idea => idea.content), row.content]),
       icon: 'thinking', run: () => actions.openThought(row.id) })
   }
-  return items.filter(item => (item.id !== 'act:new-thought' || available('thinking', state.settings))
-    && (item.id !== 'act:new-topic' || available('reflections', state.settings)))
+  if (available('thinking', state.settings)) for (const row of state.docs.todos.memos.filter(item => live(item) && !item.archived)) {
+    items.push({ id: 'memo:' + row.id, group: '思考', title: row.content.split('\n')[0] || '随记',
+      subtitle: '随记', searchText: row.content, icon: 'thinking', run: () => actions.openThought('memo:' + row.id) })
+  }
+  if (available('reflections', state.settings)) for (const row of state.docs.journals.entries.filter(live)) {
+    items.push({ id: 'review:' + row.id, group: '回顾', title: row.title || row.dateKey,
+      ...searchable([row.content, row.tomorrowOneThing, row.dateKey]), icon: 'reflections',
+      run: () => actions.openReview(row.dateKey) })
+  }
+  return items.filter(item => item.id !== 'act:new-thought' || available('thinking', state.settings))
 }
 
 const normalize = (value: string) => value.trim().normalize('NFKC').toLowerCase()
@@ -78,7 +92,7 @@ function matchRank(item: PaletteItem, query: string, tokens: string[]) {
   if (title === query) return 0
   if (title.startsWith(query)) return 1
   if (tokens.every(token => title.includes(token))) return 2
-  const haystack = normalize(`${item.title} ${item.searchText ?? item.subtitle ?? ''} ${item.group}`)
+  const haystack = normalize(`${item.title} ${item.searchText ?? ''} ${item.subtitle ?? ''} ${item.group}`)
   return tokens.every(token => haystack.includes(token)) ? 3 : -1
 }
 
@@ -163,10 +177,10 @@ function PaletteDialog({ state, onClose, actions }: Omit<PaletteProps, 'open'>) 
     <div className="flex max-h-[min(72vh,540px)] w-[min(38rem,100%)] flex-col overflow-hidden rounded-[var(--tb-radius-lg)] border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface-elevated)] shadow-[var(--tb-shadow-lg)]">
       <div className="flex min-w-0 items-center gap-3 border-0 border-b border-solid border-[var(--tb-border)] px-4 py-3">
         <Icon name="search" className="size-4 text-[var(--tb-warm)]" />
-        <input ref={inputRef} type="text" role="combobox" aria-label="搜索待办、规划、思考或命令" aria-autocomplete="list" aria-expanded="true"
+        <input ref={inputRef} type="text" role="combobox" aria-label="搜索待办、规划、思考、回顾或命令" aria-autocomplete="list" aria-expanded="true"
           aria-controls={listId} aria-activedescendant={currentIndex >= 0 ? optionId(currentIndex) : undefined} value={query}
           onChange={e => { setQuery(e.target.value); setActiveIndex(0); if (resultsRef.current) resultsRef.current.scrollTop = 0 }}
-          placeholder="搜索待办、规划、思考或快捷命令…"
+          placeholder="搜索待办、规划、思考、回顾或快捷命令…"
           className="min-w-0 flex-1 rounded-[6px] border-0 bg-transparent p-0.5 font-[inherit] text-[15px] text-[var(--tb-text)] placeholder:text-[var(--tb-subtle)] focus:outline-none" />
         <button type="button" ref={closeRef} onClick={dismiss} aria-label="关闭命令搜索" title="关闭命令搜索 (Esc)"
           className={quietControl + ' rounded-[6px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] !px-2 !py-0.5 font-[family-name:var(--tb-mono)] !text-[11px]'}>

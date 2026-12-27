@@ -14,8 +14,14 @@
 ## 模块边界
 
 - **Windows 宿主**：窗口、热键、通知、DPAPI 凭据、插件生命周期、IPC、同步调度与更新。待办插件通过 `CloudAdapter` 提供 `todo`、`habits`、`meals`、`diet`、`articles`、`symptoms`、`focus` 的快照、合并、校验和提交，各分组按需提供可读明细。餐照和文章在本机等待 Dot 读取，旧 Webhook 地址保留在加密存储中，客户端已停止读取和调用。独立可选的 [专注与数字健康](focus.md) 按绝对时间结算，使用独立的增量拉取周期，不导出可读明细。
-- **Android 宿主**：通过 `ServiceLoader` 发现静态链接的插件（`:plugins:todo`、`:plugins:zai`）并按需激活；待办插件通过 `CloudScope` 接入相同三组云同步，跨模块调用通过 `PluginActionBus` 与平台桥接完成。
+- **Android 宿主**通过 `ServiceLoader` 发现静态链接的 `:plugins:todo` 并按需激活。待办插件通过 `CloudScope` 接入相同的七个可选分组，跨模块调用通过 `PluginActionBus` 与平台桥接完成。
 - **云同步分层**：Windows `Cloud` / Android `GoogleCloud` 负责授权与调度，`Replica` 负责本机快照、历史（每组最多 20 份）与合并，`Drive` 负责私人 `Toolbox` 目录定位、访问校验与传输。
+
+## Dot 与整理历史
+
+[云端收件箱](dot.md)与 Windows 本机接口分别开启。云端请求在对应分组同步时处理。`todo`（待办与规划）包含待办、规划、思考与旧积分流水，`habits`（习惯与回顾）包含习惯和日记。选择分组不会自动启用 Dot。
+
+规划和思考把整理稿作为 `readings` 保存在原条目内。修改或恢复前核对明细中的 `readingVersion`。恢复历史稿或切回原文会追加一条记录，不重写原文，不删除其他版本，也不修改已关联的待办。
 
 ## 同步流程
 

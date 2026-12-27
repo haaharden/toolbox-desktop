@@ -2,27 +2,27 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
 import type { PluginUIProps } from '@toolbox/sdk'
 import { Button, Card } from '@toolbox/ui'
-import { live } from '../model'
+import { live, planDone } from '../model'
 import type { Snapshot } from '../model'
 import { Articles } from '../articles/ui'
 import { Meals } from '../meals/ui'
-import { LocalScore } from './Balance'
 import { CommandPalette } from './commandPalette'
 import { DotConnection } from './DotConnection'
-import { DragGrip, DropLine, useSortableList } from './dnd'
+import { DropLine, useSortableList } from './dnd'
 import { FocusPage } from './focusPage'
-import { Points, Thinking } from './domains'
+import { Thinking } from './domains'
+import { Points } from './pointsHistory'
 import { PlanDrawer, TodoDrawer } from './drawer'
 import { Edit } from './editors'
 import { Icon } from './icons'
-import { ModeSwitch, type Mode } from './ModeSwitch'
-import { available, domains, moreDomains, primaryDomain, primaryDomains, type Domain } from './navigation'
+import { PrivacyToggle, type Mode } from './ModeSwitch'
+import { available, domainOrder, domains, primaryDomains, type Domain, type PrimaryDomain } from './navigation'
 import { Plans } from './plans'
 import { hiddenIds, visibleState } from '../contracts/visibility'
 import { WritingSession } from './writing'
 import { useIdeaDrafts } from './thoughtIdeas'
 import { Reflections } from './reflections'
-import { dividers, errorText, listCard } from './shared'
+import { errorText } from './shared'
 import type { Call, DrawerTarget, Editor } from './shared'
 import { taskRange } from '../domain/taskSchedule'
 import { Tasks } from './tasks'
@@ -35,22 +35,12 @@ const SIDEBAR_MAX = 248
 const SIDEBAR_COLLAPSED_KEY = 'toolbox.todo.sidebarCollapsed'
 const DOMAIN_ORDER_KEY = 'toolbox.todo.domainOrder'
 
-function readDomainOrder(): Domain[] {
-  const allIds = domains.map(d => d.id)
-  try {
-    const raw = localStorage.getItem(DOMAIN_ORDER_KEY)
-    if (!raw) return allIds
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return allIds
-    const valid = parsed.filter((id): id is Domain => typeof id === 'string' && allIds.includes(id as Domain))
-    const missing = allIds.filter(id => !valid.includes(id))
-    return [...new Set([...valid, ...missing])]
-  } catch {
-    return allIds
-  }
+function readDomainOrder() {
+  try { return domainOrder(JSON.parse(localStorage.getItem(DOMAIN_ORDER_KEY) ?? 'null')) }
+  catch { return domainOrder() }
 }
 
-function writeDomainOrder(order: Domain[]) {
+function writeDomainOrder(order: PrimaryDomain[]) {
   try { localStorage.setItem(DOMAIN_ORDER_KEY, JSON.stringify(order)) }
   catch { /* ignore storage restrictions */ }
 }
@@ -92,40 +82,6 @@ function isEditableTarget(target: EventTarget | null) {
 
 const railControl = 'flex min-h-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent p-0 font-[inherit] text-[13px] text-[var(--tb-muted)] transition-colors hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] disabled:cursor-default disabled:opacity-45'
 
-function More({ state, choose, call, toast }: { state: Snapshot; choose: (id: Domain) => void; call: Call; toast: (text: string) => void }) {
-  const { settings } = state
-  // Keep the old sidebar order, including tools hidden in the current mode.
-  const [order, setOrder] = useState(readDomainOrder)
-  const sortable = useSortableList('more:domains', order, nextIds => {
-    const next = nextIds as Domain[]
-    setOrder(next)
-    writeDomainOrder(next)
-  })
-  return <nav data-more-view aria-label="更多工具" className="mx-auto grid max-w-[720px] gap-3">
-    <h2 className="m-0 text-[16px] font-semibold text-[var(--tb-text)]">更多</h2>
-    <div className={listCard + ' ' + dividers}>
-      {order.map(id => {
-        const item = moreDomains.find(entry => entry.id === id)
-        if (!item || !available(id, settings)) return null
-        return <div key={id} className={'group/row relative min-w-0 ' + (sortable.isDragging(id) ? 'opacity-45' : '')} {...sortable.itemProps(id)}>
-          <DragGrip />
-          <DropLine position={sortable.dropPosition(id)} />
-          <button type="button" data-domain={id} title={item.title + '（可上下拖动排序）'} onClick={() => choose(id)}
-            className="flex min-h-12 w-full min-w-0 cursor-pointer items-center gap-3 border-0 bg-transparent py-2 pr-4 pl-6 text-left font-[inherit] text-[14px] text-[var(--tb-text)] hover:bg-[var(--tb-row-hover)] focus-visible:-outline-offset-2">
-            <Icon name={id} className="size-4 text-[var(--tb-muted)]" />
-            <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
-              <span className="font-medium">{item.title}</span>
-              <span className="text-[12.5px] text-[var(--tb-muted)]">{item.hint}</span>
-            </span>
-            <Icon name="chevron" className="size-3.5 text-[var(--tb-subtle)]" />
-          </button>
-        </div>
-      })}
-    </div>
-    <DotConnection {...{ state, call, toast }} />
-  </nav>
-}
-
 function WorkspaceNav({
   state, domain, choose, onManualSync, onOpenPalette, mode, pending, onMode,
   sidebarWidth, collapsed, onToggleCollapsed, dragging, onResizeStart, onResizeReset, onResizeStep,
@@ -146,6 +102,17 @@ function WorkspaceNav({
   onResizeReset: () => void
   onResizeStep: (delta: number) => void
 }) {
+  const docs = state?.docs
+  const counts = useMemo<Partial<Record<PrimaryDomain, number>>>(() => !docs ? {} : ({
+    tasks: docs.todos.todos.filter(item => live(item) && !item.done).length,
+    plans: docs.todos.plans.filter(item => live(item) && !planDone(item) && item.status !== 'archived' && item.stage).length,
+  }), [docs])
+  const [order, setOrder] = useState(readDomainOrder)
+  const sortable = useSortableList('sidebar:domains', order, ids => {
+    const next = domainOrder(ids)
+    setOrder(next)
+    writeDomainOrder(next)
+  })
   const sidebarStyle = { '--todo-sidebar-w': `${collapsed ? 52 : sidebarWidth}px` } as CSSProperties
   const railLabel = collapsed ? ' min-[840px]:sr-only' : ''
   const footerControl = railControl + ' gap-2 px-2 text-[12px] min-[840px]:min-h-9 min-[840px]:gap-3 min-[840px]:text-[13px] ' +
@@ -171,11 +138,16 @@ function WorkspaceNav({
       </button>
     </div>
 
-    {state && <ModeSwitch mode={mode} pending={pending} collapsed={collapsed} change={onMode} />}
+    {state && <PrivacyToggle mode={mode} pending={pending} collapsed={collapsed} change={onMode} />}
     <nav aria-label="待办主导航" className="order-last col-span-full grid w-full min-w-0 auto-cols-fr grid-flow-col gap-0.5 min-[840px]:order-none min-[840px]:min-h-0 min-[840px]:grid-flow-row min-[840px]:overflow-y-auto min-[840px]:[scrollbar-width:none]">
-      {primaryDomains.filter(item => available(item.id, state?.settings)).map(({ id, title }) => {
-        const active = id === primaryDomain(domain)
-        return <button key={id} data-domain={id} aria-label={title} title={title} aria-current={active ? 'page' : undefined} type="button"
+      {order.map(id => {
+        const item = primaryDomains.find(page => page.id === id)
+        if (!item || !available(id, state?.settings)) return null
+        const { title } = item
+        const active = id === domain || (id === 'reflections' && domain === 'points')
+        return <div key={id} className={'relative min-w-0 ' + (sortable.isDragging(id) ? 'opacity-45' : '')} {...sortable.itemProps(id)}>
+          <DropLine position={sortable.dropPosition(id)} />
+          <button data-domain={id} aria-label={title} title={title + '（可拖动排序）'} aria-current={active ? 'page' : undefined} type="button"
             className={'flex min-h-8 w-full min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-[9px] border-0 px-1 font-[inherit] text-[12.5px] transition-colors motion-reduce:transition-none focus-visible:outline-offset-[-2px] min-[840px]:min-h-[37px] min-[840px]:text-[13.5px] ' +
               (collapsed ? 'min-[840px]:mx-auto min-[840px]:w-9 ' : 'min-[840px]:justify-start min-[840px]:gap-3 min-[840px]:px-3 ') +
               (active
@@ -184,11 +156,17 @@ function WorkspaceNav({
             onClick={() => choose(id)}>
             <Icon name={id} className={'size-4 max-[540px]:hidden ' + (active ? 'text-[var(--tb-warm)]' : '')} />
             <span className={'truncate' + railLabel}>{title}</span>
+            {!!counts[id] && !collapsed && <span className="ml-auto hidden text-[12px] leading-none font-normal text-[var(--tb-muted)] tabular-nums min-[840px]:inline" aria-hidden="true">{counts[id]}</span>}
           </button>
+        </div>
       })}
     </nav>
 
     <div className="flex shrink-0 items-center gap-0.5 min-[840px]:mt-auto min-[840px]:flex-col">
+      <button type="button" data-domain="dot" aria-label="Dot" title="Dot 最近更新与连接" aria-current={domain === 'dot' ? 'page' : undefined}
+        disabled={!state} onClick={() => choose('dot')} className={footerControl + (domain === 'dot' ? ' !bg-[var(--tb-warm-surface)] !text-[var(--tb-warm)]' : '')}>
+        <Icon name="spark" className="size-4" /><span className={railLabel}>Dot</span>
+      </button>
       <button type="button" aria-label="云同步" title="Google Drive 同步设置" disabled={!state} onClick={onManualSync} className={footerControl}>
         <Icon name="cloud" className="size-4" /><span className={'max-[410px]:sr-only' + railLabel}>云同步</span>
       </button>
@@ -243,6 +221,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
   const ideaDrafts = useIdeaDrafts()
   const [photoRequest, openPhotos] = useState<string>()
   const handledPhoto = useCallback(() => openPhotos(undefined), [])
+  const [requestedDay, setRequestedDay] = useState<string>()
   const [reflectionFocusTick, setReflectionFocusTick] = useState(0)
   const [editor, setEditor] = useState<Editor>()
   const [drawer, setDrawer] = useState<DrawerTarget | null>(null)
@@ -323,11 +302,8 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
     })
   }, [state?.settings])
 
-  const pendingScoreWrites = useRef(0)
-  const scoreRevision = useRef(-1)
   const receive = useCallback((value: unknown) => {
     const next = value as Snapshot
-    if (pendingScoreWrites.current) scoreRevision.current = next.revision
     setState(previous => !previous || next.revision > previous.revision ? next : previous)
     setError('')
   }, [])
@@ -354,6 +330,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
     setPaletteOpen(false)
     setPlanSelected('')
     setThoughtSelected('')
+    setRequestedDay(undefined)
     setDomain(current => available(current, state?.settings) ? current : 'tasks')
     setDraft(drafts.current.get(mode)?.text ?? '')
     setQuickReminder(drafts.current.get(mode)?.reminder)
@@ -382,6 +359,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
 
   const navigate = useCallback((next: Domain) => {
     closeDrawer()
+    if (next === 'reflections') setRequestedDay(undefined)
     if (next === 'tasks') {
       setRange('today')
       scrollByDomain.current.tasks = 0
@@ -399,7 +377,10 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
       setPaletteOpen(false)
       choose(target.domain as Domain)
       if (target.domain === 'meals' && typeof target.photoKey === 'string') openPhotos(target.photoKey)
-      if (target.domain === 'reflections') setReflectionFocusTick(v => v + 1)
+      if (target.domain === 'reflections') {
+        setRequestedDay(undefined)
+        setReflectionFocusTick(v => v + 1)
+      }
     }
     if (target.range === 'today' || target.range === 'week' || target.range === 'future') {
       setRange(target.range)
@@ -434,16 +415,11 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
 
   const call = useCallback<Call>((method, payload, feedback) => {
     const request = invoke(method, payload)
-    if (['earn', 'revoke', 'redeem', 'adjustPoints', 'toggleTodo', 'undoTodo'].includes(method)) {
-      // The service publishes before resolving. Tie feedback to that revision
-      // even if React batches it, and close the gate on either outcome.
-      pendingScoreWrites.current++
-      const finish = () => { pendingScoreWrites.current-- }
-      void request.then(finish, finish)
-    }
-    if (method === 'saveThought' && payload && typeof payload === 'object' && !('id' in payload && payload.id)) {
+    if ((method === 'saveThought' || method === 'savePlan') && payload && typeof payload === 'object' && !('id' in payload && payload.id)) {
       void request.then(result => {
-        if (result && typeof result === 'object' && 'id' in result && typeof result.id === 'string') setThoughtSelected(result.id)
+        if (!result || typeof result !== 'object' || !('id' in result) || typeof result.id !== 'string') return
+        if (method === 'savePlan') setPlanSelected(result.id)
+        else setThoughtSelected(result.id)
       }, () => {})
     }
     if (method === 'movePlan' || method === 'undoPlanMove') {
@@ -519,7 +495,12 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
     newTodo: focusQuickCapture,
     newPlan: () => { closeDrawer(); choose('plans'); setEditor({ type: 'plan' }) },
     newThought: () => { closeDrawer(); choose('thinking'); setEditor({ type: 'thought' }) },
-    newTopic: () => { closeDrawer(); choose('reflections'); setEditor({ type: 'topic' }) },
+    openReview: (day: string) => {
+      closeDrawer()
+      setRequestedDay(day)
+      setReflectionFocusTick(tick => tick + 1)
+      choose('reflections')
+    },
     navigate,
     startFocus: () => {
       closeDrawer()
@@ -539,9 +520,9 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
     openPlan: (id: string) => {
       const row = state?.docs.todos.plans.find(item => item.id === id && live(item))
       if (!row) return
+      closeDrawer()
       setPlanSelected(row.id)
       choose('plans')
-      setDrawer({ kind: 'plan', id })
     },
     openThought: (id: string) => { closeDrawer(); choose('thinking'); setThoughtSelected(id) },
   }), [state, choose, navigate, closeDrawer, focusQuickCapture, onManualSync])
@@ -552,7 +533,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
     // Assistive activation may invoke click without moving focus first.
     rootRef.current?.querySelector<HTMLFormElement>('[data-focus-form]')?.requestSubmit()
     const dirty = Array.from(rootRef.current?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input,textarea') ?? [])
-      .some(el => !el.hasAttribute('data-focus-editor') && el.type !== 'checkbox' && el.type !== 'hidden' && el.getAttribute('aria-label') !== '添加待办' &&
+      .some(el => !el.readOnly && !el.hasAttribute('data-focus-editor') && el.type !== 'checkbox' && el.type !== 'hidden' && el.getAttribute('aria-label') !== '添加待办' &&
         (el.value !== el.defaultValue || (el.value && (el.type === 'textarea' || el.type === 'text'))))
     if (dirty && !window.confirm('切换会关闭当前编辑。放弃未保存的输入并切换？')) return
     drafts.current.set(mode, { text: draft, reminder: quickReminder })
@@ -583,13 +564,12 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
 
   return <div ref={rootRef} className={'flex h-full min-h-full min-w-0 flex-col overflow-hidden bg-[var(--tb-bg)] font-[family-name:var(--tb-font)] min-[840px]:flex-row' + (dragging ? ' select-none cursor-col-resize' : '')} data-desk-todo>
     <WorkspaceNav {...{
-      state, domain, choose: navigate, mode: switching ?? confirmed, pending: !unsavedMode && switching !== undefined && switching !== confirmed,
+      state, domain, choose: navigate, mode, pending: !unsavedMode && switching !== undefined,
       onMode, onManualSync, sidebarWidth, collapsed, onToggleCollapsed, dragging,
       onResizeStart, onResizeReset, onResizeStep,
     }} onOpenPalette={() => setPaletteOpen(true)} />
 
     <WritingSession.Provider value={writing}>
-    <LocalScore value={pendingScoreWrites.current > 0 || scoreRevision.current === state?.revision}>
     <section key={mode} ref={workspace} data-todo-workspace={domain}
       onScroll={event => { scrollByDomain.current[domain] = event.currentTarget.scrollTop }}
       className="@container/workspace min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto scroll-smooth bg-[var(--tb-bg)] px-4 py-3.5 motion-reduce:scroll-auto min-[840px]:px-6 min-[840px]:py-4.5 min-[1200px]:px-8">
@@ -605,25 +585,23 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
         </Button>
       </Card>}
       {!error && !state && <p role="status" className="text-sm text-[var(--tb-muted)]">正在读取待办…</p>}
-      {state && domain === 'more' && <More {...{ state, call, toast }} choose={navigate} />}
+      {state && domain === 'dot' && <DotConnection {...{ state, call, toast }} openPlan={paletteActions.openPlan} openThought={paletteActions.openThought} />}
       {state && domain === 'tasks' && <Tasks {...{ state, call, input, toast, draft, range, focusRequest }} open={setEditor} openDrawer={setDrawer}
         onRange={setRange} onDraft={setDraft} selection={quickReminder} onReminder={setQuickReminder}
         openPlans={() => navigate('plans')} />}
       {state && domain === 'focus' && <FocusPage {...{ state, call, toast }} />}
-      {state && domain === 'plans' && <Plans {...{ state, call, toast }} hideFocus={confirmed === 'work'} selected={planSelected} onSelect={setPlanSelected} open={setEditor} openDrawer={setDrawer} />}
+      {state && domain === 'plans' && <Plans {...{ state, call, toast }} hideFocus={mode === 'work'} selected={planSelected} onSelect={setPlanSelected} open={setEditor} openDrawer={setDrawer} />}
       {domain === 'plans' && moveNotice && !drawer && !editor && !paletteOpen &&
         <div role="status" className="pointer-events-none fixed bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-elevated)] px-3 py-1.5 text-[12px] text-[var(--tb-muted)] shadow-[var(--tb-shadow-sm)]">
           {moveNotice.message}
         </div>}
-      {state && domain === 'meals' && <Meals dotEnabled={state.settings.dotEnabled !== false} request={photoRequest} onHandled={handledPhoto} invoke={invoke} onEvent={onEvent} toast={toast}
-        mealReward={state.docs.rewards.mealReward} call={state.docs.rewards.pointsRules?.autoSince ? call : undefined} />}
-      {state && domain === 'reflections' && <Reflections {...{ state, call, toast }} focusTodayTick={reflectionFocusTick} open={setEditor} openThinking={() => choose('thinking')} />}
+      {state && domain === 'meals' && <Meals dotEnabled={state.settings.dotEnabled !== false} request={photoRequest} onHandled={handledPhoto} invoke={invoke} onEvent={onEvent} toast={toast} />}
+      {state && domain === 'reflections' && <Reflections {...{ state, call, toast }} focusTodayTick={reflectionFocusTick} requestedDay={requestedDay} openPoints={() => navigate('points')} open={setEditor} openThinking={() => choose('thinking')} />}
       {state && domain === 'thinking' && <Thinking {...{ state, call, toast, ideaDrafts }} open={setEditor} selected={thoughtSelected} onSelect={setThoughtSelected} />}
       {state && domain === 'articles' && <Articles dotEnabled={state.settings.dotEnabled !== false} invoke={invoke} onEvent={onEvent} toast={toast} />}
-      {state && domain === 'points' && <Points {...{ state, call, toast }} open={setEditor} />}
+      {state && domain === 'points' && <Points {...{ state, call, toast }} open={setEditor} onBack={() => navigate('reflections')} />}
       </div>
     </section>
-    </LocalScore>
     </WritingSession.Provider>
 
     {state && drawer?.kind === 'todo' && <TodoDrawer key={'todo:' + drawer.id} todoId={drawer.id} state={state} call={call}
@@ -634,7 +612,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
     {state && <CommandPalette open={paletteOpen} state={state} onClose={() => setPaletteOpen(false)} actions={paletteActions} />}
 
     {/* Modal Dialogs for Creation & Settings */}
-    {editor && state && !(mode === 'work' && ['adjustPoints', 'rule', 'reward'].includes(editor.type)) && <Edit key={[editor.type, editor.id, editor.parent, editor.date].join(':')}
+    {editor && state && <Edit key={[editor.type, editor.id, editor.parent, editor.date].join(':')}
       {...{ editor, state, call, toast }} close={closeEditor} />}
   </div>
 }

@@ -1,582 +1,242 @@
-import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { Button, Checkbox, Dialog, Input, Strike } from '@toolbox/ui'
-import { live, planDone } from '../model'
-import type { Plan, Snapshot } from '../model'
-import { personalPlans, type PlanGroup } from '../contracts/visibility'
-import type { PlanMove } from '../contracts/planMoves'
-import { settle, sortByOrder } from './dnd'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Button, ConfirmDialog } from '@toolbox/ui'
+import { personalPlans } from '../contracts/visibility'
+import { findPlanStep, planLibrary, planShelf, planText, type PlanShelf } from '../domain/planReading'
+import { live, planDone, type Plan, type Snapshot } from '../model'
 import { Icon } from './icons'
-import { PlanDrag } from './PlanDrag'
-import { branchKey, columnFor, futureRootGroup, indexColumn, otherStage, periodLabel, type Columns, type PlanColumn } from './planColumns'
-import type { StageId } from './planTree'
-import { PointBadge } from './shared'
-import type { OpenDrawer, ViewProps } from './shared'
+import { MarkdownPreview, ReadingControls, readingSource } from './reading'
+import { dividers, localDateTime, muted, type Call, type OpenDrawer, type ViewProps } from './shared'
 
-type InlineTarget = { mode: 'plan' | 'subtheme' | 'theme'; stage: StageId; parentId: string | null; group: PlanGroup }
-type StageFocus = Snapshot['docs']['todos']['stageFocus']
-const smallAction = 'cursor-pointer rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 font-[inherit] text-[11.5px] text-[var(--tb-muted)] hover:text-[var(--tb-warm)]'
-const tools = 'pointer-events-none absolute right-0 z-10 inline-flex items-center rounded-[6px] bg-[var(--tb-bg)] opacity-0 transition-opacity duration-150 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100'
-const tool = 'grid size-[22px] shrink-0 cursor-pointer place-items-center rounded-[5px] border-0 bg-transparent p-0 text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-warm)]'
-const titleStyle = 'min-w-0 cursor-pointer rounded-[4px] border-0 bg-transparent p-0 text-left font-[inherit] text-[var(--tb-text)]/90 transition-colors duration-150 group-hover/row:text-[var(--tb-text)] aria-[current=true]:bg-[var(--tb-warm-surface)] aria-[current=true]:text-[var(--tb-warm)]'
+const labels = { now: '在做', later: '以后', ended: '已结束' }
+const others = { now: '其他正在推进的事', later: '其他留待以后的事', ended: '其他已结束的事' }
+const empty = { now: '还没有正在推进的规划', later: '暂时没有留待以后的规划', ended: '还没有结束的规划' }
+const action = 'inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md border-0 bg-transparent p-0 font-[inherit] text-left text-[var(--tb-muted)] hover:text-[var(--ink)]'
+const disclosure = 'w-fit cursor-pointer text-[13px] leading-7 text-[var(--tb-muted)] hover:text-[var(--ink)]'
+const label = 'm-0 mb-1.5 text-[13px] font-medium text-[var(--tb-muted)]'
+const quiet = '!min-h-7 !px-2 !text-[13px]'
+type Library = ReturnType<typeof planLibrary>
+type Props = ViewProps & { hideFocus?: boolean; selected: string; onSelect: (id: string) => void; openDrawer: OpenDrawer }
 
-const PLAN_COLORS = ['terracotta', 'amber', 'indigo', 'pine', 'rose', 'slate'] as const
-
-const planColorVar: Record<string, string> = {
-  pine: 'var(--tb-plan-pine)',
-  terracotta: 'var(--tb-plan-terracotta)',
-  amber: 'var(--tb-plan-amber)',
-  slate: 'var(--tb-plan-slate)',
-  indigo: 'var(--tb-plan-indigo)',
-  rose: 'var(--tb-plan-rose)',
-}
-
-function ColorSwatchPopover({ current, onPick }: { current: string; onPick: (next: string) => void }) {
-  return <div
-    data-plan-tools className="inline-flex items-center gap-1.5 rounded-full border border-solid border-[var(--tb-border-strong)] bg-[var(--tb-surface-elevated)] px-2 py-1 shadow-[var(--tb-shadow-sm)]"
-    onClick={e => e.stopPropagation()}>
-    {PLAN_COLORS.map(c => <button key={c} type="button" aria-label={'切换颜色 ' + c}
-      onClick={() => onPick(c)}
-      className={'size-3 cursor-pointer rounded-full border transition-transform hover:scale-115 ' +
-        (current === c ? 'border-[var(--tb-text)] scale-115' : 'border-transparent')}
-      style={{ backgroundColor: planColorVar[c] }} />)}
+function Mainline({ focus, call }: { focus: Snapshot['docs']['todos']['stageFocus']; call: Call }) {
+  const [draft, setDraft] = useState<string>()
+  const saving = useRef(false)
+  const save = () => {
+    if (draft === undefined || saving.current) return
+    if (draft.trim() === focus.text.trim()) { setDraft(undefined); return }
+    saving.current = true
+    void call('saveFocus', { text: draft.trim() }).then(() => setDraft(undefined), () => {})
+      .finally(() => { saving.current = false })
+  }
+  return <div data-period-focus="now" className="mb-5 text-[13px]">
+    {draft === undefined ? <button type="button" className={action + ' group !items-baseline !gap-3'} onClick={() => setDraft(focus.text)}>
+      <span className="shrink-0 font-semibold text-[var(--ink)]">本周主线</span>
+      <span className="min-w-0 whitespace-pre-wrap text-[14px] leading-6">{focus.text || '写下一件最重要的事'}</span>
+      <Icon name="edit" className="size-3 opacity-0 group-hover:opacity-100 group-focus:opacity-100" />
+    </button> :
+    <form data-focus-form="now" onSubmit={e => { e.preventDefault(); save() }}>
+      <textarea data-focus-editor="now" aria-label="编辑本周主线" autoFocus rows={2} value={draft}
+        className="box-border block w-full resize-y rounded-lg border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] p-2 font-[inherit] text-[var(--tb-text)]"
+        onChange={e => setDraft(e.currentTarget.value)} onBlur={save} onKeyDown={e => {
+          if (e.nativeEvent.isComposing) return
+          if (e.key === 'Escape') { e.preventDefault(); setDraft(undefined) }
+          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save() }
+        }} />
+    </form>}
   </div>
 }
 
-function InlineQuickAdd({ placeholder, badge, onCommit, onCancel }: {
-  placeholder: string
-  badge?: string
-  onCommit: (title: string) => void
-  onCancel: () => void
+function PlanActions({ item, state, call, openDrawer, onSelect, branches }: {
+  item: Plan; state: Snapshot; call: Call; openDrawer: OpenDrawer; onSelect: (id: string) => void; branches: boolean
 }) {
-  const [value, setValue] = useState('')
-  const submitted = useRef(false)
-  const submit = () => {
-    if (submitted.current) return
-    submitted.current = true
-    const clean = value.trim()
-    if (clean) onCommit(clean)
-    else onCancel()
+  const [pending, setPending] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+  const ended = planShelf(item) === 'ended'
+  const moving = planShelf(item) === 'later'
+  const next = moving ? 'now' : 'later'
+  const run = (method: string, patch: object) => {
+    if (pending) return
+    onSelect(item.id)
+    setPending(true)
+    void call(method, { id: item.id, ...patch }).catch(() => {}).finally(() => { setPending(false); setConfirm(false) })
   }
-  return <div className="@container/quick my-1 flex min-w-0 items-center gap-2 rounded-[7px] border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-surface-2)] px-2.5 py-1.5">
-    {badge && <span className="hidden shrink-0 rounded-full bg-[var(--tb-warm-surface)] px-1.5 py-[1px] text-[10px] font-semibold text-[var(--tb-warm)] @min-[165px]/quick:block">{badge}</span>}
-    <input autoFocus value={value} placeholder={placeholder}
-      onChange={e => setValue(e.currentTarget.value)}
-      onBlur={submit}
-      onKeyDown={e => {
-        if (e.nativeEvent.isComposing) return
-        if (e.key === 'Enter') { e.preventDefault(); submit() }
-        else if (e.key === 'Escape') { e.preventDefault(); submitted.current = true; onCancel() }
-      }}
-      className="min-w-0 flex-1 border-0 bg-transparent p-0 font-[inherit] text-[12.5px] text-[var(--tb-text)] placeholder:text-[var(--tb-subtle)] outline-none" />
-    <span className="hidden shrink-0 text-[10.5px] text-[var(--tb-subtle)] @min-[210px]/quick:block">Enter</span>
-  </div>
+  const move = () => {
+    if (item.status === 'idea' || !item.stage && item.weight && !branches) {
+      run('savePlan', { status: 'active', stage: next })
+    } else {
+      const group = personalPlans(state.docs.todos.plans).has(item.id) ? 'personal' : 'company'
+      run('movePlan', { group, from: moving ? 'later' : 'now', to: next, keepPath: true })
+    }
+  }
+  return <details data-plan-actions className="min-w-0">
+    <summary className={disclosure}>规划操作</summary>
+    <div className="flex flex-wrap gap-2 py-2">
+      <Button data-plan-edit tone="neutral" className={quiet} onClick={() => openDrawer({ kind: 'plan', id: item.id })}>编辑原文</Button>
+      {ended ? <Button className={quiet} data-plan-resume disabled={pending} onClick={() => run('savePlan', { status: 'active' })}>恢复规划</Button> : <>
+        <Button className={quiet} data-plan-pin disabled={pending} onClick={() => run('savePlan', { pinned: !item.pinned })}>{item.pinned ? '取消置顶' : '置顶'}</Button>
+        {!branches && <Button className={quiet} data-plan-move disabled={pending} onClick={move}>{moving ? '开始推进' : '放到以后'}</Button>}
+        <Button className={quiet} data-plan-complete disabled={pending} onClick={() => branches ? setConfirm(true) : run('togglePlan', { done: true })}>标记完成</Button>
+        <Button className={quiet} data-plan-archive disabled={pending} onClick={() => run('savePlan', { status: 'archived' })}>归档</Button>
+      </>}
+    </div>
+    <ConfirmDialog open={confirm} title="一并完成下级规划？" description="原有层级中尚未完成的下级规划也会标记完成。关联待办不变。"
+      confirmLabel="一并完成" cancelLabel="取消" onClose={() => setConfirm(false)} onConfirm={() => run('togglePlan', { done: true })} />
+  </details>
 }
 
-export function Plans({ state, call, open, toast, openDrawer, hideFocus, selected, onSelect }: ViewProps & {
-  hideFocus?: boolean; selected: string; onSelect: (id: string) => void; openDrawer: OpenDrawer
+function PlanPage({ item, library, state, call, openDrawer, toast, onSelect, query }: Pick<Props, 'state' | 'call' | 'openDrawer' | 'toast' | 'onSelect'> & {
+  item: Plan; library: Library; query: string
 }) {
-  const board = useRef<HTMLDivElement>(null)
-  const [selectedStage, setSelectedStage] = useState<StageId>()
-  const [pending, setPending] = useState<string[]>([])
-  const [quickDraft, setQuickDraft] = useState('')
-  const [addingDraft, setAddingDraft] = useState(false)
-  const [colorPickerId, setColorPickerId] = useState<string | null>(null)
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
-  const [expandedNotes, setExpandedNotes] = useState<Record<string, boolean>>({})
-  const [editingFocus, setEditingFocus] = useState(false)
-  const [focusDraft, setFocusDraft] = useState('')
-  const [editingFuture, setEditingFuture] = useState(false)
-  const [futureDraft, setFutureDraft] = useState('')
-  const [inlineAdd, setInlineAdd] = useState<InlineTarget | null>(null)
-  const [showDraftPool, setShowDraftPool] = useState(false)
-  const [manageThemesOpen, setManageThemesOpen] = useState(false)
-  const [managerThemeName, setManagerThemeName] = useState('')
-  const [managerStage, setManagerStage] = useState<StageId>('now')
-  const defaultGroup = state.settings.lifeOnly ? 'personal' : 'company'
-  const [managerGroup, setManagerGroup] = useState<PlanGroup>(defaultGroup)
-  const plans = state.docs.todos.plans
-  const groups = useMemo<PlanGroup[]>(() => state.settings.tasksFolded ? ['company'] :
-    state.settings.lifeOnly ? ['personal'] : ['company', 'personal'], [state.settings.tasksFolded, state.settings.lifeOnly])
-  const columns = useMemo<Columns>(() => ({
-    now: groups.map(group => indexColumn(plans, 'now', group)),
-    later: indexColumn(plans, 'later'),
-  }), [plans, groups])
-  const byId = useMemo(() => new Map(plans.map(p => [p.id, p])), [plans])
-  const personal = useMemo(() => personalPlans(plans), [plans])
-  const groupOf = (row: Plan): PlanGroup => personal.has(row.id) ? 'personal' : 'company'
-  const nowPlans = columns.now.flatMap(c => c.tasks)
-  const laterPlans = columns.later.tasks
-  const unmounted = useMemo(() => {
-    const mounted = new Set([...columns.now, columns.later].flatMap(c => c.rows.map(p => p.id)))
-    return sortByOrder(plans.filter(p => live(p) && p.status !== 'archived' && !p.stage && p.weight && !mounted.has(p.id)
-      && groups.includes(personal.has(p.id) ? 'personal' : 'company')))
-  }, [columns, plans, groups, personal])
-
-  const toggle = (id: string, done: boolean) => {
-    setPending(ids => [...ids, id])
-    void call('togglePlan', { id, done }).catch(() => {}).finally(() => setPending(ids => ids.filter(item => item !== id)))
+  const [sending, setSending] = useState(false)
+  const { reading, goal, progress, next } = planText(item)
+  const { ancestors, children } = library.related(item.id)
+  const shelf = planShelf(item)
+  const todos = state.docs.todos.todos
+  const step = findPlanStep(todos, item, next, state.today)
+  const linkedIds = new Set(item.readings?.[0]?.links ?? [])
+  const linked = todos.filter(t => live(t) && (t.planId === item.id || linkedIds.has(t.id)))
+  const send = () => {
+    if (step) { openDrawer({ kind: 'todo', id: step.id }); return }
+    if (sending) return
+    setSending(true)
+    void call('sendPlan', { id: item.id, next }).then(result => {
+      toast?.((result as { reused: boolean }).reused ? '已有这条待办' : '已放到今天')
+    }, () => {}).finally(() => setSending(false))
   }
-
-  const updatePlan = (id: string, patch: Record<string, unknown>, message?: string) => {
-    void call('savePlan', { id, ...patch }).then(() => { if (message) toast?.(message) }, () => {})
-  }
-
-  const sendToToday = (id: string) => {
-    void call('sendPlan', { id }).then(res => {
-      const r = res as { reused?: boolean; alreadyExists?: boolean; reminderSummary?: string } | undefined
-      toast?.((r?.alreadyExists || r?.reused) ? '今日待办中已有此项' : `已发到今日待办${r?.reminderSummary ? `（${r.reminderSummary}）` : ''}`)
-    }, () => {})
-  }
-
-  const saveFocus = (nextText: string) => {
-    const sf: StageFocus = state.docs.todos.stageFocus
-    setEditingFocus(false)
-    if (nextText.trim() !== sf.text.trim()) {
-      void call('saveFocus', { text: nextText.trim() }).catch(() => {})
-    }
-  }
-
-  const saveFuture = (nextText: string) => {
-    const trimmed = nextText.trim()
-    const previous = state.docs.todos.stageFocus.guardrails
-    const guardrails = previous.filter(line => !line.startsWith('later:') && !line.startsWith('next:'))
-    if (trimmed) guardrails.push('later:' + trimmed)
-    setEditingFuture(false)
-    if (trimmed !== futureRaw) {
-      void call('saveFocus', { text: state.docs.todos.stageFocus.text, guardrails }).catch(() => {})
-    }
-  }
-
-
-  function expand(stage: StageId, group: PlanGroup, id: string) {
-    const path = columnFor(columns, stage, group)?.path(id) ?? []
-    setCollapsed(prev => {
-      const next = { ...prev }
-      for (const key of path) next[branchKey(stage, group, key)] = false
-      return next
-    })
-  }
-
-  function select(id: string, stage: StageId) {
-    onSelect(id)
-    setSelectedStage(stage)
-  }
-
-  function jump(id: string, stage: StageId, group: PlanGroup) {
-    expand(stage, group, id)
-    select(id, stage)
-    requestAnimationFrame(() => {
-      const node = board.current?.querySelector<HTMLElement>(
-        '[data-plan-id="' + CSS.escape(id) + '"][data-plan-stage=' + stage + '] [data-plan-title]')
-      node?.focus({ preventScroll: true })
-      node?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
-    })
-  }
-
-  function move(intent: PlanMove) {
-    void call('movePlan', intent).then(result => {
-      if (!result || !board.current) return
-      if (intent.parentId) expand(intent.to, intent.group, intent.parentId)
-      select(intent.id, intent.to)
-      requestAnimationFrame(() => settle(board.current?.querySelector<HTMLElement>(
-        '[data-plan-id="' + CSS.escape(intent.id) + '"][data-plan-stage=' + intent.to + ']')))
-    }, () => {})
-  }
-
-  async function pinTheme(theme: Plan, column: PlanColumn) {
-    const roots = column.children.get(null) ?? []
-    try {
-      // The legacy pinned flag also affects Current. Future uses its own order only.
-      if (column.stage === 'now') {
-        for (const row of roots) {
-          if (!row.stage && row.pinned && row.id !== theme.id) await call('savePlan', { id: row.id, pinned: false })
-        }
-        await call('savePlan', { id: theme.id, pinned: true })
-      }
-      if (roots[0]?.id !== theme.id) {
-        move({ id: theme.id, from: column.stage, to: column.stage, group: groupOf(theme), parentId: null, beforeId: roots[0]?.id })
-      } else toast?.('已置顶主题')
-    } catch { /* RPC wrapper shows error */ }
-  }
-
-  async function removeTheme(theme: Plan) {
-    if (typeof window !== 'undefined' && !window.confirm(`确定删除主题「${theme.title}」吗？下级内容将上移一级。`)) return
-    try {
-      await call('deletePlan', { id: theme.id, preserveChildren: true })
-      toast?.('已删除主题，下级内容已上移一级')
-    } catch { /* RPC wrapper shows error */ }
-  }
-
-  async function commitInlineAdd(target: InlineTarget, title: string) {
-    setInlineAdd(null)
-    const { mode, group, parentId, stage } = target
-    const parent = parentId ? byId.get(parentId) : undefined
-    const common = { title, parentId, planGroup: group, rewardPoints: 0 }
-    try {
-      await call('savePlan', mode === 'plan' ? { ...common, stage, weight: 'secondary' } : {
-        ...common, stage: null, themeStage: stage, color: parent?.color || 'pine',
-      })
-      if (parentId) expand(stage, group, parentId)
-      toast?.('已加入「' + periodLabel[stage] + '」')
-    } catch { /* RPC wrapper shows error */ }
-  }
-
-  function inline(column: PlanColumn, parentId: string | null) {
-    if (!inlineAdd || inlineAdd.parentId !== parentId || inlineAdd.stage !== column.stage) return null
-    if (column.group && inlineAdd.group !== column.group) return null
-    const label = inlineAdd.mode === 'theme' ? '主题' : inlineAdd.mode === 'subtheme' ? '子主题' : '规划'
-    return <InlineQuickAdd key={inlineAdd.mode} placeholder={parentId
-      ? '在「' + byId.get(parentId)?.title + '」下新增' + label + '…'
-      : '输入新' + label + '，回车创建…'} badge={periodLabel[column.stage] + ' · ' + label}
-      onCommit={title => void commitInlineAdd(inlineAdd, title)} onCancel={() => setInlineAdd(null)} />
-  }
-
-  async function addQuickDraft() {
-    const title = quickDraft.trim()
-    if (!title || addingDraft) return
-    setAddingDraft(true)
-    try {
-      await call('savePlan', { title, note: '', parentId: null, planGroup: defaultGroup, stage: null, weight: 'secondary', rewardPoints: 0 })
-      setQuickDraft('')
-      toast?.('已收入草稿池')
-    } catch { /* RPC wrapper shows error */ }
-    finally { setAddingDraft(false) }
-  }
-
-  const toggleCollapse = (key: string) => setCollapsed(prev => ({ ...prev, [key]: !prev[key] }))
-  const toggleNote = (id: string) => setExpandedNotes(prev => ({ ...prev, [id]: !prev[id] }))
-
-  const focusRaw = state.docs.todos.stageFocus.text.trim()
-  const futureRaw = state.docs.todos.stageFocus.guardrails
-    .find(line => line.startsWith('later:'))?.slice('later:'.length).trim() ||
-    state.docs.todos.stageFocus.guardrails.find(line => line.startsWith('next:'))?.slice('next:'.length).trim() || ''
-
-  function renderRow(item: Plan, column: PlanColumn, depth: number, inheritedColor?: string): ReactNode {
-    const { stage } = column
-    const group = groupOf(item)
-    const id = item.id
-    const rail = stage === 'later'
-    const other = otherStage(stage)
-    const key = branchKey(stage, group, id)
-    const closed = Boolean(collapsed[key])
-    const active = selected === id && (!selectedStage || selectedStage === stage)
-    const color = item.color || inheritedColor || 'terracotta'
-    const attrs = { 'data-plan-id': id, 'data-plan-stage': stage, 'data-plan-group': group }
-    const edit = () => {
-      select(id, stage)
-      openDrawer({ kind: 'plan', id, stage })
-    }
-    const branchClass = depth ? 'tb-branch-item before:!top-[calc(var(--tb-joint)-6px)]' : 'min-w-0'
-    if (item.stage) {
-      const done = planDone(item)
-      const picking = colorPickerId === id
-      const count = item.milestones.length
-      const dot = planColorVar[color] ?? 'var(--tb-warm)'
-      return <div key={id} className={branchClass}>
-        <div {...attrs} className={'group/row relative flex min-w-0 cursor-grab touch-none select-none items-start gap-2 py-[5px] active:cursor-grabbing ' +
-          (done ? 'opacity-75' : '')}>
-          <span className="mt-[1px] flex shrink-0">
-            <Checkbox tone={done ? 'success' : 'default'} aria-label={(done ? '重开 ' : '完成 ') + item.title}
-              checked={done} disabled={pending.includes(id)} onChange={e => toggle(id, e.currentTarget.checked)} />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-start gap-1.5">
-              <button type="button" data-plan-title title={item.title} aria-current={active} onClick={edit}
-                className={titleStyle + ' leading-[1.42] [overflow-wrap:anywhere] ' + (rail ? 'text-[12.5px] ' : 'text-[13.5px] ') +
-                  (done ? '!text-[var(--tb-muted)]' : 'font-medium')}>
-                <Strike done={done}>{item.title}</Strike>
-              </button>
-              {count > 0 && <span className="shrink-0 text-[11px] tabular-nums text-[var(--tb-subtle)]">{item.milestones.filter(m => m.done).length}/{count}</span>}
-              {!!state.docs.rewards.pointsRules?.autoSince && <PointBadge points={item.rewardPoints} />}
-              {item.color && item.color !== inheritedColor && item.color !== 'pine' &&
-                <span aria-hidden className="mt-1.5 size-[6px] shrink-0 rounded-full" style={{ backgroundColor: dot }} />}
-            </div>
-            {item.note && <p onClick={() => toggleNote(id)}
-              className={'m-0 mt-0.5 cursor-pointer text-[12px] leading-[1.45] text-[var(--tb-muted)] [overflow-wrap:anywhere] ' +
-                (expandedNotes[id] ? '' : 'line-clamp-1')}>{item.note}</p>}
-            {picking && <div className="mt-1.5">
-              <ColorSwatchPopover current={color} onPick={c => { updatePlan(id, { color: c }); setColorPickerId(null) }} />
-            </div>}
-          </div>
-          <div data-plan-tools className={tools + ' top-[3px] ' + (picking ? '!pointer-events-auto !opacity-100' : '')}>
-            <button type="button" className={tool} title="标记颜色" aria-label="标记颜色" onClick={() => setColorPickerId(picking ? null : id)}>
-              <span className="size-[7px] rounded-full" style={{ backgroundColor: dot }} />
-            </button>
-            {!rail && <button type="button" className={smallAction} onClick={() => sendToToday(id)}>发今日</button>}
-            <button type="button" className={smallAction} onClick={() => move({ id, from: stage, to: other, group, keepPath: true })}>
-              {rail ? '← 当前' : '未来'}
-            </button>
-          </div>
-        </div>
+  const related = (items: Plan[], title: string) => items.length > 0 && <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
+    <span className="text-[var(--tb-subtle)]">{title}</span>
+    {items.map(row => <button type="button" key={row.id} data-plan-relative={row.id} className={action + ' !text-[var(--ink)]'}
+      onClick={() => onSelect(row.id)}>{row.title}<Icon name="arrowUpRight" className="size-3" /></button>)}
+  </div>
+  return <article data-plan-id={item.id} data-plan-current data-plan-stage={shelf}
+    className="min-w-0 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-5 shadow-[var(--tb-shadow-sm)] @min-[760px]/workspace:px-10 @min-[760px]/workspace:py-8">
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--tb-muted)]">
+        {item.pinned && <Icon name="pin" className="text-[var(--ink)]" />}
+        {shelf === 'ended' && <span>{planDone(item) ? '已完成' : '已归档'} · </span>}
+        {reading ? readingSource(reading) : '更新于'} {(reading?.at || item.updatedAt) ? localDateTime.format(reading?.at || item.updatedAt) : '较早之前'}
       </div>
-    }
-
-    const shared = columnFor(columns, other, group)?.byId.has(id)
-    const add = (mode: 'plan' | 'subtheme') => {
-      expand(stage, group, id)
-      setInlineAdd({ mode, stage, group, parentId: id })
-    }
-    const children = column.children.get(id) ?? []
-    const creating = !manageThemesOpen && inline(column, id)
-    const pinned = depth === 0 && (rail || item.pinned) && column.children.get(null)?.[0]?.id === id
-    return <div key={id} {...(depth ? { 'data-subtheme-group': id } : { 'data-theme-group': id })}
-      data-branch-depth={depth} className={'tb-branch-group ' + branchClass}>
-      <div {...attrs}
-        className={'group/row tb-branch-heading @container/heading relative flex min-w-0 cursor-grab touch-none select-none items-center gap-1 px-0.5 active:cursor-grabbing ' +
-          (rail ? 'min-h-[27px]' : 'min-h-[30px]')}>
-        <button type="button" aria-expanded={!closed} aria-label={(closed ? '展开' : '收起') + (depth ? '子主题' : '主题')}
-          onClick={() => toggleCollapse(key)}
-          className="grid size-5 shrink-0 cursor-pointer place-items-center border-0 bg-transparent p-0 text-[var(--tb-muted)] transition-colors duration-150 group-hover/row:text-[var(--tb-text)]">
-          <Icon name="chevron" className={'size-3.5 transition-transform duration-150 ' + (closed ? '' : 'rotate-90')} />
-        </button>
-        <button type="button" title={item.title} data-plan-title aria-current={active} onClick={edit}
-          className={titleStyle + ' truncate leading-[1.5] group-data-[plan-drop]/row:!bg-[var(--tb-warm-surface)] group-data-[plan-drop]/row:!text-[var(--tb-warm)] ' +
-            (depth ? 'text-[12.5px] font-medium' : 'text-[13px] font-semibold')}>
-          {item.title}
-        </button>
-        {!depth && !rail && <Icon name="pin" filled={pinned} className={pinned ? 'size-3 text-[var(--tb-warm)]' : 'absolute invisible size-3'} />}
-        <span className="shrink-0 px-0.5 text-[11px] tabular-nums text-[var(--tb-muted)]">{column.counts.get(id) ?? 0}</span>
-        <div data-plan-tools className={tools}>
-          {shared && <button type="button" data-plan-jump={other} title={'定位到' + periodLabel[other] + '的同一主题'}
-            aria-label={'定位到' + periodLabel[other] + '的同一主题'} className={tool} onClick={() => jump(id, other, group)}>
-            <Icon name="arrowUpRight" className={'size-3.5 ' + (rail ? '-scale-x-100' : '')} />
-          </button>}
-          {!depth && !pinned && <button type="button" className={tool + ' @max-[210px]/heading:hidden'} title="置顶" aria-label="置顶" onClick={() => void pinTheme(item, column)}>
-            <Icon name="pin" className="size-3.5" />
-          </button>}
-          <button type="button" data-plan-add="plan" className={tool} title={'在「' + item.title + '」下新增规划'} aria-label="新增规划" onClick={() => add('plan')}>
-            <Icon name="plus" className="size-4" />
-          </button>
-          <button type="button" data-plan-add="subtheme" className={tool} title={'在「' + item.title + '」下新建子主题'} aria-label="新建子主题" onClick={() => add('subtheme')}>
-            <Icon name="folder" className="size-3.5" />
-          </button>
-          <button type="button" className={tool + ' @max-[185px]/heading:hidden hover:!text-[var(--tb-danger)]'} title="删除主题" aria-label="删除主题" onClick={() => void removeTheme(item)}>
-            <Icon name="trash" className="size-3.5" />
-          </button>
-        </div>
-      </div>
-      {!closed && (children.length > 0 || creating) && <div className="tb-branch-children" data-plan-children
-        style={{ paddingInlineStart: 'clamp(0px, 100% - 125px, var(--tb-indent))' }}>
-        {creating && <div className="tb-branch-item">{creating}</div>}
-        {children.map(child => renderRow(child, column, depth + 1, color))}
-      </div>}
+      {!state.settings.tasksFolded && !state.settings.lifeOnly &&
+        <div className="flex items-center gap-1" onClickCapture={event => {
+          // A newly synced plan must not replace the article mid-edit.
+          if (!query && (event.target as HTMLElement).closest('[data-reading-edit],[data-reading-history]')) onSelect(item.id)
+        }}><ReadingControls item={item} kind="plan" call={call} query={query} /></div>}
     </div>
-  }
-
-  function renderColumn(column: PlanColumn) {
-    const { stage, group } = column
-    const roots = column.children.get(null) ?? []
-    const creating = !manageThemesOpen && inline(column, null)
-    const add = (mode: 'plan' | 'theme') => setInlineAdd({ mode, stage, group: group ?? futureRootGroup(state.settings), parentId: null })
-    return <div key={group ?? stage} data-plan-group={group} className="min-w-0">
-      <div className={'flex min-w-0 items-center gap-2 ' + (group ? '' : 'mb-2')}>
-        {!group && header(stage, column.tasks.length)}
-        <div data-plan-root="start" className="flex min-h-6 min-w-0 flex-1 items-center justify-end gap-1.5">
-          {group && <>
-            <span className="text-[12.5px] font-semibold text-[var(--tb-muted)]">{group === 'personal' ? '个人' : '公司'}</span>
-            <span aria-hidden className="h-px flex-1 bg-[var(--tb-border)]" />
-          </>}
-          <button type="button" data-plan-add="theme" className={smallAction} onClick={() => add('theme')}>+ 主题</button>
-          <button type="button" data-plan-add="plan" className={smallAction} onClick={() => add('plan')}>+ 记一条</button>
+    <h2 data-plan-title title={item.title} className="m-0 font-[family-name:var(--tb-display)] text-[24px] font-semibold leading-[1.4] tracking-[-0.02em] @min-[560px]/workspace:text-[28px]">{item.title}</h2>
+    {goal && <section className="mt-5">
+      <h3 className={label}>目标</h3>
+      {reading ? <p className="m-0 whitespace-pre-wrap text-[18px] font-medium leading-[1.75]">{goal}</p> : <MarkdownPreview content={goal} />}
+    </section>}
+    {progress && <section className="mt-5">
+      <h3 className={label + ' flex items-center gap-2 !text-[var(--ink)]'}><span className="size-1.5 rounded-full bg-current" />最近进展</h3>
+      <MarkdownPreview content={progress} />
+    </section>}
+    {shelf !== 'ended' && <section data-plan-step className="mt-6 flex min-w-0 flex-wrap items-center justify-between gap-4 border-0 border-t border-solid border-[var(--tb-border)] pt-5">
+      {next !== item.title.trim() ? <div className="min-w-[min(100%,220px)] flex-1">
+        <h3 className={label}>下一步</h3>
+        <p className="m-0 whitespace-pre-wrap text-[16px] font-medium leading-[1.7]">{next}</p>
+      </div> : <span className={muted}>{step ? (step.done ? '今天已完成' : '已有对应待办') : '下一步'}</span>}
+      <button type="button" data-plan-send disabled={sending} onClick={send}
+        className="inline-flex cursor-pointer items-center gap-2 rounded-[9px] border-0 bg-[var(--ink)] px-4 py-2.5 font-[inherit] text-[13.5px] font-semibold text-[light-dark(white,#112b27)] transition-opacity hover:opacity-85 disabled:opacity-50">
+        <Icon name={step ? 'arrowUpRight' : 'plus'} />{step ? '查看待办' : sending ? '添加中…' : '放到今天'}
+      </button>
+    </section>}
+    <div className="mt-5 grid min-w-0 grid-cols-1 gap-1">
+      {reading && !!item.note.trim() && <details data-plan-original>
+        <summary className={disclosure}>查看原文</summary><MarkdownPreview content={item.note} />
+      </details>}
+      {!!item.milestones.length && <details>
+        <summary className={disclosure}>里程碑 · {item.milestones.length}</summary>
+        {item.milestones.map(m => <p key={m.id} className="my-2 text-[14px]">{m.done ? '✓ ' : '○ '}{m.title}</p>)}
+      </details>}
+      {!!linked.length && <details data-plan-links>
+        <summary className={disclosure}>关联待办 · {linked.length}</summary>
+        <div className="grid justify-items-start gap-2 py-2 text-[14px]">
+          {linked.map(row => <button key={row.id} type="button" className={action} onClick={() => openDrawer({ kind: 'todo', id: row.id })}>
+            <Icon name={row.done ? 'check' : 'arrowUpRight'} />{row.text}
+          </button>)}
         </div>
-      </div>
-      {creating}
-      {roots.map(item => renderRow(item, column, 0))}
-      <div data-plan-root="end" className={'flex min-h-4 items-center text-[11px] text-[var(--tb-muted)] ' +
-        (!group ? 'group-data-[plan-dragging]/board:opacity-100' :
-          group === 'company' ? 'group-data-[plan-dragging=company]/board:opacity-100' : 'group-data-[plan-dragging=personal]/board:opacity-100') +
-        (roots.length || creating ? ' opacity-0' : '')}>
-        {roots.length || creating ? '移到顶层' : '空 · 可拖入顶层'}
-      </div>
+      </details>}
+      {(ancestors.length > 0 || children.length > 0) && <details data-plan-relatives>
+        <summary className={disclosure}>原有层级</summary>
+        {related(ancestors, '上级')}{related(children, '下级')}
+      </details>}
+      <PlanActions {...{ item, state, call, openDrawer, onSelect }} branches={!!children.length} />
     </div>
-  }
+  </article>
+}
 
-  const header = (stage: StageId, count: number) => <h2 data-plan-header={stage}
-    className="m-0 flex min-h-6 items-center gap-2 text-[14px] font-semibold text-[var(--tb-text)]">
-    <span aria-hidden className={'size-[7px] rounded-full ' + (stage === 'now' ? 'bg-[var(--tb-warm)]' : 'border border-solid border-[var(--tb-subtle)]')} />
-    <span className="rounded px-0.5 transition-colors duration-150 in-data-[plan-drop]:bg-[var(--tb-warm-surface)]">{periodLabel[stage]}</span>
-    <span className="text-[11px] font-normal tabular-nums text-[var(--tb-subtle)]">{count}</span>
-  </h2>
-
-  const manager = columnFor(columns, managerStage, managerGroup) ?? columns.now[0]!
-  function manage(parentId: string | null, depth: number): ReactNode {
-    const themes = manager.children.get(parentId)?.filter(p => !p.stage) ?? []
-    return themes.map(theme => {
-      const { id } = theme
-      const { stage } = manager
-      const group = groupOf(theme)
-      return <div key={id} className="min-w-0">
-        <div className="flex min-h-8 min-w-0 items-center gap-1 border-0 border-b border-solid border-[var(--tb-border)]"
-          style={{ paddingInlineStart: 'min(' + depth * 14 + 'px,25%)' }}>
-          <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: planColorVar[theme.color] }} />
-          <span className="min-w-0 flex-1 truncate text-[12.5px] text-[var(--tb-text)]" title={theme.title}>{theme.title}</span>
-          <span className="shrink-0 text-[11px] text-[var(--tb-muted)]">{manager.counts.get(id) ?? 0} 项</span>
-          {!depth && <button type="button" className={smallAction} onClick={() => void pinTheme(theme, manager)}>
-            {(stage === 'later' || theme.pinned) && manager.children.get(null)?.[0]?.id === id ? '已置顶' : '置顶'}
-          </button>}
-          <button type="button" className={smallAction} onClick={() => setInlineAdd({ mode: 'subtheme', stage, group, parentId: id })}>+子主题</button>
-          <button type="button" className={smallAction} onClick={() => {
-            setManageThemesOpen(false)
-            openDrawer({ kind: 'plan', stage, id })
-          }}>编辑</button>
-          <button type="button" className={smallAction + ' !text-[var(--tb-danger)]'} onClick={() => void removeTheme(theme)}>删除</button>
-        </div>
-        {manageThemesOpen && inline(manager, id)}
-        {manage(id, depth + 1)}
+export function Plans({ state, call, open, toast, openDrawer, hideFocus, selected, onSelect }: Props) {
+  const library = useMemo(() => planLibrary(state.docs.todos.plans), [state.docs.todos.plans])
+  const [tab, setTab] = useState<PlanShelf>('now')
+  const [search, setSearch] = useState<string>()
+  const top = useRef<HTMLDivElement>(null)
+  const query = search?.trim().toLowerCase() ?? ''
+  const pick = library.byId.get(selected)
+  const shelf = pick ? planShelf(pick) : tab
+  const filtered = query ? [...library.byId.values()].filter(item =>
+    [item.title, item.note, ...item.milestones.map(m => m.title), ...(item.readings ?? []).flatMap(row => [row.summary, row.detail, row.next])]
+      .some(value => value.toLowerCase().includes(query))) : library.main.filter(item => planShelf(item) === shelf)
+  const current = pick ?? filtered[0]
+  const rest = filtered.filter(item => item.id !== current?.id)
+  const focus = state.docs.todos.stageFocus
+  const select = (id: string) => { setSearch(undefined); onSelect(id) }
+  useLayoutEffect(() => {
+    if (selected) top.current?.closest('[data-todo-workspace]')?.scrollTo({ top: 0, behavior: 'instant' })
+  }, [selected])
+  return <div ref={top} data-plans-view data-plan-period={shelf}
+    className="mx-auto min-w-0 max-w-[800px] pb-12 text-[var(--tb-text)] [--ink:light-dark(#226c65,#87d3bb)] [overflow-wrap:anywhere]">
+    <header className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-2">
+      <h1 className="mr-auto my-0 font-[family-name:var(--tb-display)] text-[23px] font-semibold">规划</h1>
+      <div role="group" aria-label="规划状态" className="flex gap-1 rounded-[10px] bg-[var(--tb-surface-2)] p-1">
+        {(['now', 'later', 'ended'] as const).map(key => <button type="button" key={key} data-plan-tab={key}
+          aria-pressed={!query && shelf === key} onClick={() => { setTab(key); select('') }}
+          className="cursor-pointer rounded-[7px] border-0 bg-transparent px-2.5 py-1.5 font-[inherit] text-[13px] text-[var(--tb-muted)] hover:text-[var(--ink)] aria-pressed:bg-[var(--tb-surface)] aria-pressed:font-semibold aria-pressed:text-[var(--ink)] aria-pressed:shadow-[var(--tb-shadow-xs)]">
+          {labels[key]}
+        </button>)}
       </div>
-    })
-  }
-  const undoneNow = nowPlans.filter(p => !planDone(p)).length
-  const undoneLater = laterPlans.filter(p => !planDone(p)).length
-
-  function focusCard(kind: 'now' | 'future') {
-    const isFuture = kind === 'future'
-    const editing = isFuture ? editingFuture : editingFocus
-    const value = isFuture ? futureRaw : focusRaw
-    const draft = isFuture ? futureDraft : focusDraft
-    const setDraft = isFuture ? setFutureDraft : setFocusDraft
-    const save = isFuture ? saveFuture : saveFocus
-    return <div data-period-focus={kind} className={'grid min-w-0 gap-1 rounded-[9px] border border-solid px-3.5 py-2.5 ' +
-      (isFuture ? 'border-[var(--tb-border)] bg-[var(--tb-surface-subtle)]' : 'border-[var(--tb-warm-border)] bg-[var(--tb-surface)]')}>
-      <div className="flex min-w-0 items-center gap-2">
-        <span className={'text-[11.5px] font-semibold ' + (isFuture ? 'text-[var(--tb-muted)]' : 'text-[var(--tb-warm)]')}>
-          {isFuture ? '思考未来' : '当前主线'}
-        </span>
-        {!isFuture && undoneNow > 5 && <span data-now-overload-hint className="text-[11px] text-[var(--tb-muted)]">建议聚焦 3–5 项</span>}
-        {!isFuture && nowPlans.length > 0 && <span className="ml-auto text-[11px] tabular-nums text-[var(--tb-muted)]">
-          已完成 {nowPlans.length - undoneNow}/{nowPlans.length}
-        </span>}
-      </div>
-      {editing ? <form data-focus-form={kind} onSubmit={event => { event.preventDefault(); save(draft) }}>
-        <textarea data-focus-editor={kind} autoFocus value={draft}
-          aria-label={isFuture ? '编辑对未来的判断' : '编辑当前主线'}
-          rows={isFuture ? 3 : 2} placeholder={isFuture ? '写下你对未来的判断…' : '写下现在最重要的一件事，回车保存'}
-          onChange={e => setDraft(e.currentTarget.value)}
-          onBlur={() => save(draft)}
-          onKeyDown={e => {
-            if (e.nativeEvent.isComposing) return
-            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(draft) }
-            else if (e.key === 'Escape') { e.preventDefault(); isFuture ? setEditingFuture(false) : setEditingFocus(false) }
-          }}
-          className="w-full resize-y border-0 border-b border-solid border-[var(--tb-warm)] bg-transparent p-0 font-[inherit] text-[14px] leading-[1.45] text-[var(--tb-text)] outline-none" />
-      </form>
-        : <button type="button" onClick={() => { setDraft(value); isFuture ? setEditingFuture(true) : setEditingFocus(true) }}
-          className="group/focus flex min-w-0 cursor-text items-start gap-2 border-0 bg-transparent p-0 text-left font-[inherit] text-[14.5px] font-semibold leading-[1.45] text-[var(--tb-text)]">
-          <span className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
-            {value || <span className="font-normal text-[var(--tb-muted)]">{isFuture ? '写下你对未来的判断…' : '写下现在最重要的一件事…'}</span>}
-          </span>
-          <span className="text-[11.5px] font-normal text-[var(--tb-muted)] group-hover/focus:text-[var(--tb-warm)]">编辑</span>
-        </button>}
-    </div>
-  }
-
-  return <div data-plans-view ref={board} className="group/board relative grid min-w-0 gap-3.5 pb-4 data-[plan-dragging]:[&_[data-plan-tools]]:invisible"
-    style={{ '--tb-tree-line-hi': 'var(--tb-tree-line)' } as CSSProperties}>
-    <PlanDrag board={board} plans={plans} columns={columns} expand={expand} move={move}
-      draft={(id, stage, parentId) => updatePlan(id, { stage, weight: 'secondary', ...(parentId === undefined ? {} : { parentId }) },
-        stage ? '已移入「' + periodLabel[stage] + '」' : '已移回草稿池')} />
-    <header className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-0 border-b border-solid border-[var(--tb-border)] pb-2.5">
-      <div className="flex min-w-0 items-baseline gap-2.5">
-        <h1 className="m-0 font-[family-name:var(--tb-display)] text-[16px] font-semibold tracking-[-0.015em] text-[var(--tb-text)]">
-          规划
-        </h1>
-        <span className="truncate text-[11.5px] tabular-nums text-[var(--tb-subtle)]">
-          当前 {undoneNow} · 未来 {undoneLater}
-        </span>
-      </div>
-      <div className="flex shrink-0 items-center gap-1.5">
-        <Button tone="quiet" className="!min-h-[26px] !rounded-[6px] !px-2.5 !py-0 !text-[12px] text-[var(--tb-muted)]"
-          onClick={() => { setInlineAdd(null); setManageThemesOpen(true) }}>
-          管理主题
+      <div className="flex items-center gap-1">
+        <Button aria-label="搜索规划" data-plan-search tone="quiet" className={quiet} onClick={() => setSearch(search === undefined ? '' : undefined)}>
+          <Icon name={search === undefined ? 'search' : 'close'} />
         </Button>
-        <Button tone="quiet" className="!min-h-[26px] !rounded-[6px] !px-2.5 !py-0 !text-[12px] text-[var(--tb-muted)]"
-          onClick={() => setInlineAdd({ mode: 'theme', stage: 'now', group: defaultGroup, parentId: null })}>
-          <Icon name="plus" className="size-3" />主题
-        </Button>
-        <Button tone="primary" className="!min-h-[26px] !rounded-[6px] !px-2.5 !py-0 !text-[12px]"
-          onClick={() => open({ type: 'plan', date: 'now' })}>
-          <Icon name="plus" className="size-3" />规划
+        <Button data-plan-add className={quiet} onClick={() => { setSearch(undefined); open({ type: 'plan', date: shelf === 'later' ? 'later' : 'now' }) }}>
+          <Icon name="plus" />新建
         </Button>
       </div>
     </header>
-
-    <div data-evolution-tree className="grid min-w-0 gap-5">
-      <section data-plan-period="now" className="grid min-h-[180px] min-w-0 content-start gap-2 pb-3">
-        {header('now', nowPlans.length)}
-        {!hideFocus && !state.settings.tasksFolded && <div className="grid min-w-0 gap-2 @min-[560px]/workspace:grid-cols-2">
-          {focusCard('now')}
-          {focusCard('future')}
-        </div>}
-        <div className={'grid min-w-0 gap-4 ' + (columns.now.length > 1 ? '@min-[540px]/workspace:grid-cols-2' : '')}>
-          {columns.now.map(renderColumn)}
-        </div>
-      </section>
-      <section data-plan-period="later"
-        className="tb-branch-rail grid min-h-[180px] min-w-0 content-start gap-2 border-0 border-t border-solid border-[var(--tb-border)] pt-4 pb-3">
-        {renderColumn(columns.later)}
-      </section>
-    </div>
-
-    <footer data-plan-draft-pool className="grid min-w-0 gap-2 border-0 border-t border-solid border-[var(--tb-border)] pt-2.5">
-      <div className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--tb-subtle)]">
-        <button type="button" onClick={() => setShowDraftPool(v => !v)}
-          className="inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 font-[inherit] text-[11.5px] text-[var(--tb-subtle)] hover:text-[var(--tb-text)]">
-          <span>草稿池 · {unmounted.length}</span>
-          <Icon name="chevron" className={showDraftPool || unmounted.length > 0 ? 'size-3 rotate-90' : 'size-3'} />
-        </button>
-      </div>
-
-      {(showDraftPool || unmounted.length > 0) && <div className="grid min-w-0 gap-2">
-        {unmounted.length > 0 && <div className="flex flex-wrap gap-1.5">
-          {unmounted.map(item => <div key={item.id} data-plan-id={item.id} data-plan-stage="draft" data-plan-group={groupOf(item)}
-            className="inline-flex max-w-full cursor-grab touch-none select-none items-center gap-1.5 rounded-full bg-[var(--tb-surface-subtle)] px-2.5 py-0.5 text-[12px] hover:bg-[var(--tb-nav-active)]">
-            <button type="button" onClick={() => openDrawer({ kind: 'plan', id: item.id })}
-              className="max-w-[220px] cursor-pointer truncate border-0 bg-transparent p-0 font-[inherit] text-[12px] text-[var(--tb-text)]">
-              {item.title}
-            </button>
-            <button type="button" onClick={() => updatePlan(item.id, { stage: 'now' }, '已挂入「当前」')}
-              className="cursor-pointer border-0 bg-transparent p-0 font-[inherit] text-[11px] font-medium text-[var(--tb-warm)] hover:underline">
-              → 当前
-            </button>
-          </div>)}
-        </div>}
-
-        <form onSubmit={e => { e.preventDefault(); void addQuickDraft() }}
-          className="flex min-w-0 items-center gap-2 rounded-[7px] bg-[var(--tb-surface-subtle)] px-2.5 py-1">
-          <Icon name="plus" className="size-3 text-[var(--tb-subtle)]" />
-          <Input aria-label="快速收入草稿池" placeholder="随手记一条想法进草稿池，Enter 确认…"
-            value={quickDraft} readOnly={addingDraft} onChange={e => setQuickDraft(e.currentTarget.value)}
-            className="min-w-0 flex-1 !border-0 !bg-transparent !px-0 !py-0.5 !text-[12px] !shadow-none !ring-0" />
-          {quickDraft.trim() && <Button type="submit" tone="primary" disabled={addingDraft} className="!min-h-[22px] !px-2 !py-0 !text-[11px]">收入</Button>}
-        </form>
+    {search !== undefined && <input autoFocus type="search" aria-label="搜索所有规划" placeholder="搜索标题、原文或历史记录" value={search}
+      onKeyDown={e => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) { e.preventDefault(); setSearch(undefined) } }}
+      onChange={e => { setTab(shelf); onSelect(''); setSearch(e.currentTarget.value) }}
+      className="mb-5 box-border h-9 w-full rounded-lg border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-3 font-[inherit] text-[14px] text-[var(--tb-text)]" />}
+    {!hideFocus && !query && shelf === 'now' && <Mainline {...{ focus, call }} />}
+    {!hideFocus && !query && shelf === 'later' && !!focus.guardrails.length &&
+      <details className="mb-4" data-period-focus="future">
+        <summary className={disclosure}>之前的规划笔记</summary>
+        {focus.guardrails.map((text, i) => <p key={i} className="my-2 whitespace-pre-wrap text-[14px] leading-6">{text.replace(/^(later|next):/, '')}</p>)}
+      </details>}
+    {current ? <PlanPage key={current.id} item={current} {...{ library, state, call, openDrawer, toast, query }} onSelect={select} /> :
+      <div className="py-16 text-center">
+        <p className="m-0 text-[17px] font-medium">{query ? '没有找到匹配的规划' : empty[shelf]}</p>
+        {!query && shelf !== 'ended' && <p className="mt-2 text-[14px] text-[var(--tb-muted)]">先写下一个目标，之后可以让 Dot 整理进展。</p>}
       </div>}
-    </footer>
-
-    <Dialog open={manageThemesOpen} size="sm" title="管理主题"
-      onClose={() => { setManageThemesOpen(false); setManagerThemeName(''); setInlineAdd(null) }}>
-      <div className="grid min-w-0 gap-3" style={{ '--tb-tree-line-hi': 'var(--tb-tree-line)' } as CSSProperties}>
-        <div className="flex items-center gap-1.5">
-          {(['now', 'later'] as const).map(stage => <Button key={stage} tone={stage === managerStage ? 'primary' : 'quiet'}
-            onClick={() => setManagerStage(stage)}>{periodLabel[stage]}</Button>)}
-          <span className="flex-1" />
-          {managerStage === 'now' && groups.map(group => <Button key={group} tone={group === manager.group ? 'primary' : 'quiet'}
-            onClick={() => setManagerGroup(group)}>{group === 'personal' ? '个人' : '公司'}</Button>)}
-        </div>
-        <form onSubmit={e => {
-          e.preventDefault()
-          const clean = managerThemeName.trim()
-          if (!clean) return
-          setManagerThemeName('')
-          void commitInlineAdd({ mode: 'theme', stage: manager.stage, group: manager.group ?? futureRootGroup(state.settings), parentId: null }, clean)
-        }} className="flex items-center gap-2">
-          <Input value={managerThemeName} placeholder="输入新主题名称…" aria-label="新建主题名称"
-            onChange={e => setManagerThemeName(e.currentTarget.value)} className="min-w-0 flex-1 !py-1.5 !text-[13px]" />
-          <Button type="submit" tone="primary" disabled={!managerThemeName.trim()}>新建</Button>
-        </form>
-        {manager.rows.some(p => !p.stage) ? <div>{manage(null, 0)}</div>
-          : <p className="m-0 py-3 text-center text-[12.5px] text-[var(--tb-subtle)]">还没有主题，可在上方新建。</p>}
-        <p className="m-0 text-[11.5px] leading-[1.5] text-[var(--tb-subtle)]">删除主题后，两栏中的下级主题和规划都会保留，并上移一级。</p>
+    {rest.length > 0 && <section className="mt-7 px-1">
+      <h2 className={label}>{query ? '其他匹配的规划' : others[shelf]} · {rest.length}</h2>
+      <div className={dividers}>
+        {rest.map(row => {
+          const { goal, next } = planText(row)
+          const preview = next !== row.title.trim() ? next : goal
+          return <button type="button" key={row.id} data-plan-id={row.id} data-plan-stage={planShelf(row)}
+            onClick={() => select(row.id)} className={action + ' group w-full !gap-3 rounded-none py-3.5'}>
+            <span className="min-w-0 flex-1">
+              <span data-plan-title title={row.title} className="block text-[15.5px] font-medium leading-[1.6] text-[var(--tb-text)] group-hover:text-[var(--ink)]">
+                {row.pinned && <Icon name="pin" className="mr-1.5 inline size-3.5 text-[var(--ink)]" />}{row.title}
+              </span>
+              {preview && <span className="mt-1 block truncate text-[13px]">{preview}</span>}
+            </span>
+            {query && <span className="text-[12px]">{labels[planShelf(row)]}</span>}
+            <Icon name="chevron" className="size-4" />
+          </button>
+        })}
       </div>
-    </Dialog>
+    </section>}
   </div>
 }

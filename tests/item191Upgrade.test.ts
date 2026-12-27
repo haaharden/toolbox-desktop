@@ -4,7 +4,7 @@ import { todayThoughtProgress } from '../plugins/todo/src/contracts/dailyThought
 import { merge } from '../plugins/todo/src/main/merge'
 import { saveDailyThought } from '../plugins/todo/src/main/reflections'
 import { awardDailyExercisePoints, awardExerciseMinuteTier, awardPoints, catalogRewardSourceKey, customRewardSourceKey, defaultRewardData, EXERCISE_MINUTE_TIERS, redeem, redeemCustom, upsertRewardCatalog } from '../plugins/todo/src/main/rewards'
-import { beginStartFive, finishStartFive, settleExpiredStartFive } from '../plugins/todo/src/main/startFive'
+import { beginTaskFocus, finishStartFive, settleExpiredStartFive } from '../plugins/todo/src/main/startFive'
 
 function docs() {
   return {
@@ -18,25 +18,30 @@ describe('item 191 Windows candidate primitives', () => {
     expect(JSON.stringify(defaultPointsRules())).toBe('{"reflection":{"enabled":true,"points":15,"showInReflection":false},"dailyThought":{"enabled":true,"points":20,"showInReflection":true},"sedentaryRecovery":{"enabled":true,"points":5,"dailyLimit":2,"showInReflection":false},"activeStopScrolling":{"enabled":true,"points":5,"dailyLimit":1,"showInReflection":true},"focusReturn":{"enabled":true,"points":5,"dailyLimit":1,"showInReflection":true},"procrastinationStart5m":{"enabled":true,"points":5,"dailyLimit":3,"showInReflection":false},"tomorrowPlan":{"enabled":true,"points":3,"dailyLimit":1,"showInReflection":true}}')
   })
 
-  it('saves daily thought yes once and does not score no or draft', () => {
+  it('saves explicit legacy daily thought answers idempotently without scoring', () => {
     const data = docs()
     saveDailyThought(data, '2026-12-20', 'yes', 1000)
     saveDailyThought(data, '2026-12-20', 'yes', 2000)
-    expect(data.rewards.ledger.filter(row => row.sourceKey === 'daily-thought:2026-12-20' && row.revokedAt === null)).toHaveLength(1)
+    expect(data.journals.entries).toMatchObject([{ id: 'daily-thought:2026-12-20', content: 'yes', updatedAt: 1000 }])
+    expect(data.rewards.ledger).toEqual([])
     saveDailyThought(data, '2026-12-21', 'draft', 3000)
     expect(data.rewards.ledger.filter(row => row.sourceKey === 'daily-thought:2026-12-21')).toHaveLength(0)
   })
 
-  it('settles a five-minute start once and records formal-focus choice', () => {
+  it('preserves a pre-upgrade five-minute session, saves it once and never pays points', () => {
     const data = docs()
     const settings = settingsDecoder({})
     const task = todo({ id: 'task-1', text: '测试待办', createdAt: 1 })
     data.todos.todos.push(task)
-    const session = beginStartFive(settings, task, 1_000)
-    settleExpiredStartFive(data, settings, 301_000, 'Asia/Shanghai')
-    settleExpiredStartFive(data, settings, 302_000, 'Asia/Shanghai')
-    expect(data.rewards.ledger.filter(row => row.sourceKey === 'focus-start-5m:task-1:1000' && row.revokedAt === null)).toHaveLength(1)
-    finishStartFive(data, settings, session.id, 'formal', 302_000, 'Asia/Shanghai')
+    const session = { id: 'start-five:task-1:1000', todoId: task.id, startedAt: 1_000, endsAt: 301_000,
+      status: 'running' as const, completedAt: null, formalFocus: false }
+    settings.startFiveSessions = [session]
+    settleExpiredStartFive(settings, 301_000)
+    settleExpiredStartFive(settings, 302_000)
+    expect(() => beginTaskFocus(data, settings, task, 302_000)).toThrow()
+    finishStartFive(data, settings, session.id, 'formal', 302_000)
+    finishStartFive(data, settings, session.id, 'formal', 303_000)
+    expect(data.rewards.ledger).toEqual([])
     expect(settings.startFiveSessions?.find(row => row.id === session.id)).toMatchObject({ status: 'formal', formalFocus: true })
     expect(data.focus.sessions).toEqual([expect.objectContaining({ id: 'focus-start-5m:task-1:1000', minutes: 5, endedAt: 301_000 })])
   })

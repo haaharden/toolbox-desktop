@@ -9,7 +9,8 @@ const usage = `PowerShell
   $OutputEncoding = [Text.UTF8Encoding]::new($false)
   '{"action":"today"}' | node .\\toolbox-dot.mjs
 
-本机命令需在 Toolbox 的「更多 → Dot → 高级」开启本机接口。使用云端收件箱无需开启。
+本机命令需在 Toolbox 的「Dot → 本机接口」点击「开启本机接口」。使用云端收件箱无需开启。
+新建规划、更新规划或思考整理稿、恢复整理历史请使用云端收件箱。
 每次从标准输入接收一个 UTF-8 JSON 对象，最多 64 KiB。示例
 {"action":"today"}
 {"action":"todo_add","requestId":"demo-01","text":"整理书桌"}
@@ -97,7 +98,7 @@ async function run(args) {
     return failure('invalid', '写入必须指定 requestId，限 1 至 120 位英文字母、数字或 _.:-。')
 
   const post = await connect().catch(() => null)
-  if (!post) return failure('offline', '本次未提交。请打开 Toolbox 桌面端，在「更多 → Dot → 高级」开启本机接口后重试。')
+  if (!post) return failure('offline', '本次未提交。请打开 Toolbox 桌面端，在「Dot → 本机接口」点击「开启本机接口」后重试。')
   if (input.action === 'status') return { ok: true, version: 1 }
   try {
     const result = await post(input)

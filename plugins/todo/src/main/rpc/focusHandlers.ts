@@ -1,5 +1,5 @@
 import { running } from '../../contracts/focus'
-import { enumOf, integer } from '../../model'
+import { enumOf } from '../../model'
 import type { Settings } from '../../model'
 import { rolloverFocus, stopFocus } from '../focus'
 import { roundCommand } from '../focusRounds'
@@ -15,19 +15,14 @@ export function focusHandlers(service: FocusRpcPort) {
     showFocusHud: () => service.showFocusHud(),
     standaloneFocus: (value: unknown) => service.change((docs, settings, now) => {
       const p = args(value), tracker = settings.focusTracker
-      rolloverFocus(docs.rewards, tracker, now, service.zone)
-      switch (enumOf('start', 'stop', 'setRate')(p.action)) {
+      rolloverFocus(tracker, now, service.zone)
+      switch (enumOf('start', 'stop')(p.action)) {
         case 'start':
           if (running(docs.focus, now)) throw Error('请先结束当前计时')
           tracker.runningStartedAt ??= now
           tracker.sessionStartedAt ??= tracker.runningStartedAt
           break
-        case 'stop': stopFocus(tracker, now, docs.rewards); break
-        case 'setRate': {
-          const rate = integer(p.pointsPerMinute, '每分钟积分')
-          if (rate < 0) throw new Error('每分钟积分不能小于 0')
-          tracker.pointsPerMinute = rate
-        }
+        case 'stop': stopFocus(tracker, now); break
       }
       return tracker
     }),
