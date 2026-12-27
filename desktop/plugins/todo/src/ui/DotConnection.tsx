@@ -159,8 +159,8 @@ export function DotConnection(props: Props) {
     <div className={listCard + ' grid gap-3 px-4 py-4'}>
       <h2 className="m-0 text-[15px] font-semibold">云端收件箱</h2>
       {fullView ? <>
-        <p className={muted}>让 Dot 通过 Google 云端硬盘写入待办、规划、思考和回顾，无需授权访问电脑。</p>
-        <p className={muted}>在云同步中连接 Dot 使用的 Google 账号。待办、规划和思考选「待办与规划」，回顾选「习惯与回顾」。</p>
+        <p className={muted}>在云同步中连接 Dot 使用的 Google 账号，无需授权访问电脑。待办、规划和思考选「待办与规划」，回顾选「习惯与回顾」。</p>
+        <p className={muted}>开启收件箱并同步「饮食与照片」后，Dot 可将晚餐分析写回原餐次。自动分析需单独请 Dot 安排。</p>
         <p className={muted}>在这台设备开启后，首次同步会创建 Google 文档「Toolbox/Dot/Toolbox Dot 收件箱」。请保持文档私密。</p>
         <div className="flex flex-wrap items-center gap-2">
           {inbox && <Button tone="primary" data-dot-sync disabled={busy || syncing} onClick={sync}>{syncing ? '同步中…' : '立即同步'}</Button>}

@@ -97,9 +97,10 @@ const entry: DesktopPluginMain = {
     if (activity !== 'unlock') service?.todo.hostActivity(activity)
     if (activity !== 'suspend') service?.reminders.refresh()
   },
-  cloud: () => {
+  cloud: ctx => {
     const { todo, symptoms, meals, diet, articles } = current()
-    return [todoScope('todo', todo), todoScope('habits', todo), meals.adapter(), diet.adapter(), articles.adapter(), symptoms.adapter(), focusScope(todo)]
+    const mealInbox = () => todo.dotDriveEnabled && !todo.workOnly && !todo.lifeOnly && !!ctx.cloud?.active('meals')
+    return [todoScope('todo', todo), todoScope('habits', todo), meals.adapter(mealInbox), diet.adapter(), articles.adapter(), symptoms.adapter(), focusScope(todo)]
   },
   actions: pluginActions(() => current().todo),
   get rpc() { return current().rpc },

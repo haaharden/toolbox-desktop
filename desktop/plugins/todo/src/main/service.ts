@@ -500,7 +500,7 @@ export class TodoService {
         (!this.dotDriveEnabled || this.workOnly || this.lifeOnly)
       await this.write(draftDocs, settings, reflectionReminderChanged ? 'local' : 'preferences', now)
       const cloud = this.ctx.cloud
-      if (resumeInbox && cloud && (cloud.active('todo') || cloud.active('habits'))) cloud.edited()
+      if (resumeInbox && cloud && (cloud.active('todo') || cloud.active('habits') || cloud.active('meals'))) cloud.edited()
       if (Object.hasOwn(nextPatch, 'dotEnabled')) await this.refreshDot()
       this.publish()
     })

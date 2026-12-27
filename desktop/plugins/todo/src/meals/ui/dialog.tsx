@@ -33,6 +33,7 @@ function AnalysisDetails({ analysis }: { analysis: Analysis }) {
       <Icon name="spark" className="text-[var(--tb-warm)]" />
       <strong className="font-semibold">饮食分析</strong>
     </div>
+    {!analysis.confirmed && <div className={muted}>菜品和配料根据餐照推测，可在备注中更正。</div>}
     {analysis.summary && <div className="whitespace-pre-wrap">{analysis.summary}</div>}
     {foods && foods !== analysis.summary && <div>食物 · {foods}</div>}
     {analysis.riskLevel && analysis.riskLevel !== 'unknown' && <div>风险等级 · {

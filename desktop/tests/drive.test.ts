@@ -543,7 +543,7 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
       { action: 'todo_add', requestId: 'cloud-invalid', text: '无效日期', date: '2031-02-30' },
     ].map(input => JSON.stringify(input))
     inbox.bytes = Buffer.from(lines.join('\n') + '\n')
-    const receipts = (scope: 'todo' | 'habits') => {
+    const receipts = (scope: 'todo' | 'habits' | 'meals') => {
       const file = dotFile('dot.receipts.' + scope)
       expect(file).toMatchObject({ name: 'Toolbox Dot 回执-' + scope + '.txt', parents: [dotFolder.id] })
       return file.bytes.toString().trim().split('\n').map(line => JSON.parse(line))
@@ -580,10 +580,17 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     const mealDetails = () => cloud.catalog.filter(file => /^meal\.\d{4}-\d{2}-\d{2}$/.test(file.appProperties.tb ?? ''))
     expect(mealDetails()).toHaveLength(1)
     const daily = mealDetails()[0]!
-    expect(JSON.parse(daily.bytes.toString().trim().split('\n')[1]!)).toMatchObject({
+    const dinner = JSON.parse(daily.bytes.toString().trim().split('\n')[1]!)
+    expect(dinner).toMatchObject({
       note: '换机晚餐', hash: hash(privateFiles.find(file => file.name.startsWith('Toolbox-v1-meals-b-'))!.bytes),
     })
+    const result = { action: 'meal_analysis', requestId: 'dinner-test', id: dinner.id, expected: dinner.updatedAt,
+      hash: dinner.hash, summary: '晚餐示例', foods: ['米饭'], riskLevel: 'unknown', siboNotes: '配料不确定' }
+    lines.push(JSON.stringify(result), JSON.stringify(result))
+    inbox.bytes = Buffer.from(lines.join('\n') + '\n')
     await android('reconnect')
+    const dinnerReceipt = { action: 'meal_analysis', requestId: result.requestId, status: 'applied', id: dinner.id }
+    expect(receipts('meals')).toEqual([dinnerReceipt])
     expect(receipts('todo')).toEqual(phoneReceipts)
     expect(receipts('habits')).toEqual(reviewReceipts)
     await replica.run(cloud.drive)
@@ -670,12 +677,18 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     const mealCtx = {dataDir:await scratch(),emit:vi.fn(),cloud:{edited:vi.fn(),active:()=>true}} as unknown as PluginHostContext
     const meals = new MealStore(mealCtx, mealCtx.dataDir)
     await meals.start()
-    const mealReplica=new Replica(join(root,'meals'),meals.adapter())
+    lines.push(JSON.stringify({ ...result, requestId: 'dinner-wrong', summary: '不应覆盖' }))
+    inbox.bytes = Buffer.from(lines.join('\n') + '\n')
+    const mealReplica=new Replica(join(root,'meals'),meals.adapter(() => true))
     await mealReplica.run(cloud.drive)
+    const mealReceipts = [dinnerReceipt, { action: 'meal_analysis', requestId: 'dinner-wrong', status: 'rejected', code: 'conflict' }]
+    expect(receipts('meals')).toEqual(mealReceipts)
     const phonePhoto = privateFiles.find(r => r.name.startsWith('Toolbox-v1-meals-b-'))!.bytes
     expect(await meals.list()).toMatchObject([
-      {mealType:'dinner', note:'换机晚餐', hash:hash(phonePhoto)},
+      {mealType:'dinner', note:'换机晚餐', hash:hash(phonePhoto), updatedAt: dinner.updatedAt,
+        analysis: { summary: result.summary, foods: result.foods, confirmed: false, inputVersion: expect.stringMatching(/^[a-f0-9]{64}$/) } },
     ])
+    expect(await meals.pendingIds()).toEqual([])
     expect(await meals.photo(hash(phonePhoto))).toBe(phonePhoto.toString('base64'))
     const desktopPhoto = await readFile(join(root, 'phone', 'desktop-photo.jpg'))
     expect(hash(desktopPhoto)).not.toBe(hash(phonePhoto))
@@ -687,6 +700,8 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     expect(photos.find(r => r.name === 'Toolbox-v1-meals-b-' + hash(desktopPhoto))?.bytes).toEqual(desktopPhoto)
     const writes = cloud.records.length
     await android('verify')
+    await mealReplica.run(cloud.drive)
+    expect(receipts('meals')).toEqual(mealReceipts)
     await a.todo.run(cloud.drive)
     await a.habits.run(cloud.drive)
     expect(receipts('todo')).toEqual(mergedReceipts)
