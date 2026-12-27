@@ -75,12 +75,12 @@ it('requires separate opt-ins and keeps the cloud inbox available without a loca
   expect(service.rpc.state().dotConnected).toBe(true)
 })
 
-it.each(['todo', 'habits', 'meals'])('queues inbox setup only for opted-in groups in the full view (%s)', async group => {
+it.each(['todo', 'habits', 'meals', 'diet'])('queues inbox setup only for opted-in groups in the full view (%s)', async group => {
   const active = (id: string) => id === group
   const edited = vi.fn()
   await launch(await scratch(), { active, owns: active, edited, sync: async () => {}, open: vi.fn() })
   edited.mockClear()
-  const expected = group === 'meals' ? 0 : 1
+  const expected = group === 'diet' ? 0 : 1
   await service.rpc.configure({ dotDriveEnabled: true })
   await service.rpc.configure({ dotDriveEnabled: true })
   expect(edited).toHaveBeenCalledTimes(expected)

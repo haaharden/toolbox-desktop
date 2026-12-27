@@ -127,7 +127,7 @@ node tools/toolbox-ctl.mjs diet restore --file $backup --apply
 
 ## Dot 队列
 
-只有明确委托 Dot 处理本机队列时才需要让它连接装有 Toolbox 的 Windows 电脑。手机上的修改先同步到电脑，处理结果再随原分组同步。只开云端收件箱不会分析餐照。旧 Webhook 地址仍在加密存储里，客户端不会调用。没有可访问本机的 Dot 任务时，记录会留在队列中。
+晚餐可以通过[云端收件箱](dot.md)回填。需要开启「饮食与照片」并另行委托 Dot 读取晚餐原图和分析。仅在明确选择本机队列时才需连接装有 Toolbox 的 Windows 电脑。旧 Webhook 地址仍在加密存储里，客户端不会调用。没有可访问本机的 Dot 任务时，记录会留在队列中。
 
 在桌面仓库运行 `node tools/toolbox-ctl.mjs`，安装版可使用 `resources/tools/toolbox-ctl.mjs`。先运行 `precheck-all --dot`，只返回 `pendingMeals`、`pendingCommands`、`pendingFocus` 三个数量。空队列也退出 0。关闭「Dot → 本机接口」或启用隐私遮挡时，工具隐藏全部队列并拒绝回填。若升级前只显示生活内容，文章仍会隐藏，直到选择「显示全部」。原 `precheck-all` 仍只检查餐照和文章，空闲退出 1。
 

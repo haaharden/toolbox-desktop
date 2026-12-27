@@ -69,8 +69,8 @@ function DotMeals({ invoke, items, close, open, dotEnabled }: Pick<PluginUIProps
     <div className="grid gap-3 text-[13.5px] leading-relaxed">
       {error ? <div role="alert">{error}</div> : <div role="status">{!ids ? '正在读取队列…' : pending.length ? `有 ${pending.length} 张餐照待分析` : '没有待分析的餐照'}</div>}
       <p className={'m-0 ' + muted}>
-        {dotEnabled ? 'Dot 连接这台电脑后可分析已同步的照片。结果保存在对应的餐次里。' : '本机 Dot 已关闭。队列会保留，开启后才可处理。'}
-        文字餐卡补照后才会加入队列。
+        开启 Dot 云端收件箱并同步「饮食与照片」后，可请 Dot 自动分析晚餐并写回原餐次。文字餐卡需先补照。
+        {dotEnabled ? '其他餐次可用本机工具处理。' : '本机接口已关闭，不影响晚餐云端回填。'}
       </p>
       <div className="grid max-h-[240px] gap-1 overflow-y-auto">
         {!error && pending.map(meal => <Button key={meal.id} tone="quiet" onClick={() => open(meal)}>

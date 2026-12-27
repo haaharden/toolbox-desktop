@@ -5,6 +5,7 @@ import type { CloudAdapter, CloudFiles, PluginHostContext } from '@toolbox/sdk'
 import { withFileLock } from '../../infrastructure/fileLock.mjs'
 import { loadJson, read, replace, watchJson, type JsonCache } from '../../infrastructure/jsonFile'
 import { computeMealInputDigest, pendingMealPhoto } from './inputDigest.mjs'
+import { consumeMealInbox } from './dotInbox'
 import { mealLabels, pendingPhoto, textOnly, type Meal, type MealData, type MealType } from '../shared'
 import { data, decode, details, isHash, merge } from './model'
 
@@ -193,9 +194,13 @@ export class MealStore {
     }
   }
 
-  adapter(): CloudAdapter {
+  adapter(dotEnabled: () => boolean = () => false): CloudAdapter {
     return {
       id: 'meals', title: '饮食与照片', details,
+      dotEnabled,
+      receiveDot: (data, text, known) => dotEnabled()
+        ? consumeMealInbox(data, text, known, Date.now())
+        : { data, receipts: [] },
       snapshot: () => this.load(),
       describe: value => decode(value).records.filter(active).length + ' 条饮食记录与照片',
       reconcile: async (local, heads, first, files, restore) => {
