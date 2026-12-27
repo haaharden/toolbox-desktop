@@ -2,7 +2,6 @@ import { validateTodoBackup } from '../coordinators/validateBackup'
 import { join } from 'node:path'
 import type { DesktopPluginMain, PluginHostContext } from '@toolbox/sdk'
 import { ArticleStore } from '../articles/main'
-import { BotWebhookCoordinator } from '../coordinators/botWebhook'
 import { DietGuideStore } from '../diet/main'
 import { SymptomStore } from '../symptoms/main'
 import { MealReminders } from '../meals/main/reminders'
@@ -14,7 +13,6 @@ import { TodoService } from './service'
 
 function createServices(ctx: PluginHostContext) {
   const todo = new TodoService(ctx)
-  const webhook = new BotWebhookCoordinator(ctx)
   const symptoms = new SymptomStore(ctx, join(ctx.dataDir, 'symptoms'))
   const meals = new MealStore(ctx, join(ctx.dataDir, 'meals'))
   const diet = new DietGuideStore(ctx, join(ctx.dataDir, 'diet'))
@@ -25,7 +23,7 @@ function createServices(ctx: PluginHostContext) {
   meals.onMealDeleted = mealId => todo.onMealDeleted(mealId)
   meals.onMealsSynced = records => todo.onMealsSynced(records)
   meals.canAttach = token => reminders.canAttach(token)
-  const articles = new ArticleStore(ctx, join(ctx.dataDir, 'articles'), fetch, webhook)
+  const articles = new ArticleStore(ctx, join(ctx.dataDir, 'articles'))
   function privateRead<T>(run: () => T, all = false) {
     if (todo.workOnly || (all && todo.lifeOnly)) throw Error('当前视图不可用')
     return run()
@@ -46,12 +44,10 @@ function createServices(ctx: PluginHostContext) {
     skipMealPhoto: (key: unknown) => privateRead(() => reminders.skip(key)),
     setMealNotifications: (enabled: unknown) => privateRead(() => reminders.set(enabled)),
     listMeals: () => privateRead(() => meals.list()),
+    pendingMealIds: () => privateRead(() => meals.pendingIds()),
     mealPhoto: (hash: unknown) => privateRead(() => meals.photo(hash)),
     saveMeal: (input: unknown) => privateRead(() => meals.save(input)),
     deleteMeal: (input: unknown) => privateRead(() => meals.delete(input)),
-    mealWebhookStatus: () => privateRead(() => meals.webhookStatus()),
-    saveMealWebhook: (url: unknown) => privateRead(() => meals.saveWebhook(url)),
-    testMealWebhook: () => privateRead(() => meals.triggerWebhook()),
     getDietGuide: () => privateRead(() => diet.get()),
     saveDietNotice: (input: unknown) => privateRead(() => diet.notice(input)),
     reorderDietNotices: (input: unknown) => privateRead(() => diet.reorder(input)),
@@ -74,7 +70,7 @@ function createServices(ctx: PluginHostContext) {
     saveEntityLink: (input: unknown) => privateRead(() => articles.saveLink(input), true),
     deleteEntityLink: (input: unknown) => privateRead(() => articles.deleteLink(input), true),
   }
-  return { todo, symptoms, meals, diet, articles, webhook, reminders, rpc }
+  return { todo, symptoms, meals, diet, articles, reminders, rpc }
 }
 
 let service: ReturnType<typeof createServices> | undefined
@@ -96,7 +92,6 @@ const entry: DesktopPluginMain = {
     const active = service
     service = undefined
     if (active) {
-      active.webhook.stop()
       await active.reminders.stop()
       await Promise.all([active.todo.stop(), active.symptoms.stop(), active.meals.stop(), active.diet.stop(), active.articles.stop()])
     }

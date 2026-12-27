@@ -18,11 +18,25 @@ import { addDays } from '../plugins/todo/src/dates'
 const time = 1797469501000
 const minute = 60_000
 function fixture() {
-  const docs = { focus: focusDocument({}), todos: documents.todos({}), rewards: documents.rewards({}),
+  const docs = { focus: focusDocument({}), todos: documents.todos({}), rewards: documents.rewards({ pointsRules: { autoSince: 1 } }),
     journals: documents.journals({}), thoughts: documents.thoughts({}) }
   const local = settingsDecoder({})
   return { docs, local, cmd: (raw: unknown, now = time) => roundCommand(docs, local, now, raw) }
 }
+
+it('retains focus statistics without points and skips previously crossed slots after enabling', () => {
+  const { docs, local, cmd } = fixture()
+  docs.rewards = documents.rewards({})
+  cmd({ action: 'begin', minutes: 25, restrict: false })
+  accountFocus(docs, local, time + 26 * minute)
+  expect(docs.rewards.ledger).toEqual([])
+  expect(local.focusLocal.lastResult?.points).toBe(0)
+  docs.rewards = documents.rewards({ pointsRules: { autoSince: time + 27 * minute } })
+  expect(settleRounds(docs, local, time + 28 * minute)).toBe(0)
+  cmd({ action: 'begin', minutes: 25, restrict: false }, time + 30 * minute)
+  accountFocus(docs, local, time + 56 * minute)
+  expect(docs.rewards.ledger.map(row => row.id)).toEqual([expect.stringMatching(/:m2$/)])
+})
 
 it('accepts the actual Android and desktop projections and converges across permutations and replay', () => {
   const wire = focusDocument(drive.data)
@@ -144,6 +158,7 @@ it('does not arm an expired timer or notify after restart, then applies and pers
   const first = new TodoService(ctx,()=>now,'UTC')
   await first.start()
   try {
+    await first.rpc.savePointsRules({ autoEnabled: true })
     await first.change(d => { d.focus = focusDocument(countUp) })
     now += 25*minute
     await first.reminderTick()
@@ -280,6 +295,7 @@ it('recovers a timed session after offline restart, redacts work state and leave
   const ctx = { dataDir: await scratch(), window:{}, registerHotkey:vi.fn(), emit:vi.fn(), notify:vi.fn() } as unknown as PluginHostContext
   const first = new TodoService(ctx,()=>now)
   await first.start()
+  await first.rpc.savePointsRules({ autoEnabled: true })
   const before = first.snapshot().docs.todos
   await first.rpc.focusRound({action:'begin',minutes:25,restrict:true})
   await first.stop()

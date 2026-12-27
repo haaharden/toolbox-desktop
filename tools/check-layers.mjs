@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { globSync, readFileSync } from 'node:fs'
 import { isBuiltin } from 'node:module'
-import { relative, resolve } from 'node:path'
+import { dirname, relative, resolve } from 'node:path'
 import ts from 'typescript'
 
 const root = resolve(process.argv[2] ?? resolve(import.meta.dirname, '..'))
@@ -126,6 +126,12 @@ for (const file of files) {
   if (!layer) violations.push(`[unclassified] ${file}`)
   const absolute = resolve(root, file)
   for (const spec of imports(file)) {
+    // Vite inlines skill instructions as plain text. Check the asset exists and stays inside the skill.
+    if (layer === 'ui' && spec.startsWith('.') && spec.endsWith('.txt?raw')) {
+      const asset = resolve(dirname(absolute), spec.slice(0, -4))
+      const path = relative(root, asset).replaceAll('\\', '/')
+      if (/^skills\/[^/]+\/assets\/.*\.txt$/.test(path) && ts.sys.fileExists(asset)) continue
+    }
     const { resolvedModule } = ts.resolveModuleName(spec, absolute, options, ts.sys, cache)
     const resolved = resolvedModule && relative(root, resolvedModule.resolvedFileName).replaceAll('\\', '/')
     const target = resolved && paths.get(canonical(resolved))

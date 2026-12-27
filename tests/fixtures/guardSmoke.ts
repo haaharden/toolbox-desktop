@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { app, BrowserWindow, screen } from 'electron'
 import { GUARD_PROMPT_SIZE } from '../../apps/host/src/main/focusGuard'
-import { GUARD_PASS_MS } from '../../apps/host/src/main/guardLogic'
 import type { ActiveWindowInfo, WindowProbe } from '../../apps/host/src/main/guardLogic'
 import { launch } from '../../apps/host/src/main/host'
 import { silent } from '../../apps/host/src/main/runMode'
@@ -29,11 +28,11 @@ export async function guardSmoke() {
   app.setPath('sessionData', data)
 
   let currentWin: ActiveWindowInfo | null = null
-  let guardNow = Date.now()
+  let probes = 0
   const closedTabs: string[] = []
   const minimizedWindows: string[] = []
   const probe: WindowProbe = {
-    async getActiveWindow() { return currentWin },
+    async getActiveWindow() { probes++; return currentWin },
     async inspectWindow(hwnd) { return currentWin?.hwnd === hwnd ? currentWin : null },
     async closeActiveTab(hwnd) {
       closedTabs.push(hwnd)
@@ -47,7 +46,7 @@ export async function guardSmoke() {
   }
 
   const host = await launch(undefined, undefined, {
-    guard: { probe, pollMs: 60, recheckDelayMs: 25, clock: () => guardNow },
+    guard: { probe, pollMs: 60, recheckDelayMs: 25 },
   })
   assert(host)
   const main = host.win.window
@@ -63,8 +62,28 @@ export async function guardSmoke() {
   }
   const snapshot = () => todoRpc<Snapshot>('state')
 
-  // Seed points balance = 100 and a today task to verify the "所有" tab too.
-  await todoRpc('adjustPoints', { points: 100, title: '防沉迷测试积分' })
+  const click = async (selector: string) => {
+    const button = 'document.querySelector(' + JSON.stringify(selector) + ')'
+    await until(() => mainJS('!!' + button + ' && !' + button + '.disabled'), 'enabled ' + selector)
+    await mainJS(button + '.click()')
+  }
+  const begin = async () => {
+    await click('[data-focus-toggle]')
+    await click('[data-focus-minutes="25"]')
+    await until(() => mainJS('!!document.querySelector("[data-focus-toggle] [role=timer]")'), 'focus timer')
+  }
+  const end = async () => {
+    await click('[data-focus-toggle]')
+    await click('[data-focus-end]')
+    await until(() => mainJS('!!document.querySelector("[data-focus-result]")'), 'round ended')
+  }
+  const assertQuiet = async (label: string) => {
+    const before = probes
+    await host.guard.pollOnce()
+    assert.equal(probes, before, label + ' should not inspect the foreground window')
+    assert.equal(host.guard.isPromptOpen, false, label + ' should not interrupt')
+  }
+
   await todoRpc('saveTodo', { text: '今日待办在所有栏可见' })
 
   // Verify Todo third tab is renamed to "所有" and includes today's pending todo.
@@ -73,14 +92,24 @@ export async function guardSmoke() {
   await mainJS('document.querySelector("[data-task-range=future]").click()')
   await until(() => mainJS('document.body.innerText.includes("今日待办在所有栏可见") && document.body.innerText.includes("今天")'), 'all tab shows today task')
 
-  // Switch to Focus page and enable Global Guard via UI toggle.
-  await mainJS('document.querySelector("[data-domain=focus]").click()')
+  currentWin = { hwnd: '1001', processName: 'chrome', title: 'Home / X - Google Chrome', minimized: false }
+  await assertQuiet('ordinary browsing')
+  await click('[data-domain=more]')
+  await click('[data-domain=focus]')
   await until(() => mainJS('!!document.querySelector("[data-global-guard]")'), 'global guard card')
-  await mainJS('document.querySelector("[data-guard-toggle]").click()')
-  await until(() => mainJS('document.querySelector("[data-guard-status]").textContent.includes("守护中")'), 'guard active status')
+  assert.equal((await snapshot()).docs.focus.settings.guardEnabled, false)
+  await begin()
+  await assertQuiet('focus without opt-in')
+  await end()
+  await click('[data-guard-toggle]')
+  await until(() => mainJS('document.querySelector("[data-guard-status]").textContent.includes("仅专注时提醒")'), 'focus-only status')
   assert.equal((await snapshot()).docs.focus.settings.guardEnabled, true)
+  await assertQuiet('outside focus even after opt-in')
+  assert.equal(probes, 0)
 
-  const getPrompt = () => BrowserWindow.getAllWindows().find(w => w !== main && (silent ? !w.webContents.isLoading() : w.isVisible()))
+  // Focus can open its HUD at the same time as the guard prompt.
+  const getPrompt = () => BrowserWindow.getAllWindows().find(w => w !== main &&
+    w.webContents.getURL().endsWith('?mode=guard-prompt') && (silent ? !w.webContents.isLoading() : w.isVisible()))
   async function waitPrompt() {
     await until(async () => {
       const w = getPrompt()
@@ -91,9 +120,10 @@ export async function guardSmoke() {
     return w
   }
 
-  // 1. Trigger X in Chrome -> verify centered clean prompt & 8s cooldown -> continue for 2 minutes.
-  currentWin = { hwnd: '1001', processName: 'chrome', title: 'Home / X - Google Chrome', minimized: false }
+  // Only a deliberately started round and an explicit guard opt-in can interrupt.
+  await begin()
   let promptWin = await waitPrompt()
+  assert(probes > 0)
   const promptJS = <T = unknown>(script: string) => promptWin.webContents.executeJavaScript(script) as Promise<T>
   assert.equal(await promptJS('typeof window.toolboxHost + "/" + typeof window.require'), 'undefined/undefined')
   assert.equal(await promptJS('document.querySelector("[data-guard-title]").textContent'), '正在浏览 X')
@@ -105,50 +135,37 @@ export async function guardSmoke() {
   assert.equal(bounds.height, Math.min(GUARD_PROMPT_SIZE.height, area.height))
   assert(Math.abs(bounds.x - (area.x + Math.round((area.width - bounds.width) / 2))) <= 1)
   assert(Math.abs(bounds.y - (area.y + Math.round((area.height - bounds.height) / 2))) <= 1)
-  assert.equal(await promptJS('document.querySelector("[data-guard-continue]").disabled'), true)
-  assert.match(await promptJS<string>('document.querySelector("[data-guard-continue]").textContent'), /等待 \d+ 秒后可继续/)
-
-  // Wait for 8s cooldown to finish, then click continue.
-  await until(() => promptJS('!document.querySelector("[data-guard-continue]").disabled'), 'cooldown finished', 11000)
-  assert.equal(await promptJS('document.querySelector("[data-guard-continue]").textContent'), '继续看 · 2 分钟后再提醒')
-  guardNow = Date.now()
+  assert.equal(await promptJS('document.querySelector("[data-guard-continue]").disabled'), false)
+  assert.equal(await promptJS('document.querySelector("[data-guard-continue]").textContent'), '本轮不再提醒')
+  assert.doesNotMatch(await promptJS<string>('document.body.innerText'), /兑换|娱乐模式|额度|积分|等待/)
   await promptJS('setTimeout(() => document.querySelector("[data-guard-continue]").click(), 0)')
   await until(() => promptWin.isDestroyed(), 'prompt closed after continue')
-  await delay(200)
-  assert.equal(getPrompt(), undefined, 'must stay closed during 2-minute pass')
-
-  // 2. Switch to bilibili after the shared 2-minute pass -> one recheck, then stop.
-  guardNow += GUARD_PASS_MS
+  await assertQuiet('muted current window')
   currentWin = { hwnd: '2002', processName: 'msedge', title: '科技视频_哔哩哔哩_bilibili - 个人 - Microsoft\u200b Edge', minimized: false }
+  await assertQuiet('muted round after switching targets')
+  await end()
+  await assertQuiet('between rounds')
+
+  await begin()
   promptWin = await waitPrompt()
-  assert.equal(await promptWin.webContents.executeJavaScript('document.querySelector("[data-guard-title]").textContent'), '2 分钟到了，继续看 bilibili？')
-  await promptWin.webContents.executeJavaScript('setTimeout(() => document.querySelector("[data-guard-stop]").click(), 0)')
+  assert.equal(await promptJS('document.querySelector("[data-guard-title]").textContent'), '正在浏览 bilibili')
+  await promptJS('setTimeout(() => document.querySelector("[data-guard-stop]").click(), 0)')
   await until(() => promptWin.isDestroyed(), 'prompt closed after stop')
   await until(() => closedTabs.includes('2002') && minimizedWindows.includes('2002'), 'close tab and fallback minimize')
 
-  // 3. Trigger bilibili again -> enter entertainment mode using daily 30-min free quota -> verify Focus page status.
+  // Ending a round with an open prompt releases the window, without stopping the app.
   currentWin = { hwnd: '3003', processName: 'bilibili', title: '哔哩哔哩', minimized: false }
   promptWin = await waitPrompt()
-  assert.match(await promptWin.webContents.executeJavaScript('document.querySelector("[data-guard-enter-entertainment]").textContent'), /进入娱乐模式/)
-  await promptWin.webContents.executeJavaScript('setTimeout(() => document.querySelector("[data-guard-enter-entertainment]").click(), 0)')
-  await until(() => promptWin.isDestroyed(), 'prompt closed after entering entertainment mode')
-  const afterEnter = await snapshot()
-  assert(afterEnter.docs.focus.settings.peaceUntil > Date.now() + 25 * 60_000)
-  await until(() => mainJS('document.querySelector("[data-guard-status]").textContent.includes("娱乐模式中")'), 'entertainment status on focus page')
-
-  // 4. Exit entertainment mode back to normal mode -> peaceUntil becomes 0 and guard resumes while quota is kept.
-  await mainJS('document.querySelector("[data-guard-end-peace]").click()')
-  await until(() => mainJS('document.querySelector("[data-guard-status]").textContent.includes("守护中")'), 'guard resumed after exiting entertainment mode')
-  assert.equal((await snapshot()).docs.focus.settings.peaceUntil, 0)
-
-  // 5. Redeem +10 min extra permanent quota from Focus page -> ledger + bank verified.
-  await mainJS('document.querySelector("[data-guard-redeem-peace]").click()')
-  await until(async () => (await snapshot()).docs.focus.settings.entertainmentBankMs === 10 * 60_000, 'entertainment bank increased after redeem')
-  const afterPeace = await snapshot()
-  const redeemEntry = afterPeace.docs.rewards.ledger.find(row => row.kind === 'redeem')
-  assert(redeemEntry && redeemEntry.pointsDelta === -10 && redeemEntry.title === '安心玩 10 分钟' && redeemEntry.sourceKey?.startsWith('peace-play:') && redeemEntry.ruleId === null && redeemEntry.rewardItemId === null)
-  assert.equal(afterPeace.docs.focus.settings.entertainmentBankMs, 10 * 60_000)
-
-  console.log('Focus Guard | clean quota prompt, 8s wait, 2m continue, closeTab+minimize stop, 30m entertainment mode, permanent redeem bank and Todo 所有 tab passed')
+  assert.equal(await promptJS('document.querySelector("[data-guard-stop]").textContent'), '最小化应用')
+  await end()
+  await until(() => promptWin.isDestroyed(), 'prompt closed at end of round')
+  await assertQuiet('after focus')
+  await click('[data-focus-break]')
+  await until(() => mainJS('document.querySelector("[data-focus-toggle]").textContent.includes("休息中")'), 'break started')
+  await assertQuiet('break')
+  assert.deepEqual(closedTabs, ['2002'])
+  assert.deepEqual(minimizedWindows, ['2002'])
+  assert.deepEqual((await snapshot()).docs.rewards.ledger, [])
+  console.log('Focus Guard | quiet by default, focus-only opt-in, immediate mute, next round, explicit stop and break passed')
   app.quit()
 }

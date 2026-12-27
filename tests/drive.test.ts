@@ -26,6 +26,7 @@ vi.mock('../apps/host/src/main/google', () => ({
 }))
 
 import { privateDrive } from './fixtures/privateDrive'
+import { invoke as invokeDot } from './fixtures/dotCli'
 const classpath = process.env.TOOLBOX_INTEROP_CLASSPATH
 async function mockDrive() {
   const records: { id: string; name: string; bytes: Buffer }[] = []
@@ -508,8 +509,53 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
       reminder: { date: '2031-01-02', time: '08:30', timeZone: 'UTC' } })
     await a.service.rpc.saveHabit({ name: '晨读' })
     const shared = await a.service.rpc.saveThought({ title: '共同主题', content: '原稿', firstIdea: '旧想法' })
+    // Use the same local client as Dot. Only the isolated profile talks to the simulated Drive.
+    await a.service.configure({ dotEnabled: true, dotDriveEnabled: true })
+    const dot = (input: object) => invokeDot(join(root, 'desktop'), JSON.stringify(input))
+    const add = { action: 'todo_add', requestId: 'return-book', text: '归还借书', date: '2031-01-05', time: '09:00' }
+    const task = await dot(add)
+    expect(task).toMatchObject({ ok: true, id: expect.any(String) })
+    expect(await dot({ action: 'thought_create', requestId: 'book-note', title: '图书馆计划',
+      content: '还完再借', todoId: task.id })).toMatchObject({ ok: true })
+    expect(await dot({ action: 'reflection_add', requestId: 'book-review', content: '每天读两页就好' }))
+      .toMatchObject({ ok: true })
     await a.todo.run(cloud.drive)
     await a.habits.run(cloud.drive)
+    // Close the desktop service and its local bridge before Dot edits the native
+    // document. Android must process it independently, including duplicate lines.
+    await a.service.stop()
+    const dotFile = (key: string) => {
+      const files = cloud.catalog.filter(file => file.appProperties.tb === key)
+      expect(files).toHaveLength(1)
+      return files[0]!
+    }
+    const inbox = dotFile('dot.inbox.v1')
+    const dotFolder = cloud.catalog.find(file => file.name === 'Dot')!
+    expect(dotFolder.parents).toEqual([cloud.catalog.find(file => file.name === 'Toolbox')!.id])
+    expect(inbox).toMatchObject({ name: 'Toolbox Dot 收件箱', mimeType: 'application/vnd.google-apps.document',
+      parents: [dotFolder.id] })
+    const cloudTask = { action: 'todo_add', requestId: 'cloud-task', text: '预约自习室', date: '2031-01-06', time: '10:15' }
+    const lines = [
+      cloudTask, cloudTask,
+      { action: 'thought_create', requestId: 'cloud-note', title: '读书安排', content: '每次读一章', todoId: 'dot-task:cloud-task' },
+      { action: 'reflection_add', requestId: 'cloud-review', content: '周末留出阅读时间' },
+      { action: 'todo_add', requestId: 'cloud-invalid', text: '无效日期', date: '2031-02-30' },
+    ].map(input => JSON.stringify(input))
+    inbox.bytes = Buffer.from(lines.join('\n') + '\n')
+    const receipts = (scope: 'todo' | 'habits') => {
+      const file = dotFile('dot.receipts.' + scope)
+      expect(file).toMatchObject({ name: 'Toolbox Dot 回执-' + scope + '.txt', parents: [dotFolder.id] })
+      return file.bytes.toString().trim().split('\n').map(line => JSON.parse(line))
+    }
+    const phoneReceipts = [
+      { requestId: 'cloud-invalid', action: 'todo_add', status: 'rejected', code: 'invalid' },
+      { requestId: 'cloud-note', action: 'thought_create', status: 'applied', id: 'dot-topic:cloud-note',
+        ideaId: 'dot:cloud-note:dot-task%3Acloud-task' },
+      { requestId: 'cloud-task', action: 'todo_add', status: 'applied', id: 'dot-task:cloud-task' },
+    ]
+    const reviewReceipts = [
+      { requestId: 'cloud-review', action: 'reflection_add', status: 'applied', id: 'dot:cloud-review' },
+    ]
     const symptoms = new SymptomStore({ emit: vi.fn() } as unknown as PluginHostContext, join(root, 'symptoms'))
     await symptoms.start()
     const replica = new Replica(join(root, 'cloud'), symptoms.adapter())
@@ -519,7 +565,10 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     await create('desk B')
     await replica.run(cloud.drive)
     await android('edit')
+    expect(receipts('todo')).toEqual(phoneReceipts)
+    expect(receipts('habits')).toEqual(reviewReceipts)
     // Offline phone moved this item. Edit its text on desktop before reconnecting.
+    a = await windows(join(root, 'desktop'))
     await a.service.rpc.savePlan({ id: leaf.id, note: '并发备注' })
     await a.service.rpc.saveThought({ id: shared.id, content: '修订稿' })
     await a.service.rpc.saveThoughtIdea({ thoughtId: shared.id, content: '电脑离线记录' })
@@ -533,6 +582,8 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
       note: '换机晚餐', hash: hash(privateFiles.find(file => file.name.startsWith('Toolbox-v1-meals-b-'))!.bytes),
     })
     await android('reconnect')
+    expect(receipts('todo')).toEqual(phoneReceipts)
+    expect(receipts('habits')).toEqual(reviewReceipts)
     await replica.run(cloud.drive)
     const active = await symptoms.list()
     expect(active).toHaveLength(2)
@@ -547,10 +598,30 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     cloud.requests.length = 0
     await a.service.stop()
     a = await windows(join(root, 'desktop'))
+    // Windows receives the phone's receipts and acts only on the new line.
+    lines.push(JSON.stringify({ action: 'thought_append', requestId: 'cloud-extra',
+      id: 'dot-topic:cloud-note', content: '记下读后感' }))
+    inbox.bytes = Buffer.from(lines.join('\n') + '\n')
     await a.todo.run(cloud.drive)
     await a.habits.run(cloud.drive)
     const docs = a.service.snapshot().docs
+    const mergedReceipts = [
+      { requestId: 'cloud-extra', action: 'thought_append', status: 'applied', id: 'dot-topic:cloud-note', ideaId: 'dot:cloud-extra' },
+      ...phoneReceipts,
+    ]
+    expect(receipts('todo')).toEqual(mergedReceipts)
+    expect(receipts('habits')).toEqual(reviewReceipts)
+    expect(docs.todos.todos.filter(t => t.text === cloudTask.text)).toMatchObject([
+      { id: 'dot-task:cloud-task', reminder: { date: cloudTask.date, time: cloudTask.time } },
+    ])
+    expect(docs.todos.todos.some(t => t.text === '无效日期')).toBe(false)
+    const topic = docs.thoughts.thoughts.find(t => t.id === 'dot-topic:cloud-note')!
+    expect(topic.ideas.map(idea => idea.content).sort()).toEqual(['每次读一章', '记下读后感'])
+    expect(docs.journals.entries.filter(e => e.id === 'dot:cloud-review')).toMatchObject([{ content: '周末留出阅读时间' }])
     const plans = docs.todos.plans
+    expect(await dot(add)).toMatchObject({ ok: true, id: task.id, duplicate: true })
+    expect(docs.todos.todos.filter(t => t.text === add.text)).toHaveLength(1)
+    expect(docs.journals.entries.filter(e => e.id.startsWith('dot:') && e.content === '每天读两页就好')).toHaveLength(1)
     expect(plans).toHaveLength(6)
     const phoneLeaf = plans.find(p => p.title === '手机节点')!
     expect(phoneLeaf).toMatchObject({ parentId: sub.id, stage: 'later' })
@@ -578,6 +649,9 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     expect(combined.ideas.find(i => i.content === '旧想法')?.deletedAt).toBeGreaterThan(0)
     await a.service.rpc.saveThought({ ...fromPhone, title: '桌面回写' })
     await a.todo.run(cloud.drive)
+    // The local title edit also refreshes the daily thought summary in journals.
+    // Publish both edited scopes before counting writes on a no-edit pass.
+    await a.habits.run(cloud.drive)
     for (const item of privateFiles) expect(cloud.requests).not.toContain('/drive/v3/files/' + item.id)
     const mealCtx = {dataDir:await scratch(),emit:vi.fn(),cloud:{edited:vi.fn(),active:()=>true}} as unknown as PluginHostContext
     const meals = new MealStore(mealCtx, mealCtx.dataDir)
@@ -600,6 +674,10 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     const writes = cloud.records.length
     await android('verify')
     await a.todo.run(cloud.drive)
+    await a.habits.run(cloud.drive)
+    expect(receipts('todo')).toEqual(mergedReceipts)
+    expect(receipts('habits')).toEqual(reviewReceipts)
+    expect(dotFile('dot.inbox.v1').bytes.toString()).toBe(lines.join('\n') + '\n')
     expect(cloud.records).toHaveLength(writes)
     if (process.env.TOOLBOX_INTEROP_REPORT) await writeFile(process.env.TOOLBOX_INTEROP_REPORT,
       JSON.stringify({ requests: cloud.requests, files: cloud.records.map(r => r.name) }, null, 2))

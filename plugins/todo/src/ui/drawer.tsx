@@ -80,7 +80,7 @@ function TodoDetail({ task, state, call, open, onClose, openDrawer }: {
           : <div className={dividers}>{children.map(child => <div key={child.id} className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 py-2.5">
           <Checkbox aria-label={'完成 ' + child.text} checked={child.done} onChange={e => { void call('toggleTodo', { id: child.id, done: e.currentTarget.checked }).catch(() => {}) }} />
           <button type="button" onClick={() => openDrawer({ kind: 'todo', id: child.id })} className={'min-w-[min(6rem,100%)] flex-1 cursor-pointer border-0 bg-transparent p-0 text-left text-[13.5px] [overflow-wrap:anywhere] ' + (child.done ? 'text-[var(--tb-muted)]' : 'text-[var(--tb-text)]')}><Strike done={child.done}>{child.text}</Strike></button>
-          <PointBadge points={child.rewardPoints} />
+          {!!state.docs.rewards.pointsRules?.autoSince && <PointBadge points={child.rewardPoints} />}
         </div>)}</div>}
       </Section>
     </div>}
@@ -97,11 +97,11 @@ export function PlanDrawer({ planId, state, call, onClose, stage }: {
   const period = stage ?? planPeriod(plan.stage) ?? (planColumn(plans, 'now', group).some(p => p.id === plan.id) ? 'now' : 'later')
   const placement = planColumn(plans, period, group).find(p => p.id === plan.id)
   return <PlanDetail {...{ plan, plans, period, placement, call, onClose }}
-    allowGroup={!state.settings.tasksFolded && !state.settings.lifeOnly} />
+    autoPoints={!!state.docs.rewards.pointsRules?.autoSince} allowGroup={!state.settings.tasksFolded && !state.settings.lifeOnly} />
 }
 
-function PlanDetail({ plan, plans, period, placement, call, onClose, allowGroup }: {
-  plan: Plan; plans: Plan[]; period: StageId; placement?: Plan; call: Call; onClose: () => void; allowGroup: boolean
+function PlanDetail({ plan, plans, period, placement, call, onClose, allowGroup, autoPoints }: {
+  plan: Plan; plans: Plan[]; period: StageId; placement?: Plan; call: Call; onClose: () => void; allowGroup: boolean; autoPoints: boolean
 }) {
   const initial = useRef(plan).current
   const start = useRef(placement).current
@@ -124,7 +124,7 @@ function PlanDetail({ plan, plans, period, placement, call, onClose, allowGroup 
   return <Detail title={isRoot ? '主题详情' : isSubTheme ? '子主题详情' : '规划详情'} onClose={onClose} remove={removeSafely}
     removeDescription={theme ? '删除此主题后，两栏中的下级主题和规划都会保留，并上移一级。' : '此记录将从列表中移除。'}
     save={async form => {
-      const title = formText(form, 'title').trim(), note = formText(form, 'note'), rewardPoints = formNumber(form, 'rewardPoints') ?? 0
+      const title = formText(form, 'title').trim(), note = formText(form, 'note'), rewardPoints = autoPoints ? formNumber(form, 'rewardPoints') ?? 0 : initial.rewardPoints
       const items = milestones.map(row => ({ ...row, title: row.title.trim() })).filter(row => row.title)
       const nextParent = parentId || null
       const from = planPeriod(initial.stage) ?? period
@@ -190,7 +190,7 @@ function PlanDetail({ plan, plans, period, placement, call, onClose, allowGroup 
       </div>
     </div>
     <TextField label="备注" name="note" value={initial.note} area rows={4} autoGrow />
-    <TextField label="完成加分 (默认 0)" name="rewardPoints" type="number" value={initial.rewardPoints} />
+    {autoPoints && <TextField label="完成加分 (默认 0)" name="rewardPoints" type="number" value={initial.rewardPoints} />}
     <div className="rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-3.5">
       <Section title="里程碑" count={milestones.length} actions={<Button tone="quiet" className={quiet} onClick={() => {
         setMilestones(rows => [...rows, { id: crypto.randomUUID(), title: '', done: false }])

@@ -2,26 +2,27 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
 import type { PluginUIProps } from '@toolbox/sdk'
 import { Button, Card } from '@toolbox/ui'
-import { live, planDone } from '../model'
+import { live } from '../model'
 import type { Snapshot } from '../model'
 import { Articles } from '../articles/ui'
 import { Meals } from '../meals/ui'
 import { LocalScore } from './Balance'
 import { CommandPalette } from './commandPalette'
-import { DropLine, useSortableList } from './dnd'
+import { DotConnection } from './DotConnection'
+import { DragGrip, DropLine, useSortableList } from './dnd'
 import { FocusPage } from './focusPage'
 import { Points, Thinking } from './domains'
 import { PlanDrawer, TodoDrawer } from './drawer'
 import { Edit } from './editors'
 import { Icon } from './icons'
 import { ModeSwitch, type Mode } from './ModeSwitch'
-import { available, domains, type Domain } from './navigation'
+import { available, domains, moreDomains, primaryDomain, primaryDomains, type Domain } from './navigation'
 import { Plans } from './plans'
 import { hiddenIds, visibleState } from '../contracts/visibility'
 import { WritingSession } from './writing'
 import { useIdeaDrafts } from './thoughtIdeas'
 import { Reflections } from './reflections'
-import { errorText } from './shared'
+import { dividers, errorText, listCard } from './shared'
 import type { Call, DrawerTarget, Editor } from './shared'
 import { taskRange } from '../domain/taskSchedule'
 import { Tasks } from './tasks'
@@ -91,6 +92,40 @@ function isEditableTarget(target: EventTarget | null) {
 
 const railControl = 'flex min-h-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent p-0 font-[inherit] text-[13px] text-[var(--tb-muted)] transition-colors hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)] disabled:cursor-default disabled:opacity-45'
 
+function More({ state, choose, call, toast }: { state: Snapshot; choose: (id: Domain) => void; call: Call; toast: (text: string) => void }) {
+  const { settings } = state
+  // Keep the old sidebar order, including tools hidden in the current mode.
+  const [order, setOrder] = useState(readDomainOrder)
+  const sortable = useSortableList('more:domains', order, nextIds => {
+    const next = nextIds as Domain[]
+    setOrder(next)
+    writeDomainOrder(next)
+  })
+  return <nav data-more-view aria-label="更多工具" className="mx-auto grid max-w-[720px] gap-3">
+    <h2 className="m-0 text-[16px] font-semibold text-[var(--tb-text)]">更多</h2>
+    <div className={listCard + ' ' + dividers}>
+      {order.map(id => {
+        const item = moreDomains.find(entry => entry.id === id)
+        if (!item || !available(id, settings)) return null
+        return <div key={id} className={'group/row relative min-w-0 ' + (sortable.isDragging(id) ? 'opacity-45' : '')} {...sortable.itemProps(id)}>
+          <DragGrip />
+          <DropLine position={sortable.dropPosition(id)} />
+          <button type="button" data-domain={id} title={item.title + '（可上下拖动排序）'} onClick={() => choose(id)}
+            className="flex min-h-12 w-full min-w-0 cursor-pointer items-center gap-3 border-0 bg-transparent py-2 pr-4 pl-6 text-left font-[inherit] text-[14px] text-[var(--tb-text)] hover:bg-[var(--tb-row-hover)] focus-visible:-outline-offset-2">
+            <Icon name={id} className="size-4 text-[var(--tb-muted)]" />
+            <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+              <span className="font-medium">{item.title}</span>
+              <span className="text-[12.5px] text-[var(--tb-muted)]">{item.hint}</span>
+            </span>
+            <Icon name="chevron" className="size-3.5 text-[var(--tb-subtle)]" />
+          </button>
+        </div>
+      })}
+    </div>
+    <DotConnection {...{ state, call, toast }} />
+  </nav>
+}
+
 function WorkspaceNav({
   state, domain, choose, onManualSync, onOpenPalette, mode, pending, onMode,
   sidebarWidth, collapsed, onToggleCollapsed, dragging, onResizeStart, onResizeReset, onResizeStep,
@@ -111,25 +146,6 @@ function WorkspaceNav({
   onResizeReset: () => void
   onResizeStep: (delta: number) => void
 }) {
-  const docs = state?.docs
-  const counts = useMemo<Partial<Record<Domain, number>>>(() => !docs ? {} : ({
-    tasks: docs.todos.todos.filter(item => live(item) && !item.done).length,
-    plans: docs.todos.plans.filter(item => live(item) && !planDone(item) && item.status !== 'archived' && item.stage).length,
-    reflections: docs.journals.reflectionTopics.filter(item => live(item) && !item.archived).length,
-    thinking: docs.thoughts.thoughts.filter(live).length,
-  }), [docs])
-
-  const [domainOrder, setDomainOrder] = useState<Domain[]>(readDomainOrder)
-  const orderedDomains = useMemo(() => {
-    const byId = new Map(domains.map(d => [d.id, d]))
-    return domainOrder.map(id => byId.get(id)).filter((d): d is typeof domains[number] => Boolean(d))
-  }, [domainOrder])
-  const navSortable = useSortableList('sidebar:domains', orderedDomains.map(d => d.id), nextIds => {
-    const next = nextIds as Domain[]
-    setDomainOrder(next)
-    writeDomainOrder(next)
-  })
-
   const sidebarStyle = { '--todo-sidebar-w': `${collapsed ? 52 : sidebarWidth}px` } as CSSProperties
   const railLabel = collapsed ? ' min-[840px]:sr-only' : ''
   const footerControl = railControl + ' gap-2 px-2 text-[12px] min-[840px]:min-h-9 min-[840px]:gap-3 min-[840px]:text-[13px] ' +
@@ -156,13 +172,10 @@ function WorkspaceNav({
     </div>
 
     {state && <ModeSwitch mode={mode} pending={pending} collapsed={collapsed} change={onMode} />}
-    <nav aria-label="待办主导航" className="order-last col-span-full grid w-full min-w-0 grid-cols-8 gap-0.5 min-[840px]:order-none min-[840px]:min-h-0 min-[840px]:grid-cols-1 min-[840px]:overflow-y-auto min-[840px]:[scrollbar-width:none]">
-      {orderedDomains.filter(item => available(item.id, state?.settings)).map(({ id, title }) => {
-        const active = id === domain
-        const isDraggingNav = navSortable.isDragging(id)
-        return <div key={id} className={'relative min-w-0 ' + (isDraggingNav ? 'opacity-45' : '')} {...navSortable.itemProps(id)}>
-          <DropLine position={navSortable.dropPosition(id)} />
-          <button data-domain={id} aria-label={title} title={title + '（可上下拖动排序）'} aria-current={active ? 'page' : undefined} type="button"
+    <nav aria-label="待办主导航" className="order-last col-span-full grid w-full min-w-0 auto-cols-fr grid-flow-col gap-0.5 min-[840px]:order-none min-[840px]:min-h-0 min-[840px]:grid-flow-row min-[840px]:overflow-y-auto min-[840px]:[scrollbar-width:none]">
+      {primaryDomains.filter(item => available(item.id, state?.settings)).map(({ id, title }) => {
+        const active = id === primaryDomain(domain)
+        return <button key={id} data-domain={id} aria-label={title} title={title} aria-current={active ? 'page' : undefined} type="button"
             className={'flex min-h-8 w-full min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-[9px] border-0 px-1 font-[inherit] text-[12.5px] transition-colors motion-reduce:transition-none focus-visible:outline-offset-[-2px] min-[840px]:min-h-[37px] min-[840px]:text-[13.5px] ' +
               (collapsed ? 'min-[840px]:mx-auto min-[840px]:w-9 ' : 'min-[840px]:justify-start min-[840px]:gap-3 min-[840px]:px-3 ') +
               (active
@@ -171,9 +184,7 @@ function WorkspaceNav({
             onClick={() => choose(id)}>
             <Icon name={id} className={'size-4 max-[540px]:hidden ' + (active ? 'text-[var(--tb-warm)]' : '')} />
             <span className={'truncate' + railLabel}>{title}</span>
-            {!!counts[id] && !collapsed && <span className="ml-auto hidden text-[12px] leading-none font-normal text-[var(--tb-muted)] tabular-nums min-[840px]:inline" aria-hidden="true">{counts[id]}</span>}
           </button>
-        </div>
       })}
     </nav>
 
@@ -335,6 +346,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
 
   useLayoutEffect(() => {
     activeMode.current = mode
+    requestCaptureFocus(0)
     planUndo.current = { token: '' }
     setMoveNotice(undefined)
     closeEditor()
@@ -368,6 +380,16 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
     })
   }, [state?.settings])
 
+  const navigate = useCallback((next: Domain) => {
+    closeDrawer()
+    if (next === 'tasks') {
+      setRange('today')
+      scrollByDomain.current.tasks = 0
+      if (domain === 'tasks') workspace.current?.scrollTo({ top: 0, behavior: 'instant' })
+    }
+    choose(next)
+  }, [choose, closeDrawer, domain])
+
   useEffect(() => onEvent('navigate', payload => {
     if (!payload || typeof payload !== 'object') return
     const target = payload as { domain?: unknown; range?: unknown; photoKey?: unknown }
@@ -385,6 +407,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
   }), [onEvent, choose, closeEditor, closeDrawer])
 
   useLayoutEffect(() => {
+    if (domain !== 'tasks') requestCaptureFocus(0)
     if (workspace.current) {
       workspace.current.scrollTo({ top: scrollByDomain.current[domain] ?? 0, behavior: 'instant' })
     }
@@ -396,8 +419,9 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
     closeDrawer()
     setPaletteOpen(false)
     if (domain !== 'tasks') choose('tasks')
+    if (domain !== 'tasks' || range === 'habits') setRange('today')
     requestCaptureFocus(value => value + 1)
-  }, [domain, choose, closeEditor, closeDrawer])
+  }, [domain, range, choose, closeEditor, closeDrawer])
 
   const quickAdd = state?.quickAdd
   useEffect(() => {
@@ -496,7 +520,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
     newPlan: () => { closeDrawer(); choose('plans'); setEditor({ type: 'plan' }) },
     newThought: () => { closeDrawer(); choose('thinking'); setEditor({ type: 'thought' }) },
     newTopic: () => { closeDrawer(); choose('reflections'); setEditor({ type: 'topic' }) },
-    navigate: (next: Domain) => { closeDrawer(); choose(next) },
+    navigate,
     startFocus: () => {
       closeDrawer()
       choose('focus')
@@ -520,7 +544,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
       setDrawer({ kind: 'plan', id })
     },
     openThought: (id: string) => { closeDrawer(); choose('thinking'); setThoughtSelected(id) },
-  }), [state, choose, closeDrawer, call, focusQuickCapture, onManualSync])
+  }), [state, choose, navigate, closeDrawer, focusQuickCapture, onManualSync])
 
   function onMode(next: Mode) {
     if (!state) return
@@ -559,7 +583,7 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
 
   return <div ref={rootRef} className={'flex h-full min-h-full min-w-0 flex-col overflow-hidden bg-[var(--tb-bg)] font-[family-name:var(--tb-font)] min-[840px]:flex-row' + (dragging ? ' select-none cursor-col-resize' : '')} data-desk-todo>
     <WorkspaceNav {...{
-      state, domain, choose, mode: switching ?? confirmed, pending: !unsavedMode && switching !== undefined && switching !== confirmed,
+      state, domain, choose: navigate, mode: switching ?? confirmed, pending: !unsavedMode && switching !== undefined && switching !== confirmed,
       onMode, onManualSync, sidebarWidth, collapsed, onToggleCollapsed, dragging,
       onResizeStart, onResizeReset, onResizeStep,
     }} onOpenPalette={() => setPaletteOpen(true)} />
@@ -581,64 +605,21 @@ export default function DeskTodo({ invoke, onEvent, toast: notify }: PluginUIPro
         </Button>
       </Card>}
       {!error && !state && <p role="status" className="text-sm text-[var(--tb-muted)]">正在读取待办…</p>}
-      {state && state.dueAlerts.reflection && !state.settings.tasksFolded && domain === 'tasks' && (
-        <div
-          data-reflection-due-banner
-          role="region"
-          aria-label="今晚反思提醒"
-          className="mb-3.5 flex min-w-0 flex-wrap items-center justify-between gap-2.5 rounded-[11px] border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)]/80 px-3.5 py-2.5 text-[13px] text-[var(--tb-text)]"
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            <Icon name="bell" className="size-4 shrink-0 text-[var(--tb-warm)]" />
-            <span className="font-medium">
-              今日反思待完成（{state.dueAlerts.reflection.time}）
-            </span>
-          </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-            <Button
-              tone="primary"
-              data-banner-open-reflection
-              className="!min-h-7 !rounded-[7px] !px-2.5 !text-[12px]"
-              onClick={() => {
-                setReflectionFocusTick(v => v + 1)
-                choose('reflections')
-              }}
-            >
-              立即填写今日反思
-            </Button>
-            <Button
-              tone="neutral"
-              data-banner-snooze-reflection
-              className="!min-h-7 !rounded-[7px] !px-2.5 !text-[12px]"
-              onClick={() => void call('snoozeReflection', { minutes: 30 }).then(() => toast('已延后 30 分钟提醒（仅限今日）'), () => {})}
-            >
-              稍后提醒
-            </Button>
-            <Button
-              tone="quiet"
-              data-banner-dismiss-reflection
-              className="!min-h-7 !rounded-[7px] !px-2 !text-[12px]"
-              onClick={() => void call('dismissAlert', { kind: 'reflection' })}
-            >
-              知道了
-            </Button>
-          </div>
-        </div>
-      )}
+      {state && domain === 'more' && <More {...{ state, call, toast }} choose={navigate} />}
       {state && domain === 'tasks' && <Tasks {...{ state, call, input, toast, draft, range, focusRequest }} open={setEditor} openDrawer={setDrawer}
         onRange={setRange} onDraft={setDraft} selection={quickReminder} onReminder={setQuickReminder}
-        manageRules={() => choose('points')} />}
+        openPlans={() => navigate('plans')} />}
       {state && domain === 'focus' && <FocusPage {...{ state, call, toast }} />}
       {state && domain === 'plans' && <Plans {...{ state, call, toast }} hideFocus={confirmed === 'work'} selected={planSelected} onSelect={setPlanSelected} open={setEditor} openDrawer={setDrawer} />}
       {domain === 'plans' && moveNotice && !drawer && !editor && !paletteOpen &&
         <div role="status" className="pointer-events-none fixed bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-lg border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-elevated)] px-3 py-1.5 text-[12px] text-[var(--tb-muted)] shadow-[var(--tb-shadow-sm)]">
           {moveNotice.message}
         </div>}
-      {state && domain === 'meals' && <Meals request={photoRequest} onHandled={handledPhoto} invoke={invoke} onEvent={onEvent} toast={toast}
-        mealReward={state.docs.rewards.mealReward} call={call} />}
+      {state && domain === 'meals' && <Meals dotEnabled={state.settings.dotEnabled !== false} request={photoRequest} onHandled={handledPhoto} invoke={invoke} onEvent={onEvent} toast={toast}
+        mealReward={state.docs.rewards.mealReward} call={state.docs.rewards.pointsRules?.autoSince ? call : undefined} />}
       {state && domain === 'reflections' && <Reflections {...{ state, call, toast }} focusTodayTick={reflectionFocusTick} open={setEditor} openThinking={() => choose('thinking')} />}
       {state && domain === 'thinking' && <Thinking {...{ state, call, toast, ideaDrafts }} open={setEditor} selected={thoughtSelected} onSelect={setThoughtSelected} />}
-      {state && domain === 'articles' && <Articles invoke={invoke} onEvent={onEvent} toast={toast} />}
+      {state && domain === 'articles' && <Articles dotEnabled={state.settings.dotEnabled !== false} invoke={invoke} onEvent={onEvent} toast={toast} />}
       {state && domain === 'points' && <Points {...{ state, call, toast }} open={setEditor} />}
       </div>
     </section>

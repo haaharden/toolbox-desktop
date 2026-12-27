@@ -27,23 +27,6 @@ export interface GuardMatch {
   title: string
 }
 
-export interface ActiveGuardPrompt {
-  targetId: string
-  label: string
-  kind: 'browser' | 'app'
-  hwnd: string
-  reason: 'initial' | 'recheck'
-  cooldownSeconds: number
-  openedAt: number
-  todayCount: number
-  continueStreak: number
-}
-
-// Continuing a protected window grants a short pass before the next reminder.
-// Keep this separate from focus rounds, break timers, and peace duration.
-export const GUARD_PASS_MS = 2 * 60_000
-export const GUARD_WAIT_SECONDS = 8
-
 const EXCLUDED_PROCESSES = new Set([
   'toolboxnext',
   'electron',
@@ -86,12 +69,6 @@ const BILIBILI_TITLE_RE = /(?:哔哩哔哩|bilibili)/i
 
 function normalizeProcessName(name: string) {
   return name.trim().replace(/\.exe$/i, '').toLowerCase()
-}
-
-function recordKey(targetId: string): string {
-  // X and bilibili share one video/social pass, streak, and reminder count.
-  // Their target IDs remain separate so the correct window can still be closed.
-  return targetId === 'x' || targetId === 'bilibili' ? 'video-social' : targetId
 }
 
 function segmentLooksProtected(segment: string, keywords: readonly string[]) {
@@ -149,130 +126,4 @@ export function matchGuardWindow(win: ActiveWindowInfo | null, config: GuardTarg
     }
   }
   return null
-}
-
-export function cooldownForStreak(_streak: number): number {
-  return GUARD_WAIT_SECONDS
-}
-
-interface TargetRecord {
-  passUntil: number
-  continueStreak: number
-  todayCount: number
-  todayDayKey: string
-}
-
-export interface GuardEvalContext {
-  now: number
-  dayKey: string
-  guardEnabled: boolean
-  peaceUntil: number
-  inBreak: boolean
-}
-
-export type GuardEvalDecision =
-  | { action: 'none' }
-  | { action: 'close' }
-  | { action: 'keep'; prompt: ActiveGuardPrompt }
-  | { action: 'show'; prompt: ActiveGuardPrompt }
-
-export class GuardStateMachine {
-  private readonly records = new Map<string, TargetRecord>()
-  private current: ActiveGuardPrompt | null = null
-
-  get activePrompt(): ActiveGuardPrompt | null {
-    return this.current
-  }
-
-  private getRecord(targetId: string, dayKey: string): TargetRecord {
-    let rec = this.records.get(targetId)
-    if (!rec) {
-      rec = { passUntil: 0, continueStreak: 0, todayCount: 0, todayDayKey: dayKey }
-      this.records.set(targetId, rec)
-    } else if (rec.todayDayKey !== dayKey) {
-      rec.todayDayKey = dayKey
-      rec.todayCount = 0
-    }
-    return rec
-  }
-
-  evaluate(match: GuardMatch | null, ctx: GuardEvalContext): GuardEvalDecision {
-    if (!ctx.guardEnabled || ctx.inBreak || ctx.now < ctx.peaceUntil) {
-      if (this.current) {
-        this.current = null
-        return { action: 'close' }
-      }
-      return { action: 'none' }
-    }
-    if (this.current) {
-      return { action: 'keep', prompt: this.current }
-    }
-    if (!match) return { action: 'none' }
-    const rec = this.getRecord(recordKey(match.targetId), ctx.dayKey)
-    if (rec.passUntil > ctx.now) {
-      return { action: 'none' }
-    }
-    const reason: 'initial' | 'recheck' = rec.passUntil > 0 ? 'recheck' : 'initial'
-    rec.todayCount += 1
-    const prompt: ActiveGuardPrompt = {
-      targetId: match.targetId,
-      label: match.label,
-      kind: match.kind,
-      hwnd: match.hwnd,
-      reason,
-      cooldownSeconds: cooldownForStreak(rec.continueStreak),
-      openedAt: ctx.now,
-      todayCount: rec.todayCount,
-      continueStreak: rec.continueStreak,
-    }
-    this.current = prompt
-    return { action: 'show', prompt }
-  }
-
-  chooseStop(): ActiveGuardPrompt | null {
-    const prompt = this.current
-    if (!prompt) return null
-    this.current = null
-    const rec = this.records.get(recordKey(prompt.targetId))
-    if (rec) {
-      rec.passUntil = 0
-      rec.continueStreak = 0
-    }
-    return prompt
-  }
-
-  chooseContinue(now: number): { passUntil: number; continueStreak: number } | null {
-    const prompt = this.current
-    if (!prompt) return null
-    const readyAt = prompt.openedAt + prompt.cooldownSeconds * 1000 - 150
-    if (now < readyAt) throw new Error('冷静倒计时尚未结束')
-    this.current = null
-    const rec = this.records.get(recordKey(prompt.targetId))
-    const passUntil = now + GUARD_PASS_MS
-    let continueStreak = prompt.continueStreak + 1
-    if (rec) {
-      rec.passUntil = passUntil
-      rec.continueStreak = continueStreak
-    } else {
-      this.records.set(recordKey(prompt.targetId), {
-        passUntil,
-        continueStreak,
-        todayCount: prompt.todayCount,
-        todayDayKey: '',
-      })
-    }
-    return { passUntil, continueStreak }
-  }
-
-  dismissWithoutPass() {
-    this.current = null
-  }
-
-  resetPasses() {
-    this.current = null
-    for (const rec of this.records.values()) {
-      rec.passUntil = 0
-      rec.continueStreak = 0
-    }
-  }
 }

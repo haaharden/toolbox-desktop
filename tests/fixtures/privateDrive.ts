@@ -56,6 +56,13 @@ export function privateDrive(records:Blob[]) {
       if(props.mimeType?.endsWith('spreadsheet')) sheets.set(id,[])
       return json({id})
     }
+    if(path.startsWith('/drive/v3/files/') && path.endsWith('/export')) {
+      const file=catalog.find(f=>f.id===path.split('/').at(-2))
+      if(!file) return new Response(null,{status:404})
+      if(method!=='GET' || query.get('mimeType')!=='text/plain' || file.mimeType!=='application/vnd.google-apps.document')
+        return new Response(null,{status:400})
+      return new Response(new Uint8Array(file.bytes),{headers:{'Content-Type':'text/plain; charset=UTF-8'}})
+    }
     if(path.startsWith('/drive/v3/files/')) {
       const id=path.split('/').at(-1), f=catalog.find(f=>f.id===id)
       if(!query.has('alt')) return f ? json(meta(f)) : json(blob(records.find(r=>r.id===id)!))

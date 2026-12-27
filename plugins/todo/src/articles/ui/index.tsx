@@ -415,10 +415,12 @@ function BilingualArticleMarkdown({
 }
 
 export function Articles({
+  dotEnabled = true,
   invoke,
   onEvent,
   toast,
 }: {
+  dotEnabled?: boolean
   invoke: Invoke
   onEvent: OnEvent
   toast: (message: string) => void
@@ -620,7 +622,7 @@ export function Articles({
       })
       setBotInstruction('')
       setBotUrl('')
-      toast('已发给 AI 管家，稍后自动执行')
+      toast('已加入 Dot 的文章队列')
       await refresh()
     } catch (err) {
       toast(errorText(err))
@@ -640,7 +642,9 @@ export function Articles({
 
   const theme = paperStyles[paper]
   const unreadCount = articles.filter(a => !a.read).length
-  const pendingCmdCount = commands.filter(c => c.status === 'pending').length
+  const pending = commands.filter(c => c.status === 'pending')
+  const pendingCmdCount = pending.length
+  const queue = [...pending, ...commands.filter(c => c.status !== 'pending').slice(0, 8)]
 
   return <div data-articles-view className="grid min-h-[calc(100vh-56px)] min-w-0 grid-cols-1 gap-4 min-[860px]:grid-cols-[260px_minmax(0,1fr)]">
     {/* Left minimal article index */}
@@ -653,8 +657,8 @@ export function Articles({
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            aria-label="交给 AI 管家执行"
-            title="交代给 AI 管家"
+            aria-label="交给 Dot 整理文章"
+            title="交给 Dot"
             onClick={() => setBotOpen(true)}
             className="relative inline-flex size-7 cursor-pointer items-center justify-center rounded-[8px] border border-solid border-transparent bg-transparent text-[var(--tb-muted)] transition-colors hover:border-[var(--tb-border)] hover:bg-[var(--tb-bg)] hover:text-[var(--tb-text)]"
           >
@@ -695,7 +699,7 @@ export function Articles({
         {!loading && filtered.length === 0 && (
           <div className="rounded-[10px] border border-dashed border-[var(--tb-border)] px-3 py-6 text-center text-[12.5px] leading-relaxed text-[var(--tb-muted)]">
             {articles.length === 0
-              ? '还没有收录文章。可以让 AI 管家直接把好文章原文连图放进来，或点右上角「收录」。'
+              ? '还没有文章。可以把链接交给 Dot 整理，也可以点「收录」手动添加。'
               : '当前筛选下没有文章。'}
           </div>
         )}
@@ -880,7 +884,7 @@ export function Articles({
             <Icon name="articles" className="mb-3 size-8 opacity-40" />
             <p className="m-0 text-[15px] font-medium">安静的阅读空间</p>
             <p className="mt-2 text-[13.5px] leading-relaxed" style={{ color: theme.muted }}>
-              发给 AI 管家的文章链接，会完整保留原文与配图沉淀到这里，随时打开就能舒服地读下去。
+              把文章链接加入 Dot 队列，整理好的文章会出现在这里。
             </p>
           </div>
         ) : (
@@ -963,15 +967,15 @@ export function Articles({
     )}
 
     {/* Discreet AI Bot Command Dialog */}
-    <Dialog open={botOpen} title="交代给 AI 管家" onClose={() => setBotOpen(false)}>
+    <Dialog open={botOpen} title="交给 Dot" onClose={() => setBotOpen(false)}>
       <div className="grid gap-3">
         <label className="grid gap-1 text-[12.5px] text-[var(--tb-muted)]">
-          <span>想让管家做什么</span>
+          <span>想让 Dot 怎么整理</span>
           <textarea
             rows={4}
             value={botInstruction}
             onChange={e => setBotInstruction(e.target.value)}
-            placeholder="例如：帮我收录这篇英文文章并翻译成中文；或整理进规划/待办/菜单…"
+            placeholder="帮我收录这篇英文文章，附上中文摘要。"
             className="resize-y rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-bg)] p-3 font-[inherit] text-[13.5px] leading-relaxed text-[var(--tb-text)] outline-none focus:border-[var(--tb-warm)]"
           />
         </label>
@@ -986,19 +990,21 @@ export function Articles({
           />
         </label>
         <div className="flex items-center justify-between gap-2 pt-0.5">
-          <span className="text-[11.5px] text-[var(--tb-muted)]">发送后自动唤醒 AI 管家处理</span>
+          <span className="text-[11.5px] text-[var(--tb-muted)]">
+            {dotEnabled ? 'Dot 连接这台电脑后可读取队列，处理结果会显示在下方。' : '本机 Dot 已关闭。队列会保留，开启后才可处理。'}
+          </span>
           <div className="flex gap-2">
             <Button tone="neutral" onClick={() => setBotOpen(false)}>关闭</Button>
             <Button disabled={(!botInstruction.trim() && !botUrl.trim()) || botSending} onClick={() => { void submitBotCommand() }}>
-              {botSending ? '发送中…' : '发送执行'}
+              {botSending ? '保存中…' : '加入队列'}
             </Button>
           </div>
         </div>
         {commands.length > 0 && (
           <div className="mt-1 grid gap-1.5 border-0 border-t border-solid border-[var(--tb-border)] pt-3">
-            <span className="text-[11.5px] font-medium text-[var(--tb-muted)]">最近指令</span>
+            <span className="text-[11.5px] font-medium text-[var(--tb-muted)]">文章队列</span>
             <div className="grid max-h-[210px] gap-1.5 overflow-y-auto pr-0.5">
-              {commands.slice(0, 8).map(cmd => (
+              {queue.map(cmd => (
                 <div key={cmd.id} className="flex items-start justify-between gap-2 rounded-[9px] border border-solid border-[var(--tb-border)] bg-[var(--tb-bg)] px-2.5 py-2">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 text-[11px]">
@@ -1011,7 +1017,7 @@ export function Articles({
                               : 'text-[#e06c6c]'
                         )}
                       >
-                        {cmd.status === 'pending' ? '等待执行…' : cmd.status === 'done' ? '已执行' : '执行失败'}
+                        {cmd.status === 'pending' ? '待 Dot 处理' : cmd.status === 'done' ? '已执行' : '执行失败'}
                       </span>
                     </div>
                     <p className="m-0 mt-0.5 line-clamp-2 text-[12.5px] leading-snug text-[var(--tb-text)]">{cmd.instruction}</p>

@@ -1,3 +1,5 @@
+import { watch } from 'node:fs'
+import { basename, dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -53,4 +55,23 @@ export async function loadJson<T>(
   }
   setCache(undefined)
   return empty()
+}
+
+// Watch the directory because atomic replacement changes the file's identity.
+// The caller compares the decoded body against its own last commit, independently
+// of the read cache (a list refresh may have observed the change first).
+export function watchJson(path: string, changed: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const watcher = watch(dirname(path), { persistent: false }, (_event, filename) => {
+      if (filename && filename !== basename(path)) return
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(changed, 200)
+    })
+    watcher.on('error', () => { /* regular reads still check file identity */ })
+    return () => {
+      if (timer) clearTimeout(timer)
+      watcher.close()
+    }
+  } catch { return undefined }
 }

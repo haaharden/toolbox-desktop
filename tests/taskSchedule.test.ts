@@ -41,7 +41,7 @@ it('completes deep plans without recursion, skipping finished and private branch
     plan({ id: 'private', title: 'private', planGroup: 'personal', parentId: 'p0' }),
   ]
   const docs = { todos: documents.todos({ plans: [...chain, ...extra] }), focus: documents.focus({}),
-    thoughts: documents.thoughts({}), journals: documents.journals({}), rewards: documents.rewards({}) }
+    thoughts: documents.thoughts({}), journals: documents.journals({}), rewards: documents.rewards({ pointsRules: { autoSince: 1 } }) }
   setPlanDone(docs, 'p0', true, 100, 'UTC')
   expect(docs.todos.plans.slice(0, chain.length).every(p => p.done)).toBe(true)
   expect(docs.todos.plans.slice(chain.length)).toEqual(extra)

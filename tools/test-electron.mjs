@@ -47,7 +47,9 @@ try {
       HOME: profile, TEMP: profile, TMP: profile,
       NODE_ENV: 'test', TOOLBOX_DISABLE_OS_NOTIFICATIONS: '1' }
     delete env.ELECTRON_RUN_AS_NODE
-    const timeout = env.TOOLBOX_SMOKE_SCREENSHOT_DIR || args.includes('--plan-gestures') ? 120_000 : 45_000
+    // The first todo run exercises every domain plus undo timers and the local Dot switch.
+    const fullTodo = args.includes('--todo-smoke') && !args.some(arg => arg.startsWith('--relaunch='))
+    const timeout = env.TOOLBOX_SMOKE_SCREENSHOT_DIR || fullTodo ? 120_000 : 45_000
     const { stdout, stderr } = await promisify(execFile)(electron, ['--noerrdialogs', '--disable-breakpad', '--user-data-dir=' + profile,
       ...(native ? [] : ['--force-device-scale-factor=1']), work, '--toolbox-smoke',
       ...(native ? ['--native-windows'] : []), ...args], { timeout, windowsHide: true, env })

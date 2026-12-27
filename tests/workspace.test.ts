@@ -17,7 +17,10 @@ async function scratchWorkspace() {
   const scoringOutput = join(mobile, 'src/main/kotlin/com/self/phonetodo/model/ExerciseScoringDefaults.generated.kt')
   const ruleTs = join(root, 'desktop/plugins/todo/src/contracts/exerciseAward.generated.ts')
   const ruleKt = join(dirname(output), 'ExerciseAward.generated.kt')
-  for (const file of [cli, source, mirror, output, scoringOutput, ruleTs]) await mkdir(dirname(file), { recursive: true })
+  const dot = join(root, 'desktop/skills/toolbox-dot/assets/preferences.txt')
+  const dotMirror = join(mobile, 'src/main/assets/dot-preferences.txt')
+  for (const file of [cli, source, mirror, output, scoringOutput, ruleTs, dot, dotMirror]) await mkdir(dirname(file), { recursive: true })
+  await copyFile('skills/toolbox-dot/assets/preferences.txt', dot)
   await copyFile('tools/workspace.mjs', cli)
   await copyFile('tools/exercise-award.mjs', join(dirname(cli), 'exercise-award.mjs'))
   await copyFile('contract/phone-usage-tiers.json', source)
@@ -31,15 +34,19 @@ async function scratchWorkspace() {
   await copyFile('contract/reward-catalog.json', catalog)
   const catalogMirror = join(dirname(mirror), 'reward-catalog.json')
   const catalogOutput = join(dirname(output), 'RewardCatalog.generated.kt')
-  return { source, mirror, output, scoring, scoringMirror, scoringOutput, ruleTs, ruleKt,
+  return { source, mirror, output, scoring, scoringMirror, scoringOutput, ruleTs, ruleKt, dot, dotMirror,
     catalog, catalogMirror, catalogOutput, sql, sqlOutput, run }
 }
 
 it('checks raw contract bytes and regenerates only declared outputs', async () => {
-  const { source, mirror, output, scoring, scoringMirror, scoringOutput, ruleTs, ruleKt, run } = await scratchWorkspace()
+  const { source, mirror, output, scoring, scoringMirror, scoringOutput, ruleTs, ruleKt, dot, dotMirror, run } = await scratchWorkspace()
   expect(run('check').status).toBe(1)
   expect(run('sync').status).toBe(0)
   expect(run('check').status).toBe(0)
+  expect(await readFile(dotMirror)).toEqual(await readFile(dot))
+  await writeFile(dotMirror, 'stale')
+  expect(run('check').status).toBe(1)
+  expect(run('sync').status).toBe(0)
   for (const rule of [ruleTs, ruleKt]) {
     const originalRule = await readFile(rule, 'utf8')
     if (rule === ruleTs) expect(originalRule).toBe(await readFile('plugins/todo/src/contracts/exerciseAward.generated.ts', 'utf8'))

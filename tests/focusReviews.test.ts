@@ -49,11 +49,14 @@ it('runs the real toolbox-ctl pending and idempotent save path, rejecting change
   const dataDir = await scratch()
   const ctx = {dataDir, window:{},notify:vi.fn(),registerHotkey:vi.fn(),emit:vi.fn()} as unknown as PluginHostContext
   const svc = new TodoService(ctx)
-  const run = async (...args:string[]) => JSON.parse((await promisify(execFile)(process.execPath,
-    ['tools/toolbox-ctl.mjs','focus',...args],{env:{...process.env,TOOLBOX_DATA_DIR:dataDir},windowsHide:true})).stdout)
+  const cli = async (...args:string[]) => JSON.parse((await promisify(execFile)(process.execPath,
+    ['tools/toolbox-ctl.mjs',...args],{env:{...process.env,TOOLBOX_DATA_DIR:dataDir},windowsHide:true})).stdout)
+  const run = (...args:string[]) => cli('focus', ...args)
+  const counts = () => cli('precheck-all', '--dot')
   await svc.start()
   try {
     expect((await run('pending')).enabled).toBe(false)
+    expect(await counts()).toEqual({ pendingMeals: 0, pendingCommands: 0, pendingFocus: 0 })
     await expect(run('precheck')).rejects.toMatchObject({code:1})
     const today = dayKey(Date.now(),'Asia/Shanghai')
     const rows = Array.from({length:15},(_,i) => {
@@ -66,6 +69,7 @@ it('runs the real toolbox-ctl pending and idempotent save path, rejecting change
     })
     const journals = await readFile(join(dataDir,'journals.json'),'utf8')
     const {pending} = await run('pending')
+    expect((await counts()).pendingFocus).toBe(pending.length)
     expect(pending.some((j:{id:string})=>j.id.startsWith('weekly:'))).toBe(true)
     expect(pending[0].input.baseline).toEqual({unlocks:24,funSec:1200})
     expect(JSON.stringify(pending)).not.toMatch(/示例应用|name|apps|sessions|opId|journals/)
@@ -83,15 +87,21 @@ it('runs the real toolbox-ctl pending and idempotent save path, rejecting change
     await svc.receiveFocusReviews()
     expect(svc.focusSnapshot().reviews.map(r=>r.summary)).toEqual(['回填测试','每周回填测试'])
     const html = renderToStaticMarkup(createElement(FocusSummary,{ state:svc.view(), date:week.id.split(':')[1] }))
-    expect(html).toContain('AI 每周复盘')
+    expect(html).toContain('每周复盘')
     expect(html).toContain('每周回填测试')
     expect(await readFile(join(dataDir,'journals.json'),'utf8')).toBe(journals)
     expect((await run('precheck')).pending).toBe(pending.length-2)
     await svc.change(d => { d.focus.days.at(-1)!.unlocks = 10 })
     await expect(save(first,'过期')).rejects.toThrow()
+    await svc.change((_docs, settings) => { settings.dotEnabled = false })
+    expect((await run('pending')).enabled).toBe(false)
+    expect((await counts()).pendingFocus).toBe(0)
+    await expect(save(week,'已禁用 Dot')).rejects.toThrow()
+    await svc.change((_docs, settings) => { settings.dotEnabled = true })
     await svc.configure({tasksFolded:true})
     expect((await run('pending')).pending).toHaveLength(0)
+    expect((await counts()).pendingFocus).toBe(0)
     expect(svc.view().docs.focus.reviews).toHaveLength(0)
     await expect(save(week,'工作档')).rejects.toThrow()
   } finally { await svc.stop() }
-})
+}, 30_000)

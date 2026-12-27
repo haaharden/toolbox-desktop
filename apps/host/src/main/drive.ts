@@ -41,6 +41,8 @@ const validId = /^[a-zA-Z0-9_-]+$/
 const validName = /^[br]-[a-f0-9]{64}$/
 const fields = 'id,name,mimeType,parents,ownedByMe,shared,trashed,capabilities(canEdit),appProperties,sha256Checksum'
 const folder = 'application/vnd.google-apps.folder'
+const dotDocument = 'application/vnd.google-apps.document'
+const dotLimit = 1024 * 1024
 type Entry = { id:string; name:string; mimeType:string; parents:string[]; ownedByMe:boolean; shared:boolean; trashed:boolean; capabilities:{canEdit:boolean}; appProperties?:{tb?:string; digest?:string}; sha256Checksum?:string }
 type DetailMetadata = Omit<Entry,'name'|'parents'|'trashed'|'appProperties'> & {
   etag?: string
@@ -49,6 +51,37 @@ type DetailMetadata = Omit<Entry,'name'|'parents'|'trashed'|'appProperties'> & {
   properties?: { key: string; value: string; visibility: string }[]
 }
 const detailFields = 'id,etag,sha256Checksum,mimeType,parents(id),ownedByMe,shared,labels(trashed),capabilities(canEdit),properties(key,value,visibility)'
+
+function receiptLines(text: string) {
+  const rows = new Map<string, {status:string; line:string}>()
+  const lines = text.split('\n')
+  if (lines.at(-1) === '') lines.pop()
+  for (const line of lines) {
+    const row = JSON.parse(line)
+    verify(typeof row?.requestId === 'string' && /^[a-zA-Z0-9_-]{8,64}$/.test(row.requestId) &&
+      !rows.has(row.requestId) && typeof row.action === 'string' &&
+      (row.status === 'applied' || row.status === 'rejected') &&
+      Object.values(row).every(value => typeof value === 'string') &&
+      JSON.stringify(row, Object.keys(row).sort()) === line)
+    rows.set(row.requestId, {status:row.status, line})
+  }
+  return rows
+}
+
+// A stale checkpoint can obtain a fresh ETag. Use the same monotone ordering as
+// Replica's receipt merge before allowing the normal conditional detail write.
+function requireReceiptProgress(previous: Buffer, next: string) {
+  try {
+    const before = receiptLines(new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(previous))
+    const after = receiptLines(next)
+    for (const [requestId, old] of before) {
+      const row = after.get(requestId)
+      verify(row && (row.status === old.status ? row.line <= old.line : row.status === 'applied'))
+    }
+  } catch {
+    throw new DriveIssue('云端 Dot 回执与本次同步结果冲突，已保留原文件，请重新同步')
+  }
+}
 
 function requirePrivate(f: Pick<Entry,'id'|'ownedByMe'|'shared'|'trashed'|'capabilities'|'parents'>, parent: string) {
   verify(typeof f.id === 'string' && validId.test(f.id))
@@ -139,6 +172,12 @@ export class Drive {
       const query = "trashed = false and (appProperties has { key='tb' and value='" + key + "' } or ('" + parent + "' in parents and name = '" + name + "'))"
       let matches = await this.list(query)
       let expected = pins[key]
+      // Android also provisions Dot on first sync. Drive does not reserve names.
+      // Stagger the first writes and still reject duplicates after creation.
+      if (!expected && !matches.length && ((mimeType === folder && name === 'Dot') || key.startsWith('dot.'))) {
+        await delay(750 + Math.floor(Math.random() * 351), undefined, { signal: this.signal })
+        matches = await this.list(query)
+      }
       if (!expected && !matches.length) {
         const meta = {name, parents:[parent], mimeType, appProperties:{tb:key, digest:bytes && hash(bytes)}}
         const created = bytes ? await this.upload(meta,bytes) : await (await this.send('drive/v3/files?fields=id',{type:'application/json',bytes:Buffer.from(JSON.stringify(meta))})).json()
@@ -179,6 +218,38 @@ export class Drive {
     }
     return parent
   }
+  async dotInbox(index:Index): Promise<string> {
+    const parent = await this.directory(index, 'Dot')
+    // A metadata-only create gives Toolbox drive.file access to an empty native
+    // document. Never upload content to it: edits belong to Dot and the user.
+    const file = await this.resolve(index, parent, 'dot.inbox.v1', 'Toolbox Dot 收件箱', dotDocument)
+    const response = await this.send(`drive/v3/files/${file.id}/export?mimeType=text%2Fplain`)
+    const reader = response.body?.getReader()
+    if (!reader) return ''
+    const chunks: Uint8Array[] = []
+    let length = 0
+    try {
+      while (true) {
+        const {done, value} = await reader.read()
+        this.signal.throwIfAborted()
+        if (done) break
+        length += value.byteLength
+        if (length > dotLimit) {
+          await reader.cancel().catch(() => {})
+          throw new DriveIssue('Dot 收件箱超过 1 MiB，请归档已处理的内容后重试')
+        }
+        chunks.push(value)
+      }
+    } finally {
+      reader.releaseLock()
+    }
+    try {
+      // Preserve BOM and CRLF for the common command parser.
+      return new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(Buffer.concat(chunks, length))
+    } catch {
+      throw new DriveIssue('Dot 收件箱不是有效的 UTF-8 文本，请核对内容后重试')
+    }
+  }
   async detail(index:Index, path:string[], key:string, title:string, content:string) {
     const parent = await this.directory(index,...path)
     const bytes = Buffer.from(content), digest = hash(bytes)
@@ -186,6 +257,12 @@ export class Drive {
     if (!f.sha256Checksum || f.sha256Checksum !== f.appProperties?.digest)
       throw new DriveIssue(`云端明细「${title}」与上次写入不一致，已暂停覆盖`)
     if (f.sha256Checksum !== digest) {
+      if (key.startsWith('dot.receipts.') && f.sha256Checksum !== hash('')) {
+        const previous = await this.download(f.id)
+        if (hash(previous) !== f.sha256Checksum)
+          throw new DriveIssue('云端 Dot 回执在同步期间发生变化，请重试')
+        requireReceiptProgress(previous, content)
+      }
       // v3 metadata can omit the HTTP ETag. The v2 resource carries the file tag
       // together with the properties being checked, so use v2 for both sides of the write.
       const current: DetailMetadata = await (await this.send('drive/v2/files/' + f.id + '?fields=' + detailFields)).json()

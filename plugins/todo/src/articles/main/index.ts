@@ -1,16 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { watch, type FSWatcher } from 'node:fs'
 import { mkdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CloudAdapter, CloudFiles, PluginHostContext } from '@toolbox/sdk'
-import { loadJson, read, replace, type JsonCache } from '../../infrastructure/jsonFile'
+import { withFileLock } from '../../infrastructure/fileLock.mjs'
+import { loadJson, read, replace, watchJson, type JsonCache } from '../../infrastructure/jsonFile'
 import { normalizeExt, type EntityLink } from '../../core/envelope'
-import type { WebhookNotifier } from '../../core/ports'
 import { estimateReadingMinutes, type Article, type ArticleData, type ArticleProgress, type BotCommand } from '../shared'
 import { assetHash, assetMime, data, decode, details, isAssetName, merge } from './model'
 
 const maxBytes = 24 * 1024 * 1024
-const webhookKey = 'mealWebhookUrl'
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const active = (a: Article) => a.deletedAt === null
 const activeCmd = (c: BotCommand) => c.deletedAt === null
@@ -32,72 +30,36 @@ export class ArticleStore {
   private tail = Promise.resolve()
   private stopped = false
   private readonly file: string
-  private watcher?: FSWatcher
-  private watchTimer?: ReturnType<typeof setTimeout>
-  private lastWrittenBody = ''
+  private unwatch?: () => void
+  private lastBody = ''
   private cache?: JsonCache<ArticleData>
-  private readonly notifiedCommands = new Set<string>()
 
   constructor(
     private readonly ctx: PluginHostContext,
     private readonly dataDir: string,
-    private readonly post: typeof fetch = fetch,
-    private readonly webhook?: WebhookNotifier,
   ) {
     this.file = join(dataDir, 'articles.json')
   }
 
   async start() {
     await mkdir(this.dataDir, { recursive: true })
-    try {
-      this.watcher = watch(this.dataDir, { persistent: false }, (_event, filename) => {
+    this.unwatch = watchJson(this.file, () => {
+      this.tail = this.tail.then(async () => {
         if (this.stopped) return
-        if (filename && filename !== 'articles.json') return
-        if (this.watchTimer) clearTimeout(this.watchTimer)
-        this.watchTimer = setTimeout(() => {
-          void this.handleExternalChange()
-        }, 250)
-      })
-      this.watcher.on('error', () => { /* ignore watcher errors on Windows */ })
-    } catch {
-      /* ignore watch setup failure */
-    }
-    void this.notifyPendingCommands()
+        const doc = await this.load()
+        const body = this.cache?.doc === doc ? this.cache.body : JSON.stringify(doc)
+        if (body === this.lastBody || this.stopped) return
+        this.lastBody = body
+        this.ctx.emit('articlesChanged', null)
+        if (this.ctx.cloud?.active('articles')) this.ctx.cloud.edited()
+      }).catch(() => { /* an invalid external write must not trigger sync */ })
+    })
   }
 
   stop() {
     this.stopped = true
-    if (this.watchTimer) clearTimeout(this.watchTimer)
-    this.watcher?.close()
-    this.watcher = undefined
+    this.unwatch?.()
     return this.tail
-  }
-
-  private async handleExternalChange() {
-    if (this.stopped) return
-    const info = await stat(this.file).catch(() => undefined)
-    if (!info) return
-    if (this.cache && info.ino > 0 && info.ino === this.cache.ino
-      && info.mtimeMs === this.cache.mtimeMs && info.size === this.cache.size) {
-      return
-    }
-    const raw = await read(this.file)
-    if (!raw) return
-    const text = raw.toString('utf8')
-    if (text === this.lastWrittenBody) {
-      if (this.cache) this.cache = { ...this.cache, ino: info.ino, mtimeMs: info.mtimeMs, size: info.size }
-      return
-    }
-    try {
-      const doc = decode(JSON.parse(text))
-      const body = JSON.stringify(doc)
-      this.lastWrittenBody = text
-      this.cache = { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, doc, body }
-      this.ctx.emit('articlesChanged', null)
-      if (this.ctx.cloud?.active('articles')) this.ctx.cloud.edited()
-    } catch {
-      /* wait until writer finishes atomic rename */
-    }
   }
 
   private load(): Promise<ArticleData> {
@@ -106,21 +68,21 @@ export class ArticleStore {
 
   private commit(change: (current: ArticleData) => Promise<ArticleData>, check?: () => void) {
     if (this.stopped) return Promise.reject(Error('文章模块已关闭'))
-    const run = this.tail.then(async () => {
+    const run = this.tail.then(() => withFileLock(this.file, async () => {
       const current = await this.load()
       const currentBody = this.cache?.doc === current ? this.cache.body : JSON.stringify(current)
       const next = await change(current)
       const body = JSON.stringify(next)
       if (body !== currentBody) {
-        this.lastWrittenBody = body
         await replace(this.file, body, check)
+        this.lastBody = body
         const info = await stat(this.file).catch(() => undefined)
         this.cache = info ? { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, doc: next, body } : undefined
         if (!check && this.ctx.cloud?.active('articles')) this.ctx.cloud.edited()
         this.ctx.emit('articlesChanged', null)
       }
       return next
-    })
+    }))
     this.tail = run.then(() => {}, () => {})
     return run
   }
@@ -155,44 +117,6 @@ export class ArticleStore {
       .sort((a, b) => Number(a.read) - Number(b.read) || b.createdAt - a.createdAt || a.id.localeCompare(b.id))
   }
 
-  private async notifyPendingCommands(commands?: BotCommand[]) {
-    if (this.stopped) return
-    const list = commands ?? (await this.load().catch(() => undefined))?.commands ?? []
-    const pending = list.filter(c => activeCmd(c) && c.status === 'pending')
-    if (!pending.length) return
-    const keys = pending.map(c => `${c.id}:${c.updatedAt}`)
-    if (this.webhook) {
-      await this.webhook.dispatch('bot_commands_pending', keys, {
-        count: pending.length,
-        commandIds: pending.map(c => c.id),
-      })
-      return
-    }
-    if (!this.ctx.secrets) return
-    const url = (await this.ctx.secrets.get(webhookKey).catch(() => undefined))?.trim()
-    if (!url) return
-    const candidates = pending
-      .map((cmd, i) => ({ cmd, key: keys[i]! }))
-      .filter(c => !this.notifiedCommands.has(c.key))
-    if (!candidates.length) return
-    candidates.forEach(c => this.notifiedCommands.add(c.key))
-    try {
-      const response = await this.post(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          event: 'bot_commands_pending',
-          count: candidates.length,
-          commandIds: candidates.map(c => c.cmd.id),
-        }),
-        signal: AbortSignal.timeout(10_000),
-      })
-      if (!response.ok) candidates.forEach(c => this.notifiedCommands.delete(c.key))
-    } catch {
-      candidates.forEach(c => this.notifiedCommands.delete(c.key))
-    }
-  }
-
   async listCommands(): Promise<BotCommand[]> {
     return (await this.load()).commands
       .filter(activeCmd)
@@ -205,9 +129,9 @@ export class ArticleStore {
     const url = typeof input.url === 'string' ? input.url.trim() : ''
     let instruction = typeof input.instruction === 'string' ? input.instruction.replace(/\r\n?/g, '\n').trim() : ''
     if (!instruction && url) instruction = '收录这个链接的内容到文章，英文请附带中文译文'
-    if (!instruction) throw Error('请填写要交给 AI 管家的指令或粘贴链接')
+    if (!instruction) throw Error('请填写要交给 Dot 的文章整理要求或粘贴链接')
     let saved!: BotCommand
-    const nextDoc = await this.commit(async current => {
+    await this.commit(async current => {
       const now = Date.now()
       saved = {
         id: 'cmd_' + randomUUID().replaceAll('-', '').slice(0, 16),
@@ -222,7 +146,6 @@ export class ArticleStore {
       }
       return data(current.articles, [saved, ...current.commands], current.progresses, current.links)
     })
-    void this.notifyPendingCommands(nextDoc.commands)
     return saved
   }
 
@@ -459,7 +382,6 @@ export class ArticleStore {
           }
           return decode(result)
         }, check)
-        void this.notifyPendingCommands(saved.commands)
         return saved
       },
     }

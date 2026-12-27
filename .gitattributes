@@ -14,3 +14,4 @@
 /contract/golden/cases/*.json text eol=lf
 /plugins/todo/src/contracts/exerciseAward.generated.ts text eol=lf
 /tests/fixtures/focus/* text eol=lf
+/skills/toolbox-dot/assets/preferences.txt text eol=lf

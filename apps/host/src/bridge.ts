@@ -116,19 +116,6 @@ export interface GuardPromptSnapshot {
   targetId: string
   label: string
   kind: 'browser' | 'app'
-  reason: 'initial' | 'recheck'
-  cooldownSeconds: number
-  openedAt: number
-  todayCount: number
-  continueStreak: number
-  peaceCost: number
-  balance: number
-  quotaRemainingMs: number
-  quotaTotalMs: number
-  quotaDailyMs: number
-  quotaBankMs: number
-  unitMinutes: number
-  pricePoints: number
   theme: ResolvedTheme
 }
 export interface GuardPromptBridge {
@@ -137,9 +124,6 @@ export interface GuardPromptBridge {
   ready(): Promise<void>
   stop(): Promise<void>
   continueWatching(): Promise<void>
-  enterEntertainment(): Promise<void>
-  redeemPeace(minutes: number): Promise<void>
-  openRewards(): Promise<void>
 }
 
 export type HealthPromptSnapshot = {

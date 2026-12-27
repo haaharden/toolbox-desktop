@@ -1,10 +1,9 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { MutableRefObject, ReactNode } from 'react'
 import { Button, Card, Checkbox, formatElapsedTime, IconButton, Input, pressFeedback, SegmentTrack, Select, Textarea } from '@toolbox/ui'
-import { ENTERTAINMENT_MIN_MINUTES, entertainmentQuotaState, entertainmentRedeemCost } from '../contracts/focus'
-import { dayKey } from '../dates'
-import { activeIdeas, DEFAULT_ZONE, live, thoughtActivity } from '../model'
-import type { Thought } from '../model'
+import { activeIdeas, live, thoughtActivity } from '../model'
+import type { Thought, Todo } from '../model'
+import { matchesThought } from '../domain/thoughtHistory'
 import { manualPointRules, rewardBalance } from '../points'
 import { UnifiedPointsRulesCard } from './autoPoints'
 import { Balance } from './Balance'
@@ -108,7 +107,9 @@ function serializeThoughtBlocks(parsed: ParsedThought): string {
   return chunks.join('\n\n')
 }
 
-function ThoughtDetail({ item, call, open, activeBlockIndex, appendSubRef, showDraft, onDraftChange, ideaDrafts }: {
+function ThoughtDetail({ item, call, open, activeBlockIndex, appendSubRef, showDraft, onDraftChange, ideaDrafts, query, todos }: {
+  query: string
+  todos: Map<string, Todo>
   showDraft: boolean
   onDraftChange: (show: boolean) => void
   ideaDrafts: ReturnType<typeof useIdeaDrafts>
@@ -184,7 +185,7 @@ function ThoughtDetail({ item, call, open, activeBlockIndex, appendSubRef, showD
       <IdeaComposer thoughtId={item.id} call={call} session={ideaDrafts} onSaved={() => onDraftChange(false)} />
       <div className="-mb-3.5 mt-1 flex min-w-0 flex-wrap items-center justify-between gap-x-4">
         <div className="flex items-center gap-5" role="group" aria-label="主题内容">
-          {([['ideas', '想法记录', ideas.length], ['draft', '整理稿', charCount ? charCount + ' 字' : '']] as const).map(([key, label, count]) => {
+          {([['ideas', '想法历程', ideas.length], ['draft', '整理稿', charCount ? charCount + ' 字' : '']] as const).map(([key, label, count]) => {
             const chosen = showDraft === (key === 'draft')
             return <button type="button" data-thought-tab={key} key={key} aria-pressed={chosen} onClick={() => onDraftChange(key === 'draft')}
               className={'flex cursor-pointer items-baseline gap-1.5 border-0 border-b-2 border-solid bg-transparent px-0 py-3 font-[inherit] text-[14px] transition-colors ' +
@@ -206,7 +207,7 @@ function ThoughtDetail({ item, call, open, activeBlockIndex, appendSubRef, showD
       </div>
     </header>
 
-    {!showDraft ? <IdeaFeed ideas={ideas} thoughtId={item.id} call={call} />
+    {!showDraft ? <IdeaFeed topic={item} {...{ ideas, call, open, todos, query }} onDraft={() => onDraftChange(true)} />
       : mode === 'preview' ? <MarkdownPreview content={writing.value.content} />
       : mode === 'raw' ? <Textarea aria-label="思考正文" value={writing.value.content} autoGrow rows={16} maxHeight={760} placeholder="把一件事慢慢想清楚…"
         className="block w-full min-w-0 !rounded-none !border-0 !bg-transparent !px-5 !py-4 !text-[15px] !leading-[1.8] !shadow-none !ring-0 focus:!border-transparent focus:!bg-transparent @min-[700px]/workspace:!px-6 @min-[700px]/workspace:!py-5"
@@ -260,7 +261,11 @@ export function Thinking({ state, call, open, toast, selected, onSelect, ideaDra
   selected: string; onSelect: (id: string) => void; ideaDrafts: ReturnType<typeof useIdeaDrafts>
 }) {
   const entries = [...state.docs.thoughts.thoughts.filter(live)].sort((a, b) => Number(b.pinned) - Number(a.pinned) || thoughtActivity(b) - thoughtActivity(a) || b.createdAt - a.createdAt)
-  const item = entries.find(row => row.id === selected) ?? entries[0]
+  const [search, setSearch] = useState('')
+  const query = search.trim().toLowerCase()
+  const results = query ? entries.filter(row => matchesThought(row, query)) : entries
+  const item = results.find(row => row.id === selected) ?? results[0]
+  const todos = useMemo(() => new Map(state.docs.todos.todos.map(row => [row.id, row])), [state.docs.todos.todos])
   const topicOptions = entries.map(row => ({ value: row.id, label: row.title }))
   // Keep the initially visible editor selected if a sync reorders the sidebar.
   useEffect(() => {
@@ -297,6 +302,7 @@ export function Thinking({ state, call, open, toast, selected, onSelect, ideaDra
     setMoving(id)
     try {
       const topic = await call('triageMemo', { id, expected: question, target: 'thought', payload: thoughtId ? { thoughtId } : {} }) as Thought
+      setSearch('')
       onSelect(topic.id)
       onDraftChange(false)
       toast?.('已记入「' + topic.title + '」，原问题已归档')
@@ -382,18 +388,22 @@ export function Thinking({ state, call, open, toast, selected, onSelect, ideaDra
       <div className="flex min-w-0 items-center justify-between gap-1.5 border-0 border-b border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/70 px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <h2 className="m-0 font-[family-name:var(--tb-display)] text-[13.5px] font-semibold tracking-[-0.01em] text-[var(--tb-text)]">思考主题</h2>
-          <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[2px] text-[10.5px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{entries.length}</span>
+          <span className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[2px] text-[10.5px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{results.length}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {showDraft && <Button tone="quiet" className="!min-h-6 !px-1.5 !py-0 !text-[11.5px]" onClick={() => setAddingSub(v => !v)}>
             <Icon name="plus" className="size-3" />子主题
           </Button>}
-          <Button tone="quiet" className="!min-h-6 !px-1.5 !py-0 !text-[11.5px]" onClick={() => open({ type: 'thought' })}>
+          <Button tone="quiet" className="!min-h-6 !px-1.5 !py-0 !text-[11.5px]" onClick={() => { setSearch(''); open({ type: 'thought' }) }}>
             <Icon name="plus" className="size-3" />{showDraft ? '主题' : '新建主题'}
           </Button>
         </div>
       </div>
 
+      {entries.length > 0 && <div className="px-2 pt-2">
+        <Input type="search" aria-label="搜索思考" placeholder="搜索主题、正文或来源" value={search}
+          className="w-full min-w-0 !text-[13px]" onChange={e => { setSearch(e.currentTarget.value); onDraftChange(false) }} />
+      </div>}
       {addingSub && item && showDraft && <form onSubmit={e => { e.preventDefault(); void createSubTopic() }}
         className="flex items-center gap-1.5 border-0 border-b border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-warm-surface)]/30 px-2.5 py-2">
         <Input autoFocus aria-label="输入新子主题名称" placeholder="子主题名，Enter 确认…" value={subTitleDraft}
@@ -404,13 +414,13 @@ export function Thinking({ state, call, open, toast, selected, onSelect, ideaDra
       </form>}
 
       {item && <div className="p-2 @min-[680px]/workspace:hidden">
-        <Select aria-label="切换思考主题" value={item.id} options={topicOptions}
+        <Select aria-label="切换思考主题" value={item.id} options={results.map(row => ({ value: row.id, label: row.title }))}
           onValueChange={id => { onSelect(id); onDraftChange(false) }} />
       </div>}
       <div className="hidden max-h-[66vh] overflow-y-auto p-2 @min-[680px]/workspace:block">
         {entries.length === 0 ? <p className={muted + ' px-2 py-1.5 text-[12.5px]'}>还没有思考主题。</p>
           : <div className="grid min-w-0 gap-1">
-            {entries.map(row => {
+            {results.map(row => {
               const active = row.id === item?.id
               const subBlocks = active && showDraft ? parseThoughtBlocks(row.content).blocks : []
               const count = row.ideas.filter(live).length
@@ -442,16 +452,17 @@ export function Thinking({ state, call, open, toast, selected, onSelect, ideaDra
           </div>}
       </div>
     </aside>
-    {item ? <ThoughtDetail key={item.id} activeBlockIndex={activeBlockIndex} appendSubRef={appendSubRef} {...{ item, open, call, showDraft, onDraftChange, ideaDrafts }} /> : <div className="flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-5 shadow-[var(--tb-shadow-sm)]">
+    {item ? <ThoughtDetail key={item.id} activeBlockIndex={activeBlockIndex} appendSubRef={appendSubRef} {...{ item, open, call, showDraft, onDraftChange, ideaDrafts, todos, query }} /> : <div className="flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-5 py-5 shadow-[var(--tb-shadow-sm)]">
       <div className="flex min-w-0 items-center gap-3.5">
         <div className="grid size-9 shrink-0 place-items-center rounded-[10px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] text-[var(--tb-muted)]">
           <Icon name="thinking" className="size-4.5" />
         </div>
         <div className="grid gap-0.5">
-          <h2 className="m-0 font-[family-name:var(--tb-display)] text-[15px] font-semibold text-[var(--tb-text)]">暂无思考主题</h2>
+          <h2 className="m-0 font-[family-name:var(--tb-display)] text-[15px] font-semibold text-[var(--tb-text)]">{query ? '没有匹配的思考记录' : '暂无思考主题'}</h2>
+          {!query && <p className={muted}>可以让 Dot 记下聊出的结论，也可以自己新建主题。</p>}
         </div>
       </div>
-      <Button tone="primary" onClick={() => open({ type: 'thought' })}><Icon name="plus" />新建主题</Button>
+      {query ? <Button tone="quiet" onClick={() => setSearch('')}>清空搜索</Button> : <Button tone="primary" onClick={() => open({ type: 'thought' })}><Icon name="plus" />新建主题</Button>}
     </div>}
     </div>
 
@@ -616,27 +627,25 @@ export function Points({ state, call, open, toast }: ViewProps) {
   const actions = manualPointRules(rules)
   const [pending, setPending] = useState<string[]>([])
   const [hiddenRevocations, setHiddenRevocations] = useState<string[]>([])
-  const [redeemMinutesText, setRedeemMinutesText] = useState('10')
-  const [redeemError, setRedeemError] = useState('')
+  const [savingAuto, setSavingAuto] = useState(false)
   const activeLedger = ledger.filter(row => row.revokedAt === null && !hiddenRevocations.includes(row.id))
   const balance = rewardBalance({ ledger: activeLedger })
   const todayLedger = activeLedger.filter(row => row.dayKey === state.today)
   const todayEarned = todayLedger.filter(row => row.pointsDelta > 0).reduce((sum, row) => sum + row.pointsDelta, 0)
   const todaySpent = todayLedger.filter(row => row.pointsDelta < 0).reduce((sum, row) => sum + row.pointsDelta, 0)
-  const tracker = state.settings.focusTracker
-  const pendingFocusPoints = tracker.runningStartedAt !== null ? Math.floor(tracker.todaySeconds / 60) * tracker.pointsPerMinute : 0
   const configuredPointRules = state.docs.rewards.pointsRules
-  const now = Date.now()
-  const quota = entertainmentQuotaState(state.docs.focus.settings, now, dayKey(now, DEFAULT_ZONE))
-  const dailySec = Math.max(0, Math.ceil(quota.dailyRemainingMs / 1000))
-  const bankSec = Math.max(0, Math.ceil(quota.bankMs / 1000))
-  const remainingSec = Math.max(0, Math.ceil(quota.remainingMs / 1000))
-  const parsedMinutes = /^\d{1,4}$/.test(redeemMinutesText.trim()) ? Number(redeemMinutesText.trim()) : NaN
-  const validRedeem = Number.isSafeInteger(parsedMinutes) && parsedMinutes >= ENTERTAINMENT_MIN_MINUTES && parsedMinutes <= 1440
-  const redeemCost = validRedeem ? entertainmentRedeemCost(parsedMinutes, quota.unitMinutes, quota.pricePoints) : 0
-  useEffect(() => {
-    if (!configuredPointRules) void call('ensurePointsRules').catch(() => {})
-  }, [call, configuredPointRules])
+  const autoEnabled = !!configuredPointRules?.autoSince
+  const tracker = state.settings.focusTracker
+  const pendingFocusPoints = autoEnabled && tracker.runningStartedAt !== null && tracker.scoring?.since === configuredPointRules?.autoSince
+    ? Math.floor((tracker.scoring?.seconds ?? 0) / 60) * tracker.pointsPerMinute : 0
+  const bankSec = Math.ceil((state.docs.focus.settings.entertainmentBankMs ?? 0) / 1000)
+
+  const saveAuto = (enabled: boolean) => {
+    setSavingAuto(true)
+    void call('savePointsRules', { autoEnabled: enabled })
+      .then(() => toast?.(enabled ? '已开启自动计分' : '已关闭自动计分'), () => {})
+      .finally(() => setSavingAuto(false))
+  }
 
   const revoke = (id: string) => {
     setHiddenRevocations(ids => [...ids, id])
@@ -645,34 +654,6 @@ export function Points({ state, call, open, toast }: ViewProps) {
   const run = (method: string, id: string, message: string) => {
     setPending(ids => [...ids, id])
     void call(method, { id }).then(() => toast?.(message), () => {}).finally(() => setPending(ids => ids.filter(key => key !== id)))
-  }
-
-  const redeemEntertainment = (minutes = parsedMinutes) => {
-    if (pending.includes('entertainment')) return
-    if (!Number.isSafeInteger(minutes) || minutes < ENTERTAINMENT_MIN_MINUTES || minutes > 1440) {
-      setRedeemError('最低兑换 10 分钟（整数 10–1440）')
-      return
-    }
-    const cost = entertainmentRedeemCost(minutes, quota.unitMinutes, quota.pricePoints)
-    if (balance < cost) {
-      setRedeemError(`积分不足，需要 ${cost} 分`)
-      return
-    }
-    setRedeemError('')
-    setPending(ids => [...ids, 'entertainment'])
-    void call('focusRound', { action: 'redeemPeace', minutes })
-      .then(() => {
-        toast?.(quota.active ? `已兑换 ${minutes} 分钟并延长当前娱乐时间` : `已兑换 ${minutes} 分钟，永久有效`)
-      }, err => setRedeemError(err instanceof Error ? err.message : '兑换失败'))
-      .finally(() => setPending(ids => ids.filter(key => key !== 'entertainment')))
-  }
-
-  const toggleEntertainment = () => {
-    if (pending.includes('entertainment-mode')) return
-    setPending(ids => [...ids, 'entertainment-mode'])
-    void call('focusRound', { action: quota.active ? 'exitEntertainment' : 'enterEntertainment' })
-      .then(() => toast?.(quota.active ? '已回到正常模式，剩余额度已保留' : '已进入娱乐模式'), () => {})
-      .finally(() => setPending(ids => ids.filter(key => key !== 'entertainment-mode')))
   }
 
   return <div data-points-view className="grid min-w-0 items-start gap-5 @min-[820px]/workspace:grid-cols-[minmax(0,1fr)_344px]">
@@ -697,96 +678,35 @@ export function Points({ state, call, open, toast }: ViewProps) {
               <Icon name="clock" className="size-3" />
               专注进行中预计 +{pendingFocusPoints} 分
             </span>}
+            <Button data-adjust-points onClick={() => open({ type: 'adjustPoints' })}>记一笔</Button>
           </div>
         </div>
       </Card>
 
-      <Card className="min-w-0" data-entertainment-redeem-card>
-        <Section
-          title="娱乐时间兑换"
-          actions={<span className="rounded-full bg-[var(--tb-gold-surface)] px-2.5 py-0.5 text-[11.5px] font-semibold tabular-nums text-[var(--tb-gold)]">
-            {quota.unitMinutes} 分钟 = {quota.pricePoints} 积分 · 最低 10 分钟
-          </span>}
-        >
-          <div className="grid gap-3">
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-[11px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-3.5 py-3 text-[13px] tabular-nums">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                <span>今日免费 <strong className="font-semibold text-[var(--tb-text)]">{formatElapsedTime(dailySec)}</strong> <span className="text-[11.5px] text-[var(--tb-subtle)]">当天有效</span></span>
-                <span>兑换余额 <strong className="font-semibold text-[var(--tb-success)]">{formatElapsedTime(bankSec)}</strong> <span className="text-[11.5px] text-[var(--tb-subtle)]">永久有效</span></span>
-              </div>
-              <Button
-                tone={quota.active ? 'neutral' : 'primary'}
-                disabled={pending.includes('entertainment-mode') || (!quota.active && remainingSec <= 0)}
-                onClick={toggleEntertainment}
-                className="!min-h-8 !px-3 !text-[12.5px] tabular-nums"
-              >
-                {quota.active ? `退出娱乐（剩 ${formatElapsedTime(remainingSec)}）` : remainingSec > 0 ? '进入娱乐模式' : '额度已用完'}
-              </Button>
-            </div>
-
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              {([10, 20, 30, 60] as const).map(minutes => {
-                const cost = entertainmentRedeemCost(minutes, quota.unitMinutes, quota.pricePoints)
-                const selected = parsedMinutes === minutes
-                return <Button
-                  key={minutes}
-                  tone={selected ? 'warm' : 'neutral'}
-                  className="!min-h-8 !px-3 !text-[12.5px] tabular-nums"
-                  onClick={() => { setRedeemMinutesText(String(minutes)); setRedeemError('') }}
-                >
-                  {minutes} 分 · {cost} 积分
-                </Button>
-              })}
-            </div>
-
-            <form className="flex min-w-0 flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); redeemEntertainment() }}>
-              <label className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--tb-muted)]">
-                <span>自定义时长</span>
-                <Input
-                  data-reward-redeem-minutes
-                  aria-label="兑换娱乐分钟数"
-                  type="number"
-                  min={ENTERTAINMENT_MIN_MINUTES}
-                  max={1440}
-                  value={redeemMinutesText}
-                  onChange={event => { setRedeemMinutesText(event.currentTarget.value); setRedeemError('') }}
-                  className="!w-24 text-center tabular-nums"
-                />
-                <span>分钟</span>
-              </label>
-              <span className="text-[12.5px] font-medium tabular-nums text-[var(--tb-gold)]">
-                {validRedeem ? `需 ${redeemCost} 积分` : '最低 10 分钟'}
-              </span>
-              <Button
-                type="submit"
-                tone="primary"
-                data-reward-redeem-submit
-                disabled={pending.includes('entertainment') || !validRedeem || balance < redeemCost}
-                className="ml-auto !min-h-8 !px-4 !text-[12.5px]"
-              >
-                {validRedeem && balance < redeemCost ? `还差 ${redeemCost - balance} 分` : '兑换娱乐时间'}
-              </Button>
-            </form>
-            {redeemError && <p role="alert" className="m-0 text-[12px] text-[var(--tb-danger)]">{redeemError}</p>}
-            <p className={muted + ' text-[12px]'}>兑换价格可在下方「自动与行为积分」中调整；使用娱乐模式时优先消耗今日免费额度。</p>
-          </div>
-        </Section>
+      <Card className="min-w-0 !p-4" data-auto-points-toggle>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Checkbox checked={autoEnabled} disabled={savingAuto} onChange={event => saveAuto(event.currentTarget.checked)}>
+            自动计分
+          </Checkbox>
+          {bankSec > 0 && <span data-legacy-entertainment-balance className={muted}>历史娱乐余额 {formatElapsedTime(bankSec)}</span>}
+        </div>
+        <p className={muted + ' mt-1 text-[12px]'}>
+          {autoEnabled ? '按已保存的规则自动加分或扣分。关闭后保留规则和明细。' : '目前只手动记分。开启后，从今天起按已保存的规则计分。'}
+        </p>
       </Card>
 
-      <UnifiedPointsRulesCard
+      {autoEnabled && <UnifiedPointsRulesCard
         mealReward={state.docs.rewards.mealReward}
         fitnessGoal={state.docs.rewards.fitnessGoal}
         pointsRules={configuredPointRules}
         rules={state.docs.rewards.rules}
         focusUnlockGoal={state.docs.focus.settings.enabled && state.docs.focus.settings.unlockGoal !== null}
-        entertainmentUnitMinutes={quota.unitMinutes}
-        entertainmentPricePoints={quota.pricePoints}
         call={call}
         toast={toast}
-      />
+      />}
 
       <Card className="min-w-0">
-        <Section title="快捷扣分与手动记分" count={actions.length} actions={<Button tone="quiet" className={quiet} onClick={() => open({ type: 'rule' })}><Icon name="plus" />新增扣分/加分项</Button>}>
+        <Section title="手动记分" count={actions.length} actions={<Button tone="quiet" className={quiet} onClick={() => open({ type: 'rule' })}><Icon name="plus" />新增记分项</Button>}>
           {!actions.length && <p className={muted}>没有手动记分项。</p>}
           <div className="grid min-w-0 gap-2.5 @min-[520px]/workspace:grid-cols-2">
             {actions.map(rule => {
@@ -816,7 +736,7 @@ export function Points({ state, call, open, toast }: ViewProps) {
           {(() => {
             const extraRules = state.docs.rewards.rules.filter(rule =>
               live(rule) && (
-                (rule.triggerKind === 'phone_usage' && rule.usageMetric === 'both_under') ||
+                (autoEnabled && rule.triggerKind === 'phone_usage' && rule.usageMetric === 'both_under') ||
                 (rule.triggerKind === 'manual_action' && !rule.enabled)
               ))
             if (!extraRules.length) return null

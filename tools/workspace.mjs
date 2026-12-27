@@ -160,6 +160,7 @@ function check(sync) {
   const sql = 'symptoms-sqlite.json'
   const sqlBytes = readFileSync(join(source, sql))
   const generated = [
+    [join(todo, 'src/main/assets/dot-preferences.txt'), readFileSync(join(desktop, 'skills/toolbox-dot/assets/preferences.txt'))],
     [join(kotlin, 'data/SymptomSql.generated.kt'), renderSymptomSql(sqlBytes)],
     [join(kotlin, 'domain/RewardCatalog.generated.kt'), renderCatalog(catalogBytes)],
     [join(kotlin, 'domain/PhoneUsageDefaults.generated.kt'), renderDefaults(phoneBytes)],
@@ -205,7 +206,7 @@ if (action === 'verify') {
   const gradle = process.platform === 'win32' ? 'gradlew.bat' : 'sh ./gradlew'
   run(mobile, `${gradle} --offline testDebugUnitTest :app:assembleDebug`)
   for (const cmd of ['npm run typecheck', 'npm test', 'npm run build', 'npm run test:electron']) {
-    run(desktop, cmd, { TOOLBOX_INTEROP_MOBILE: '' })
+    run(desktop, cmd, { TOOLBOX_INTEROP_MOBILE: '', TOOLBOX_SKIP_NATIVE_PROBE: '1' })
   }
 }
 if (action === 'verify' || action === 'interop') {

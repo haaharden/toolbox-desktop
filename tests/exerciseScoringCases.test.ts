@@ -30,6 +30,7 @@ test('exercise case IDs are complete and unique', () => {
 for (const { id, goal, ledger, steps } of cases) {
   test(id, () => {
     const data = defaultRewardData()
+    data.pointsRules!.autoSince = 1
     data.ledger = ledger.map(row => ledgerEntry(row))
     expect(steps.length).toBeGreaterThan(0)
     steps.forEach((step, index) => {

@@ -12,7 +12,9 @@ import { decode, details, merge } from '../plugins/todo/src/meals/main/model'
 import type { Meal, MealData } from '../plugins/todo/src/meals/shared'
 
 const roots: string[] = []
+const stores: MealStore[] = []
 afterEach(async () => {
+  await Promise.all(stores.splice(0).map(store => store.stop()))
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
 })
 
@@ -29,22 +31,23 @@ const phone = {
     }, updatedAt: capture.capturedAt, deletedAt: null, zone: 'Asia/Shanghai' }],
 } satisfies MealData
 
-async function device(post?: typeof fetch) {
+async function device() {
   const root = await mkdtemp(join(tmpdir(), 'toolbox-meals-'))
   roots.push(root)
   const dataDir = join(root, 'meals')
   const edited = vi.fn(), emit = vi.fn()
   const bag = new Map<string, string>()
   const secrets = {
-    get: async (k: string) => bag.get(k),
+    get: vi.fn(async (k: string) => bag.get(k)),
     set: async (k: string, v: string) => { bag.set(k, v) },
     delete: async (k: string) => { bag.delete(k) },
   }
   const ctx = { dataDir, emit, secrets, cloud: { active: () => true, edited } } as unknown as PluginHostContext
-  const store = new MealStore(ctx, dataDir, post)
+  const store = new MealStore(ctx, dataDir)
+  stores.push(store)
   await store.start()
   const adapter = store.adapter()
-  return { dataDir, ctx, edited, emit, store, adapter,
+  return { dataDir, ctx, edited, emit, store, adapter, secrets,
     list: () => store.list(),
     sync: async (heads: unknown[], files: CloudFiles, first = false, restore?: unknown) => {
       const before = await adapter.snapshot()
@@ -165,31 +168,54 @@ it('refuses to publish invalid UTF-8 in a local note', async () => {
   expect(cloud.put).not.toHaveBeenCalled()
 })
 
-it('validates meal webhook URL and notifies once when new unanalyzed meals sync in', async () => {
-  const post = vi.fn(async () => new Response('ok', { status: 200 })) as unknown as typeof fetch
-  const a = await device(post), cloud = drive()
-  await expect(a.store.saveWebhook('http://example.com/hook')).rejects.toThrow('HTTPS')
-  expect(await a.store.saveWebhook('https://hooks.example.test/orca/abc')).toEqual({ configured: true, host: 'hooks.example.test' })
+it('queues synced meals for Dot without reading a legacy webhook and syncs a guarded analysis back', async () => {
+  const a = await device(), b = await device(), cloud = drive()
+  await a.secrets.set('mealWebhookUrl', 'https://hooks.example.test/legacy')
   cloud.entries.set('b-' + hash, image)
-  const pending: MealData = {
-    version: 1,
-    records: [{ ...phone.records[0]!, id: 'pending1', analysis: null }],
-  }
+  const pending: MealData = { version: 1, records: [{ ...phone.records[0]!, id: 'pending1', analysis: null }] }
   await a.sync([pending], cloud, true)
-  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1))
-  const [, init] = (post as unknown as ReturnType<typeof vi.fn>).mock.calls[0]!
-  expect(JSON.parse(String(init.body))).toEqual({ event: 'meals_pending', count: 1, mealIds: ['pending1'] })
-  // Re-syncing the same unchanged meal must not re-fire the webhook.
   await a.sync([pending], cloud)
-  await new Promise(resolve => setTimeout(resolve, 20))
-  expect(post).toHaveBeenCalledTimes(1)
-  expect(await a.store.saveWebhook('')).toEqual({ configured: false, host: '' })
-})
+  const env = { ...process.env, TOOLBOX_DATA_DIR: join(a.dataDir, '..') }
+  const run = (args: string[], input?: object) => spawnSync(process.execPath, ['tools/toolbox-ctl.mjs', ...args],
+    { windowsHide: true, encoding: 'utf8', env, input: JSON.stringify(input) })
+  const counts = () => JSON.parse(run(['precheck-all', '--dot']).stdout)
+  const job = () => JSON.parse(run(['meals', 'pending']).stdout)[0]
+  const submit = (inputHash: string, summary = '合成测试餐照') => run(['meals', 'save', 'pending1'],
+    { inputHash, summary, riskLevel: 'low', foods: ['青菜'] })
+  expect(counts()).toEqual({ pendingMeals: 1, pendingCommands: 0, pendingFocus: 0 })
+  const first = job()
+  expect(first).toMatchObject({ id: 'pending1', photoPath: join(a.dataDir, hash + '.jpg') })
+  await a.store.save({ ...(await a.list())[0], note: '改了备注' })
+  expect(submit(first.inputHash).status).not.toBe(0)
+  const current = job()
+  expect(current.inputHash).not.toBe(first.inputHash)
+  const settingsPath = join(env.TOOLBOX_DATA_DIR, 'settings.json')
+  await writeFile(settingsPath, JSON.stringify({ dotEnabled: false }))
+  expect(counts().pendingMeals).toBe(0)
+  expect(run(['meals', 'pending']).status).not.toBe(0)
+  expect(submit(current.inputHash).status).not.toBe(0)
+  expect(run(['meals', 'list']).status).toBe(0)
+  await writeFile(settingsPath, '{}')
+  a.edited.mockClear()
+  a.emit.mockClear()
+  expect(JSON.parse(submit(current.inputHash).stdout)).toMatchObject({ ok: true, duplicate: false })
+  const saved = (await a.list())[0]!
+  await vi.waitFor(() => expect(a.emit).toHaveBeenCalledWith('mealsChanged', null), { timeout: 3000 })
+  expect(a.edited).toHaveBeenCalledOnce()
+  expect(saved.analysis).toMatchObject({ summary: '合成测试餐照', foods: ['青菜'], confirmed: false })
+  expect(JSON.parse(submit(current.inputHash).stdout)).toMatchObject({ ok: true, duplicate: true })
+  expect(submit(current.inputHash, '迟到的另一个结果').status).not.toBe(0)
+  expect((await a.list())[0]).toEqual(saved)
+  expect(counts().pendingMeals).toBe(0)
+  const snapshot = await a.sync([pending], cloud)
+  await b.sync([snapshot], cloud, true)
+  expect((await b.list())[0]).toEqual(saved)
+  expect(a.secrets.get).not.toHaveBeenCalled()
+  expect(await a.secrets.get('mealWebhookUrl')).toBe('https://hooks.example.test/legacy')
+}, 30_000)
 
 it('deduplicates a confirmed text card, keeps it out of photo analysis and resumes on a real attachment', async () => {
-  const post = vi.fn(async () => new Response('ok', {status:200}))
-  const a = await device(post), cloud = drive()
-  await a.store.saveWebhook('https://example.test/synthetic')
+  const a = await device(), cloud = drive()
   const card = { ...capture, card:true, requestId:'f'.repeat(32) }
   await Promise.all([a.store.save(card),a.store.save(card)])
   const records = await a.list()
@@ -209,10 +235,8 @@ it('deduplicates a confirmed text card, keeps it out of photo analysis and resum
     expect(JSON.parse(run('tools/toolbox-ctl.mjs','summary').stdout).meals.pendingCount).toBe(pending ? 1 : 0)
   }
   checkQueue(false)
-  expect(post).not.toHaveBeenCalled()
   const jpeg = Buffer.from([255,216,2,255,217]).toString('base64')
   await a.store.save({ ...records[0],jpeg })
-  await vi.waitFor(() => expect(post).toHaveBeenCalledOnce())
   expect((await a.list())[0]!.fileStem).not.toMatch(/^card-/)
   checkQueue(true)
   await a.store.stop()
@@ -220,8 +244,7 @@ it('deduplicates a confirmed text card, keeps it out of photo analysis and resum
 
 const exchange = process.env.TOOLBOX_DIET_EXCHANGE
 if (exchange) it('round trips production Android card, attached photo and stale replay through both pending queues', async () => {
-  const post = vi.fn(async (_url: unknown, _init?: RequestInit) => new Response('ok', {status:200}))
-  const a = await device(post), cloud = drive()
+  const a = await device(), cloud = drive()
   const env = { ...process.env, TOOLBOX_DATA_DIR:join(a.dataDir,'..'), TOOLBOX_MEALS_DIR:a.dataDir }
   const run = (...args:string[]) => spawnSync(process.execPath,args,{windowsHide:true,encoding:'utf8',env})
   function queues(photo?: Meal) {
@@ -247,27 +270,22 @@ if (exchange) it('round trips production Android card, attached photo and stale 
     return document
   }
   try {
-    await a.store.saveWebhook('https://example.test/synthetic')
     const card = await receive('card')
     expect(card.records[0]!.fileStem).toMatch(/^card-/)
     expect(await a.sync([card],cloud,true)).toEqual(card)
     queues()
-    expect(post).not.toHaveBeenCalled()
     const photo = await receive('photo')
     const actual = photo.records[0]!
     expect(actual.id).toEqual(card.records[0]!.id)
     expect(actual.fileStem).not.toMatch(/^card-/)
     expect(actual.hash).not.toEqual(card.records[0]!.hash)
     expect(await a.sync([photo],cloud)).toEqual(photo)
-    await vi.waitFor(() => expect(post).toHaveBeenCalledOnce())
-    expect(JSON.parse(String(post.mock.calls[0]![1]?.body))).toMatchObject({ count:1, mealIds:[actual.id] })
     queues(actual)
     expect(await a.sync([card],cloud)).toEqual(photo)
     expect(await a.list()).toEqual([actual])
     expect(Buffer.from(await a.store.photo(actual.hash),'base64')).toEqual(await readFile(join(exchange,'mobile-photo.jpg')))
     queues(actual)
-    expect(post).toHaveBeenCalledOnce()
-    console.log('Android card → photo → stale card: 1 meal, 2 hashes verified, pending 0 → 1 → 1 in both CLIs, one mocked Webhook')
+    console.log('Android card → photo → stale card: 1 meal, 2 hashes verified, pending 0 → 1 → 1 in both CLIs')
   } finally { await a.store.stop() }
 }, 30_000)
 

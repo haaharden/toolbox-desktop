@@ -436,10 +436,10 @@ export function DailyCheckinCard({
                   : 'bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]')}
             >
               <Icon name={completed ? 'check' : 'clock'} className="size-3.5" />
-              {completed ? '已完成' : '今日反思待完成'}
+              {completed ? '已完成' : '按需记录'}
             </span>
             <div className="flex flex-wrap items-center gap-2">
-              {!completed && (
+              {!completed && state.docs.journals.reflectionReminderTime && (
                 <Button
                   tone="neutral"
                   data-snooze-reflection

@@ -40,10 +40,6 @@ export function HealthPromptView() {
     void action().catch(() => setBusy(false))
   }
 
-  const subtitle = state.totalCount > 0 && state.pendingCount > 0
-    ? `还有 ${state.pendingCount} 个主题待完成`
-    : '今日尚未完成'
-
   return (
     <main
       data-health-prompt="reflection"
@@ -55,10 +51,10 @@ export function HealthPromptView() {
           今晚反思 · {state.time}
         </span>
         <h1 data-health-title className="m-0 font-[family-name:var(--tb-display)] text-[17px] leading-snug font-semibold text-[var(--tb-text)]">
-          今日反思待完成
+          想记点什么吗？
         </h1>
         <p className="m-0 text-[12.5px] leading-relaxed text-[var(--tb-muted)]">
-          {subtitle}
+          可以写一条随记，或看看最近的记录。
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -69,7 +65,7 @@ export function HealthPromptView() {
           className="!min-h-8 flex-1 !rounded-[8px] !px-3 !text-[12.5px]"
           onClick={() => run(() => api.reflectionOpen())}
         >
-          立即填写今日反思
+          查看记录
         </Button>
         <Button
           tone="neutral"

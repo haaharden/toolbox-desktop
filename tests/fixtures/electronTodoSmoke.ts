@@ -13,7 +13,8 @@ import { app } from 'electron'
 import { launch } from '../../apps/host/src/main/host'
 import type { Snapshot } from '../../plugins/todo/src/model'
 
-const domains = ['tasks', 'plans', 'focus', 'meals', 'reflections', 'thinking', 'articles', 'points'] as const
+const primary = ['tasks', 'thinking', 'more'] as const
+const tools = ['plans', 'focus', 'meals', 'reflections', 'articles', 'points'] as const
 
 export async function todoSmoke() {
   process.env.TOOLBOX_DISABLE_OS_NOTIFICATIONS = '1'
@@ -81,6 +82,11 @@ export async function todoSmoke() {
   }
   const wait = (selector: string) => until('!!' + query(selector), selector)
   const click = async (selector: string) => { await wait(selector); await evaluate(query(selector) + '.click()') }
+  const openTool = async (name: typeof tools[number]) => {
+    await click('[data-domain=more]')
+    await click('[data-domain=' + name + ']')
+  }
+  const navItems = () => evaluate<string[]>('[...document.querySelectorAll("[data-domain]")].map(el => el.dataset.domain)')
   async function fill(selector: string, value: string) {
     await wait(selector)
     await evaluate(`(() => {
@@ -155,7 +161,7 @@ export async function todoSmoke() {
   if (relaunch) {
     const mode = relaunch === 'legacy' ? 'work' : relaunch
     await wait('[data-mode=' + mode + '][aria-checked=true]')
-    await click('[data-domain=plans]')
+    await click('[data-open-plans]')
     await wait('[data-plans-view]')
     if (mode === 'work') await noMainline()
     else await checkFocus(savedFocus)
@@ -170,7 +176,7 @@ export async function todoSmoke() {
       await wait('[data-mode=life][aria-checked=true]')
     } else if (mode === 'life') {
       assert.equal(await evaluate('document.body.innerText.includes("工作评审测试项")'), false)
-      await click('[data-domain=meals]')
+      await openTool('meals')
       await wait('[data-symptom]')
       assert.equal(await evaluate('document.querySelectorAll("[data-symptom]").length'), 1)
       await click('[data-mode=both]')
@@ -192,49 +198,78 @@ export async function todoSmoke() {
     return
   }
 
-  // All domain tabs render cleanly with zero horizontal overflow.
-  for (const domain of domains) {
+  // Only today's work, thinking and More are primary destinations.
+  assert.deepEqual(await navItems(), primary)
+  for (const domain of primary) {
     await click('[data-domain="' + domain + '"]')
     await wait('[data-todo-workspace="' + domain + '"]')
     await painted()
     await assertNoOverflow()
   }
-  await click('[data-domain=focus]')
+  assert.deepEqual(await navItems(), [...primary, ...tools])
+  await click('[data-dot-connection] summary')
+  const dotStatus = query('[data-dot-connection] [role=status]') + '.textContent'
+  const localStatus = query('[data-dot-local] [role=status]') + '.textContent'
+  await until(dotStatus + ' === "云端收件箱已关闭"')
+  await until(localStatus + ' === "本机接口已关闭"')
+  assert.equal((await snapshot()).dotConnected, false)
+  assert.match(await evaluate<string>(query('[data-dot-connection] textarea') + '.value'), /Toolbox Dot 收件箱/)
+  await click('[data-dot-drive-toggle]')
+  await until(dotStatus + ' === "云端收件箱已开启"')
+  assert.equal((await snapshot()).settings.dotDriveEnabled, true)
+  assert.equal((await snapshot()).dotConnected, false)
+  await evaluate(query('[data-dot-connection]') + '.scrollIntoView({block:"nearest"})')
+  await screenshot('dot-connection')
+  await click('[data-dot-local] summary')
+  await wait('[data-dot-toggle]:enabled')
+  await click('[data-dot-toggle]')
+  await until(localStatus + ' === "本机接口可用"')
+  assert.equal((await snapshot()).dotConnected, true)
+  await wait('[data-dot-toggle]:enabled')
+  await click('[data-dot-toggle]')
+  await until(localStatus + ' === "本机接口已关闭"')
+  assert.equal((await snapshot()).dotConnected, false)
+  assert.equal((await snapshot()).settings.dotDriveEnabled, true)
+  await assertNoOverflow()
+  await click('[data-dot-connection] summary')
+  for (const domain of tools) {
+    if (domain !== tools[0]) await click('[data-domain=more]')
+    await click('[data-domain=' + domain + ']')
+    await wait('[data-todo-workspace=' + domain + ']')
+    await painted()
+    await assertNoOverflow()
+    assert.deepEqual(await navItems(), primary)
+  }
+  await openTool('focus')
   await wait('[data-focus-view]')
+  await wait('[data-focus-rules]:not([open])')
+  await click('[data-focus-rules] summary')
+  await wait('[data-focus-rules][open]')
   await click('[data-focus-period="0"]')
   await wait('[aria-label="开始日期"]')
   await fill('[aria-label="开始日期"]',addDays(dayKey(Date.now()),1))
   await wait('[data-focus-view] [role=alert]')
   await click('[data-focus-period="7"]')
-  await click('[data-focus-rules] summary')
-  await wait('[data-focus-rules][open]')
   await click('[data-guard-config] summary')
   await wait('[data-guard-config][open]')
   assert.equal(await evaluate('!!document.querySelector("[data-guard-config] input[name=guardEntertainment]")'), true)
   assert.equal(await evaluate('!!document.querySelector("[data-guard-config] input[name=guardX]")'), false)
   assert.equal(await evaluate('!!document.querySelector("[data-guard-config] input[name=guardBilibili]")'), false)
-  assert.equal(await evaluate('document.querySelectorAll("[data-guard-redeem-peace-minutes]").length'), 4)
+  assert(await evaluate('!document.querySelector("[data-guard-redeem-peace-minutes],[data-guard-enter-entertainment],[data-entertainment-toggle],[data-entertainment-redeem]")'))
   const focusVisible = await evaluate<string>('document.querySelector("[data-focus-view]").innerText')
-  for (const hidden of [
-    '仅本机空闲计时，不同步云端。',
-    '仅检查活动窗口标题与进程名，命中后 2 分钟复提醒。',
-    '应用限制与排行需在手机端单独开启。',
-    '按北京时间每日累计：每 25 分钟 +3',
-    '收齐完整数据后可选填目标',
-    '仅提供汇总统计，不含应用名与反思正文；关闭后停止请求。',
-  ]) {
-    assert.equal(focusVisible.includes(hidden), false, `unexpected visible focus copy: ${hidden}`)
-  }
+  assert.doesNotMatch(focusVisible, /积分|兑换|娱乐模式|额度|复提醒|基准观察/)
   assert.equal(await evaluate('!!document.querySelector("[data-sedentary-card]")'), false)
-  assert.equal(await evaluate('document.querySelector("[data-guard-config] summary").getAttribute("title")'), '仅检查活动窗口标题与进程名，命中后 2 分钟复提醒。')
-  assert.equal(await evaluate('document.querySelector("[data-guard-config] summary").getAttribute("aria-description")'), '仅检查活动窗口标题与进程名，命中后 2 分钟复提醒。')
+  const guardHint = '仅在专注期间检查活动窗口标题与进程名。'
+  const reviewHint = '仅允许已连接本机的 Dot 根据汇总统计复盘，不含应用名与反思正文。'
+  for (const [selector, hint] of [['[data-guard-config] summary', guardHint], ['[data-focus-rules] input[name=ai]', reviewHint]] as const) {
+    assert.equal(focusVisible.includes(hint), false)
+    assert.equal(await evaluate(query(selector) + '.getAttribute("title")'), hint)
+    assert.equal(await evaluate(query(selector) + '.getAttribute("aria-description")'), hint)
+  }
   assert.equal(await evaluate('[...document.querySelectorAll("[data-focus-rules] button")].find(b=>b.textContent.includes("打开同步设置"))?.getAttribute("title")'), '应用限制与排行需在手机端单独开启。')
   assert.equal(await evaluate('[...document.querySelectorAll("[data-focus-rules] button")].find(b=>b.textContent.includes("打开同步设置"))?.getAttribute("aria-description")'), '应用限制与排行需在手机端单独开启。')
-  assert.equal(await evaluate('document.querySelector("[data-focus-rules] input[name=enabled]").getAttribute("title")'), '按北京时间每日累计：每 25 分钟 +3，满 2 小时 +5，满 4 小时 +10；完整日目标各 +5。')
-  assert.equal(await evaluate('document.querySelector("[data-focus-rules] input[name=enabled]").getAttribute("aria-description")'), '按北京时间每日累计：每 25 分钟 +3，满 2 小时 +5，满 4 小时 +10；完整日目标各 +5。')
-  assert.equal(await evaluate('document.querySelector("[data-focus-rules] input[name=ai]").getAttribute("title")'), '仅提供汇总统计，不含应用名与反思正文；关闭后停止请求。')
-  assert.equal(await evaluate('document.querySelector("[data-focus-rules] input[name=ai]").getAttribute("aria-description")'), '仅提供汇总统计，不含应用名与反思正文；关闭后停止请求。')
-  assert.match(await evaluate<string>('document.querySelector("[data-focus-baseline]").innerText.trim()'), /^基准观察 \d\/7 天$/)
+  assert(await evaluate('!document.querySelector("[data-focus-baseline],[data-focus-rules] input[name=enabled]")'))
+  assert.equal(await evaluate('document.querySelector("[data-focus-rules] input[name=ai]").checked'), false)
   window.setSize(640, 740)
   await painted()
   await assertNoOverflow()
@@ -254,24 +289,23 @@ export async function todoSmoke() {
   await evaluate('window.toolboxHost.updateSettings({theme:"dark"})')
   await until('getComputedStyle(document.documentElement).colorScheme==="dark"')
   window.setSize(640,740)
-  await click('[data-domain="tasks"]')
-  await wait('[data-todo-workspace="tasks"]')
   await click('[data-focus-toggle]')
   await wait('[data-focus-minutes="25"]')
+  assert.equal(await evaluate('document.querySelector("dialog[open] input[type=checkbox]").checked'), false)
   await fill('[aria-label=自定义分钟]','721')
   await wait('[aria-label=自定义分钟][aria-invalid=true]')
   assert(await evaluate('document.querySelector("dialog[open] form button[type=submit]").disabled'))
   await screenshot('focus-options')
   await click('[data-focus-minutes="25"]')
   await wait('[data-focus-toggle] [role=timer]')
-  await click('[data-focus-toggle]')
+  await click('[data-focus-toggle]:enabled')
   await wait('[data-focus-end]')
   await screenshot('focus-running')
   await evaluate("Array.from(document.querySelectorAll('dialog[open] button')).find(b=>b.textContent.includes('延长 15')).click()")
   await until('!document.querySelector("dialog[open]")')
   const round = (await snapshot()).docs.focus.sessions[0]!
   assert.equal(round.endsAt - round.startedAt,40*60000)
-  await click('[data-focus-toggle]')
+  await click('[data-focus-toggle]:enabled')
   await click('[data-focus-end]')
   await wait('[data-focus-result]')
   await click('[data-focus-result] button[aria-label=收起本轮结果]')
@@ -318,16 +352,16 @@ export async function todoSmoke() {
   await painted()
   await assertNoOverflow()
 
-  await click('[data-domain=plans]')
+  await openTool('plans')
   await checkFocus('')
   assert(await evaluate(query(focus) + '.innerText.includes("写下现在最重要的一件事")'))
   await click('[data-mode=work]')
   await wait('[data-mode=work][aria-checked=true]')
-  await click('[data-domain=focus]')
+  await openTool('focus')
   await wait('[data-focus-view]')
   assert(!await evaluate('document.querySelector("[data-focus-view]").innerText.match(/积分|应用排行|AI|今日|示例应用|工作档仅显示/)'))
   assert.equal(await evaluate('!!document.querySelector("[data-sedentary-card]")'), false)
-  await click('[data-domain=plans]')
+  await openTool('plans')
   await wait('[data-plans-view]')
   await noMainline()
   await click('[data-mode=both]')
@@ -346,22 +380,20 @@ export async function todoSmoke() {
   await task('工作评审测试项')
   const hiddenDone = await task('相机已完成测试项', { hideable: true, rewardPoints: 3 })
   await todoRpc('toggleTodo', { id: hiddenDone.id })
+  assert.equal((await snapshot()).docs.rewards.ledger.some(row => row.title === '相机已完成测试项'), false)
   const marker = '[data-todo-id="' + marked.id + '"] [data-todo-hideable]'
   await click(marker)
   await until(query(marker) + '?.matches("[aria-pressed=true]:enabled")')
   const rule = await todoRpc<{ id: string }>('saveRule', { name: '计分测试项', points: 7, triggerKind: 'manual_action' })
-  await todoRpc('earn', { id: rule.id })
-  const scoring = async () => {
-    await wait('[data-quick-rule="' + rule.id + '"]')
-    await wait('[data-quick-custom]')
-    await wait('[data-quick-points] a[href="#points"]')
-    await until(query('[data-quick-balance]') + '.textContent.includes("10 分")')
-  }
-  const noScoring = async () => {
-    await wait('[data-standalone-focus]')
+  const quietHome = async () => {
+    await wait('[data-todo-workspace=tasks] [data-quick-add-trigger]')
     await painted()
+    assert(await evaluate('!document.querySelector("[data-standalone-focus],[data-todo-focus-compact],[data-entertainment-toggle],[data-entertainment-redeem]")'))
     assert.equal(await evaluate(query('[data-quick-points],[data-quick-balance],[data-quick-rule],[data-quick-custom],[href="#points"],[data-domain=points],[aria-label="快捷分值"]') + ' === null'), true)
     assert.equal(await evaluate('/快速记分|当前余额|计分测试项|自定义加分|测试积分事由/.test(document.body.innerHTML)'), false)
+  }
+  const noScoring = async () => {
+    await quietHome()
     const { docs: { rewards } } = await snapshot()
     assert.deepEqual(rewards.rules, [])
     assert.deepEqual(rewards.ledger, [])
@@ -370,9 +402,9 @@ export async function todoSmoke() {
       const { nodes } = await contents.debugger.sendCommand('Accessibility.getFullAXTree')
       assert(!nodes.some((n: { name?: { value?: string } }) => /快速记分|当前余额|计分测试项|自定义加分|测试积分事由/.test(n.name?.value ?? '')))
     } finally { contents.debugger.detach() }
-    console.log('Quick scoring absent from work DOM, accessibility tree and snapshot. Focus retained.')
+    console.log('Private scoring absent from work DOM, accessibility tree and snapshot.')
   }
-  await scoring()
+  await quietHome()
   await screenshot('01-todos-open')
   const groupDay = (await snapshot()).today
   const examples = []
@@ -407,14 +439,25 @@ export async function todoSmoke() {
   await screenshot('groups-folded')
   assert(await evaluate('!!document.querySelector("[data-tasks-view=today] details:not([open]) summary")'))
   for (const example of examples) await todoRpc('deleteTodo', { id: example.id })
-  await click('[data-quick-custom]')
-  await fill('input[name=title]', '测试积分事由')
+  // Manual entries still work with automatic scoring off, only inside the points tool.
+  await openTool('points')
+  const pointRule = '[data-point-rule="' + rule.id + '"]'
+  await wait(pointRule)
+  assert.equal(await evaluate(query('[data-point-balance]') + '.textContent'), '0')
+  await click(pointRule + ' button:last-child')
+  await until(query('[data-point-balance]') + '.textContent === "7"')
+  await until(query('[data-points-ledger]') + '.innerText.includes("计分测试项")')
+  await click(pointRule + ' [aria-label="编辑 计分测试项"]')
+  await fill('dialog[open] input[name=name]', '测试积分事由')
   await todoRpc('configure', { tasksFolded: true, lifeOnly: false })
   await wait('[data-mode=work][aria-checked=true]')
   await noScoring()
   await click('[data-mode=both]')
-  await scoring()
-  await click('[data-domain="plans"]')
+  await wait('[data-mode=both][aria-checked=true]')
+  await click('[data-domain=tasks]')
+  await quietHome()
+  assert.equal((await snapshot()).docs.rewards.rules.find(row => row.id === rule.id)?.name, '计分测试项')
+  await click('[data-open-plans]')
   await wait('[data-plan-group="personal"] [data-plan-id="' + privatePlan.id + '"]')
   assert.equal(await evaluate('document.querySelectorAll("[data-plan-period]").length'), 2)
   // Future is one unlabelled tree with one set of root actions.
@@ -522,9 +565,9 @@ export async function todoSmoke() {
   await wait(life + '[aria-checked="true"]')
   await until('document.body.innerText.includes("相机测试项")')
   assert.equal(await evaluate('/评审|工作关联测试项/.test(document.body.innerHTML)'), false)
-  await scoring()
+  await quietHome()
   await screenshot('05-life')
-  await click('[data-domain=plans]')
+  await click('[data-open-plans]')
   await wait('[data-plan-group=personal]')
   assert.equal(await evaluate('/交付|评审|指南/.test(document.body.innerHTML)'), false)
   await checkFocus(testFocus)
@@ -551,7 +594,7 @@ export async function todoSmoke() {
   await click(life)
   await checkFocus(savedFocus)
   console.log('Mainline | empty, edit, work DOM/AX, life restore, guardrails, collapse, completion, narrow and light passed')
-  await click('[data-domain=meals]')
+  await openTool('meals')
   await wait('[data-add-symptom]')
   assert(await evaluate('document.querySelector("[aria-label=前一天]").offsetTop === document.querySelector("[aria-label=后一天]").offsetTop'))
   const day = (await snapshot()).today
@@ -843,7 +886,7 @@ export async function todoSmoke() {
     await wait('[data-tasks-view="' + range + '"]')
     await noPrivate()
   }
-  await click('[data-domain="plans"]')
+  await click('[data-open-plans]')
   await wait('[data-plan-group="company"]')
   await noPrivate()
   assert.equal(await evaluate('document.querySelector("[data-plan-group=personal]")'), null)
@@ -858,7 +901,11 @@ export async function todoSmoke() {
   await painted()
   assert.equal(await evaluate('document.querySelectorAll("[data-command-palette] [role=option]").length'), 0)
   await click('[aria-label="关闭命令搜索"]')
-  assert.equal(await evaluate('!!document.querySelector("[data-domain=points]")'), false)
+  await click('[data-domain=more]')
+  await wait('[data-domain=focus]')
+  assert.deepEqual(await navItems(), ['tasks', 'more', 'plans', 'focus'])
+  await until(dotStatus + ' === "云端收件箱已暂停"')
+  assert(await evaluate('!document.querySelector("[data-dot-connection] textarea, [data-dot-drive-toggle]")'))
   await noPrivate()
   await click('[data-domain="tasks"]')
   const instant = await task('立即收起')
@@ -879,7 +926,7 @@ export async function todoSmoke() {
   // Restore the personal marker before the restart checks reuse this profile.
   await click(marker)
   await until(query(marker) + '?.matches("[aria-pressed=true]:enabled")')
-  await click('[data-domain="plans"]')
+  await click('[data-open-plans]')
   await click('[data-plan-id="' + work.id + '"] button')
   await wait('[data-plan-group-option=personal]')
   await click('[data-plan-group-option=personal]')
@@ -895,11 +942,38 @@ export async function todoSmoke() {
   // 2. Quick-add a task through UI, toggle it done, and confirm disk persistence.
   await click('[data-quick-add-trigger]')
   const quick = 'input[aria-label="添加待办"]'
+  await wait('[data-quick-set-reminder]')
+  assert(await evaluate('!document.querySelector("[name=quickReminderTime],[name=quickReminderDate]")'))
   await fill(quick, 'Smoke persist task')
   await evaluate(query(quick) + '.closest("form").requestSubmit()')
   await until('document.body.innerText.includes("Smoke persist task")', 'created task rendered')
   const created = (await snapshot()).docs.todos.todos.find(row => row.text === 'Smoke persist task')
   assert(created, 'created task must exist in state')
+  assert.equal(created.reminder, null)
+  assert.equal(created.strongAlert, false)
+  await click('[data-todo-id="' + created.id + '"] [data-todo-start-five]')
+  await wait('[data-todo-focus-compact] [data-start-five-strip] [role=timer]')
+  const shortTimer = await evaluate<string>('document.querySelector("[data-start-five-strip]").innerText')
+  assert.match(shortTimer, /Smoke persist task/)
+  assert.doesNotMatch(shortTimer, /积分|兑换|\+\d+/)
+  const shortSession = (await snapshot()).settings.startFiveSessions?.find(row => row.status === 'running')
+  assert.equal(shortSession?.todoId, created.id)
+  await click('[data-start-five-strip] button:enabled')
+  await until('!document.querySelector("[data-todo-focus-compact]")')
+  await fill(quick, 'Smoke opted reminder')
+  const chosenAfter = Date.now()
+  await click('[data-quick-set-reminder]:enabled')
+  await wait('input[name=quickReminderTime]')
+  const chosenBefore = Date.now()
+  const [date, clock] = await evaluate<[string, string]>('[document.querySelector("[name=quickReminderDate]").value, document.querySelector("[name=quickReminderTime]").value]')
+  const chosenAt = new Date(date + 'T' + clock).getTime()
+  assert(chosenAt >= chosenAfter + 29 * 60_000 && chosenAt <= chosenBefore + 30 * 60_000, 'reminder should default to 30 minutes ahead, rounded to the minute')
+  await evaluate(query(quick) + '.closest("form").requestSubmit()')
+  await wait('[data-quick-set-reminder]:enabled')
+  const reminded = (await snapshot()).docs.todos.todos.find(row => row.text === 'Smoke opted reminder')
+  assert.equal(reminded?.reminder?.time, clock)
+  assert.equal(reminded?.reminder?.date, date)
+  assert.equal(reminded?.strongAlert, false)
   await click('[data-todo-id="' + created.id + '"] input[type="checkbox"]')
   for (let i = 0; i < 100; i++) {
     if ((await snapshot()).docs.todos.todos.find(row => row.id === created.id)?.done) break
@@ -910,8 +984,14 @@ export async function todoSmoke() {
   assert.equal((await snapshot()).docs.todos.todos.find(row => row.id === marked.id)?.hideable, true)
 
   // 3. Unified minimal points rules, meal auto-points & custom fitness goal UI (dark & light)
-  await click('[data-domain="points"]')
+  await openTool('points')
+  const autoCheckbox = '[data-auto-points-toggle] input[type=checkbox]'
+  await wait(autoCheckbox + ':not(:checked)')
+  assert(await evaluate('!document.querySelector("[data-auto-points-card],[data-entertainment-redeem-card]")'))
+  assert.equal(await evaluate(query('[data-point-balance]') + '.textContent'), '7')
+  await click(autoCheckbox)
   await wait('[data-auto-points-card]')
+  assert(((await snapshot()).docs.rewards.pointsRules?.autoSince ?? 0) > 0)
   await click('[data-meal-reward-toggle]')
   await fill('[data-meal-reward-points]', '0')
   await click('[data-points-rules-save]')
@@ -957,7 +1037,8 @@ export async function todoSmoke() {
   await evaluate('window.toolboxHost.updateSettings({theme:"light"})')
   await until('getComputedStyle(document.documentElement).colorScheme==="light"')
 
-  await click('[data-domain="reflections"]')
+  await openTool('reflections')
+  await click('[data-reflection-options]')
   await wait('[data-weekly-exercise]')
   await wait('[data-weekly-total]')
   assert(await evaluate('document.querySelector("[data-weekly-total]").innerText.includes("每周运动总分钟")'))
@@ -974,7 +1055,7 @@ export async function todoSmoke() {
   await evaluate('document.querySelector("dialog[open] button[aria-label]")?.click()')
   await until('!document.querySelector("dialog[open]")')
 
-  await click('[data-domain="meals"]')
+  await openTool('meals')
   await click('[data-diet-tab="log"]')
   await wait('[data-meal-reward-trigger]')
   await until('document.querySelector("[data-meal-reward-trigger]").innerText.includes("自动 +6")')
@@ -984,7 +1065,7 @@ export async function todoSmoke() {
   await screenshot('meals-reward-dialog-dark')
   await evaluate('document.querySelector("dialog[open] button[aria-label]")?.click()')
   await until('!document.querySelector("dialog[open]")')
-  await click('[data-domain="focus"]')
+  await openTool('focus')
   await wait('[data-focus-view]')
   await evaluate('window.toolboxHost.updateSettings({theme:"light"})')
   await until('getComputedStyle(document.documentElement).colorScheme==="light"')
@@ -995,6 +1076,7 @@ export async function todoSmoke() {
   await screenshot('focus-dark')
 
   const rewardsDisk = JSON.parse(await readFile(join(pluginData, 'rewards.json'), 'utf8'))
+  assert(rewardsDisk.pointsRules.autoSince > 0)
   assert.equal(rewardsDisk.mealReward.enabled, true)
   assert.equal(rewardsDisk.mealReward.points, 6)
   assert.equal(rewardsDisk.fitnessGoal.exerciseType, 'aerobic')
@@ -1011,7 +1093,13 @@ export async function todoSmoke() {
   await click('[data-domain="tasks"]')
   await wait('[data-todo-workspace="tasks"]')
   await click('[data-todo-workspace=tasks] button[title*="完整新建待办"]')
+  await wait('dialog[open] [data-timepicker-trigger=reminderTime]')
+  assert.equal(await evaluate('document.querySelector("dialog[open] input[name=reminderTime]").value'), '')
+  assert(await evaluate('!document.querySelector("dialog[open] input[name=strongAlert]")'))
+  await click('dialog[open] [data-timepicker-trigger=reminderTime]')
+  await click('[data-timepicker-popover=reminderTime] [data-quick-time]')
   await wait('dialog[open] input[name=strongAlert]')
+  assert.equal(await evaluate('document.querySelector("dialog[open] input[name=strongAlert]").checked'), false)
   assert.equal(await evaluate('document.querySelector("dialog[open]").innerText.includes("手机按闹钟提醒，电脑保持通知。")'), false)
   assert.equal(await evaluate('document.querySelector("dialog[open] input[name=strongAlert]").getAttribute("title")'), '手机按闹钟提醒，电脑保持通知。')
   assert.equal(await evaluate('document.querySelector("dialog[open] input[name=strongAlert]").getAttribute("aria-description")'), '手机按闹钟提醒，电脑保持通知。')
@@ -1026,6 +1114,6 @@ export async function todoSmoke() {
   await until('!' + query('[data-command-palette]'))
 
   assert.deepEqual(errors, [])
-  console.log('Electron ' + process.versions.electron + ' | Todo core smoke (' + domains.length + ' tabs, create/toggle/persist, command palette) passed')
+  console.log('Electron ' + process.versions.electron + ' | Todo core smoke (' + primary.length + ' tabs, ' + tools.length + ' tools, create/toggle/persist, command palette) passed')
   app.quit()
 }

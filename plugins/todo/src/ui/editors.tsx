@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Button, Checkbox, DatePicker, Input, Select, TimePicker } from '@toolbox/ui'
-import { dayKey, defaultTodoReminder, reminderDisplay } from '../dates'
+import { dayKey, reminderDisplay } from '../dates'
 import { live } from '../model'
 import type { Habit, Snapshot, Todo } from '../model'
 import { PlanParentPicker } from './PlanParentPicker'
@@ -11,16 +11,15 @@ import { EditorDialog, Field, FieldGroup, formCheck, formNumber, formOptional, f
 import type { Call, Editor } from './shared'
 
 export function TodoFields({ state, task, date, autoFocus = false }: { state: Snapshot; task?: Todo; date?: string; autoFocus?: boolean }) {
-  const [newReminder] = useState(() => task ? null : defaultTodoReminder())
   const reminder = task?.reminder
-  const [time, setTime] = useState(reminder?.time ?? newReminder?.time ?? '')
+  const [time, setTime] = useState(reminder?.time ?? '')
   const [repeatKind, setRepeatKind] = useState<string>(reminder?.repeat.kind ?? 'none')
   const [repeatWeekdays, setRepeatWeekdays] = useState<number[]>(
     reminder?.repeat.weekdays?.length ? reminder.repeat.weekdays : [1, 2, 3, 4, 5],
   )
   const reminderTime = reminder && reminderDisplay(reminder)
   const target = task ? (task.planScope === 'day' ? task.planTarget : reminderTime != null ? dayKey(reminderTime) : null)
-    : date && date !== state.today ? date : newReminder?.date
+    : date ?? state.today
   const plans = state.docs.todos.plans.filter(live)
   const options = [{ value: '', label: '不关联规划' }, ...plans.map(row => ({ value: row.id, label: row.title }))]
   if (task?.planId && !plans.some(row => row.id === task.planId)) options.push({ value: task.planId, label: '原规划已删除' })
@@ -37,11 +36,11 @@ export function TodoFields({ state, task, date, autoFocus = false }: { state: Sn
       title="手机按闹钟提醒，电脑保持通知。" aria-description="手机按闹钟提醒，电脑保持通知。">
       <span title="手机按闹钟提醒，电脑保持通知。">手机闹钟级强提醒</span>
     </Checkbox>}
-    <FieldGroup label="重复提醒">{id => <Select aria-labelledby={id} name="repeat" value={repeatKind}
+    {time && <FieldGroup label="重复提醒">{id => <Select aria-labelledby={id} name="repeat" value={repeatKind}
       options={Object.entries(recurrenceLabels).map(([value, label]) => ({ value, label }))}
-      onChange={e => setRepeatKind(e.currentTarget.value)} />}</FieldGroup>
-    {repeatKind !== 'none' && <TextField label="重复间隔（默认 1）" name="repeatInterval" type="number" min={1} value={reminder?.repeat.interval ?? 1} />}
-    {repeatKind === 'weekly' && <div className="grid gap-1.5">
+      onChange={e => setRepeatKind(e.currentTarget.value)} />}</FieldGroup>}
+    {time && repeatKind !== 'none' && <TextField label="重复间隔（默认 1）" name="repeatInterval" type="number" min={1} value={reminder?.repeat.interval ?? 1} />}
+    {time && repeatKind === 'weekly' && <div className="grid gap-1.5">
       <span className="text-[12.5px] font-medium text-[var(--tb-muted)]">每周重复日</span>
       <input type="hidden" name="repeatWeekdaysCsv" value={repeatWeekdays.join(',')} />
       <div className="flex flex-wrap gap-1.5">
@@ -60,7 +59,7 @@ export function TodoFields({ state, task, date, autoFocus = false }: { state: Sn
     {categories.length > 0 || task?.categoryId ? <FieldGroup label="分类">{id => <Select aria-labelledby={id} name="categoryId" options={categoryOptions} defaultValue={task?.categoryId ?? ''} />}</FieldGroup> : null}
     <FieldGroup label="关联规划">{id => <Select aria-labelledby={id} name="planId" options={options} defaultValue={task?.planId ?? ''} />}</FieldGroup>
     <div className="flex flex-wrap items-center gap-4">
-      <div className="min-w-[140px] flex-1"><TextField label="完成加分 (默认 0)" name="rewardPoints" type="number" value={task?.rewardPoints ?? 0} /></div>
+      {!!state.docs.rewards.pointsRules?.autoSince && <div className="min-w-[140px] flex-1"><TextField label="完成加分 (默认 0)" name="rewardPoints" type="number" value={task?.rewardPoints ?? 0} /></div>}
       <input type="hidden" name="pinnedPresent" value="1" />
       <Checkbox name="pinned" defaultChecked={task?.pinned ?? false}>置顶</Checkbox>
     </div>
@@ -87,7 +86,7 @@ export function taskForm(form: FormData, today: string, initial?: Todo) {
   if (!initial || initial.planId !== planId) update.planId = planId
   if (!initial || initial.categoryId !== categoryId) update.categoryId = categoryId
   if (!initial || initial.pinned !== pinned) update.pinned = pinned
-  if (!initial || initial.rewardPoints !== rewardPoints) update.rewardPoints = rewardPoints
+  if (form.has('rewardPoints') && initial?.rewardPoints !== rewardPoints) update.rewardPoints = rewardPoints
   const reminder = initial?.reminder
   const reminderAt = reminder && reminderDisplay(reminder)
   const initialTarget = initial?.planScope === 'day' ? initial.planTarget : reminderAt != null ? dayKey(reminderAt) : null
@@ -120,7 +119,7 @@ const HABIT_FREQ_OPTIONS: { value: Habit['frequencyKind']; label: string }[] = [
 ]
 const MONTH_DAY_CHOICES = [1, 5, 10, 15, 20, 25, -1] as const
 
-function HabitFields({ item, defaultFreq }: { item?: Habit; defaultFreq?: Habit['frequencyKind'] }) {
+function HabitFields({ item, defaultFreq, scoring }: { item?: Habit; defaultFreq?: Habit['frequencyKind']; scoring: boolean }) {
   const [freq, setFreq] = useState<Habit['frequencyKind']>(item?.frequencyKind ?? defaultFreq ?? 'daily')
   const [weekdays, setWeekdays] = useState<number[]>(item?.weekdays.length ? item.weekdays : [1, 2, 3, 4, 5])
   const [monthDays, setMonthDays] = useState<number[]>(item?.monthDays.length ? item.monthDays : [1])
@@ -166,21 +165,21 @@ function HabitFields({ item, defaultFreq }: { item?: Habit; defaultFreq?: Habit[
       </div>
     </div>}
 
-    <FieldGroup label="提醒时间">{labelId => <div className="flex min-w-0 items-center gap-2" title="提醒不加分，完成后计分。">
+    <FieldGroup label="提醒时间">{labelId => <div className="flex min-w-0 items-center gap-2">
       <TimePicker aria-labelledby={labelId} name="reminderTime" value={reminderTime} onChange={setReminderTime}
         clearable quickTimes={HABIT_DIALOG_QUICK_TIMES} suggestedTime="20:00" placeholder="未设置" className="min-w-0 flex-1" />
       {!reminderTime && <Button tone="neutral" className="!min-h-[38px] !shrink-0 !px-2.5 !text-[12px]"
         onClick={() => setReminderTime('20:00')}>默认 20:00</Button>}
     </div>}</FieldGroup>
     {reminderTime && <Checkbox name="strongAlert" defaultChecked={item?.strongAlert ?? false}>手机闹钟级强提醒</Checkbox>}
-    <TextField label="完成加分 (默认 0)" name="rewardPoints" value={item?.rewardPoints ?? 0} type="number" title="提醒不加分，完成后计分。" />
+    {scoring && <TextField label="完成加分 (默认 0)" name="rewardPoints" value={item?.rewardPoints ?? 0} type="number" title="提醒不加分，完成后计分。" />}
     {item && <Checkbox name="archived" defaultChecked={item.archived}>归档</Checkbox>}
   </>
 }
 
 function AdjustPointsDialog({ call, close, toast }: { call: Call; close: () => void; toast: (text: string) => void }) {
   const [amount, setAmount] = useState('+5')
-  return <EditorDialog title="自定义加分" size="sm" submitLabel="记分" close={close} save={async form => {
+  return <EditorDialog title="手动记分" size="sm" submitLabel="记分" close={close} save={async form => {
     const points = Number(amount)
     if (!Number.isSafeInteger(points) || points === 0) throw new Error('请输入非零整数分值')
     const title = formText(form, 'title').trim() || (points < 0 ? '自定义扣分' : '自定义加分')
@@ -229,6 +228,7 @@ function PlanPlacementFields({ state, itemId, parent, stage, theme }: {
 
 export function Edit({ editor, state, call, close, toast }: { editor: Editor; state: Snapshot; call: Call; close: () => void; toast: (text: string) => void }) {
   const { type, id, parent, date } = editor
+  const scoring = Boolean(state.docs.rewards.pointsRules?.autoSince)
   const row = <T extends { id: string; deletedAt: number | null }>(items: T[]) => items.find(item => live(item) && item.id === id)
   const dialog = (title: string, fields: React.ReactNode, save: (form: FormData) => Promise<unknown>, remove?: () => Promise<unknown>) =>
     <EditorDialog {...{ title, close, save, remove }}>{fields}</EditorDialog>
@@ -258,7 +258,7 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
           { value: 'rose', label: '玫瑰' },
         ]} />}</FieldGroup>}
       <TextField label="备注" name="note" value={item?.note} rows={3} area autoGrow />
-      {!isRootThemeCreate && !isSubThemeCreate && <TextField label="完成加分 (默认 0)" name="rewardPoints" value={item?.rewardPoints ?? 0} type="number" />}
+      {scoring && !isRootThemeCreate && !isSubThemeCreate && <TextField label="完成加分 (默认 0)" name="rewardPoints" value={item?.rewardPoints ?? 0} type="number" />}
     </>, form => {
       const stageRaw = formText(form, 'stage')
       const colorRaw = formText(form, 'color')
@@ -271,14 +271,14 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
         ...(isSubThemeCreate || isRootThemeCreate ? { themeStage: 'now', stage: null } : {}),
         ...(!isRootThemeCreate && !isSubThemeCreate ? { stage: stageRaw === 'later' && item?.stage === 'next' ? 'next' : stageRaw || null, weight: item?.weight ?? 'secondary' } : {}),
         ...((isRootThemeCreate || isSubThemeCreate) && colorRaw ? { color: colorRaw } : {}),
-        rewardPoints: isRootThemeCreate || isSubThemeCreate ? 0 : (formNumber(form, 'rewardPoints') ?? 0),
+        ...(form.has('rewardPoints') ? { rewardPoints: formNumber(form, 'rewardPoints') ?? 0 } : {}),
       })
     })
   }
   if (type === 'habit') {
     const item = row(state.docs.todos.habits)
     const defaultFreq = (editor.date === 'weekdays' || editor.date === 'monthly' || editor.date === 'weeklyCount' ? editor.date : 'daily') as Habit['frequencyKind']
-    return dialog(item ? '编辑周期计划' : '新建周期计划', <HabitFields item={item} defaultFreq={defaultFreq} />,
+    return dialog(item ? '编辑周期计划' : '新建周期计划', <HabitFields item={item} defaultFreq={defaultFreq} scoring={scoring} />,
       form => {
         const frequencyKind = (formText(form, 'frequencyKind') || 'daily') as Habit['frequencyKind']
         const parseNums = (key: string) => formText(form, key).split(',').map(v => Number.parseInt(v.trim(), 10)).filter(Number.isSafeInteger)
@@ -291,7 +291,7 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
           weeklyTarget: formNumber(form, 'weeklyTarget') ?? 3,
           reminderTime,
           strongAlert: Boolean(reminderTime) && formCheck(form, 'strongAlert'),
-          rewardPoints: formNumber(form, 'rewardPoints') ?? 0,
+          ...(form.has('rewardPoints') ? { rewardPoints: formNumber(form, 'rewardPoints') ?? 0 } : {}),
           archived: formCheck(form, 'archived'),
         })
       })
@@ -391,11 +391,8 @@ export function Edit({ editor, state, call, close, toast }: { editor: Editor; st
       <TextField label="备注" name="note" value={item?.note} area rows={2} autoGrow />
       <TextField label="奖励内容（可选）" name="content" value={item?.content} area rows={2} autoGrow />
       <FieldGroup label="图标">{id => <Select aria-labelledby={id} name="iconKey" options={iconOptions} defaultValue={item?.iconKey ?? 'gift'} />}</FieldGroup>
-      <Checkbox name="globalUnlock" defaultChecked={item?.globalUnlock}>兑换后全局解除防沉迷</Checkbox>
-      <TextField label="解除时长（分钟）" name="durationMinutes" value={item?.durationMinutes ?? 0} type="number" min={0} />
     </>, form => send('saveReward', { name: formText(form, 'name'), cost: formNumber(form, 'cost'), note: formText(form, 'note'),
-      content: formText(form, 'content'), iconKey: formText(form, 'iconKey') || 'gift',
-      globalUnlock: formCheck(form, 'globalUnlock'), durationMinutes: formNumber(form, 'durationMinutes') ?? 0 }),
+      content: formText(form, 'content'), iconKey: formText(form, 'iconKey') || 'gift' }),
     item ? () => send('deleteReward', {}) : undefined)
   }
   return dialog('专注积分', <>

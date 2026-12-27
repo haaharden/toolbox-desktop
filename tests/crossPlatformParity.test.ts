@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { defaultPointsRules, decodeDocument, focusSettings, rewardItem } from '../plugins/todo/src/model'
 import { merge } from '../plugins/todo/src/main/merge'
-import { awardPointRule, awardPoints, defaultRewardData, manualEarn, reconcileRewardEntitlements, upsertRewardCatalog } from '../plugins/todo/src/main/rewards'
+import { awardPointRule, awardPoints, defaultRewardData, manualEarn, upsertRewardCatalog } from '../plugins/todo/src/main/rewards'
 import { roundCommand } from '../plugins/todo/src/main/focusRounds'
 import { saveDailyThought } from '../plugins/todo/src/main/reflections'
 import { baseline } from '../plugins/todo/src/contracts/focus'
@@ -52,6 +52,7 @@ describe('cross-platform parity regressions', () => {
     })
     docs.rewards.pointsRules = {
       ...defaultPointsRules(),
+      autoSince: 1,
       procrastinationStart5m: { enabled: true, points: 5, dailyLimit: 2, showInReflection: false },
     }
     awardPointRule(docs.rewards, 'procrastinationStart5m', 'focus-start-5m:task-b:2', '2026-12-21', 2, '启动 5 分钟')
@@ -91,7 +92,7 @@ describe('cross-platform parity regressions', () => {
     expect(merged.fitnessGoal?.dailyTiers).toBeUndefined()
   })
 
-  it('does not resurrect ended peace play on reconcileRewardEntitlements', () => {
+  it('retains legacy redemptions without opening a new timed session', () => {
     const docs = emptyDocs()
     const local = settingsDecoder({})
     const now = 1_700_000_000_000
@@ -116,12 +117,12 @@ describe('cross-platform parity regressions', () => {
     roundCommand(docs, local, now + 1000, { action: 'endPeace' }, 'Asia/Shanghai')
     expect(docs.focus.settings.peaceUntil).toBe(0)
     expect(docs.focus.settings.peaceEndedAt).toBe(now + 1000)
-    expect(reconcileRewardEntitlements(docs, now + 2000)).toBe(0)
+    expect(merge('rewards', docs.rewards, defaultRewardData(), now + 2000).ledger).toContainEqual(docs.rewards.ledger[1])
     expect(docs.focus.settings.peaceUntil).toBe(0)
     expect(rewardItem({ id: 'r', name: 'x', cost: 1, globalUnlock: true, durationMinutes: 0 }).durationMinutes).toBe(0)
   })
 
-  it('keeps paused peace state against older ledger entries and merges newer ones', () => {
+  it('preserves earlier and later timed redemptions as history only', () => {
     const docs = emptyDocs()
     const local = settingsDecoder({})
     const now = 1_797_500_000_000
@@ -143,7 +144,7 @@ describe('cross-platform parity regressions', () => {
     })
     docs.focus.settings = focusSettings({ ...docs.focus.settings, peaceUntil: now + 20 * 60_000, updatedAt: now })
     roundCommand(docs, local, now + 5 * 60_000, { action: 'pausePeace' }, 'Asia/Shanghai')
-    expect(reconcileRewardEntitlements(docs, now + 6 * 60_000)).toBe(0)
+    expect(docs.focus.settings.peaceUntil).toBe(0)
     expect(docs.focus.settings.entertainmentUsedMs).toBe(15 * 60_000)
 
     docs.rewards.ledger.push({
@@ -162,8 +163,9 @@ describe('cross-platform parity regressions', () => {
       createdAt: now + 7 * 60_000,
       revokedAt: null,
     })
-    expect(reconcileRewardEntitlements(docs, now + 8 * 60_000)).toBe(now + 17 * 60_000)
-    expect(docs.focus.settings.peaceUntil).toBe(now + 17 * 60_000)
+    const merged = merge('rewards', docs.rewards, defaultRewardData(), now + 8 * 60_000)
+    expect(merged.ledger.map(entry => entry.id).sort()).toEqual(['new-peace', 'old-peace'])
+    expect(docs.focus.settings.peaceUntil).toBe(0)
   })
 
   it('replaces tombstoned daily-thought entry instead of creating duplicate IDs', () => {

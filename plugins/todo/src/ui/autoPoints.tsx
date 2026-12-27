@@ -160,8 +160,6 @@ export function UnifiedPointsRulesCard({
   pointsRules,
   rules = [],
   focusUnlockGoal = false,
-  entertainmentUnitMinutes = 10,
-  entertainmentPricePoints = 10,
   call,
   toast,
 }: {
@@ -170,8 +168,6 @@ export function UnifiedPointsRulesCard({
   pointsRules?: PointsRules
   rules?: readonly RewardRule[]
   focusUnlockGoal?: boolean
-  entertainmentUnitMinutes?: number
-  entertainmentPricePoints?: number
   call: Call
   toast?: (text: string) => void
 }) {
@@ -185,8 +181,6 @@ export function UnifiedPointsRulesCard({
   const [dragId, setDragId] = useState<RuleRowId | null>(null)
   const [dropHint, setDropHint] = useState<{ id: RuleRowId; pos: 'above' | 'below' } | null>(null)
 
-  const [exchangeUnitMinutes, setExchangeUnitMinutes] = useState(String(entertainmentUnitMinutes))
-  const [exchangePricePoints, setExchangePricePoints] = useState(String(entertainmentPricePoints))
 
   const [dailyRateEnabled, setDailyRateEnabled] = useState(ex.dailyRateEnabled)
   const [dailyUnitMinutes, setDailyUnitMinutes] = useState(String(ex.dailyUnitMinutes))
@@ -238,10 +232,6 @@ export function UnifiedPointsRulesCard({
     setMealPoints(String(mr.points > 0 ? mr.points : 5))
   }, [mr.enabled, mr.points, mr.updatedAt])
 
-  useEffect(() => {
-    setExchangeUnitMinutes(String(entertainmentUnitMinutes))
-    setExchangePricePoints(String(entertainmentPricePoints))
-  }, [entertainmentUnitMinutes, entertainmentPricePoints])
 
   useEffect(() => {
     setUnlockTiers(extractUsageTiers(rules, 'unlocks_under'))
@@ -280,9 +270,7 @@ export function UnifiedPointsRulesCard({
   const usageDirty = deletedTierIds.length > 0
     || unlockTiers.some(t => tierDraftDiffers(t, 'unlocks_under'))
     || screenTiers.some(t => tierDraftDiffers(t, 'screen_minutes_under'))
-  const exchangeDirty = parseWhole(exchangeUnitMinutes) !== entertainmentUnitMinutes
-    || parseWhole(exchangePricePoints) !== entertainmentPricePoints
-  const anyDirty = mealDirty || exerciseDirty || behaviorDirty || usageDirty || exchangeDirty
+  const anyDirty = mealDirty || exerciseDirty || behaviorDirty || usageDirty
 
   const moveItem = (fromIdx: number, toIdx: number) => {
     if (fromIdx === toIdx || toIdx < 0 || toIdx >= order.length) return
@@ -334,13 +322,6 @@ export function UnifiedPointsRulesCard({
       const screenErr = validateTiers(screenTiers, 'screen_minutes_under')
       if (screenErr) { setError(screenErr); return }
     }
-    const eUnit = parseWhole(exchangeUnitMinutes)
-    const ePrice = parseWhole(exchangePricePoints)
-    if (exchangeDirty) {
-      if (eUnit === null || eUnit < 1 || eUnit > 1440) { setError('娱乐兑换时长单位需为 1–1440 的整数分钟'); return }
-      if (ePrice === null || ePrice < 1 || ePrice > 10000) { setError('娱乐兑换所需积分需为 1–10000 的整数'); return }
-    }
-
     setSaving(true)
     try {
       if (exerciseDirty) {
@@ -400,13 +381,6 @@ export function UnifiedPointsRulesCard({
         for (const id of deletedTierIds) {
           await call('deleteRule', { id }, 'inline')
         }
-      }
-      if (exchangeDirty) {
-        await call('focusRound', {
-          action: 'guard',
-          entertainmentUnitMinutes: eUnit!,
-          entertainmentPricePoints: ePrice!,
-        }, 'inline')
       }
       toast?.('积分规则已保存')
     } catch (err) {
@@ -861,43 +835,6 @@ export function UnifiedPointsRulesCard({
                 </div>
               )
             })}
-          </div>
-
-          <div className="mt-2 border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-2.5">
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-[9px] bg-[var(--tb-surface-subtle)] px-3 py-2 text-[12.5px] tabular-nums">
-              <div className="flex min-w-0 flex-col gap-0.5">
-                <span className="font-medium text-[var(--tb-text)]">娱乐时间兑换价格</span>
-                <span className="text-[11px] text-[var(--tb-subtle)]">最低兑换 10 分钟，兑换时长永久有效</span>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5 text-[var(--tb-muted)]">
-                <Input
-                  data-exchange-unit-minutes
-                  aria-label="娱乐时间兑换单位分钟"
-                  type="number"
-                  min={1}
-                  max={1440}
-                  value={exchangeUnitMinutes}
-                  disabled={saving}
-                  onChange={e => { setExchangeUnitMinutes(e.currentTarget.value); setError('') }}
-                  onKeyDown={e => { if (e.key === 'Enter' && anyDirty) void saveAll() }}
-                  className={quietNum + ' !w-[48px]'}
-                />
-                <span>分钟 =</span>
-                <Input
-                  data-exchange-price-points
-                  aria-label="娱乐时间兑换所需积分"
-                  type="number"
-                  min={1}
-                  max={10000}
-                  value={exchangePricePoints}
-                  disabled={saving}
-                  onChange={e => { setExchangePricePoints(e.currentTarget.value); setError('') }}
-                  onKeyDown={e => { if (e.key === 'Enter' && anyDirty) void saveAll() }}
-                  className={quietNum + ' !w-[48px] !font-semibold !text-[var(--tb-gold)]'}
-                />
-                <span className="font-medium text-[var(--tb-gold)]">分</span>
-              </div>
-            </div>
           </div>
 
           <div className="mt-2 border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-2">

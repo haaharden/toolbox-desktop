@@ -7,7 +7,6 @@ import {
   computeWeeklyExerciseProgress,
   effectiveReflectionReminderTime,
   isDailyReflectionCompleted,
-  shouldWarnBeforeCompletingReflection,
   weekRangeOf,
 } from '../plugins/todo/src/contracts/dailyCheckins'
 import { dailyCheckin, decodeDocument } from '../plugins/todo/src/model'
@@ -127,32 +126,48 @@ describe('weekly exercise progress (Mon–Sun natural week)', () => {
     expect(nextWeek.strengthRemaining).toBe(2)
   })
 
-  it('guards accidental completion only when active fixed topics exist and all are unanswered', () => {
-    // Active topics exist, none answered, not yet completed -> warn & block single-click complete
-    expect(shouldWarnBeforeCompletingReflection(1, 0, false)).toBe(true)
-    expect(shouldWarnBeforeCompletingReflection(3, 0, false)).toBe(true)
-    // At least one topic answered (no requirement to fill every topic) -> allow complete
-    expect(shouldWarnBeforeCompletingReflection(1, 1, false)).toBe(false)
-    expect(shouldWarnBeforeCompletingReflection(3, 1, false)).toBe(false)
-    // No active fixed topics -> never block
-    expect(shouldWarnBeforeCompletingReflection(0, 0, false)).toBe(false)
-    // Already completed today (re-opening to edit) -> never block
-    expect(shouldWarnBeforeCompletingReflection(2, 0, true)).toBe(false)
+  it('never credits a Dot entry to the user or writes a tomorrow plan into it', async () => {
+    const dateKey = '2026-12-19'
+    const host = makeHost(await scratch())
+    const svc = new TodoService(host.ctx, () => Date.parse(dateKey + 'T21:01:00Z'), 'UTC')
+    await svc.start()
+    try {
+      const adapter = todoScope('habits', svc)
+      const before = await adapter.snapshot()
+      const journals = decodeDocument('journals', {
+        version: 1, entries: [{ id: 'dot:one', title: 'Dot 整理', content: '整理的内容', dateKey, createdAt: 1, updatedAt: 1 }],
+      })
+      await adapter.apply(before, { ...before as object, journals }, () => {})
+      expect(isDailyReflectionCompleted(svc.snapshot().docs.journals, dateKey)).toBe(false)
+      await svc.reminderTick()
+      expect(host.ctx.notify).not.toHaveBeenCalled()
+      const saved = await svc.rpc.saveJournal({ dateKey, upsertByDate: true, tomorrowOneThing: '整理行李' })
+      expect(saved.id).not.toBe('dot:one')
+      expect(svc.snapshot().docs.journals.entries.find(row => row.id === 'dot:one')).toMatchObject({ content: '整理的内容', tomorrowOneThing: '' })
+      const note = await svc.rpc.saveJournal({ dateKey, content: '随记' })
+      expect(note.topicId).toBeNull()
+      expect(svc.snapshot().docs.journals.dailyCheckins).toHaveLength(0)
+      await svc.rpc.saveReflectionTopic({ name: '可选主题' })
+      await svc.rpc.saveDailyCheckin({ dateKey, complete: true })
+      expect(isDailyReflectionCompleted(svc.snapshot().docs.journals, dateKey)).toBe(true)
+    } finally { await svc.stop() }
   })
 })
 
-describe('evening reflection reminder, default 21:00, snooze, explicit completion, privacy & sync', () => {
-  it('defaults to 21:00 when unset, respects explicit off across restart, snoozes same-day only, and cancels on explicit completion or sync', async () => {
+describe('opt-in reflection reminders, snooze, explicit completion, privacy & sync', () => {
+  it('only reminds when configured, respects explicit off across restart and cancels on completion or sync', async () => {
     const dir = await scratch()
     let tick = Date.parse('2026-12-19T20:55:00Z')
     let host = makeHost(dir)
     let svc = new TodoService(host.ctx, () => tick, 'UTC')
     await svc.start()
     try {
-      // Unset preference -> effective time is 21:00 while wire document remains untouched (null / 0).
+      await svc.rpc.savePointsRules({ autoEnabled: true })
+      // An unset time stays disabled without changing the wire document.
       expect(svc.snapshot().docs.journals.reflectionReminderTime).toBeNull()
       expect(svc.snapshot().docs.journals.reflectionReminderUpdatedAt).toBe(0)
-      expect(effectiveReflectionReminderTime(svc.snapshot().docs.journals)).toBe('21:00')
+      expect(effectiveReflectionReminderTime(svc.snapshot().docs.journals)).toBeNull()
+      await svc.rpc.configure({ reflectionReminderTime: '21:00' })
 
       const topic = await svc.rpc.saveReflectionTopic({ name: '私密复盘主题', points: 5 })
 
@@ -308,6 +323,7 @@ describe('evening reflection reminder, default 21:00, snooze, explicit completio
     const svc = new TodoService(host.ctx, () => now, 'UTC')
     await svc.start()
     try {
+      await svc.rpc.configure({ reflectionReminderTime: '21:00' })
       await svc.reminderTick()
       const [first] = vi.mocked(host.ctx.notify).mock.calls[0]!
       first.onFailed?.()
@@ -363,6 +379,7 @@ describe('evening reflection reminder, default 21:00, snooze, explicit completio
       const svc = new TodoService(host.ctx, () => tick, 'UTC')
       await svc.start()
       try {
+        if (!restart) await svc.rpc.configure({ reflectionReminderTime: '21:00' })
         await Promise.all([svc.reminderTick(), svc.reminderTick()])
         const adapter = todoScope('habits', svc)
         if (!restart) {

@@ -2,10 +2,11 @@ import { activeCheckinForDate, dailyCheckinId } from '../contracts/dailyCheckins
 import { DAILY_THOUGHT_DEFAULT_TITLE, type DailyThoughtAnswer } from '../contracts/dailyThought'
 import { dailyCheckin, journal, live } from '../model'
 import type { DailyReflectionCheckin, Documents, Journal, ReflectionTopic } from '../model'
-import { awardPointRule, pointSourceKey, revoke } from './rewards'
+import { awardPointRule, canAutoScore, pointSourceKey, revoke } from './rewards'
 import { dailyCheckinEffectiveTs, effectiveTs, monotonicTs } from './timestamps'
 
-export function settleDailyReflectionPoints(docs: Documents, date: string, now: number) {
+export function settleDailyReflectionPoints(docs: Documents, date: string, now: number, zone?: string) {
+  if (!canAutoScore(docs.rewards, now, date, zone)) return
   const hasAnyTopicContent = docs.journals.entries.some(
     row => live(row) && row.dateKey === date && row.topicId !== null && row.content.trim().length > 0,
   )
@@ -13,13 +14,13 @@ export function settleDailyReflectionPoints(docs: Documents, date: string, now: 
     activeCheckinForDate(docs.journals.dailyCheckins, date) !== null
   const source = pointSourceKey.reflection(date)
   if (hasAnyTopicContent || completed) {
-    awardPointRule(docs.rewards, 'reflection', source, date, now, '每日反思')
+    awardPointRule(docs.rewards, 'reflection', source, date, now, '每日反思', '', zone)
   } else {
     revoke(docs.rewards, row => row.sourceKey === source, now)
   }
 }
 
-export function saveReflection(docs: Documents, topic: ReflectionTopic, date: string, content: string, now: number): Journal {
+export function saveReflection(docs: Documents, topic: ReflectionTopic, date: string, content: string, now: number, zone?: string): Journal {
   const entries = docs.journals.entries
   const id = 'reflection:' + topic.id + ':' + date
   const previous = entries.filter(row => live(row) && row.dateKey === date && row.topicId === topic.id)
@@ -27,7 +28,7 @@ export function saveReflection(docs: Documents, topic: ReflectionTopic, date: st
   const wasFilled = Boolean(previous && live(previous) && previous.content.trim().length > 0)
   if (previous && live(previous) && previous.title === topic.name && previous.content === content) {
     if (!wasFilled || !docs.rewards.ledger.some(row => row.sourceKey === pointSourceKey.reflection(date))) {
-      settleDailyReflectionPoints(docs, date, now)
+      settleDailyReflectionPoints(docs, date, now, zone)
     }
     return previous
   }
@@ -37,21 +38,21 @@ export function saveReflection(docs: Documents, topic: ReflectionTopic, date: st
   if (previous) entries[entries.indexOf(previous)] = entry
   else entries.unshift(entry)
   if (!wasFilled || !content.trim() || !docs.rewards.ledger.some(row => row.sourceKey === pointSourceKey.reflection(date))) {
-    settleDailyReflectionPoints(docs, date, now)
+    settleDailyReflectionPoints(docs, date, now, zone)
   }
   return entry
 }
 
 /** Persist today's thinking progress as a normal journal entry so no new behavior
  * event array is added to the sync contract. */
-export function saveDailyThought(docs: Documents, date: string, answer: DailyThoughtAnswer, now: number, title = DAILY_THOUGHT_DEFAULT_TITLE): Journal {
+export function saveDailyThought(docs: Documents, date: string, answer: DailyThoughtAnswer, now: number, title = DAILY_THOUGHT_DEFAULT_TITLE, zone?: string): Journal {
   const id = 'daily-thought:' + date
   const previous = docs.journals.entries.find(row => row.id === id)
   const content = answer
   if (previous && live(previous) && previous.title === title && previous.content === content) {
     if (answer === 'yes') {
       const source = pointSourceKey.dailyThought(date)
-      awardPointRule(docs.rewards, 'dailyThought', source, date, now, '今日思考推进', title)
+      awardPointRule(docs.rewards, 'dailyThought', source, date, now, '今日思考推进', title, zone)
     }
     return previous
   }
@@ -62,8 +63,8 @@ export function saveDailyThought(docs: Documents, date: string, answer: DailyTho
 
   const source = pointSourceKey.dailyThought(date)
   if (answer === 'yes') {
-    awardPointRule(docs.rewards, 'dailyThought', source, date, now, '今日思考推进', title)
-  } else {
+    awardPointRule(docs.rewards, 'dailyThought', source, date, now, '今日思考推进', title, zone)
+  } else if (canAutoScore(docs.rewards, now, date, zone)) {
     revoke(docs.rewards, row => row.sourceKey === source, now)
   }
   return entry

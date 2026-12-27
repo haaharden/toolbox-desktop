@@ -13,13 +13,12 @@ import { hiddenIds, visibleState } from '../contracts/visibility'
 import { weeklyReport } from '../contracts/weeklyReport'
 import { DEFAULT_ZONE, documentKeys, live, settingsDecoder, validZone } from '../model'
 import type { DocumentKey, Documents, Settings, Snapshot, Todo } from '../model'
-import { rewardBalance } from '../points'
 import { canonical, merge } from './merge'
-import { awardMealLogged, disableLegacyAutoRules, reconcileDeletedMeals, reconcileRewardEntitlements, revoke, revokeMealPoints, settleFitnessWeeks } from './rewards'
+import { awardMealLogged, disableLegacyAutoRules, reconcileDeletedMeals, revoke, revokeMealPoints, settleFitnessWeeks } from './rewards'
 import type { Meal } from '../meals/shared'
-import { entertainmentQuotaState, lastRound, running } from '../contracts/focus'
+import { lastRound, running } from '../contracts/focus'
 import { importFocusReviews } from './focusReviews'
-import { accountFocus, roundCommand, settleEntertainmentSettings, settleRounds } from './focusRounds'
+import { accountFocus, settleEntertainmentSettings, settleRounds } from './focusRounds'
 import { rolloverFocus } from './focus'
 import { settleExpiredStartFive } from './startFive'
 import { handlers } from './rpc'
@@ -27,6 +26,8 @@ import type { ChangeOrigin, Mutation, UndoTodoId } from './servicePorts'
 import { advanceReminders, dueReminders, enqueueDueAlerts, nextReminderWakeAt, reflectionStatus } from './scheduler'
 import { habitDueOn } from './state'
 import { Storage } from './storage'
+import { startDotBridge } from './dotBridge'
+import { DotError, parseDot, readDot, writeDot } from './dotCommands'
 import { monotonicTs, todoEffectiveTs } from './timestamps'
 
 const flushTimeout = 2_500
@@ -37,11 +38,11 @@ export class TodoService {
   readonly rpc = handlers(this)
   readonly zone: string
   private storage!: Storage
+  private stopDot?: () => void
   private docs!: Documents
   private settings!: Settings
   private chain = Promise.resolve()
   private focusTimer?: ReturnType<typeof setTimeout>
-  private peaceTimer?: ReturnType<typeof setTimeout>
   private reminderTimer?: ReturnType<typeof setTimeout>
   private backupTimer?: ReturnType<typeof setTimeout>
   private backupRun?: Promise<void>
@@ -89,7 +90,7 @@ export class TodoService {
     this.rewardDay = dayKey(now, DEFAULT_ZONE)
     if (this.docs.journals.reflectionReminderUpdatedAt === 0 && this.settings.reflectionReminderTime !== null) {
       const legacyTime = isClockTime(this.settings.reflectionReminderTime) ? this.settings.reflectionReminderTime : null
-      const journals = legacyTime !== null
+      const journals = legacyTime !== null && this.docs.journals.reflectionReminderTime === null
         ? { ...this.docs.journals, reflectionReminderTime: legacyTime, reflectionReminderUpdatedAt: now }
         : this.docs.journals
       await this.write({ ...this.docs, journals }, { ...this.settings, reflectionReminderTime: null }, 'preferences', now)
@@ -100,13 +101,11 @@ export class TodoService {
       disableLegacyAutoRules(draft.rewards, time)
       settleExpiredStartFive(draft, local, time, this.zone)
       draft.focus.settings = settleEntertainmentSettings(draft.focus.settings, time)
-      reconcileRewardEntitlements(draft, time)
       rolloverFocus(draft.rewards, local.focusTracker, time, this.zone)
       accountFocus(draft, local, time)
       settleFitnessWeeks(draft, local, time, this.zone)
     })
     this.scheduleFocus()
-    this.schedulePeace()
     this.focusHud = this.ctx.window.attachFocusHud?.({
       stop: async () => {
         const s = running(this.docs.focus, this.clock())
@@ -119,15 +118,9 @@ export class TodoService {
         this.publish()
       },
     })
-    this.focusGuard = this.ctx.window.attachFocusGuard?.({
-      redeemPeace: async (minutes, enter) => await this.rpc.focusRound({ action: 'redeemPeace', minutes, enter: enter === true }) as { peaceUntil: number; balance: number },
-      enterEntertainment: async () => await this.rpc.focusRound({ action: 'enterEntertainment' }) as { peaceUntil: number; remainingMs: number; totalMs: number },
-      openRewards: () => {
-        this.ctx.window.focusPlugin(this.ctx.pluginId)
-        this.ctx.window.show()
-        this.ctx.emit('navigate', { domain: 'points' })
-      },
-    })
+    this.focusGuard = this.ctx.window.attachFocusGuard?.(focusId => this.change((docs, local, now) => {
+      if (running(docs.focus, now)?.id === focusId) local.mutedFocusId = focusId
+    }))
     this.reflectionPrompt = this.ctx.window.attachReflectionPrompt?.({
       openToday: () => {
         this.ctx.window.focusPlugin(this.ctx.pluginId)
@@ -164,10 +157,31 @@ export class TodoService {
       this.ctx.window.show()
       this.publish()
     })
+    if (!this.stopping) await this.refreshDot()
+  }
+
+  private async refreshDot() {
+    if (this.stopping || this.settings.dotEnabled !== true) {
+      this.stopDot?.()
+      this.stopDot = undefined
+      return
+    }
+    if (this.stopDot) return
+    try {
+      const close: () => void = await startDotBridge(this.ctx.dataDir, value => this.dotCommand(value, close), () => {
+        if (this.stopDot !== close) return
+        this.stopDot = undefined
+        this.publish()
+      })
+      if (this.stopping) close()
+      else this.stopDot = close
+    } catch { console.warn('Dot 本地连接不可用，待办仍可正常使用') }
   }
 
   private stopScheduling() {
     this.stopping = true
+    this.stopDot?.()
+    this.stopDot = undefined
     this.focusHud?.dispose()
     this.focusHud = undefined
     this.focusGuard?.dispose()
@@ -177,7 +191,6 @@ export class TodoService {
     clearTimeout(this.reminderTimer)
     clearTimeout(this.backupTimer)
     clearTimeout(this.focusTimer)
-    clearTimeout(this.peaceTimer)
     clearTimeout(this.externalTimer)
     this.externalWatcher?.close()
     this.externalWatcher = undefined
@@ -213,9 +226,6 @@ export class TodoService {
       const s = lastRound(this.docs.focus)
       if (s && s.minutes !== null && s.endedAt === null && s.endsAt <= this.clock()) {
         await this.change(accountFocus)
-        if (s.kind === 'focus' && s.minutes === 60 && !running(this.docs.focus, this.clock())) {
-          await this.change((docs, settings, now) => roundCommand(docs, settings, now, { action: 'break' }, this.zone))
-        }
         const result = this.settings.focusLocal.lastResult
         if (!this.workOnly && result?.id === s.id && this.clock() - result.at < 120_000) {
           this.ctx.notify({ key:'focus-round:' + s.id, silent:true, title:s.kind === 'break' ? '休息结束' : '本轮专注已结束',
@@ -231,81 +241,40 @@ export class TodoService {
     }
   }
 
-  private schedulePeace() {
-    clearTimeout(this.peaceTimer)
-    this.peaceTimer = undefined
-    if (this.stopping || this.suspended) return
-    const now = this.clock()
-    const peaceUntil = this.docs.focus.settings.peaceUntil
-    if (peaceUntil > now) {
-      const delay = Math.min(2_147_483_647, Math.max(50, peaceUntil - now + 100))
-      this.peaceTimer = setTimeout(() => void this.peaceTick(), delay)
-    } else if (peaceUntil > 0 || (this.docs.focus.settings.entertainmentStartedAt ?? 0) > 0) {
-      void this.peaceTick()
-    }
-  }
-
-  private async peaceTick() {
-    if (!this.ready || this.stopping) return
-    try {
-      await this.change((draft, _local, now) => {
-        draft.focus.settings = settleEntertainmentSettings(draft.focus.settings, now)
-      })
-      this.schedulePeace()
-    } catch {
-      if (this.ready && !this.stopping) this.peaceTimer = setTimeout(() => void this.peaceTick(), 5000)
-    }
-  }
-
   showFocusHud() { this.focusHud?.show() }
 
   private updateFocusHud() {
-    const peaceUntil = this.docs.focus.settings.peaceUntil
-    const peacePausedRemainingMs = this.docs.focus.settings.peacePausedRemainingMs ?? 0
-    const peace = peaceUntil > 0
-      ? { peaceUntil }
-      : peacePausedRemainingMs > 0
-        ? { peacePausedRemainingMs }
-        : {}
     const s = running(this.docs.focus, this.clock())
     if (s?.kind === 'focus') {
-      this.focusHud?.update({ startedAt: s.startedAt, todaySeconds: 0, ...peace })
+      this.focusHud?.update({ startedAt: s.startedAt, todaySeconds: 0 })
       return
     }
     const { runningStartedAt, sessionStartedAt, todaySeconds } = this.settings.focusTracker
-    this.focusHud?.update(runningStartedAt === null ? null : { startedAt: sessionStartedAt ?? runningStartedAt, todaySeconds, ...peace })
+    this.focusHud?.update(runningStartedAt === null ? null : { startedAt: sessionStartedAt ?? runningStartedAt, todaySeconds })
   }
 
   private updateFocusGuard() {
     if (!this.focusGuard) return
     const now = this.clock()
-    const { guardEnabled, peaceUntil, peaceCost } = this.docs.focus.settings
-    const quota = entertainmentQuotaState(this.docs.focus.settings, now, dayKey(now, DEFAULT_ZONE))
     const { guardX, guardBilibili, guardKeywords } = this.settings.focusLocal
     const videoSocialEnabled = guardX || guardBilibili
     const active = running(this.docs.focus, now)
-    this.focusGuard.update({
-      guardEnabled,
-      peaceUntil,
-      peaceCost,
-      balance: rewardBalance(this.docs.rewards),
-      inBreak: active?.kind === 'break',
-      entertainmentRemainingMs: quota.remainingMs,
-      entertainmentTotalMs: quota.totalMs,
-      entertainmentDailyRemainingMs: quota.dailyRemainingMs,
-      entertainmentBankMs: quota.bankMs,
-      entertainmentUnitMinutes: quota.unitMinutes,
-      entertainmentPricePoints: quota.pricePoints,
+    const enabled = !this.suspended && this.docs.focus.settings.guardEnabled && active?.kind === 'focus' &&
+      active.endsAt > now && active.id !== this.settings.mutedFocusId
+    this.focusGuard.update(enabled ? {
+      focusId: active.id,
+      focusEndsAt: active.endsAt,
       targets: {
         x: videoSocialEnabled,
         bilibili: videoSocialEnabled,
         keywords: [...guardKeywords],
       },
-    })
+    } : null)
   }
 
   private state(): Snapshot {
-    return { docs: this.docs, settings: this.settings, focusSync: this.focusConnected(),
+    const { dotReceipts: _privateHistory, ...settings } = this.settings
+    return { docs: this.docs, settings, focusSync: this.focusConnected(), dotConnected: Boolean(this.stopDot),
       today: this.today, quickAdd: this.quickAdd, focusHudHidden: this.focusHudHidden, revision: this.revision, canUndo: Boolean(this.undo), dueAlerts: this.dueAlerts,
     }
   }
@@ -322,6 +291,7 @@ export class TodoService {
 
   get lifeOnly() { return !this.settings.tasksFolded && !!this.settings.lifeOnly }
   get workOnly() { return this.settings.tasksFolded }
+  get dotDriveEnabled() { return this.settings.dotDriveEnabled === true }
   private hidden() { return this.workOnly || this.lifeOnly ? hiddenIds(this.docs.todos, this.lifeOnly) : undefined }
 
   view() { return visibleState(this.state(), this.hidden(), this.undo?.todoId) }
@@ -352,9 +322,9 @@ export class TodoService {
   }
 
   async receiveFocusReviews() {
-    if (!this.ready || this.stopping || this.workOnly || !this.settings.focusLocal.ai) return
+    if (!this.ready || this.stopping || this.workOnly || this.settings.dotEnabled === false || !this.settings.focusLocal.ai) return
     await this.change(async (draft, settings, now) => {
-      if (settings.tasksFolded || !settings.focusLocal.ai) return
+      if (settings.tasksFolded || settings.dotEnabled === false || !settings.focusLocal.ai) return
       await importFocusReviews(this.ctx.dataDir, draft.focus, now)
     }).catch(() => console.warn('无法导入专注复盘，将在下次启动时重试'))
   }
@@ -381,23 +351,43 @@ export class TodoService {
         draft.focus = structuredClone(draft.focus)
         draft.focus.settings = settleEntertainmentSettings(draft.focus.settings, now)
       }
-      if (changes.rewards) {
-        draft.focus = structuredClone(draft.focus)
-        reconcileRewardEntitlements(draft, now)
-      }
       await this.write(draft, this.settings, 'preferences', now)
       this.publish()
       if (this.ctx.cloud?.active('todo') || this.ctx.cloud?.active('habits')) this.ctx.cloud.edited()
     }).catch(() => { /* ignore transient external read errors */ })
   }
 
-  private async write(draft: Documents, settings: Settings, origin: ChangeOrigin, now: number) {
+  private dotCommand(value: unknown, connection: () => void) {
+    const command = parseDot(value)
+    return this.locked(async () => {
+      // A request queued behind disable/re-enable belongs to the retired connection.
+      if (this.stopping || this.settings.dotEnabled !== true || this.stopDot !== connection) {
+        throw new DotError('Dot 本地连接已关闭', 403)
+      }
+      const now = this.clock()
+      const read = readDot(command, this.docs, this.settings, now, this.zone)
+      if (read) return read
+      const draft = structuredClone(this.docs), settings = structuredClone(this.settings)
+      const result = writeDot(command, draft, settings, now, this.zone)
+      if (!result.duplicate && await this.write(draft, settings, 'local', now, true)) {
+        if (command.action === 'todo_reschedule' || command.action === 'todo_done') this.dismissAlert('todo', result.id)
+        this.publish()
+      }
+      return result
+    })
+  }
+
+  private async write(draft: Documents, settings: Settings, origin: ChangeOrigin, now: number, dot = false) {
     const changes: Partial<Documents & { settings: Settings }> = {}
     const writeDocument = async <K extends DocumentKey>(key: K) => {
-      const external = origin === 'local' ? await this.storage.readExternal(key).catch(() => undefined) : undefined
+      const external = dot ? await this.storage.readExternal(key, true)
+        : origin === 'local' ? await this.storage.readExternal(key).catch(() => undefined) : undefined
       const previous = this.docs[key]
       let next = draft[key]
       if (external) {
+        if (dot && !isDeepStrictEqual(external, previous)) {
+          throw new DotError('检测到外部更改，请刷新后再操作', 409)
+        }
         next = merge(key, next, external, now)
       }
       if (isDeepStrictEqual(previous, next)) return
@@ -432,9 +422,6 @@ export class TodoService {
     if (savedSettings || changes.focus) {
       this.updateFocusHud()
       this.scheduleFocus()
-      this.schedulePeace()
-    }
-    if (savedSettings || changes.focus || changes.rewards) {
       this.updateFocusGuard()
     }
     if (documents.todos || documents.journals || savedSettings) {
@@ -509,6 +496,7 @@ export class TodoService {
     await this.locked(async () => {
       const now = this.clock()
       const nextPatch: Partial<Settings> = { ...patch }
+      delete nextPatch.dotReceipts
       if (patch.lifeOnly === true) nextPatch.tasksFolded = false
       else if (patch.tasksFolded !== undefined) nextPatch.lifeOnly = false
       let draftDocs = this.docs
@@ -537,7 +525,12 @@ export class TodoService {
         }
       }
       const settings = settingsDecoder({ ...this.settings, ...nextPatch })
+      const resumeInbox = settings.dotDriveEnabled && !settings.tasksFolded && !settings.lifeOnly &&
+        (!this.dotDriveEnabled || this.workOnly || this.lifeOnly)
       await this.write(draftDocs, settings, reflectionReminderChanged ? 'local' : 'preferences', now)
+      const cloud = this.ctx.cloud
+      if (resumeInbox && cloud && (cloud.active('todo') || cloud.active('habits'))) cloud.edited()
+      if (Object.hasOwn(nextPatch, 'dotEnabled')) await this.refreshDot()
       this.publish()
     })
     if (!this.workOnly) await this.receiveFocusReviews()
@@ -606,7 +599,7 @@ export class TodoService {
   async onMealCreated(meal: Meal) {
     if (!this.ready || this.stopping) return
     await this.change((draft, settings, now) => {
-      awardMealLogged(draft, settings, meal, now)
+      awardMealLogged(draft, settings, meal, now, this.zone)
     }).catch(error => console.warn('Meal points:', errorMessage(error)))
   }
 
@@ -635,12 +628,12 @@ export class TodoService {
     if (!this.ready || this.stopping) return
     if (activity === 'suspend') {
       this.suspended = true
+      this.updateFocusGuard()
       clearTimeout(this.focusTimer)
-      clearTimeout(this.peaceTimer)
       clearTimeout(this.reminderTimer)
       return
     }
-    if (activity === 'resume') { this.suspended = false; void this.focusTick(); void this.peaceTick(); this.updateFocusGuard(); void this.settleFitnessIfNeeded() }
+    if (activity === 'resume') { this.suspended = false; void this.focusTick(); this.updateFocusGuard(); void this.settleFitnessIfNeeded() }
     if (this.suspended || this.reminderSync) return
     const run = this.managed ? this.ctx.cloud?.sync() : undefined
     if (!run) {
@@ -776,9 +769,7 @@ export class TodoService {
         for (const task of due.todos) if (!hidden?.todos.has(task.id)) this.notify('待办提醒', task.text, { domain: 'tasks' }, 'todo:' + task.id)
         for (const habit of due.habits) if (!hidden?.habits.has(habit.id)) this.notify('习惯提醒', habit.name, { domain: 'tasks', range: 'today' }, 'habit:' + habit.id)
         if (due.reflection && !this.workOnly) {
-          const body = due.reflection.totalCount > 0 && due.reflection.pendingCount > 0
-            ? `还有 ${due.reflection.pendingCount} 个反思主题待记录，点击直接进入今日反思`
-            : '花几分钟完成今天的反思吧，点击直接进入今日表单'
+          const body = '想记点什么吗？可以写一条随记，或看看最近的记录。'
           const alert = this.dueAlerts.reflection
           if (!alert || alert.date !== due.reflection.date) return
           this.deliveredReflection = alert.date

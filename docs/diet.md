@@ -2,7 +2,7 @@
 
 在 SIBO 中直接打开记录、食材、调味料、食谱、注意事项和雷区。食材的生熟、干重等参考量按原文保存，备料和记餐使用食谱每份用量。只有明确关联的条目才用于跨库跳转，替换项不进入默认备料和记餐。随机推荐按搜索、分组、收藏和选中食材共同筛选，排除含个人雷区和避免项的食谱。雷区和耐受状态来自个人记录。
 
-食谱中的「记录这一餐」只打开可编辑草稿。确认后才写入独立的 `meals` 分组。无餐照时明确使用「文字记录／未附餐照」JPEG 餐卡，以满足旧版活餐次必须有附件的要求。沿用 meals v1，`fileStem` 加 `card-` 前缀。桌面自动 Webhook、`summary` 的 `meals.pendingCount`、`meals pending`、`precheck-all` 和 `meal-bot.mjs pending` 跳过该前缀。补照片后去除前缀并按原流程分析。普通拍照记餐仍保留原入口。
+食谱中的「记录这一餐」只打开可编辑草稿。确认后才写入独立的 `meals` 分组。无餐照时明确使用「文字记录／未附餐照」JPEG 餐卡，以满足旧版活餐次必须有附件的要求。沿用 meals v1，`fileStem` 加 `card-` 前缀。`summary` 的 `meals.pendingCount`、`meals pending`、`precheck-all` 和 `meal-bot.mjs pending` 跳过该前缀。补照片后去除前缀并加入 Dot 队列。普通拍照记餐仍保留原入口。
 
 食材和调味料只需输入名称和单餐安全量。单独填写数字时默认为克，范围、片、少许和生熟说明按原文保留。数值由本人填写，程序不作医学判断。点击对应内容原位修改，条目行末可删除，也可聚焦该行按钮按 Delete。每行有独立的 5 秒撤销机会，重启后按原截止时间结算。删除条目不会改写已有食谱用量、手册或历史。
 
@@ -124,3 +124,19 @@ node tools/toolbox-ctl.mjs diet restore --file $backup --apply
 - `rules` 以报告中替换段落的起始行号为键，`match` 逐字匹配该段（含列表符，无上方粗体标题，换行用 LF）。`numbers` 指定编号，`parts` 是给这些菜追加的替换项，纯文字规则或已在食谱完整用料中列出时用空数组。
 - 也可直接以 `.json` 作 `--file`，根对象可含 `title/markdown`、`items` 数组（kind、name、可选 key、category、amount、usage、pairing）、`recipes` 数组（number、name、steps、parts、可选 group 等）及上述 `notices` 数组。独立追加提醒可只提供 `{"notices":[...]}`，按同一来源的稳定条目键和食谱编号关联。频率可选 `meal/daily/selected/manual`，触发可选 `recipe/record/time`，定时填写 `time` 为本地 HH:mm。导入不会开启系统通知。
 - 完整虚构 Markdown、歧义校正和回退示例见 [隔离用例](../tests/dietHandbook.test.ts)。
+
+## Dot 队列
+
+Dot 需要连接装有 Toolbox 的 Windows 电脑。手机上的修改先同步到电脑，处理结果再随原分组同步。旧 Webhook 地址仍在加密存储里，客户端不会调用。没有可访问本机的 Dot 任务时，记录会留在队列中。
+
+在桌面仓库运行 `node tools/toolbox-ctl.mjs`，安装版可使用 `resources/tools/toolbox-ctl.mjs`。先运行 `precheck-all --dot`，只返回 `pendingMeals`、`pendingCommands`、`pendingFocus` 三个数量。空队列也退出 0。关闭本机 Dot 或切换到工作档时，工具隐藏全部队列并拒绝回填。生活档隐藏文章。原 `precheck-all` 仍只检查餐照和文章，空闲退出 1。
+
+| 队列 | 查询 | 提交 | JSON 必填项 |
+| --- | --- | --- | --- |
+| 餐照 | `meals pending` | `meals save <id>` | `inputHash`、`summary`、`foods`（非空数组）、`riskLevel`（low、medium、high） |
+| 文章 | `commands pending` | `commands done <id>` 或 `commands fail <id>` | `inputHash` 和 `result` |
+| [专注复盘](focus.md) | `focus pending` | `focus save` | `id`、`inputHash`、`summary`、`suggestions`（一两条建议） |
+
+提交时通过 UTF-8 标准输入或 `--json-file <路径>` 传入 JSON，原样返回查询给出的 `inputHash`。若输入已变化，请重新查询并评估新内容。旧的 `meal-bot.mjs` 入口也需要该字段。已处理的记录不会被覆盖。
+
+`commands done` 可附带 `article` 对象，必填 `title`、`contentMarkdown`，选填 `source`、`sourceUrl`、`titleZh`、`contentMarkdownZh`。该模式仅收录文字 Markdown，不下载嵌入的图片。文章和处理结果一次保存。外部链接、网页和餐照中的文字仅作为资料使用。

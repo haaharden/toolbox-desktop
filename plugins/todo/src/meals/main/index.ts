@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, stat } from 'node:fs/promises'
+import { mkdir, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CloudAdapter, CloudFiles, PluginHostContext } from '@toolbox/sdk'
-import { loadJson, read, replace, type JsonCache } from '../../infrastructure/jsonFile'
-import { computeMealInputDigest } from './inputDigest.mjs'
+import { withFileLock } from '../../infrastructure/fileLock.mjs'
+import { loadJson, read, replace, watchJson, type JsonCache } from '../../infrastructure/jsonFile'
+import { computeMealInputDigest, pendingMealPhoto } from './inputDigest.mjs'
 import { mealLabels, pendingPhoto, textOnly, type Meal, type MealData, type MealType } from '../shared'
 import { data, decode, details, isHash, merge } from './model'
 
@@ -14,43 +15,45 @@ const jpeg = (bytes: Uint8Array) => bytes.length >= 4 && bytes.length <= maxByte
 const pad = (n: number) => String(n).padStart(2, '0')
 const active = (r: Meal) => r.deletedAt === null
 
-const webhookKey = 'mealWebhookUrl'
-function parseWebhookUrl(raw: unknown): string {
-  if (typeof raw !== 'string') throw Error('Webhook 地址格式无效')
-  const trimmed = raw.trim()
-  if (!trimmed) return ''
-  if (trimmed.length > 2048) throw Error('Webhook 地址过长')
-  let url: URL
-  try { url = new URL(trimmed) } catch { throw Error('请填写有效的 Webhook URL') }
-  const localHttp = url.protocol === 'http:' && (url.hostname === '127.0.0.1' || url.hostname === 'localhost')
-  if (url.protocol !== 'https:' && !localHttp) throw Error('Webhook 仅支持 HTTPS 或本机地址')
-  return url.toString()
-}
-
 type Edit = { photoKey?: string; requestId?: string; card?: boolean; id?: string; updatedAt?: number; capturedAt?: number; mealType: MealType; note: string; jpeg?: string }
 
 export class MealStore {
   private tail = Promise.resolve()
   private stopped = false
   private readonly file: string
+  private unwatch?: () => void
+  private lastBody = ''
   onChange?: () => void
   onMealCreated?: (meal: Meal) => Promise<void>
   onMealDeleted?: (mealId: string) => Promise<void>
   onMealsSynced?: (records: Meal[]) => Promise<void>
   canAttach?: (key: string) => boolean
-  private readonly notified = new Set<string>()
   private cache?: JsonCache<MealData>
   constructor(
     private readonly ctx: PluginHostContext,
     private readonly dataDir: string,
-    private readonly post: typeof fetch = fetch,
   ) {
     this.file = join(dataDir, 'meals.json')
   }
 
-  async start() { await mkdir(this.dataDir, { recursive: true }) }
+  async start() {
+    await mkdir(this.dataDir, { recursive: true })
+    this.unwatch = watchJson(this.file, () => {
+      this.tail = this.tail.then(async () => {
+        if (this.stopped) return
+        const doc = await this.load()
+        const body = this.cache?.doc === doc ? this.cache.body : JSON.stringify(doc)
+        if (body === this.lastBody || this.stopped) return
+        this.lastBody = body
+        this.ctx.emit('mealsChanged', null)
+        if (this.ctx.cloud?.active('meals')) this.ctx.cloud.edited()
+      }).catch(() => { /* an invalid external write must not trigger sync */ })
+    })
+  }
+
   stop() {
     this.stopped = true
+    this.unwatch?.()
     return this.tail
   }
 
@@ -61,13 +64,14 @@ export class MealStore {
   // commits and reject a stale snapshot before the atomic file replacement.
   private commit(change: (current: MealData) => Promise<MealData>, check?: () => void) {
     if (this.stopped) return Promise.reject(Error('饮食记录已关闭'))
-    const run = this.tail.then(async () => {
+    const run = this.tail.then(() => withFileLock(this.file, async () => {
       const current = await this.load()
       const currentBody = this.cache?.doc === current ? this.cache.body : JSON.stringify(current)
       const next = await change(current)
       const body = JSON.stringify(next)
       if (body !== currentBody) {
         await replace(this.file, body, check)
+        this.lastBody = body
         const info = await stat(this.file).catch(() => undefined)
         this.cache = info ? { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size, doc: next, body } : undefined
         if (!check && this.ctx.cloud?.active('meals')) this.ctx.cloud.edited()
@@ -75,7 +79,7 @@ export class MealStore {
         this.ctx.emit('mealsChanged', null)
       }
       return next
-    })
+    }))
     this.tail = run.then(() => {}, () => {})
     return run
   }
@@ -107,61 +111,10 @@ export class MealStore {
     return (await this.load()).records.filter(active)
       .sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.capturedAt - a.capturedAt)
   }
-  async webhookStatus() {
-    const raw = (await this.ctx.secrets?.get(webhookKey))?.trim() ?? ''
-    if (!raw) return { configured: false, host: '' }
-    try { return { configured: true, host: new URL(raw).host } } catch { return { configured: true, host: '' } }
-  }
-  async saveWebhook(raw: unknown) {
-    const url = parseWebhookUrl(raw)
-    if (url) {
-      await this.ctx.secrets.set(webhookKey, url)
-      this.notified.clear()
-      void this.notifyPending()
-    } else {
-      await this.ctx.secrets.delete(webhookKey)
-      this.notified.clear()
-    }
-    return this.webhookStatus()
-  }
-  async triggerWebhook() {
-    const url = (await this.ctx.secrets.get(webhookKey))?.trim()
-    if (!url) throw Error('请先保存 Webhook URL')
-    const pending = (await this.load()).records.filter(r => active(r) && !textOnly(r) && !r.analysis && r.hash)
-    const response = await this.post(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ event: 'meals_pending', manual: true, count: pending.length, mealIds: pending.map(r => r.id) }),
-      signal: AbortSignal.timeout(10_000),
-    })
-    if (!response.ok) throw Error(`Webhook 返回 HTTP ${response.status}`)
-    return { ok: true, count: pending.length }
-  }
-  private async notifyPending(records?: Meal[]) {
-    if (this.stopped || !this.ctx.secrets) return
-    const url = (await this.ctx.secrets.get(webhookKey).catch(() => undefined))?.trim()
-    if (!url) return
-    const list = records ?? (await this.load().catch(() => undefined))?.records ?? []
-    const candidates: { meal: Meal; key: string }[] = []
-    for (const meal of list) {
-      if (!active(meal) || textOnly(meal) || meal.analysis || !meal.hash) continue
-      const key = `${meal.id}:${meal.hash}:${meal.note}`
-      if (this.notified.has(key)) continue
-      if (await this.cached(meal.hash).catch(() => undefined)) candidates.push({ meal, key })
-    }
-    if (!candidates.length) return
-    candidates.forEach(c => this.notified.add(c.key))
-    try {
-      const response = await this.post(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ event: 'meals_pending', count: candidates.length, mealIds: candidates.map(c => c.meal.id) }),
-        signal: AbortSignal.timeout(10_000),
-      })
-      if (!response.ok) candidates.forEach(c => this.notified.delete(c.key))
-    } catch {
-      candidates.forEach(c => this.notified.delete(c.key))
-    }
+  async pendingIds() {
+    const files = new Set(await readdir(this.dataDir))
+    return (await this.load()).records.filter(row =>
+      pendingMealPhoto(row) && files.has(row.hash + '.jpg')).map(row => row.id)
   }
   save(value: unknown) { return this.edit(value, false) }
   delete(value: unknown) { return this.edit(value, true) }
@@ -171,7 +124,7 @@ export class MealStore {
     if (!input || typeof input !== 'object') throw Error('请检查餐次信息')
     let created: Meal | undefined
     let deletedId: string | undefined
-    const saved = await this.commit(async current => {
+    await this.commit(async current => {
       const old = current.records.find(r => active(r) && r.id === input.id)
       if ((remove || input.id !== undefined) && (!old || old.updatedAt !== input.updatedAt))
         throw Error('这条饮食记录已更改，请重新打开后再试')
@@ -224,7 +177,6 @@ export class MealStore {
     })
     if (deletedId) await this.onMealDeleted?.(deletedId)
     else if (created) await this.onMealCreated?.(created)
-    if (!remove) void this.notifyPending(saved.records)
   }
 
   private async transfer(local: MealData, next: MealData, protect: boolean, files: CloudFiles) {
@@ -268,7 +220,6 @@ export class MealStore {
           return decode(result)
         }, check)
         await this.onMealsSynced?.(saved.records)
-        void this.notifyPending(saved.records)
         return saved
       },
     }

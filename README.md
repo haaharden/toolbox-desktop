@@ -2,7 +2,9 @@
 
 Windows 桌面端效率工具箱（Electron + React + TypeScript）。`Ctrl+Alt+T` 呼出主窗，`Ctrl+Alt+N` 快速添加待办；内置待办、规划、习惯、反思、思考、积分、饮食与餐照管理，以及 Google Drive 跨端同步。
 
-[架构与同步](docs/architecture.md) · [数据合并契约](contract/sync-contract.md) · [Drive 协议](contract/drive/sync-contract.md)
+[Dot 连接与使用](docs/dot.md) · [架构与同步](docs/architecture.md) · [数据合并契约](contract/sync-contract.md) · [Drive 协议](contract/drive/sync-contract.md)
+
+在「更多 → Dot」开启 Drive 收件箱。Dot 把待办、想法和反思写到同一账号的私有 Google 文档，任一端可独立接收。Windows 本机接口默认关闭。
 
 ## 开发与验证
 
@@ -37,6 +39,6 @@ npm run dist:zip   # 构建免安装压缩包
 
 发布构建通过 `tools/provision-google.mjs` 从 `TOOLBOX_INSTALLED_CLIENT_FILE` 或 `%LOCALAPPDATA%\ToolboxNext-Dev\GoogleDrive\windows-oauth.dpapi` 注入 OAuth 客户端（项目 `toolbox-reader-517412`），禁止提交凭据。
 
-[专注与数字健康](docs/focus.md) 包括首次启用、隐私、跨端回执和个人 AI 管家命令。
+[专注与数字健康](docs/focus.md) 包括首次启用、隐私、跨端回执和 Dot 复盘命令。
 
 更新源为 `haaharden/toolbox-desktop` 的 GitHub Release（标签 `desktop-vX.Y.Z`，附安装包及 `latest.yml`）。

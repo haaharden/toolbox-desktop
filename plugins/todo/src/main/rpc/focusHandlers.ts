@@ -22,7 +22,7 @@ export function focusHandlers(service: FocusRpcPort) {
           tracker.runningStartedAt ??= now
           tracker.sessionStartedAt ??= tracker.runningStartedAt
           break
-        case 'stop': stopFocus(tracker, now); break
+        case 'stop': stopFocus(tracker, now, docs.rewards); break
         case 'setRate': {
           const rate = integer(p.pointsPerMinute, '每分钟积分')
           if (rate < 0) throw new Error('每分钟积分不能小于 0')
@@ -33,7 +33,7 @@ export function focusHandlers(service: FocusRpcPort) {
     }),
     configure: (value: unknown) => {
       const p = args(value)
-      return service.configure(fields(p, ['showDone', 'tasksFolded', 'lifeOnly', 'reflectionReminderTime']) as Partial<Settings>)
+      return service.configure(fields(p, ['showDone', 'tasksFolded', 'lifeOnly', 'reflectionReminderTime', 'dotDriveEnabled', 'dotEnabled']) as Partial<Settings>)
     },
     sync: () => service.syncNow(),
   }

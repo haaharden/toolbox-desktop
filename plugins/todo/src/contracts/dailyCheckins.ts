@@ -2,7 +2,6 @@ import { addDays, isoWeekKey } from '../dates'
 import { dailyCheckin, defaultFitnessGoal, live } from '../model'
 import type { DailyReflectionCheckin, Documents, ExerciseType, FitnessGoalConfig } from '../model'
 
-export const DEFAULT_REFLECTION_REMINDER_TIME = '21:00'
 
 export const BREATH_SEVERITY_OPTIONS = [
   { value: 0, label: '无' },
@@ -218,8 +217,7 @@ export function computeWeeklyExerciseProgress(
 export function effectiveReflectionReminderTime(
   journals: Pick<Documents['journals'], 'reflectionReminderTime' | 'reflectionReminderUpdatedAt'>,
 ): string | null {
-  if (journals.reflectionReminderTime !== null) return journals.reflectionReminderTime
-  return journals.reflectionReminderUpdatedAt === 0 ? DEFAULT_REFLECTION_REMINDER_TIME : null
+  return journals.reflectionReminderTime
 }
 
 export function isDailyReflectionCompleted(journals: Documents['journals'], dateKey: string): boolean {
@@ -228,7 +226,7 @@ export function isDailyReflectionCompleted(journals: Documents['journals'], date
     return checkin.completedAt !== null
   }
   const topics = journals.reflectionTopics.filter(topic => live(topic) && !topic.archived)
-  const todayEntries = journals.entries.filter(row => live(row) && row.dateKey === dateKey && row.id !== 'daily-thought:' + dateKey)
+  const todayEntries = journals.entries.filter(row => live(row) && row.dateKey === dateKey && row.id !== 'daily-thought:' + dateKey && !row.id.startsWith('dot:'))
   if (topics.length > 0) {
     const filledIds = new Set(
       todayEntries.filter(row => row.topicId !== null && row.content.trim().length > 0).map(row => row.topicId),
@@ -238,12 +236,4 @@ export function isDailyReflectionCompleted(journals: Documents['journals'], date
   return todayEntries.some(row => Boolean(
     row.content.trim() || row.title.trim() || row.mood || row.energyLevel !== null || row.tomorrowOneThing.trim(),
   ))
-}
-
-export function shouldWarnBeforeCompletingReflection(
-  activeTopicCount: number,
-  answeredTopicCount: number,
-  alreadyCompleted: boolean,
-): boolean {
-  return !alreadyCompleted && activeTopicCount > 0 && answeredTopicCount === 0
 }

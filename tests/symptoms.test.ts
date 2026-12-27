@@ -83,6 +83,7 @@ it('clears the scoring snapshot at work and excludes company completion details 
   const svc = new TodoService(context(await scratch()))
   await svc.start()
   try {
+    await svc.rpc.savePointsRules({ autoEnabled: true })
     const rule = await svc.rpc.saveRule({ name: 'Garden', points: 7, triggerKind: 'manual_action' })
     await svc.rpc.earn({ id: rule.id })
     const work = await svc.rpc.saveTodo({ text: 'Office', rewardPoints: 5 })

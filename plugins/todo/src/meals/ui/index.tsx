@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PluginUIProps } from '@toolbox/sdk'
-import { Button, DatePicker, Dialog, EmptyState, Input, SegmentTrack } from '@toolbox/ui'
+import { Button, DatePicker, Dialog, EmptyState, SegmentTrack } from '@toolbox/ui'
 import { DietMenuLibrary, DietMinefieldView } from '../../diet/ui'
 import { QuickList, UndoRows } from '../../diet/ui/notices'
 import type { DietView } from '../../diet/shared'
@@ -50,56 +50,42 @@ function MealTile({ meal, invoke, open }: Pick<PluginUIProps, 'invoke'> & { meal
   </button>
 }
 
-function WebhookDialog({ invoke, close }: Pick<PluginUIProps, 'invoke'> & { close: () => void }) {
-  const [status, setStatus] = useState<{ configured: boolean; host: string }>()
-  const [url, setUrl] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState('')
+function DotMeals({ invoke, items, close, open, dotEnabled }: Pick<PluginUIProps, 'invoke'> & {
+  items: Meal[]; close: () => void; open: (meal: Meal) => void; dotEnabled: boolean
+}) {
+  const [ids, setIds] = useState<Set<string>>()
   const [error, setError] = useState('')
   useEffect(() => {
     let live = true
-    void invoke('mealWebhookStatus').then(res => { if (live) setStatus(res as { configured: boolean; host: string }) },
-      err => { if (live) setError(errorText(err)) })
+    setError('')
+    void invoke('pendingMealIds').then(
+      value => { if (live) setIds(new Set(value as string[])) },
+      err => { if (live) setError(errorText(err)) },
+    )
     return () => { live = false }
-  }, [invoke])
-  async function run(task: () => Promise<void>) {
-    if (busy) return
-    setBusy(true); setError(''); setMessage('')
-    try { await task() } catch (err) { setError(errorText(err)) } finally { setBusy(false) }
-  }
-  return <Dialog open size="sm" onClose={() => { if (!busy) close() }} title="饮食分析 Webhook"
+  }, [invoke, items])
+  const pending = items.filter(meal => ids?.has(meal.id) && !meal.analysis)
+  return <Dialog open size="sm" onClose={close} title="Dot 餐照队列"
     leading={<Icon name="spark" className="size-[18px] text-[var(--tb-warm)]" />}
-    footer={<div className="flex flex-wrap items-center justify-end gap-2">
-      {status?.configured && <Button tone="quiet" disabled={busy} className="mr-auto !text-[var(--tb-danger)]"
-        onClick={() => void run(async () => {
-          setStatus(await invoke('saveMealWebhook', '') as { configured: boolean; host: string })
-          setUrl(''); setMessage('已清除 Webhook')
-        })}>清除</Button>}
-      {status?.configured && <Button disabled={busy} onClick={() => void run(async () => {
-        const res = await invoke('testMealWebhook') as { count: number }
-        setMessage(res.count > 0 ? `已触发（当前 ${res.count} 条待分析）` : '已触发测试请求')
-      })}>测试触发</Button>}
-      <Button disabled={busy} onClick={close}>关闭</Button>
-      <Button tone="primary" disabled={busy || !url.trim()} onClick={() => void run(async () => {
-        setStatus(await invoke('saveMealWebhook', url) as { configured: boolean; host: string })
-        setUrl(''); setMessage('已加密保存，后续同步到新餐照将自动触发')
-      })}>保存</Button>
-    </div>}>
+    footer={<Button onClick={close}>关闭</Button>}>
     <div className="grid gap-3 text-[13.5px] leading-relaxed">
-      <div className={muted}>
-        {status?.configured ? `当前状态：已配置（${status.host || '已保存'}）` : '当前状态：未配置'}
+      {error ? <div role="alert">{error}</div> : <div role="status">{!ids ? '正在读取队列…' : pending.length ? `有 ${pending.length} 张餐照待分析` : '没有待分析的餐照'}</div>}
+      <p className={'m-0 ' + muted}>
+        {dotEnabled ? 'Dot 连接这台电脑后可分析已同步的照片。结果保存在对应的餐次里。' : '本机 Dot 已关闭。队列会保留，开启后才可处理。'}
+        文字餐卡补照后才会加入队列。
+      </p>
+      <div className="grid max-h-[240px] gap-1 overflow-y-auto">
+        {!error && pending.map(meal => <Button key={meal.id} tone="quiet" onClick={() => open(meal)}>
+          {meal.dateKey} · {mealLabels[meal.mealType]}
+          {meal.note && <span className="min-w-0 truncate">{meal.note}</span>}
+        </Button>)}
       </div>
-      <Input type="password" value={url} disabled={busy} placeholder="粘贴 Orca 自动化卡片上的 Webhook URL"
-        aria-label="Webhook URL" onChange={e => setUrl(e.currentTarget.value)} />
-      <p className={'m-0 text-[12.5px] ' + muted}>新餐照同步后自动 POST；本机加密保存，不同步云端。</p>
-      {message && <div role="status" className="text-[13px] text-[var(--tb-success)]">{message}</div>}
-      {error && <div role="alert" className="text-[13px] text-[var(--tb-danger)]">{error}</div>}
     </div>
   </Dialog>
 }
 
-export function Meals({ invoke, onEvent, toast, request, onHandled, mealReward, call }: Pick<PluginUIProps, 'invoke' | 'onEvent'> & {
-  toast?: (text: string) => void; request?: string; onHandled?: () => void; mealReward?: MealRewardConfig; call?: Call
+export function Meals({ invoke, onEvent, toast, request, onHandled, mealReward, call, dotEnabled = true }: Pick<PluginUIProps, 'invoke' | 'onEvent'> & {
+  toast?: (text: string) => void; request?: string; onHandled?: () => void; mealReward?: MealRewardConfig; call?: Call; dotEnabled?: boolean
 }) {
   const [tab, setTab] = useState<'log' | 'ingredient' | 'seasoning' | 'recipe' | 'notices' | 'minefield'>('log')
   useEffect(() => { if (request) setTab('log') },[request])
@@ -122,7 +108,7 @@ export function Meals({ invoke, onEvent, toast, request, onHandled, mealReward, 
   const [kind, setKind] = useState('全部')
   const [page, setPage] = useState(0)
   const [entry, setEntry] = useState<Entry>()
-  const [webhookOpen, setWebhookOpen] = useState(false)
+  const [queueOpen, setQueueOpen] = useState(false)
   const [revision, refresh] = useState(0)
   const top = useRef<HTMLDivElement>(null)
   useEffect(() => onEvent('mealsChanged', () => refresh(n => n + 1)), [onEvent])
@@ -188,7 +174,7 @@ export function Meals({ invoke, onEvent, toast, request, onHandled, mealReward, 
 
       {tab === 'log' && <>
         {call && <MealRewardButton mealReward={mealReward} call={call} toast={toast} />}
-        <Button tone="quiet" data-meal-webhook title="饮食分析 Webhook" aria-label="饮食分析 Webhook" onClick={() => setWebhookOpen(true)}><Icon name="spark" /></Button>
+        <Button tone="quiet" data-meal-queue title="Dot 餐照队列" aria-label="Dot 餐照队列" disabled={!items} onClick={() => setQueueOpen(true)}><Icon name="spark" /></Button>
         <Button data-add-meal disabled={day > today || !items} onClick={() => setEntry({ day: selectedDay ?? '', mode: 'edit', candidates:items })}><Icon name="meals" />记饮食</Button>
         <Button tone="warm" data-add-symptom onClick={() => setSymptom(newSymptom(selectedDay ?? ''))}><Icon name="pulse" />记症状</Button>
         <div className="flex basis-full flex-wrap items-center gap-2">
@@ -263,6 +249,7 @@ export function Meals({ invoke, onEvent, toast, request, onHandled, mealReward, 
         if (!entry.meal) filter(day || date !== today ? date : '')
         refresh(n => n + 1)
       }} />}
-    {webhookOpen && <WebhookDialog invoke={invoke} close={() => setWebhookOpen(false)} />}
+    {queueOpen && items && <DotMeals invoke={invoke} dotEnabled={dotEnabled} items={items} close={() => setQueueOpen(false)}
+      open={meal => { setQueueOpen(false); setEntry({ meal, day, mode: 'view' }) }} />}
   </div>
 }

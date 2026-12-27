@@ -4,7 +4,7 @@ import type { Snapshot } from '../model'
 import { Icon } from './icons'
 import type { IconName } from './icons'
 import { available, domains, type Domain } from './navigation'
-import { quietControl, signedPoints } from './shared'
+import { quietControl } from './shared'
 import { taskDay } from '../domain/taskSchedule'
 
 export type PaletteItem = {
@@ -14,7 +14,6 @@ export type PaletteItem = {
   subtitle?: string
   searchText?: string
   icon: IconName
-  badge?: string
   run: () => void
 }
 
@@ -42,7 +41,11 @@ function collectItems(state: Snapshot, actions: PaletteProps['actions']): Palett
   const items: PaletteItem[] = [
     { id: 'act:new-todo', group: commands, title: '新建待办', subtitle: '打开添加待办输入框', icon: 'plus', run: actions.newTodo },
     { id: 'act:focus', group: commands, title: '开始专注', subtitle: '启动独立计时器', icon: 'play', run: actions.startFocus },
-    ...domains.filter(item => available(item.id, state.settings)).map(({ id, title }): PaletteItem => ({ id: `nav:${id}`, group: commands, title: `切换到：${title}`, icon: id, run: () => actions.navigate(id) })),
+    ...domains.filter(item => available(item.id, state.settings)).map((item): PaletteItem => ({
+      id: `nav:${item.id}`, group: commands, title: `切换到：${item.title}`, icon: item.id,
+      searchText: 'hint' in item ? item.hint : item.id === 'tasks' ? '待办 今日' : undefined,
+      run: () => actions.navigate(item.id),
+    })),
     { id: 'act:new-plan', group: commands, title: '新建规划', icon: 'plans', run: actions.newPlan },
     { id: 'act:new-thought', group: commands, title: '新建思考', icon: 'thinking', run: actions.newThought },
     { id: 'act:new-topic', group: commands, title: '新建反思主题', icon: 'reflections', run: actions.newTopic },
@@ -51,7 +54,7 @@ function collectItems(state: Snapshot, actions: PaletteProps['actions']): Palett
   const rows = state.docs.todos.todos.filter(row => live(row) && !row.done)
   for (const row of rows) {
     items.push({ id: 'todo:' + row.id, group: '待办', title: row.text.split('\n')[0] ?? row.text,
-      subtitle: taskDay(row) ?? undefined, icon: 'tasks', badge: row.rewardPoints ? signedPoints(row.rewardPoints) : undefined,
+      subtitle: taskDay(row) ?? undefined, icon: 'tasks',
       run: () => actions.openTodo(row.id) })
   }
   for (const row of state.docs.todos.plans.filter(row => live(row) && row.status !== 'archived')) {
@@ -75,7 +78,7 @@ function matchRank(item: PaletteItem, query: string, tokens: string[]) {
   if (title === query) return 0
   if (title.startsWith(query)) return 1
   if (tokens.every(token => title.includes(token))) return 2
-  const haystack = normalize(`${item.title} ${item.searchText ?? item.subtitle ?? ''} ${item.group} ${item.badge ?? ''}`)
+  const haystack = normalize(`${item.title} ${item.searchText ?? item.subtitle ?? ''} ${item.group}`)
   return tokens.every(token => haystack.includes(token)) ? 3 : -1
 }
 
@@ -187,7 +190,6 @@ function PaletteDialog({ state, onClose, actions }: Omit<PaletteProps, 'open'>) 
                 <div className="truncate text-[13.5px] font-medium">{item.title}</div>
                 {item.subtitle && <div className="truncate text-[12px] text-[var(--tb-muted)]">{item.subtitle}</div>}
               </div>
-              {item.badge && <span className="shrink-0 rounded-full border border-solid border-[var(--tb-gold-border)] bg-[var(--tb-gold-surface)] px-2 py-0.5 text-[11.5px] font-semibold tabular-nums text-[var(--tb-gold)]">{item.badge}</span>}
             </button>
           })}
         </div>)}

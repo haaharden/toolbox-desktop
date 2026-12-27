@@ -59,6 +59,75 @@ it('centers the guard prompt inside primary display work area', () => {
   })
 })
 
+it('only probes a live round, mutes immediately for that round and closes on expiry', async () => {
+  vi.useFakeTimers()
+  const probe = {
+    getActiveWindow: vi.fn(async () => ({ hwnd: '101', processName: 'chrome', title: 'Home / X', minimized: false })),
+    closeActiveTab: vi.fn(),
+    minimizeWindow: vi.fn(),
+  }
+  const guard = new FocusGuard('', new EventEmitter() as BrowserWindow, { probe, pollMs: 60_000 })
+  const remember = vi.fn(async () => {})
+  const handle = guard.attach(remember)
+  const first = { focusId: '1', focusEndsAt: Date.now() + 25_000, targets: { x: true, bilibili: true, keywords: [] } }
+  try {
+    await guard.pollOnce()
+    handle.update(null)
+    await guard.pollOnce()
+    handle.update({ ...first, focusEndsAt: Date.now() })
+    await guard.pollOnce()
+    expect(probe.getActiveWindow).not.toHaveBeenCalled()
+    expect(handlers.has('tb:guardPrompt:redeemPeace')).toBe(false)
+    expect(handlers.has('tb:guardPrompt:enterEntertainment')).toBe(false)
+
+    handle.update(first)
+    await guard.pollOnce()
+    const sender = created.at(-1)!.webContents
+    await handlers.get('tb:guardPrompt:continueWatching')!({ sender, senderFrame: sender.mainFrame })
+    expect(guard.isPromptOpen).toBe(false)
+    expect(remember).toHaveBeenCalledWith('1')
+    handle.update({ ...first, focusEndsAt: Date.now() + 30_000 })
+    guard.resync()
+    await guard.pollOnce()
+    expect(probe.getActiveWindow).toHaveBeenCalledTimes(1)
+    expect(probe.closeActiveTab).not.toHaveBeenCalled()
+    expect(probe.minimizeWindow).not.toHaveBeenCalled()
+
+    handle.update({ ...first, focusId: '2' })
+    await guard.pollOnce()
+    expect(guard.isPromptOpen).toBe(true)
+    vi.advanceTimersByTime(25_000)
+    expect(guard.isPromptOpen).toBe(false)
+    expect(created.at(-1)!.destroyed).toBe(true)
+    probe.getActiveWindow.mockClear()
+    await guard.pollOnce()
+    expect(probe.getActiveWindow).not.toHaveBeenCalled()
+  } finally {
+    guard.shutdown()
+    vi.useRealTimers()
+  }
+})
+
+it('discards a window probe that completes after a round is cancelled', async () => {
+  const probe = {
+    getActiveWindow: vi.fn(async () => ({ hwnd: '101', processName: 'chrome', title: 'Home / X', minimized: false })),
+    closeActiveTab: vi.fn(),
+    minimizeWindow: vi.fn(),
+  }
+  const guard = new FocusGuard('', new EventEmitter() as BrowserWindow, { probe })
+  const handle = guard.attach()
+  try {
+    handle.update({ focusId: 'live', focusEndsAt: Date.now() + 60_000, targets: { x: true, bilibili: true, keywords: [] } })
+    const pending = guard.pollOnce()
+    handle.update(null)
+    await pending
+    expect(guard.isPromptOpen).toBe(false)
+    expect(created).toHaveLength(0)
+  } finally {
+    guard.shutdown()
+  }
+})
+
 it('stops browser by closing tab first, falls back to minimize if still matching, and minimizes desktop app directly', async () => {
   let active: ActiveWindowInfo | null = { hwnd: '101', processName: 'chrome', title: 'Home / X - Google Chrome', minimized: false }
   const closeActiveTab = vi.fn(async () => {
@@ -75,19 +144,10 @@ it('stops browser by closing tab first, falls back to minimize if still matching
   }
   const main = new EventEmitter()
   const guard = new FocusGuard('', main as BrowserWindow, { probe, pollMs: 60_000, recheckDelayMs: 5 })
-  const handle = guard.attach({ redeemPeace: async () => ({ peaceUntil: 0, balance: 0 }) })
+  const handle = guard.attach()
   handle.update({
-    guardEnabled: true,
-    peaceUntil: 0,
-    peaceCost: 40,
-    balance: 100,
-    inBreak: false,
-    entertainmentRemainingMs: 30 * 60_000,
-    entertainmentTotalMs: 30 * 60_000,
-    entertainmentDailyRemainingMs: 30 * 60_000,
-    entertainmentBankMs: 0,
-    entertainmentUnitMinutes: 10,
-    entertainmentPricePoints: 10,
+    focusId: 'round',
+    focusEndsAt: Date.now() + 60_000,
     targets: { x: true, bilibili: true, keywords: [] },
   })
 
@@ -133,18 +193,9 @@ it('stops browser by closing tab first, falls back to minimize if still matching
     minimizeWindow,
   }
   const bgGuard = new FocusGuard('', new EventEmitter() as BrowserWindow, { probe: bgProbe, pollMs: 60_000, recheckDelayMs: 5 })
-  bgGuard.attach({ redeemPeace: async () => ({ peaceUntil: 0, balance: 0 }) }).update({
-    guardEnabled: true,
-    peaceUntil: 0,
-    peaceCost: 40,
-    balance: 100,
-    inBreak: false,
-    entertainmentRemainingMs: 30 * 60_000,
-    entertainmentTotalMs: 30 * 60_000,
-    entertainmentDailyRemainingMs: 30 * 60_000,
-    entertainmentBankMs: 0,
-    entertainmentUnitMinutes: 10,
-    entertainmentPricePoints: 10,
+  bgGuard.attach().update({
+    focusId: 'round',
+    focusEndsAt: Date.now() + 60_000,
     targets: { x: true, bilibili: true, keywords: [] },
   })
   await bgGuard.pollOnce()

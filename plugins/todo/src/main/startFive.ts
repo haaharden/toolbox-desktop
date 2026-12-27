@@ -26,8 +26,9 @@ function completeIfDue(docs: Documents, settings: Settings, session: StartFiveSe
   if (session.status !== 'running' || session.endsAt > now) return false
   session.status = 'completed'
   session.completedAt = session.endsAt
+  if (session.startedAt < (docs.rewards.pointsRules?.autoSince ?? 0)) return true
   awardPointRule(docs.rewards, 'procrastinationStart5m', pointSourceKey.startFive(session.todoId, session.startedAt),
-    dayKey(session.startedAt, zone), now, '拖延任务启动 5 分钟', session.todoId)
+    dayKey(session.startedAt, zone), now, '拖延任务启动 5 分钟', session.todoId, zone)
   return true
 }
 

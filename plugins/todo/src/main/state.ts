@@ -99,7 +99,7 @@ export function setPlanDone(docs: Documents, id: string, done: boolean, now: num
     markPlan(value, true)
   }
   const reopen = (value: Plan) => {
-    revokeSource(docs.rewards, 'plan', value.id, day, now)
+    revokeSource(docs.rewards, 'plan', value.id, day, now, zone)
     markPlan(value, false)
   }
   const byId = new Map(values.map(value => [value.id, value]))
@@ -184,15 +184,15 @@ export function postpone(data: Documents['todos'], ids: string[], now: number, z
   }
 }
 
-export function checkHabit(docs: Documents, id: string, day: string, now: number) {
+export function checkHabit(docs: Documents, id: string, day: string, now: number, zone?: string) {
   const value = active(docs.todos.habits, id)
   const stamp = monotonicTs(now, Math.max(effectiveTs(value), value.checkUpdatedAt[day] ?? 0))
   if (value.completedDates.includes(day)) {
     value.completedDates = value.completedDates.filter(key => key !== day)
-    revokeSource(docs.rewards, 'habit', id, day, now)
+    revokeSource(docs.rewards, 'habit', id, day, now, zone)
   } else {
     value.completedDates = [...value.completedDates, day].sort()
-    award(docs.rewards, 'habit', value, day, now)
+    award(docs.rewards, 'habit', value, day, now, zone)
   }
   value.checkUpdatedAt[day] = stamp
 }

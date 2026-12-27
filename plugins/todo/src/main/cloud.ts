@@ -3,8 +3,9 @@ import { effectiveReflectionReminderTime, isDailyReflectionCompleted } from '../
 import { dayKey, wallToEpoch } from '../dates'
 import { decodeDocument, focusDocument, live, record } from '../model'
 import type { Documents } from '../model'
+import { consumeDotInbox } from './dotInbox'
 import { canonical, merge, preserveLocalFold } from './merge'
-import { disableLegacyAutoRules, reconcileRewardEntitlements, settleFitnessWeeks } from './rewards'
+import { disableLegacyAutoRules, settleFitnessWeeks } from './rewards'
 import type { TodoService } from './service'
 
 type Scope = 'todo' | 'habits'
@@ -40,9 +41,17 @@ export function reconcile(id: Scope, local: unknown, heads: unknown[], now: numb
   return project(id, docs)
 }
 export function todoScope(id: Scope, service: TodoService): CloudAdapter {
+  const dotEnabled = () => service.dotDriveEnabled && !service.workOnly && !service.lifeOnly
   return {
     id, title: id === 'todo' ? '待办与积分' : '习惯与反思',
     snapshot: async () => project(id, service.snapshot().docs),
+    dotEnabled,
+    receiveDot(data, text, known) {
+      if (!dotEnabled() || !text.trim()) return { data, receipts: [] }
+      const docs = decode(id, data)
+      const receipts = consumeDotInbox(id, docs, text, known, service.clock())
+      return { data: receipts.some(r => r.status === 'applied') ? project(id, docs) : data, receipts }
+    },
     details: raw => {
       const {todos,thoughts,rewards,journals} = decode(id,raw)
       const file = (folder:string,key:string,title:string,rows:unknown[]) => ({ path:[folder],key,title:title+'.txt',
@@ -98,7 +107,6 @@ export function todoScope(id: Scope, service: TodoService): CloudAdapter {
           draft.todos = preserveLocalFold({ ...next.todos, habits: draft.todos.habits }, draft.todos)
           draft.rewards = next.rewards
           draft.thoughts = next.thoughts
-          reconcileRewardEntitlements(draft, now)
           settleFitnessWeeks(draft, settings, now, service.zone)
         }
         return project(id, draft)
