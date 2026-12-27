@@ -91,11 +91,34 @@ describe('meal auto-points', () => {
     }
   })
 
+  it('leaves configured meals and past weekly exercise unpaid while off and on later opt-in', async () => {
+    let now = Date.parse('2026-12-08T04:00:00Z')
+    const rig = await createRig(await scratch(), () => now)
+    try {
+      const { rpc } = rig.todo
+      await rpc.saveMealReward({ enabled: true, points: 6 })
+      await rig.meals.save({ requestId: '11112222333344445555666677778888', capturedAt: now,
+        mealType: 'lunch', note: 'lunch', jpeg, card: true })
+      await rpc.saveFitnessGoal({ exerciseType: 'aerobic', weeklyAerobicMinutes: 60, weeklyRewardEnabled: true, weeklyRewardPoints: 40 })
+      await rpc.saveDailyCheckin({ dateKey: '2026-12-08', aerobicMinutes: 100 })
+      now = Date.parse('2026-12-14T02:00:00Z')
+      await rig.todo.reminderTick()
+      expect(rig.todo.snapshot().docs.rewards.ledger).toHaveLength(0)
+      await rpc.savePointsRules({ autoEnabled: true })
+      await rpc.saveDailyCheckin({ dateKey: '2026-12-08', aerobicMinutes: 120 })
+      expect(rig.todo.snapshot().docs.rewards.ledger).toHaveLength(0)
+      expect(rig.todo.snapshot().docs.rewards.mealReward?.points).toBe(6)
+    } finally {
+      await rig.stop()
+    }
+  })
+
   it('awards once per meal ID across retry, edit, photo attach, sync, restart, and handles delete/revoke', async () => {
     const dir = await scratch()
     let now = Date.parse('2026-12-10T04:00:00Z')
     const first = await createRig(dir, () => now)
     try {
+      await first.todo.rpc.savePointsRules({ autoEnabled: true })
       await first.todo.rpc.saveMealReward({ enabled: true, points: 6 })
       const reqId = '11112222333344445555666677778888'
 
@@ -253,6 +276,7 @@ describe('custom fitness goals & weekly auto-settlement', () => {
       await expect(first.todo.rpc.saveFitnessGoal({ exerciseType: 'both', weeklyAerobicMinutes: 100, weeklyStrengthSessions: 2, weeklyRewardEnabled: true, weeklyRewardPoints: 0 })).rejects.toThrow()
       await expect(first.todo.rpc.saveFitnessGoal({ exerciseType: 'both', weeklyAerobicMinutes: 100, weeklyStrengthSessions: 2, weeklyRewardEnabled: true, weeklyRewardPoints: -10 })).rejects.toThrow()
 
+      await first.todo.rpc.savePointsRules({ autoEnabled: true })
       // Configure aerobic-only goal v1 starting 2026-W50
       const g1 = await first.todo.rpc.saveFitnessGoal({
         exerciseType: 'aerobic',
@@ -388,7 +412,7 @@ describe('custom fitness goals & weekly auto-settlement', () => {
       journals: documents.journals({}),
       rewards: documents.rewards({}),
     }
-    expect(settleFitnessWeeks(docs, { tasksFolded: false, showDone: true, collapsedTasks: [], habitRemindedOn: {}, reflectionReminderTime: null, reflectionRemindedOn: null, reflectionSnoozeDate: null, reflectionSnoozeUntil: null, morningResetDate: null, focusLocal: { lastMinutes: 25, restrict: false, ai: false, paid: [], lastResult: null, guardX: true, guardBilibili: true, guardKeywords: [] }, focusTracker: { dayKey: '', todaySeconds: 0, monthKey: '', monthSeconds: 0, sessionStartedAt: undefined, runningStartedAt: null, pointsPerMinute: 1, settledDays: [] } }, 1000, 'Asia/Shanghai')).toBe(0)
+    expect(settleFitnessWeeks(docs, { tasksFolded: false, showDone: true, collapsedTasks: [], habitRemindedOn: {}, reflectionReminderTime: null, reflectionRemindedOn: null, reflectionSnoozeDate: null, reflectionSnoozeUntil: null, morningResetDate: null, focusLocal: { lastMinutes: 25, restrict: false, ai: false, paid: [], lastResult: null, guardX: true, guardBilibili: true, guardKeywords: [] }, focusTracker: { dayKey: '', todaySeconds: 0, monthKey: '', monthSeconds: 0, scoring: undefined, sessionStartedAt: undefined, runningStartedAt: null, pointsPerMinute: 1, settledDays: [] } }, 1000, 'Asia/Shanghai')).toBe(0)
 
     // Verify workOnly redaction strips mealReward, fitnessGoal, settledFitnessWeeks and pointsLocal
     const workSnap = visibleState({
@@ -401,7 +425,7 @@ describe('custom fitness goals & weekly auto-settlement', () => {
           settledFitnessWeeks: ['2026-W50@v2'],
         }),
       },
-      settings: { tasksFolded: true, showDone: true, collapsedTasks: [], habitRemindedOn: {}, reflectionReminderTime: null, reflectionRemindedOn: null, reflectionSnoozeDate: null, reflectionSnoozeUntil: null, morningResetDate: null, focusLocal: { lastMinutes: 25, restrict: false, ai: false, paid: [], lastResult: null, guardX: true, guardBilibili: true, guardKeywords: [] }, focusTracker: { dayKey: '', todaySeconds: 0, monthKey: '', monthSeconds: 0, sessionStartedAt: undefined, runningStartedAt: null, pointsPerMinute: 1, settledDays: [] }, pointsLocal: { paidMeals: ['meal:x:log'], paidExercise: ['2026-W50'] } },
+      settings: { tasksFolded: true, showDone: true, collapsedTasks: [], habitRemindedOn: {}, reflectionReminderTime: null, reflectionRemindedOn: null, reflectionSnoozeDate: null, reflectionSnoozeUntil: null, morningResetDate: null, focusLocal: { lastMinutes: 25, restrict: false, ai: false, paid: [], lastResult: null, guardX: true, guardBilibili: true, guardKeywords: [] }, focusTracker: { dayKey: '', todaySeconds: 0, monthKey: '', monthSeconds: 0, scoring: undefined, sessionStartedAt: undefined, runningStartedAt: null, pointsPerMinute: 1, settledDays: [] }, pointsLocal: { paidMeals: ['meal:x:log'], paidExercise: ['2026-W50'] } },
       canUndo: false, today: '2026-12-16', quickAdd: 0, revision: 1, focusHudHidden: false,
       dueAlerts: { todos: [], habits: [], reflection: null },
     }, hiddenIds(docs.todos))

@@ -280,11 +280,11 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           <TimePicker compact name={'newRhythmTime:' + kind} value={time} onChange={setTime} clearable
             quickTimes={QUICK_TIMES} suggestedTime="20:00" placeholder="提醒时间" />
-          <label title="不挪入今日待办，完成后计分。" className="inline-flex h-[32px] items-center gap-1 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2 text-[12px] text-[var(--tb-muted)]">
+          {!!state.docs.rewards.pointsRules?.autoSince && <label title="不挪入今日待办，完成后计分。" className="inline-flex h-[32px] items-center gap-1 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2 text-[12px] text-[var(--tb-muted)]">
             <span>积分</span>
             <input type="number" value={points} onChange={e => setPoints(e.currentTarget.value)} aria-label="完成加分" title="不挪入今日待办，完成后计分。"
               className="w-11 border-0 bg-transparent text-right font-[inherit] text-[12px] font-medium tabular-nums text-[var(--tb-text)] outline-none" />
-          </label>
+          </label>}
           {time && <button type="button" aria-pressed={strongAlert} onClick={() => setStrongAlert(v => !v)}
             className={'inline-flex h-[32px] cursor-pointer items-center gap-1 rounded-[8px] border border-solid px-2 font-[inherit] text-[11.5px] transition-colors ' +
               (strongAlert
@@ -443,7 +443,7 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
             <div className="grid min-w-[180px] flex-1 gap-1.5">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="min-w-0 font-medium text-[14px] text-[var(--tb-text)] [overflow-wrap:anywhere]">{habit.name}</span>
-                <PointBadge points={habit.rewardPoints} />
+                {!!state.docs.rewards.pointsRules?.autoSince && <PointBadge points={habit.rewardPoints} />}
                 {(kind === 'week' || kind === 'month') && (
                   <button type="button" onClick={() => toggleRepeat(habit)} title="点击切换是否重复"
                     className={'inline-flex h-5 cursor-pointer items-center gap-1 rounded-full border border-solid px-2 font-[inherit] text-[10.5px] transition-colors ' +

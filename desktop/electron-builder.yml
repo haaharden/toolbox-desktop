@@ -11,6 +11,10 @@ files:
 extraResources:
   - from: apps/host/build/tools/toolbox-ctl.mjs
     to: tools/toolbox-ctl.mjs
+  - from: apps/host/build/tools/toolbox-dot.mjs
+    to: tools/toolbox-dot.mjs
+  - from: apps/host/build/tools/skills/toolbox-dot
+    to: tools/skills/toolbox-dot
 asarUnpack:
   - dist/icon.png
 

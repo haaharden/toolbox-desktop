@@ -18,6 +18,7 @@ import { buildPlanTree, currentBranches, planPeriod, sortManualPlans } from '../
 import { planColumn } from '../plugins/todo/src/contracts/planMoves'
 import { formText } from '../plugins/todo/src/ui/shared'
 import { sortTasks } from '../plugins/todo/src/domain/taskSchedule'
+import { draftIsCurrent, ideaSource, ideaTask, matchesThought } from '../plugins/todo/src/domain/thoughtHistory'
 import { builtinPlugins } from '../apps/host/src/main/registry'
 import sampleManifest from './fixtures/sample/plugin.json'
 import { scratch } from './support'
@@ -253,6 +254,7 @@ it.each(['backlog', 'today'] as const)('moves only carryover children with their
 it('accumulates standalone focus independently of Todo changes and settles whole minutes next day', async () => {
   let tick = now
   await withService(async (svc, rpc) => {
+    await rpc.savePointsRules({ autoEnabled: true })
     const task = await rpc.saveTodo({ text: 'Unrelated task' })
     await rpc.standaloneFocus({ action: 'setRate', pointsPerMinute: 3 })
     expect(await rpc.standaloneFocus({ action: 'start' })).toMatchObject({ runningStartedAt: now, pointsPerMinute: 3 })
@@ -302,6 +304,7 @@ it('splits a persisted running focus session at midnight on startup and resets t
   let tick = Date.parse('2026-12-31T23:57:45Z')
   const first = new TodoService(host.ctx, () => tick, 'UTC')
   await first.start()
+  await first.rpc.savePointsRules({ autoEnabled: true })
   await first.rpc.standaloneFocus({ action: 'start' })
   await first.stop()
   tick = Date.parse('2027-01-01T00:01:25Z')
@@ -663,6 +666,7 @@ it('normalizes CRLF and standalone CR in next steps and guardrails without disca
 it('commits due reminders once, fires quick-add and reverses repeating parent and child rewards together', async () => {
   let tick = now
   await withService(async (svc, rpc, { ctx }) => {
+    await rpc.savePointsRules({ autoEnabled: true })
     await rpc.configure({ reflectionReminderTime: null })
     const parent = await rpc.saveTodo({ text: 'Habitual task', rewardPoints: 5, strongAlert: true, reminder: { date: '2026-12-06', time: '00:00', timeZone: 'UTC', repeat: { kind: 'daily' } } })
     const child = await rpc.saveTodo({ text: 'Child task', rewardPoints: 2, parentId: parent.id })
@@ -761,6 +765,7 @@ it('advances only matching due, live and unfinished reminders without changing t
 it('revokes cross-time-zone points when unchecking a one-time child also reopens its parent', async () => {
   let tick = now
   await withService(async (svc, rpc) => {
+    await rpc.savePointsRules({ autoEnabled: true })
     const parent = await rpc.saveTodo({ text: 'Parent', rewardPoints: 5 })
     const child = await rpc.saveTodo({ text: 'Child', parentId: parent.id, rewardPoints: 2 })
     await rpc.toggleTodo({ id: child.id, done: true })
@@ -784,6 +789,7 @@ it('revokes cross-time-zone points when unchecking a one-time child also reopens
 it('keeps the first two daily Todo awards when a permanently ended third occurrence is unchecked', async () => {
   let tick = now
   await withService(async (svc, rpc) => {
+    await rpc.savePointsRules({ autoEnabled: true })
     const task = await rpc.saveTodo({ text: 'Daily task', rewardPoints: 5, reminder: { date: '2026-12-05', time: '23:55',
       timeZone: 'UTC', repeat: { kind: 'daily' } } })
     for (let day = 0; day < 3; day++) {
@@ -816,8 +822,68 @@ it('awards zero by default for both tree levels and habits even if legacy automa
   })
 })
 
+it('keeps manual entries and scoring preferences while automatic rewards are opt-in', async () => {
+  let tick = now
+  await withService(async (svc, rpc) => {
+    const rewards = () => svc.snapshot().docs.rewards
+    expect(rewards().pointsRules?.autoSince).toBeUndefined()
+    const task = await rpc.saveTodo({ text: 'Task', rewardPoints: -5 })
+    const plan = await rpc.savePlan({ title: 'Plan', rewardPoints: 10 })
+    const habit = await rpc.saveHabit({ name: 'Stretch', rewardPoints: 3 })
+    const dateKey = '2026-12-05'
+    await rpc.toggleTodo({ id: task.id, done: true })
+    await rpc.togglePlan({ id: plan.id, done: true })
+    await rpc.checkHabit({ id: habit.id, day: dateKey })
+    await rpc.saveDailyThought({ dateKey, answer: 'yes' })
+    await rpc.saveDailyCheckin({ dateKey, aerobicMinutes: 50, anaerobicMinutes: 20, complete: true })
+    expect(rewards().ledger).toEqual([])
+    await rpc.earn({ id: 'rule_manual_study' })
+    const entry = await rpc.adjustPoints({ points: -4, title: 'Manual adjustment' })
+    expect(rewardBalance(rewards())).toBe(16)
+    await rpc.revoke({ id: entry })
+    expect(rewardBalance(rewards())).toBe(20)
+
+    await rpc.savePointsRules({ autoEnabled: true })
+    expect(rewards().pointsRules?.autoSince).toBe(tick)
+    tick += 1000
+    await rpc.savePointsRules({ reflection: { points: 42 } })
+    const enabled = rewards()
+    expect(enabled.pointsRules?.autoSince).toBe(now)
+    await rpc.saveDailyCheckin({ dateKey: '2026-12-04', aerobicMinutes: 80, complete: true })
+    expect(rewardBalance(rewards())).toBe(20)
+    const next = await rpc.saveTodo({ text: 'Next', rewardPoints: 7 })
+    await rpc.toggleTodo({ id: next.id, done: true })
+    expect(rewardBalance(rewards())).toBe(27)
+    await rpc.savePointsRules({ autoEnabled: false })
+    await rpc.toggleTodo({ id: next.id, done: false })
+    const disabled = rewards()
+    expect(rewardBalance(disabled)).toBe(27)
+    expect(disabled.pointsRules?.reflection.points).toBe(42)
+    for (const merged of [merge('rewards', enabled, disabled, tick), merge('rewards', disabled, enabled, tick)]) {
+      expect(merged.pointsRules?.autoSince).toBeUndefined()
+      expect(merged.pointsRules?.reflection.points).toBe(42)
+    }
+  }, () => tick)
+})
+
+it('excludes standalone focus time recorded before opt-in without discarding statistics', async () => {
+  let tick = now
+  await withService(async (svc, rpc) => {
+    await rpc.standaloneFocus({ action: 'start' })
+    tick += 5 * 60_000
+    await rpc.savePointsRules({ autoEnabled: true })
+    tick += 60_000
+    const tracker = await rpc.standaloneFocus({ action: 'stop' })
+    expect(tracker.todaySeconds).toBe(360)
+    tick = Date.parse('2026-12-06T00:00:00Z')
+    await svc.reminderTick()
+    expect(rewardBalance(svc.snapshot().docs.rewards)).toBe(1)
+  }, () => tick)
+})
+
 it('writes and reverses signed custom points on all item types with no duplicate active awards', async () => {
   await withService(async (svc, rpc) => {
+    await rpc.savePointsRules({ autoEnabled: true })
     const task = await rpc.saveTodo({ text: 'Task', rewardPoints: 20 })
     const subtask = await rpc.saveTodo({ text: 'Subtask', parentId: task.id, rewardPoints: -5 })
     const plan = await rpc.savePlan({ title: 'Plan', rewardPoints: 10 })
@@ -920,6 +986,7 @@ it('preserves imported, disabled and deleted rules and the 280-point ledger acro
 
 it('upserts reflections by date and topic, settles only once, clears points, and retains history', async () => {
   await withService(async (svc, rpc) => {
+    await rpc.savePointsRules({ autoEnabled: true })
     const dateKey = '2026-12-05'
     await rpc.saveJournal({ dateKey, title: 'Legacy entry' })
     const first = await rpc.saveReflectionTopic({ name: 'KC / 饮食', prompt: 'Lunch?', points: 12, order: 3 })
@@ -1148,7 +1215,7 @@ it('manages evening reflection reminders: save, clear, fire once, DND when compl
     await svc.reminderTick()
     await svc.reminderTick()
     expect(ctx.notify).toHaveBeenCalledTimes(1)
-    expect(ctx.notify).toHaveBeenCalledWith(expect.objectContaining({ title: '今晚反思提醒', body: expect.stringContaining('2 个反思主题') }))
+    expect(ctx.notify).toHaveBeenCalledWith(expect.objectContaining({ title: '今晚反思提醒', body: expect.stringContaining('随记') }))
     expect(svc.snapshot().settings.reflectionRemindedOn).toBe(today)
     expect(svc.snapshot().dueAlerts.reflection).toMatchObject({ date: today, time: '21:30', pendingCount: 2, totalCount: 2 })
 
@@ -1306,7 +1373,7 @@ it('sends audible notifications, keeps reflection body private, and emits naviga
     expect(todoCall).toMatchObject({ title: '待办提醒', body: task.text, silent: false })
     expect(habitCall).toMatchObject({ title: '习惯提醒', body: habit.name, silent: false })
     expect(reflectionCall).toMatchObject({ title: '今晚反思提醒', silent: false })
-    expect(reflectionCall?.body).toContain('2 个反思主题')
+    expect(reflectionCall?.body).toContain('随记')
     expect(reflectionCall?.body).not.toContain('私密情绪记录')
     expect(reflectionCall?.body).not.toContain('个人财务复盘')
     expect(reflectionCall?.title).not.toContain('私密情绪记录')
@@ -1518,6 +1585,7 @@ it('folds linked branches and completion history before publishing, restores the
   await service.start()
   const { rpc } = service
   try {
+    await rpc.savePointsRules({ autoEnabled: true })
     const work = await rpc.savePlan({ title: 'Work', stage: 'now' })
     const root = await rpc.savePlan({ title: 'Private theme', planGroup: 'personal' })
     const sub = await rpc.savePlan({ title: 'Private sub', parentId: root.id, pinned: true })
@@ -1634,6 +1702,7 @@ it('keeps matching plan titles and hidden subitems separate while folded', async
 
 it('captures independent ideas, tombstones edits and only archives successfully routed questions', async () => {
   await withService(async (svc, rpc) => {
+    await rpc.savePointsRules({ autoEnabled: true })
     const topic = await rpc.saveThought({ title: '主题', content: '## 原稿', firstIdea: '起点' })
     const current = () => svc.snapshot().docs.thoughts.thoughts.find(t => t.id === topic.id)!
     const idea = await rpc.saveThoughtIdea({ thoughtId: topic.id, content: '  记录\r\n内容  ' })
@@ -1667,6 +1736,31 @@ it('captures independent ideas, tombstones edits and only archives successfully 
   }, () => now, 'UTC')
 })
 
+it('links a thought to one private task without rewriting its history', async () => {
+  await withService(async (svc, rpc) => {
+    const topic = await rpc.saveThought({ title: '主题', content: '原稿', firstIdea: '写周报' })
+    const idea = topic.ideas[0]!
+    const args = { thoughtId: topic.id, id: idea.id, expected: idea }
+    await expect(rpc.thoughtIdeaToTodo({ ...args, expected: { ...idea, content: '旧想法' } })).rejects.toThrow('内容已变更')
+    const task = await rpc.thoughtIdeaToTodo(args)
+    expect(task).toMatchObject({ text: '写周报', hideable: true, planScope: 'day', planTarget: '2026-12-05' })
+    await rpc.saveTodo({ id: task.id, text: '更新后的待办' })
+    expect(await rpc.thoughtIdeaToTodo(args)).toMatchObject({ id: task.id, text: '更新后的待办' })
+    expect(svc.snapshot().docs.todos.todos.filter(row => row.id === task.id)).toHaveLength(1)
+    await rpc.deleteTodo({ id: task.id })
+    await expect(rpc.thoughtIdeaToTodo(args)).rejects.toThrow('已删除')
+    expect(svc.snapshot().docs.thoughts.thoughts[0]).toEqual(topic)
+    const dot = { ...idea, id: 'dot:a:task%3A%2B%20b' }
+    expect(ideaSource(dot.id)).toBe('Dot')
+    expect(matchesThought({ ...topic, ideas: [dot] }, 'dot')).toBe(true)
+    expect(matchesThought({ ...topic, ideas: [{ ...dot, deletedAt: now }] }, '周报')).toBe(false)
+    expect(draftIsCurrent({ ...topic, updatedAt: now + 5, contentAt: now - 1 }, dot)).toBe(false)
+    expect(draftIsCurrent({ ...topic, updatedAt: now + 5, contentAt: null }, dot)).toBe(true)
+    expect(ideaTask(topic.id, dot.id)).toEqual({ id: 'task:+ b', external: true })
+    expect(ideaTask('t: +~!', 'dot:a').id).toBe('idea-task:t%3A%20%2B~!:dot%3Aa')
+  })
+})
+
 it('denies stale thought and question requests after switching to a restricted view', async () => {
   await withService(async (_svc, rpc) => {
     const topic = await rpc.saveThought({ title: '主题', firstIdea: '想法' })
@@ -1675,6 +1769,7 @@ it('denies stale thought and question requests after switching to a restricted v
       await rpc.configure(mode)
       await expect(rpc.saveThought({ id: topic.id })).rejects.toThrow('全部视图')
       await expect(rpc.saveThoughtIdea({ thoughtId: topic.id, content: '修改' })).rejects.toThrow('全部视图')
+      await expect(rpc.thoughtIdeaToTodo({ thoughtId: topic.id, id: topic.ideas[0]!.id })).rejects.toThrow('全部视图')
       await expect(rpc.triageMemo({ id: q.id, target: 'thought' })).rejects.toThrow('全部视图')
     }
   })

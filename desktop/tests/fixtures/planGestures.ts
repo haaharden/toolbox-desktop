@@ -136,7 +136,7 @@ export async function planGestures(h: Harness) {
   const atlas = await save('图鉴编写', { themeStage: 'now' })
   const review = await save('样张校对', { parentId: atlas, themeStage: 'now' })
   const first = await save('图鉴核对页码', { parentId: review, stage: 'now' })
-  await click('[data-domain=plans]')
+  await click('[data-open-plans]')
   await wait(workspace)
   await click('[data-period-focus=now] button')
   await type('校对两册样张')

@@ -1,6 +1,7 @@
 import { parseQuickCapture } from '../../capture'
 import { todayThoughtProgress } from '../../contracts/dailyThought'
 import { hiddenIds } from '../../contracts/visibility'
+import { ideaTask } from '../../domain/thoughtHistory'
 import { addDays, dayKey, isCarryoverTodo, isClockTime, nextOccurrence, wallParts, wallToEpoch } from '../../dates'
 import { boolean, category, enumOf, habit, live, memo, plan, reminder, string, thought, thoughtIdea, todo } from '../../model'
 import type { Documents, Extensions, Todo } from '../../model'
@@ -63,7 +64,7 @@ function removeTodoBranch(items: Todo[], todoId: string, now: number) {
   removeBranch(items, todoId, now, todoEffectiveTs)
 }
 
-function saveTask(service: Pick<TodoPort, 'zone' | 'lifeOnly'>, docs: Documents, p: Extensions, now: number) {
+export function saveTask(service: Pick<TodoPort, 'zone' | 'lifeOnly'>, docs: Documents, p: Extensions, now: number) {
   const data = docs.todos
   const previous = typeof p.id === 'string' ? active(data.todos, p.id) : undefined
   const patch = fields(p, ['id', 'parentId', ...todoPatchFields])
@@ -124,11 +125,23 @@ function saveTask(service: Pick<TodoPort, 'zone' | 'lifeOnly'>, docs: Documents,
 export function todoHandlers(service: TodoPort) {
   return {
     saveTodo: (value: unknown) => service.change((docs, _settings, now) => saveTask(service, docs, args(value), now)),
+    thoughtIdeaToTodo: (value: unknown) => changeThinking(service, (docs, now) => {
+      const p = args(value), topic = active(docs.thoughts.thoughts, string(p.thoughtId, '主题 ID'))
+      const idea = active(topic.ideas, id(p))
+      checkRevision(idea, p.expected)
+      const link = ideaTask(topic.id, idea.id)
+      const existing = docs.todos.todos.find(row => row.id === link.id)
+      if (existing && live(existing)) return existing
+      if (existing || link.external) throw new Error('关联待办已删除或尚未同步')
+      const task = saveTask(service, docs, { text: idea.content, hideable: true }, now)
+      task.id = link.id
+      return task
+    }),
     saveMemo: (value: unknown) => changeThinking(service, (docs, now) => {
       const p = args(value)
       const saved = save(docs.todos.memos, { ...fields(p, ['id']), content: required(p.content, '收集内容'), contentAt: null }, memo, now, memoEffectiveTs)
       const today = dayKey(now, service.zone)
-      saveDailyThought(docs, today, 'yes', now, todayThoughtProgress(docs, today, service.zone).summary)
+      saveDailyThought(docs, today, 'yes', now, todayThoughtProgress(docs, today, service.zone).summary, service.zone)
       return saved
     }),
     archiveMemo: (value: unknown) => changeThinking(service, (docs, now) => {
@@ -137,7 +150,7 @@ export function todoHandlers(service: TodoPort) {
       const row = archiveMemo(docs, id(p), archived, now)
       if (archived) {
         const today = dayKey(now, service.zone)
-        saveDailyThought(docs, today, 'yes', now, todayThoughtProgress(docs, today, service.zone).summary)
+        saveDailyThought(docs, today, 'yes', now, todayThoughtProgress(docs, today, service.zone).summary, service.zone)
       }
       return row
     }),
@@ -188,7 +201,7 @@ export function todoHandlers(service: TodoPort) {
         if (!previous) result.ideas.unshift(thoughtIdea({ id: ideaId, content: required(row.content, '想法'), createdAt: now }))
       }
       archiveMemo(docs, row.id, true, now)
-      saveDailyThought(docs, today, 'yes', now, todayThoughtProgress(docs, today, service.zone).summary)
+      saveDailyThought(docs, today, 'yes', now, todayThoughtProgress(docs, today, service.zone).summary, service.zone)
       return result
     }),
     quickPatchTodo: (value: unknown) => service.change((docs, _settings, now) => {
@@ -336,7 +349,7 @@ export function todoHandlers(service: TodoPort) {
     }),
     checkHabit: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
-      checkHabit(docs, id(p), dateKey(p.day ?? dayKey(now, service.zone)), now)
+      checkHabit(docs, id(p), dateKey(p.day ?? dayKey(now, service.zone)), now, service.zone)
     }),
   }
 }

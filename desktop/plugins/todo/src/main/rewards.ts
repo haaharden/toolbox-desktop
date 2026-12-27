@@ -6,13 +6,17 @@ import { addDays, dayKey, isoWeekKey, isoWeekStart } from '../dates'
 import { mealLabels, type Meal } from '../meals/shared'
 import { defaultPhoneUsageRules } from '../contracts/phoneUsageTiers'
 import { normalizePointsRuleKey } from '../contracts/pointsRules'
-import { DEFAULT_EXERCISE_TIERS, defaultPointsRules, documents, effectiveExerciseScoring, effectiveFitnessGoal, effectiveMealReward, focusSettings, ledgerEntry, live, normalizeExerciseTiers, normalizeSettledFitnessWeeks, pointsRules } from '../model'
+import { DEFAULT_EXERCISE_TIERS, defaultPointsRules, documents, effectiveExerciseScoring, effectiveFitnessGoal, effectiveMealReward, ledgerEntry, live, normalizeExerciseTiers, normalizeSettledFitnessWeeks, pointsRules } from '../model'
 import type { Documents, FitnessGoalConfig, Habit, LedgerEntry, Plan, PointsRules, RewardRule, Settings, Todo } from '../model'
 import { rewardBalance } from '../points'
 import { mergeLedger } from './merge'
 import { effectiveTs, monotonicTs } from './timestamps'
 
 const legacyTriggers = new Set(['todo_complete', 'habit_checkin', 'plan_complete'])
+const retiredTimeRewards = new Set([
+  'reward_video_20m', 'reward_game', 'reward_short_video',
+  'reward_interest_time', 'reward_movie_break', 'reward_half_day_fun',
+])
 
 type Rewards = Documents['rewards']
 
@@ -36,8 +40,15 @@ export function defaultRewardData(): Rewards {
 
 export function ensurePointsRules(data: Rewards): PointsRules {
   if (!data.pointsRules) data.pointsRules = defaultPointsRules()
-  else data.pointsRules = pointsRules(data.pointsRules, undefined, true) as PointsRules
+  else data.pointsRules = pointsRules(data.pointsRules)
   return data.pointsRules
+}
+
+/** A missing timestamp also keeps upgraded profiles on manual scoring.
+ * Daily and weekly settlement must not catch up across time spent switched off. */
+export function canAutoScore(data: Rewards, now: number, day?: string, zone?: string) {
+  const since = data.pointsRules?.autoSince
+  return !!since && since <= now && (!day || day >= dayKey(since, zone))
 }
 
 export function upsertRewardCatalog(data: Rewards, now: number): number {
@@ -86,20 +97,12 @@ function rewardEntitlementDetail(content: string, cost: number, globalUnlock: bo
     startedAt, expiresAt, redemptionId, oneOff })
 }
 
-function entitlementExpiresAt(item: { globalUnlock: boolean; durationMinutes: number }, startedAt: number, override?: number) {
-  if (override !== undefined) return override
-  return item.globalUnlock && item.durationMinutes > 0 ? startedAt + rewardDurationMinutes(item.durationMinutes, true) * 60_000 : 0
-}
-
-export function rewardDurationMinutes(value: number, forUnlock = false) {
-  return forUnlock ? Math.min(24 * 60, Math.max(1, value)) : Math.min(24 * 60, Math.max(0, value))
-}
-
 export const EXERCISE_MINUTE_TIERS = DEFAULT_EXERCISE_TIERS
 
-export type PointRuleKey = keyof PointsRules
+export type PointRuleKey = Exclude<keyof PointsRules, 'updatedAt' | 'autoSince'>
 
-export function awardPointRule(data: Rewards, key: PointRuleKey, sourceKey: string, day: string, now: number, title: string, detail = '') {
+export function awardPointRule(data: Rewards, key: PointRuleKey, sourceKey: string, day: string, now: number, title: string, detail = '', zone?: string) {
+  if (!canAutoScore(data, now, day, zone)) return
   const rules = ensurePointsRules(data)
   const cfg = rules[key]
   if (!cfg || typeof cfg !== 'object' || !('enabled' in cfg) || !cfg.enabled || cfg.points <= 0) return
@@ -121,6 +124,7 @@ export function awardPointRule(data: Rewards, key: PointRuleKey, sourceKey: stri
  * A later tier only contributes the positive difference over already-awarded exercise points that day. */
 export function awardExerciseMinuteTier(data: Rewards, day: string, totalMinutes: number,
   tiers: readonly { minutes: number; points: number }[], now: number) {
+  if (!canAutoScore(data, now, day)) return 0
   const clean = Math.max(0, Math.floor(totalMinutes))
   const ordered = normalizeExerciseTiers(tiers)
   if (!ordered.length || clean <= 0) return 0
@@ -147,7 +151,9 @@ export function awardDailyExercisePoints(
   anaerobicMinutes: number,
   goal: Partial<FitnessGoalConfig> | null | undefined,
   now: number,
+  zone?: string,
 ) {
+  if (!canAutoScore(data, now, day, zone)) return 0
   const cleanTotal = Math.max(0, Math.floor(totalMinutes))
   const cleanAnaerobic = Math.max(0, Math.floor(anaerobicMinutes))
   const prefix = `exercise-day:${day}:`
@@ -193,7 +199,8 @@ export function awardPoints(data: Rewards, points: number, title: string, source
   return insert(data, { kind: points > 0 ? 'earn' : 'adjust', pointsDelta: points, title, sourceKey, detail, ruleId }, day, now)
 }
 
-export function award(data: Rewards, kind: 'todo' | 'habit' | 'plan', value: Todo | Habit | Plan, day: string, now: number) {
+export function award(data: Rewards, kind: 'todo' | 'habit' | 'plan', value: Todo | Habit | Plan, day: string, now: number, zone?: string) {
+  if (!canAutoScore(data, now, kind === 'habit' ? day : undefined, zone)) return
   const title = kind === 'todo' ? (value as Todo).text : kind === 'habit' ? (value as Habit).name : (value as Plan).title
   awardPoints(data, value.rewardPoints, title, sourcePrefix(kind, value.id, day) + 'custom', day, now)
 }
@@ -206,6 +213,7 @@ export function revoke(data: Rewards, predicate: (item: LedgerEntry) => boolean,
 }
 
 export function revokeTodo(data: Rewards, id: string, now: number) {
+  if (!canAutoScore(data, now)) return
   const prefix = 'todo:' + id + ':'
   const active = (row: LedgerEntry) => row.revokedAt === null && row.sourceKey?.startsWith(prefix) === true
   let latestDay: string | undefined
@@ -215,7 +223,8 @@ export function revokeTodo(data: Rewards, id: string, now: number) {
   if (latestDay !== undefined) revoke(data, row => active(row) && row.dayKey === latestDay, now)
 }
 
-export function revokeSource(data: Rewards, kind: 'plan' | 'habit' | 'reflection', id: string, day: string, now: number) {
+export function revokeSource(data: Rewards, kind: 'plan' | 'habit' | 'reflection', id: string, day: string, now: number, zone?: string) {
+  if (!canAutoScore(data, now, day, zone)) return
   const prefix = sourcePrefix(kind, id, day)
   revoke(data, row => row.sourceKey?.startsWith(prefix) === true, now)
 }
@@ -233,12 +242,13 @@ export function redeem(data: Rewards, id: string, day: string, now: number, opti
   const sourceKey = catalogRewardSourceKey(item.id, stableRedemptionId)
   const existing = data.ledger.find(row => row.revokedAt === null && row.sourceKey === sourceKey)
   if (existing) return existing.id
+  if (item.globalUnlock || retiredTimeRewards.has(item.id)) throw new Error('已停止兑换娱乐时间')
   if (rewardBalance(data) < item.cost) throw new Error('余额不足')
   const startedAt = options.startedAt ?? now
-  const expiresAt = entitlementExpiresAt(item, startedAt, options.expiresAt)
+  const expiresAt = options.expiresAt ?? 0
   // Match Android's compatibility behavior for untouched legacy catalog items.
   // Entitlement-bearing items carry the full shared detail payload.
-  const detail = item.globalUnlock || item.oneOff || item.content.trim()
+  const detail = item.oneOff || item.content.trim()
     ? rewardEntitlementDetail(item.content, item.cost, item.globalUnlock, Math.max(0, item.durationMinutes),
       startedAt, expiresAt, sourceKey, item.oneOff)
     : item.note
@@ -253,8 +263,7 @@ export function redeemCustom(data: Rewards, content: string, cost: number, globa
   if (!content.trim() || !Number.isSafeInteger(cost) || cost <= 0 || !Number.isSafeInteger(durationMinutes) || durationMinutes < 0) {
     throw new Error('一次性奖励参数无效')
   }
-  const duration = rewardDurationMinutes(durationMinutes)
-  if (globalUnlock && duration <= 0) throw new Error('全局解除时长需大于 0')
+  const duration = Math.min(24 * 60, durationMinutes)
   const cleanContent = content.trim()
   const sourceKey = customRewardSourceKey(cleanContent, day)
   // Android intentionally dedupes custom rewards by day and content, even if
@@ -263,47 +272,16 @@ export function redeemCustom(data: Rewards, content: string, cost: number, globa
   const existing = data.ledger.find(row => row.revokedAt === null &&
     (row.sourceKey === sourceKey || (row.sourceKey?.startsWith(`custom-reward:${day}:`) && row.title === cleanContent)))
   if (existing) return existing.id
+  if (globalUnlock) throw new Error('已停止兑换娱乐时间')
   if (rewardBalance(data) < cost) throw new Error('余额不足')
   const startedAt = options.startedAt ?? now
-  const expiresAt = entitlementExpiresAt({ globalUnlock, durationMinutes: duration }, startedAt, options.expiresAt)
+  const expiresAt = options.expiresAt ?? 0
   return insert(data, {
     kind: 'redeem', pointsDelta: -cost, title: cleanContent,
     detail: rewardEntitlementDetail(cleanContent, cost, globalUnlock, duration,
       startedAt, expiresAt, sourceKey, true),
     rewardItemId: null, sourceKey,
   }, day, now)
-}
-
-/** Restore the longest still-active shared unlock after startup or cloud replay. */
-export function reconcileRewardEntitlements(docs: Documents, now: number): number {
-  const endedAt = docs.focus.settings.peaceEndedAt ?? 0
-  const maxUntil = docs.rewards.ledger.map(row => {
-    if (row.revokedAt !== null) return 0
-    try {
-      const detail = JSON.parse(row.detail) as Record<string, unknown>
-      if (detail.globalUnlock !== true || typeof detail.expiresAt !== 'number') return 0
-      const startedAt = typeof detail.startedAt === 'number' ? detail.startedAt : row.createdAt
-      if (endedAt > 0 && startedAt <= endedAt) return 0
-      return detail.expiresAt > now ? detail.expiresAt : 0
-    } catch {
-      return 0
-    }
-  }).reduce((max, expiresAt) => Math.max(max, expiresAt), 0)
-  const current = docs.focus.settings.peaceUntil
-  const paused = current <= now ? (docs.focus.settings.peacePausedRemainingMs ?? 0) : 0
-  const nextUntil = maxUntil > now
-    ? Math.max(maxUntil, current > now ? current : 0) + paused
-    : (current > now ? current : 0)
-  const clearPaused = maxUntil > now && paused > 0
-  if (nextUntil === current && !clearPaused) return current
-  const nextSettings: Record<string, unknown> = {
-    ...docs.focus.settings,
-    peaceUntil: nextUntil,
-    updatedAt: Math.max(now, docs.focus.settings.updatedAt + 1),
-  }
-  if (clearPaused) delete nextSettings.peacePausedRemainingMs
-  docs.focus.settings = focusSettings(nextSettings)
-  return nextUntil
 }
 
 function recordPaidKey(settings: Settings, bucket: 'paidMeals' | 'paidExercise', key: string) {
@@ -327,7 +305,8 @@ export function rememberRevokedPointSource(settings: Settings, row: LedgerEntry 
   }
 }
 
-export function awardMealLogged(docs: Documents, settings: Settings, meal: Pick<Meal, 'id' | 'dateKey' | 'mealType'>, now: number): boolean {
+export function awardMealLogged(docs: Documents, settings: Settings, meal: Pick<Meal, 'id' | 'dateKey' | 'mealType'>, now: number, zone?: string): boolean {
+  if (!canAutoScore(docs.rewards, now, meal.dateKey, zone)) return false
   const cfg = effectiveMealReward(docs.rewards)
   if (!cfg.enabled || cfg.points <= 0) return false
   const id = 'meal-log:' + meal.id
@@ -356,14 +335,17 @@ export function awardMealLogged(docs: Documents, settings: Settings, meal: Pick<
 }
 
 export function revokeMealPoints(docs: Documents, settings: Settings, mealId: string, now: number): boolean {
+  if (!canAutoScore(docs.rewards, now)) return false
   const prefix = 'meal:' + mealId + ':'
   const targets = docs.rewards.ledger.filter(row =>
+    row.createdAt >= (docs.rewards.pointsRules?.autoSince ?? 0) &&
     (row.revokedAt === null || (row.sourceKey && row.revokedAt === row.createdAt)) &&
     row.sourceKey?.startsWith(prefix) === true,
   )
   if (!targets.length) return false
   for (const row of targets) if (row.sourceKey) recordPaidKey(settings, 'paidMeals', row.sourceKey)
-  revoke(docs.rewards, row => row.sourceKey?.startsWith(prefix) === true, now)
+  const ids = new Set(targets.map(row => row.id))
+  revoke(docs.rewards, row => ids.has(row.id), now)
   return true
 }
 
@@ -376,6 +358,8 @@ export function reconcileDeletedMeals(docs: Documents, settings: Settings, recor
 }
 
 export function settleFitnessWeeks(docs: Documents, settings: Settings, now: number, zone: string): number {
+  const since = docs.rewards.pointsRules?.autoSince
+  if (!since || since > now) return 0
   const goal = effectiveFitnessGoal(docs.rewards)
   if (!goal.weeklyRewardEnabled || goal.weeklyRewardPoints <= 0 || !goal.rewardStartWeek) return 0
   const today = dayKey(now, zone)
@@ -384,7 +368,9 @@ export function settleFitnessWeeks(docs: Documents, settings: Settings, now: num
   const startMonday = isoWeekStart(goal.rewardStartWeek)
   if (!startMonday) return 0
   const minMonday = addDays(currentMonday, -104 * 7)
-  const earliestMonday = startMonday > minMonday ? startMonday : minMonday
+  const enabledMonday = weekMondayOf(dayKey(since, zone))
+  const firstMonday = startMonday > minMonday ? startMonday : minMonday
+  const earliestMonday = enabledMonday > firstMonday ? enabledMonday : firstMonday
   if (earliestMonday >= currentMonday) return 0
 
   const goalUpdatedWeek = goal.updatedAt > 0 ? isoWeekKey(dayKey(goal.updatedAt, zone)) : null

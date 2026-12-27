@@ -1,12 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import type { CloudAdapter } from '@toolbox/sdk'
-import { baseline, completeDay, ENTERTAINMENT_DAILY_QUOTA_MS, ENTERTAINMENT_DEFAULT_PRICE_POINTS, ENTERTAINMENT_DEFAULT_UNIT_MINUTES, ENTERTAINMENT_MAX_MINUTES, ENTERTAINMENT_MIN_MINUTES, entertainmentQuotaState, entertainmentRedeemCost, focusDays, hardLimit, lastRound, running, timerDeadline } from '../contracts/focus'
-export type { EntertainmentQuota } from '../contracts/focus'
-export { ENTERTAINMENT_DAILY_QUOTA_MS, ENTERTAINMENT_DEFAULT_PRICE_POINTS, ENTERTAINMENT_DEFAULT_UNIT_MINUTES, ENTERTAINMENT_MAX_MINUTES, ENTERTAINMENT_MIN_MINUTES, entertainmentQuotaState, entertainmentRedeemCost }
-import { dayKey, localZone, wallToEpoch } from '../dates'
+import { baseline, completeDay, entertainmentQuotaState, focusDays, hardLimit, lastRound, running, timerDeadline } from '../contracts/focus'
+import { dayKey, wallToEpoch } from '../dates'
 import { boolean, DEFAULT_ZONE, focusDocument, focusSettings, integer, ledgerEntry, record, string } from '../model'
 import type { Documents, FocusData, FocusSession, Settings } from '../model'
-import { rewardBalance } from '../points'
 import { canonical, merge, mergeLedger } from './merge'
 import type { FocusScopePort } from './servicePorts'
 import { stopFocus } from './focus'
@@ -22,6 +19,9 @@ const slots = (minutes: number) => {
 // Keep source IDs outside the rolling ledger. Revocation and trimming cannot re-arm an award.
 export function settleRounds(docs: Documents, local: Settings, now: number) {
   const { focus, rewards } = docs
+  const since = rewards.pointsRules?.autoSince
+  if (!since || since > now) return 0
+  const firstDay = dayKey(since, DEFAULT_ZONE)
   const { enabled, cap, unlockGoal, funGoalMin, bedtimeGoal } = focus.settings
   const paid = new Set(local.focusLocal.paid)
   const totals = new Map<string,number>()
@@ -36,10 +36,16 @@ export function settleRounds(docs: Documents, local: Settings, now: number) {
   const active = running(focus, now)
   const today = dayKey(now, DEFAULT_ZONE)
   const boundary = wallToEpoch(today, '00:00', DEFAULT_ZONE) ?? now
-  const days = focusDays(focus, active ? Math.max(active.startedAt, boundary) : now, DEFAULT_ZONE)
+  const through = active ? Math.max(active.startedAt, boundary) : now
+  const days = focusDays(focus, through, DEFAULT_ZONE, { from: firstDay, to: today })
+  // Preserve Android's daily slot IDs without awarding thresholds crossed before opt-in.
+  const previous = days.has(firstDay)
+    ? focusDays(focus, Math.min(since, through), DEFAULT_ZONE, { from: firstDay, to: firstDay }).get(firstDay)?.ms ?? 0 : 0
+  const priorSlots = new Set(slots(Math.floor(previous / 60_000)).map(([key]) => key))
   const goals = focus.days.filter(d => completeDay(d, now) && d.day < today)
   const complete = new Map(goals.map(d => [d.day, d]))
   for (const day of new Set([...days.keys(), ...complete.keys()])) {
+    if (day < firstDay) continue
     const entries = slots(Math.floor((days.get(day)?.ms ?? 0) / 60_000))
     const d = complete.get(day)
     if (d && goals.filter(prev => prev.day < d.day).length >= 7) {
@@ -50,7 +56,7 @@ export function settleRounds(docs: Documents, local: Settings, now: number) {
     let total = totals.get(day) ?? 0
     for (const [slot, pointsDelta, title] of entries) {
       const id = 'focus-v1:' + day + ':' + slot
-      if (paid.has(id)) continue
+      if (paid.has(id) || (day === firstDay && priorSlots.has(slot))) continue
       if (!enabled || total + pointsDelta > cap) continue
       credits.push(ledgerEntry({ id, sourceKey: id, dayKey: day, kind: 'earn', pointsDelta, title, createdAt: now }))
       paid.add(id)
@@ -80,7 +86,7 @@ export function closeExpired(data: FocusData, now: number) {
 export function accountFocus(docs: Documents, local: Settings, now: number, finished?: FocusSession) {
   const ended = finished ?? closeExpired(docs.focus, now)
   if (running(docs.focus, now) && local.focusTracker.runningStartedAt !== null) {
-    stopFocus(local.focusTracker, Math.min(now, running(docs.focus, now)!.startedAt))
+    stopFocus(local.focusTracker, Math.min(now, running(docs.focus, now)!.startedAt), docs.rewards)
   }
   settleRounds(docs, local, now)
   if (ended) {
@@ -103,113 +109,28 @@ export function accountFocus(docs: Documents, local: Settings, now: number, fini
   }
 }
 
-export const PEACE_DURATION_MS = 30 * 60_000
-export const PEACE_MINUTE_OPTIONS = [10, 20, 30, 60] as const
-
-type PeaceSettings = FocusData['settings']
-
-function clearLegacyEntertainment(settings: PeaceSettings) {
-  const next: Record<string, unknown> = { ...settings }
+// Migrate a legacy timer once, including the portion already consumed before upgrade.
+// Subsequent launches and sync passes must leave both the bank and LWW stamp untouched.
+export function settleEntertainmentSettings(settings: FocusData['settings'], now: number): FocusData['settings'] {
+  const started = (settings.entertainmentStartedAt ?? 0) > 0
+  if (!started && !settings.peaceUntil && !settings.peacePausedRemainingMs && !settings.entertainmentBonusMs) return settings
+  const day = dayKey(now, DEFAULT_ZONE)
+  const quota = entertainmentQuotaState(settings, now, day)
+  // Very old timers had only a deadline. Never discard a separately stored bank in that case.
+  const bank = started ? quota.bankMs : Math.max(settings.entertainmentBankMs ?? 0, quota.bankMs)
+  const next = { ...settings }
+  delete next.entertainmentStartedAt
   delete next.entertainmentBonusMs
   delete next.peacePausedRemainingMs
-  return next
-}
-
-export function settleEntertainmentSettings(settings: PeaceSettings, now: number, day = dayKey(now, DEFAULT_ZONE)): PeaceSettings {
-  const hasExpiredSession = settings.peaceUntil > 0 && settings.peaceUntil <= now
-  const hasDanglingStart = settings.peaceUntil <= now && (settings.entertainmentStartedAt ?? 0) > 0
-  const hasLegacyBonus = (settings.entertainmentBonusMs ?? 0) > 0
-  const hasLegacyPaused = settings.peaceUntil <= now && (settings.peacePausedRemainingMs ?? 0) > 0
-  if (!hasExpiredSession && !hasDanglingStart && !hasLegacyBonus && !hasLegacyPaused) return settings
-  const q = entertainmentQuotaState(settings, now, day)
-  const base = clearLegacyEntertainment(settings)
-  if (settings.peaceUntil > now) {
-    return focusSettings({
-      ...base,
-      entertainmentDay: day,
-      entertainmentUsedMs: q.dailyUsedMs,
-      entertainmentBankMs: q.bankMs,
-      updatedAt: Math.max(now, settings.updatedAt + 1),
-    }, '设置')
-  }
-  const endedAt = hasExpiredSession ? Math.max(now, settings.peaceEndedAt ?? 0, settings.peaceUntil) : settings.peaceEndedAt
   return focusSettings({
-    ...base,
-    peaceUntil: 0,
-    ...(endedAt !== undefined ? { peaceEndedAt: endedAt } : {}),
-    entertainmentDay: day,
-    entertainmentUsedMs: q.dailyUsedMs,
-    entertainmentBankMs: q.bankMs,
-    entertainmentStartedAt: undefined,
-    updatedAt: Math.max(now, settings.updatedAt + 1),
-  }, '设置')
-}
-
-export function enterEntertainmentSettings(settings: PeaceSettings, now: number, day = dayKey(now, DEFAULT_ZONE)): PeaceSettings {
-  const q = entertainmentQuotaState(settings, now, day)
-  if (q.active || q.remainingMs <= 0) return settleEntertainmentSettings(settings, now, day)
-  return focusSettings({
-    ...clearLegacyEntertainment(settings),
-    peaceUntil: now + q.remainingMs,
-    entertainmentDay: day,
-    entertainmentUsedMs: q.dailyUsedMs,
-    entertainmentBankMs: q.bankMs,
-    entertainmentStartedAt: now,
-    updatedAt: Math.max(now, settings.updatedAt + 1),
-  }, '设置')
-}
-
-export function exitEntertainmentSettings(settings: PeaceSettings, now: number, day = dayKey(now, DEFAULT_ZONE)): PeaceSettings {
-  const q = entertainmentQuotaState(settings, now, day)
-  if (!q.active && (settings.peacePausedRemainingMs ?? 0) <= 0 && (settings.entertainmentStartedAt ?? 0) <= 0) {
-    return settleEntertainmentSettings(settings, now, day)
-  }
-  return focusSettings({
-    ...clearLegacyEntertainment(settings),
+    ...next,
     peaceUntil: 0,
     peaceEndedAt: Math.max(now, settings.peaceEndedAt ?? 0),
     entertainmentDay: day,
-    entertainmentUsedMs: q.dailyUsedMs,
-    entertainmentBankMs: q.bankMs,
-    entertainmentStartedAt: undefined,
+    entertainmentUsedMs: quota.dailyUsedMs,
+    entertainmentBankMs: bank,
     updatedAt: Math.max(now, settings.updatedAt + 1),
   }, '设置')
-}
-
-export function extendPeaceSettings(settings: PeaceSettings, now: number, durationMs: number, day = dayKey(now, DEFAULT_ZONE), enterImmediately = true): PeaceSettings {
-  const q = entertainmentQuotaState(settings, now, day)
-  const addMs = Math.max(0, durationMs)
-  const nextBankMs = q.bankMs + addMs
-  const shouldBeActive = q.active || enterImmediately
-  return focusSettings({
-    ...clearLegacyEntertainment(settings),
-    peaceUntil: shouldBeActive ? now + q.remainingMs + addMs : 0,
-    entertainmentDay: day,
-    entertainmentUsedMs: q.dailyUsedMs,
-    entertainmentBankMs: nextBankMs,
-    entertainmentStartedAt: shouldBeActive ? now : undefined,
-    updatedAt: Math.max(now, settings.updatedAt + 1),
-  }, '设置')
-}
-
-export function pausePeaceSettings(settings: PeaceSettings, now: number, day = dayKey(now, DEFAULT_ZONE)): PeaceSettings {
-  return exitEntertainmentSettings(settings, now, day)
-}
-
-export function resumePeaceSettings(settings: PeaceSettings, now: number, day = dayKey(now, DEFAULT_ZONE)): PeaceSettings {
-  return enterEntertainmentSettings(settings, now, day)
-}
-
-export function endPeaceSettings(settings: PeaceSettings, now: number, day = dayKey(now, DEFAULT_ZONE)): PeaceSettings {
-  return exitEntertainmentSettings(settings, now, day)
-}
-
-function parsePeaceMinutes(raw: unknown): number {
-  const minutes = raw === undefined ? 30 : integer(raw, '兑换时长')
-  if (minutes < ENTERTAINMENT_MIN_MINUTES || minutes > ENTERTAINMENT_MAX_MINUTES) {
-    throw Error(`兑换时长需为 ${ENTERTAINMENT_MIN_MINUTES} 至 ${ENTERTAINMENT_MAX_MINUTES} 的整数分钟`)
-  }
-  return minutes
 }
 
 function normalizeGuardKeywords(raw: unknown) {
@@ -228,18 +149,29 @@ function normalizeGuardKeywords(raw: unknown) {
   return out
 }
 
-export function roundCommand(docs: Documents, local: Settings, now: number, raw: unknown, zone = localZone) {
+export function roundCommand(docs: Documents, local: Settings, now: number, raw: unknown, _legacyZone?: string) {
   const p = record(raw), data = docs.focus, prefs = local.focusLocal
-  const todayKey = dayKey(now, DEFAULT_ZONE)
-  data.settings = settleEntertainmentSettings(data.settings, now, todayKey)
+  data.settings = settleEntertainmentSettings(data.settings, now)
+  if (p.action === 'reviewConsent') {
+    if (local.tasksFolded) throw Error('当前视图不可用')
+    prefs.ai = boolean(p.ai)
+    return
+  }
+  if (p.action === 'redeemPeace' || p.action === 'enterEntertainment' || p.action === 'resumePeace') {
+    throw Error('已停用娱乐计时，无需兑换')
+  }
+  // The one-time migration above already released any old timer.
+  if (p.action === 'exitEntertainment' || p.action === 'pausePeace' || p.action === 'endPeace') return
+
   const active = running(data, now)
   const expired = closeExpired(data, now)
   let finished = expired
-  let result: unknown
   switch (p.action) {
     case 'settings': {
       if (local.tasksFolded) throw Error('当前视图不可用')
-      const next = focusSettings({ ...data.settings, ...record(p.settings), updatedAt: Math.max(now, data.settings.updatedAt + 1) }, '设置')
+      const patch = record(p.settings)
+      if (Object.keys(patch).some(key => !['enabled', 'cap', 'unlockGoal', 'funGoalMin', 'bedtimeGoal'].includes(key))) throw Error('无效的专注设置')
+      const next = focusSettings({ ...data.settings, ...patch, updatedAt: Math.max(now, data.settings.updatedAt + 1) }, '设置')
       const changedGoal = next.unlockGoal !== data.settings.unlockGoal || next.funGoalMin !== data.settings.funGoalMin ||
         next.bedtimeGoal !== data.settings.bedtimeGoal
       if (changedGoal && (next.unlockGoal !== null || next.funGoalMin !== null || next.bedtimeGoal) && baseline(data, now).count < 7)
@@ -250,86 +182,16 @@ export function roundCommand(docs: Documents, local: Settings, now: number, raw:
     }
     case 'guard': {
       if (local.tasksFolded) throw Error('当前视图不可用')
-      const patch: Record<string, unknown> = {}
-      if (Object.hasOwn(p, 'guardEnabled')) patch.guardEnabled = boolean(p.guardEnabled, '防沉迷开关')
-      if (Object.hasOwn(p, 'peaceCost')) patch.peaceCost = integer(p.peaceCost, '安心玩单价')
-      if (Object.hasOwn(p, 'entertainmentUnitMinutes')) patch.entertainmentUnitMinutes = integer(p.entertainmentUnitMinutes, '兑换单位分钟')
-      if (Object.hasOwn(p, 'entertainmentPricePoints')) patch.entertainmentPricePoints = integer(p.entertainmentPricePoints, '兑换单价积分')
-      if (Object.keys(patch).length) {
-        const candidate = focusSettings({ ...data.settings, ...patch, updatedAt: Math.max(now, data.settings.updatedAt + 1) }, '防沉迷设置')
-        if (
-          candidate.guardEnabled !== data.settings.guardEnabled ||
-          candidate.peaceCost !== data.settings.peaceCost ||
-          candidate.entertainmentUnitMinutes !== data.settings.entertainmentUnitMinutes ||
-          candidate.entertainmentPricePoints !== data.settings.entertainmentPricePoints
-        ) {
-          data.settings = candidate
+      if (Object.hasOwn(p, 'guardEnabled')) {
+        const guardEnabled = boolean(p.guardEnabled, '专注提醒')
+        if (guardEnabled !== data.settings.guardEnabled) {
+          delete local.mutedFocusId
+          data.settings = focusSettings({ ...data.settings, guardEnabled, updatedAt: Math.max(now, data.settings.updatedAt + 1) })
         }
       }
       if (Object.hasOwn(p, 'guardX')) prefs.guardX = boolean(p.guardX, 'X 开关')
       if (Object.hasOwn(p, 'guardBilibili')) prefs.guardBilibili = boolean(p.guardBilibili, 'bilibili 开关')
       if (Object.hasOwn(p, 'guardKeywords')) prefs.guardKeywords = normalizeGuardKeywords(p.guardKeywords)
-      break
-    }
-    case 'redeemPeace': {
-      const minutes = parsePeaceMinutes(p.minutes)
-      const cost = entertainmentRedeemCost(minutes, data.settings.entertainmentUnitMinutes, data.settings.entertainmentPricePoints)
-      if (rewardBalance(docs.rewards) < cost) throw Error('积分不足')
-      const entry = ledgerEntry({
-        id: randomUUID(),
-        kind: 'redeem',
-        pointsDelta: -cost,
-        title: `安心玩 ${minutes} 分钟`,
-        detail: `全局防沉迷免打扰 ${minutes} 分钟`,
-        ruleId: null,
-        rewardItemId: null,
-        dayKey: dayKey(now, zone),
-        sourceKey: 'peace-play:' + randomUUID(),
-        createdAt: now,
-        revokedAt: null,
-      })
-      docs.rewards.ledger = mergeLedger(docs.rewards.ledger, [entry])
-      const enterImmediately = p.enter === true
-      data.settings = extendPeaceSettings(data.settings, now, minutes * 60_000, todayKey, enterImmediately)
-      const q = entertainmentQuotaState(data.settings, now, todayKey)
-      result = {
-        peaceUntil: data.settings.peaceUntil,
-        balance: rewardBalance(docs.rewards),
-        dailyRemainingMs: q.dailyRemainingMs,
-        bankMs: q.bankMs,
-        remainingMs: q.remainingMs,
-        totalMs: q.totalMs,
-      }
-      break
-    }
-    case 'enterEntertainment': {
-      data.settings = enterEntertainmentSettings(data.settings, now, todayKey)
-      const q = entertainmentQuotaState(data.settings, now, todayKey)
-      result = { peaceUntil: data.settings.peaceUntil, remainingMs: q.remainingMs, totalMs: q.totalMs }
-      break
-    }
-    case 'exitEntertainment': {
-      data.settings = exitEntertainmentSettings(data.settings, now, todayKey)
-      const q = entertainmentQuotaState(data.settings, now, todayKey)
-      result = { peaceUntil: data.settings.peaceUntil, remainingMs: q.remainingMs, totalMs: q.totalMs }
-      break
-    }
-    case 'pausePeace': {
-      data.settings = pausePeaceSettings(data.settings, now, todayKey)
-      const q = entertainmentQuotaState(data.settings, now, todayKey)
-      result = { peaceUntil: data.settings.peaceUntil, remainingMs: q.remainingMs, totalMs: q.totalMs }
-      break
-    }
-    case 'resumePeace': {
-      data.settings = resumePeaceSettings(data.settings, now, todayKey)
-      const q = entertainmentQuotaState(data.settings, now, todayKey)
-      result = { peaceUntil: data.settings.peaceUntil, remainingMs: q.remainingMs, totalMs: q.totalMs }
-      break
-    }
-    case 'endPeace': {
-      data.settings = endPeaceSettings(data.settings, now, todayKey)
-      const q = entertainmentQuotaState(data.settings, now, todayKey)
-      result = { peaceUntil: data.settings.peaceUntil, remainingMs: q.remainingMs, totalMs: q.totalMs }
       break
     }
     case 'begin':
@@ -369,7 +231,6 @@ export function roundCommand(docs: Documents, local: Settings, now: number, raw:
     default: throw Error('无效的专注操作')
   }
   accountFocus(docs, local, now, finished)
-  return result
 }
 
 function decodeRemote(raw: unknown) {
@@ -387,7 +248,6 @@ export function focusScope(service: FocusScopePort): CloudAdapter {
       const now = service.clock()
       const data = decodeRemote(restore ?? local)
       closeExpired(data, now)
-      data.settings = settleEntertainmentSettings(data.settings, now)
       // An explicit backup restore must never restart an old restriction.
       if (restore) {
         const s = running(data, now)

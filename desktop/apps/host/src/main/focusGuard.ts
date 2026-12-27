@@ -1,17 +1,17 @@
 import { join } from 'node:path'
 import { BrowserWindow, ipcMain, nativeTheme, screen } from 'electron'
 import type { Rectangle } from 'electron'
-import type { FocusGuardControls, FocusGuardHandle, FocusGuardState } from '@toolbox/sdk'
+import type { FocusGuardHandle, FocusGuardState } from '@toolbox/sdk'
 import type { GuardPromptSnapshot } from '../bridge'
-import { GuardStateMachine, matchGuardWindow } from './guardLogic'
-import type { ActiveGuardPrompt, WindowProbe } from './guardLogic'
+import { matchGuardWindow } from './guardLogic'
+import type { GuardMatch, WindowProbe } from './guardLogic'
 import { HOST_PAGE } from './protocols'
 import { silent } from './runMode'
 import { noopWindowProbe, Win32WindowProbe } from './winWindowProbe'
 import { readJson, writeAtomic } from './storage'
 
 const page = HOST_PAGE + '?mode=guard-prompt'
-export const GUARD_PROMPT_SIZE = { width: 460, height: 340 } as const
+export const GUARD_PROMPT_SIZE = { width: 420, height: 260 } as const
 export const GUARD_PROMPT_LIMITS = { minWidth: 360, minHeight: 260, maxWidth: 900, maxHeight: 760 } as const
 const boundsFile = 'guard-prompt.json'
 type SavedBounds = Partial<Rectangle> | null
@@ -34,11 +34,6 @@ export function restoreGuardPromptBounds(saved: SavedBounds): Rectangle {
 const DEFAULT_POLL_MS = 1_500
 const PROMPT_POLL_MS = 350
 const DEFAULT_RECHECK_DELAY_MS = 250
-
-function localDayKey(ms: number): string {
-  const d = new Date(ms)
-  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
-}
 
 export function centeredPromptBounds(): Rectangle {
   const area = screen.getPrimaryDisplay().workArea
@@ -69,13 +64,15 @@ export class FocusGuard {
   private readonly recheckDelayMs: number
   private readonly clock: () => number
   private readonly onPromptStateChange?: (open: boolean) => void
-  private readonly machine = new GuardStateMachine()
+  private prompt?: GuardMatch
+  private mutedFocusId?: string
+  private rememberMute?: (focusId: string) => Promise<void>
   private readonly channels: string[] = []
   private window?: BrowserWindow
-  private controls?: FocusGuardControls
+  private handle?: FocusGuardHandle
   private state: FocusGuardState | null = null
   private pollTimer?: ReturnType<typeof setTimeout>
-  private peaceTimer?: ReturnType<typeof setTimeout>
+  private expiryTimer?: ReturnType<typeof setTimeout>
   private polling = false
   private handlingAction = false
   private stopped = false
@@ -105,7 +102,7 @@ export class FocusGuard {
     const commands: Record<string, (...args: unknown[]) => unknown> = {
       snapshot: () => this.snapshot(),
       ready: () => {
-        if (!this.machine.activePrompt || !this.window || this.window.isDestroyed()) return
+        if (!this.prompt || !this.shouldPoll() || !this.window || this.window.isDestroyed()) return
         if (!silent) {
           this.window.show()
           this.window.focus()
@@ -113,9 +110,6 @@ export class FocusGuard {
       },
       stop: () => this.handleStop(),
       continueWatching: () => this.handleContinue(),
-      enterEntertainment: () => this.handleEnterEntertainment(),
-      redeemPeace: (minutes: unknown) => this.handleRedeemPeace(minutes),
-      openRewards: () => this.handleOpenRewards(),
     }
     for (const [name, command] of Object.entries(commands)) {
       const channel = 'tb:guardPrompt:' + name
@@ -134,23 +128,26 @@ export class FocusGuard {
     screen.on('display-metrics-changed', this.recenter)
   }
 
-  attach(controls: FocusGuardControls): FocusGuardHandle {
+  attach(rememberMute?: (focusId: string) => Promise<void>): FocusGuardHandle {
     this.release()
-    this.controls = controls
-    return {
+    this.rememberMute = rememberMute
+    const handle: FocusGuardHandle = {
       update: state => {
-        if (!this.stopped && this.controls === controls) this.update(state)
+        if (!this.stopped && this.handle === handle) this.update(state)
       },
       dispose: () => {
-        if (this.controls === controls) this.release()
+        if (this.handle === handle) this.release()
       },
     }
+    this.handle = handle
+    return handle
   }
 
   private release() {
-    this.controls = undefined
+    this.handle = undefined
+    this.rememberMute = undefined
     this.state = null
-    this.machine.resetPasses()
+    this.mutedFocusId = undefined
     this.clearTimers()
     this.destroyWindow()
     this.stopIdleProbe()
@@ -159,8 +156,8 @@ export class FocusGuard {
   private clearTimers() {
     clearTimeout(this.pollTimer)
     this.pollTimer = undefined
-    clearTimeout(this.peaceTimer)
-    this.peaceTimer = undefined
+    clearTimeout(this.expiryTimer)
+    this.expiryTimer = undefined
   }
 
   private stopIdleProbe() {
@@ -169,49 +166,32 @@ export class FocusGuard {
     }
   }
 
-  private update(next: FocusGuardState) {
-    const prev = this.state
-    this.state = next
-    const now = this.clock()
-    const wasPeace = prev !== null && prev.peaceUntil > now
-    const isPeace = next.peaceUntil > now
-    if (!next.guardEnabled || next.inBreak || isPeace) {
-      if (wasPeace && !isPeace) this.machine.resetPasses()
-      else if (!next.guardEnabled || isPeace) this.machine.resetPasses()
-      else this.machine.dismissWithoutPass()
+  private update(next: FocusGuardState | null) {
+    if (next?.focusId !== this.state?.focusId) {
+      this.mutedFocusId = undefined
       this.destroyWindow()
-    } else if (wasPeace && !isPeace) {
-      this.machine.resetPasses()
-    } else if (this.machine.activePrompt) {
-      this.repaint()
     }
+    this.state = next
     this.syncScheduling()
   }
 
-  private shouldPoll(now = this.clock()): boolean {
+  private shouldPoll(): boolean {
     const s = this.state
-    return !this.stopped && !!s && s.guardEnabled && !s.inBreak && now >= s.peaceUntil
+    return !this.stopped && !!s && s.focusId !== this.mutedFocusId && this.clock() < s.focusEndsAt &&
+      (s.targets.x || s.targets.bilibili || s.targets.keywords.length > 0)
   }
 
   private syncScheduling() {
     this.clearTimers()
-    const s = this.state
-    if (this.stopped || !s || !s.guardEnabled || s.inBreak) {
+    if (!this.state || !this.shouldPoll()) {
+      this.destroyWindow()
       this.stopIdleProbe()
       return
     }
-    const now = this.clock()
-    if (now < s.peaceUntil) {
-      this.stopIdleProbe()
-      const delay = Math.min(2_147_483_647, Math.max(1, s.peaceUntil - now))
-      this.peaceTimer = setTimeout(() => {
-        this.peaceTimer = undefined
-        this.machine.resetPasses()
-        this.syncScheduling()
-      }, delay)
-      return
-    }
-    this.scheduleNextPoll(this.pollMs)
+    // Count-up rounds keep timing beyond the protection deadline.
+    const delay = Math.max(1, Math.min(2_147_483_647, this.state.focusEndsAt - this.clock()))
+    this.expiryTimer = setTimeout(() => this.syncScheduling(), delay)
+    this.scheduleNextPoll(this.isPromptOpen ? PROMPT_POLL_MS : this.pollMs)
   }
 
   private scheduleNextPoll(delayMs: number) {
@@ -243,40 +223,30 @@ export class FocusGuard {
       const s = this.state
       if (!s) return
       const win = await this.probe.getActiveWindow()
-      const now = this.clock()
       const current = this.state
-      if (!current || this.stopped || this.handlingAction) return
+      if (current !== s || this.handlingAction || !this.shouldPoll()) return
       const match = matchGuardWindow(win, current.targets)
-      const activePrompt = this.machine.activePrompt
+      const activePrompt = this.prompt
       if (activePrompt) {
         const promptHwnd = this.getPromptHwnd()
         if (promptHwnd !== null && win?.hwnd === promptHwnd) {
           if (this.probe.inspectWindow) {
             const targetWindow = await this.probe.inspectWindow(activePrompt.hwnd)
+            if (this.prompt !== activePrompt || current !== this.state || !this.shouldPoll()) return
             const targetMatch = matchGuardWindow(targetWindow, current.targets)
             if (targetMatch?.targetId !== activePrompt.targetId) {
-              this.machine.dismissWithoutPass()
               this.destroyWindow()
               return
             }
           }
         } else if (!match || win?.hwnd !== activePrompt.hwnd || match.targetId !== activePrompt.targetId) {
-          this.machine.dismissWithoutPass()
           this.destroyWindow()
           return
         }
       }
-      const decision = this.machine.evaluate(match, {
-        now,
-        dayKey: localDayKey(now),
-        guardEnabled: current.guardEnabled,
-        peaceUntil: current.peaceUntil,
-        inBreak: current.inBreak,
-      })
-      if (decision.action === 'close') {
-        this.destroyWindow()
-      } else if (decision.action === 'show') {
-        this.openPrompt(decision.prompt)
+      if (!activePrompt && match) {
+        this.prompt = match
+        this.openPrompt()
       }
     } catch {
       // Probe failures are tolerated and retried with probe-level backoff.
@@ -287,26 +257,12 @@ export class FocusGuard {
   }
 
   private snapshot(): GuardPromptSnapshot | null {
-    const prompt = this.machine.activePrompt
-    const s = this.state
-    if (!prompt || !s) return null
+    const prompt = this.prompt
+    if (!prompt || !this.shouldPoll()) return null
     return {
       targetId: prompt.targetId,
       label: prompt.label,
       kind: prompt.kind,
-      reason: prompt.reason,
-      cooldownSeconds: prompt.cooldownSeconds,
-      openedAt: prompt.openedAt,
-      todayCount: prompt.todayCount,
-      continueStreak: prompt.continueStreak,
-      peaceCost: s.peaceCost,
-      balance: s.balance,
-      quotaRemainingMs: s.entertainmentRemainingMs,
-      quotaTotalMs: s.entertainmentTotalMs,
-      quotaDailyMs: s.entertainmentDailyRemainingMs,
-      quotaBankMs: s.entertainmentBankMs,
-      unitMinutes: s.entertainmentUnitMinutes,
-      pricePoints: s.entertainmentPricePoints,
       theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
     }
   }
@@ -329,7 +285,7 @@ export class FocusGuard {
     }
   }
 
-  private openPrompt(_prompt: ActiveGuardPrompt) {
+  private openPrompt() {
     if (this.window && !this.window.isDestroyed()) {
       this.recenter()
       this.repaint()
@@ -358,7 +314,7 @@ export class FocusGuard {
       maximizable: false,
       fullscreenable: false,
       backgroundColor: this.background(),
-      title: '全局防沉迷提醒',
+      title: '专注提醒',
       webPreferences: {
         preload: join(this.dist, 'guardPromptPreload.cjs'),
         contextIsolation: true,
@@ -383,8 +339,11 @@ export class FocusGuard {
     })
     win.once('closed', () => {
       this.remember()
-      if (this.window === win) this.window = undefined
-      if (!this.handlingAction) this.machine.dismissWithoutPass()
+      if (this.window === win) {
+        this.window = undefined
+        this.prompt = undefined
+        this.onPromptStateChange?.(false)
+      }
     })
     win.on('move', this.remember)
     win.on('resize', this.remember)
@@ -401,16 +360,23 @@ export class FocusGuard {
 
   private async handleStop() {
     if (this.handlingAction) return
-    const prompt = this.machine.chooseStop()
-    if (!prompt) return
+    const prompt = this.prompt
+    const state = this.state
+    if (!prompt || !state || !this.shouldPoll()) return
     this.handlingAction = true
     try {
       this.destroyWindow()
+      // Do not act on a tab that was switched while the prompt was open.
+      if (this.probe.inspectWindow) {
+        const target = await this.probe.inspectWindow(prompt.hwnd)
+        if (!this.shouldPoll() || this.state !== state || matchGuardWindow(target, state.targets)?.targetId !== prompt.targetId) return
+      }
       if (prompt.kind === 'app') {
         await this.probe.minimizeWindow(prompt.hwnd)
         return
       }
       const closed = await this.probe.closeActiveTab(prompt.hwnd)
+      if (!this.shouldPoll() || this.state !== state) return
       if (!closed) {
         await this.probe.minimizeWindow(prompt.hwnd)
         return
@@ -418,11 +384,10 @@ export class FocusGuard {
       if (this.recheckDelayMs > 0) {
         await new Promise(resolve => setTimeout(resolve, this.recheckDelayMs))
       }
-      if (this.stopped) return
-      const s = this.state
+      if (!this.shouldPoll() || this.state !== state) return
       const after = await (this.probe.inspectWindow?.(prompt.hwnd) ?? this.probe.getActiveWindow())
-      if (after && !after.minimized && s) {
-        const still = matchGuardWindow(after, s.targets)
+      if (after && !after.minimized && this.state === state && this.shouldPoll()) {
+        const still = matchGuardWindow(after, state.targets)
         if (still?.targetId === prompt.targetId) {
           await this.probe.minimizeWindow(prompt.hwnd)
         }
@@ -444,72 +409,23 @@ export class FocusGuard {
     }, 200)
   }
 
-  private async handleContinue() {
-    if (this.handlingAction) return
-    this.handlingAction = true
-    try {
-      const res = this.machine.chooseContinue(this.clock())
-      if (!res) return
-      this.destroyWindow()
-    } finally {
-      this.handlingAction = false
-      if (this.shouldPoll()) this.scheduleNextPoll(this.pollMs)
-    }
-  }
-
-  private async handleEnterEntertainment() {
-    if (this.handlingAction || !this.controls?.enterEntertainment) return
-    this.handlingAction = true
-    try {
-      const { peaceUntil, remainingMs, totalMs } = await this.controls.enterEntertainment()
-      this.machine.resetPasses()
-      if (this.state) {
-        this.state = {
-          ...this.state,
-          peaceUntil,
-          entertainmentRemainingMs: remainingMs,
-          entertainmentTotalMs: totalMs,
-        }
-      }
-      this.destroyWindow()
-    } finally {
-      this.handlingAction = false
-      this.syncScheduling()
-    }
-  }
-
-  private async handleRedeemPeace(minutes: unknown) {
-    if (this.handlingAction || !this.controls) return
-    this.handlingAction = true
-    try {
-      const selectedMinutes = minutes === undefined ? 30 : minutes
-      if (typeof selectedMinutes !== 'number' || !Number.isInteger(selectedMinutes)) throw new Error('安心玩时长无效')
-      const { peaceUntil, balance } = await this.controls.redeemPeace(selectedMinutes, true)
-      this.machine.resetPasses()
-      if (this.state) {
-        this.state = { ...this.state, peaceUntil, balance }
-      }
-      this.destroyWindow()
-    } finally {
-      this.handlingAction = false
-      this.syncScheduling()
-    }
-  }
-
-  private handleOpenRewards() {
-    if (this.stopped) return
-    this.controls?.openRewards?.()
-    this.destroyWindow()
+  private handleContinue() {
+    if (this.handlingAction || !this.prompt || !this.state) return
+    this.mutedFocusId = this.state.focusId
+    this.syncScheduling()
+    void this.rememberMute?.(this.mutedFocusId).catch(() => console.warn('本轮专注提醒已静音，重启后可能恢复'))
   }
 
   get isPromptOpen(): boolean {
-    return Boolean(this.machine.activePrompt || (this.window && !this.window.isDestroyed()))
+    return Boolean(this.prompt || (this.window && !this.window.isDestroyed()))
   }
 
   private destroyWindow() {
+    this.prompt = undefined
     const win = this.window
+    if (!win) return
     this.window = undefined
-    if (win && !win.isDestroyed()) win.destroy()
+    if (!win.isDestroyed()) win.destroy()
     this.onPromptStateChange?.(false)
   }
 

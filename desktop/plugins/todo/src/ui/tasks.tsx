@@ -1,23 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { Button, Checkbox, DatePicker, motionEnabled, SegmentTrack, Strike, IconButton, Input, TimePicker } from '@toolbox/ui'
-import { addDays, dayKey, defaultTodoReminder, localZone, reminderDisplay } from '../dates'
+import { dayKey, defaultTodoReminder, localZone, reminderDisplay } from '../dates'
 import { sortTasks, taskDay, taskLists } from '../domain/taskSchedule'
+import { running } from '../contracts/focus'
 import { live } from '../model'
 import type { Snapshot, Todo } from '../model'
 import { DragGrip, DropLine, useSortableList } from './dnd'
 import { Icon } from './icons'
 import { FocusWidget } from './focusTimer'
-import { QuickPoints } from './quickPoints'
 import { RhythmTableView, type RhythmKind } from './rhythmTables'
-import { appendGroup, dividers, formatMonthDay, formatWeekday, listCard, localTime, PointBadge, quiet } from './shared'
-import type { Call, Open, OpenDrawer, ViewProps } from './shared'
+import { appendGroup, dividers, formatMonthDay, formatWeekday, listCard, localTime, quiet } from './shared'
+import type { Call, OpenDrawer, ViewProps } from './shared'
 
 export const ranges = { today: '今日', week: '周任务', future: '所有', habits: '习惯' } as const
 export type TaskRange = keyof typeof ranges
-// Undefined follows the clock, null disables the reminder, and a selection holds both fields.
-export type QuickReminder = ReturnType<typeof defaultTodoReminder> | null | undefined
-const quickDays = { today: 0, week: 0, future: 0, habits: 0 } as const
+export type QuickReminder = ReturnType<typeof defaultTodoReminder> | undefined
 const dateHeader = 'rounded-t-[calc(var(--tb-radius)-1px)] border-0 border-solid border-[var(--tb-border-subtle)]'
 const WEEKDAY_NAMES_MON = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'] as const
 
@@ -32,13 +30,16 @@ function maskPreview(text: string): string {
   return chars.slice(0, keep).join('') + '···'
 }
 
-function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, sortable, onReorderSubtasks, privacyPeek = false, projectedFuture = false }: {
+type TaskFocus = { start?: (id: string) => void; activeId?: string }
+
+function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, focus, sortable, onReorderSubtasks, privacyPeek = false, projectedFuture = false }: {
   task: Todo
   childrenRows?: Todo[]
   call: Call
   openDrawer: OpenDrawer
   planName: (item: Todo) => string | undefined
   toast: ViewProps['toast']
+  focus?: TaskFocus
   sortable?: ReturnType<typeof useSortableList>
   onReorderSubtasks?: (nextIds: string[]) => void
   privacyPeek?: boolean
@@ -56,6 +57,7 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, sortab
     if (text && text !== task.text) void call('quickPatchTodo', { id: task.id, patch: { text } }).catch(() => {})
   }
   const reminderTime = task.reminder && reminderDisplay(task.reminder)
+  const title = privacyPeek ? maskPreview(task.text) : task.text
   const plan = planName(task)
   const subList = childrenRows ?? []
   const subSort = useSortableList('todo:sub:' + task.id, subList.map(row => row.id), nextIds => onReorderSubtasks?.(nextIds), !onReorderSubtasks)
@@ -74,7 +76,7 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, sortab
       <div className="mt-[2.5px]" onClick={e => e.stopPropagation()}>
         {projectedFuture ? <span title="未来重复预告（点击任务可编辑）"
           className="inline-flex size-4 items-center justify-center rounded-[5px] border border-dashed border-[var(--tb-border-strong)] text-[10px] text-[var(--tb-subtle)]">↻</span>
-          : <Checkbox tone={task.done ? 'success' : 'default'} aria-label={(task.done ? '重新打开 ' : '完成 ') + task.text} checked={task.done} disabled={pending} onChange={e => {
+          : <Checkbox tone={task.done ? 'success' : 'default'} aria-label={(task.done ? '重新打开 ' : '完成 ') + title} checked={task.done} disabled={pending} onChange={e => {
             const done = e.currentTarget.checked
             setPending(true)
             void call('toggleTodo', { id: task.id, done }).then(() => { if (done) toast?.('已完成') }, () => {}).finally(() => setPending(false))
@@ -90,9 +92,9 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, sortab
             (task.done ? 'text-[var(--tb-muted)]' : 'font-normal text-[var(--tb-text)]')}
           onClick={e => { e.stopPropagation(); clearTimeout(timer.current); if (!e.detail) open(); else if (e.detail === 1) timer.current = setTimeout(open, 220) }}
           onDoubleClick={e => { e.stopPropagation(); clearTimeout(timer.current); setDraft(task.text); setEditing(true) }}>
-          <Strike done={task.done}>{privacyPeek ? maskPreview(task.text) : task.text}</Strike>
+          <Strike done={task.done}>{title}</Strike>
         </button>}
-        <div className="mt-[1px] ml-auto flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-1.5 text-[11.5px] text-[var(--tb-muted)] empty:hidden">
+        <div className="ml-auto flex max-w-full min-w-0 flex-wrap items-center justify-end gap-1.5 text-[11.5px] text-[var(--tb-muted)] empty:hidden">
           {task.reminder && <span title={task.strongAlert ? '手机闹钟级强提醒' : '普通提醒'} data-reminder-kind={task.strongAlert ? 'alarm' : 'normal'}
             className={'inline-flex shrink-0 items-center gap-1 rounded-full border border-solid px-2 py-[2px] text-[11px] leading-tight tabular-nums ' +
               (task.strongAlert ? 'border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)] font-medium text-[var(--tb-warm)]' :
@@ -102,7 +104,20 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, sortab
             {reminderTime != null ? localTime.format(reminderTime) : task.reminder.time}
           </span>}
           {plan && !privacyPeek && <span className="max-w-[12rem] truncate rounded-full bg-[var(--tb-surface-2)] px-2 py-[2px] text-[11px] leading-tight text-[var(--tb-muted)]" title={plan}>{plan}</span>}
-          <PointBadge points={task.rewardPoints} />
+          {focus?.activeId === task.id && !projectedFuture &&
+            <span role="status" data-todo-focus-active className="inline-flex items-center gap-1 py-0.5 font-medium text-[var(--tb-warm)]">
+              <Icon name="focus" className="size-3.5" />专注中
+            </span>}
+          {focus?.start && !task.done && !projectedFuture &&
+            <IconButton data-todo-start-five label={'专注 5 分钟 · ' + title}
+              title="先专注 5 分钟" disabled={pending} className="!size-[24px] !rounded-md !text-[var(--tb-muted)] hover:!text-[var(--tb-warm)]"
+              onClick={event => {
+                event.stopPropagation()
+                clearTimeout(timer.current)
+                focus.start?.(task.id)
+              }}>
+              <Icon name="play" className="size-4" />
+            </IconButton>}
           <IconButton label={task.hideable ? '取消可隐藏标记' : '标记为可隐藏'} title=""
             data-todo-hideable aria-pressed={Boolean(task.hideable)} disabled={pending}
             className={'!size-[22px] !rounded-md ' + (task.hideable
@@ -122,12 +137,12 @@ function TaskRow({ task, childrenRows, call, openDrawer, planName, toast, sortab
     </div>
     {subList.length > 0 && <div className={'min-w-0 border-0 border-t border-solid border-[var(--tb-border-subtle)] bg-[var(--tb-surface-subtle)]/55 pl-6 ' + dividers}>
       {subList.map(child => <TaskRow key={child.id} task={child} sortable={subList.length > 1 ? subSort : undefined}
-        {...{ call, openDrawer, planName, toast, privacyPeek }} />)}
+        {...{ call, openDrawer, planName, toast, privacyPeek, focus }} />)}
     </div>}
   </div>
 }
 
-function TaskGroupList({ groupKey, items, byId, call, openDrawer, planName, toast, allowReorder = true, privacyPeek = false, occurrenceDay }: {
+function TaskGroupList({ groupKey, items, byId, call, openDrawer, planName, toast, focus, allowReorder = true, privacyPeek = false, occurrenceDay }: {
   groupKey: string
   items: Todo[]
   byId: ReadonlyMap<string, Todo>
@@ -135,6 +150,7 @@ function TaskGroupList({ groupKey, items, byId, call, openDrawer, planName, toas
   openDrawer: OpenDrawer
   planName: (item: Todo) => string | undefined
   toast: ViewProps['toast']
+  focus?: TaskFocus
   allowReorder?: boolean
   privacyPeek?: boolean
   occurrenceDay?: string
@@ -162,12 +178,12 @@ function TaskGroupList({ groupKey, items, byId, call, openDrawer, planName, toas
         sortable={allowReorder && parents.length > 1 ? sortable : undefined}
         onReorderSubtasks={allowReorder ? reorder : undefined}
         projectedFuture={projectedFuture}
-        {...{ call, openDrawer, planName, toast, privacyPeek }} />
+        {...{ call, openDrawer, planName, toast, privacyPeek, focus }} />
     })}
   </div>
 }
 
-function QuickComposer({ call, input, range, draft, onDraft, selection, onReminder, onClose }: {
+function QuickComposer({ call, input, range, draft, onDraft, selection: reminder, onReminder, onClose }: {
   call: Call
   input: RefObject<HTMLInputElement | null>
   range: TaskRange
@@ -178,41 +194,21 @@ function QuickComposer({ call, input, range, draft, onDraft, selection, onRemind
   onClose: () => void
 }) {
   const [adding, setAdding] = useState(false)
-  const [clock, setClock] = useState(Date.now)
-  const [timeOpen, setTimeOpen] = useState(false)
-  const reminder = selection === undefined ? defaultTodoReminder(clock, quickDays[range]) : selection
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => input.current?.focus())
     return () => cancelAnimationFrame(frame)
   }, [input])
 
-  useEffect(() => {
-    if (timeOpen) return
-    let timer: ReturnType<typeof setTimeout>
-    const refresh = () => {
-      clearTimeout(timer)
-      const now = Date.now()
-      setClock(now)
-      timer = setTimeout(refresh, 60_000 - now % 60_000)
-    }
-    refresh()
-    window.addEventListener('focus', refresh)
-    return () => { clearTimeout(timer); window.removeEventListener('focus', refresh) }
-  }, [selection, timeOpen, range])
-
   async function add() {
     const text = draft.trim()
     if (!text || adding) return
     setAdding(true)
     try {
-      const now = Date.now()
-      const chosen = selection === undefined ? defaultTodoReminder(now, quickDays[range]) : selection
-      const planTarget = chosen?.date ?? addDays(dayKey(now), quickDays[range])
-      await call('saveTodo', { text, planScope: 'day', planTarget, reminder: chosen && { ...chosen, timeZone: localZone } })
+      const planTarget = reminder?.date ?? dayKey(Date.now())
+      await call('saveTodo', { text, planScope: 'day', planTarget, reminder: reminder ? { ...reminder, timeZone: localZone } : null })
       onDraft('')
       onReminder(undefined)
-      setClock(Date.now())
       input.current?.focus()
     } catch { /* The RPC wrapper shows the error. */ }
     finally { setAdding(false) }
@@ -242,16 +238,17 @@ function QuickComposer({ call, input, range, draft, onDraft, selection, onRemind
     </div>
     <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
       {reminder ? <div className="inline-flex max-w-full items-center gap-0.5 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] p-[2px]">
-        <DatePicker compact className="!border-0 !bg-transparent !shadow-none" name="quickReminderDate" aria-label={'提醒日期 ' + reminder.date} value={reminder.date} today={dayKey(clock)}
+        <DatePicker compact className="!border-0 !bg-transparent !shadow-none" name="quickReminderDate" aria-label={'提醒日期 ' + reminder.date} value={reminder.date} today={dayKey(Date.now())}
           disabled={adding} onChange={date => onReminder({ ...reminder, date })} />
         <span aria-hidden="true" className="h-3.5 w-px bg-[var(--tb-border)]" />
         <TimePicker compact className="!border-0 !bg-transparent !shadow-none" name="quickReminderTime" aria-label={'提醒时间 ' + reminder.time} value={reminder.time}
-          disabled={adding} onOpenChange={setTimeOpen} onChange={time => onReminder({ ...reminder, time })} />
-        <IconButton label="清除提醒" title="清除提醒" className="!size-6 !rounded-[6px]" disabled={adding} onClick={() => { setTimeOpen(false); onReminder(null); input.current?.focus() }}>
+          disabled={adding} onChange={time => onReminder({ ...reminder, time })} />
+        <IconButton label="清除提醒" title="清除提醒" className="!size-6 !rounded-[6px]" disabled={adding} onClick={() => { onReminder(undefined); input.current?.focus() }}>
           <Icon name="close" className="size-3" />
         </IconButton>
-      </div> : <Button tone="quiet" disabled={adding} className="!min-h-[26px] !px-2 !py-0.5 !text-[11.5px]" onClick={() => onReminder(undefined)}>
-        <Icon name="clock" className="size-3" />+30 分钟提醒
+      </div> : <Button tone="quiet" data-quick-set-reminder disabled={adding} title="设为 30 分钟后，可修改日期和时间"
+        className="!min-h-[28px] !px-2 !py-0.5 !text-[12px]" onClick={() => { onReminder(defaultTodoReminder()); input.current?.focus() }}>
+        <Icon name="bell" className="size-3.5" />设提醒
       </Button>}
       <Button type="submit" tone="primary" disabled={adding || !draft.trim()} className="!min-h-[28px] !px-3 !py-0.5 !text-[12.5px]">添加</Button>
       <IconButton label="收起添加栏" title="收起 (Esc)" className="!size-7" disabled={adding} onClick={onClose}>
@@ -261,10 +258,10 @@ function QuickComposer({ call, input, range, draft, onDraft, selection, onRemind
   </form>
 }
 
-export function Tasks({ state, call, open, toast, openDrawer, input, range, onRange, draft, onDraft, selection, onReminder, manageRules, focusRequest }: ViewProps & {
+export function Tasks({ state, call, open, toast, openDrawer, input, range, onRange, draft, onDraft, selection, onReminder, openPlans, focusRequest }: ViewProps & {
   openDrawer: OpenDrawer; input: RefObject<HTMLInputElement | null>; range: TaskRange; onRange: (next: TaskRange) => void
   draft: string; onDraft: (next: string) => void; selection: QuickReminder; onReminder: (next: QuickReminder) => void
-  manageRules: () => void; focusRequest: number
+  openPlans: () => void; focusRequest: number
 }) {
   // Place a locally checked row in its original group for one stroke.
   // The RPC, counts and displayed state are immediate. Keep only the ID
@@ -293,16 +290,23 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
     return request
   }
   const [moving, setMoving] = useState(false)
-  const [composerOpen, setComposerOpen] = useState(() => Boolean(draft.trim()))
-  const tasksFolded = state.settings.tasksFolded
+  const [composerOpen, setComposerOpen] = useState<boolean>()
+  const [starting, setStarting] = useState(false)
+  const session = state.settings.startFiveSessions?.findLast(row => row.status === 'running' || row.status === 'completed')
+  const timerActive = !!session || !!running(state.docs.focus, Date.now()) || state.settings.focusTracker.runningStartedAt !== null
+  const focus: TaskFocus = {
+    activeId: session?.status === 'running' ? session.todoId : undefined,
+    start: timerActive || starting ? undefined : id => {
+      setStarting(true)
+      void call('startTodoFive', { id }).catch(() => {}).finally(() => setStarting(false))
+    },
+  }
   const [privacyPeek, setPrivacyPeek] = useState(() => readFlag(TASKS_PRIVACY_KEY))
   const [weekOffset, setWeekOffset] = useState(0)
   const [weekAddDay, setWeekAddDay] = useState<string | null>(null)
   const [weekAddText, setWeekAddText] = useState('')
   const [weekAdding, setWeekAdding] = useState(false)
   const [rhythmKind, setRhythmKind] = useState<RhythmKind>('habit')
-  const handledFocus = useRef(0)
-
 
   const togglePrivacy = () => {
     setPrivacyPeek(prev => {
@@ -313,14 +317,13 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
   }
 
   useEffect(() => {
-    if (focusRequest > handledFocus.current) {
-      handledFocus.current = focusRequest
-      setComposerOpen(true)
-      requestAnimationFrame(() => input.current?.focus())
-    }
+    if (!focusRequest) return
+    setComposerOpen(true)
+    const frame = requestAnimationFrame(() => input.current?.focus())
+    return () => cancelAnimationFrame(frame)
   }, [focusRequest, input])
 
-  const showComposer = composerOpen || Boolean(draft.trim())
+  const showComposer = (composerOpen ?? Boolean(draft.trim())) && range !== 'habits'
 
   const { today } = state
   const data = state.docs.todos
@@ -349,6 +352,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
   const weekSpanText = `${formatMonthDay(weekTasksByDay[0]!.day)} – ${formatMonthDay(weekTasksByDay[6]!.day)}`
 
   const openComposer = () => {
+    if (range === 'habits') onRange('today')
     setComposerOpen(true)
     requestAnimationFrame(() => input.current?.focus())
   }
@@ -383,7 +387,10 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
       </div>}
     </div>
 
-    <div className="flex shrink-0 items-center gap-1.5">
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+      <Button tone="quiet" data-open-plans onClick={openPlans} className="!min-h-[30px] !px-2 !py-1 !text-[12.5px]">
+        <Icon name="plans" className="size-3.5" />规划
+      </Button>
       <IconButton label={privacyPeek ? '关闭防窥简显' : '开启防窥简显（只看前几个字）'}
         title={privacyPeek ? '已开启防窥简显（只显示前几个字），点击恢复全文' : '防窥简显：只显示待办前几个字'}
         data-tasks-privacy-toggle aria-pressed={privacyPeek}
@@ -396,9 +403,9 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
       <Button tone="primary" data-quick-add-trigger aria-expanded={showComposer} title="添加待办 (N / Ctrl+N)"
         className="!min-h-[30px] !rounded-[8px] !px-2.5 !py-1 !text-[12.5px]"
         onClick={openComposer}>
-        <Icon name="plus" className="size-3.5" />添加
+        <Icon name="plus" className="size-3.5" />{!showComposer && draft.trim() ? '继续添加' : '添加'}
       </Button>
-      <IconButton label="完整新建待办" title="完整新建待办（重复/规划/积分）"
+      <IconButton label="完整新建待办" title="完整新建待办（重复、提醒、关联规划）"
         className="!size-[30px] !border-[var(--tb-border)] !bg-[var(--tb-surface)] hover:!border-[var(--tb-border-strong)]"
         onClick={() => open({ type: 'todo' })}>
         <Icon name="more" className="size-3.5" />
@@ -407,14 +414,18 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
   </div>
 
   const composerNode = showComposer && <QuickComposer {...{ call, input, range, draft, onDraft, selection, onReminder }}
-    onClose={() => { setComposerOpen(false); if (!draft.trim()) onReminder(undefined) }} />
+    onClose={() => {
+      input.current?.closest('[data-tasks-view]')?.querySelector<HTMLButtonElement>('[data-quick-add-trigger]')?.focus()
+      setComposerOpen(false)
+      if (!draft.trim()) onReminder(undefined)
+    }} />
 
-  return <div data-tasks-view={range} className="grid min-w-0 gap-4">
-    <div className={range === 'today' ? 'grid min-w-0 items-start gap-5 @min-[920px]/workspace:grid-cols-[minmax(0,1fr)_332px]' : 'contents'}>
+  return <div data-tasks-view={range} className={'min-w-0 ' + (range === 'today' ? 'mx-auto max-w-[940px]' : '')}>
       <section data-week-schedule={range === 'week' ? '' : undefined}
         className={range === 'today' ? 'grid min-w-0 gap-3' : 'grid min-w-0 gap-3.5'}>
         {rangeHeader}
-        {range !== 'habits' && composerNode}
+        {composerNode}
+        {timerActive && <FocusWidget compact {...{ state, call, toast }} />}
         {range === 'habits' ? <div className="grid min-w-0 gap-3">
           <div className="flex flex-wrap items-center gap-1.5">
             {([['habit', '每日习惯'], ['week', '每周计划'], ['month', '每月计划']] as const).map(([key, label]) =>
@@ -438,7 +449,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
         </div>}
 
         {grouped.today.length ? <div className={listCard}>
-          <TaskGroupList groupKey="todo:today" items={grouped.today} call={rowCall} {...{ byId, openDrawer, planName, toast, privacyPeek }} />
+          <TaskGroupList groupKey="todo:today" items={grouped.today} call={rowCall} {...{ byId, openDrawer, planName, toast, privacyPeek, focus }} />
         </div> : <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-[var(--tb-radius)] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface)] px-4 py-3.5 shadow-[var(--tb-shadow-sm)]">
           <div className="flex min-w-0 items-center gap-3">
             <span className={'grid size-8 shrink-0 place-items-center rounded-[9px] border border-solid ' +
@@ -544,7 +555,7 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
             </form>}
 
             {tasks.length === 0 ? (!addingHere && <div className="px-4 py-2 text-[12px] text-[var(--tb-subtle)]">暂无安排</div>)
-              : <TaskGroupList groupKey={'todo:week:' + day} items={tasks} allowReorder={false} occurrenceDay={day} call={rowCall} {...{ byId, openDrawer, planName, toast, privacyPeek }} />}
+              : <TaskGroupList groupKey={'todo:week:' + day} items={tasks} allowReorder={false} occurrenceDay={day} call={rowCall} {...{ byId, openDrawer, planName, toast, privacyPeek, focus }} />}
           </div>
         })}
       </div>
@@ -560,15 +571,10 @@ export function Tasks({ state, call, open, toast, openDrawer, input, range, onRa
             <h3 className="m-0 font-[family-name:var(--tb-display)] text-[13px] font-semibold tracking-[-0.005em] text-[var(--tb-text)]">{label}</h3>
             <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-[var(--tb-surface-2)] px-1.5 py-[2px] text-[11px] leading-none font-medium tabular-nums text-[var(--tb-muted)]">{tasks.length}</span>
           </div>
-          <TaskGroupList groupKey={'todo:sec:' + range + ':' + label} items={tasks} call={rowCall} {...{ byId, openDrawer, planName, toast, privacyPeek }} />
+          <TaskGroupList groupKey={'todo:sec:' + range + ':' + label} items={tasks} call={rowCall} {...{ byId, openDrawer, planName, toast, privacyPeek, focus }} />
         </div>)}
       </div>}
         </>}
       </section>
-      {range === 'today' && <aside className="grid min-w-0 gap-3.5">
-        <FocusWidget {...{ state, call, toast }} />
-        {!tasksFolded && <QuickPoints {...{ state, call, open, toast, manageRules }} />}
-      </aside>}
-    </div>
   </div>
 }

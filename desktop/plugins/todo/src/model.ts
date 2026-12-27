@@ -197,6 +197,7 @@ const rawPointsRules = object({
   procrastinationStart5m: defaultTo(object({ enabled: yes, points: defaultTo(clamped(0, 10000), 5), dailyLimit: defaultTo(clamped(0, 1000), 3), showInReflection: flag }), () => ({ enabled: true, points: 5, dailyLimit: 3, showInReflection: false })),
   tomorrowPlan: defaultTo(object({ enabled: yes, points: defaultTo(clamped(0, 10000), 3), dailyLimit: defaultTo(clamped(0, 1000), 1), showInReflection: yes }), () => ({ enabled: true, points: 3, dailyLimit: 1, showInReflection: true })),
   updatedAt: omitUndefined(clamped(0, 253402300799999)),
+  autoSince: omitUndefined(clamped(0, 253402300799999)),
 })
 export interface PointsRules {
   reflection: { enabled: boolean; points: number; showInReflection: boolean }
@@ -207,10 +208,12 @@ export interface PointsRules {
   procrastinationStart5m: { enabled: boolean; points: number; dailyLimit: number; showInReflection: boolean }
   tomorrowPlan: { enabled: boolean; points: number; dailyLimit: number; showInReflection: boolean }
   updatedAt?: number
+  autoSince?: number
 }
 export const pointsRules: Decoder<PointsRules> = (value, path, known) => {
   const decoded = rawPointsRules(value, path, known) as unknown as PointsRules
   if (!decoded.updatedAt) delete decoded.updatedAt
+  if (!decoded.autoSince) delete decoded.autoSince
   return decoded
 }
 export const defaultPointsRules = (): PointsRules => pointsRules({}) as PointsRules
@@ -422,7 +425,24 @@ export function decodeDocument<K extends DocumentKey>(key: K, value: unknown, kn
 export const live = <T extends { deletedAt: number | null }>(value: T) => value.deletedAt === null
 export const planDone = (value: Plan) => value.done || value.status === 'completed'
 
+// Stored locally in the same transaction as the change. Never sent to the renderer
+// or synced. Only keep the fields needed to reverse a schedule/completion change.
+export const dotReceipt = object({
+  key: string, requestHash: string, action: string, id: string, ideaId: nullableString,
+  updatedAt: integer, afterHash: string, undone: flag, ledgerIds: array(string),
+  previous: optional(object({
+    planScope: optional(enumOf('day', 'backlog', 'week', 'month')), planTarget: nullableString,
+    reminder: optional((v, p) => reminder(v, p)), sortOrder: nullableInt, doneAt: nullableInt,
+  })),
+})
+export type DotReceipt = Decoded<typeof dotReceipt>
+
 export interface Settings {
+  dotDriveEnabled?: boolean
+  // Only explicit consent opens the local bridge. Older queue tools still
+  // distinguish an unset preference from an explicit opt-out.
+  dotEnabled?: boolean
+  dotReceipts?: DotReceipt[]
   tasksFolded: boolean
   lifeOnly?: boolean
   showDone: boolean
@@ -434,6 +454,7 @@ export interface Settings {
   reflectionSnoozeUntil: number | null
   weeklyReportNotifiedOn?: string | null
   morningResetDate: string | null
+  mutedFocusId?: string
   focusLocal: Decoded<typeof focusLocal>
   focusTracker: Decoded<typeof focusTracker>
   pointsLocal?: Decoded<typeof pointsLocal>
@@ -444,16 +465,21 @@ const focusLocal = object({ lastMinutes: defaultTo(optional(bounded(1,720)), 25)
   paid: array(string), lastResult: optional(object({ id: string, points: integer, at: timestamp })),
   guardX: yes, guardBilibili: yes, guardKeywords: array(string) })
 const focusTracker = object({ dayKey: text, todaySeconds: zero, monthKey: text, monthSeconds: zero,
+  scoring: omitUndefined(object({ since: timestamp, seconds: nonnegative })),
   sessionStartedAt: omitUndefined(integer), runningStartedAt: nullableInt, pointsPerMinute: defaultTo(nonnegative, 1), settledDays: dates })
 const startFiveSessions = array(object({ id: string, todoId: string, startedAt: integer, endsAt: integer,
   status: enumOf('running', 'completed', 'failed', 'cancelled', 'formal', 'ended'), completedAt: nullableInt,
   formalFocus: flag }))
 export const settingsDecoder: Decoder<Settings> = (v, p) => object({ tasksFolded: flag, lifeOnly: omitUndefined(boolean), showDone: yes,
+  dotDriveEnabled: omitUndefined(boolean),
+  dotEnabled: omitUndefined(boolean),
+  dotReceipts: omitUndefined(array(dotReceipt)),
   collapsedTasks: dates, habitRemindedOn: defaultTo((value, path) => Object.fromEntries(
     Object.entries(record(value, path)).map(([id, day]) => [id, string(day, path)])), () => ({})),
   reflectionReminderTime: nullableString, reflectionRemindedOn: nullableString,
   reflectionSnoozeDate: nullableString, reflectionSnoozeUntil: nullableInt, weeklyReportNotifiedOn: omitUndefined(nullableString),
   morningResetDate: nullableString,
+  mutedFocusId: omitUndefined(focusId),
   focusLocal: defaultTo(focusLocal, () => focusLocal({})),
   focusTracker: defaultTo(focusTracker, () => focusTracker({})),
   pointsLocal: omitUndefined(pointsLocal),
@@ -464,6 +490,7 @@ export interface DueAlerts {
   reflection: { date: string; time: string; pendingCount: number; totalCount: number; firedAt: number } | null
 }
 export interface Snapshot {
+  dotConnected?: boolean
   docs: Documents; settings: Settings; canUndo: boolean; focusSync?: boolean
   today: string; quickAdd: number; revision: number; focusHudHidden: boolean; dueAlerts: DueAlerts
 }

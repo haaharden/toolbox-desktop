@@ -72,22 +72,23 @@ export class Storage {
     }
   }
 
-  async readExternal<K extends DocumentKey>(key: K): Promise<Files[K] | undefined> {
+  async readExternal<K extends DocumentKey>(key: K, strict = false): Promise<Files[K] | undefined> {
     const path = join(this.directory, filename(key))
-    const info = await stat(path).catch(error => { if (missing(error)) return undefined; throw error })
+    const info = await stat(path).catch(error => { if (!strict && missing(error)) return undefined; throw error })
     if (!info) return undefined
     const prev = this.lastStat.get(key)
     if (prev && info.ino > 0 && info.ino === prev.ino && info.mtimeMs === prev.mtimeMs && info.size === prev.size) {
       return undefined
     }
-    const raw = await readFile(path, 'utf8').catch(error => { if (missing(error)) return undefined; throw error })
+    const raw = await readFile(path, 'utf8').catch(error => { if (!strict && missing(error)) return undefined; throw error })
     if (raw === undefined || raw === this.lastWritten.get(key)) {
       this.lastStat.set(key, { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size })
       return undefined
     }
     try {
       return decoders[key](JSON.parse(raw), key)
-    } catch {
+    } catch (error) {
+      if (strict) throw error
       return undefined
     }
   }

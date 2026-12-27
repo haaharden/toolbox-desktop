@@ -346,7 +346,7 @@ export async function launch(plugins: readonly BuiltinPlugin[] = builtinPlugins,
           return { bytes: await readFile(path), type }
         } : undefined,
         attachFocusHud: id === 'todo' ? controls => hud.attach(controls) : undefined,
-        attachFocusGuard: id === 'todo' ? controls => guard.attach(controls) : undefined,
+        attachFocusGuard: id === 'todo' ? rememberMute => guard.attach(rememberMute) : undefined,
         attachReflectionPrompt: id === 'todo' ? controls => healthPrompt.attachReflectionPrompt(controls) : undefined },
       emit: (event, payload) => {
         if (!win.window.isDestroyed()) win.window.webContents.send('tb:event', id, event, payload)

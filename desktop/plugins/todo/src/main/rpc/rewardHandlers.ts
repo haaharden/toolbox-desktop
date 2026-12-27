@@ -8,7 +8,6 @@ import {
   exerciseTypes,
   fitnessGoal,
   integer,
-  live,
   mealReward,
   normalizeExerciseTiers,
   pointsRules,
@@ -17,19 +16,15 @@ import {
   string,
 } from '../../model'
 import { canonical } from '../merge'
-import { extendPeaceSettings } from '../focusRounds'
 import {
   awardPointRule,
   awardPoints,
-  catalogRewardSourceKey,
-  customRewardSourceKey,
   ensurePointsRules,
   manualEarn,
   pointSourceKey,
   redeem,
   redeemCustom,
   rememberRevokedPointSource,
-  rewardDurationMinutes,
   revoke,
   settleFitnessWeeks,
   upsertRewardCatalog,
@@ -44,12 +39,12 @@ export function rewardHandlers(service: ZonedChangePort) {
     activeStopScrolling: (value?: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
       const day = p.dateKey === undefined ? dayKey(now, service.zone) : dateKey(p.dateKey)
-      awardPointRule(docs.rewards, 'activeStopScrolling', pointSourceKey.activeStopScrolling(day), day, now, '主动结束刷屏')
+      awardPointRule(docs.rewards, 'activeStopScrolling', pointSourceKey.activeStopScrolling(day), day, now, '主动结束刷屏', '', service.zone)
     }),
     focusReturn: (value?: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
       const day = p.dateKey === undefined ? dayKey(now, service.zone) : dateKey(p.dateKey)
-      awardPointRule(docs.rewards, 'focusReturn', pointSourceKey.focusReturn(day), day, now, '分心后回到任务')
+      awardPointRule(docs.rewards, 'focusReturn', pointSourceKey.focusReturn(day), day, now, '分心后回到任务', '', service.zone)
     }),
     saveRule: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
@@ -66,12 +61,15 @@ export function rewardHandlers(service: ZonedChangePort) {
       const p = args(value)
       const previous = ensurePointsRules(docs.rewards)
       const ruleKeys = ['reflection', 'dailyThought', 'sedentaryRecovery', 'activeStopScrolling', 'focusReturn', 'procrastinationStart5m', 'tomorrowPlan'] as const
+      const autoEnabled = p.autoEnabled === undefined ? !!previous.autoSince : boolean(p.autoEnabled, '自动计分')
       const next = pointsRules({
+        ...previous,
         ...Object.fromEntries(ruleKeys.map(key => [key,
           typeof p[key] === 'object' && p[key] !== null
             ? { ...(previous[key] as Record<string, unknown>), ...(p[key] as Record<string, unknown>) }
             : previous[key]])),
         updatedAt: monotonicTs(now, previous.updatedAt ?? 0),
+        autoSince: autoEnabled ? previous.autoSince || now : 0,
       }, '积分规则')
       docs.rewards.pointsRules = next
       return next
@@ -107,17 +105,8 @@ export function rewardHandlers(service: ZonedChangePort) {
     redeem: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
       const rewardId = id(p)
-      const item = docs.rewards.rewards.find(row => row.id === rewardId && live(row))
       const redemptionId = p.redemptionId === undefined || p.redemptionId === null ? undefined : string(p.redemptionId, 'redemptionId')
-      const sourceKey = catalogRewardSourceKey(rewardId, redemptionId?.trim() || String(now))
-      const alreadyRedeemed = docs.rewards.ledger.some(row => row.revokedAt === null && row.sourceKey === sourceKey)
-      const startedAt = Math.max(now, docs.focus.settings.peaceUntil)
-      const result = redeem(docs.rewards, rewardId, dayKey(now, service.zone), now, { redemptionId, startedAt })
-      if (item?.globalUnlock && item.durationMinutes > 0 && !alreadyRedeemed) {
-        const duration = rewardDurationMinutes(item.durationMinutes, true)
-        docs.focus.settings = extendPeaceSettings(docs.focus.settings, now, duration * 60_000)
-      }
-      return result
+      return redeem(docs.rewards, rewardId, dayKey(now, service.zone), now, { redemptionId })
     }),
     redeemCustom: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
@@ -128,16 +117,7 @@ export function rewardHandlers(service: ZonedChangePort) {
       const day = dayKey(now, service.zone)
       const redemptionIdValue = p.redemptionId ?? p.idempotencyKey
       const redemptionId = redemptionIdValue === undefined || redemptionIdValue === null ? undefined : string(redemptionIdValue, 'redemptionId')
-      const sourceKey = customRewardSourceKey(content, day)
-      const alreadyRedeemed = docs.rewards.ledger.some(row => row.revokedAt === null &&
-        (row.sourceKey === sourceKey || (row.sourceKey?.startsWith(`custom-reward:${day}:`) && row.title === content.trim())))
-      const startedAt = Math.max(now, docs.focus.settings.peaceUntil)
-      const result = redeemCustom(docs.rewards, content, cost, globalUnlock, durationMinutes, day, now, { redemptionId, startedAt })
-      if (globalUnlock && durationMinutes > 0 && !alreadyRedeemed) {
-        const duration = rewardDurationMinutes(durationMinutes, true)
-        docs.focus.settings = extendPeaceSettings(docs.focus.settings, now, duration * 60_000)
-      }
-      return result
+      return redeemCustom(docs.rewards, content, cost, globalUnlock, durationMinutes, day, now, { redemptionId })
     }),
     revoke: (value: unknown) => service.change((docs, settings, now) => {
       const targetId = id(args(value))

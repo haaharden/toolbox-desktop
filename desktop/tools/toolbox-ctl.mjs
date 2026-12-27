@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * toolbox-ctl.mjs — Unified atomic CLI for AI Chief-of-Staff (e.g. health coach)
- * to inspect and manage all Toolbox data (todos, plans, habits, meals, reflections,
- * thoughts, rewards, and articles with offline images).
+ * Local Toolbox utilities and opt-in Dot review queues.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { computeMealInputDigest } from '../plugins/todo/src/meals/main/inputDigest.mjs'
+import { reviewInputs, checkReview } from '../plugins/todo/src/core/focusReview.mjs'
+import { computeMealInputDigest, pendingMealPhoto } from '../plugins/todo/src/meals/main/inputDigest.mjs'
 import { existsSync } from 'node:fs'
-import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { withFileLock } from '../plugins/todo/src/infrastructure/fileLock.mjs'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -17,10 +17,9 @@ const todosFile = join(dataDir, 'todos.json')
 const journalsFile = join(dataDir, 'journals.json')
 const thoughtsFile = join(dataDir, 'thoughts.json')
 const rewardsFile = join(dataDir, 'rewards.json')
-const mealsDir = join(dataDir, 'meals')
-function pendingMeal(row) {
-  return row.deletedAt === null && !row.fileStem?.startsWith('card-') && !row.analysis &&
-    row.hash && existsSync(join(mealsDir, row.hash + '.jpg'))
+const mealsDir = process.env.TOOLBOX_LEGACY_MEALS_DIR || join(dataDir, 'meals')
+function pendingMeal(row, includeUnknown = false) {
+  return pendingMealPhoto(row, includeUnknown) && existsSync(join(mealsDir, row.hash + '.jpg'))
 }
 const mealsFile = join(mealsDir, 'meals.json')
 const dietDir = join(dataDir, 'diet')
@@ -45,34 +44,7 @@ async function readJson(path, fallback) {
   return JSON.parse(raw)
 }
 
-async function withFileLock(targetPath, fn) {
-  const lockPath = `${targetPath}.lock`
-  let handle = null
-  for (let attempt = 0; attempt < 40; attempt++) {
-    try {
-      handle = await open(lockPath, 'wx')
-      await handle.writeFile(`${process.pid}:${Date.now()}`, 'utf8')
-      break
-    } catch (err) {
-      if (err?.code !== 'EEXIST') throw err
-      const info = await stat(lockPath).catch(() => null)
-      if (info && Date.now() - info.mtimeMs > 30_000) {
-        await rm(lockPath, { force: true }).catch(() => {})
-        continue
-      }
-      await delay(50 + Math.min(250, attempt * 20))
-    }
-  }
-  if (!handle) throw Error(`Timed out acquiring lock: ${lockPath}`)
-  try {
-    return await fn()
-  } finally {
-    await handle.close().catch(() => {})
-    await rm(lockPath, { force: true }).catch(() => {})
-  }
-}
-
-async function writeAtomic(path, body, expected) {
+async function writeAtomic(path, body, expected, guard) {
   await withFileLock(path, async () => {
     if (expected !== undefined && (await readFile(path, 'utf8').catch(err => {
       if (err.code === 'ENOENT') return null
@@ -82,6 +54,7 @@ async function writeAtomic(path, body, expected) {
     try {
       await writeFile(temp, body, { flush: true })
       for (let i = 0; ; i++) {
+        await guard?.()
         try { await rename(temp, path); return }
         catch (err) {
           if (i >= 4 || !['EPERM', 'EACCES', 'EBUSY'].includes(err?.code ?? '')) throw err
@@ -347,7 +320,8 @@ async function fetchXStatusPayload(xUrl) {
   }
 }
 
-async function saveArticleRecord(doc, payload, { upsert = false } = {}) {
+async function addArticleRecord(doc, payload, { upsert = false, commandHash } = {}) {
+  const textOnly = !!commandHash
   const title = String(payload.title || '').trim()
   const titleZh = String(payload.titleZh || '').trim()
   const source = String(payload.source || '').trim()
@@ -356,8 +330,11 @@ async function saveArticleRecord(doc, payload, { upsert = false } = {}) {
   const rawMdZh = String(payload.contentMarkdownZh || payload.markdownZh || '').trim()
   if (!title || !rawMd) throw Error('Article requires non-empty title and contentMarkdown')
 
-  const { markdown, assets } = await localizeMarkdownImages(rawMd)
-  const zhRes = rawMdZh ? await localizeMarkdownImages(rawMdZh) : { markdown: '', assets: [] }
+  // An automated result must never fetch embedded URLs or ingest local files.
+  if (textOnly && [rawMd, rawMdZh].some(md => /!\[|<img\b/i.test(md))) throw Error('Dot 回填仅支持纯文字 Markdown')
+  if (textOnly && sourceUrl && !/^https?:\/\//i.test(sourceUrl)) throw Error('文章来源只允许 HTTP(S) 链接')
+  const { markdown, assets } = textOnly ? { markdown: rawMd, assets: [] } : await localizeMarkdownImages(rawMd)
+  const zhRes = rawMdZh && !textOnly ? await localizeMarkdownImages(rawMdZh) : { markdown: rawMdZh, assets: [] }
   const allAssets = [...new Set([...assets, ...zhRes.assets])]
   const readingMinutes = Number.isSafeInteger(payload.readingMinutes) && payload.readingMinutes >= 1
     ? payload.readingMinutes
@@ -386,7 +363,7 @@ async function saveArticleRecord(doc, payload, { upsert = false } = {}) {
     doc.articles[existingIdx] = saved
   } else {
     saved = {
-      id: `art_${randomUUID().replaceAll('-', '').slice(0, 16)}`,
+      id: commandHash ? 'art_' + commandHash.slice(0, 24) : `art_${randomUUID().replaceAll('-', '').slice(0, 16)}`,
       title,
       titleZh,
       source,
@@ -401,34 +378,66 @@ async function saveArticleRecord(doc, payload, { upsert = false } = {}) {
       updatedAt: now,
       deletedAt: null,
     }
+    if (doc.articles.some(row => row.id === saved.id)) throw Error('该任务已关联文章，未覆盖现有记录')
     doc.articles.push(saved)
   }
 
   doc.version = 1
   doc.articles.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  await writeAtomic(articlesFile, JSON.stringify(doc))
   return saved
 }
 
 const [, , domain, subcmd, ...rest] = process.argv
 
-if (domain === 'focus') {
-  const { reviewInputs, checkReview } = await import('../plugins/todo/src/core/focusReview.mjs')
-  const inbox = join(dataDir, 'focus-ai.json')
-  const load = async () => {
-    const settings = await readJson(join(dataDir, 'settings.json'), {})
-    if (settings.tasksFolded || settings.focusLocal?.ai !== true) return null
-    const data = await readJson(join(dataDir, 'focus.json'), null)
-    const queue = await readJson(inbox, [])
-    const jobs = reviewInputs(data, Date.now()).map(input => ({
-      id: input.id, inputHash: createHash('sha256').update(JSON.stringify(input)).digest('hex'), input,
-    }))
-    const saved = [...(data?.reviews ?? []), ...queue]
-    const done = job => saved.some(r => r.id === job.id && r.inputHash === job.inputHash)
-    return { jobs, queue, done, pending:jobs.filter(job => !done(job)) }
+async function snapshot(path, fallback) {
+  const expected = existsSync(path) ? await readFile(path, 'utf8') : null
+  return { doc: expected === null ? fallback : JSON.parse(expected), expected }
+}
+
+async function articleSnapshot() {
+  const state = await snapshot(articlesFile, { version: 1, articles: [] })
+  const { doc } = state
+  if (doc.version !== 1 || !Array.isArray(doc.articles)) throw Error('Invalid articles.json')
+  for (const key of ['commands', 'progresses', 'links']) {
+    if (doc[key] === undefined) doc[key] = []
+    if (!Array.isArray(doc[key])) throw Error('Invalid articles.json')
   }
+  return state
+}
+
+async function queueInput() {
+  const file = getFlag(rest, '--json-file')
+  const text = file ? await readFile(file, 'utf8') : getFlag(rest, '--json') ?? await readStdin()
+  return JSON.parse(text.replace(/^\uFEFF/, ''))
+}
+
+// Hash only the request, independent of the resulting status/timestamps, so
+// retrying a successful write cannot create a second article or revise an analysis.
+const hashInput = input => createHash('sha256').update(JSON.stringify(input)).digest('hex')
+const mealInput = m => hashInput([m.id, m.dateKey, m.mealType, m.capturedAt, m.hash, m.note])
+const commandInput = c => hashInput([c.id, c.createdAt, c.instruction, c.url])
+const settingsNow = () => readJson(join(dataDir, 'settings.json'), {})
+const visible = (settings, kind) => settings.dotEnabled !== false && !settings.tasksFolded &&
+  !(settings.lifeOnly && kind === 'commands') && (kind !== 'focus' || settings.focusLocal?.ai === true)
+
+async function requireVisible(kind) {
+  if (!visible(await settingsNow(), kind)) throw Error('当前视图不可用')
+}
+
+const inbox = join(dataDir, 'focus-ai.json')
+async function loadFocus(settings) {
+  if (!visible(settings, 'focus')) return null
+  const data = await readJson(join(dataDir, 'focus.json'), null)
+  const queue = await readJson(inbox, [])
+  const jobs = reviewInputs(data, Date.now()).map(input => ({ id: input.id, inputHash: hashInput(input), input }))
+  const saved = [...(data?.reviews ?? []), ...queue]
+  const done = job => saved.some(r => r.id === job.id && r.inputHash === job.inputHash)
+  return { jobs, queue, done, pending: jobs.filter(job => !done(job)) }
+}
+
+if (domain === 'focus') {
   if (subcmd === 'precheck' || subcmd === 'pending') {
-    const state = await load()
+    const state = await loadFocus(await settingsNow())
     const pending = state?.pending ?? []
     if (subcmd === 'precheck') {
       console.log(JSON.stringify({pending:pending.length, ids:pending.map(j => j.id)}))
@@ -436,20 +445,18 @@ if (domain === 'focus') {
     } else console.log(JSON.stringify({enabled:!!state, pending,
       instruction:'仅依据实测汇总写中文每日总结或每周复盘。前七天及观察基准不足时明确说明。缺失不是零，非完整日不作改善判断。结合目标给出一至两条具体建议，相关不代表因果。只返回 id、inputHash、summary 和 suggestions。'}))
   } else if (subcmd === 'save') {
-    const file = getFlag(rest, '--json-file')
-    const text = file ? await readFile(file, 'utf8') : getFlag(rest, '--json') ?? await readStdin()
-    const response = checkReview(JSON.parse(text.replace(/^\uFEFF/, '')))
+    const response = checkReview(await queueInput())
     if (!existsSync(dataDir)) throw Error('尚未开启专注复盘')
     await withFileLock(inbox + '.submit', async () => {
-      const state = await load()
-      if (!state) throw Error('当前未启用个人 AI 复盘或处于工作档')
+      const state = await loadFocus(await settingsNow())
+      if (!state) throw Error('Dot 复盘未启用或处于工作档')
       const job = state.jobs.find(j => j.id === response.id && j.inputHash === response.inputHash)
       if (!job) throw Error('输入已变更或超出回填窗口，请重新查询 pending')
       const duplicate = state.done(job)
       if (!duplicate) {
         const queue = state.queue.filter(r => r.id !== job.id && state.jobs.some(j => j.id === r.id))
         queue.push(response)
-        await writeAtomic(inbox, JSON.stringify(queue) + '\n')
+        await writeAtomic(inbox, JSON.stringify(queue) + '\n', undefined, () => requireVisible('focus'))
       }
       console.log(JSON.stringify({ok:true,id:response.id,duplicate}))
     })
@@ -478,7 +485,7 @@ if (domain === 'focus') {
     else stageCounts.draft++
   }
   const activeMeals = (mealsDoc.records || []).filter(m => m.deletedAt === null)
-  const pendingMeals = activeMeals.filter(pendingMeal)
+  const pendingMeals = activeMeals.filter(row => pendingMeal(row))
   const activeRecipes = (dietDoc.recipes || []).filter(r => r.deletedAt === null)
   const activeDietItems = (dietDoc.items || []).filter(i => i.deletedAt === null)
   const activeArticles = (articlesDoc.articles || []).filter(a => a.deletedAt === null)
@@ -599,47 +606,66 @@ if (domain === 'focus') {
     throw Error('Usage: toolbox-ctl plans <list|stage>')
   }
 } else if (domain === 'meals') {
-  const doc = await readJson(mealsFile, { version: 1, records: [] })
+  if (subcmd === 'pending' || subcmd === 'save') await requireVisible('meals')
+  const { doc, expected } = await snapshot(mealsFile, { version: 1, records: [] })
+  if (doc.version !== 1 || !Array.isArray(doc.records)) throw Error('Invalid meals.json')
   if (subcmd === 'pending') {
-    const pending = (doc.records || [])
-      .filter(pendingMeal)
+    const includeUnknown = rest.includes('--include-unknown')
+    const pending = doc.records
+      .filter(row => pendingMeal(row, includeUnknown))
       .sort((a, b) => a.capturedAt - b.capturedAt)
-      .map(r => ({ id: r.id, dateKey: r.dateKey, mealType: r.mealType, note: r.note || '', photoPath: join(mealsDir, `${r.hash}.jpg`) }))
-    console.log(JSON.stringify(pending, null, 2))
+      .map(r => ({
+        id: r.id, inputHash: mealInput(r), dateKey: r.dateKey, mealType: r.mealType, capturedAt: r.capturedAt,
+        note: r.note || '', photoPath: join(mealsDir, r.hash + '.jpg'), existingRisk: r.analysis?.riskLevel ?? null,
+      }))
+    if (rest.includes('--precheck')) {
+      if (pending.length === 0) process.exit(1)
+      console.log('pending=' + pending.length)
+    } else console.log(JSON.stringify(pending, null, 2))
   } else if (subcmd === 'list') {
     const limit = Number(getFlag(rest, '--limit') || 20)
-    const rows = (doc.records || []).filter(r => r.deletedAt === null).sort((a, b) => b.capturedAt - a.capturedAt).slice(0, limit)
+    const rows = doc.records.filter(r => r.deletedAt === null).sort((a, b) => b.capturedAt - a.capturedAt).slice(0, limit)
     console.log(JSON.stringify(rows, null, 2))
   } else if (subcmd === 'save') {
     const mealId = rest[0]
-    if (!mealId) throw Error('Usage: toolbox-ctl meals save <mealId> [--json payload]')
-    const raw = getFlag(rest, '--json') ?? await readStdin()
-    const input = JSON.parse(raw)
+    if (!mealId) throw Error('Usage: toolbox-ctl meals save <mealId> [--json-file path]')
+    const input = await queueInput()
     const riskLevel = String(input.riskLevel || '').trim().toLowerCase()
-    if (!VALID_RISKS.has(riskLevel)) throw Error(`riskLevel must be low|medium|high`)
+    if (!VALID_RISKS.has(riskLevel)) throw Error('riskLevel must be low|medium|high')
+    const summary = typeof input.summary === 'string' ? input.summary.trim() : ''
+    const foods = Array.isArray(input.foods) ? input.foods.map(v => typeof v === 'string' ? v.trim() : '').filter(Boolean).slice(0, 20) : []
+    if (!summary || !foods.length) throw Error('summary and non-empty foods are required')
     const idx = doc.records.findIndex(r => r.id === mealId && r.deletedAt === null)
-    if (idx < 0) throw Error(`Active meal not found: ${mealId}`)
+    if (idx < 0) throw Error('餐次不存在或已删除')
     const rec = doc.records[idx]
-    if (!rec.hash || rec.fileStem?.startsWith('card-')) throw Error('请先补充餐照')
-    const now = Date.now()
-    const analysis = {
-      version: 1,
-      mealId: rec.id,
-      dateKey: rec.dateKey,
-      mealType: rec.mealType,
-      analyzedAt: Math.max(now, (rec.analysis?.analyzedAt ?? 0) + 1),
-      summary: String(input.summary || '').trim(),
-      foods: Array.isArray(input.foods) ? input.foods.map(v => String(v).trim()).filter(Boolean).slice(0, 20) : [],
-      riskLevel,
+    if (input.inputHash !== mealInput(rec)) throw Error('餐照或记录已变更，请重新查询 meals pending')
+    const inputVersion = computeMealInputDigest(rec.hash, rec.note)
+    const fields = {
+      summary, foods, riskLevel,
       siboNotes: String(input.siboNotes || '').trim(),
       detailMarkdown: String(input.detailMarkdown || '').trim(),
-      confirmed: rec.analysis?.confirmed === true,
-      inputVersion: computeMealInputDigest(rec.hash, rec.note),
+    }
+    if (!pendingMeal(rec, rest.includes('--include-unknown'))) {
+      if (rec.analysis?.inputVersion === inputVersion && Object.entries(fields).every(([k,v]) =>
+        JSON.stringify(rec.analysis[k]) === JSON.stringify(v))) {
+        console.log(JSON.stringify({ ok: true, mealId, riskLevel, duplicate: true, analyzedAt: rec.analysis.analyzedAt }))
+        process.exit(0)
+      }
+      throw Error('餐照不可用或已有分析，未覆盖现有记录')
+    }
+    const bytes = await readFile(join(mealsDir, rec.hash + '.jpg'))
+    if (bytes.length > MAX_IMAGE_BYTES || bytes[0] !== 255 || bytes[1] !== 216 || bytes.at(-2) !== 255 || bytes.at(-1) !== 217 ||
+      createHash('sha256').update(bytes).digest('hex') !== rec.hash) throw Error('餐照校验失败，请先同步原图')
+    const now = Date.now()
+    const analysis = {
+      version: 1, mealId, dateKey: rec.dateKey, mealType: rec.mealType,
+      analyzedAt: Math.max(now, (rec.analysis?.analyzedAt ?? 0) + 1),
+      ...fields, confirmed: false, inputVersion,
     }
     doc.records[idx] = { ...rec, analysis, updatedAt: Math.max(now, rec.updatedAt + 1) }
     doc.records.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    await writeAtomic(mealsFile, JSON.stringify(doc))
-    console.log(JSON.stringify({ ok: true, mealId: rec.id, riskLevel }))
+    await writeAtomic(mealsFile, JSON.stringify(doc), expected, () => requireVisible('meals'))
+    console.log(JSON.stringify({ ok: true, mealId, riskLevel, duplicate: false, analyzedAt: analysis.analyzedAt }))
   } else {
     throw Error('Usage: toolbox-ctl meals <pending|list|save>')
   }
@@ -755,11 +781,7 @@ if (domain === 'focus') {
   }
 } else if (domain === 'articles') {
   await mkdir(articlesDir, { recursive: true })
-  const doc = await readJson(articlesFile, { version: 1, articles: [], commands: [], progresses: [], links: [] })
-  if (!Array.isArray(doc.articles)) doc.articles = []
-  if (!Array.isArray(doc.commands)) doc.commands = []
-  if (!Array.isArray(doc.progresses)) doc.progresses = []
-  if (!Array.isArray(doc.links)) doc.links = []
+  const { doc, expected } = await articleSnapshot()
 
   if (subcmd === 'list') {
     let rows = doc.articles.filter(a => a.deletedAt === null)
@@ -793,7 +815,8 @@ if (domain === 'focus') {
       payload = JSON.parse(await readStdin())
     }
 
-    const saved = await saveArticleRecord(doc, payload, { upsert })
+    const saved = await addArticleRecord(doc, payload, { upsert })
+    await writeAtomic(articlesFile, JSON.stringify(doc), expected)
     console.log(JSON.stringify({
       ok: true,
       id: saved.id,
@@ -807,7 +830,8 @@ if (domain === 'focus') {
     if (!xUrl) throw Error('Usage: toolbox-ctl articles import-x <https://x.com/.../status/...> [--upsert]')
     const upsert = rest.includes('--upsert')
     const payload = await fetchXStatusPayload(xUrl)
-    const saved = await saveArticleRecord(doc, payload, { upsert })
+    const saved = await addArticleRecord(doc, payload, { upsert })
+    await writeAtomic(articlesFile, JSON.stringify(doc), expected)
     console.log(JSON.stringify({
       ok: true,
       id: saved.id,
@@ -836,7 +860,7 @@ if (domain === 'focus') {
       assets: [...new Set([...(prev.assets || []), ...zhAssets])],
       updatedAt: Math.max(now, prev.updatedAt + 1),
     }
-    await writeAtomic(articlesFile, JSON.stringify(doc))
+    await writeAtomic(articlesFile, JSON.stringify(doc), expected)
     console.log(JSON.stringify({ ok: true, id, titleZh: doc.articles[idx].titleZh, zhChars: contentMarkdownZh.length }))
   } else if (subcmd === 'read') {
     const [id, flag] = rest
@@ -845,7 +869,7 @@ if (domain === 'focus') {
     const read = flag !== 'false'
     const now = Date.now()
     doc.articles[idx] = { ...doc.articles[idx], read, updatedAt: Math.max(now, doc.articles[idx].updatedAt + 1) }
-    await writeAtomic(articlesFile, JSON.stringify(doc))
+    await writeAtomic(articlesFile, JSON.stringify(doc), expected)
     console.log(JSON.stringify({ ok: true, id, read }))
   } else if (subcmd === 'delete') {
     const id = rest[0]
@@ -854,18 +878,15 @@ if (domain === 'focus') {
     const now = Date.now()
     const stamp = Math.max(now, doc.articles[idx].updatedAt + 1)
     doc.articles[idx] = { ...doc.articles[idx], assets: [], updatedAt: stamp, deletedAt: stamp }
-    await writeAtomic(articlesFile, JSON.stringify(doc))
+    await writeAtomic(articlesFile, JSON.stringify(doc), expected)
     console.log(JSON.stringify({ ok: true, id }))
   } else {
     throw Error('Usage: toolbox-ctl articles <list|add|import-x|set-zh|read|delete>')
   }
 } else if (domain === 'commands') {
-  await mkdir(articlesDir, { recursive: true })
-  const doc = await readJson(articlesFile, { version: 1, articles: [], commands: [], progresses: [], links: [] })
-  if (!Array.isArray(doc.articles)) doc.articles = []
-  if (!Array.isArray(doc.commands)) doc.commands = []
-  if (!Array.isArray(doc.progresses)) doc.progresses = []
-  if (!Array.isArray(doc.links)) doc.links = []
+  if (['pending', 'done', 'fail'].includes(subcmd)) await requireVisible('commands')
+  if (subcmd === 'add') await mkdir(articlesDir, { recursive: true })
+  const { doc, expected } = await articleSnapshot()
 
   if (subcmd === 'pending') {
     const pending = doc.commands
@@ -875,7 +896,7 @@ if (domain === 'focus') {
       if (pending.length === 0) process.exit(1)
       console.log(JSON.stringify({ pending: pending.length, ids: pending.map(c => c.id) }))
     } else {
-      console.log(JSON.stringify(pending, null, 2))
+      console.log(JSON.stringify(pending.map(c => ({ ...c, inputHash: commandInput(c) })), null, 2))
     }
   } else if (subcmd === 'list') {
     const limit = Number(getFlag(rest, '--limit') || 20)
@@ -904,28 +925,44 @@ if (domain === 'focus') {
     doc.version = 1
     doc.commands.push(created)
     doc.commands.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    await writeAtomic(articlesFile, JSON.stringify(doc))
+    await writeAtomic(articlesFile, JSON.stringify(doc), expected)
     console.log(JSON.stringify({ ok: true, command: created }))
   } else if (subcmd === 'done' || subcmd === 'fail') {
     const id = rest[0]
-    if (!id) throw Error(`Usage: toolbox-ctl commands ${subcmd} <id> [--result "..."]`)
+    if (!id) throw Error('Usage: toolbox-ctl commands done|fail <id> [--json-file path]')
     const idx = doc.commands.findIndex(c => c.id === id && c.deletedAt === null)
-    if (idx < 0) throw Error(`Command not found: ${id}`)
+    if (idx < 0) throw Error('指令不存在或已撤回')
     const prev = doc.commands[idx]
-    const resultText = (getFlag(rest, '--result') ?? '').replace(/\r\n?/g, '\n').trim()
-    const now = Date.now()
-    const stamp = Math.max(now, (prev.updatedAt || 0) + 1)
-    doc.commands[idx] = {
-      ...prev,
-      status: subcmd === 'done' ? 'done' : 'failed',
-      result: resultText || (subcmd === 'done' ? '已完成' : '执行失败'),
-      updatedAt: stamp,
-      completedAt: stamp,
+    const input = rest.includes('--result')
+      ? { inputHash: getFlag(rest, '--input-hash'), result: getFlag(rest, '--result') }
+      : await queueInput()
+    if (input.inputHash !== commandInput(prev)) throw Error('指令已变更，请重新查询 commands pending')
+    const result = typeof input.result === 'string' ? input.result.replace(/\r\n?/g, '\n').trim() : ''
+    if (!result) throw Error('请提供处理结果或失败原因')
+    const status = subcmd === 'done' ? 'done' : 'failed'
+    if (prev.status !== 'pending') {
+      if (prev.status !== status || prev.result !== result) throw Error('指令已处理，未覆盖现有结果')
+      console.log(JSON.stringify({ ok: true, id, status, duplicate: true }))
+      process.exit(0)
     }
+    let article
+    if (input.article !== undefined) {
+      if (status !== 'done') throw Error('失败的指令不能写入文章')
+      const fields = ['title', 'source', 'sourceUrl', 'contentMarkdown', 'titleZh', 'contentMarkdownZh']
+      if (!input.article || typeof input.article !== 'object' || Array.isArray(input.article) ||
+          Object.entries(input.article).some(([k, v]) => !fields.includes(k) || typeof v !== 'string')) {
+        throw Error('请提供有效的文字文章')
+      }
+      // Two computers can pick up the same synced command while offline. A
+      // stable id lets the regular article merger keep just one copy.
+      article = await addArticleRecord(doc, input.article, { commandHash: input.inputHash })
+    }
+    const stamp = Math.max(Date.now(), (prev.updatedAt || 0) + 1)
+    doc.commands[idx] = { ...prev, status, result, updatedAt: stamp, completedAt: stamp }
     doc.version = 1
     doc.commands.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    await writeAtomic(articlesFile, JSON.stringify(doc))
-    console.log(JSON.stringify({ ok: true, id, status: doc.commands[idx].status }))
+    await writeAtomic(articlesFile, JSON.stringify(doc), expected, () => requireVisible('commands'))
+    console.log(JSON.stringify({ ok: true, id, status, duplicate: false, articleId: article?.id }))
   } else if (subcmd === 'delete') {
     const id = rest[0]
     if (!id) throw Error('Usage: toolbox-ctl commands delete <id>')
@@ -935,18 +972,14 @@ if (domain === 'focus') {
     const stamp = Math.max(now, (doc.commands[idx].updatedAt || 0) + 1)
     doc.commands[idx] = { ...doc.commands[idx], updatedAt: stamp, deletedAt: stamp }
     doc.version = 1
-    await writeAtomic(articlesFile, JSON.stringify(doc))
+    await writeAtomic(articlesFile, JSON.stringify(doc), expected)
     console.log(JSON.stringify({ ok: true, id }))
   } else {
     throw Error('Usage: toolbox-ctl commands <pending|list|add|done|fail|delete>')
   }
 } else if (domain === 'links') {
   await mkdir(articlesDir, { recursive: true })
-  const doc = await readJson(articlesFile, { version: 1, articles: [], commands: [], progresses: [], links: [] })
-  if (!Array.isArray(doc.articles)) doc.articles = []
-  if (!Array.isArray(doc.commands)) doc.commands = []
-  if (!Array.isArray(doc.progresses)) doc.progresses = []
-  if (!Array.isArray(doc.links)) doc.links = []
+  const { doc, expected } = await articleSnapshot()
   if (subcmd === 'list') {
     const rows = doc.links.filter(l => l.deletedAt === null).sort((a, b) => b.createdAt - a.createdAt)
     console.log(JSON.stringify(rows, null, 2))
@@ -969,7 +1002,7 @@ if (domain === 'focus') {
     doc.version = 1
     doc.links.push(created)
     doc.links.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    await writeAtomic(articlesFile, JSON.stringify(doc))
+    await writeAtomic(articlesFile, JSON.stringify(doc), expected)
     console.log(JSON.stringify({ ok: true, link: created }))
   } else if (subcmd === 'delete') {
     const id = rest[0]
@@ -979,34 +1012,42 @@ if (domain === 'focus') {
     const stamp = Math.max(Date.now(), (doc.links[idx].updatedAt || 0) + 1)
     doc.links[idx] = { ...doc.links[idx], updatedAt: stamp, deletedAt: stamp }
     doc.version = 1
-    await writeAtomic(articlesFile, JSON.stringify(doc))
+    await writeAtomic(articlesFile, JSON.stringify(doc), expected)
     console.log(JSON.stringify({ ok: true, id }))
   } else {
     throw Error('Usage: toolbox-ctl links <list|add|delete>')
   }
 } else if (domain === 'precheck-all') {
-  const mealsDoc = await readJson(mealsFile, { version: 1, records: [] })
-  const articlesDoc = await readJson(articlesFile, { version: 1, articles: [], commands: [] })
-  const pendingMeals = (mealsDoc.records || [])
-    .filter(pendingMeal)
-  const pendingCommands = (articlesDoc.commands || [])
-    .filter(c => c.deletedAt === null && c.status === 'pending')
-  if (pendingMeals.length === 0 && pendingCommands.length === 0) {
-    process.exit(1)
+  const settings = await settingsNow()
+  const mealsDoc = visible(settings, 'meals') ? await readJson(mealsFile, { records: [] }) : null
+  const articlesDoc = visible(settings, 'commands') ? await readJson(articlesFile, { commands: [] }) : null
+  const pendingMeals = (mealsDoc?.records ?? []).filter(row => pendingMeal(row))
+  const pendingCommands = (articlesDoc?.commands ?? []).filter(c => c.deletedAt === null && c.status === 'pending')
+  if (subcmd === '--dot') {
+    const focus = await loadFocus(settings)
+    console.log(JSON.stringify({
+      pendingMeals: pendingMeals.length,
+      pendingCommands: pendingCommands.length,
+      pendingFocus: focus?.pending.length ?? 0,
+    }))
+  } else {
+    if (pendingMeals.length === 0 && pendingCommands.length === 0) {
+      process.exit(1)
+    }
+    console.log(JSON.stringify({
+      pendingMeals: pendingMeals.length,
+      pendingCommands: pendingCommands.length,
+      mealIds: pendingMeals.map(m => m.id),
+      commandIds: pendingCommands.map(c => c.id),
+    }))
   }
-  console.log(JSON.stringify({
-    pendingMeals: pendingMeals.length,
-    pendingCommands: pendingCommands.length,
-    mealIds: pendingMeals.map(m => m.id),
-    commandIds: pendingCommands.map(c => c.id),
-  }))
 } else {
   console.error([
     'Usage: node toolbox-ctl.mjs <command> [args]',
     '  summary',
     '  diet prune-notices --file <selection.json> [--preview|--stage|--apply]',
     '  diet prune-status | prune-verify --file <selection.json> | prune-unstage --ticket <ticket>',
-    '  precheck-all',
+    '  precheck-all [--dot]',
     '  focus <precheck|pending|save [--json-file path]>',
     '  todos <list|add|done>',
     '  plans <list|stage|promote>',

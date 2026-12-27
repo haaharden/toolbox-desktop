@@ -6,6 +6,14 @@
 - [Android](mobile/)：Kotlin、Compose。[安装包](https://github.com/haaharden/toolbox-mobile/releases/latest)。
 - [代码地图](AGENTS.md) · [共享规则](desktop/contract/README.md) · [Drive 协议](desktop/contract/drive/sync-contract.md)。以代码为准，目前有 7 个可选分组；Zai 已归档。这里不放本机凭据、签名文件、私有数据或打包产物。
 
+## 日常使用
+
+两端从「今天」开始。输入标题即可记下待办，提醒按需设置。想法和 Dot 整理的结论保存在「思考」，按主题追加，随时可以转到今天。规划、反思、专注、文章、饮食、积分等入口放在「更多」。工作和生活视图继续按原有范围显示。
+
+日常娱乐无需计时或兑换。主动开始的专注、单独设置的手机保护时段和已有提醒仍可使用。自动计分默认关闭，旧积分和历史记录保留。升级时建议双端一起更新，旧客户端仍可能执行旧规则。
+
+在任一端「更多 → Dot」开启 Drive 收件箱并复制指令，手机可以独立接收。Windows 另有可选的本机接口。参见 [Dot 连接与使用](desktop/docs/dot.md)。
+
 ## 开发
 
 ```sh

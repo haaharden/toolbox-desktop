@@ -287,7 +287,7 @@ export function Plans({ state, call, open, toast, openDrawer, hideFocus, selecte
                 <Strike done={done}>{item.title}</Strike>
               </button>
               {count > 0 && <span className="shrink-0 text-[11px] tabular-nums text-[var(--tb-subtle)]">{item.milestones.filter(m => m.done).length}/{count}</span>}
-              <PointBadge points={item.rewardPoints} />
+              {!!state.docs.rewards.pointsRules?.autoSince && <PointBadge points={item.rewardPoints} />}
               {item.color && item.color !== inheritedColor && item.color !== 'pine' &&
                 <span aria-hidden className="mt-1.5 size-[6px] shrink-0 rounded-full" style={{ backgroundColor: dot }} />}
             </div>

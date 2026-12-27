@@ -76,7 +76,7 @@ export function visibleState(state: Snapshot, hidden: ReturnType<typeof hiddenId
   return {
     ...state,
     settings: work ? { ...state.settings, focusLocal: { ...state.settings.focusLocal, paid: [], ai: false, lastResult: safeResult },
-      focusTracker: { ...state.settings.focusTracker, pointsPerMinute: 0, settledDays: [] }, pointsLocal: undefined } : state.settings,
+      focusTracker: { ...state.settings.focusTracker, scoring: undefined, pointsPerMinute: 0, settledDays: [] }, pointsLocal: undefined } : state.settings,
     canUndo: state.canUndo && !(undoId && hidden.todos.has(undoId)),
     docs: {
       ...docs,

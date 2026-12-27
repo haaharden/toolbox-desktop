@@ -113,22 +113,12 @@ export interface SecretAccess {
 export interface FocusTimer {
   startedAt: number
   todaySeconds: number
-  peaceUntil?: number
-  peacePausedRemainingMs?: number
 }
 
+// null suspends the probe. Only explicitly protected, live focus rounds publish a state.
 export interface FocusGuardState {
-  guardEnabled: boolean
-  peaceUntil: number
-  peaceCost: number
-  balance: number
-  inBreak: boolean
-  entertainmentRemainingMs: number
-  entertainmentTotalMs: number
-  entertainmentDailyRemainingMs: number
-  entertainmentBankMs: number
-  entertainmentUnitMinutes: number
-  entertainmentPricePoints: number
+  focusId: string
+  focusEndsAt: number
   targets: {
     x: boolean
     bilibili: boolean
@@ -136,14 +126,8 @@ export interface FocusGuardState {
   }
 }
 
-export interface FocusGuardControls {
-  redeemPeace(minutes: number, enter?: boolean): Promise<{ peaceUntil: number; balance: number }>
-  enterEntertainment?(): Promise<{ peaceUntil: number; remainingMs: number; totalMs: number }>
-  openRewards?(): Promise<void> | void
-}
-
 export interface FocusGuardHandle {
-  update(state: FocusGuardState): void
+  update(state: FocusGuardState | null): void
   dispose(): void
 }
 
@@ -181,7 +165,7 @@ export interface ReflectionPromptHandle {
 export interface PluginWindow {
   pickImage?(): Promise<{ bytes: Uint8Array; type: string } | null>
   attachFocusHud?(controls: FocusHudControls): FocusHudHandle
-  attachFocusGuard?(controls: FocusGuardControls): FocusGuardHandle
+  attachFocusGuard?(rememberMute: (focusId: string) => Promise<void>): FocusGuardHandle
   attachReflectionPrompt?(controls: ReflectionPromptControls): ReflectionPromptHandle
   show(): void
   hide(): void
@@ -198,7 +182,18 @@ export interface CloudFiles {
   put(name: string, value: Uint8Array): Promise<void>
   check(): void
 }
+export interface DotCloudReceipt {
+  requestId: string
+  action: string
+  status: 'applied' | 'rejected'
+  id?: string
+  ideaId?: string
+  code?: string
+}
+export interface DotBatch { data: unknown; receipts: DotCloudReceipt[] }
 export interface CloudAdapter {
+  dotEnabled?(): boolean
+  receiveDot?(data: unknown, text: string, known: ReadonlySet<string>): DotBatch
   details?(data: unknown): {path:string[]; key:string; title:string; content:string}[]
   id: string
   title: string

@@ -39,6 +39,7 @@ it('keeps meal records and sync selection independent inside the todo plugin', a
     expect(ctx.emit).toHaveBeenCalledWith('mealsChanged', null)
     const [saved] = await invoke('listMeals') as Meal[]
     expect(saved).toMatchObject({ note: capture.note })
+    expect(await invoke('pendingMealIds')).toEqual([saved!.id])
     expect(await invoke('mealPhoto', saved!.hash)).toBe(capture.jpeg)
     const dir = join(ctx.dataDir, 'meals')
     expect(await readFile(join(dir, saved!.hash + '.jpg'), 'base64')).toBe(capture.jpeg)
@@ -62,6 +63,7 @@ it('keeps meal records and sync selection independent inside the todo plugin', a
     expect(await invoke('mealPhoto', updated!.hash)).toBe(capture.jpeg)
     await invoke('deleteMeal', updated)
     expect(await invoke('listMeals')).toEqual([])
+    expect(await invoke('pendingMealIds')).toEqual([])
     expect(await todo.cloud!(ctx)[2]!.snapshot()).toMatchObject({ records: [{ hash: null, deletedAt: expect.any(Number) }] })
   } finally { await todo.onDeactivate!() }
 })

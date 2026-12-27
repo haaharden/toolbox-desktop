@@ -1,3 +1,6 @@
+import { spawnSync } from 'node:child_process'
+import { join } from 'node:path'
+import { writeFile } from 'node:fs/promises'
 import { describe, expect, it, vi } from 'vitest'
 import { PluginActionBus, type PluginHostContext } from '@toolbox/sdk'
 import todo from '../plugins/todo/src/main'
@@ -12,7 +15,7 @@ async function profile(webhookUrl?: string) {
     emit: vi.fn(), notify: vi.fn(), registerHotkey: () => true, unregisterHotkeys: vi.fn(),
     window: { show: vi.fn(), hide: vi.fn(), toggle: vi.fn(), focusPlugin: vi.fn() },
     secrets: {
-      get: async (key: string) => (key === 'mealWebhookUrl' ? webhookUrl : undefined),
+      get: vi.fn(async (key: string) => (key === 'mealWebhookUrl' ? webhookUrl : undefined)),
       set: async () => {},
       delete: async () => {},
     },
@@ -58,23 +61,65 @@ describe('article bot commands', () => {
     }
   })
 
-  it('triggers webhook immediately when pending commands arrive via submit or cloud apply', async () => {
+  it('lets Dot complete a command and article in one write, preserving withdrawals and existing results', async () => {
     const { ctx } = await profile('https://hook.local/bot')
-    const fetchMock = vi.fn(async () => new Response('ok', { status: 200 }))
-    const store = new ArticleStore(ctx, ctx.dataDir, fetchMock as unknown as typeof fetch)
+    const store = new ArticleStore(ctx, join(ctx.dataDir, 'articles'))
     await store.start()
+    const run = (args: string[], input?: object) => spawnSync(process.execPath, ['tools/toolbox-ctl.mjs', ...args],
+      { windowsHide: true, encoding: 'utf8', env: { ...process.env, TOOLBOX_DATA_DIR: ctx.dataDir }, input: JSON.stringify(input) })
+    const counts = () => JSON.parse(run(['precheck-all', '--dot']).stdout)
+    const pending = () => JSON.parse(run(['commands', 'pending']).stdout)
     try {
-      const cmd = await store.submitCommand({ instruction: '帮我整理待办', url: '' })
-      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
-      const [calledUrl, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
-      expect(calledUrl).toBe('https://hook.local/bot')
-      const body = JSON.parse(String(init.body))
-      expect(body.event).toBe('bot_commands_pending')
-      expect(body.commandIds).toEqual([cmd.id])
+      const cmd = await store.submitCommand({ instruction: '整理为摘要', url: 'https://example.test/a' })
+      const before = await store.adapter().snapshot()
+      const [job] = pending()
+      expect(job.id).toBe(cmd.id)
+      expect(counts()).toEqual({ pendingMeals: 0, pendingCommands: 1, pendingFocus: 0 })
+      const article = { title: '文章', sourceUrl: cmd.url, contentMarkdown: '合成测试内容' }
+      const input = { inputHash: job.inputHash, result: '已整理', article }
+      const done = (value: object) => run(['commands', 'done', cmd.id], value)
+      expect(done({ ...input, inputHash: 'stale' }).status).not.toBe(0)
+      expect(done({ ...input, article: { ...article, contentMarkdown: '![x](file:///unused)' } }).status).not.toBe(0)
+      expect(await store.list()).toHaveLength(0)
+      ctx.emit.mockClear()
+      ctx.cloud.edited.mockClear()
+      expect(JSON.parse(done(input).stdout)).toMatchObject({ ok: true, id: cmd.id, duplicate: false })
+      expect(await store.list()).toMatchObject([{ ...article, id: 'art_' + job.inputHash.slice(0, 24) }])
+      await vi.waitFor(() => expect(ctx.emit).toHaveBeenCalledWith('articlesChanged', null), { timeout: 3000 })
+      expect(ctx.cloud.edited).toHaveBeenCalledOnce()
+      expect(JSON.parse(done(input).stdout).duplicate).toBe(true)
+      expect(run(['commands', 'fail', cmd.id], { inputHash: job.inputHash, result: '过期' }).status).not.toBe(0)
+      const after = await store.adapter().snapshot()
+      const merged = merge([decode(before), decode(after)])
+      expect(merged.articles).toMatchObject([article])
+      expect(merged.commands).toMatchObject([{ status: 'done', result: '已整理' }])
+      expect(pending()).toEqual([])
+      const withdrawn = await store.submitCommand({ instruction: '撤回测试' })
+      const [stale] = pending()
+      await store.deleteCommand(withdrawn.id)
+      expect(run(['commands', 'done', withdrawn.id], { ...input, inputHash: stale.inputHash }).status).not.toBe(0)
+      expect(await store.list()).toHaveLength(1)
+      const failed = await store.submitCommand({ instruction: '无法阅读' })
+      const [last] = pending()
+      const settings = join(ctx.dataDir, 'settings.json')
+      await writeFile(settings, JSON.stringify({ lifeOnly: true }))
+      expect(counts().pendingCommands).toBe(0)
+      expect(run(['commands', 'pending']).status).not.toBe(0)
+      const fail = () => run(['commands', 'fail', failed.id], { inputHash: last.inputHash, result: '请补充链接' })
+      expect(fail().status).not.toBe(0)
+      await writeFile(settings, JSON.stringify({ dotEnabled: false }))
+      expect(counts().pendingCommands).toBe(0)
+      expect(run(['commands', 'pending']).status).not.toBe(0)
+      expect(fail().status).not.toBe(0)
+      expect(run(['commands', 'list']).status).toBe(0)
+      await writeFile(settings, '{}')
+      expect(JSON.parse(fail().stdout)).toMatchObject({ status: 'failed', duplicate: false })
+      expect(counts().pendingCommands).toBe(0)
+      expect(ctx.secrets.get).not.toHaveBeenCalled()
     } finally {
       await store.stop()
     }
-  })
+  }, 30_000)
 
   it('merges commands deterministically via LWW and handles legacy snapshots without commands', () => {
     const legacy = decode({ version: 1, articles: [] })

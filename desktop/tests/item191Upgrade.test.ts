@@ -3,13 +3,13 @@ import { defaultPointsRules, decodeDocument, effectiveExerciseTiers, fitnessGoal
 import { todayThoughtProgress } from '../plugins/todo/src/contracts/dailyThought'
 import { merge } from '../plugins/todo/src/main/merge'
 import { saveDailyThought } from '../plugins/todo/src/main/reflections'
-import { awardDailyExercisePoints, awardExerciseMinuteTier, awardPoints, catalogRewardSourceKey, customRewardSourceKey, defaultRewardData, EXERCISE_MINUTE_TIERS, redeem, redeemCustom, reconcileRewardEntitlements, upsertRewardCatalog } from '../plugins/todo/src/main/rewards'
+import { awardDailyExercisePoints, awardExerciseMinuteTier, awardPoints, catalogRewardSourceKey, customRewardSourceKey, defaultRewardData, EXERCISE_MINUTE_TIERS, redeem, redeemCustom, upsertRewardCatalog } from '../plugins/todo/src/main/rewards'
 import { beginStartFive, finishStartFive, settleExpiredStartFive } from '../plugins/todo/src/main/startFive'
 
 function docs() {
   return {
     todos: decodeDocument('todos', {}), thoughts: decodeDocument('thoughts', {}), journals: decodeDocument('journals', {}),
-    rewards: defaultRewardData(), focus: decodeDocument('focus', {}),
+    rewards: { ...defaultRewardData(), pointsRules: { ...defaultPointsRules(), autoSince: 1 } }, focus: decodeDocument('focus', {}),
   }
 }
 
@@ -50,38 +50,32 @@ describe('item 191 Windows candidate primitives', () => {
     expect(data.rewards.ledger.filter(row => row.sourceKey?.startsWith('exercise-day:2026-12-20:tier:'))).toHaveLength(3)
   })
 
-  it('replays shared catalog and custom entitlements exactly once', () => {
+  it('rejects timed entertainment and keeps ordinary catalog and custom rewards idempotent', () => {
     const data = docs()
     upsertRewardCatalog(data.rewards, 1)
     awardPoints(data.rewards, 500, 'seed', 'test:seed', '2026-12-20', 1)
-    const item = data.rewards.rewards.find(row => row.id === 'reward_short_video')!
-    const first = redeem(data.rewards, item.id, '2026-12-20', 100, {
-      redemptionId: 'req-phone-1', startedAt: 100, expiresAt: 1_200_100,
-    })
-    const retry = redeem(data.rewards, item.id, '2026-12-20', 99_999, {
-      redemptionId: 'req-phone-1', startedAt: 99_999, expiresAt: 101_199_999,
-    })
-    expect(retry).toBe(first)
+    expect(() => redeem(data.rewards, 'reward_short_video', '2026-12-20', 100)).toThrow('已停止兑换娱乐时间')
+    expect(() => redeem(data.rewards, 'reward_game', '2026-12-20', 100)).toThrow('已停止兑换娱乐时间')
+    expect(() => redeemCustom(data.rewards, '解锁', 20, true, 20, '2026-12-20', 100)).toThrow('已停止兑换娱乐时间')
+    expect(data.rewards.ledger).toHaveLength(1)
+    const item = data.rewards.rewards.find(row => row.id === 'reward_coffee')!
+    const first = redeem(data.rewards, item.id, '2026-12-20', 100, { redemptionId: 'req-phone-1' })
+    expect(redeem(data.rewards, item.id, '2026-12-20', 99_999, { redemptionId: 'req-phone-1' })).toBe(first)
     const catalogRow = data.rewards.ledger.find(row => row.id === first)!
-    expect(catalogRow.sourceKey).toBe('reward-redeem:reward_short_video:req-phone-1')
-    expect(JSON.parse(catalogRow.detail)).toEqual({
-      content: '', cost: 30, globalUnlock: true, durationMinutes: 20,
-      startedAt: 100, expiresAt: 1_200_100,
-      redemptionId: 'reward-redeem:reward_short_video:req-phone-1', oneOff: false,
-    })
+    expect(catalogRow.sourceKey).toBe('reward-redeem:reward_coffee:req-phone-1')
     expect(data.rewards.ledger.filter(row => row.sourceKey === catalogRow.sourceKey)).toHaveLength(1)
 
-    const custom = redeemCustom(data.rewards, '一次性观影', 30, true, 20, '2026-12-20', 200, {
-      redemptionId: 'old-request-id', startedAt: 200, expiresAt: 1_200_200,
+    const custom = redeemCustom(data.rewards, '一次性观影', 30, false, 0, '2026-12-20', 200, {
+      redemptionId: 'old-request-id', startedAt: 200, expiresAt: 0,
     })
-    const customRetry = redeemCustom(data.rewards, '一次性观影', 30, true, 20, '2026-12-20', 201, {
-      redemptionId: 'different-retry-id', startedAt: 201, expiresAt: 1_200_201,
+    const customRetry = redeemCustom(data.rewards, '一次性观影', 30, false, 0, '2026-12-20', 201, {
+      redemptionId: 'different-retry-id', startedAt: 201, expiresAt: 0,
     })
     expect(customRetry).toBe(custom)
     expect(data.rewards.ledger.filter(row => row.sourceKey === customRewardSourceKey('一次性观影', '2026-12-20'))).toHaveLength(1)
     expect(JSON.parse(data.rewards.ledger.find(row => row.id === custom)!.detail)).toMatchObject({
-      content: '一次性观影', globalUnlock: true, durationMinutes: 20,
-      startedAt: 200, expiresAt: 1_200_200, oneOff: true,
+      content: '一次性观影', globalUnlock: false, durationMinutes: 0,
+      startedAt: 200, expiresAt: 0, oneOff: true,
     })
 
     const localOnly = redeemCustom(data.rewards, '项目材料', 10, false, 0, '2026-12-20', 300, {
@@ -93,7 +87,7 @@ describe('item 191 Windows candidate primitives', () => {
     })
   })
 
-  it('keeps legacy reward defaults and restores only active unlocks', () => {
+  it('keeps legacy reward defaults and deduplicates a retry of an earlier unlock', () => {
     const legacy = rewardItem({ id: 'legacy', name: '旧奖励', cost: 10, note: '旧备注', iconKey: 'gift', enabled: true, createdAt: 1, deletedAt: null })
     expect(legacy).toMatchObject({ globalUnlock: false, durationMinutes: 0, oneOff: false, content: '', updatedAt: 1 })
     expect(Object.keys(legacy)).toEqual(['id', 'name', 'cost', 'note', 'iconKey', 'globalUnlock', 'durationMinutes', 'enabled', 'oneOff', 'content', 'createdAt', 'updatedAt', 'deletedAt'])
@@ -106,9 +100,9 @@ describe('item 191 Windows candidate primitives', () => {
       ruleId: null, rewardItemId: 'reward_short_video', dayKey: '2026-12-20',
       sourceKey: catalogRewardSourceKey('reward_short_video', 'req-phone-1'), createdAt: 100, revokedAt: null,
     })
-    expect(reconcileRewardEntitlements(data, 200)).toBe(1_200_100)
-    expect(data.focus.settings.peaceUntil).toBe(1_200_100)
-    expect(reconcileRewardEntitlements(data, 1_200_101)).toBe(0)
+    upsertRewardCatalog(data.rewards, 1)
+    expect(redeem(data.rewards, 'reward_short_video', '2026-12-20', 200, { redemptionId: 'req-phone-1' })).toBe('entitlement')
+    expect(data.rewards.ledger).toHaveLength(1)
     expect(data.focus.settings.peaceUntil).toBe(0)
   })
 

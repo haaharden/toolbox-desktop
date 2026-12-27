@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { CloudAdapter } from '@toolbox/sdk'
-import { Drive, hash, InvalidData, NeedsLogin, stopsExportBatch, verify } from './drive'
+import type { CloudAdapter, DotCloudReceipt } from '@toolbox/sdk'
+import { Drive, DriveIssue, hash, InvalidData, NeedsLogin, stopsExportBatch, verify } from './drive'
 import type { Index } from './drive'
 import { readJson, writeAtomic } from './storage'
 
-interface RecordData { v: 1; scope: string; epoch: string; parents: string[]; data: unknown }
+interface RecordData { v: 1; scope: string; epoch: string; parents: string[]; data: unknown; dot?: DotCloudReceipt[] }
 interface Checkpoint extends Index {
   nodes: Record<string, RecordData>
   retired?: string[]
@@ -14,6 +14,8 @@ interface Checkpoint extends Index {
   fingerprint?: string
   success?: number
   pendingDetails?: true | string[]
+  dot?: DotCloudReceipt[]
+  dotExported?: boolean
 }
 interface Backup { time: number; digest: string; json: string; detail: string }
 export function canonical(value: unknown): string {
@@ -22,9 +24,35 @@ export function canonical(value: unknown): string {
   return '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + canonical(Reflect.get(value, k))).join(',') + '}'
 }
 const fingerprint = (data: unknown) => hash(canonical(data))
+// Keep request history separate from restorable business data. Even an older
+// client may have written a descendant without carrying over the receipts.
+function receiptsOf(state: Checkpoint) {
+  const known = new Map<string, DotCloudReceipt>()
+  for (const rows of [state.dot, ...Object.values(state.nodes).map(n => n.dot)]) {
+    if (!rows) continue
+    verify(Array.isArray(rows))
+    for (const row of rows) {
+      verify(row && typeof row.requestId === 'string' && /^[a-zA-Z0-9_-]{8,64}$/.test(row.requestId) &&
+        typeof row.action === 'string' && (row.status === 'applied' || row.status === 'rejected'))
+      const {requestId, action, status} = row
+      const clean: DotCloudReceipt = {requestId, action, status}
+      for (const key of ['id', 'ideaId', 'code'] as const) {
+        if (row[key] == null) continue
+        verify(typeof row[key] === 'string')
+        clean[key] = row[key]
+      }
+      const old = known.get(requestId)
+      if (!old || (status === old.status ? canonical(clean) < canonical(old) : status === 'applied'))
+        known.set(requestId, clean)
+    }
+  }
+  return known
+}
 export class Replica {
+  inboxIssue?: string
   constructor(private root: string, private adapter: CloudAdapter) {}
   get id() { return this.adapter.id }
+  private get dotKey() { return 'dot.receipts.' + this.id }
   private get checkpoint() { return join(this.root, this.adapter.id + '.json') }
   private get versions() { return join(this.root, this.adapter.id + '-versions.json') }
   private async history() {
@@ -63,6 +91,7 @@ export class Replica {
     verify(hash(await readFile(path)) === name.slice(2))
   }
   async run(drive: Drive, restore?: string, deferDetails = false) {
+    this.inboxIssue = undefined
     const a = this.adapter
     const state = await readJson<Checkpoint>(this.checkpoint, { files: {}, nodes: {} })
     const old = restore && (await this.history()).find(b => b.digest === restore)
@@ -129,7 +158,32 @@ export class Replica {
     const remote = current.map(k => state.nodes[k]!.data)
     const reset = !first && epoch > (state.epoch ?? '')
     const base = reset ? remote[0] : local
-    const result = await a.reconcile(base, remote, first, files, old ? JSON.parse(old.json) : undefined)
+    let result = await a.reconcile(base, remote, first, files, old ? JSON.parse(old.json) : undefined)
+    const known = receiptsOf(state)
+    let received = false, inboxIssue: string | undefined
+    if (!restore && !reset && a.receiveDot && a.dotEnabled?.()) {
+      try {
+        const text = await drive.dotInbox(state)
+        files.check()
+        if (a.dotEnabled()) {
+          const batch = a.receiveDot(result, text, new Set(known.keys()))
+          verify(batch.receipts.length || fingerprint(batch.data) === fingerprint(result))
+          verify(batch.receipts.every(r => !known.has(r.requestId)))
+          for (const receipt of batch.receipts) known.set(receipt.requestId, receipt)
+          result = batch.data
+          received = batch.receipts.length > 0
+        }
+      } catch (e) {
+        files.check()
+        if (e instanceof NeedsLogin) throw e
+        inboxIssue = e instanceof DriveIssue ? e.message : '读取失败，稍后重试'
+      }
+    }
+    const check = () => {
+      files.check()
+      if (received && !a.dotEnabled?.()) throw Error('编辑期间有新改动')
+    }
+    const dot = [...known.keys()].sort().map(id => known.get(id)!)
     if (first || restore) {
       await archive('merged', result)
       await this.backup(result)
@@ -144,10 +198,12 @@ export class Replica {
     if (changed && !first && !restore) await this.backup(local)
     if (restore) epoch = String(Number(epoch.slice(0, 12)) + 1).padStart(12, '0') + '-' + randomUUID().replaceAll('-', '')
     const dirty = first || fingerprint(local) !== state.fingerprint
-    if (restore || (!reset && dirty && !remote.some(doc => fingerprint(doc) === fingerprint(result)))) {
+    if (restore || received || (!reset && dirty && !remote.some(doc => fingerprint(doc) === fingerprint(result)))) {
       const node: RecordData = { v: 1, scope: a.id, epoch, parents: heads, data: result }
+      if (dot.length) node.dot = dot
       const bytes = Buffer.from(JSON.stringify(node))
       const key = 'r-' + hash(bytes)
+      check()
       await put(key, bytes)
       state.nodes[key] = node
       heads.forEach(parent => parents.add(parent))
@@ -159,12 +215,17 @@ export class Replica {
     // Preserve both sides even if the plugin or the process stops during materialization.
     if (changed && !first && !restore) await this.backup(result)
     files.check()
-    const saved = await a.apply(local, result, files.check)
+    check()
+    const saved = await a.apply(local, result, check)
     verify(fingerprint(saved) === fingerprint(await a.snapshot()))
     files.check()
     // Commit the pending export with the data. A crash can repeat an export,
     // but a missing ETag must never roll back a successful business sync.
     if (a.details && (first || dirty || changed || restore)) state.pendingDetails = true
+    if (!a.dotEnabled?.() || canonical(state.dot ?? []) !== canonical(dot)) delete state.dotExported
+    if (dot.length) state.dot = dot
+    if (a.dotEnabled?.() && !state.dotExported && state.pendingDetails !== true)
+      state.pendingDetails = [...new Set([...(state.pendingDetails ?? []), this.dotKey])]
     state.fingerprint = fingerprint(saved)
     state.epoch = epoch
     state.success = Date.now()
@@ -173,16 +234,21 @@ export class Replica {
     files.check()
     await writeAtomic(this.checkpoint, JSON.stringify(state))
     if (!deferDetails && state.pendingDetails) await this.exportDetails(drive)
+    this.inboxIssue = inboxIssue
   }
 
   async exportDetails(drive: Drive) {
     const state = await readJson<Checkpoint>(this.checkpoint, { files: {}, nodes: {} })
-    if (!state.pendingDetails || !this.adapter.details) return
+    if (!state.pendingDetails) return
     const saved = await this.adapter.snapshot()
     // Don't publish an edit that has not yet been committed to Drive.
     if (fingerprint(saved) !== state.fingerprint) return
     const pending = state.pendingDetails
-    const docs = this.adapter.details(saved).filter(doc => pending === true || pending.includes(doc.key))
+    const docs = (this.adapter.details?.(saved) ?? []).filter(doc => pending === true || pending.includes(doc.key))
+    if (!state.dotExported && this.adapter.dotEnabled?.() && (pending === true || pending.includes(this.dotKey))) {
+      const content = (state.dot ?? []).map(r => canonical(r) + '\n').join('')
+      docs.unshift({path: ['Dot'], key: this.dotKey, title: 'Toolbox Dot 回执-' + this.id + '.txt', content})
+    }
     const remaining = new Set(docs.map(doc => doc.key))
     verify(docs.length === remaining.size)
     let failure: unknown
@@ -190,6 +256,7 @@ export class Replica {
       if (drive.signal.aborted) break
       try {
         await drive.detail(state, doc.path, doc.key, doc.title, doc.content)
+        if (doc.key === this.dotKey) state.dotExported = true
         remaining.delete(doc.key)
       } catch (error) {
         if (error instanceof NeedsLogin || stopsExportBatch(error)) {

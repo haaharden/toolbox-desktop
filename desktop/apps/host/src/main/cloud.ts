@@ -287,7 +287,9 @@ export class Cloud implements CloudControl {
         const replica = this.replica(a)
         try {
           await replica.run(drive, restore, true)
-          Object.assign(row, await replica.status(), { error: undefined, detailError: undefined })
+          Object.assign(row, await replica.status(), {
+            error: replica.inboxIssue ? '普通同步成功，Dot 收件箱未处理。' + replica.inboxIssue : undefined, detailError: undefined,
+          })
           if (row.detailPending) exports.push(replica)
           if (revision === this.revision) this.edits.delete(a.id)
         } catch (error) {
