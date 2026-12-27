@@ -1,6 +1,7 @@
 import { category, dailyCheckin, decodeDocument, defaultFitnessGoal, defaultMealReward, defaultPointsRules, fitnessGoal, habit, journal, ledgerEntry, mealReward, memo, normalizeSettledFitnessWeeks, plan, pointsRules, reflectionTopic, rewardItem, rewardRule, stageFocus, thought, thoughtIdea, todo } from '../model'
 import type { Decoder, DocumentKey, Documents, Extensions, Habit, LedgerEntry, Plan, Todo } from '../model'
 import { planContentTime } from '../contracts/planMoves'
+import { newestReading, type ReadingRevision } from '../model'
 import { categoryEffectiveTs, dailyCheckinEffectiveTs, effectiveTs, memoEffectiveTs, todoEffectiveTs } from './timestamps'
 
 const dayMs = 86_400_000
@@ -20,7 +21,8 @@ function isObject(value: unknown): value is Extensions {
 const KNOWN_OPTIONAL_KEYS: Record<string, ReadonlySet<string>> = {
   'todos[]': new Set(['hideable', 'sortOrder']),
   'habits[]': new Set(['sortOrder']),
-  'plans[]': new Set(['planGroup', 'nowPlacement', 'laterPlacement', 'movedAt', 'contentAt', 'sortOrder']),
+  'plans[]': new Set(['readings', 'planGroup', 'nowPlacement', 'laterPlacement', 'movedAt', 'contentAt', 'sortOrder']),
+  'thoughts[]': new Set(['readings']),
   'fitnessGoal': new Set(['dailyTiers', 'dailyRateEnabled', 'dailyUnitMinutes', 'dailyUnitPoints', 'anaerobicEnabled', 'anaerobicMinMinutes', 'anaerobicPoints']),
   'pointsRules': new Set(['updatedAt', 'autoSince']),
   'settings': new Set(['peaceEndedAt', 'peacePausedRemainingMs', 'entertainmentDay', 'entertainmentUsedMs', 'entertainmentBankMs', 'entertainmentBonusMs', 'entertainmentStartedAt', 'entertainmentUnitMinutes', 'entertainmentPricePoints']),
@@ -102,12 +104,27 @@ function withTextClock<T extends Stamped & { content: string; contentAt: number 
 }
 const pickMemo = withTextClock(lww(memo, undefined, memoEffectiveTs, 'memos[]'))
 
+// Two devices may consume the same request before receiving each other's receipt.
+// Keep its first timestamp and do not let revisions decide a source text tie.
+function mergeReadings(a: ReadingRevision[] = [], b: ReadingRevision[] = []) {
+  if (!a.length && !b.length) return {}
+  return { readings: union(a, b, (l, r) =>
+    (l.at - r.at || compare(canonical(l), canonical(r))) <= 0 ? l : r).sort(newestReading) }
+}
+function source<T extends Plan | Documents['thoughts']['thoughts'][number]>(row: T): T {
+  if (!row.readings) return row
+  const copy = { ...row }
+  Reflect.deleteProperty(copy, 'readings')
+  return copy
+}
+
 // An append must never compete with an edit to the topic's draft, even on a timestamp tie.
 const pickThought = withTextClock(lww(thought))
 const pickIdea = lww(thoughtIdea)
 function mergeThoughts(a: Documents['thoughts'], b: Documents['thoughts'], now: number): Documents['thoughts'] {
   const topics = union(a.thoughts, b.thoughts, (left, right) => ({
-    ...pickThought({ ...left, ideas: [] }, { ...right, ideas: [] }),
+    ...pickThought({ ...source(left), ideas: [] }, { ...source(right), ideas: [] }),
+    ...mergeReadings(left.readings, right.readings),
     ideas: union(left.ideas, right.ideas, pickIdea),
   }))
   return { version: 1, thoughts: recent(topics, now)
@@ -122,6 +139,10 @@ const taskOrderKey = (row: Plan) => canonical({ parentId: row.parentId, stage: r
 // Independent location clocks keep an unrelated edit (e.g. checking a task)
 // from rolling back a drag on another device.
 function pickPlan(a: Plan, b: Plan) {
+  if (a.readings || b.readings) return { ...pickPlanSource(source(a), source(b)), ...mergeReadings(a.readings, b.readings) }
+  return pickPlanSource(a, b)
+}
+function pickPlanSource(a: Plan, b: Plan) {
   if (![a, b].some(p => p.nowPlacement || p.laterPlacement || p.movedAt !== undefined)) return legacyPlan(a, b)
   const winner = choose(a, b, contentTime(a) - contentTime(b) || tombstoneOrder(a, b),
     p => plan(p, undefined, true), 'plans[]')

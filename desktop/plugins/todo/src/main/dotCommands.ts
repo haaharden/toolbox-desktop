@@ -6,7 +6,6 @@ import { ideaTask } from '../domain/thoughtHistory'
 import { dotReceipt, journal, live, thought, thoughtIdea } from '../model'
 import type { Documents, DotReceipt, Extensions, Settings, Todo } from '../model'
 import { canonical } from './merge'
-import { revoke } from './rewards'
 import { remove } from './rpc/helpers'
 import { saveTask } from './rpc/todoHandlers'
 import { toggleTodo } from './state'
@@ -121,16 +120,13 @@ function editTodo(p: Command, docs: Documents, settings: Settings, now: number, 
     sortOrder: old.sortOrder, doneAt: old.doneAt,
   }
   let saved: Todo
-  let ledgerIds: string[] = []
   if (old && p.action === 'todo_done') {
     const others = docs.todos.todos.filter(row => row !== old && live(row)).map(row => ({ row, updatedAt: row.updatedAt }))
-    const ledger = new Set(docs.rewards.ledger.map(row => row.id))
     saved = toggleTodo(docs, old.id, now, zone)
     // Parent completion and recurring task resets can cascade. Discard the whole draft in that case.
     if (others.some(({ row, updatedAt }) => row.updatedAt !== updatedAt)) {
       throw new DotError('该操作会同时更改其他待办，请在 Toolbox 内操作', 409)
     }
-    ledgerIds = docs.rewards.ledger.filter(row => !ledger.has(row.id)).map(row => row.id)
   } else {
     if (old?.reminder && old.reminder.repeat.kind !== 'none') throw new DotError('请在 Toolbox 内调整重复提醒', 409)
     const date = !old && p.date === undefined ? dayKey(now, zone) : dateKey(p.date)
@@ -145,7 +141,7 @@ function editTodo(p: Command, docs: Documents, settings: Settings, now: number, 
       planScope: 'day', planTarget: date, reminder: time ? { date, time, timeZone } : null,
     }, now)
   }
-  return { id: saved.id, updatedAt: saved.updatedAt, previous, ledgerIds, afterHash: hash(saved) }
+  return { id: saved.id, updatedAt: saved.updatedAt, previous, ledgerIds: [], afterHash: hash(saved) }
 }
 
 function writeRecord(p: Command, docs: Documents, settings: Settings, now: number, zone: string) {
@@ -211,7 +207,6 @@ function undo(receipt: DotReceipt, docs: Documents, settings: Settings, now: num
         const event = docs.todos.completions.find(e => e.todoId === id && e.revision === row.updatedAt)
         if (!event || event.revokedAt !== null) throw changed()
         event.revokedAt = monotonicTs(now, event.time)
-        revoke(docs.rewards, e => receipt.ledgerIds.includes(e.id), now)
       }
       row.updatedAt = monotonicTs(now, todoEffectiveTs(row))
       row.done = false

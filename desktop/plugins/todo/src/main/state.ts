@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { appendGroup } from '../core/groups'
 import { hiddenIds, personalPlans } from '../contracts/visibility'
 import { planColumn } from '../contracts/planMoves'
+import { findPlanStep, planText } from '../domain/planReading'
 import { addDays, dayKey, defaultPlanReminder, isoWeekKey, nextOccurrence, onLocalDay, scheduledTodoDay } from '../dates'
 import { effectiveHabitSection, live, plan, planDone, todo } from '../model'
 import type { Documents, Habit, Plan, Todo } from '../model'
-import { award, revokeSource, revokeTodo } from './rewards'
 import { effectiveTs, monotonicTs, todoEffectiveTs } from './timestamps'
 
 export function active<T extends { id: string; deletedAt: number | null }>(items: T[], id: string) {
@@ -17,7 +17,6 @@ export function active<T extends { id: string; deletedAt: number | null }>(items
 export function toggleTodo(docs: Documents, id: string, now: number, zone: string, permanent = false) {
   const values = docs.todos.todos.filter(live)
   const task = active(values, id)
-  const day = dayKey(now, zone)
   const stamps = new Map<Todo, number>()
   const markTodo = (value: Todo, done: boolean) => {
     // Completing the last subtask can reset it in the same transaction if its parent repeats.
@@ -28,14 +27,9 @@ export function toggleTodo(docs: Documents, id: string, now: number, zone: strin
     stamps.set(value, updatedAt)
     Object.assign(value, { done, doneAt: done ? updatedAt : null, updatedAt })
   }
-  const complete = (value: Todo) => {
-    if (!value.done) award(docs.rewards, 'todo', value, day, now)
-    markTodo(value, true)
-  }
   const reopen = (value: Todo) => {
     const event = docs.todos.completions.filter(e=>e.todoId===value.id && e.revokedAt===null).sort((a,b)=>b.revision-a.revision)[0]
     if (event) event.revokedAt=now
-    revokeTodo(docs.rewards, value.id, now)
     markTodo(value, false)
   }
   const finish = (value: Todo, stop: boolean) => {
@@ -44,7 +38,6 @@ export function toggleTodo(docs: Documents, id: string, now: number, zone: strin
     const pivot = Math.max(now, reminder?.lastFiredAt ?? reminder?.nextAt ?? 0)
     const next = !stop && reminder && reminder.repeat.kind !== 'none' ? nextOccurrence(reminder, pivot) : null
     if (next !== null && reminder) {
-      award(docs.rewards, 'todo', value, day, now)
       const { planScope, planTarget } = value
       if (planScope === 'day' || planScope === null) {
         value.planScope = 'day'
@@ -54,7 +47,6 @@ export function toggleTodo(docs: Documents, id: string, now: number, zone: strin
       markTodo(value, false)
       for (const child of children) {
         if (child.reminder) continue
-        if (!child.done) award(docs.rewards, 'todo', child, day, now)
         markTodo(child, false)
         if (child.planScope === planScope && child.planTarget === planTarget) {
           child.planScope = value.planScope
@@ -65,8 +57,8 @@ export function toggleTodo(docs: Documents, id: string, now: number, zone: strin
       if (stop && reminder && reminder.repeat.kind !== 'none') {
         value.reminder = { ...reminder, nextAt: null, repeat: { ...reminder.repeat, kind: 'none' } }
       }
-      complete(value)
-      for (const child of children) if (!child.done) complete(child)
+      markTodo(value, true)
+      for (const child of children) if (!child.done) markTodo(child, true)
     }
   }
 
@@ -81,7 +73,7 @@ export function toggleTodo(docs: Documents, id: string, now: number, zone: strin
   return task
 }
 
-export function setPlanDone(docs: Documents, id: string, done: boolean, now: number, zone: string, savedAt?: number) {
+export function setPlanDone(docs: Documents, id: string, done: boolean, now: number, _zone: string, savedAt?: number) {
   const personal = personalPlans(docs.todos.plans)
   const values = docs.todos.plans.filter(row => live(row) && personal.has(row.id) === personal.has(id))
   const item = active(values, id)
@@ -89,18 +81,9 @@ export function setPlanDone(docs: Documents, id: string, done: boolean, now: num
   const column = planColumn(docs.todos.plans, stage, personal.has(id) ? 'personal' : 'company')
   const parents = new Map(column.map(row => [row.id, row.parentId]))
   const parentOf = (row: Plan) => parents.has(row.id) ? parents.get(row.id) : row.parentId
-  const day = dayKey(now, zone)
   const markPlan = (value: Plan, done: boolean) => {
     const updatedAt = value === item && savedAt !== undefined ? savedAt : monotonicTs(now, effectiveTs(value))
     Object.assign(value, { done, doneAt: done ? updatedAt : null, status: done ? 'completed' : 'active', updatedAt })
-  }
-  const complete = (value: Plan) => {
-    if (!planDone(value)) award(docs.rewards, 'plan', value, day, now)
-    markPlan(value, true)
-  }
-  const reopen = (value: Plan) => {
-    revokeSource(docs.rewards, 'plan', value.id, day, now, zone)
-    markPlan(value, false)
   }
   const byId = new Map(values.map(value => [value.id, value]))
   if (done) {
@@ -109,48 +92,54 @@ export function setPlanDone(docs: Documents, id: string, done: boolean, now: num
       const parent = parentOf(row)
       if (parent != null) appendGroup(children, parent, row)
     }
-    // Preserve the original depth-first reward order. Already completed branches
+    // Preserve the original depth-first order. Already completed branches
     // stay untouched, including their children. No recursive calls on deep plans.
     const stack = [item]
     while (stack.length) {
       const current = stack.pop()!
       if (current !== item && planDone(current)) continue
-      complete(current)
+      markPlan(current, true)
       const rows = children.get(current.id) ?? []
       for (let i = rows.length - 1; i >= 0; i--) if (!planDone(rows[i]!)) stack.push(rows[i]!)
     }
     let ancestor = byId.get(parentOf(item) ?? '')
     while (ancestor && !planDone(ancestor) && (children.get(ancestor.id) ?? []).every(planDone)) {
-      complete(ancestor)
+      markPlan(ancestor, true)
       ancestor = byId.get(parentOf(ancestor) ?? '')
     }
   } else {
-    reopen(item)
+    markPlan(item, false)
     let ancestor = byId.get(parentOf(item) ?? '')
     while (ancestor && planDone(ancestor)) {
-      reopen(ancestor)
+      markPlan(ancestor, false)
       ancestor = byId.get(parentOf(ancestor) ?? '')
     }
   }
   return item
 }
 
-export function sendPlanToTodayTodo(data: Documents['todos'], id: string, now: number, zone: string, reminderZone: string) {
+export function sendPlanToTodayTodo(data: Documents['todos'], id: string, now: number, zone: string, reminderZone: string,
+  step?: { next: string; hidden?: Set<string> }) {
   const item = active(data.plans, id)
   const today = dayKey(now, zone)
-  const reminder = defaultPlanReminder(reminderZone, now)
-  const title = item.title.trim()
+  const reminder = step ? null : defaultPlanReminder(reminderZone, now)
+  const title = step?.next ?? item.title.trim()
   if (!title) throw new Error('规划标题为空')
-  // Matching titles must not move a regular task into a private branch or reveal a hidden match.
+  const visible = step?.hidden ? { ...item, readings: undefined } : item
+  if (step && (planDone(item) || item.status === 'archived' || title !== planText(visible).next)) {
+    throw new Error('规划已变更，请查看最新的下一步')
+  }
+  // Legacy title-based sends keep their original semantics. Reading actions
+  // only reuse a linked step and do not schedule a reminder.
   const hidden = hiddenIds(data)
   const personal = hidden.plans.has(id)
-  const existing = data.todos.find(value => {
+  const existing = step ? findPlanStep(data.todos.filter(row => !step.hidden?.has(row.id)), visible, title, today, zone) : data.todos.find(value => {
     if (!live(value) || value.done || hidden.todos.has(value.id) !== personal || value.text.trim().toLowerCase() !== title.toLowerCase()) return false
     const scheduled = scheduledTodoDay(value, zone)
     return scheduled !== null && scheduled <= today
   })
   if (existing) {
-    if (existing.planId === null) {
+    if (!step && existing.planId === null) {
       existing.planId = item.id
       existing.updatedAt = monotonicTs(now, todoEffectiveTs(existing))
     }
@@ -184,15 +173,13 @@ export function postpone(data: Documents['todos'], ids: string[], now: number, z
   }
 }
 
-export function checkHabit(docs: Documents, id: string, day: string, now: number, zone?: string) {
+export function checkHabit(docs: Documents, id: string, day: string, now: number, _zone?: string) {
   const value = active(docs.todos.habits, id)
   const stamp = monotonicTs(now, Math.max(effectiveTs(value), value.checkUpdatedAt[day] ?? 0))
   if (value.completedDates.includes(day)) {
     value.completedDates = value.completedDates.filter(key => key !== day)
-    revokeSource(docs.rewards, 'habit', id, day, now, zone)
   } else {
     value.completedDates = [...value.completedDates, day].sort()
-    award(docs.rewards, 'habit', value, day, now, zone)
   }
   value.checkUpdatedAt[day] = stamp
 }

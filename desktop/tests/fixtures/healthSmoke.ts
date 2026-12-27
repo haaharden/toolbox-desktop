@@ -81,13 +81,25 @@ export async function healthSmoke() {
   await todoRpc('saveReflectionTopic', { name: '明日一句', prompt: '明天最想做好的一件事', points: 3 })
   await todoRpc('saveDailyCheckin', { dateKey: peerDay, breathSeverity: 0, aerobicMinutes: 60, strengthDone: true, complete: true })
 
-  await mainJS('document.querySelector("[data-domain=more]").click()')
   await until(() => mainJS('!!document.querySelector("[data-domain=reflections]")'), 'reflection tool')
   await mainJS('document.querySelector("[data-domain=reflections]").click()')
   await until(() => mainJS('!!document.querySelector("details:not([open]) > [data-reflection-options]")'), 'optional check-in folded')
   assert(await mainJS('!!document.querySelector("[data-reflection-reminder=off]")'))
   assert(await mainJS('!document.querySelector("[data-snooze-reflection],[data-reflection-total]")'))
+  await mainJS('document.querySelector("[data-timepicker-trigger=reflectionReminderTime]").click()')
+  await until(() => mainJS('!!document.querySelector("[data-timepicker-popover=reflectionReminderTime] [data-quick-time]")'), 'optional reminder times')
+  await mainJS(`document.querySelector('[data-timepicker-popover=reflectionReminderTime] [data-quick-time="23:00"]').click()`)
+  await until(() => mainJS(`!!document.querySelector('[data-reflection-reminder="23:00"] button:enabled')`), 'reminder enabled explicitly')
+  assert.equal((await snapshot()).docs.journals.reflectionReminderTime, '23:00')
+  await mainJS('document.querySelector("[data-timepicker-trigger=reflectionReminderTime]").click()')
+  await until(() => mainJS('!!document.querySelector("[data-timepicker-popover=reflectionReminderTime]")'), 'clear reminder')
+  await mainJS(`[...document.querySelectorAll('[data-timepicker-popover=reflectionReminderTime] button')].find(button => button.textContent.trim() === '清除').click()`)
+  await until(() => mainJS('!!document.querySelector("[data-reflection-reminder=off] button:enabled")'), 'reminder disabled')
+  assert.equal((await snapshot()).docs.journals.reflectionReminderTime, null)
   assert.doesNotMatch(await mainJS<string>('document.querySelector("[data-reflections-view]").innerText'), /今日复盘|明日一句|完成今日反思/)
+  assert(await mainJS('!document.querySelector("[data-complete-reflection],[data-daily-thought],textarea[aria-label=写随记]")'))
+  await mainJS('document.querySelector("[data-new-note]").click()')
+  await until(() => mainJS('!!document.querySelector("textarea[aria-label=写随记]")'), 'optional note editor')
   await mainJS(`(() => {
     const field = document.querySelector('textarea[aria-label="写随记"]')
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, '今天去了图书馆。')
@@ -99,6 +111,27 @@ export async function healthSmoke() {
   const journal = (await snapshot()).docs.journals
   assert(journal.entries.some(row => row.dateKey === today && row.topicId === null && row.content === '今天去了图书馆。'))
   assert(!journal.dailyCheckins.some(row => row.dateKey === today), 'a free note does not fill out a check-in')
+  await mainJS('document.querySelector("[data-edit-note]").click()')
+  await until(() => mainJS('!!document.querySelector("textarea[aria-label=随记正文]")'), 'edit journal in place')
+  await mainJS(`(() => {
+    const field = document.querySelector('textarea[aria-label=随记正文]')
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, '今天去了图书馆，借了一本书。')
+    field.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
+  })()`)
+  await mainJS('document.querySelector("[data-update-note]").click()')
+  await until(() => mainJS('document.querySelector("[data-journal-entry]")?.innerText.includes("借了一本书")'), 'journal edit saved')
+  const revised = (await snapshot()).docs.journals
+  assert.equal(revised.entries.length, journal.entries.length)
+  assert.equal(revised.entries.find(row => row.id === journal.entries[0]!.id)?.content, '今天去了图书馆，借了一本书。')
+  assert(!revised.dailyCheckins.some(row => row.dateKey === today))
+  const adapter = host.manager.adapters().find(row => row.id === 'habits')!
+  const beforeDot = await adapter.snapshot() as { journals: Snapshot['docs']['journals'] }
+  const withDot = structuredClone(beforeDot)
+  withDot.journals.entries.push({ ...revised.entries[0]!, id: 'dot:reading', title: '读书随记', content: '这本书值得再读一遍。' })
+  await adapter.apply(beforeDot, withDot, () => {})
+  await until(() => mainJS('document.querySelector("[data-journal-entry]")?.dataset.author === "dot"'), 'Dot entry leads the day')
+  assert(await mainJS('document.querySelector("[data-journal-entry][data-author=dot]").innerText.includes("这本书值得再读一遍")'))
+  assert(await mainJS('document.querySelector("[data-journal-entry][data-author=self]").innerText.includes("借了一本书")'))
   await screenshot('reflection-note-dark')
   await mainJS('document.querySelector("[data-reflection-options]").click()')
   await until(() => mainJS('!!document.querySelector("[data-weekly-total]")'), 'reflection weekly total')
@@ -112,16 +145,9 @@ export async function healthSmoke() {
   assert.equal(await mainJS('document.querySelector("[data-strength-status]").dataset.strengthStatus'), 'unfilled')
   assert.equal(await mainJS('document.querySelector("[data-reflection-status]").dataset.reflectionStatus'), 'pending')
 
-  // Completion footer MUST sit below all fixed reflection topics.
-  const layoutOrder = await mainJS<{ footerTop: number; lastTopicBottom: number }>(`(() => {
-    const topics = [...document.querySelectorAll('[data-reflection-topic]')];
-    const footer = document.querySelector('[data-today-reflection-footer]');
-    return {
-      lastTopicBottom: topics.at(-1)?.getBoundingClientRect().bottom ?? -1,
-      footerTop: footer?.getBoundingClientRect().top ?? -1,
-    };
-  })()`)
-  assert(layoutOrder.lastTopicBottom > 0 && layoutOrder.footerTop >= layoutOrder.lastTopicBottom - 1, JSON.stringify(layoutOrder))
+  // Optional health tracking and old topic editors open independently.
+  assert(await mainJS('!!document.querySelector("details:not([open]) > [data-legacy-options]")'))
+  assert.doesNotMatch(await mainJS<string>('document.querySelector("[data-reflections-view]").innerText'), /今日复盘|明日一句|完成今日反思/)
 
   // Select breath=0 ("无") -> clearly distinct from unfilled
   await mainJS('document.querySelector("[data-breath-level=\\"0\\"]").click()')
@@ -154,26 +180,38 @@ export async function healthSmoke() {
   const totalNote = await mainJS<string>('document.querySelector("[data-weekly-total-note]").textContent')
   assert(totalNote.includes('已达标') && !totalNote.includes('还差') && !totalNote.includes('-'), totalNote)
 
-  // Topics are optional. One click saves the health data even with zero answers.
-  await mainJS('document.querySelector("[data-complete-reflection]").click()')
-  await until(() => mainJS('!!document.querySelector("[data-reflection-status=completed]")'), 'check-in completed with no topics answered')
-  assert(await mainJS('!document.querySelector("[data-reflection-unanswered-hint],[data-complete-skip-topics]")'))
+  // Health data saves independently, without an artificial completion event.
+  await mainJS('document.querySelector("[data-save-health]").click()')
+  await until(async () => (await snapshot()).docs.journals.dailyCheckins.some(c => c.dateKey === today &&
+    c.exerciseItems === '深蹲、篮球' && c.anaerobicMinutes === 25 && c.aerobicMinutes === 90), 'health saved without answering questions')
+  assert(await mainJS('!document.querySelector("[data-reflection-unanswered-hint],[data-complete-skip-topics],[data-complete-reflection]")'))
   const beforeTopic = (await snapshot()).docs.journals
   assert(!beforeTopic.entries.some(row => row.dateKey === today && row.topicId !== null))
-  assert(beforeTopic.dailyCheckins.some(c => c.dateKey === today && c.completedAt !== null && c.aerobicMinutes === 90 && c.anaerobicMinutes === 25))
+  assert(beforeTopic.dailyCheckins.some(c => c.dateKey === today && c.completedAt === null && c.aerobicMinutes === 90 && c.anaerobicMinutes === 25))
   await screenshot('reflections-optional-topics-dark')
 
-  // Editing a topic after completion must still flush its unblurred text.
-  await until(() => mainJS('!!document.querySelector("[data-complete-reflection]:enabled")'), 'edit completed check-in')
+  // An old device may send a completed check-in. Editing a topic must preserve it.
+  await todoRpc('saveDailyCheckin', { dateKey: today, complete: true })
+  await until(() => mainJS('!!document.querySelector("[data-reflection-status=completed]")'), 'legacy completed check-in')
+  await mainJS('document.querySelector("[data-legacy-options]").click()')
+  await until(() => mainJS('!!document.querySelector("[data-save-legacy]:enabled")'), 'edit old topics')
+  const layout = await mainJS<{ saveTop: number; lastBottom: number }>(`(() => {
+    const topics = [...document.querySelectorAll('[data-reflection-topic]')];
+    return {
+      lastBottom: topics.at(-1)?.getBoundingClientRect().bottom ?? -1,
+      saveTop: document.querySelector('[data-save-legacy]')?.getBoundingClientRect().top ?? -1,
+    };
+  })()`)
+  assert(layout.lastBottom > 0 && layout.saveTop >= layout.lastBottom - 1, JSON.stringify(layout))
   await mainJS(`(() => {
     const field = document.querySelector('[data-reflection-topic=${JSON.stringify(topic1.id)}] textarea');
     field.focus();
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, '好');
     field.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
   })()`)
-  await mainJS('document.querySelector("[data-complete-reflection]").click()')
+  await mainJS('document.querySelector("[data-save-legacy]").click()')
   await until(async () => (await snapshot()).docs.journals.entries.some(e => e.topicId === topic1.id && e.content.includes('好')), 'topic saved')
-  await until(() => mainJS('!!document.querySelector("[data-complete-reflection]:enabled")'), 'topic and check-in saved')
+  await until(() => mainJS('!!document.querySelector("[data-save-legacy]:enabled")'), 'topic and check-in saved')
   const afterComplete = await snapshot()
   const todayRec = afterComplete.docs.journals.dailyCheckins.find(c => c.dateKey === today)
   const savedTopic1 = afterComplete.docs.journals.entries.find(e => e.dateKey === today && e.topicId === topic1.id && e.deletedAt === null)
@@ -196,31 +234,34 @@ export async function healthSmoke() {
 
   await writingSmoke(host.manager, today, peerDay, topic1.id, todoRpc, mainJS, until, screenshot)
 
-  // Keep capture within reach at narrow widths, even when many topics exist.
-  await mainJS('document.querySelector("[data-thought-tab=ideas]").click()')
-  await todoRpc('saveMemo', { content: '这条问题要放到哪个主题？' })
+  // A short note can be read directly. Expanding it is optional and keeps its source.
+  await mainJS('document.querySelector("[data-thought-done]").click()')
+  const memo = await todoRpc<{ id: string }>('saveMemo', { content: '这条随记还需要继续想吗？' })
   await mainJS('window.toolboxHost.updateSettings({ theme: "light" })')
   main.setSize(560, 760)
-  await until(() => mainJS(`document.querySelector('[aria-label="切换思考主题"]')?.offsetWidth > 0`), 'compact topic picker')
+  await until(() => mainJS('document.querySelector("[data-thought-directory]")?.offsetWidth > 0'), 'compact reading view')
   await painted()
   await assertNoOverflow()
   await screenshot('thought-ideas-narrow')
-  await mainJS('document.querySelector("[data-question-id] [data-select-trigger]").click()')
-  await until(() => mainJS('!!document.querySelector("[data-select-popover] [role=option]")'), 'topic destinations')
-  await mainJS('document.querySelector("[data-select-popover] [role=option]").click()')
-  await until(() => mainJS('document.querySelectorAll("[data-thought-idea]").length === 2'), 'question captured in selected topic')
-  assert((await snapshot()).docs.todos.memos.some(row => row.archived && row.content === '这条问题要放到哪个主题？'))
+  await mainJS('document.querySelector("[data-thought-directory]").click()')
+  await until(() => mainJS('document.querySelector("[data-thought-row=memo]")?.offsetWidth > 0 && document.querySelector("[data-thought-row=thought]")?.offsetWidth > 0'), 'single compact list')
+  await assertNoOverflow()
+  await mainJS('document.querySelector("[data-thought-row=memo]").click()')
+  await until(() => mainJS('document.querySelector("[data-memo-detail]")?.innerText.includes("这条随记还需要继续想吗")'), 'read original memo')
+  assert((await snapshot()).docs.todos.memos.some(row => !row.archived && row.id === memo.id))
+  await mainJS('document.querySelector("[data-memo-expand]").click()')
+  await until(() => mainJS('document.querySelector("[data-thought-detail] h1")?.innerText.includes("这条随记还需要继续想吗") && !!document.querySelector("[data-thought-idea] [data-idea-task=create]")'), 'optional short note expansion')
+  assert((await snapshot()).docs.todos.memos.some(row => row.id === memo.id && row.archived && row.content === '这条随记还需要继续想吗？'))
   main.setSize(1280, 760)
   await mainJS('window.toolboxHost.updateSettings({ theme: "dark" })')
 
   // Work mode hides home weekly hint and reflections; sedentary auto-card is removed
   await todoRpc('configure', { tasksFolded: true })
-  await until(() => mainJS('!!document.querySelector("[data-mode=work][aria-checked=true]")'), 'work mode')
-  await mainJS('document.querySelector("[data-domain=more]").click()')
+  await until(() => mainJS('!!document.querySelector("[data-privacy-toggle][aria-pressed=true]")'), 'privacy mode')
   await until(() => mainJS('!!document.querySelector("[data-domain=focus]")'), 'focus tool')
   assert(await mainJS('!document.querySelector("[data-domain=reflections],[data-domain=thinking]")'))
   await mainJS('document.querySelector("[data-domain=focus]").click()')
-  await until(() => mainJS('!!document.querySelector("[data-focus-view]")'), 'focus view visible in work mode')
+  await until(() => mainJS('!!document.querySelector("[data-focus-view]")'), 'focus view visible in privacy mode')
   assert.equal(await mainJS('!!document.querySelector("[data-sedentary-card]")'), false)
   assert.equal((await snapshot()).docs.journals.dailyCheckins.length, 0)
   assert.deepEqual((await snapshot()).docs.journals.entries, [])

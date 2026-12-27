@@ -193,6 +193,8 @@ export interface DotCloudReceipt {
 export interface DotBatch { data: unknown; receipts: DotCloudReceipt[] }
 export interface CloudAdapter {
   dotEnabled?(): boolean
+  /** Refresh these details on upgrade / first opt-in, even when business data is unchanged. */
+  dotDetailKeys?: readonly string[]
   receiveDot?(data: unknown, text: string, known: ReadonlySet<string>): DotBatch
   details?(data: unknown): {path:string[]; key:string; title:string; content:string}[]
   id: string

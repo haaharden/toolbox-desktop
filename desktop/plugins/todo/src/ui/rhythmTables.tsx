@@ -5,7 +5,7 @@ import { effectiveHabitSection, live } from '../model'
 import type { Habit, HabitSection } from '../model'
 import { DragGrip, DropLine, sortByOrder, useSortableList } from './dnd'
 import { Icon } from './icons'
-import { muted, PointBadge, reveal, weekdayLabels } from './shared'
+import { muted, reveal, weekdayLabels } from './shared'
 import type { Call, ViewProps } from './shared'
 
 export type RhythmKind = HabitSection
@@ -157,7 +157,6 @@ function InlineReminderPill({ habit, call, onOpenChange }: {
 export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & { kind: RhythmKind }) {
   const [title, setTitle] = useState('')
   const [time, setTime] = useState(kind === 'habit' ? '09:00' : kind === 'week' ? '20:00' : '10:00')
-  const [points, setPoints] = useState(kind === 'habit' ? '5' : kind === 'week' ? '15' : '20')
   const [strongAlert, setStrongAlert] = useState(false)
   const [habitMode, setHabitMode] = useState<'daily' | 'weeklyCount' | 'weekdays'>('daily')
   const [weeklyTarget, setWeeklyTarget] = useState(3)
@@ -229,8 +228,6 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
   async function submitNew() {
     const clean = title.trim()
     if (!clean || adding) return
-    const pts = Number.parseInt(points, 10)
-    const rewardPoints = Number.isSafeInteger(pts) ? pts : 0
     const frequencyKind: Habit['frequencyKind'] = kind === 'habit'
       ? habitMode
       : kind === 'week' ? 'weekdays' : 'monthly'
@@ -249,7 +246,6 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
         weeklyTarget: frequencyKind === 'weeklyCount' ? weeklyTarget : 3,
         reminderTime: time || null,
         strongAlert: Boolean(time) && strongAlert,
-        rewardPoints,
       })
       setTitle('')
       toast?.(time ? '已加入并开启到点提醒' : '已加入')
@@ -280,11 +276,6 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           <TimePicker compact name={'newRhythmTime:' + kind} value={time} onChange={setTime} clearable
             quickTimes={QUICK_TIMES} suggestedTime="20:00" placeholder="提醒时间" />
-          {!!state.docs.rewards.pointsRules?.autoSince && <label title="不挪入今日待办，完成后计分。" className="inline-flex h-[32px] items-center gap-1 rounded-[8px] border border-solid border-[var(--tb-border)] bg-[var(--tb-surface-subtle)] px-2 text-[12px] text-[var(--tb-muted)]">
-            <span>积分</span>
-            <input type="number" value={points} onChange={e => setPoints(e.currentTarget.value)} aria-label="完成加分" title="不挪入今日待办，完成后计分。"
-              className="w-11 border-0 bg-transparent text-right font-[inherit] text-[12px] font-medium tabular-nums text-[var(--tb-text)] outline-none" />
-          </label>}
           {time && <button type="button" aria-pressed={strongAlert} onClick={() => setStrongAlert(v => !v)}
             className={'inline-flex h-[32px] cursor-pointer items-center gap-1 rounded-[8px] border border-solid px-2 font-[inherit] text-[11.5px] transition-colors ' +
               (strongAlert
@@ -443,7 +434,6 @@ export function RhythmTableView({ kind, state, call, open, toast }: ViewProps & 
             <div className="grid min-w-[180px] flex-1 gap-1.5">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="min-w-0 font-medium text-[14px] text-[var(--tb-text)] [overflow-wrap:anywhere]">{habit.name}</span>
-                {!!state.docs.rewards.pointsRules?.autoSince && <PointBadge points={habit.rewardPoints} />}
                 {(kind === 'week' || kind === 'month') && (
                   <button type="button" onClick={() => toggleRepeat(habit)} title="点击切换是否重复"
                     className={'inline-flex h-5 cursor-pointer items-center gap-1 rounded-full border border-solid px-2 font-[inherit] text-[10.5px] transition-colors ' +

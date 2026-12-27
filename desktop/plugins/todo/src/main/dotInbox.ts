@@ -1,6 +1,6 @@
 import type { DotCloudReceipt } from '@toolbox/sdk'
 import { dayKey, isClockTime, isDateKey, wallToEpoch } from '../dates'
-import { DEFAULT_ZONE, journal, live, reminder, thought, thoughtIdea, todo } from '../model'
+import { DEFAULT_ZONE, journal, live, plan, readingRevision, readingVersion, reminder, thought, thoughtIdea, todo } from '../model'
 import type { Documents, Extensions, Todo } from '../model'
 import { monotonicTs, todoEffectiveTs } from './timestamps'
 
@@ -12,6 +12,10 @@ const fields = {
   todo_reschedule: ['id', 'expected', 'date', 'time'],
   thought_create: ['title', 'content', 'todoId'],
   thought_append: ['id', 'content', 'todoId'],
+  plan_create: ['title', 'summary', 'detail', 'next', 'links'],
+  plan_update: ['id', 'expected', 'summary', 'detail', 'next', 'links'],
+  thought_update: ['id', 'expected', 'summary', 'detail', 'next', 'links'],
+  reading_restore: ['kind', 'id', 'expected', 'revision'],
   reflection_add: ['title', 'content', 'date'],
 }
 type Command = Extensions & { action: keyof typeof fields; requestId: string }
@@ -53,6 +57,8 @@ function index(docs: Documents) {
     parents: new Set(docs.todos.todos.filter(live).map(t => t.parentId)),
     events: new Set(docs.todos.completions.map(e => e.id)),
     thoughts: new Map(docs.thoughts.thoughts.map(t => [t.id, t])),
+    plans: new Map(docs.todos.plans.map(t => [t.id, t])),
+    revisionIds: new Set([...docs.todos.plans, ...docs.thoughts.thoughts].flatMap(t => t.readings?.map(r => r.id) ?? [])),
     entries: new Set(docs.journals.entries.map(e => e.id)),
   }
 }
@@ -61,6 +67,64 @@ function target(todos: Draft['todos'], value: unknown) {
   const row = todos.get(text(value))
   if (!row || !live(row)) throw new Rejection('conflict')
   return row
+}
+
+function optionalText(value: unknown, max: number) {
+  if (value === undefined || value === '') return ''
+  return text(value, max)
+}
+function writeReading(p: Command, draft: Draft, now: number): Result {
+  const create = p.action === 'plan_create'
+  const restore = p.action === 'reading_restore'
+  const kind = restore ? p.kind : p.action === 'thought_update' ? 'thought' : 'plan'
+  if (kind !== 'plan' && kind !== 'thought') throw new Rejection('invalid')
+  const id = create ? 'dot-plan:' + p.requestId : text(p.id)
+  if (draft.revisionIds.has(p.requestId) || (create && draft.plans.has(id))) throw new Rejection('conflict')
+  const created = create ? plan({ id, title: text(p.title, 200), createdAt: now, stage: 'now', planGroup: 'personal' }) : undefined
+  const row = created ?? (kind === 'plan' ? draft.plans : draft.thoughts).get(id)
+  if (!row || !live(row)) throw new Rejection('conflict')
+  const version = readingVersion(row)
+  if (!create) {
+    if (typeof p.expected !== 'number' || !Number.isSafeInteger(p.expected) || p.expected < 0 ||
+        p.expected >= Number.MAX_SAFE_INTEGER) throw new Rejection('invalid')
+    if (p.expected !== version) throw new Rejection('conflict')
+  }
+  const at = create ? now : monotonicTs(now, version)
+  let links = row.readings?.[0]?.links ?? []
+  if (p.links !== undefined) {
+    if (!Array.isArray(p.links) || p.links.length > 30) throw new Rejection('invalid')
+    links = p.links.map(value => text(value))
+    if (new Set(links).size !== links.length) throw new Rejection('invalid')
+    for (const key of links) target(draft.todos, key)
+  }
+  const restoreOf = restore ? text(p.revision) : null
+  const source = restoreOf ? row.readings?.find(r => r.id === restoreOf) : undefined
+  if (restore && !source && restoreOf !== '@original') throw new Rejection('conflict')
+  const revision = readingRevision({
+    id: p.requestId, at, restoreOf, links: source?.links ?? links,
+    summary: restore ? source?.summary ?? '' : text(p.summary, 1000),
+    detail: restore ? source?.detail ?? '' : optionalText(p.detail, 12_000),
+    next: restore ? source?.next ?? '' : optionalText(p.next, 1000),
+  })
+  row.readings = [revision, ...row.readings ?? []]
+  draft.revisionIds.add(p.requestId)
+  if (created) {
+    draft.plans.set(id, created)
+    draft.docs.todos.plans.push(created)
+  }
+  return { id }
+}
+
+export function editReading(docs: Documents, now: number, params: Extensions, requestId: string, restore: boolean) {
+  const { kind, id, expected, revision, summary, detail, next } = params
+  if (kind !== 'plan' && kind !== 'thought') throw Error('未知的记录类型')
+  try {
+    return writeReading(restore ? { action: 'reading_restore', kind, id, expected, requestId, revision }
+      : { action: kind === 'plan' ? 'plan_update' : 'thought_update', id, expected, requestId, summary, detail, next }, index(docs), now)
+  } catch (e) {
+    if (!(e instanceof Rejection)) throw e
+    throw Error(e.code === 'conflict' ? '内容已变更，请保留修改并查看最新版本' : '请检查摘要、正文和下一步的内容或长度')
+  }
 }
 
 // Validate each command completely before mutating the merged projection.
@@ -72,6 +136,8 @@ function apply(p: Command, draft: Draft, now: number): Result {
   }
   const { docs, todos, thoughts } = draft
   switch (p.action) {
+    case 'plan_create': case 'plan_update': case 'thought_update': case 'reading_restore':
+      return writeReading(p, draft, now)
     case 'todo_add': {
       const id = 'dot-task:' + p.requestId
       if (todos.has(id)) throw new Rejection('conflict')

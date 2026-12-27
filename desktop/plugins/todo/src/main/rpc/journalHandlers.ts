@@ -1,9 +1,8 @@
 import { DAILY_THOUGHT_DEFAULT_TITLE, dailyThoughtAnswers, todayThoughtProgress } from '../../contracts/dailyThought'
 import { dayKey } from '../../dates'
-import { boolean, effectiveFitnessGoal, enumOf, integer, journal, live, reflectionTopic, string, thought, thoughtIdea } from '../../model'
-import { saveDailyCheckin, saveDailyThought, saveReflection, settleDailyReflectionPoints } from '../reflections'
+import { boolean, enumOf, integer, journal, live, reflectionTopic, string, thought, thoughtIdea } from '../../model'
+import { saveDailyCheckin, saveDailyThought, saveReflection } from '../reflections'
 import type { DailyCheckinPatch } from '../reflections'
-import { awardDailyExercisePoints, awardPointRule, pointSourceKey, settleFitnessWeeks } from '../rewards'
 import type { JournalPort } from '../servicePorts'
 import { active } from '../state'
 import { args, changeThinking, checkRevision, dateKey, fields, id, normalizeText, optional, remove, required, save } from './helpers'
@@ -19,17 +18,12 @@ export function journalHandlers(service: JournalPort) {
       if (!existing && p.firstIdea !== undefined && string(p.firstIdea, '第一条想法').trim()) {
         save(saved.ideas, { content: required(p.firstIdea, '第一条想法') }, thoughtIdea, now)
       }
-      const today = dayKey(now, service.zone)
-      saveDailyThought(docs, today, 'yes', now, todayThoughtProgress(docs, today, service.zone).summary, service.zone)
       return saved
     }),
     saveThoughtIdea: (value: unknown) => changeThinking(service, (docs, now) => {
       const p = args(value), topic = active(docs.thoughts.thoughts, string(p.thoughtId, '主题 ID'))
       if (p.id !== undefined) checkRevision(active(topic.ideas, id(p)), p.expected)
-      const saved = save(topic.ideas, { ...fields(p, ['id']), content: required(p.content, '想法') }, thoughtIdea, now)
-      const today = dayKey(now, service.zone)
-      saveDailyThought(docs, today, 'yes', now, todayThoughtProgress(docs, today, service.zone).summary, service.zone)
-      return saved
+      return save(topic.ideas, { ...fields(p, ['id']), content: required(p.content, '想法') }, thoughtIdea, now)
     }),
     deleteThoughtIdea: (value: unknown) => changeThinking(service, (docs, now) => {
       const p = args(value), topic = active(docs.thoughts.thoughts, string(p.thoughtId, '主题 ID'))
@@ -45,6 +39,7 @@ export function journalHandlers(service: JournalPort) {
     saveJournal: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value), entries = docs.journals.entries
       const byId = typeof p.id === 'string' ? active(entries, p.id) : undefined
+      if (byId) checkRevision(byId, p.expected)
       const date = dateKey(p.dateKey ?? byId?.dateKey ?? dayKey(now, service.zone))
       const existing = byId ?? (p.upsertByDate === true
         ? entries.find(entry => live(entry) && entry.topicId === null && entry.dateKey === date && !entry.id.startsWith('daily-thought:') && !entry.id.startsWith('dot:'))
@@ -52,15 +47,13 @@ export function journalHandlers(service: JournalPort) {
       const content = normalizeText(string(p.content ?? existing?.content ?? ''))
       const patch = fields(p, ['title', 'mood', 'energyLevel', 'tomorrowOneThing'])
       if (Object.hasOwn(patch, 'title')) patch.title = optional(patch.title, '标题')
-      const saved = save(entries, { ...patch, id: existing?.id, content, dateKey: date }, itemValue => {
+      return save(entries, { ...patch, id: existing?.id, content, dateKey: date }, itemValue => {
         const entry = journal(itemValue)
         if (!entry.content.trim() && !entry.title.trim() && !entry.mood && entry.energyLevel === null && !entry.tomorrowOneThing.trim()) {
           throw new Error('请填写至少一项日记内容')
         }
         return entry
       }, now)
-      if (saved.tomorrowOneThing.trim()) awardPointRule(docs.rewards, 'tomorrowPlan', pointSourceKey.tomorrowPlan(date), date, now, '做出明天计划', saved.tomorrowOneThing, service.zone)
-      return saved
     }),
     deleteJournal: (value: unknown) => service.change((docs, _settings, now) => remove(active(docs.journals.entries, id(args(value))), now)),
     saveReflectionTopic: (value: unknown) => service.change((docs, _settings, now) => {
@@ -82,7 +75,7 @@ export function journalHandlers(service: JournalPort) {
       const existing = docs.journals.entries.find(row => live(row) && row.dateKey === date && row.topicId === topic.id)
       return existing?.content.trim() ? existing : saveReflection(docs, topic, date, '今日已复盘', now, service.zone)
     }),
-    saveDailyCheckin: (value: unknown) => service.change((docs, settings, now) => {
+    saveDailyCheckin: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
       const date = dateKey(p.dateKey ?? dayKey(now, service.zone))
       const patch: DailyCheckinPatch = {}
@@ -125,22 +118,7 @@ export function journalHandlers(service: JournalPort) {
           saveReflection(docs, topic, date, normalizeText(string(item.content, '正文')), now, service.zone)
         }
       }
-      const saved = saveDailyCheckin(docs, date, patch, now)
-      if (saved.completedAt !== null) {
-        settleDailyReflectionPoints(docs, date, now, service.zone)
-      }
-      const totalExerciseMinutes = (saved.aerobicMinutes ?? 0) + (saved.anaerobicMinutes ?? 0)
-      const currentGoal = effectiveFitnessGoal(docs.rewards)
-      if (!currentGoal.weeklyRewardEnabled && (totalExerciseMinutes > 0 || (saved.anaerobicMinutes ?? 0) > 0)) {
-        awardDailyExercisePoints(docs.rewards, date, totalExerciseMinutes, saved.anaerobicMinutes ?? 0, currentGoal, now, service.zone)
-      }
-      settleFitnessWeeks(docs, settings, now, service.zone)
-      if (saved.completedAt !== null && date === dayKey(now, service.zone)) {
-        settings.reflectionRemindedOn = date
-        settings.reflectionSnoozeDate = null
-        settings.reflectionSnoozeUntil = null
-      }
-      return saved
+      return saveDailyCheckin(docs, date, patch, now)
     }),
     saveDailyThought: (value: unknown) => service.change((docs, _settings, now) => {
       const p = args(value)
@@ -151,10 +129,5 @@ export function journalHandlers(service: JournalPort) {
         : required(p.question, '思考内容')
       return saveDailyThought(docs, date, answer, now, title, service.zone)
     }),
-    snoozeReflection: (value?: unknown) => {
-      const p = args(value)
-      const minutes = p.minutes === undefined ? 30 : integer(p.minutes, '延后分钟')
-      return service.snoozeReflection(minutes)
-    },
   }
 }

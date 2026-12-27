@@ -24,9 +24,6 @@ export class MealStore {
   private unwatch?: () => void
   private lastBody = ''
   onChange?: () => void
-  onMealCreated?: (meal: Meal) => Promise<void>
-  onMealDeleted?: (mealId: string) => Promise<void>
-  onMealsSynced?: (records: Meal[]) => Promise<void>
   canAttach?: (key: string) => boolean
   private cache?: JsonCache<MealData>
   constructor(
@@ -122,8 +119,6 @@ export class MealStore {
   private async edit(value: unknown, remove: boolean) {
     const input = value as Edit
     if (!input || typeof input !== 'object') throw Error('请检查餐次信息')
-    let created: Meal | undefined
-    let deletedId: string | undefined
     await this.commit(async current => {
       const old = current.records.find(r => active(r) && r.id === input.id)
       if ((remove || input.id !== undefined) && (!old || old.updatedAt !== input.updatedAt))
@@ -134,7 +129,6 @@ export class MealStore {
       }
       const updatedAt = Math.max(Date.now(), (old?.updatedAt ?? 0) + 1)
       if (remove && old) {
-        deletedId = old.id
         return data(current.records.map(r => r.id === old.id ?
           { ...r, updatedAt, deletedAt: updatedAt, hash: null } : r))
       }
@@ -172,11 +166,8 @@ export class MealStore {
       const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
       const record: Meal = { id, dateKey, mealType, capturedAt, fileStem, hash, note,
         analysis: null, updatedAt, deletedAt: null, zone }
-      created = record
       return data([...current.records, record])
     })
-    if (deletedId) await this.onMealDeleted?.(deletedId)
-    else if (created) await this.onMealCreated?.(created)
   }
 
   private async transfer(local: MealData, next: MealData, protect: boolean, files: CloudFiles) {
@@ -214,13 +205,11 @@ export class MealStore {
         return next
       },
       apply: async (before, result, check) => {
-        const saved = await this.commit(async current => {
+        return this.commit(async current => {
           check()
           if (JSON.stringify(current) !== JSON.stringify(decode(before))) throw Error('同步期间餐次已更改，请重试')
           return decode(result)
         }, check)
-        await this.onMealsSynced?.(saved.records)
-        return saved
       },
     }
   }

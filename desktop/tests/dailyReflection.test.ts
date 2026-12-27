@@ -9,7 +9,7 @@ import {
   isDailyReflectionCompleted,
   weekRangeOf,
 } from '../plugins/todo/src/contracts/dailyCheckins'
-import { dailyCheckin, decodeDocument } from '../plugins/todo/src/model'
+import { dailyCheckin, decodeDocument, defaultPointsRules } from '../plugins/todo/src/model'
 import { project, reconcile, todoScope } from '../plugins/todo/src/main/cloud'
 import { canonical, merge } from '../plugins/todo/src/main/merge'
 import { TodoService } from '../plugins/todo/src/main/service'
@@ -154,7 +154,7 @@ describe('weekly exercise progress (Mon–Sun natural week)', () => {
   })
 })
 
-describe('opt-in reflection reminders, snooze, explicit completion, privacy & sync', () => {
+describe('one opt-in reflection reminder, explicit completion, privacy & sync', () => {
   it('only reminds when configured, respects explicit off across restart and cancels on completion or sync', async () => {
     const dir = await scratch()
     let tick = Date.parse('2026-12-19T20:55:00Z')
@@ -162,7 +162,7 @@ describe('opt-in reflection reminders, snooze, explicit completion, privacy & sy
     let svc = new TodoService(host.ctx, () => tick, 'UTC')
     await svc.start()
     try {
-      await svc.rpc.savePointsRules({ autoEnabled: true })
+      await svc.change(docs => { docs.rewards.pointsRules = { ...defaultPointsRules(), autoSince: 1 } }, false, 'cloud')
       // An unset time stays disabled without changing the wire document.
       expect(svc.snapshot().docs.journals.reflectionReminderTime).toBeNull()
       expect(svc.snapshot().docs.journals.reflectionReminderUpdatedAt).toBe(0)
@@ -197,23 +197,18 @@ describe('opt-in reflection reminders, snooze, explicit completion, privacy & sy
       expect(draft).toMatchObject({ breathSeverity: 0, aerobicMinutes: 0, strengthDone: false, completedAt: null })
       expect(isDailyReflectionCompleted(svc.snapshot().docs.journals, '2026-12-19')).toBe(false)
 
-      // Snooze 30 minutes -> clears active alert & hides prompt, still pending, re-fires at 21:30!
-      await svc.rpc.snoozeReflection({ minutes: 30 })
-      expect(svc.snapshot().dueAlerts.reflection).toBeNull()
-      expect(host.getHideCount()).toBeGreaterThanOrEqual(1)
-      expect(isDailyReflectionCompleted(svc.snapshot().docs.journals, '2026-12-19')).toBe(false)
-
-      tick = Date.parse('2026-12-19T21:29:00Z')
+      // An old profile's snooze cannot trigger a second reminder or prompt.
+      expect(svc.rpc).not.toHaveProperty('snoozeReflection')
+      await svc.change((_docs, settings) => {
+        settings.reflectionSnoozeDate = '2026-12-19'
+        settings.reflectionSnoozeUntil = tick + 30 * 60_000
+      })
+      tick += 30 * 60_000
+      await svc.reminderTick()
       await svc.reminderTick()
       expect(host.ctx.notify).toHaveBeenCalledTimes(1)
-
-      tick = Date.parse('2026-12-19T21:30:00Z')
-      await svc.reminderTick()
-      await svc.reminderTick() // fires once
-      expect(host.ctx.notify).toHaveBeenCalledTimes(2)
       expect(host.shownPrompts).toHaveLength(0)
 
-      // Filling reflection topic awards points once; explicit completion cancels remaining reminder & does NOT duplicate points.
       await svc.rpc.saveReflectionEntry({ dateKey: '2026-12-19', topicId: topic.id, content: '今天的复盘内容' })
       const completed = await svc.rpc.saveDailyCheckin({
         dateKey: '2026-12-19',
@@ -238,27 +233,20 @@ describe('opt-in reflection reminders, snooze, explicit completion, privacy & sy
       expect(edited.breathSeverity).toBe(0)
       expect(edited.aerobicMinutes).toBe(60)
       expect(edited.updatedAt).toBeGreaterThan(completed.updatedAt)
-      const activeLedger = svc.snapshot().docs.rewards.ledger.filter(r => r.revokedAt === null)
-      // Reflection keeps its unified daily award while daily exercise credits
-      // cumulative per-unit points (default: every 10 min -> +5 pts).
-      expect(activeLedger).toHaveLength(3)
-      expect(activeLedger).toContainEqual(expect.objectContaining({ sourceKey: 'reflection:2026-12-19', pointsDelta: 15 }))
-      expect(activeLedger).toContainEqual(expect.objectContaining({ sourceKey: 'exercise-day:2026-12-19:rate:40', pointsDelta: 20 }))
-      expect(activeLedger).toContainEqual(expect.objectContaining({ sourceKey: 'exercise-day:2026-12-19:rate:60', pointsDelta: 10 }))
+      expect(svc.snapshot().docs.rewards.ledger).toEqual([])
 
-      // Next day (2026-12-20) at 23:45: snoozing 30 min crosses midnight -> must NOT spill to 2026-12-21!
+      // A Sunday reminder must not be followed by a second weekly report.
       tick = Date.parse('2026-12-20T23:45:00Z')
       await svc.reminderTick()
-      // Sunday weekly report is the fourth notification and is deduped below.
-      expect(host.ctx.notify).toHaveBeenCalledTimes(4)
-      await svc.rpc.snoozeReflection({ minutes: 30 })
+      expect(host.ctx.notify).toHaveBeenCalledTimes(2)
+      expect(host.ctx.notify).not.toHaveBeenCalledWith(expect.objectContaining({ title: '本周效率周报' }))
       expect(svc.snapshot().settings.reflectionSnoozeDate).toBeNull()
       expect(svc.snapshot().settings.reflectionSnoozeUntil).toBeNull()
 
       // 2026-12-21 00:20 -> no cross-day debt!
       tick = Date.parse('2026-12-21T00:20:00Z')
       await svc.reminderTick()
-      expect(host.ctx.notify).toHaveBeenCalledTimes(4)
+      expect(host.ctx.notify).toHaveBeenCalledTimes(2)
 
       // Sync completed checkin for 2026-12-21 from remote (Android) before 21:00 -> DND at 21:00!
       const adapter = todoScope('habits', svc)
@@ -277,7 +265,7 @@ describe('opt-in reflection reminders, snooze, explicit completion, privacy & sy
       await adapter.apply(localSnap, { ...localSnap, journals: remoteJournals }, () => {})
       tick = Date.parse('2026-12-21T21:05:00Z')
       await svc.reminderTick()
-      expect(host.ctx.notify).toHaveBeenCalledTimes(4)
+      expect(host.ctx.notify).toHaveBeenCalledTimes(2)
 
       // Explicitly turn off reminder -> persists null with updatedAt > 0 across restart!
       await svc.rpc.configure({ reflectionReminderTime: null })
@@ -327,7 +315,7 @@ describe('opt-in reflection reminders, snooze, explicit completion, privacy & sy
       await svc.reminderTick()
       const [first] = vi.mocked(host.ctx.notify).mock.calls[0]!
       first.onFailed?.()
-      expect(host.shownPrompts).toHaveLength(1)
+      expect(host.shownPrompts).toHaveLength(0)
       const hidden = host.getHideCount()
       const adapter = todoScope('habits', svc)
       const before = await adapter.snapshot()
@@ -336,7 +324,7 @@ describe('opt-in reflection reminders, snooze, explicit completion, privacy & sy
         id: 'daily-checkin:2026-12-19', dateKey: '2026-12-19', completedAt: now, createdAt: now, updatedAt: now,
       }))
       await adapter.apply(before, { ...before as object, journals }, () => {})
-      expect(host.getHideCount()).toBeGreaterThan(hidden)
+      expect(host.getHideCount()).toBe(hidden)
       first.onClick?.()
       expect(host.ctx.window.focusPlugin).not.toHaveBeenCalled()
       now += 86_400_000
@@ -348,7 +336,7 @@ describe('opt-in reflection reminders, snooze, explicit completion, privacy & sy
       next.onFailed?.()
       next.onClick?.()
       expect(host.ctx.window.focusPlugin).not.toHaveBeenCalled()
-      expect(host.shownPrompts).toHaveLength(1)
+      expect(host.shownPrompts).toHaveLength(0)
       for (const [keys] of vi.mocked(host.ctx.dismissNotifications!).mock.calls) {
         expect([...keys].every(key => /^reflection(:2026-12-(19|20))?$/.test(key))).toBe(true)
       }
@@ -388,15 +376,15 @@ describe('opt-in reflection reminders, snooze, explicit completion, privacy & sy
           expect(toast.key).toBe('reflection:' + dateKey)
           toast.onFailed?.()
           toast.onFailed?.()
-          expect(host.shownPrompts).toHaveLength(1)
-          await svc.rpc.snoozeReflection({ minutes: 30 })
+          expect(host.shownPrompts).toHaveLength(0)
+          expect(svc.snapshot().settings.reflectionSnoozeUntil).toBeNull()
           vi.mocked(host.ctx.dismissNotifications!).mockClear()
           for (let i = 0; i < 2; i++) {
             const before = await adapter.snapshot()
             await adapter.apply(before, reconcile('habits', before, [wire], tick), () => {})
           }
           toast.onFailed?.()
-          expect(host.shownPrompts).toHaveLength(1)
+          expect(host.shownPrompts).toHaveLength(0)
           expect(svc.snapshot().settings.reflectionSnoozeUntil).toBeNull()
           tick += 31 * 60_000
           await svc.reminderTick()
@@ -407,7 +395,7 @@ describe('opt-in reflection reminders, snooze, explicit completion, privacy & sy
         expect(isDailyReflectionCompleted(svc.snapshot().docs.journals, dateKey)).toBe(true)
         expect(svc.snapshot().dueAlerts.reflection).toBeNull()
         expect(host.ctx.dismissNotifications).toHaveBeenCalledWith(new Set(['reflection', 'reflection:' + dateKey]))
-        expect(host.getHideCount()).toBeGreaterThan(0)
+        expect(host.getHideCount()).toBe(0)
       } finally { await svc.stop() }
     }
   })

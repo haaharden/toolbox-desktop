@@ -41,9 +41,6 @@ function reflectionReminderAt(journals: Documents['journals'], settings: Setting
   if (!time) return null
   const status = reflectionStatus(journals, date)
   if (status.complete) return null
-  if (settings.reflectionSnoozeDate === date && settings.reflectionSnoozeUntil !== null) {
-    return { at: settings.reflectionSnoozeUntil, date, time, pendingCount: status.pendingCount, totalCount: status.totalCount }
-  }
   if (settings.reflectionRemindedOn === date) return null
   const at = wallToEpoch(date, time, zone)
   return at === null ? null : { at, date, time, pendingCount: status.pendingCount, totalCount: status.totalCount }

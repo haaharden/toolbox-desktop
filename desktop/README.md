@@ -1,10 +1,14 @@
 # Toolbox Next · Windows
 
-Windows 桌面端效率工具箱（Electron + React + TypeScript）。`Ctrl+Alt+T` 呼出主窗，`Ctrl+Alt+N` 快速添加待办；内置待办、规划、习惯、反思、思考、积分、饮食与餐照管理，以及 Google Drive 跨端同步。
+Windows 桌面端效率工具箱（Electron + React + TypeScript）。`Ctrl+Alt+T` 呼出主窗，`Ctrl+Alt+N` 快速添加待办。侧栏可直达待办、规划、思考、专注、回顾、文章和 SIBO，底部是 Dot 和云同步。
 
 [Dot 连接与使用](docs/dot.md) · [架构与同步](docs/architecture.md) · [数据合并契约](contract/sync-contract.md) · [Drive 协议](contract/drive/sync-contract.md)
 
-在「更多 → Dot」开启 Drive 收件箱。Dot 把待办、想法和反思写到同一账号的私有 Google 文档，任一端可独立接收。Windows 本机接口默认关闭。
+在「Dot」开启云端收件箱，完成首次同步后把使用指令交给 Dot。聊天时可让 Dot 记待办、整理规划和思考或写一条回顾。两端使用同一 Google Drive 账号，任一端都能独立接收。Windows 本机接口默认关闭。
+
+规划先看目标、最近进展和下一步，思考先看结论和理由。你可以直接校正，打开「历史」恢复旧稿或切回原文。只有你点「放到今天」才从规划创建待办。待办旁的 5 分钟会直接计入专注，不自动完成待办。
+
+需要暂时隐藏私密内容时点「隐私遮挡」，点「显示全部」恢复。升级后沿用原有过滤范围，直到你主动显示全部。在「回顾」可按需设置每日提醒、查看积分历史。新操作不再加扣分，娱乐无需计时或兑换。
 
 ## 开发与验证
 

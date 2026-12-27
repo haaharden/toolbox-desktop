@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Button, Checkbox, Dialog, FocusGlyph, formatElapsedTime, IconButton, Input } from '@toolbox/ui'
+import { Button, Checkbox, FocusGlyph, formatElapsedTime, IconButton, Input, SegmentTrack } from '@toolbox/ui'
 import { focusDays, hardLimit, lastRound, phoneStatus, running } from '../contracts/focus'
 import type { Snapshot } from '../model'
 import { Icon } from './icons'
@@ -22,16 +22,18 @@ export function useClock(liveTick: boolean) {
   return Math.max(time, Date.now())
 }
 
-type Props = { state: Snapshot; call: Call; compact?: boolean; toast?: (text: string) => void }
-export const FOCUS_MINUTE_PRESETS = [10, 25, 45, 60] as const
+type Props = { state: Snapshot; call: Call; compact?: boolean; privacyPeek?: boolean; toast?: (text: string) => void }
+const choices = [['5', '5 分钟'], ['25', '25 分钟'], ['up', '不限时'], ['custom', '自定义']] as const
+const choiceFor = (minutes: number | null) => minutes === null ? 'up' : minutes === 5 || minutes === 25 ? String(minutes) : 'custom'
+const upHint = '不限时为手动结束的正向计时。'
 
-export function FocusWidget({ state, call, compact = false }: Props) {
+export function FocusWidget({ state, call, compact = false, privacyPeek = false }: Props) {
   const { focus } = state.docs
   const { focusTracker: legacy, focusLocal: prefs, tasksFolded: work } = state.settings
-  const [open, setOpen] = useState(false)
+  const [choice, setChoice] = useState(choiceFor(prefs.lastMinutes))
   const [pending, setPending] = useState(false)
   const [restrict, setRestrict] = useState(prefs.restrict)
-  const [custom, setCustom] = useState('')
+  const [custom, setCustom] = useState(choice === 'custom' ? String(prefs.lastMinutes) : '')
   const [connected, setConnected] = useState(state.focusSync)
   const activeLegacy = legacy.runningStartedAt !== null
   const s = running(focus, Date.now())
@@ -44,8 +46,9 @@ export function FocusWidget({ state, call, compact = false }: Props) {
   const remaining = s && s.minutes !== null ? Math.max(0, Math.ceil((s.endsAt - now) / 1000)) : 0
   const startFiveRemaining = activeStartFive ? Math.max(0, Math.ceil((activeStartFive.endsAt - now) / 1000)) : 0
   const startFiveReady = activeStartFive !== null && (activeStartFive.status === 'completed' || startFiveRemaining <= 0)
-  const startFiveTodo = activeStartFive && !work
-    ? state.docs.todos.todos.find(row => row.id === activeStartFive.todoId && row.deletedAt === null)?.text ?? '当前任务'
+  const taskId = s && s.id === state.settings.taskFocus?.id ? state.settings.taskFocus.todoId : activeStartFive?.todoId
+  const task = compact && !privacyPeek && !work && taskId
+    ? state.docs.todos.todos.find(row => row.id === taskId && row.deletedAt === null)?.text
     : null
   const phone = phoneStatus(focus, now, !!connected && navigator.onLine)
   const days = useMemo(() => compact ? null : focusDays(focus, now, undefined, {
@@ -53,24 +56,23 @@ export function FocusWidget({ state, call, compact = false }: Props) {
   }), [compact, focus, now, state.today])
   const carry = legacy.runningStartedAt === null ? 0 : Math.max(0, Math.floor((now - legacy.runningStartedAt) / 1000))
   const today = legacy.todaySeconds + carry + Math.floor((days?.get(state.today)?.ms ?? 0) / 1000)
-  const month = legacy.monthSeconds + carry + Math.floor([...(days ?? [])].reduce((n, [d, row]) =>
-    n + (d.startsWith(state.today.slice(0, 7)) ? row.ms : 0), 0) / 1000)
   const last = lastRound(focus)
   const result = !s && last && last.id === prefs.lastResult?.id && now - prefs.lastResult.at < 3600_000 ? prefs.lastResult : null
-  const valid = /^\d{1,3}$/.test(custom) && +custom >= 1 && +custom <= 720
+  const minutes = choice === 'up' ? null : choice === 'custom' ? Number(custom) : Number(choice)
+  const valid = choice !== 'custom' || /^\d{1,3}$/.test(custom) && +custom >= 1 && +custom <= 720
   useEffect(() => {
-    if (compact && !open) return
+    if (compact) return
     let disposed = false
     const refresh = () => void call('focusConnected').then(ok => { if (!disposed) setConnected(ok === true) }, () => {})
     refresh()
     const interval = setInterval(refresh, s ? 5000 : 30_000)
     return () => { disposed = true; clearInterval(interval) }
-  }, [call, s?.id, open, compact])
+  }, [call, s?.id, compact])
 
   const run = (action: string, extra: object = {}) => {
     if (pending) return
     setPending(true)
-    void call('focusRound', { action, id: s?.id, opId: s?.opId, ...extra }).then(() => setOpen(false), () => {})
+    void call('focusRound', { action, id: s?.id, opId: s?.opId, ...extra }).catch(() => {})
       .finally(() => setPending(false))
   }
   const finishFive = (outcome: 'formal' | 'end' | 'cancel') => {
@@ -79,134 +81,109 @@ export function FocusWidget({ state, call, compact = false }: Props) {
     void call('finishTodoFive', { sessionId: activeStartFive.id, outcome })
       .catch(() => {}).finally(() => setPending(false))
   }
-  const begin = (minutes: number | null) => run('begin', { minutes, restrict })
-  const toggle = () => {
+  const stop = () => {
     if (activeLegacy) { void call('standaloneFocus', { action: 'stop' }).catch(() => {}); return }
-    setRestrict(prefs.restrict)
-    setCustom(prefs.lastMinutes && !FOCUS_MINUTE_PRESETS.includes(prefs.lastMinutes as typeof FOCUS_MINUTE_PRESETS[number]) ? String(prefs.lastMinutes) : '')
-    setOpen(true)
+    run('end')
   }
   const restrictHint = (connected ? '手机确认后生效，' : '未开专注同步，') + '保护满 12 小时自动解除。'
-  const label = activeLegacy ? '停止专注' : !s ? '开始专注' : rest ? '休息中' : '专注中'
-  const showMeta = s?.restrict || (!work && (today > 0 || month > 0 || Boolean(s)))
+  const active = start !== null
+  const label = rest ? '休息中' : active ? '专注中' : minutes === null ? '正向计时' : '倒计时'
+  const time = active ? formatElapsedTime(s?.minutes ? remaining : elapsed) :
+    valid ? formatElapsedTime((minutes ?? 0) * 60) : '––:––'
+  const hud = active && state.focusHudHidden && !rest &&
+    <Button tone="quiet" className={quiet} onClick={() => void call('showFocusHud').catch(() => {})}>
+      <Icon name="eye" className="size-3.5" />显示浮窗
+    </Button>
+  const endButton = <Button tone="neutral" data-focus-end disabled={pending} onClick={stop}>
+    <FocusGlyph running />{rest ? '结束休息' : '结束专注'}
+  </Button>
+  const progress = s && s.minutes !== null && <div aria-hidden="true" className="h-[3px] w-full overflow-hidden rounded-full bg-[var(--tb-surface-2)]">
+    <div className="h-full rounded-full bg-[var(--tb-warm)] transition-[width] duration-300 motion-reduce:transition-none"
+      style={{ width: Math.min(100, elapsed * 100000 / (s.endsAt - s.startedAt)) + '%' }} />
+  </div>
 
-  if (compact && start === null && !activeStartFive) return null
+  if (compact && !active && !activeStartFive) return null
   return <section data-standalone-focus data-todo-focus-compact={compact || undefined} aria-label="专注计时"
-    className={listCard + (compact ? ' relative grid gap-2 px-3 py-1.5' : ' relative grid gap-2.5 px-3.5 py-3')}>
-    {(start !== null || !activeStartFive) && <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <Button tone={start === null ? 'warm' : 'neutral'} data-focus-toggle disabled={pending}
-          aria-haspopup={activeLegacy ? undefined : 'dialog'} onClick={toggle} className="!min-h-8 !rounded-[9px] !px-3.5">
-          <FocusGlyph running={start !== null} className="size-3.5" />{label}
-          {activeLegacy && <span role="timer" className="tabular-nums">{formatElapsedTime(elapsed)}</span>}
-          {s && <span role="timer" className="text-[14.5px] font-semibold tabular-nums">{formatElapsedTime(s.minutes ? remaining : elapsed)}</span>}
-        </Button>
-        {start === null && <Button tone="neutral" disabled={pending} data-focus-break onClick={() => run('break')}>
-          休息 5 分钟
-        </Button>}
-        {start !== null && state.focusHudHidden && !rest && (
-          <Button tone="neutral" className="!min-h-7 !px-2.5 !text-[12px]" onClick={() => void call('showFocusHud').catch(() => {})}>
-            <Icon name="eye" className="size-3.5" />显示浮窗
-          </Button>
-        )}
-      </div>
-      {s && <Button tone="quiet" disabled={pending} onClick={() => run('end')} className={quiet}>
-        {rest ? '结束休息' : '结束专注'}
-      </Button>}
-    </div>}
-
-    {activeStartFive && (
-      <div data-start-five-strip className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-[9px] border border-solid border-[var(--tb-warm-border)] bg-[var(--tb-warm-surface)]/65 px-3 py-2 text-[12.5px]">
-        <div className="min-w-0 max-w-full">
-          <div className="flex items-center gap-2 font-medium text-[var(--tb-text)]">
-            <span className="truncate">{startFiveReady ? '已完成 5 分钟' : compact && startFiveTodo ? startFiveTodo : '5 分钟启动中'}</span>
-            {!startFiveReady && <span role="timer" className="font-[family-name:var(--tb-mono)] font-semibold tabular-nums text-[var(--tb-warm)]">{formatElapsedTime(startFiveRemaining)}</span>}
-          </div>
-          {startFiveTodo && (!compact || startFiveReady) && <div className="truncate text-[11.5px] text-[var(--tb-muted)]">{startFiveTodo}</div>}
+    className={listCard + (compact ? ' grid gap-2 px-3 py-2' : ' grid gap-4 px-4 py-5')}>
+    {activeStartFive &&
+      <div data-start-five-strip className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <strong>{startFiveReady ? '已完成 5 分钟' : '专注中 '}</strong>
+          {!startFiveReady && <span role="timer" className="tabular-nums">{formatElapsedTime(startFiveRemaining)}</span>}
+          {task && <p className={muted + ' truncate'}>{task}</p>}
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {startFiveReady ? (
-            <>
-              <Button tone="warm" className="!min-h-7 !px-2.5 !text-[12px]"
-                disabled={pending} onClick={() => finishFive('formal')}>
-                计入专注
-              </Button>
-              <Button tone="neutral" className="!min-h-7 !px-2.5 !text-[12px]"
-                disabled={pending} onClick={() => finishFive('end')}>
-                结束
-              </Button>
-            </>
-          ) : (
-            <Button tone="quiet" className="!min-h-7 !px-2 !text-[12px]"
-              disabled={pending} onClick={() => finishFive('cancel')}>
-              取消
-            </Button>
-          )}
-        </div>
-      </div>
-    )}
-
-    {!compact && showMeta && (
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-0.5 border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-2 text-[12px] tabular-nums text-[var(--tb-muted)]">
-        <div className="flex flex-wrap items-center gap-2">
-          {s?.restrict && <span>手机限制 · {phone}</span>}
-        </div>
-        {!work && (today > 0 || month > 0 || s) && <span>今日 {duration(today)} · 本月 {duration(month)}</span>}
-      </div>
-    )}
-
-    {s && s.minutes !== null && <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--tb-surface-2)]">
-      <div className="h-full bg-[var(--tb-warm)] transition-[width] duration-300 motion-reduce:transition-none"
-        style={{ width: Math.min(100, elapsed * 100000 / (s.endsAt - s.startedAt)) + '%' }} /></div>}
-
-    {!compact && !activeStartFive && result && last && <div data-focus-result className="grid min-w-0 gap-1 border-0 border-t border-solid border-[var(--tb-border-subtle)] pt-2">
-      <div className="flex items-center justify-between gap-1">
-        <span role="status" className={muted}>{last.kind === 'break' ? '休息已结束' :
-          '本次 ' + duration((result.at - last.startedAt) / 1000) + (work ? '' : ' · 今日 ' + duration(today))}</span>
-        <IconButton label="收起本轮结果" onClick={() => run('dismiss')}><Icon name="close" /></IconButton>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <Button disabled={pending} className={quiet} onClick={() => run('begin', { minutes: prefs.lastMinutes, restrict: prefs.restrict })}>再来一轮</Button>
-      </div>
-    </div>}
-
-    {open && <Dialog open size="sm" leading={<FocusGlyph running={!!s} className="size-4" />} title={label} onClose={() => setOpen(false)}>
-      {s ? <div className="grid gap-3 text-[13px]">
-        <div className="flex flex-wrap justify-between gap-1 tabular-nums">
-          <strong>已用 {formatElapsedTime(elapsed)}</strong>
-          <span>{s.minutes === null ? '不限时 · 正向计时' :
-            '剩余 ' + formatElapsedTime(remaining) + ' · ' + localTime.format(s.endsAt) + ' 结束'}</span>
-        </div>
-        <span className={muted}>手机娱乐限制 · {phone}</span>
-        {s.minutes === null && s.restrict && <span className={muted}>
-          {now < s.endsAt ? '本轮手机保护最晚至 ' + localDateTime.format(s.endsAt) + '，计时继续。' :
-            '正向计时继续，手机其他规则按原设置执行。'}
-        </span>}
-        {!rest && s.minutes !== null && <div className="flex flex-wrap gap-2">
-          {[5, 15, 30].map(minutes => <Button key={minutes} disabled={pending || s.endsAt + minutes * 60_000 > s.startedAt + hardLimit}
-            onClick={() => run('extend', { minutes })}>延长 {minutes} 分</Button>)}
-        </div>}
-        <Button tone="danger" data-focus-end disabled={pending} onClick={() => run('end')}>{rest ? '结束休息' : s.minutes === null ? '结束专注' : '提前结束'}</Button>
-      </div> : <div className="grid gap-3">
-        <div className="grid grid-cols-3 gap-2">
-          {[...FOCUS_MINUTE_PRESETS, null].map(m => <Button key={m ?? 'up'} data-focus-minutes={m ?? 'up'} disabled={pending}
-            title={m === null ? '不限时为手动结束的正向计时。' : undefined}
-            aria-description={m === null ? '不限时为手动结束的正向计时。' : undefined}
-            data-autofocus={m === prefs.lastMinutes ? '' : undefined} tone={m === prefs.lastMinutes ? 'warm' : 'neutral'}
-            className="!px-1.5" onClick={() => begin(m)}>{m ? m + ' 分钟' : '不限时'}</Button>)}
-        </div>
-        <form className="flex gap-2" onSubmit={e => { e.preventDefault(); if (valid) begin(+custom) }}>
-          <Input inputMode="numeric" value={custom} aria-label="自定义分钟" placeholder="自定义 1–720 分钟"
-            aria-invalid={custom !== '' && !valid} onChange={e => setCustom(e.target.value)} />
-          <Button type="submit" disabled={!valid || pending}>开始</Button>
-        </form>
-        {custom && !valid && <p role="alert" className={muted}>请输入 1 至 720 的整数分钟</p>}
-        <Checkbox checked={restrict} onChange={e => setRestrict(e.target.checked)}
-          title={restrictHint} aria-description={restrictHint}>
-          <span title={restrictHint}>同时限制手机娱乐应用</span>
-        </Checkbox>
+        {startFiveReady ? <>
+          <Button tone="warm" disabled={pending} onClick={() => finishFive('formal')}>记入历史</Button>
+          <Button tone="quiet" disabled={pending} onClick={() => finishFive('end')}>跳过</Button>
+        </> : <Button tone="neutral" disabled={pending} onClick={() => finishFive('cancel')}>结束</Button>}
       </div>}
-    </Dialog>}
-
+    {compact && active && <>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <Icon name="focus" className="size-4 text-[var(--tb-warm)]" />
+        <strong className="whitespace-nowrap text-[13px] font-medium">{label} · <span role="timer" className="tabular-nums">{time}</span></strong>
+        <span className={muted + ' min-w-0 flex-1 truncate'}>{task}</span>
+        {hud}{endButton}
+      </div>
+      {progress}
+    </>}
+    {!compact && (active || !activeStartFive) && <>
+      <div className="mx-auto grid w-full min-w-0 max-w-[30rem] justify-items-center gap-4 py-3">
+        <span className="flex items-center gap-1.5 text-[13px] font-medium text-[var(--tb-muted)]">
+          <Icon name="focus" className="size-4 text-[var(--tb-warm)]" />{label}
+        </span>
+        <span role="timer" className={'text-[clamp(34px,9cqi,64px)] font-medium leading-none tracking-[-0.03em] tabular-nums' +
+          (active ? ' text-[var(--tb-warm)]' : '')}>{time}</span>
+        {active ? <>
+          {progress}
+          {s && <div className={muted + ' text-center tabular-nums'}>
+            {s.minutes === null ? '不限时 · 正向计时' : '已用 ' + formatElapsedTime(elapsed) + ' · ' + localTime.format(s.endsAt) + ' 结束'}
+            {s.restrict && <div>手机限制 · {phone}</div>}
+            {s.minutes === null && s.restrict && now < s.endsAt &&
+              <div>本轮手机保护最晚至 {localDateTime.format(s.endsAt)}，计时继续。</div>}
+          </div>}
+          {s && !rest && s.minutes !== null && <div className="flex flex-wrap justify-center gap-1.5">
+            {[5, 15, 30].map(extra => <Button key={extra} tone="quiet" className={quiet}
+              data-focus-extend={extra} disabled={pending || s.endsAt + extra * 60_000 > s.startedAt + hardLimit}
+              onClick={() => run('extend', { minutes: extra })}>延长 {extra} 分</Button>)}
+          </div>}
+          <div className="flex flex-wrap justify-center gap-2">{endButton}{hud}</div>
+        </> : <form className="grid min-w-0 justify-items-center gap-4" onSubmit={e => {
+          e.preventDefault()
+          if (valid) run('begin', { minutes, restrict: !work && restrict })
+        }}>
+          <SegmentTrack value={choice} className="flex max-w-full flex-wrap justify-center gap-0.5 rounded-[11px] bg-[var(--tb-segment-track)] p-1">
+            {choices.map(([value, text]) =>
+              <button key={value} type="button" disabled={pending} data-focus-minutes={value}
+                aria-pressed={choice === value} onClick={() => setChoice(value)}
+                title={value === 'up' ? upHint : undefined} aria-description={value === 'up' ? upHint : undefined}
+                className="cursor-pointer rounded-[8px] border-0 bg-transparent px-2 py-1.5 font-[inherit] text-[13px] text-[var(--tb-muted)] aria-pressed:font-semibold aria-pressed:text-[var(--tb-text)] @min-[500px]/workspace:px-4">
+                {text}
+              </button>)}
+          </SegmentTrack>
+          {choice === 'custom' && <div className="grid max-w-48 gap-1">
+            <Input inputMode="numeric" value={custom} aria-label="自定义分钟" placeholder="自定义 1–720 分钟"
+              aria-invalid={custom !== '' && !valid} onChange={e => setCustom(e.target.value)} />
+            {custom && !valid && <p role="alert" className={muted}>请输入 1 至 720 的整数分钟</p>}
+          </div>}
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button type="submit" tone="warm" data-focus-toggle disabled={pending || !valid} className="!min-h-10 !rounded-[11px] !px-5">
+              <FocusGlyph running={false} />开始专注
+            </Button>
+            <Button type="button" tone="quiet" className={quiet} disabled={pending} data-focus-break onClick={() => run('break')}>
+              休息 5 分钟
+            </Button>
+          </div>
+          {!work && <Checkbox name="restrict" checked={restrict} onChange={e => setRestrict(e.target.checked)}
+            title={restrictHint} aria-description={restrictHint}>同时限制手机娱乐应用</Checkbox>}
+        </form>}
+        {!work && <div className={muted + ' flex flex-wrap items-center justify-center gap-1 tabular-nums'}>
+          {result && last && <span data-focus-result className="flex items-center gap-1">
+            <span role="status">{last.kind === 'break' ? '休息已结束' : '本次 ' + duration((result.at - last.startedAt) / 1000)}</span>
+            <IconButton label="收起本轮结果" onClick={() => run('dismiss')}><Icon name="close" /></IconButton>
+          </span>}
+          今日 {duration(today)}
+        </div>}
+      </div>
+    </>}
   </section>
 }

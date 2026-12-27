@@ -1,72 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import type { CloudAdapter } from '@toolbox/sdk'
-import { baseline, completeDay, entertainmentQuotaState, focusDays, hardLimit, lastRound, running, timerDeadline } from '../contracts/focus'
-import { dayKey, wallToEpoch } from '../dates'
-import { boolean, DEFAULT_ZONE, focusDocument, focusSettings, integer, ledgerEntry, record, string } from '../model'
+import { entertainmentQuotaState, hardLimit, lastRound, running, timerDeadline } from '../contracts/focus'
+import { dayKey } from '../dates'
+import { boolean, DEFAULT_ZONE, focusDocument, focusSettings, integer, record, string } from '../model'
 import type { Documents, FocusData, FocusSession, Settings } from '../model'
-import { canonical, merge, mergeLedger } from './merge'
+import { canonical, merge } from './merge'
 import type { FocusScopePort } from './servicePorts'
 import { stopFocus } from './focus'
-
-const slots = (minutes: number) => {
-  const items: [string,number,string][] = []
-  for (let i = 1; i <= Math.floor(minutes / 25); i++) items.push(['m' + i, 3, '累计专注 25 分钟'])
-  if (minutes >= 120) items.push(['h2', 5, '专注满 2 小时'])
-  if (minutes >= 240) items.push(['h4', 10, '专注满 4 小时'])
-  return items
-}
-
-// Keep source IDs outside the rolling ledger. Revocation and trimming cannot re-arm an award.
-export function settleRounds(docs: Documents, local: Settings, now: number) {
-  const { focus, rewards } = docs
-  const since = rewards.pointsRules?.autoSince
-  if (!since || since > now) return 0
-  const firstDay = dayKey(since, DEFAULT_ZONE)
-  const { enabled, cap, unlockGoal, funGoalMin, bedtimeGoal } = focus.settings
-  const paid = new Set(local.focusLocal.paid)
-  const totals = new Map<string,number>()
-  const slotValue = (id: string) => /:m\d+$/.test(id) ? 3 : id.endsWith(':h4') ? 10 : 5
-  for (const item of rewards.ledger) if (item.sourceKey?.startsWith('focus-v1:')) paid.add(item.sourceKey)
-  for (const id of paid) {
-    const day = id.split(':')[1]!
-    totals.set(day, (totals.get(day) ?? 0) + slotValue(id))
-  }
-  const credits = []
-  // Count only elapsed segments of completed or superseded sessions, including a missed expiry on startup.
-  const active = running(focus, now)
-  const today = dayKey(now, DEFAULT_ZONE)
-  const boundary = wallToEpoch(today, '00:00', DEFAULT_ZONE) ?? now
-  const through = active ? Math.max(active.startedAt, boundary) : now
-  const days = focusDays(focus, through, DEFAULT_ZONE, { from: firstDay, to: today })
-  // Preserve Android's daily slot IDs without awarding thresholds crossed before opt-in.
-  const previous = days.has(firstDay)
-    ? focusDays(focus, Math.min(since, through), DEFAULT_ZONE, { from: firstDay, to: firstDay }).get(firstDay)?.ms ?? 0 : 0
-  const priorSlots = new Set(slots(Math.floor(previous / 60_000)).map(([key]) => key))
-  const goals = focus.days.filter(d => completeDay(d, now) && d.day < today)
-  const complete = new Map(goals.map(d => [d.day, d]))
-  for (const day of new Set([...days.keys(), ...complete.keys()])) {
-    if (day < firstDay) continue
-    const entries = slots(Math.floor((days.get(day)?.ms ?? 0) / 60_000))
-    const d = complete.get(day)
-    if (d && goals.filter(prev => prev.day < d.day).length >= 7) {
-      if (unlockGoal !== null && d.unlocks !== null && d.unlocks <= unlockGoal) entries.push(['unlock', 5, '解锁目标'])
-      if (funGoalMin !== null && d.funSec !== null && d.funSec <= funGoalMin * 60) entries.push(['fun', 5, '娱乐目标'])
-      if (bedtimeGoal && d.bedtimeMet === true) entries.push(['bedtime', 5, '睡前保护目标'])
-    }
-    let total = totals.get(day) ?? 0
-    for (const [slot, pointsDelta, title] of entries) {
-      const id = 'focus-v1:' + day + ':' + slot
-      if (paid.has(id) || (day === firstDay && priorSlots.has(slot))) continue
-      if (!enabled || total + pointsDelta > cap) continue
-      credits.push(ledgerEntry({ id, sourceKey: id, dayKey: day, kind: 'earn', pointsDelta, title, createdAt: now }))
-      paid.add(id)
-      total += pointsDelta
-    }
-  }
-  if (credits.length) rewards.ledger = mergeLedger(rewards.ledger, credits)
-  local.focusLocal.paid = [...paid].sort()
-  return credits.reduce((n,r) => n + r.pointsDelta, 0)
-}
 
 function revise(s: FocusSession, now: number) {
   s.opId = randomUUID()
@@ -85,28 +25,12 @@ export function closeExpired(data: FocusData, now: number) {
 
 export function accountFocus(docs: Documents, local: Settings, now: number, finished?: FocusSession) {
   const ended = finished ?? closeExpired(docs.focus, now)
-  if (running(docs.focus, now) && local.focusTracker.runningStartedAt !== null) {
-    stopFocus(local.focusTracker, Math.min(now, running(docs.focus, now)!.startedAt), docs.rewards)
+  const active = running(docs.focus, now)
+  if (active && local.focusTracker.runningStartedAt !== null) {
+    stopFocus(local.focusTracker, Math.min(now, active.startedAt))
   }
-  settleRounds(docs, local, now)
-  if (ended) {
-    // A phone can already have posted the same slots. Count actual, still active
-    // ledger entries crossed by this session only, excluding goal catch-ups.
-    const before = focusDays(docs.focus, Math.min(now, ended.startedAt), DEFAULT_ZONE)
-    const after = focusDays(docs.focus, Math.min(now, ended.endedAt!), DEFAULT_ZONE)
-    const keys = new Set<string>()
-    for (const [day,row] of after) {
-      const prior = before.get(day)?.ms ?? 0
-      if (row.ms <= prior) continue
-      const existing = new Set(slots(Math.floor(prior / 60_000)).map(([k]) => k))
-      for (const [slot] of slots(Math.floor(row.ms / 60_000))) {
-        if (!existing.has(slot)) keys.add('focus-v1:' + day + ':' + slot)
-      }
-    }
-    const points = docs.rewards.ledger.reduce((sum,r) =>
-      sum + (r.revokedAt === null && r.sourceKey && keys.has(r.sourceKey) ? r.pointsDelta : 0),0)
-    local.focusLocal.lastResult = { id: ended.id, at: ended.endedAt!, points }
-  }
+  if (local.taskFocus && local.taskFocus.id !== active?.id) delete local.taskFocus
+  if (ended) local.focusLocal.lastResult = { id: ended.id, at: ended.endedAt!, points: 0 }
 }
 
 // Migrate a legacy timer once, including the portion already consumed before upgrade.
@@ -167,19 +91,6 @@ export function roundCommand(docs: Documents, local: Settings, now: number, raw:
   const expired = closeExpired(data, now)
   let finished = expired
   switch (p.action) {
-    case 'settings': {
-      if (local.tasksFolded) throw Error('当前视图不可用')
-      const patch = record(p.settings)
-      if (Object.keys(patch).some(key => !['enabled', 'cap', 'unlockGoal', 'funGoalMin', 'bedtimeGoal'].includes(key))) throw Error('无效的专注设置')
-      const next = focusSettings({ ...data.settings, ...patch, updatedAt: Math.max(now, data.settings.updatedAt + 1) }, '设置')
-      const changedGoal = next.unlockGoal !== data.settings.unlockGoal || next.funGoalMin !== data.settings.funGoalMin ||
-        next.bedtimeGoal !== data.settings.bedtimeGoal
-      if (changedGoal && (next.unlockGoal !== null || next.funGoalMin !== null || next.bedtimeGoal) && baseline(data, now).count < 7)
-        throw Error('需要先观察 7 个完整日')
-      data.settings = next
-      prefs.ai = boolean(p.ai)
-      break
-    }
     case 'guard': {
       if (local.tasksFolded) throw Error('当前视图不可用')
       if (Object.hasOwn(p, 'guardEnabled')) {
@@ -200,12 +111,17 @@ export function roundCommand(docs: Documents, local: Settings, now: number, raw:
       const rest = p.action === 'break'
       const minutes = rest ? 5 : p.minutes === null ? null : integer(p.minutes)
       if (minutes !== null && (minutes < 1 || minutes > 720)) throw Error('请输入 1 至 720 的整数分钟')
-      const restrict = !rest && boolean(p.restrict)
+      // The privacy view hides this switch. Never start a restriction from a
+      // preference the user cannot inspect, including queued palette actions.
+      const restrict = !rest && !local.tasksFolded && boolean(p.restrict)
       const startedAt = Math.max(now, (lastRound(data)?.startedAt ?? -1) + 1)
       if (startedAt > now + 1) throw Error('请检查设备时钟')
       data.sessions.push({ id: randomUUID(), kind: rest ? 'break' : 'focus', startedAt, minutes,
         endsAt: startedAt + (minutes === null ? hardLimit : minutes * 60_000), restrict, revision: 1, opId: randomUUID(), updatedAt: startedAt, endedAt: null })
-      if (!rest) Object.assign(prefs, { lastMinutes: minutes, restrict })
+      if (!rest) {
+        prefs.lastMinutes = minutes
+        if (!local.tasksFolded) prefs.restrict = restrict
+      }
       prefs.lastResult = null
       break
     }

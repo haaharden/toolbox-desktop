@@ -2,7 +2,9 @@ import { expect, it } from 'vitest'
 import { isDailyReflectionCompleted } from '../plugins/todo/src/contracts/dailyCheckins'
 import { ideaTask } from '../plugins/todo/src/domain/thoughtHistory'
 import { project, reconcile, todoScope } from '../plugins/todo/src/main/cloud'
-import { consumeDotInbox } from '../plugins/todo/src/main/dotInbox'
+import { consumeDotInbox, editReading } from '../plugins/todo/src/main/dotInbox'
+import { merge } from '../plugins/todo/src/main/merge'
+import { plan, readingVersion, thought } from '../plugins/todo/src/model'
 import type { TodoService } from '../plugins/todo/src/main/service'
 import { documents, todo } from '../plugins/todo/src/model'
 
@@ -16,6 +18,71 @@ function empty() {
   }
 }
 const permission = () => ({ dotDriveEnabled: true, workOnly: false, lifeOnly: false, clock: () => now })
+
+it('keeps the source and every revision without editing or reclassifying linked tasks', () => {
+  const docs = empty()
+  docs.todos.todos.push(todo({ id: 't', text: '取书', createdAt: 100, pinned: true, planId: 'other' }))
+  const original = structuredClone(docs.todos.todos)
+  const create = { action: 'plan_create', requestId: 'create01', title: '阅读', summary: '先借一本', links: ['t'] }
+  const update = { action: 'plan_update', requestId: 'update01', id: 'dot-plan:create01', expected: now, summary: '读完再还', next: '写读后感' }
+  const send = (...rows: unknown[]) => consumeDotInbox('todo', docs, input(...rows), new Set(), now)
+  expect(send(create, update).map(r => r.status)).toEqual(['applied', 'applied'])
+  const row = docs.todos.plans[0]!
+  expect(row).toMatchObject({ title: '阅读', note: '', updatedAt: now, planGroup: 'personal',
+    readings: [{ id: 'update01', at: now+1, links: ['t'] }, { id: 'create01', at: now }] })
+  const expected = readingVersion(row)
+  expect(send(create, { ...update, requestId: 'outdated' },
+    { ...update, expected, requestId: 'twolinks', links: ['t', 't'] },
+    { ...update, expected, requestId: 'unlinked', links: ['missing'] },
+    { ...update, expected, requestId: 'badpatch', title: '不能覆盖原文' },
+    { ...update, expected, requestId: 'toomuch1', detail: '文'.repeat(12001) }).map(r => r.code))
+    .toEqual(['conflict', 'conflict', 'invalid', 'conflict', 'invalid', 'invalid'])
+  expect(row.readings).toHaveLength(2)
+  const restore = { action: 'reading_restore', requestId: 'restore1', kind: 'plan', id: row.id, revision: 'create01', expected }
+  expect(send(restore)[0]?.status).toBe('applied')
+  expect(row.readings?.[0]).toMatchObject({ summary: '先借一本', restoreOf: 'create01', at: now+2 })
+  expect(() => editReading(docs, now, restore, 'local-stale', true)).toThrow(/已变更/)
+  editReading(docs, now, { ...restore, expected: now+2, revision: '@original' }, 'local-original', true)
+  expect(row.readings?.[0]).toMatchObject({ summary: '', restoreOf: '@original', links: ['t'] })
+  expect(docs.todos.todos).toEqual(original)
+})
+
+it('unions concurrent summaries independently of source text and tombstones', () => {
+  const docs = empty()
+  const topic = thought({ id: 'topic', title: '旧题目', content: '原文', createdAt: 1,
+    ideas: [{ id: 'a', content: '旧想法', createdAt: 2, deletedAt: 5 }] })
+  expect(readingVersion(topic)).toBe(5)
+  docs.thoughts.thoughts.push(topic)
+  const other = structuredClone(docs)
+  const update = { action: 'thought_update', requestId: 'update01', id: 'topic', summary: '结论', expected: 5 }
+  for (const [state, at] of [[docs, 9], [other, 12]] as const)
+    expect(consumeDotInbox('todo', state, input(update), new Set(), at)[0]?.status).toBe('applied')
+  editReading(docs, 15, { ...update, expected: 9, kind: 'thought', summary: '校正' }, 'local-01', false)
+  other.thoughts.thoughts[0]!.content = '修订原文'
+  other.thoughts.thoughts[0]!.updatedAt = 18
+  const merged = merge('thoughts', other.thoughts, docs.thoughts, 20)
+  expect(merged).toEqual(merge('thoughts', docs.thoughts, other.thoughts, 20))
+  expect(merged.thoughts[0]).toMatchObject({ content: '修订原文', ideas: [{ deletedAt: 5 }],
+    readings: [{ id: 'local-01', at: 15 }, { id: 'update01', at: 9 }] })
+  expect(readingVersion(merged.thoughts[0]!)).toBe(18)
+  expect(plan({ id: 'old', title: '旧规划', readings: [] })).not.toHaveProperty('readings')
+})
+
+it('only exports plans with explicit opt-in and includes the version of hidden deleted notes', () => {
+  const service = permission()
+  const adapter = todoScope('todo', service as TodoService)
+  const docs = empty()
+  docs.todos.plans.push(plan({ id: 'a', title: '隐私规划', createdAt: 3 }))
+  docs.thoughts.thoughts.push(thought({ id: 't', title: '保留', ideas: [{ id: 'i', content: '已删除', deletedAt: 100 }] }))
+  const text = () => adapter.details!(project('todo', docs)).map(d => d.content).join('')
+  expect(text()).toContain('"readingVersion":100')
+  expect(text()).not.toContain('已删除')
+  expect(text()).toContain('隐私规划')
+  service.dotDriveEnabled = false
+  expect(text()).not.toContain('隐私规划')
+  service.dotDriveEnabled = service.workOnly = true
+  expect(text()).not.toMatch(/保留|隐私规划/)
+})
 
 it('pauses both scopes without consuming requests when disabled or in a filtered view', () => {
   for (const scope of ['todo', 'habits'] as const) {

@@ -1,52 +1,17 @@
-import { useRef, useState } from 'react'
-import { SegmentTrack } from '@toolbox/ui'
 import { Icon } from './icons'
 
-const modes = [['work', '只看工作'], ['both', '全部'], ['life', '只看生活']] as const
-export type Mode = typeof modes[number][0]
+// Retain both legacy projections until the user explicitly reveals all records.
+export type Mode = 'work' | 'both' | 'life'
 
-export function ModeSwitch({ mode, pending, collapsed, change }: { mode: Mode; pending: boolean; collapsed: boolean; change: (value: Mode) => void }) {
-  const drag = useRef<number | null>(null)
-  const [preview, setPreview] = useState<Mode>()
-  return <SegmentTrack value={mode} variant="warm" role="radiogroup" aria-busy={pending} aria-label="切换工作与生活"
-    className={'flex shrink-0 touch-none select-none rounded-[11px] bg-[var(--tb-nav-hover)] p-0.5 ' + (collapsed ? 'min-[840px]:flex-col' : '')}
-    onPointerDown={event => {
-      if (!event.isPrimary || event.button !== 0) return
-      drag.current = event.pointerId
-      event.currentTarget.setPointerCapture(event.pointerId)
-    }}
-    onPointerMove={event => {
-      if (drag.current !== event.pointerId) return
-      const box = event.currentTarget.getBoundingClientRect()
-      const ratio = box.width > box.height ? (event.clientX - box.left) / box.width : (event.clientY - box.top) / box.height
-      setPreview(modes[Math.max(0, Math.min(2, Math.floor(ratio * 3)))]![0])
-    }}
-    onPointerUp={event => {
-      if (drag.current !== event.pointerId) return
-      const box = event.currentTarget.getBoundingClientRect()
-      const ratio = box.width > box.height ? (event.clientX - box.left) / box.width : (event.clientY - box.top) / box.height
-      const index = Math.max(0, Math.min(2, Math.floor(ratio * 3)))
-      drag.current = null
-      setPreview(undefined)
-      change(modes[index]![0])
-      event.currentTarget.querySelectorAll('button')[index]?.focus()
-    }}
-    onLostPointerCapture={() => { drag.current = null; setPreview(undefined) }}>
-    {modes.map(([id, label], index) => <button key={id} data-mode={id} role="radio" type="button"
-      aria-label={label} aria-checked={!pending && id === mode} data-segment-target={id === mode} tabIndex={id === mode ? 0 : -1}
-      onClick={e => { if (!e.detail) change(id) }}
-      onKeyDown={e => {
-        const next = ['ArrowRight', 'ArrowDown'].includes(e.key) ? (index + 1) % 3 :
-          ['ArrowLeft', 'ArrowUp'].includes(e.key) ? (index + 2) % 3 : e.key === 'Home' ? 0 : e.key === 'End' ? 2 : -1
-        if (next < 0) return
-        e.preventDefault()
-        change(modes[next]![0])
-        e.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus()
-      }}
-      className={'grid min-h-8 min-w-8 flex-1 cursor-pointer place-items-center rounded-[9px] border-0 transition-colors duration-[60ms] motion-reduce:transition-none ' +
-        (preview === id && id !== mode ? 'bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]' : mode === id ? 'bg-[var(--tb-warm)] text-[var(--tb-bg)] shadow-sm' :
-          'bg-transparent text-[var(--tb-muted)] hover:text-[var(--tb-text)]')}>
-      <Icon name={id} className="size-[18px]" />
-    </button>)}
-  </SegmentTrack>
+export function PrivacyToggle({ mode, pending, collapsed, change }: { mode: Mode; pending: boolean; collapsed: boolean; change: (value: Mode) => void }) {
+  const hidden = mode !== 'both'
+  const title = hidden ? '显示全部内容，包括已隐藏的记录' : '隐藏标记为私密的待办、规划及其他个人记录'
+  return <button type="button" data-privacy-toggle aria-pressed={hidden} aria-busy={pending} disabled={pending} title={title}
+    onClick={() => change(hidden ? 'both' : 'work')}
+    className={'flex min-h-8 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-[9px] border-0 px-2 font-[inherit] text-[12px] transition-colors disabled:cursor-wait min-[840px]:min-h-9 min-[840px]:text-[13px] ' +
+      (collapsed ? 'min-[840px]:w-9' : 'min-[840px]:justify-start min-[840px]:gap-3 min-[840px]:px-3') +
+      (hidden ? ' bg-[var(--tb-warm-surface)] text-[var(--tb-warm)]' : ' bg-transparent text-[var(--tb-muted)] hover:bg-[var(--tb-nav-hover)] hover:text-[var(--tb-text)]')}>
+    <Icon name={hidden ? 'eyeOff' : 'shield'} className="size-4" />
+    <span className={collapsed ? 'min-[840px]:sr-only' : ''}>{hidden ? '显示全部' : '隐私遮挡'}</span>
+  </button>
 }

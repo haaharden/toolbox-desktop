@@ -41,9 +41,15 @@ it('completes deep plans without recursion, skipping finished and private branch
     plan({ id: 'private', title: 'private', planGroup: 'personal', parentId: 'p0' }),
   ]
   const docs = { todos: documents.todos({ plans: [...chain, ...extra] }), focus: documents.focus({}),
-    thoughts: documents.thoughts({}), journals: documents.journals({}), rewards: documents.rewards({ pointsRules: { autoSince: 1 } }) }
+    thoughts: documents.thoughts({}), journals: documents.journals({}), rewards: documents.rewards({
+      pointsRules: { autoSince: 1 },
+      ledger: [{ id: 'old', kind: 'earn', pointsDelta: 3, title: '已完成', dayKey: today, sourceKey: 'plan:done:custom', createdAt: 3 }],
+    }) }
+  const previous = structuredClone(docs.rewards)
   setPlanDone(docs, 'p0', true, 100, 'UTC')
   expect(docs.todos.plans.slice(0, chain.length).every(p => p.done)).toBe(true)
   expect(docs.todos.plans.slice(chain.length)).toEqual(extra)
-  expect(docs.rewards.ledger.map(row => row.sourceKey)).toEqual(['plan:p5999:custom'])
+  expect(docs.rewards).toEqual(previous)
+  setPlanDone(docs, 'p0', false, 101, 'UTC')
+  expect(docs.rewards).toEqual(previous)
 })

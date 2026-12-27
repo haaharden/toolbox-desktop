@@ -65,18 +65,22 @@ export function visibleState(state: Snapshot, hidden: ReturnType<typeof hiddenId
   const { docs, dueAlerts } = state
   const data = docs.todos
   const visibleTodos = data.todos.filter(row => !hidden.todos.has(row.id))
-  const plans = data.plans.filter(row => !hidden.plans.has(row.id))
+  // Summaries may combine ideas and links from outside the visible subset.
+  const plans = data.plans.filter(row => !hidden.plans.has(row.id)).map(row => ({ ...row, readings: undefined }))
   const habits = data.habits.filter(row => !hidden.habits.has(row.id))
   const todoIds = new Set(visibleTodos.map(row => row.id))
-  const work = state.settings.tasksFolded
+  const settings = { ...state.settings }
+  if (settings.taskFocus && !todoIds.has(settings.taskFocus.todoId)) delete settings.taskFocus
+  if (settings.startFiveSessions) settings.startFiveSessions = settings.startFiveSessions.filter(row => todoIds.has(row.todoId))
+  const work = settings.tasksFolded
   const latest = lastRound(docs.focus)
   const result = state.settings.focusLocal.lastResult
   const safeResult = result && latest?.id === result.id && Date.now()-result.at < 3600_000 ? { ...result, points:0 } : null
   const current = latest && (latest.endedAt === null || safeResult) ? latest : undefined
   return {
     ...state,
-    settings: work ? { ...state.settings, focusLocal: { ...state.settings.focusLocal, paid: [], ai: false, lastResult: safeResult },
-      focusTracker: { ...state.settings.focusTracker, scoring: undefined, pointsPerMinute: 0, settledDays: [] }, pointsLocal: undefined } : state.settings,
+    settings: work ? { ...settings, focusLocal: { ...state.settings.focusLocal, paid: [], ai: false, lastResult: safeResult },
+      focusTracker: { ...state.settings.focusTracker, scoring: undefined, pointsPerMinute: 0, settledDays: [] }, pointsLocal: undefined } : settings,
     canUndo: state.canUndo && !(undoId && hidden.todos.has(undoId)),
     docs: {
       ...docs,

@@ -30,7 +30,7 @@ export function pluginActions(getService: () => TodoService): PluginAction[] {
   const includeContent = prop('boolean', '返回完整正文，默认 true')
   const content = prop('string', '日记正文')
   return [
-    action('todo_list_today', '查看今日待办', '列出今日待办、遗留待办、习惯及进行中的规划和积分余额', { include_done: includeDone }, (p, svc) => {
+    action('todo_list_today', '查看今日待办', '列出今日待办、遗留待办、习惯及进行中的规划', { include_done: includeDone }, (p, svc) => {
       const { docs } = svc.view()
       const now = svc.clock(), today = dayKey(now, svc.zone)
       const plans = docs.todos.plans.filter(live)
@@ -73,16 +73,14 @@ export function pluginActions(getService: () => TodoService): PluginAction[] {
         ...(p.next_step !== undefined ? { nextStep: p.next_step } : {}) })
       return { id: item.id, text: item.text, scope: scope.toUpperCase(), target, ...(linked ? { plan_id: linked.id, plan_title: linked.title } : {}) }
     }, ['text']),
-    action('todo_complete_task', '完成待办', '按 ID 或标题关键词完成一项待办并结算积分', { todo_id: prop('string', '待办 ID'), keyword: prop('string', '标题关键词') }, (p, svc) => {
+    action('todo_complete_task', '完成待办', '按 ID 或标题关键词完成一项待办', { todo_id: prop('string', '待办 ID'), keyword: prop('string', '标题关键词') }, (p, svc) => {
       return svc.change((docs, _settings, now) => {
         const keyword = typeof p.keyword === 'string' ? p.keyword.trim().toLowerCase() : ''
         const taskId = typeof p.todo_id === 'string' ? p.todo_id.trim() : ''
         const task = svc.view().docs.todos.todos.find(value => live(value) && !value.done && (taskId ? value.id === taskId : keyword && value.text.toLowerCase().includes(keyword)))
         if (!task) throw new Error('没有找到未完成的待办')
-        const ids = new Set(docs.rewards.ledger.map(row => row.id))
         const result = toggleTodo(docs, task.id, now, svc.zone)
-        const points_awarded = docs.rewards.ledger.reduce((sum, row) => row.revokedAt === null && !ids.has(row.id) ? sum + row.pointsDelta : sum, 0)
-        return { id: result.id, text: result.text, done: result.done, points_awarded }
+        return { id: result.id, text: result.text, done: result.done, points_awarded: 0 }
       }, item => item.id)
     }),
     action('plan_list', '查看个人规划', '列出独立规划及子规划', { include_done: includeDone }, (p, svc) => {

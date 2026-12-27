@@ -64,13 +64,16 @@ export async function focusHudSmoke() {
   const snapshot = () => host.manager.invoke('todo', host.manager.list()[0]!.revision, 'state', {}) as Promise<Snapshot>
   // HUD teardown can finish before React has applied the new snapshot and cleared pending.
   const clickFocus = async (label: '开始专注' | '停止专注') => {
-    await until(() => mainJS(`(() => {
-      const button = document.querySelector('[data-focus-toggle]:enabled')
-      if (!button || (${JSON.stringify(label)} === '开始专注' ? !button.textContent.includes('开始专注') : !button.textContent.includes('专注中'))) return false
-      button.click()
-      return true
-    })()`), 'enabled ' + label)
-    const selector = label === '开始专注' ? '[data-focus-minutes=up]' : '[data-focus-end]'
+    if (label === '开始专注') {
+      await until(() => mainJS(`(() => {
+        const button = document.querySelector('[data-focus-minutes=up]:enabled')
+        if (!button) return false
+        button.click()
+        return true
+      })()`), 'select count-up')
+      await until(() => mainJS('!!document.querySelector("[data-focus-minutes=up][aria-pressed=true]")'), 'selected count-up')
+    }
+    const selector = label === '开始专注' ? '[data-focus-toggle]' : '[data-focus-end]'
     await until(() => mainJS(`(() => {
       const control = document.querySelector('${selector}:enabled')
       if (!control) return false
@@ -194,8 +197,7 @@ export async function focusHudSmoke() {
   await until(() => hud.isDestroyed(), 'stop in HUD')
   assert.equal((await snapshot()).settings.focusTracker.runningStartedAt, null)
   await until(() => mainJS('!document.querySelector("[data-standalone-focus]")'), 'idle timer hidden on Today')
-  await mainJS('document.querySelector("[data-domain=more]").click()')
-  await until(() => mainJS('!!document.querySelector("[data-domain=focus]")'), 'focus tool in More')
+  await until(() => mainJS('!!document.querySelector("[data-domain=focus]")'), 'focus tab')
   await mainJS('document.querySelector("[data-domain=focus]").click()')
   await clickFocus('开始专注')
   hud = await renderedHud()

@@ -10,10 +10,9 @@ import drive from '../contract/drive/focus.json'
 import { scratch } from './support'
 import { focusDocument, settingsDecoder, documents } from '../plugins/todo/src/model'
 import { focusDays, phoneStatus, running } from '../plugins/todo/src/contracts/focus'
-import { merge, mergeLedger } from '../plugins/todo/src/main/merge'
+import { merge } from '../plugins/todo/src/main/merge'
 import { TodoService } from '../plugins/todo/src/main/service'
-import { accountFocus, closeExpired, focusScope, roundCommand, settleRounds } from '../plugins/todo/src/main/focusRounds'
-import { addDays } from '../plugins/todo/src/dates'
+import { accountFocus, closeExpired, focusScope, roundCommand } from '../plugins/todo/src/main/focusRounds'
 
 const time = 1797469501000
 const minute = 60_000
@@ -24,18 +23,34 @@ function fixture() {
   return { docs, local, cmd: (raw: unknown, now = time) => roundCommand(docs, local, now, raw) }
 }
 
-it('retains focus statistics without points and skips previously crossed slots after enabling', () => {
-  const { docs, local, cmd } = fixture()
-  docs.rewards = documents.rewards({})
-  cmd({ action: 'begin', minutes: 25, restrict: false })
-  accountFocus(docs, local, time + 26 * minute)
-  expect(docs.rewards.ledger).toEqual([])
-  expect(local.focusLocal.lastResult?.points).toBe(0)
-  docs.rewards = documents.rewards({ pointsRules: { autoSince: time + 27 * minute } })
-  expect(settleRounds(docs, local, time + 28 * minute)).toBe(0)
-  cmd({ action: 'begin', minutes: 25, restrict: false }, time + 30 * minute)
-  accountFocus(docs, local, time + 56 * minute)
-  expect(docs.rewards.ledger.map(row => row.id)).toEqual([expect.stringMatching(/:m2$/)])
+it('records a task shortcut immediately, never mutates the task or exports its identity, even after a retry', async () => {
+  let now = time
+  const ctx = {dataDir:await scratch(),window:{},registerHotkey:vi.fn(),emit:vi.fn(),notify:vi.fn()} as unknown as PluginHostContext
+  const service = new TodoService(ctx,()=>now,'Asia/Shanghai')
+  await service.start()
+  try {
+    const task = await service.rpc.saveTodo({ text: 'Private focus task' })
+    const before = service.snapshot().docs.todos
+    await service.change((_, local) => { Object.assign(local.focusLocal, {lastMinutes:42, restrict:true}) })
+    const first = await service.rpc.startTodoFive({ id: task.id })
+    expect(first).toMatchObject({ kind:'focus', minutes:5, restrict:false, endedAt:null })
+    expect(service.snapshot().settings.taskFocus).toEqual({id:first.id, todoId:task.id})
+    expect(service.snapshot().settings.focusLocal).toMatchObject({lastMinutes:42, restrict:true})
+    expect(JSON.stringify(service.focusSnapshot())).not.toContain(task.id)
+    await expect(service.rpc.startTodoFive({ id: task.id })).rejects.toThrow()
+    now += 5 * minute
+    await service.focusTick()
+    await service.focusTick()
+    expect(service.snapshot().settings.taskFocus).toBeUndefined()
+    expect(service.focusSnapshot().sessions).toMatchObject([{id:first.id, endedAt:now}])
+    expect(focusDays(service.focusSnapshot(),now,'Asia/Shanghai').values().next().value?.ms).toBe(5 * minute)
+    const second = await service.rpc.startTodoFive({ id: task.id })
+    now += 23_000
+    await service.rpc.focusRound({action:'end',id:second.id,opId:second.opId})
+    expect(focusDays(service.focusSnapshot(),now,'Asia/Shanghai').values().next().value?.ms).toBe(5 * minute + 23_000)
+    expect(service.snapshot().docs.todos).toEqual(before)
+    expect(service.snapshot().docs.rewards.ledger).toEqual([])
+  } finally { await service.stop() }
 })
 
 it('accepts the actual Android and desktop projections and converges across permutations and replay', () => {
@@ -54,24 +69,24 @@ it('accepts the actual Android and desktop projections and converges across perm
 })
 
 it.each([
-  { name:'fixture', pc:desktop, phone:mobile, now:Date.parse('2026-12-18T00:00:00+08:00'), points:48 },
-  { name:'unlimited', pc:countUp, phone:stopped, now:stopped.sessions[0]!.updatedAt+1, points:63 },
-])('matches Android production codec, merge and capped slots for $name', async ({name,pc,phone,now,points}) => {
+  { name:'fixture', pc:desktop, phone:mobile, now:Date.parse('2026-12-18T00:00:00+08:00') },
+  { name:'unlimited', pc:countUp, phone:stopped, now:stopped.sessions[0]!.updatedAt+1 },
+])('matches Android production codec, merge and recorded durations for $name', async ({name,pc,phone,now}) => {
   const {docs,local} = fixture()
   docs.focus = merge('focus', pc, phone, now)
   expect(merge('focus', phone, pc, now)).toEqual(docs.focus)
   expect(merge('focus', docs.focus, pc, now)).toEqual(docs.focus)
-  expect(settleRounds(docs,local,now)).toBe(points)
-  expect(settleRounds(docs,local,now)).toBe(0)
+  expect(local.focusLocal.paid).toEqual([])
+  const totals = [...focusDays(docs.focus,now,'Asia/Shanghai')].map(([day,value]) => day + '=' + value.ms)
   const classpath = process.env.TOOLBOX_INTEROP_CLASSPATH
   if (classpath) {
     const {stdout} = await promisify(execFile)('java',['@'+classpath,'tests/fixtures/focus/FocusWire.java',
       `tests/fixtures/focus/desktop-${name}.json`,
       `tests/fixtures/focus/mobile-${name}.json`,String(now)],{windowsHide:true})
-    const [merged,...credits] = stdout.trim().split(/\r?\n/)
+    const [merged,...durations] = stdout.trim().split(/\r?\n/)
     expect(JSON.parse(merged!)).toEqual(docs.focus)
-    expect(credits.sort()).toEqual(docs.rewards.ledger.map(r => r.id + '=' + r.pointsDelta).sort())
-    console.log('Android production codec, merge and awards matched desktop, slots',credits.length)
+    expect(durations.sort()).toEqual(totals.sort())
+    console.log('Android production codec, merge and focus durations matched desktop', durations.length)
   }
 })
 
@@ -88,7 +103,7 @@ it('keeps the original count-up operation at and after the phone deadline, inclu
     accountFocus(docs,local,now)
     expect(running(docs.focus,now)).toEqual(countUp.sessions[0])
     expect(local.focusLocal.lastResult).toBeNull()
-    expect(local.focusLocal.paid).toEqual(['focus-v1:2026-12-17:m1'])
+    expect(local.focusLocal.paid).toEqual([])
     if (now >= cutoff) expect(phoneStatus(docs.focus,now,true)).toBe('本轮保护已到期')
   }
   docs.focus.ack.at = cutoff+1
@@ -108,7 +123,7 @@ it('keeps the original count-up operation at and after the phone deadline, inclu
   expect(s.revision).toBe(2)
   expect(s.endsAt).toBe(cutoff)
   expect(focusDocument(docs.focus)).toEqual(docs.focus)
-  expect(local.focusLocal.lastResult).toEqual({id:s.id,at:end,points:63})
+  expect(local.focusLocal.lastResult).toEqual({id:s.id,at:end,points:0})
   const days = focusDays(docs.focus,end+1,'Asia/Shanghai')
   expect([...days.values()].map(row => [row.ms/minute,row.count])).toEqual([[25,1],[755,0]])
   expect(days.get('2026-12-18')!.hours[12]).toBe(35*minute)
@@ -124,29 +139,29 @@ it('does not settle a count-up day at 12 hours, including after overlap or a del
   const now = mobile.sessions[1]!.endsAt+1
   docs.focus = merge('focus', desktop, mobile, now)
   expect(running(docs.focus,now)?.id).toBe('mobile-1')
-  expect(settleRounds(docs,local,now)).toBe(0)
   const midnight = Date.parse('2026-12-18T00:00:00+08:00')
-  expect(settleRounds(docs,local,midnight)).toBe(48)
-  expect(settleRounds(docs,local,midnight+1)).toBe(0)
+  accountFocus(docs,local,midnight)
+  expect(docs.rewards.ledger).toEqual([])
   const newer = {...desktop.sessions[0],id:'next-round',startedAt:midnight,updatedAt:midnight,endsAt:midnight+25*minute}
   docs.focus = merge('focus', docs.focus, {sessions:[newer]}, midnight)
   const after = midnight+26*minute
   accountFocus(docs,local,after)
   expect(running(merge('focus',docs.focus,mobile,after),after)).toBeUndefined()
   expect(focusDays(docs.focus,after,'Asia/Shanghai').get('2026-12-18')?.ms).toBe(25*minute)
-  expect(local.focusLocal.lastResult?.points).toBe(3)
+  expect(local.focusLocal.lastResult?.points).toBe(0)
 })
 
 it('keeps a multi-week round running without reissuing daily credits after the rolling ledger trims', () => {
   const {docs,local} = fixture()
   docs.focus = focusDocument(countUp)
   const now = Date.parse('2027-01-22T00:00:00+08:00')
-  const total = 3+35*60
-  expect(settleRounds(docs,local,now)).toBe(total)
-  expect(docs.rewards.ledger).toHaveLength(600)
-  expect(local.focusLocal.paid).toHaveLength(1+35*20)
+  local.focusLocal.paid = ['focus-v1:2026-12-17:m1']
+  accountFocus(docs,local,now)
+  expect(docs.rewards.ledger).toEqual([])
+  expect(local.focusLocal.paid).toEqual(['focus-v1:2026-12-17:m1'])
   const restart = settingsDecoder(JSON.parse(JSON.stringify(local)))
-  expect(settleRounds(docs,restart,now+minute)).toBe(0)
+  accountFocus(docs,restart,now+minute)
+  expect(docs.rewards.ledger).toEqual([])
   expect(running(docs.focus,now+minute)).toEqual(countUp.sessions[0])
   expect(restart.focusLocal.lastResult).toBeNull()
 })
@@ -158,11 +173,10 @@ it('does not arm an expired timer or notify after restart, then applies and pers
   const first = new TodoService(ctx,()=>now,'UTC')
   await first.start()
   try {
-    await first.rpc.savePointsRules({ autoEnabled: true })
     await first.change(d => { d.focus = focusDocument(countUp) })
     now += 25*minute
     await first.reminderTick()
-    expect(first.snapshot().docs.rewards.ledger.map(r => r.pointsDelta)).toEqual([3])
+    expect(first.snapshot().docs.rewards.ledger).toEqual([])
   } finally { await first.stop() }
   now = countUp.sessions[0]!.endsAt+1
   const second = new TodoService(ctx,()=>now,'Asia/Shanghai')
@@ -183,15 +197,15 @@ it('does not arm an expired timer or notify after restart, then applies and pers
       {check,names:()=>[],read:vi.fn(),put:vi.fn()})
     await adapter.apply(before,merged,check)
     expect(second.focusSnapshot()).toEqual(stopped)
-    expect(second.snapshot().settings.focusLocal.lastResult?.points).toBe(63)
-    expect(second.snapshot().docs.rewards.ledger).toHaveLength(21)
+    expect(second.snapshot().settings.focusLocal.lastResult?.points).toBe(0)
+    expect(second.snapshot().docs.rewards.ledger).toEqual([])
   } finally { await second.stop() }
   const restored = new TodoService(ctx,()=>now,'Asia/Shanghai')
   await restored.start()
   try {
     expect(restored.focusSnapshot()).toEqual(stopped)
     expect(running(restored.focusSnapshot(),now)).toBeUndefined()
-    expect(restored.snapshot().docs.rewards.ledger).toHaveLength(21)
+    expect(restored.snapshot().docs.rewards.ledger).toEqual([])
   } finally { await restored.stop() }
 })
 
@@ -213,6 +227,15 @@ it('downgrades stale, future, mismatched, withdrawn, disabled and offline receip
   expect(phoneStatus(data, time, true)).toBe('同步中')
 })
 
+it('never enforces a hidden restriction or clears the full-view preference in privacy mode', () => {
+  const { docs, cmd, local } = fixture()
+  local.tasksFolded = true
+  local.focusLocal.restrict = true
+  cmd({ action:'begin', minutes:25, restrict:true })
+  expect(docs.focus.sessions[0]?.restrict).toBe(false)
+  expect(local.focusLocal.restrict).toBe(true)
+})
+
 it('rejects invalid durations, extends once per operation and cannot reanimate an ended session', () => {
   const { docs, cmd, local } = fixture()
   for (const minutes of [0,721,1.5,'20',-1]) expect(() => cmd({action:'begin', minutes, restrict:true})).toThrow()
@@ -229,14 +252,14 @@ it('rejects invalid durations, extends once per operation and cannot reanimate a
   cmd({action:'end',id:s.id,opId:s.opId}, time + 26 * minute)
   expect(merge('focus', stale, docs.focus, time)).toEqual(docs.focus)
   expect(merge('focus', docs.focus, old, time)).toEqual(docs.focus)
-  expect(docs.rewards.ledger[0]?.pointsDelta).toBe(3)
+  expect(docs.rewards.ledger).toEqual([])
   cmd({action:'break'}, time + 27 * minute)
   expect(running(docs.focus,time+28*minute)?.restrict).toBe(false)
   expect(running(docs.focus,time+32*minute)).toBeUndefined()
   expect(focusDays(docs.focus,time+33*minute,'UTC').values().next().value?.ms).toBe(26*minute)
 })
 
-it('clips overlapping devices and crosses midnight without duplicate credit after pruning, revocation or merge', () => {
+it('clips overlapping devices across midnight and keeps the historic ledger unchanged', () => {
   const { docs, local } = fixture()
   const start = Date.parse('2026-12-30T23:35:00+08:00')
   const first = { ...desktop.sessions[0], startedAt:start, updatedAt:start, endsAt:start+75*minute }
@@ -246,48 +269,20 @@ it('clips overlapping devices and crosses midnight without duplicate credit afte
   accountFocus(docs,local,now)
   const days = focusDays(docs.focus,now,'Asia/Shanghai')
   expect([...days.values()].map(d => [d.ms/minute,d.count])).toEqual([[25,2],[50,0]])
-  expect(docs.rewards.ledger).toHaveLength(3)
-  const paid = structuredClone(docs.rewards.ledger)
-  expect(mergeLedger(paid,paid)).toHaveLength(3)
-  docs.rewards.ledger = []
-  expect(settleRounds(docs,local,now)).toBe(0)
-  docs.rewards.ledger = paid.map(r => ({...r,revokedAt:now+1}))
-  expect(settleRounds(docs,settingsDecoder({}),now)).toBe(0)
+  expect(docs.rewards.ledger).toEqual([])
 })
 
-it('requires observed full days and opt-in goals, caps credits and does not infer missing metrics', () => {
-  const { docs, local } = fixture()
-  const now = Date.parse('2026-12-18T12:00:00+08:00')
-  const rows = Array.from({length:8},(_,i) => ({...mobile.days[0],day:addDays('2026-12-09',i)}))
-  docs.focus = focusDocument({settings:{unlockGoal:30,funGoalMin:25,bedtimeGoal:true,cap:10},days:rows})
-  const last = docs.focus.days.at(-1)!
-  last.complete = false
-  expect(settleRounds(docs,local,now)).toBe(0)
-  last.complete = true
-  last.funSec = null
-  expect(settleRounds(docs,local,now)).toBe(5)
-  last.funSec = 1200
-  last.bedtimeMet = true
-  expect(settleRounds(docs,local,now)).toBe(5)
-  expect(settleRounds(docs,local,now)).toBe(0)
-})
-
-it('honors disabled points and cumulative daily bonuses, with no points for giving up', () => {
+it('leaves even previously enabled scoring dormant on completion and early stops', () => {
   const {docs,local,cmd} = fixture()
-  cmd({action:'settings',settings:{enabled:false},ai:false})
+  expect(() => cmd({action:'settings',settings:{enabled:true},ai:false})).toThrow()
   cmd({action:'begin',minutes:240,restrict:false})
   accountFocus(docs,local,time+240*minute)
-  expect(docs.rewards.ledger).toHaveLength(0)
-  const next = fixture()
-  next.cmd({action:'begin',minutes:240,restrict:false})
-  accountFocus(next.docs,next.local,time+240*minute)
-  expect(next.local.focusLocal.lastResult?.points).toBe(42)
-  expect(next.docs.rewards.ledger).toHaveLength(11)
-  next.cmd({action:'begin',minutes:15,restrict:true},time+241*minute)
-  const s = running(next.docs.focus,time+241*minute)!
-  next.cmd({action:'end',id:s.id,opId:s.opId},time+242*minute)
-  expect(next.local.focusLocal.lastResult?.points).toBe(0)
-  expect(next.docs.rewards.ledger).toHaveLength(11)
+  expect(local.focusLocal.lastResult?.points).toBe(0)
+  cmd({action:'begin',minutes:15,restrict:true},time+241*minute)
+  const s = running(docs.focus,time+241*minute)!
+  cmd({action:'end',id:s.id,opId:s.opId},time+242*minute)
+  expect(local.focusLocal.lastResult?.points).toBe(0)
+  expect(docs.rewards.ledger).toEqual([])
 })
 
 it('recovers a timed session after offline restart, redacts work state and leaves todos unchanged', async () => {
@@ -295,7 +290,6 @@ it('recovers a timed session after offline restart, redacts work state and leave
   const ctx = { dataDir: await scratch(), window:{}, registerHotkey:vi.fn(), emit:vi.fn(), notify:vi.fn() } as unknown as PluginHostContext
   const first = new TodoService(ctx,()=>now)
   await first.start()
-  await first.rpc.savePointsRules({ autoEnabled: true })
   const before = first.snapshot().docs.todos
   await first.rpc.focusRound({action:'begin',minutes:25,restrict:true})
   await first.stop()
@@ -305,7 +299,7 @@ it('recovers a timed session after offline restart, redacts work state and leave
   try {
     await second.focusTick()
     expect(second.focusSnapshot().sessions[0]?.endedAt).toBe(time + 25*minute)
-    expect(second.snapshot().docs.rewards.ledger).toHaveLength(1)
+    expect(second.snapshot().docs.rewards.ledger).toEqual([])
     expect(second.snapshot().docs.todos).toEqual(before)
     await second.change(d => { d.focus.days = focusDocument(mobile).days })
     const work = await second.configure({tasksFolded:true})

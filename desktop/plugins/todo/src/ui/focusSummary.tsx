@@ -15,7 +15,7 @@ export function FocusSummary({ state, date }: { state: Snapshot; date: string })
     <div className="mt-2 grid min-w-0 gap-1 text-[var(--tb-muted)]">
       <span>专注 {duration(report.focus)} · 娱乐 {duration(report.metric('funSec').value)} · 解锁 {report.metric('unlocks').value ?? '—'} 次</span>
       <span>运动 {metrics.exerciseMinutes} 分钟 · 手机 X/哔哩 {metrics.computerOpens} 次 / {metrics.computerMinutes} 分钟</span>
-      <span>专注提醒 {metrics.guardTriggers} 次 / 解除 {metrics.guardReleases} 次 · 启动 5 分钟 {metrics.startFive} 次</span>
+      <span>专注提醒 {metrics.guardTriggers} 次 / 解除 {metrics.guardReleases} 次</span>
       <span>前 7 天日均 · 专注 {duration(focus)} · 娱乐 {duration(fun)} · 解锁 {unlocks ?? '—'} 次</span>
       {report.peak && <span>娱乐高峰 {report.peak.label}</span>}
       {reviews.map(r => <article key={r.id} className="grid gap-1 pt-2 text-[var(--tb-text)] [overflow-wrap:anywhere]">

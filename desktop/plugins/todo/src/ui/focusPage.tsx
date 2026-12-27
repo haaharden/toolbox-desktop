@@ -168,7 +168,7 @@ export function FocusPage(props:Props) {
     !newest ? '未收到手机统计，请检查手机授权与分享设置' :
     newest.day < today || now-newest.updatedAt > 30*60_000 ? '手机数据可能已过时' : '手机统计已更新'
   const reviews = !report ? [] : data.reviews.filter(r => from <= r.id.split(':')[1]! && r.id.split(':')[1]! <= to)
-  return <main data-focus-view className="grid min-w-0 gap-3.5 text-[13px] text-[var(--tb-text)]">
+  return <main data-focus-view className="mx-auto grid w-full min-w-0 max-w-[940px] gap-3.5 text-[13px] text-[var(--tb-text)]">
     <div className={line}>
       <h1 className="m-0 flex items-center gap-2 font-[family-name:var(--tb-display)] text-[19px] font-semibold">
         <Icon name="focus" className="size-5 text-[var(--tb-warm)]" />专注
@@ -198,7 +198,7 @@ export function FocusPage(props:Props) {
                 {[
                   ['专注时长',duration(report.focus)],['专注次数',report.count === null ? '—' : report.count+' 次'],
                   ['手机使用',metric('screenSec')],['娱乐时长',metric('funSec')],['解锁',metric('unlocks')],
-                  ['主动放弃',metric('giveUps')],['最长连续娱乐',metric('longestSec')],['专注时打开娱乐',metric('focusOpens')],
+                  ['返回桌面',metric('giveUps')],['最长连续娱乐',metric('longestSec')],['专注时打开娱乐',metric('focusOpens')],
                 ].map(([label,value]) => <div key={label} className="grid content-start gap-1">
                   <span className={muted}>{label}</span><strong className="text-[16px] font-semibold tabular-nums">{value}</strong>
                 </div>)}
@@ -214,7 +214,7 @@ export function FocusPage(props:Props) {
             <div className="grid min-w-0 gap-3.5 @min-[720px]/workspace:grid-cols-2">
               <div className={box}>
                 <Section title="应用排行" actions={<div className={group}>
-                  {(['seconds','opens','giveUps'] as const).map((k,i) => <button className={tab} key={k} aria-pressed={rank===k} onClick={() => setRank(k)}>{['时长','次数','放弃'][i]}</button>)}
+                  {(['seconds','opens','giveUps'] as const).map((k,i) => <button className={tab} key={k} aria-pressed={rank===k} onClick={() => setRank(k)}>{['时长','次数','返回桌面'][i]}</button>)}
                 </div>}>
                   {!report.apps.length && <p className={muted}>暂无应用汇总。</p>}
                   <div className="grid max-h-56 gap-2 overflow-auto">

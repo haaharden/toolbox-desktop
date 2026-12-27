@@ -68,12 +68,11 @@ export async function guardSmoke() {
     await mainJS(button + '.click()')
   }
   const begin = async () => {
-    await click('[data-focus-toggle]')
     await click('[data-focus-minutes="25"]')
-    await until(() => mainJS('!!document.querySelector("[data-focus-toggle] [role=timer]")'), 'focus timer')
+    await click('[data-focus-toggle]')
+    await until(() => mainJS('!!document.querySelector("[data-standalone-focus] [role=timer]") && !!document.querySelector("[data-focus-end]")'), 'focus timer')
   }
   const end = async () => {
-    await click('[data-focus-toggle]')
     await click('[data-focus-end]')
     await until(() => mainJS('!!document.querySelector("[data-focus-result]")'), 'round ended')
   }
@@ -94,7 +93,6 @@ export async function guardSmoke() {
 
   currentWin = { hwnd: '1001', processName: 'chrome', title: 'Home / X - Google Chrome', minimized: false }
   await assertQuiet('ordinary browsing')
-  await click('[data-domain=more]')
   await click('[data-domain=focus]')
   await until(() => mainJS('!!document.querySelector("[data-global-guard]")'), 'global guard card')
   assert.equal((await snapshot()).docs.focus.settings.guardEnabled, false)
@@ -161,7 +159,7 @@ export async function guardSmoke() {
   await until(() => promptWin.isDestroyed(), 'prompt closed at end of round')
   await assertQuiet('after focus')
   await click('[data-focus-break]')
-  await until(() => mainJS('document.querySelector("[data-focus-toggle]").textContent.includes("休息中")'), 'break started')
+  await until(() => mainJS('document.querySelector("[data-standalone-focus]").textContent.includes("休息中")'), 'break started')
   await assertQuiet('break')
   assert.deepEqual(closedTabs, ['2002'])
   assert.deepEqual(minimizedWindows, ['2002'])

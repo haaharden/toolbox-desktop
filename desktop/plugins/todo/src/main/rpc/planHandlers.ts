@@ -156,7 +156,13 @@ export function planHandlers(service: PlanPort) {
       })
       return uniqueIds
     }),
-    sendPlan: (value: unknown) => service.change((docs, _settings, now) => sendPlanToTodayTodo(docs.todos, id(args(value)), now, service.zone, service.zone)),
+    sendPlan: (value: unknown) => service.change((docs, settings, now) => {
+      const p = args(value)
+      const hidden = settings.tasksFolded || settings.lifeOnly ? hiddenIds(docs.todos, settings.lifeOnly) : undefined
+      if (hidden?.plans.has(id(p))) throw new Error('规划当前不可见')
+      const step = p.next === undefined ? undefined : { next: required(p.next, '下一步'), hidden: hidden?.todos }
+      return sendPlanToTodayTodo(docs.todos, id(p), now, service.zone, service.zone, step)
+    }),
     saveFocus: (value: unknown) => service.change((docs, settings, now) => {
       if (settings.tasksFolded) throw Error('此视图不可编辑')
       const previous = docs.todos.stageFocus
