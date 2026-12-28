@@ -240,6 +240,7 @@ export async function launch(dist = import.meta.dirname) {
         schedule(payload.state)
         return result
       }
+      case 'beforeShare': await store.checkpoint(); return true
       case 'legacy': return store.legacy()
       case 'legacyCloud': return cloud.invoke('legacyCloud',payload)
       case 'legacyFile': return store.legacyFile(payload.path)

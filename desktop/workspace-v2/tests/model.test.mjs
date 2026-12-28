@@ -160,3 +160,51 @@ test('recurrence preserves anchors and stops repeats on the completed date',()=>
   assert.equal(M.following(task('daily','2026-12-31',2),'2026-12-31'),'2027-01-02')
   assert.equal(M.occurrence(task('yearly','2024-02-29'),'2027-03-01'),'2028-02-29')
 })
+
+test('an enabled scope with only imported tasks reports zero shared and keeps notes private',()=>{
+  const d=sample()
+  d.cloud={todos:true,notes:true,todosAt:23}
+  d.todos[0].local=d.notes[0].local=d.folders[0].local=true
+  assert.deepEqual(M.scopeStats(d,'todos'),{shared:0,pending:0,local:1,privateFolders:0})
+  assert.equal(M.project(d,'todos').todos.length,0)
+  const before=M.project(d,'notes')
+  M.includeLocal(d,'todos')
+  assert.deepEqual(M.project(d,'notes'),before)
+  assert.deepEqual(M.scopeStats(d,'todos'),{shared:1,pending:1,local:0,privateFolders:0})
+  assert.equal(d.todos[0].updated,1)
+  assert.equal(d.todos[0].clock,undefined)
+})
+test('two private imports converge after consent on each device, preserving edits and deletes',()=>{
+  const a=sample(),b=sample()
+  for(const db of [a,b]) {
+    db.todos[0].local=true
+    db.todos.push({...db.todos[0],id:'removed'},{...db.todos[0],id:db===a?'desktop':'phone'})
+  }
+  M.touch(a.todos[0],actor,15).done=true
+  M.touch(b.todos[1],peer,20).deleted=true
+  const project=db=>M.project(db,'todos')
+  M.includeLocal(a,'todos')
+  assert.throws(()=>M.merge(b,'todos',[project(a)]),/本机待办/)
+  M.includeLocal(b,'todos')
+  const joined=M.merge(b,'todos',[project(a)])
+  const final=M.merge(a,'todos',[project(joined)])
+  assert.equal(final.todos.length,4)
+  assert.equal(final.todos[0].done,true)
+  assert.equal(final.todos[1].deleted,true)
+  assert.ok(M.matchesRemote(project(final),[project(joined)]))
+  assert.deepEqual(project(joined),project(final))
+})
+test('unmodified imports compare legacy completion dates and verify only one matching head',()=>{
+  const a=sample(),b=sample()
+  Object.assign(a.todos[0],{done:true,doneAt:35})
+  b.todos[0].updated=10
+  const head=db=>M.project(db,'todos')
+  const merged=M.merge(a,'todos',[head(b)])
+  assert.equal(merged.todos[0].done,true)
+  assert.deepEqual(head(merged),head(M.merge(b,'todos',[head(a)])))
+  assert.equal(M.matchesRemote(head(a),[]),false)
+  assert.equal(M.matchesRemote(head(a),[head(b)]),false)
+  assert.equal(M.matchesRemote(head(a),[head(a),head(b)]),false)
+  assert.equal(M.matchesRemote(head(a),[head(a)]),true)
+  assert.equal(M.matchesRemote(head(M.blank()),[]),true)
+})
