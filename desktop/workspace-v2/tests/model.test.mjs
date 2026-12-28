@@ -241,3 +241,36 @@ test('repeat labels distinguish fortnightly from weekly weekdays',()=>{
   assert.equal(M.frequency({kind:'weekly',interval:2,weekdays:[1,3]}),'每2周的周一、三')
   assert.equal(M.frequency({kind:'weekly',interval:1,weekdays:[1,3]}),'每周一、三')
 })
+
+test('today includes overdue work, excludes undated and future tasks, and counts only today completions',()=>{
+  const now=new Date('2026-12-28T15:00')
+  const rows=['2026-12-27','2026-12-28','2026-12-29',null].map((day,i)=>({...base,day,id:'t'+i,done:false}))
+  rows.push({...base,id:'done',done:true,doneAt:now.getTime()},{...base,id:'yesterday',done:true,doneAt:now.getTime()-86400000},
+    {...base,id:'removed',done:false,day:'2026-12-28',deleted:true})
+  const today=M.taskView(rows,'today',now)
+  assert.deepEqual(today.overdue,['t0'])
+  assert.equal(today.today,2)
+  assert.equal(today.all,4)
+  assert.equal(today.finished,1)
+  assert.equal(today.done.length,1)
+  const all=M.taskView(rows,'all',now)
+  assert.equal(all.active.length,4)
+  assert.equal(all.done.length,2)
+  assert.equal(all.active.at(-1).day,'')
+})
+
+test('pinned tasks lead their group, older peers preserve the mobile alarm mode',()=>{
+  const db=sample()
+  db.todos.push({...db.todos[0],id:'p',order:8,pinned:true,strongAlert:true,day:'2026-12-28',time:'21:00'})
+  db.todos[0].day='2026-12-28'
+  const old=M.project(db,'todos')
+  const row=old.todos.find(t=>t.id==='p')
+  delete row.strongAlert
+  delete row.pinned
+  M.touch(row,peer,40).text='changed'
+  const merged=M.merge(db,'todos',[old])
+  const first=M.taskView(merged.todos,'all',new Date('2026-12-28T10:00')).active[0].items[0].row
+  assert.equal(first.text,'changed')
+  assert.equal(first.pinned,true)
+  assert.equal(first.strongAlert,true)
+})
