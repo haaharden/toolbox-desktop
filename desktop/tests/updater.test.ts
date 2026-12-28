@@ -115,7 +115,7 @@ it('downloads the installer after a GitHub redirect, then launches and quits exa
   await Promise.all([updater.installHostUpdate(), updater.installHostUpdate()])
   expect(launchInstaller).toHaveBeenCalledOnce()
   expect(quit).toHaveBeenCalledOnce()
-  expect(updater.snapshot().host.status).toBe('ready')
+  expect(updater.snapshot().host).toMatchObject({status:'ready',received:Buffer.byteLength('installer fixture'),phase:'launch'})
   expect(await readdir(tempDir)).not.toContain('toolbox-next-update-old')
   expect(await readdir(tempDir)).toContain('toolbox-host-update-old')
 })
@@ -229,7 +229,7 @@ it.each(['declared', 'streamed'])('enforces the 250 MiB installer limit (%s)', a
   expect(await readdir(tempDir)).toEqual([])
 })
 
-it.each(['repo change', 'shutdown'])('aborts the installer and cleans its directory on %s', async trigger => {
+it.each(['repo change', 'shutdown', 'user cancellation'])('aborts the installer and cleans its directory on %s', async trigger => {
   let activeRepo = repo
   const started = deferred()
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
@@ -242,7 +242,12 @@ it.each(['repo change', 'shutdown'])('aborts the installer and cleans its direct
   const { updater, tempDir, launchInstaller, quit } = await updaterFor(fetch, { repo: () => activeRepo })
   const pending = updater.installHostUpdate()
   await started.promise
-  if (trigger === 'repo change') {
+  if (trigger === 'user cancellation') {
+    expect(updater.cancelDownload()).toBe(true)
+    await pending
+    expect(updater.snapshot().host).toMatchObject({ status:'idle', isNewer:true })
+    expect(updater.cancelDownload()).toBe(false)
+  } else if (trigger === 'repo change') {
     activeRepo = 'other/desktop'
     updater.notifyRepoChanged()
     await expect(pending).rejects.toThrow('更新仓库已变更')

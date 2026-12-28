@@ -19,6 +19,9 @@ export interface Settings {
 
 export interface HostUpdateInfo {
   currentVersion: string
+  received?: number
+  total?: number
+  phase?: 'verify' | 'backup' | 'launch'
   latestVersion?: string
   isNewer: boolean
   notes?: string

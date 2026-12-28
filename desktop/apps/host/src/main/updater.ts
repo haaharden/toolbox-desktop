@@ -102,6 +102,7 @@ export class Updater {
   private checking?: { signal: AbortSignal; pending: Promise<UpdateSnapshot> }
   private work = Promise.resolve()
   private stopped = false
+  private downloadController?: AbortController
 
   constructor(private readonly options: Options) {
     this.fetch = options.fetch ?? globalThis.fetch
@@ -216,6 +217,13 @@ export class Updater {
     if (hash.digest('base64') !== expected) throw new Error('安装程序 SHA-512 校验失败')
   }
 
+  cancelDownload() {
+    const host = this.state.host
+    if (host.status !== 'downloading' || host.phase || !this.downloadController) return false
+    this.downloadController.abort(new Error('已取消下载'))
+    return true
+  }
+
   installHostUpdate(): Promise<void> {
     return this.enqueue(async signal => {
       if (!this.state.checkedAt || !this.state.host.latestVersion) await this.check(signal)
@@ -232,6 +240,10 @@ export class Updater {
           return
         }
         const url = trustedUrl(host.assetUrl)
+        const controller = this.downloadController = new AbortController()
+        host.phase = undefined
+        host.received = 0
+        host.total = undefined
         host.status = 'downloading'
         host.error = undefined
         this.changed()
@@ -242,25 +254,42 @@ export class Updater {
         signal.throwIfAborted()
         temp = await mkdtemp(join(this.options.tempDir, tempPrefix))
         const path = join(temp, setupName)
-        const timeout = AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)])
+        const timeout = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(5 * 60_000)])
         const response = await this.download(url, timeout)
-        await pipeline(boundedBytes(response, installerLimit), createWriteStream(path, { flags: 'wx', mode: 0o600 }), { signal: timeout })
+        host.total = Number(response.headers.get('content-length')) || undefined
+        async function* progress() {
+          for await (const chunk of boundedBytes(response, installerLimit)) {
+            host.received = (host.received ?? 0) + chunk.byteLength
+            yield chunk
+          }
+        }
+        await pipeline(progress(), createWriteStream(path, { flags: 'wx', mode: 0o600 }), { signal: timeout })
+        timeout.throwIfAborted()
+        host.phase = 'verify'
         const digest = await this.verifyInstaller(path, host.latestVersion, host.manifestUrl, signal)
         signal.throwIfAborted()
         if (this.options.beforeInstall) {
+          host.phase = 'backup'
           await this.options.beforeInstall()
           // The backup can take minutes. Never trust the pre-backup bytes at handoff.
           await this.checkDigest(path, digest, signal)
         }
         signal.throwIfAborted()
+        host.phase = 'launch'
         await this.options.launchInstaller(path)
         host.status = 'ready'
         this.options.quit()
       } catch (error) {
+        if (this.downloadController?.signal.aborted && !signal.aborted) {
+          host.status = 'idle'
+          host.error = undefined
+          return
+        }
         host.status = 'error'
         host.error = errorText(signal.aborted ? signal.reason : error)
         throw new Error(host.error)
       } finally {
+        this.downloadController = undefined
         // Windows can keep the executable locked after a successful launch.
         if (temp && host.status !== 'ready') await rm(temp, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 })
         if (!signal.aborted) this.changed()
