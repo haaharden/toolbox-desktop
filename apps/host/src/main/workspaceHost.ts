@@ -1,6 +1,8 @@
+import '../../../../workspace-v2/model.js'
+const calendar=(globalThis as unknown as {ToolboxModel:{nextAlarm:(row:unknown,now:number)=>number|null}}).ToolboxModel
 import { readFile } from 'node:fs/promises'
 import { basename, extname, join, relative } from 'node:path'
-import { app, dialog, ipcMain, Menu, safeStorage, session, shell } from 'electron'
+import { app, dialog, ipcMain, Menu, Notification, safeStorage, session, shell } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
 import { HOST_PAGE, installProtocols, registerSchemes } from './protocols'
 import { isolated, silent } from './runMode'
@@ -118,12 +120,45 @@ export async function launch(dist = import.meta.dirname) {
     return state  // the renderer previews and confirms before saving
   }
 
+  // Keep timekeeping in the main process so a minimized window can still notify.
+  let alarmTimer: ReturnType<typeof setTimeout> | undefined
+  function schedule(state: unknown) {
+    if (silent || isolated || !Notification.isSupported() || !isRecord(state) || !Array.isArray(state.todos)) return
+    clearTimeout(alarmTimer)
+    const now=Date.now()
+    const pending=state.todos.flatMap(row=>{
+      if (!isRecord(row) || row.deleted!==false || row.done!==false || typeof row.text!=='string' ||
+          typeof row.day!=='string' || typeof row.time!=='string' ||
+          !/^\d{4}-\d\d-\d\d$/.test(row.day) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(row.time)) return []
+      const at=calendar.nextAlarm(row,now)
+      return at ? [{at,text:row.text,row}] : []
+    }).sort((a,b)=>a.at-b.at)
+    function tick() {
+      const current=Date.now()
+      while (pending[0] && pending[0].at<=current) {
+        const task=pending.shift()!
+        const at=calendar.nextAlarm(task.row,current)
+        if(at) {
+          pending.push({...task,at})
+          pending.sort((a,b)=>a.at-b.at)
+        }
+        if(current-task.at>86400000) continue
+        const notice=new Notification({title:'待办提醒',body:task.text.slice(0,240)})
+        notice.once('click',()=>win.show())
+        notice.show()
+      }
+      const next=pending[0]
+      if(next) alarmTimer=setTimeout(tick,Math.min(next.at-current,3600000))
+    }
+    tick()
+  }
   let closePending = false, finished = false
   let confirmTimer: ReturnType<typeof setTimeout> | undefined
   async function finish() {
     if (!closePending || finished) return
     finished = true
     clearTimeout(confirmTimer)
+    clearTimeout(alarmTimer)
     cloud.stop()
     await Promise.allSettled([win.stop(), updater.stop()])
     if (!win.window.isDestroyed()) win.window.destroy()
@@ -153,8 +188,16 @@ export async function launch(dist = import.meta.dirname) {
     if (silent && ['login','logout','export','restore','backup','updates'].includes(String(method)))
       throw Error('离线测试不允许系统对话框')
     switch (method) {
-      case 'load': return load()
-      case 'save': return store.save(payload.state)
+      case 'load': {
+        const state=await load()
+        schedule(state)
+        return state
+      }
+      case 'save': {
+        const result=await store.save(payload.state)
+        schedule(payload.state)
+        return result
+      }
       case 'legacy': return store.legacy()
       case 'legacyCloud': return cloud.invoke('legacyCloud',payload)
       case 'legacyFile': return store.legacyFile(payload.path)
