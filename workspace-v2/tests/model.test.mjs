@@ -114,8 +114,8 @@ test('calendar groups use local midnight, include undated and do not mistake edi
   const rows=['2026-12-30','2027-01-01',null,'2026-12-31'].map((day,i)=>({...base,day,id:String(i),done:false,text:'t'}))
   const now=new Date(2026,11,31,23,59)
   const groups=M.taskGroups(rows,false,now)
-  assert.deepEqual(groups.map(g=>g.relative),['今天','明天','','未定日期'])
-  assert.equal(M.taskGroups(rows,false,new Date(2027,0,1))[0].day,'2027-01-01')
+  assert.deepEqual(groups.map(g=>g.relative),['','今天','明天','未定日期'])
+  assert.equal(M.taskGroups(rows,false,new Date(2027,0,1))[2].day,'2027-01-01')
   rows[0].done=rows[1].done=true
   rows[0].doneAt=now.getTime()
   assert.deepEqual(M.taskGroups(rows,true,now).map(g=>g.day),['2026-12-31',''])
@@ -257,6 +257,23 @@ test('today includes overdue work, excludes undated and future tasks, and counts
   assert.equal(all.active.length,4)
   assert.equal(all.done.length,2)
   assert.equal(all.active.at(-1).day,'')
+})
+
+test('time order ignores manual ranks, keeps children together and is stable across replicas',()=>{
+  const now=new Date('2026-12-28T16:00')
+  const rows=['19:00',null,'09:00','09:00','23:00','07:30','11:00'].map((time,i)=>({
+    ...base,day:'2026-12-28',id:'t'+i,order:i,done:false,time,pinned:i===4
+  }))
+  rows[3].cycle=M.rule({kind:'daily'},rows[3].day)
+  rows[5].parentId='t0'
+  rows[6].day='2026-12-27'
+  const order=(list,range)=>M.taskView(list,range,now).active.flatMap(g=>g.items.map(i=>i.row.id))
+  const expected=['t6','t4','t2','t3','t0','t5','t1']
+  assert.deepEqual(order(rows,'today'),expected)
+  assert.deepEqual(order([...rows].reverse(),'all'),expected)
+  rows[0].time='08:30'
+  assert.deepEqual(order(rows,'today'),['t6','t4','t0','t5','t2','t3','t1'])
+  assert.deepEqual(rows.map(r=>r.order),[0,1,2,3,4,5,6])
 })
 
 test('pinned tasks lead their group, older peers preserve the mobile alarm mode',()=>{
