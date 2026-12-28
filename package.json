@@ -1,6 +1,6 @@
 {
   "name": "toolbox-desktop",
-  "version": "0.1.68",
+  "version": "0.1.69",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -12,10 +12,11 @@
     "check:layers": "node tools/check-layers.mjs",
     "typecheck": "node tools/check-layers.mjs && tsc --noEmit",
     "test": "vitest run",
-    "build": "tsc -p packages/sdk && tsc -p packages/ui && node tools/build-host.mjs && vite build --config apps/host/vite.config.ts",
+    "build": "tsc -p packages/sdk && tsc -p packages/ui && node tools/build-host.mjs",
     "start": "electron apps/host",
-    "test:electron": "node tools/test-electron.mjs",
-    "test:electron:native": "node tools/test-electron.mjs --native-windows",
+    "test:electron": "node tools/test-workspace.mjs",
+    "test:electron:legacy": "node tools/test-electron.mjs --todo-only",
+    "test:electron:native": "node tools/test-workspace.mjs --native-windows",
     "dist:win": "node tools/build-release.mjs",
     "dist:zip": "node tools/build-release.mjs --portable"
   },

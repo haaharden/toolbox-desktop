@@ -79,7 +79,10 @@ export function privateDrive(records:Blob[]) {
     const start=Number(query.get('pageToken') || 0), more=records.length>start+1?{nextPageToken:String(start+1)}:{}
     const files=records.slice(start,start+1).map(blob)
     if(path.endsWith('/changes')) return json({changes:files.map(file=>({file,fileId:file.id})),...more,newStartPageToken:String(records.length)})
-    return json({files,...more})
+    // files.list is parent-scoped. changes.list above is account-wide. Keep
+    // sparse pages so clients must also advance through empty pages.
+    const parent = q.match(/'([^']+)' in parents/)?.[1]
+    return json({files:parent ? files.filter(f=>f.parents.includes(parent)) : files,...more})
   }
   return {send,catalog,sheets}
 }

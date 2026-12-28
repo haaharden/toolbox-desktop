@@ -9,6 +9,8 @@ import { expect, it, vi } from 'vitest'
 import type { PluginHostContext, SecretAccess } from '@toolbox/sdk'
 import { Cloud } from '../apps/host/src/main/cloud'
 import { Drive, DriveIssue, hash, InvalidData, NeedsLogin } from '../apps/host/src/main/drive'
+import { WorkspaceReplica } from '../apps/host/src/main/workspaceCloud'
+import { readLegacyCloud } from '../apps/host/src/main/workspaceLegacy'
 import { Replica } from '../apps/host/src/main/replica'
 import { TodoService } from '../plugins/todo/src/main/service'
 import { planColumn } from '../plugins/todo/src/contracts/planMoves'
@@ -566,7 +568,29 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     const first = await create('desk A')
     await create('desk B')
     await replica.run(cloud.drive)
+    // Use the same paginated private Drive and the production v2 implementations.
+    const notes = new WorkspaceReplica('notes'), tasks = new WorkspaceReplica('todos')
+    const path = (scope:string) => join(root,'workspace',scope)
+    const image = 'data:image/png;base64,aGVsbG8='
+    const html = '<p>桌面初稿</p><img src="' + image + '">'
+    const meta = {created:1,updated:1,deleted:false,order:1,clock:{}}
+    const note = {...meta,id:'draft',title:'图文',folder:null,html,history:[],attachments:[]}
+    const checkItem = {...meta,id:'checkItem',text:'跨端验证',done:false}
+    for (const [transport, scope, payload] of [
+      [notes, 'notes', {folders:[],notes:[note]}],
+      [tasks, 'todos', {todos:[checkItem]}],
+    ] as const) {
+      expect(await transport.transfer(cloud.drive,path(scope),'pull',null)).toEqual([])
+      await transport.transfer(cloud.drive,path(scope),'push',{schema:2,scope,...payload})
+    }
     await android('edit')
+    expect(await notes.transfer(cloud.drive,path('notes'),'pull',null)).toEqual([
+      {schema:2,scope:'notes',folders:[],notes:[{...note,title:'手机改稿',updated:2}]},
+    ])
+    expect(await tasks.transfer(cloud.drive,path('todos'),'pull',null)).toEqual([
+      {schema:2,scope:'todos',todos:[{...checkItem,done:true,updated:2}]},
+    ])
+    expect(cloud.records.filter(row=>row.name.startsWith('Toolbox-v2-notes-b-'))).toHaveLength(1)
     expect(receipts('todo')).toEqual(phoneReceipts)
     expect(receipts('habits')).toEqual(reviewReceipts)
     // Offline phone moved this item. Edit its text on desktop before reconnecting.
@@ -700,6 +724,9 @@ it.runIf(mobile)('round trips desktop and Android production replicas through th
     expect(photos.find(r => r.name === 'Toolbox-v1-meals-b-' + hash(desktopPhoto))?.bytes).toEqual(desktopPhoto)
     const writes = cloud.records.length
     await android('verify')
+    const v1 = await readLegacyCloud(cloud.drive, join(root,'legacy'), ['todo','meals'])
+    expect(Object.keys(v1).some(key=>key.startsWith('Toolbox-v1-todo-r-'))).toBe(true)
+    expect(Object.keys(v1).some(key=>key.startsWith('Toolbox-v1-meals-r-'))).toBe(true)
     await mealReplica.run(cloud.drive)
     expect(receipts('meals')).toEqual(mealReceipts)
     await a.todo.run(cloud.drive)
