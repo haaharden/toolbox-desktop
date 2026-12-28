@@ -5,9 +5,9 @@
     "node": ">=24"
   },
   "scripts": {
-    "check": "node desktop/tools/workspace.mjs check",
-    "sync": "node desktop/tools/workspace.mjs sync",
-    "verify": "node --test tools/channel.test.mjs && node desktop/tools/workspace.mjs verify",
+    "check": "node tools/workspace-assets.mjs && node desktop/tools/workspace.mjs check",
+    "sync": "node tools/workspace-assets.mjs --write && node desktop/tools/workspace.mjs sync",
+    "verify": "node tools/workspace-assets.mjs && node --test tools/channel.test.mjs desktop/workspace-v2/tests/*.test.mjs && node desktop/tools/workspace.mjs verify",
     "interop": "node desktop/tools/workspace.mjs interop",
     "bump": "node tools/bump.mjs"
   }

@@ -28,7 +28,7 @@ function classify(path) {
     if (file.startsWith('main/')) return 'hostMain'
     if (file.startsWith('renderer/')) return 'renderer'
     if (['bridge.ts', 'environment.d.ts'].includes(file)) return 'bridge'
-    if (/^(preload|focusHudPreload|guardPromptPreload|healthPromptPreload)\.ts$/.test(file)) return 'preload'
+    if (/^(preload|workspacePreload|focusHudPreload|guardPromptPreload|healthPromptPreload)\.ts$/.test(file)) return 'preload'
   }
   if (!path.startsWith('plugins/todo/src/')) return
   const file = path.slice('plugins/todo/src/'.length)

@@ -4,6 +4,7 @@ import type { CloudFiles } from '@toolbox/sdk'
 
 export const hash = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex')
 export class NeedsLogin extends Error {}
+class MissingDirectory extends Error {}
 export class InvalidData extends Error {}
 // Only locally written, user-facing messages. Never expose provider payloads or file IDs.
 export class DriveIssue extends InvalidData {
@@ -165,13 +166,14 @@ export class Drive {
       type: 'multipart/related; boundary=' + boundary, bytes: payload, etag: update?.etag,
     })).json()
   }
-  private async resolve(index:Index, parent:string, key:string, name:string, mimeType:string, bytes?:Buffer) {
+  private async resolve(index:Index, parent:string, key:string, name:string, mimeType:string, bytes?:Buffer, lookupOnly = false) {
     const run = this.queue.then(async () => {
       verify(this.owner && validId.test(parent) && /^[a-zA-Z0-9._-]+$/.test(key) && !name.includes("'"))
       const pins = index.pins ??= {}
       const query = "trashed = false and (appProperties has { key='tb' and value='" + key + "' } or ('" + parent + "' in parents and name = '" + name + "'))"
       let matches = await this.list(query)
       let expected = pins[key]
+      if (lookupOnly && !matches.length) throw new MissingDirectory()
       // Android also provisions Dot on first sync. Drive does not reserve names.
       // Stagger the first writes and still reject duplicates after creation.
       if (!expected && !matches.length && ((mimeType === folder && name === 'Dot') || key.startsWith('dot.'))) {
@@ -209,14 +211,51 @@ export class Drive {
     return run
   }
   async directory(index:Index, ...parts:string[]) {
+    return this.resolveDirectory(index, parts, false)
+  }
+  private async resolveDirectory(index:Index, parts:string[], lookupOnly:boolean) {
     // drive.file can query root membership without permission to read root metadata.
     let parent = 'root'
     let key = 'v2'
     for (const name of ['Toolbox',...parts]) {
       key += '.' + hash(name).slice(0,12)
-      parent = (await this.resolve(index,parent,key,name,folder)).id
+      parent = (await this.resolve(index,parent,key,name,folder,undefined,lookupOnly)).id
     }
     return parent
+  }
+  // A legacy preview is a lookup, never a provisioning request. Filter by
+  // selected appProperties before reading a single byte of a record.
+  async legacyFiles(scope:string) {
+    verify(this.owner && /^(todo|habits|meals|diet|symptoms|articles|focus)$/.test(scope))
+    const index:Index = {files:{}}
+    const files = new Map<string,string>()
+    const prefix = 'Toolbox-v1-' + scope + '-'
+    const listExisting = async (parts:string[], type:'r-'|'b-') => {
+      let parent: string
+      try { parent = await this.resolveDirectory(index,parts,true) }
+      catch (error) { if (error instanceof MissingDirectory) return; throw error }
+      for (const file of await this.list("trashed = false and '" + parent + "' in parents")) {
+        const key = file.appProperties?.tb
+        if (!key?.startsWith(prefix + type)) continue
+        const name = key.slice(prefix.length)
+        requirePrivate(file,parent)
+        verify(validName.test(name) && (!file.sha256Checksum || file.sha256Checksum === name.slice(2)))
+        files.set(name,file.id)
+      }
+    }
+    await listExisting(['_系统'],'r-')
+    if (files.size && scope === 'articles') await listExisting(['文章','配图'],'b-')
+    if (files.size && scope === 'meals') await listExisting(['饮食','照片'],'b-')
+    return {
+      names: () => [...files.keys()].sort(),
+      read: async (name:string) => {
+        const id = files.get(name)
+        verify(id && validName.test(name))
+        const bytes = await this.download(id)
+        verify(hash(bytes) === name.slice(2))
+        return bytes
+      },
+    }
   }
   async dotInbox(index:Index): Promise<string> {
     const parent = await this.directory(index, 'Dot')
@@ -289,7 +328,7 @@ export class Drive {
   }
   async collection(prefix: string, index: Index): Promise<CloudFiles> {
     verify(this.owner && /^[-a-zA-Z0-9]+-$/.test(prefix))
-    const parent = await this.directory(index, '_系统')
+    const parent = prefix.startsWith('Toolbox-v2-') ? await this.directory(index, '_系统', 'v2') : await this.directory(index, '_系统')
     const blobs = prefix === 'Toolbox-v1-meals-'
       ? await this.directory(index, '饮食', '照片')
       : prefix === 'Toolbox-v1-articles-'
