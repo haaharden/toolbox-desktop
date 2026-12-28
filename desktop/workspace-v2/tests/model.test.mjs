@@ -165,12 +165,12 @@ test('an enabled scope with only imported tasks reports zero shared and keeps no
   const d=sample()
   d.cloud={todos:true,notes:true,todosAt:23}
   d.todos[0].local=d.notes[0].local=d.folders[0].local=true
-  assert.deepEqual(M.scopeStats(d,'todos'),{shared:0,pending:0,local:1,privateFolders:0})
+  assert.deepEqual(M.scopeStats(d,'todos'),{shared:0,local:1,privateFolders:0,folders:0,hidden:0})
   assert.equal(M.project(d,'todos').todos.length,0)
   const before=M.project(d,'notes')
   M.includeLocal(d,'todos')
   assert.deepEqual(M.project(d,'notes'),before)
-  assert.deepEqual(M.scopeStats(d,'todos'),{shared:1,pending:1,local:0,privateFolders:0})
+  assert.deepEqual(M.scopeStats(d,'todos'),{shared:1,local:0,privateFolders:0,folders:0,hidden:0})
   assert.equal(d.todos[0].updated,1)
   assert.equal(d.todos[0].clock,undefined)
 })
@@ -207,4 +207,37 @@ test('unmodified imports compare legacy completion dates and verify only one mat
   assert.equal(M.matchesRemote(head(a),[head(a),head(b)]),false)
   assert.equal(M.matchesRemote(head(a),[head(a)]),true)
   assert.equal(M.matchesRemote(head(M.blank()),[]),true)
+})
+
+test('sync counts stay independent of 25 open tasks, local exclusions and deleted rows',()=>{
+  const d=sample(), row=d.todos[0]
+  d.todos=Array.from({length:179},(_,i)=>({...row,id:'t'+i,done:i>=25}))
+  const label=()=>M.scopeSummary(d,'todos',true,true).detail
+  assert.equal(label(),'已核对 179 条待办')
+  d.todos[0].done=true
+  assert.equal(label(),'已核对 179 条待办')
+  assert.equal(M.scopeSummary(d,'todos',true,false).detail,'待核对 179 条待办')
+  assert.equal(M.scopeSummary(d,'todos',false,true).detail,'同步已关闭')
+  d.todos[0].deleted=true
+  d.todos[1].local=true
+  assert.equal(label(),'已核对 177 条待办')
+  d.todos.forEach(t=>{t.local=true})
+  assert.equal(label(),'暂无参与同步的待办')
+  assert.equal(M.scopeSummary(d,'todos',true,true).restricted,'178 条待办、1 条已删除记录')
+})
+test('private folders and trash are distinct from visible shared documents',()=>{
+  const d=sample()
+  d.folders[0].local=true
+  d.notes[0].local=true
+  const label=()=>M.scopeSummary(d,'notes',true,true)
+  assert.equal(label().restricted,'1 篇笔记、1 个文件夹')
+  d.notes[0].deleted=true
+  assert.equal(label().restricted,'1 个文件夹、1 条已删除记录')
+  M.includeLocal(d,'notes')
+  assert.equal(label().detail,'已核对 1 个文件夹')
+  assert.equal(label().excluded,0)
+})
+test('repeat labels distinguish fortnightly from weekly weekdays',()=>{
+  assert.equal(M.frequency({kind:'weekly',interval:2,weekdays:[1,3]}),'每2周的周一、三')
+  assert.equal(M.frequency({kind:'weekly',interval:1,weekdays:[1,3]}),'每周一、三')
 })
