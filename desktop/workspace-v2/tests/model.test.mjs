@@ -85,3 +85,78 @@ test('opposing offline moves leave both folders reachable in either merge order'
   assert.ok(x.folders.some(r=>r.parent===null))
   assert.equal(x.notes.length,1)
 })
+
+test('v2 upgrade restores scheduled days without changing task identity, content, or explicit clearing',()=>{
+  const db=sample(), task=db.todos[0]
+  const monday='2026-12-28'
+  db.migration.manifest=[
+    {kind:'todos',target:task.id,original:{planScope:'day',planTarget:monday}},
+    {kind:'todos',target:'untimed',original:{planScope:'backlog'}},
+    {kind:'todos',target:'alarm',original:{reminder:{date:'2026-12-30'}}},
+  ]
+  for(const id of ['child','untimed','alarm']) db.todos.push({...task,id,parentId:task.id})
+  const next=M.open(db)
+  assert.equal(next.todos[0].day,monday)
+  assert.equal(next.todos[0].text,task.text)
+  assert.equal(next.todos[0].updated,task.updated)
+  assert.equal(next.todos[1].day,undefined)
+  assert.equal(next.todos[2].day,null)
+  const groups=M.taskGroups(M.orderedTodos(next.todos),false,new Date(monday+'T08:15'))
+  assert.deepEqual(groups.map(g=>g.day),[monday,'2026-12-30',''])
+  assert.deepEqual(groups[0].items.map(i=>i.depth),[0,1])
+  next.todos[0].day=null
+  assert.equal(M.open(next).todos[0].day,null)
+  assert.equal(M.project(next,'todos').todos.find(t=>t.id==='alarm').day,'2026-12-30')
+  assert.equal(M.validDay('2027-02-29'),false)
+  assert.equal(M.validDay('2028-02-29'),true)
+})
+test('calendar groups use local midnight, include undated and do not mistake edits for completions',()=>{
+  const rows=['2026-12-30','2027-01-01',null,'2026-12-31'].map((day,i)=>({...base,day,id:String(i),done:false,text:'t'}))
+  const now=new Date(2026,11,31,23,59)
+  const groups=M.taskGroups(rows,false,now)
+  assert.deepEqual(groups.map(g=>g.relative),['今天','明天','','未定日期'])
+  assert.equal(M.taskGroups(rows,false,new Date(2027,0,1))[0].day,'2027-01-01')
+  rows[0].done=rows[1].done=true
+  rows[0].doneAt=now.getTime()
+  assert.deepEqual(M.taskGroups(rows,true,now).map(g=>g.day),['2026-12-31',''])
+})
+
+test('next hour rolls into tomorrow and time can be restored, synced and cleared',()=>{
+  assert.deepEqual(M.nextHour(new Date(2026,11,31,23,50)),{day:'2027-01-01',time:'00:00'})
+  const db=sample()
+  db.migration.manifest=[{kind:'todos',target:'task',original:{reminder:{date:'2027-01-01',time:'08:10'}}}]
+  const upgraded=M.open(db)
+  assert.equal(upgraded.todos[0].time,'08:10')
+  const remote=M.merge(M.blank(),'todos',[M.project(upgraded,'todos')])
+  assert.equal(remote.todos[0].time,'08:10')
+  upgraded.todos[0].time=null
+  assert.equal(M.open(upgraded).todos[0].time,null)
+  upgraded.todos[0].time='12:60'
+  assert.throws(()=>M.open(upgraded))
+})
+
+test('legacy cycles recover once and respect an explicit stop, including sync round trips',()=>{
+  const db=sample()
+  db.migration.manifest=[{kind:'todos',target:'task',original:{reminder:{date:'2026-12-26',time:'08:00',
+    repeat:{kind:'weekly',interval:1,weekdays:[6,2,3,4,1,5]}}}}]
+  const upgraded=M.open(db), row=upgraded.todos[0]
+  assert.equal(M.frequency(row.cycle),'周一至周六')
+  assert.equal(M.following(row,'2026-12-26'),'2026-12-28')
+  assert.equal(M.occurrence(row,'2026-12-27'),'2026-12-28')
+  const copy=M.merge(M.blank(),'todos',[M.project(upgraded,'todos')]).todos[0]
+  assert.deepEqual(copy.cycle,row.cycle)
+  row.cycle=null
+  assert.equal(M.open(upgraded).todos[0].cycle,null)
+})
+test('recurrence preserves anchors and stops repeats on the completed date',()=>{
+  const task=(kind,day,interval=1)=>({day,time:'09:30',cycle:M.rule({kind,interval},day)})
+  const monthly=task('monthly','2027-01-31')
+  assert.equal(M.following(monthly,monthly.day),'2027-02-28')
+  monthly.day='2027-02-28'
+  assert.equal(M.following(monthly,monthly.day),'2027-03-31')
+  const daily=task('daily','2026-12-28')
+  assert.equal(M.frequency(daily.cycle),'每天')
+  assert.equal(M.nextAlarm(daily,new Date(2026,11,28,9,30).getTime()),new Date(2026,11,29,9,30).getTime())
+  assert.equal(M.following(task('daily','2026-12-31',2),'2026-12-31'),'2027-01-02')
+  assert.equal(M.occurrence(task('yearly','2024-02-29'),'2027-03-01'),'2028-02-29')
+})

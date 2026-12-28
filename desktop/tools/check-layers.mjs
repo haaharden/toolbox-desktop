@@ -21,6 +21,7 @@ const cache = ts.createModuleResolutionCache(root, canonical, options)
 const violations = []
 
 function classify(path) {
+  if (path === 'workspace-v2/model.js') return 'workspaceModel'
   if (path.startsWith('packages/sdk/src/')) return 'sdk'
   if (path.startsWith('packages/ui/src/')) return 'sharedUI'
   if (path.startsWith('apps/host/src/')) {
@@ -46,7 +47,8 @@ const allowed = {
   sharedUI: ['sdk', 'sharedUI'],
   bridge: ['sdk', 'bridge'],
   preload: ['sdk', 'bridge', 'preload'],
-  hostMain: ['sdk', 'bridge', 'hostMain'],
+  workspaceModel: [],
+  hostMain: ['sdk', 'bridge', 'hostMain', 'workspaceModel'],
   renderer: ['sdk', 'bridge', 'sharedUI', 'renderer'],
   core: ['sdk', 'core'],
   contracts: ['sdk', 'core', 'contracts'],
@@ -116,7 +118,7 @@ function checkCycles(graph) {
   for (const file of graph.keys()) if (!index.has(file)) visit(file)
 }
 
-const files = globSync('{plugins,apps,packages}/*/src/**/*.{ts,tsx,mts,cts,mjs,cjs,js,jsx}', { cwd: root })
+const files = globSync(['{plugins,apps,packages}/*/src/**/*.{ts,tsx,mts,cts,mjs,cjs,js,jsx}','workspace-v2/model.js'], { cwd: root })
   .map(path => path.replaceAll('\\', '/')).sort()
 if (!files.length) throw Error('No production sources found')
 const paths = new Map(files.map(file => [canonical(file), file]))
