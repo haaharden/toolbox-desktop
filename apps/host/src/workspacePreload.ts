@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('toolbox', {
     return result.value
   },
 })
+ipcRenderer.on('workspace:window', () => window.dispatchEvent(new Event('toolbox-window')))
 ipcRenderer.on('workspace:closing', () => {
   window.dispatchEvent(new Event('toolbox-closing'))
 })

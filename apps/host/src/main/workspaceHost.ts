@@ -2,7 +2,8 @@ import '../../../../workspace-v2/model.js'
 const calendar=(globalThis as unknown as {ToolboxModel:{nextAlarm:(row:unknown,now:number)=>number|null}}).ToolboxModel
 import { readFile } from 'node:fs/promises'
 import { basename, extname, join, relative } from 'node:path'
-import { app, dialog, ipcMain, Menu, Notification, safeStorage, session, shell } from 'electron'
+import { Hotkeys } from './hotkeys'
+import { app, globalShortcut, dialog, ipcMain, Menu, Notification, safeStorage, session, shell } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
 import { HOST_PAGE, installProtocols, registerSchemes } from './protocols'
 import { isolated, silent } from './runMode'
@@ -41,14 +42,23 @@ export async function launch(dist = import.meta.dirname) {
 
   const root = app.getPath('userData')
   const store = new WorkspaceStore(root)
-  const settings = await readJson<{updateRepo?: string}>(join(root,'settings.json'), {}).catch(() => ({updateRepo:undefined}))
+  const file = join(root,'settings.json')
+  const raw = await readJson<unknown>(file, {}).catch(() => null)
+  const stored = isRecord(raw) ? raw : {}
+  const settings = {
+    ...stored, accelerator:typeof stored.accelerator === 'string' ? stored.accelerator : 'Ctrl+Alt+T',
+    startOnLogin:stored.startOnLogin===true,
+    updateRepo:typeof stored.updateRepo==='string' && validUpdateRepo(stored.updateRepo) ? stored.updateRepo : DEFAULT_UPDATE_REPO,
+  }
   const open = async (url: string) => {
     if (isolated) throw Error('离线测试')
     await shell.openExternal(url)
   }
   const cloud = createWorkspaceCloud(root, open)
   installProtocols(join(dist,'renderer'), '', () => false, true)
-  const win = createWindow(dist,root,await readWindowBounds(root),() => {})
+  const win = createWindow(dist,root,await readWindowBounds(root),() => {
+    if (!win.window.isDestroyed()) win.window.webContents.send('workspace:window')
+  })
   const page = win.window.webContents
   const updater = new Updater({
     version:app.getVersion(), repo:() => validUpdateRepo(settings.updateRepo) ? settings.updateRepo : DEFAULT_UPDATE_REPO,
@@ -61,16 +71,47 @@ export async function launch(dist = import.meta.dirname) {
     quit:() => win.close(),
   })
 
-  async function updates() {
-    const { host } = await updater.checkUpdates()
-    if (host.error) throw Error(host.error)
-    const result = await dialog.showMessageBox(win.window, {
-      type:'info', title:'Toolbox', message:host.isNewer ? '新版本 ' + host.latestVersion : '当前已是最新版本',
-      detail:host.isNewer ? (host.notes || '安装前将保留一份本机备份') : 'Toolbox ' + host.currentVersion,
-      buttons:host.isNewer ? ['稍后','更新'] : ['确定'], defaultId:0,cancelId:0,
-    })
-    if (host.isNewer && result.response === 1) await updater.installHostUpdate()
-    return true
+  const hotkeys = new Hotkeys(isolated ? {register:()=>true,unregister:()=>{}} : globalShortcut)
+  const register = (key:string) => hotkeys.register('$host','toggle',key,win.toggle)
+  let registered = register(settings.accelerator)
+  const startup = (enabled:boolean) => !isolated && app.setLoginItemSettings({
+    openAtLogin:enabled, args:app.isPackaged ? [] : [app.getAppPath()],
+  })
+  const preferences = () => ({accelerator:settings.accelerator, registered, startOnLogin:settings.startOnLogin,
+    updateRepo:settings.updateRepo, theme:stored.theme})
+  let writing = false
+  async function configure(input:Record<string,unknown>) {
+    if (!isRecord(raw)) throw Error('原设置文件无法读取，未覆盖原文件')
+    if (writing) throw Error('请等待设置保存完成')
+    const key=input.accelerator ?? settings.accelerator
+    const start=input.startOnLogin ?? settings.startOnLogin
+    if(typeof start!=='boolean' || typeof key!=='string' || !key.trim() || key.length>80) throw Error('设置值无效')
+    const repo=input.updateRepo ?? settings.updateRepo
+    if(!validUpdateRepo(repo) || repo.length>160) throw Error('请填写有效的 GitHub 更新源，例如 owner/repo')
+    const changeRepo=repo!==settings.updateRepo
+    if(changeRepo && (isolated || updater.snapshot().host.status==='downloading')) throw Error('当前无法修改更新源')
+    writing=true
+    const replace=input.accelerator!==undefined && (key!==settings.accelerator || !registered)
+    try {
+      if(changeRepo && repo!==DEFAULT_UPDATE_REPO) {
+        const confirm=await dialog.showMessageBox(win.window,{
+          type:'warning',title:'更改应用更新源',message:'信任 '+repo+' 发布的安装程序？',
+          detail:'该仓库将提供后续更新。仅在你信任维护者时更改。',buttons:['取消','信任并更改'],defaultId:0,cancelId:0,
+        })
+        if(confirm.response!==1) return preferences()
+      }
+      if(replace && !register(key)) throw Error('快捷键无效或已被占用，请换一个组合')
+      if(start!==settings.startOnLogin) startup(start)
+      await writeAtomic(file,JSON.stringify({...settings,accelerator:key,startOnLogin:start,updateRepo:repo}))
+      Object.assign(settings,{accelerator:key,startOnLogin:start,updateRepo:repo})
+      if(changeRepo) updater.notifyRepoChanged()
+      if(input.accelerator!==undefined) registered=true
+      return preferences()
+    } catch(err) {
+      if(replace) registered=register(settings.accelerator)
+      if(start!==settings.startOnLogin) startup(settings.startOnLogin)
+      throw err
+    } finally { writing=false }
   }
 
   async function exportFile(name: unknown, text: unknown) {
@@ -159,6 +200,7 @@ export async function launch(dist = import.meta.dirname) {
     finished = true
     clearTimeout(confirmTimer)
     clearTimeout(alarmTimer)
+    hotkeys.unregister('$host')
     cloud.stop()
     await Promise.allSettled([win.stop(), updater.stop()])
     if (!win.window.isDestroyed()) win.window.destroy()
@@ -185,7 +227,7 @@ export async function launch(dist = import.meta.dirname) {
   async function invoke(event:IpcMainInvokeEvent,method:unknown,payload:unknown) {
     if (finished || event.sender !== page || event.senderFrame !== page.mainFrame ||
         event.senderFrame.url !== HOST_PAGE || !isRecord(payload)) throw Error('无效的页面请求')
-    if (silent && ['login','logout','export','restore','backup','updates'].includes(String(method)))
+    if (silent && ['login','logout','export','restore','backup','installUpdate','openData'].includes(String(method)))
       throw Error('离线测试不允许系统对话框')
     switch (method) {
       case 'load': {
@@ -208,7 +250,22 @@ export async function launch(dist = import.meta.dirname) {
       }
       case 'restore': return restore()
       case 'export': return exportFile(payload.name,payload.text)
-      case 'updates': return updates()
+      case 'preferences': return preferences()
+      case 'configure': return configure(payload)
+      case 'openData': {
+        if (await shell.openPath(join(root,'workspace-v2'))) throw Error('无法打开资料目录')
+        return true
+      }
+      case 'checkUpdate': return updater.checkUpdates()
+      case 'updateState': return updater.snapshot()
+      case 'cancelDownload': return updater.cancelDownload()
+      case 'installUpdate': {
+        const {host,checking}=updater.snapshot()
+        if(checking || !host.isNewer || host.latestVersion!==payload.version || host.status==='downloading')
+          throw Error('请重新检查更新')
+        await updater.installHostUpdate()
+        return updater.snapshot()
+      }
       case 'login': case 'logout': case 'status': {
         // Missing or unreadable credentials must not block access to local notes.
         const status = await cloud.invoke(method,payload).catch(error => {
@@ -227,6 +284,8 @@ export async function launch(dist = import.meta.dirname) {
       }
       case 'window':
         switch (payload.action) {
+          case 'state': return win.state()
+          case 'fullscreen': win.toggleFullscreen(); return true
           case 'minimize': win.minimize(); return true
           case 'maximize': win.toggleMaximize(); return true
           case 'close': win.close(); return true
