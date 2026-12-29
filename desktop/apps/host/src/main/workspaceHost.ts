@@ -253,6 +253,15 @@ export async function launch(dist = import.meta.dirname) {
       case 'export': return exportFile(payload.name,payload.text)
       case 'preferences': return preferences()
       case 'configure': return configure(payload)
+      case 'visitNoteLink': {
+        if (isolated || silent || typeof payload.url !== 'string' || payload.url.length > 4096)
+          throw Error('无法打开此链接')
+        const target = new URL(payload.url)
+        if (!['https:', 'http:'].includes(target.protocol) || !target.hostname || target.username || target.password)
+          throw Error('仅支持普通网页链接')
+        await open(target.href)
+        return true
+      }
       case 'openData': {
         if (await shell.openPath(join(root,'workspace-v2'))) throw Error('无法打开资料目录')
         return true

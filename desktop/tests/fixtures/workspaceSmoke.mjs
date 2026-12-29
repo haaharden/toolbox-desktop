@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { app, BrowserWindow } from 'electron'
+import { verifyNotebook } from './notebookSmoke.mjs'
 
 const errors = []
 const created = new Promise(resolve => app.once('browser-window-created', (_event,window) => {
@@ -150,6 +151,11 @@ async function verify() {
   assert.equal(await js('document.querySelector(".te-body").innerText.trim()'),'离屏笔记')
   await js('document.querySelector("#documents [data-act=addHere]").click()')
   await until('document.querySelector("#documents .branch .current")!==null')
+  await until('!!document.querySelector("#documents .branch .current")')
+  // A pristine draft is visible but must never become a synced empty note.
+  await sleep(400)
+  assert.equal(await js('window.toolbox.invoke("load").then(x=>x.notes.length)'),1)
+  await js('document.querySelector("#title").value="随笔一";document.querySelector("#title").dispatchEvent(new Event("input"))')
   await until('window.toolbox.invoke("load").then(x=>x.notes.length===2 && x.notes.some(n=>n.folder===x.folders[0].id))')
   await js('document.querySelector("#trail [data-act=more]").click()')
   await until('!!document.querySelector("#dialog [data-act=delete]")')
@@ -162,6 +168,8 @@ async function verify() {
   await until('!!document.querySelector("#documents .branch .current")')
   assert.equal(await js('document.querySelector("#trail .crumb").textContent.trim()'),'随笔')
   await js('document.querySelector("#rail [data-act=new]").click()')
+  await until('document.querySelector("#title")?.value===""')
+  await js('document.querySelector("#title").value="随笔二";document.querySelector("#title").dispatchEvent(new Event("input"))')
   await until('window.toolbox.invoke("load").then(x=>x.notes.filter(n=>n.folder===x.folders[0].id&&!n.deleted).length===2)')
   await js('document.querySelector("#updates").click()')
   await until('document.querySelector("#control .danger")?.textContent.includes("离线测试")')
@@ -183,6 +191,7 @@ async function verify() {
   await until('!!document.querySelector("#control [data-act=login]")')
   await js('document.querySelector("#control [data-act=leaveSettings]").click()')
   await until('document.querySelector("#preferences").hidden && !document.querySelector("#notes").hidden')
+  await verifyNotebook(js)
   assert.deepEqual(errors,[])
   console.log('Toolbox workspace verified | two isolated surfaces, IPC, local persistence')
   window.close() // must complete the renderer's final-save handshake
