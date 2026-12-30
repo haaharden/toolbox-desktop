@@ -199,6 +199,25 @@ async function exercise() {
   await next()
   assert(!restored.getHTML().includes('<mark>'), 'remove restored highlight ' + restored.getHTML())
   restored.destroy()
+
+  // Legacy nested list+image normalization: orphan bullet above image is lifted cleanly,
+  // and Enter / Backspace never deadlock before or after the image.
+  const legacyListImg = mount(host, {
+    html: '<ul><li>防止启动</li><li>Zephyr<ul><li><img src="' + picture + '" alt="diag"></li></ul></li></ul>',
+  })
+  assert(!legacyListImg.element.querySelector('li figure, li img'), 'legacy orphan list image lifted out ' + legacyListImg.getHTML())
+  assert(legacyListImg.getHTML().includes('<figure') && legacyListImg.getHTML().includes('Zephyr'), 'legacy content preserved ' + legacyListImg.getHTML())
+  const zephyrP = legacyListImg.element.querySelectorAll('li p')[1]
+  legacyListImg.focus()
+  getSelection().collapse(zephyrP.firstChild, zephyrP.firstChild.length)
+  await next()
+  legacyListImg.element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }))
+  await next()
+  assert(legacyListImg.element.querySelectorAll('li').length === 3, 'Enter splits list item cleanly after lifting legacy image')
+  legacyListImg.element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', bubbles: true, cancelable: true }))
+  await next()
+  assert(legacyListImg.element.querySelectorAll('li').length === 2, 'Backspace exits empty list item cleanly')
+  legacyListImg.destroy()
 }
 
 app.whenReady().then(async () => {

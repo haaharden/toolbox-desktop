@@ -221,7 +221,7 @@ export const FigureImage = Node.create<FigureImageOptions>({
   atom: true,
   draggable: true,
   selectable: true,
-  isolating: true,
+  isolating: false,
 
   addOptions() {
     return {
@@ -388,6 +388,105 @@ export const FigureImage = Node.create<FigureImageOptions>({
           tr.setSelection(TextSelection.create(tr.doc, after + 1))
           editor.view.dispatch(tr.scrollIntoView())
           return true
+        }
+        return false
+      },
+      Backspace: ({ editor }) => {
+        const { selection, doc } = editor.state
+        if (selection instanceof NodeSelection && selection.node.type.name === this.name) {
+          const pos = selection.from
+          const tr = editor.state.tr.delete(selection.from, selection.to)
+          tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(pos, tr.doc.content.size)), -1))
+          editor.view.dispatch(tr.scrollIntoView())
+          return true
+        }
+        if (!selection.empty) return false
+        const { $from } = selection
+        // If at the start of an empty paragraph inside a listItem that ALSO contains a figureImage,
+        // lift the figureImage out cleanly instead of deadlocking Backspace!
+        if ($from.parentOffset === 0 && $from.parent.content.size === 0 && $from.depth >= 2) {
+          const parent = $from.node(-1)
+          if (parent.type.name === 'listItem' && parent.childCount > 1) {
+            const idx = $from.index(-1)
+            const nextSib = idx + 1 < parent.childCount ? parent.child(idx + 1) : null
+            if (nextSib && nextSib.type.name === this.name) {
+              // Lift the whole listItem out of its list or remove the orphan empty paragraph
+              if (editor.commands.liftListItem('listItem')) return true
+              const figPos = $from.after($from.depth)
+              let listDepth = -1
+              for (let d = $from.depth; d > 0; d--) {
+                const name = $from.node(d).type.name
+                if (name === 'bulletList' || name === 'orderedList') listDepth = d
+              }
+              if (listDepth > 0) {
+                const listEnd = $from.after(listDepth)
+                const itemStart = $from.before($from.depth - 1)
+                const itemEnd = $from.after($from.depth - 1)
+                const figCopy = nextSib.copy(nextSib.content)
+                let tr = editor.state.tr.delete(figPos, figPos + nextSib.nodeSize)
+                const mItemStart = tr.mapping.map(itemStart)
+                const mItemEnd = tr.mapping.map(itemEnd)
+                if (parent.childCount === 2) {
+                  const listNode = tr.doc.nodeAt(tr.mapping.map($from.before(listDepth)))
+                  if (listNode && listNode.childCount === 1) {
+                    const lStart = tr.mapping.map($from.before(listDepth))
+                    const lEnd = tr.mapping.map($from.after(listDepth))
+                    tr = tr.replaceWith(lStart, lEnd, [figCopy, editor.state.schema.nodes.paragraph!.create()])
+                  } else {
+                    tr = tr.delete(mItemStart, mItemEnd)
+                    const insertAt = tr.mapping.map(listEnd)
+                    tr = tr.insert(insertAt, [figCopy, editor.state.schema.nodes.paragraph!.create()])
+                  }
+                } else {
+                  const insertAt = tr.mapping.map(listEnd)
+                  tr = tr.insert(insertAt, [figCopy, editor.state.schema.nodes.paragraph!.create()])
+                }
+                tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(mItemStart, tr.doc.content.size)), -1))
+                editor.view.dispatch(tr.scrollIntoView())
+                return true
+              }
+            }
+          }
+        }
+        // If cursor is at start of a textblock immediately after a figureImage, select the figure cleanly
+        if ($from.parentOffset === 0 && $from.depth >= 1) {
+          const beforePos = $from.before($from.depth)
+          if (beforePos > 0) {
+            const $before = doc.resolve(beforePos)
+            const prevNode = $before.nodeBefore
+            if (prevNode && prevNode.type.name === this.name) {
+              const figPos = beforePos - prevNode.nodeSize
+              // If current paragraph is empty and not the only block, remove empty paragraph and select figure;
+              // otherwise select figure so a second Backspace deletes it.
+              const tr = editor.state.tr.setSelection(NodeSelection.create(doc, figPos))
+              editor.view.dispatch(tr.scrollIntoView())
+              return true
+            }
+          }
+        }
+        return false
+      },
+      Delete: ({ editor }) => {
+        const { selection, doc } = editor.state
+        if (selection instanceof NodeSelection && selection.node.type.name === this.name) {
+          const pos = selection.from
+          const tr = editor.state.tr.delete(selection.from, selection.to)
+          tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(pos, tr.doc.content.size)), 1))
+          editor.view.dispatch(tr.scrollIntoView())
+          return true
+        }
+        if (!selection.empty) return false
+        const { $from } = selection
+        if ($from.parentOffset === $from.parent.content.size && $from.depth >= 1) {
+          const afterPos = $from.after($from.depth)
+          if (afterPos < doc.content.size) {
+            const nextNode = doc.nodeAt(afterPos)
+            if (nextNode && nextNode.type.name === this.name) {
+              const tr = editor.state.tr.setSelection(NodeSelection.create(doc, afterPos))
+              editor.view.dispatch(tr.scrollIntoView())
+              return true
+            }
+          }
         }
         return false
       },
@@ -675,19 +774,30 @@ export const FigureImage = Node.create<FigureImageOptions>({
         )
       }
 
+      let lastToolbarSig = ''
+      let lastImgSrc = ''
       const syncDom = () => {
         const align = validAlign(node.attrs.align)
         const width = validWidth(node.attrs.width)
+        const captionText = node.attrs.caption || ''
         dom.dataset.align = align
         figure.dataset.align = align
         figure.style.width = align === 'full' ? '100%' : width || ''
-        img.src = validImageSrc(node.attrs.src) || node.attrs.src || ''
-        img.alt = node.attrs.alt || ''
+        const nextSrc = validImageSrc(node.attrs.src) || node.attrs.src || ''
+        if (nextSrc !== lastImgSrc) {
+          lastImgSrc = nextSrc
+          img.src = nextSrc
+        }
+        if (img.alt !== (node.attrs.alt || '')) img.alt = node.attrs.alt || ''
         if (document.activeElement !== caption) {
-          caption.textContent = node.attrs.caption || ''
+          caption.textContent = captionText
         }
         syncCaptionVisibility()
-        buildToolbar()
+        const sig = `${align}|${width || ''}|${captionText ? 1 : 0}|${editor.isEditable ? 1 : 0}`
+        if (sig !== lastToolbarSig) {
+          lastToolbarSig = sig
+          buildToolbar()
+        }
       }
 
       syncDom()
@@ -696,7 +806,6 @@ export const FigureImage = Node.create<FigureImageOptions>({
         dom,
         selectNode() {
           dom.classList.add('ProseMirror-selectednode')
-          buildToolbar()
         },
         deselectNode() {
           dom.classList.remove('ProseMirror-selectednode')

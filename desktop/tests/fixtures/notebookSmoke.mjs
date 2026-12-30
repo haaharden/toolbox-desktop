@@ -154,11 +154,18 @@ async function exercise() {
   // tag sidebar browser, quick switcher & command palette, 3-way measure & classic toolbar default ON.
   if ($('[data-act=read] .wb-read-lbl')?.textContent === '编辑') await click('[data-act=read]')
   check(!$('.te-root').classList.contains('te-toolbar-hidden') && !$('.te-root').classList.contains('te-readonly'), 'classic toolbar visible by default in edit mode')
-  check($('.te-tools [data-tool="insertUnorderedList"]') && $('.te-tools [data-tool="insertOrderedList"]'), 'list tools visible on toolbar')
+  check($('.wb-toolbar-slot .te-tools [data-tool="insertUnorderedList"]') && $('.wb-toolbar-slot .te-tools [data-tool="insertOrderedList"]'), 'list tools docked in fixed toolbar header')
+  // Verify toolbar stays strictly fixed (does not scroll when #paper scrolls!)
+  const tbTopBefore = $('.wb-toolbar-slot .te-tools').getBoundingClientRect().top
+  $('#paper').scrollTop = 360
+  await sleep(30)
+  const tbTopAfter = $('.wb-toolbar-slot .te-tools').getBoundingClientRect().top
+  check(Math.abs(tbTopAfter - tbTopBefore) < 1, 'toolbar stays fixed during vertical scroll')
+  $('#paper').scrollTop = 0
   await click('[data-act=read]')
-  check($('.te-root').classList.contains('te-readonly'), 'toolbar hidden in reading mode')
+  check($('.te-root').classList.contains('te-readonly') && $('.wb-toolbar-slot').hidden, 'toolbar hidden in reading mode')
   await click('[data-act=read]')
-  check(!$('.te-root').classList.contains('te-readonly'), 'toolbar restored in edit mode')
+  check(!$('.te-root').classList.contains('te-readonly') && !$('.wb-toolbar-slot').hidden, 'toolbar restored in edit mode')
   await click('[data-wb=splitRight]')
   await until(()=>all('.wb-pane').length===2,'horizontal split created')
   await click('[data-dock-tab=todos]')
