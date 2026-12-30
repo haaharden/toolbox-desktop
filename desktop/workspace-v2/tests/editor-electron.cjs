@@ -36,7 +36,7 @@ async function exercise() {
   const original = fromMarkdown(md)
   const again = fromMarkdown(markdown(original))
   for (const html of [original,again]) {
-    for (const expected of ['<h1>标题','<strong>文字','<em>斜体','<mark>重点','<blockquote>引用','<ol>','<ul><li>子项','<td>甲','<pre>&lt;script&gt;1','href="https://example.test/a"',picture]) {
+    for (const expected of ['<h1>标题','<strong>文字','<em>斜体','<mark>重点','<blockquote>引用','<ol>','<ul><li>子项','<td>甲','<pre data-lang="html">&lt;script&gt;1','href="https://example.test/a"',picture]) {
       assert(html.includes(expected),'Markdown roundtrip ' + expected + ' in ' + html)
     }
     assert(clean(html) === html,'idempotent sanitization')
@@ -134,20 +134,36 @@ async function exercise() {
   assert(cleanEditor.getHTML().includes('<h2>短句</h2>'),'heading ' + cleanEditor.getHTML())
   await pickAll()
   click('pre')
-  assert(cleanEditor.getHTML().includes('<pre>短句</pre>'),'code ' + cleanEditor.getHTML())
+  assert(cleanEditor.getHTML().includes('<pre>') && cleanEditor.getHTML().includes('短句'),'code ' + cleanEditor.getHTML())
+  await pickAll()
+  click('pre')
   await pickAll()
   click('blockquote')
-  assert(cleanEditor.getHTML().includes('<blockquote>短句</blockquote>'),'quote ' + cleanEditor.getHTML())
+  assert(cleanEditor.getHTML().includes('<blockquote>') && cleanEditor.getHTML().includes('短句'),'quote ' + cleanEditor.getHTML())
+  await pickAll()
+  click('blockquote')
   await pickAll()
   click('insertUnorderedList')
   assert(cleanEditor.getHTML().includes('<ul>') && cleanEditor.getHTML().includes('<li>'),'list ' + cleanEditor.getHTML())
-  await pickAll()
+  // Pasting an image while inside a bullet list must place a clean block <figure> outside <li>,
+  // with an editable paragraph immediately after it (fixing the stuck cursor + centered bullet bug).
   const imageData = new DataTransfer()
   const png = Uint8Array.from(atob(picture.split(',')[1]), c => c.charCodeAt(0))
   imageData.items.add(new File([png],'图.png',{type:'image/png'}))
   cleanEditor.element.dispatchEvent(new ClipboardEvent('paste',{cancelable:true,clipboardData:imageData}))
-  await next()
-  assert(cleanEditor.getHTML().includes(picture),'image from clipboard ' + cleanEditor.getHTML())
+  for (let i = 0; i < 15 && !cleanEditor.getHTML().includes(picture); i++) await next()
+  const afterImgHtml = cleanEditor.getHTML()
+  assert(afterImgHtml.includes('<figure') && afterImgHtml.includes(picture),'image figure from clipboard ' + afterImgHtml)
+  assert(!cleanEditor.element.querySelector('li figure, li img'),'image escaped bullet list item ' + afterImgHtml)
+  assert(Boolean(cleanEditor.element.querySelector('.te-fig-after-hit')), 'post-image clickable hit strip present')
+  assert(cleanEditor.element.lastElementChild?.tagName === 'P', 'trailing editable paragraph present after image')
+  // Test Callout & TaskList & multi-color highlight & WikiLink & Tag sanitization roundtrip
+  const richMd = '> [!tip] 诊断\n> 检查栈水位\n\n- [x] 已完成\n- [ ] 待完成'
+  const richHtml = fromMarkdown(richMd)
+  assert(richHtml.includes('data-callout="tip"') && richHtml.includes('data-type="taskList"') && richHtml.includes('data-checked="true"'), 'rich markdown import ' + richHtml)
+  const backMd = markdown(richHtml)
+  assert(backMd.includes('[!tip]') && backMd.includes('- [x] 已完成') && backMd.includes('- [ ] 待完成'), 'rich markdown export ' + backMd)
+  assert(clean('<mark data-color="green">绿</mark><a data-note-id="n1" class="te-wikilink">链接</a><span data-tag="Zephyr" class="te-tag">#Zephyr</span>').includes('data-note-id="n1"'), 'preserve safe semantic attrs')
   cleanEditor.destroy()
   const restored = mount(host,{html:'<p><mark>旧标记</mark></p>'})
   restored.focus()

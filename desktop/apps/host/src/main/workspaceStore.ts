@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { lstat, readFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { hash } from './drive'
 import { missing, writeAtomic } from './storage'
@@ -9,6 +9,9 @@ const sources = [...documents.map(key => key + '.json'), 'focus-ai.json', 'diet/
   'meals/meals.json', 'articles/articles.json', 'symptoms/symptoms.json']
 const journal = '.pending-transaction.json'
 const media = /^(?:articles\/([a-f0-9]{64})\.(jpg|jpeg|gif|png|webp)|meals\/([a-f0-9]{64})\.jpg)$/
+const LOCAL_BLOB_MIN_LENGTH = 16384
+const dataImageRe = /data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/]+=*/gi
+const localBlobRefRe = /toolbox-local-blob:\/\/(b-[a-f0-9]{64})/g
 const utf8 = new TextDecoder('utf8', { fatal: true })
 export type JsonRecord = Record<string, unknown>
 export const isRecord = (v: unknown): v is JsonRecord => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -43,13 +46,61 @@ export async function snapshot(path: string, data: Buffer) {
 export class WorkspaceStore {
   readonly base: string
   readonly file: string
+  readonly blobsDir: string
   private queue: Promise<void> = Promise.resolve()
   private readonly legacyBase: string
+  private readonly knownBlobs = new Set<string>()
 
   constructor(private readonly root: string) {
     this.base = join(root, 'workspace-v2')
     this.file = join(this.base, 'library.json')
+    this.blobsDir = join(this.base, 'blobs')
     this.legacyBase = join(root, 'plugins', 'todo', 'data')
+  }
+
+  private async dehydrateBlobs(jsonText: string): Promise<string> {
+    if (!jsonText.includes('data:image/')) return jsonText
+    const pending = new Map<string, Buffer>()
+    let changed = false
+    const replaced = jsonText.replace(dataImageRe, match => {
+      if (match.length < LOCAL_BLOB_MIN_LENGTH) return match
+      const bytes = Buffer.from(match, 'utf8')
+      const key = 'b-' + hash(bytes)
+      if (!this.knownBlobs.has(key)) pending.set(key, bytes)
+      changed = true
+      return 'toolbox-local-blob://' + key
+    })
+    if (!changed) return jsonText
+    if (pending.size) {
+      await mkdir(this.blobsDir, { recursive: true })
+      for (const [key, bytes] of pending) {
+        const target = join(this.blobsDir, key)
+        const existing = await optional(target)
+        if (!existing || hash(existing) !== key.slice(2)) {
+          await writeAtomic(target, bytes)
+        }
+        this.knownBlobs.add(key)
+      }
+    }
+    return replaced
+  }
+
+  private async rehydrateBlobs(jsonText: string): Promise<string> {
+    if (!jsonText.includes('toolbox-local-blob://b-')) return jsonText
+    const keys = new Set<string>()
+    for (const match of jsonText.matchAll(localBlobRefRe)) keys.add(match[1]!)
+    const resolved = new Map<string, string>()
+    for (const key of keys) {
+      const bytes = await readFile(join(this.blobsDir, key))
+      if (hash(bytes) !== key.slice(2)) throw Error('本机图片缓存校验失败，请从备份恢复')
+      const uri = utf8.decode(bytes)
+      if (!/^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/]+=*$/i.test(uri)) {
+        throw Error('本机图片缓存格式无效')
+      }
+      this.knownBlobs.add(key)
+      resolved.set(key, uri)
+    }
+    return jsonText.replace(localBlobRefRe, (_full, key: string) => resolved.get(key)!)
   }
 
   private write<T>(fn: () => Promise<T>) {
@@ -61,13 +112,17 @@ export class WorkspaceStore {
   async load() {
     await this.queue
     const bytes = await optional(this.file)
-    return bytes ? parseLibrary(bytes) : null
+    if (!bytes) return null
+    const hydrated = await this.rehydrateBlobs(utf8.decode(bytes))
+    return parseLibrary(Buffer.from(hydrated, 'utf8'))
   }
 
   save(state: unknown) {
     return this.write(async () => {
       validateLibrary(state)
-      const bytes = Buffer.from(JSON.stringify(state))
+      const rawJson = JSON.stringify(state)
+      const compactJson = await this.dehydrateBlobs(rawJson)
+      const bytes = Buffer.from(compactJson, 'utf8')
       // Reject a bad value before touching a last-known-good library.
       parseLibrary(bytes)
       const old = await optional(this.file)
@@ -82,7 +137,8 @@ export class WorkspaceStore {
   }
 
   async recover(bytes: Buffer) {
-    const state = parseLibrary(bytes)
+    const text = await this.rehydrateBlobs(utf8.decode(bytes))
+    const state = parseLibrary(Buffer.from(text, 'utf8'))
     // A recovered file cannot opt back into Drive silently. Keep the damaged
     // bytes in their own checkpoint; do not rotate them into previous.json.
     state.cloud = {}
@@ -92,7 +148,8 @@ export class WorkspaceStore {
         const path = join(this.base, 'recovery', 'interrupted-' + hash(broken) + '.json')
         await snapshot(path,broken)
       }
-      await writeAtomic(this.file,JSON.stringify(state))
+      const compact = await this.dehydrateBlobs(JSON.stringify(state))
+      await writeAtomic(this.file, compact)
       return state
     })
   }
@@ -101,8 +158,9 @@ export class WorkspaceStore {
     return this.write(async () => {
       const data = await optional(this.file)
       if (data) {
+        const hydrated = await this.rehydrateBlobs(utf8.decode(data))
         const target = join(this.base, 'recovery', String(Date.now()) + '-' + randomUUID() + '.json')
-        await snapshot(target, data)
+        await snapshot(target, Buffer.from(hydrated, 'utf8'))
       }
     })
   }

@@ -1,7 +1,9 @@
 import { copyFile, mkdir, readdir, rm, stat } from 'node:fs/promises'
 import { build } from 'esbuild'
+import { buildEditor } from './build-editor.mjs'
 import { provisionGoogleClient } from './provision-google.mjs'
 
+await buildEditor()
 const dist = 'apps/host/dist'
 const workspace = 'workspace-v2'
 for (const name of ['index.html','workspace.js','model.js','migration.js','editor.js','workspace.css','editor.css']) await stat(workspace + '/' + name)

@@ -149,5 +149,33 @@ async function exercise() {
   await until(()=>!row('新名字'),'delete hotkey')
   await click('#toast [data-act=undo]')
   await until(()=>row('新名字'),'undo hotkey removal')
+
+  // Phase 2 & 3 live UI checks: split panes, right dock (outline/backlinks/todos/info),
+  // tag sidebar browser, quick switcher & command palette, 3-way measure & classic toolbar toggle.
+  await click('[data-act=read]') // ensure edit mode on 随笔二
+  await click('[data-wb=splitRight]')
+  await until(()=>all('.wb-pane').length===2,'horizontal split created')
+  await click('[data-dock-tab=todos]')
+  await until(()=>!$('#right-dock').classList.contains('collapsed') && !!$('#rd-todos-wrap'),'todos dock active')
+  input('#rd-todos-wrap input','从笔记侧栏新建待办')
+  $('#rd-todos-wrap form').requestSubmit()
+  await until(async()=>(await load()).todos.some(t=>t.text==='从笔记侧栏新建待办'),'dock quick todo saved')
+  await click('[data-wb=closePane]')
+  await until(()=>all('.wb-pane').length===1,'split pane closed cleanly')
+  key(document,'p',{ctrlKey:true})
+  await until(()=>!$('#palette').hidden,'quick switcher opened')
+  input('#palette-input','> 切换深色主题')
+  await sleep(30)
+  check($('#palette-badge').textContent==='命令','command palette mode')
+  key($('#palette-input'),'Escape')
+  await until(()=>$('#palette').hidden,'palette closed on escape')
+  await click('[data-lib=railTags]')
+  await until(()=>$('#libraryTitle').textContent.startsWith('标签'),'tag browser view')
+  await click('[data-lib=railTree]')
+  await click('[data-act=type]')
+  await until(()=>!!$('#dialog [data-act=measure][data-value=full]'),'3-way measure option')
+  await click('#dialog [data-act=measure][data-value=full]')
+  check(document.documentElement.dataset.measure==='full','full measure applied')
+  await click('#dialog [data-act=cancel]')
   check(!$('#dialog').open,'no unexpected dialogs')
 }
