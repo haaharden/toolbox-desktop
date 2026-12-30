@@ -203,10 +203,12 @@ export function clean(html: string): string {
 }
 
 /**
- * Normalize legacy notes where images/figures were wrapped inside empty list items
+ * Normalize legacy notes where images/figures were wrapped inside EMPTY list items
  * (e.g. `<ul><li>Zephyr<ul><li><img ...></li></ul></li></ul>`), which caused ProseMirror
- * to synthesize an orphan empty bullet right above the image and trap Enter/Backspace.
- * Preserves all real list items before/after while lifting orphan image blocks cleanly out.
+ * to synthesize an orphan empty bullet right above the image.
+ * Instead of breaking the list in half, attaches orphan images cleanly to the preceding
+ * non-empty list item (keeping list numbering & hierarchy intact!), and only lifts to
+ * top-level when there is no preceding text list item to attach to.
  */
 export function liftOrphanListFigures(html: string): string {
   if (!/<(?:ul|ol)\b/i.test(html) || !/<(?:img|figure)\b/i.test(html)) return html
@@ -233,94 +235,87 @@ export function liftOrphanListFigures(html: string): string {
     }
     return false
   }
-  const extractFiguresFromList = (list: HTMLElement): Node[] | null => {
-    // First recursively normalize any nested lists inside list items
-    let changed = false
-    for (const li of Array.from(list.children)) {
-      if (li.localName !== 'li') continue
-      for (const child of Array.from(li.children)) {
-        if (child.localName === 'ul' || child.localName === 'ol') {
-          const lifted = extractFiguresFromList(child as HTMLElement)
-          if (lifted) {
-            changed = true
-            child.replaceWith(...lifted)
-          }
-        }
-      }
-      // If a list item has real text AND direct child figures/nested-lifted figures, move figures out after the list item split
+  const asLeftFigure = (el: Element): HTMLElement => {
+    if (el.localName === 'figure') {
+      if (!el.getAttribute('data-align')) el.setAttribute('data-align', 'left')
+      return el as HTMLElement
     }
-
-    // Check if any direct <li> contains an image/figure with no real text, OR has lifted figures at its end
-    let needsSplit = false
-    for (const li of Array.from(list.children)) {
-      if (li.localName !== 'li') continue
-      const liEl = li as HTMLElement
-      if (liEl.querySelector(':scope > figure, :scope > img, :scope > p > img')) {
-        needsSplit = true
-        break
-      }
-    }
-    if (!needsSplit) return changed ? [list] : null
-
-    const out: Node[] = []
-    let currentList: HTMLElement | null = null
-    const pushItem = (li: HTMLElement) => {
-      if (!currentList) {
-        currentList = document.createElement(list.localName)
-        for (const attr of Array.from(list.attributes)) currentList.setAttribute(attr.name, attr.value)
-        out.push(currentList)
-      }
-      currentList.append(li)
-    }
-
-    for (const child of Array.from(list.children)) {
-      if (child.localName !== 'li') continue
-      const li = child as HTMLElement
-      // Unwrap `<p><img ...></p>` inside `<li>` if the paragraph has only image + whitespace
-      for (const p of Array.from(li.querySelectorAll(':scope > p'))) {
-        const imgs = Array.from(p.children).filter(c => c.localName === 'img')
-        if (imgs.length && Array.from(p.childNodes).every(n => imgs.includes(n as Element) || isWhitespaceOnly(n))) {
-          p.replaceWith(...imgs)
-        }
-      }
-      const directFigures = Array.from(li.children).filter(c => c.localName === 'figure' || c.localName === 'img')
-      if (!directFigures.length) {
-        if (!Array.from(li.childNodes).every(isWhitespaceOnly)) pushItem(li)
-        continue
-      }
-      // Remove direct figures from this <li>
-      for (const fig of directFigures) fig.remove()
-      // Remove empty trailing <p></p> or empty nested lists left behind in this <li>
-      for (const sub of Array.from(li.children)) {
-        if ((sub.localName === 'ul' || sub.localName === 'ol') && !sub.children.length) sub.remove()
-        else if (isWhitespaceOnly(sub)) sub.remove()
-      }
-      if (hasRealText(li) || li.querySelector('ul, ol')) {
-        pushItem(li)
-      }
-      // Flush current list before inserting lifted figures as clean block nodes!
-      currentList = null
-      for (const fig of directFigures) {
-        if (fig.localName === 'img') {
-          const wrap = document.createElement('figure')
-          wrap.setAttribute('data-align', 'center')
-          wrap.append(fig)
-          out.push(wrap)
-        } else {
-          out.push(fig)
-        }
-      }
-    }
-    return out
+    const wrap = document.createElement('figure')
+    wrap.setAttribute('data-align', 'left')
+    wrap.append(el)
+    return wrap
   }
 
   let mutated = false
+
+  const normalizeList = (list: HTMLElement, parentLi: HTMLElement | null): HTMLElement[] => {
+    const liftedTop: HTMLElement[] = []
+    for (const li of Array.from(list.children)) {
+      if (li.localName !== 'li') continue
+      const liEl = li as HTMLElement
+      // Unwrap `<p><img ...></p>` inside `<li>` if the paragraph has only image + whitespace
+      for (const p of Array.from(liEl.querySelectorAll(':scope > p'))) {
+        const imgs = Array.from(p.children).filter(c => c.localName === 'img')
+        if (imgs.length && Array.from(p.childNodes).every(n => imgs.includes(n as Element) || isWhitespaceOnly(n))) {
+          mutated = true
+          p.replaceWith(...imgs.map(asLeftFigure))
+        }
+      }
+      // First normalize nested lists inside this <li>; any orphan images from nested empty <li> attach right onto this parent liEl!
+      for (const child of Array.from(liEl.children)) {
+        if (child.localName === 'ul' || child.localName === 'ol') {
+          const orphaned = normalizeList(child as HTMLElement, liEl)
+          if (orphaned.length) {
+            mutated = true
+            child.after(...orphaned)
+          }
+          if (!child.children.length) {
+            mutated = true
+            child.remove()
+          }
+        }
+      }
+    }
+
+    // Now scan direct <li> children: if a <li> has NO real text (only empty whitespace + figure/img),
+    // attach its figures to the previous sibling <li> (or parentLi, or bubble up to top-level if none exists).
+    let prevTextLi: HTMLElement | null = null
+    for (const li of Array.from(list.children)) {
+      if (li.localName !== 'li') continue
+      const liEl = li as HTMLElement
+      if (hasRealText(liEl)) {
+        // Convert any bare direct <img> inside this text <li> to left-aligned <figure>
+        for (const img of Array.from(liEl.children).filter(c => c.localName === 'img')) {
+          mutated = true
+          img.replaceWith(asLeftFigure(img))
+        }
+        prevTextLi = liEl
+        continue
+      }
+      const figs = Array.from(liEl.children).filter(c => c.localName === 'figure' || c.localName === 'img')
+      if (!figs.length) continue
+      const hasSubList = Boolean(liEl.querySelector(':scope > ul, :scope > ol'))
+      if (hasSubList) continue
+      mutated = true
+      const wrapped = figs.map(asLeftFigure)
+      liEl.remove()
+      if (prevTextLi) prevTextLi.append(...wrapped)
+      else if (parentLi) parentLi.append(...wrapped)
+      else liftedTop.push(...wrapped)
+    }
+    return liftedTop
+  }
+
   for (const child of Array.from(frag.children)) {
     if (child.localName === 'ul' || child.localName === 'ol') {
-      const replaced = extractFiguresFromList(child as HTMLElement)
-      if (replaced) {
+      const lifted = normalizeList(child as HTMLElement, null)
+      if (lifted.length) {
         mutated = true
-        child.replaceWith(...replaced)
+        for (const fig of lifted) {
+          if (fig.getAttribute('data-align') === 'left') fig.setAttribute('data-align', 'center')
+        }
+        child.before(...lifted)
+        if (!child.children.length) child.remove()
       }
     }
   }
