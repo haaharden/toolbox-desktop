@@ -94,6 +94,10 @@ function installerDigest(source: string, filename: string, version: string): str
   return digest
 }
 
+class DownloadCancelled extends Error {
+  constructor() { super('已取消下载') }
+}
+
 export class Updater {
   private readonly fetch: typeof fetch
   private readonly headers: Record<string, string>
@@ -103,6 +107,7 @@ export class Updater {
   private work = Promise.resolve()
   private stopped = false
   private downloadController?: AbortController
+  private staged?: { version: string; tempDir: string; path: string; digest: string }
 
   constructor(private readonly options: Options) {
     this.fetch = options.fetch ?? globalThis.fetch
@@ -116,14 +121,27 @@ export class Updater {
   snapshot(): UpdateSnapshot { return { ...this.state, host: { ...this.state.host } } }
   private changed() { this.options.changed?.() }
 
+  private async clearStaged() {
+    const staged = this.staged
+    this.staged = undefined
+    if (staged) await rm(staged.tempDir, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }).catch(() => {})
+  }
+
   notifyRepoChanged() {
     this.repoSignal.abort(new Error('更新仓库已变更，请重新检查更新'))
     this.repoSignal = new AbortController()
+    const stale = this.staged
+    this.staged = undefined
+    if (stale) void rm(stale.tempDir, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }).catch(() => {})
     this.state = this.initialState()
     this.changed()
   }
 
-  stop() { this.stopped = true; this.repoSignal.abort(); return this.work }
+  stop() {
+    this.stopped = true
+    this.repoSignal.abort()
+    return this.work.then(() => this.clearStaged())
+  }
 
   private enqueue<T>(run: (signal: AbortSignal) => Promise<T>) {
     const signal = this.repoSignal.signal
@@ -148,9 +166,15 @@ export class Updater {
 
   private async check(signal: AbortSignal) {
     const repo = this.options.repo()
-    this.state = { ...this.initialState(), checking: true }
+    const prior = this.state.host
+    const keepStaged = this.staged
+    this.state = {
+      checkedAt: this.state.checkedAt,
+      checking: true,
+      host: keepStaged && prior.status === 'downloaded' ? { ...prior, error: undefined } : this.initialState().host,
+    }
     this.changed()
-    const host = this.state.host
+    const host: UpdateSnapshot['host'] = { currentVersion: this.options.version, isNewer: false, status: 'idle' }
     try {
       if (!validUpdateRepo(repo)) throw new Error('更新仓库格式应为 owner/repo')
       const response = await this.fetch(`https://api.github.com/repos/${repo}/releases?per_page=100`, {
@@ -184,8 +208,20 @@ export class Updater {
           notes: typeof release.body === 'string' ? release.body : undefined,
           releaseUrl: 'https://github.com/' + repo + '/releases/tag/' + release.tag_name,
           assetUrl: installer, assetName: installer ? setupName : undefined })
+        if (keepStaged && host.isNewer && keepStaged.version === version && installer) {
+          host.status = 'downloaded'
+          host.received = prior.received
+          host.total = prior.total
+        } else if (this.staged) {
+          await this.clearStaged()
+        }
+      } else if (this.staged) {
+        await this.clearStaged()
       }
-    } catch (error) { host.status = 'error'; host.error = errorText(error) }
+    } catch (error) {
+      host.status = 'error'
+      host.error = errorText(error)
+    }
     if (!signal.aborted) { this.state = { checking: false, checkedAt: Date.now(), host }; this.changed() }
     return this.snapshot()
   }
@@ -224,74 +260,228 @@ export class Updater {
     return true
   }
 
-  installHostUpdate(): Promise<void> {
-    return this.enqueue(async signal => {
-      if (!this.state.checkedAt || !this.state.host.latestVersion) await this.check(signal)
+  private async prepareTarget(signal: AbortSignal): Promise<boolean> {
+    if (!this.state.checkedAt || !this.state.host.latestVersion) await this.check(signal)
+    signal.throwIfAborted()
+    const host = this.state.host
+    if (host.status === 'ready') return false
+    if (!host.isNewer) throw new Error(host.error ?? '没有可安装的宿主更新')
+    return true
+  }
+
+  private async downloadAndVerify(signal: AbortSignal): Promise<{ tempDir: string; path: string; digest: string } | null> {
+    const host = this.state.host
+    if (!host.assetUrl || !host.manifestUrl || !host.latestVersion) {
+      await this.options.openRelease(trustedUrl(host.releaseUrl!, new Set(['github.com'])).href)
+      host.status = 'idle'
+      host.error = undefined
+      return null
+    }
+    if (this.staged && this.staged.version === host.latestVersion) {
+      try {
+        await this.checkDigest(this.staged.path, this.staged.digest, signal)
+        return this.staged
+      } catch {
+        await this.clearStaged()
+      }
+    } else if (this.staged) {
+      await this.clearStaged()
+    }
+    const url = trustedUrl(host.assetUrl)
+    const controller = this.downloadController = new AbortController()
+    host.phase = undefined
+    host.received = 0
+    host.total = undefined
+    host.speedBps = undefined
+    host.etaSeconds = undefined
+    host.status = 'downloading'
+    host.error = undefined
+    this.changed()
+    let temp: string | undefined
+    try {
+      await mkdir(this.options.tempDir, { recursive: true, mode: 0o700 })
+      const entries = await readdir(this.options.tempDir, { withFileTypes: true }).catch(() => [])
+      await Promise.all(entries.filter(entry => entry.isDirectory() && entry.name.startsWith(tempPrefix))
+        .map(entry => rm(join(this.options.tempDir, entry.name), { recursive: true, force: true }).catch(() => {})))
       signal.throwIfAborted()
+      temp = await mkdtemp(join(this.options.tempDir, tempPrefix))
+      const path = join(temp, setupName)
+      const timeout = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(5 * 60_000)])
+      const response = await this.download(url, timeout)
+      host.total = Number(response.headers.get('content-length')) || undefined
+      let lastEmit = 0
+      let sampleAt = Date.now()
+      let sampleBytes = 0
+      let emaSpeed = 0
+      const notify = () => { if (!signal.aborted && !controller.signal.aborted) this.changed() }
+      notify()
+      async function* progress() {
+        for await (const chunk of boundedBytes(response, installerLimit)) {
+          host.received = (host.received ?? 0) + chunk.byteLength
+          const now = Date.now()
+          const elapsed = now - sampleAt
+          if (elapsed >= 250) {
+            const instant = ((host.received - sampleBytes) * 1000) / elapsed
+            emaSpeed = emaSpeed > 0 ? emaSpeed * 0.65 + instant * 0.35 : instant
+            host.speedBps = Math.round(emaSpeed)
+            host.etaSeconds = host.total && emaSpeed > 0
+              ? Math.max(0, Math.round((host.total - host.received) / emaSpeed))
+              : undefined
+            sampleAt = now
+            sampleBytes = host.received
+          }
+          if (now - lastEmit >= 100) {
+            lastEmit = now
+            notify()
+          }
+          yield chunk
+        }
+      }
+      await pipeline(progress(), createWriteStream(path, { flags: 'wx', mode: 0o600 }), { signal: timeout })
+      timeout.throwIfAborted()
+      host.speedBps = undefined
+      host.etaSeconds = undefined
+      host.phase = 'verify'
+      this.changed()
+      const digest = await this.verifyInstaller(path, host.latestVersion, host.manifestUrl, signal)
+      signal.throwIfAborted()
+      const staged = { version: host.latestVersion, tempDir: temp, path, digest }
+      this.staged = staged
+      return staged
+    } catch (error) {
+      if (temp) await rm(temp, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }).catch(() => {})
+      if (controller.signal.aborted && !signal.aborted) throw new DownloadCancelled()
+      throw error
+    } finally {
+      this.downloadController = undefined
+    }
+  }
+
+  private async handoffStaged(staged: { tempDir: string; path: string; digest: string }, signal: AbortSignal) {
+    const host = this.state.host
+    host.status = 'downloading'
+    host.error = undefined
+    host.speedBps = undefined
+    host.etaSeconds = undefined
+    if (this.options.beforeInstall) {
+      host.phase = 'backup'
+      this.changed()
+      await this.options.beforeInstall()
+      // The backup can take minutes. Never trust the pre-backup bytes at handoff.
+      host.phase = 'verify'
+      this.changed()
+      await this.checkDigest(staged.path, staged.digest, signal)
+    } else {
+      await this.checkDigest(staged.path, staged.digest, signal)
+    }
+    signal.throwIfAborted()
+    host.phase = 'launch'
+    this.changed()
+    await this.options.launchInstaller(staged.path)
+    this.staged = undefined
+    host.status = 'ready'
+    this.changed()
+    this.options.quit()
+  }
+
+  downloadHostUpdate(): Promise<UpdateSnapshot> {
+    return this.enqueue(async signal => {
+      if (!await this.prepareTarget(signal)) return this.snapshot()
+      const host = this.state.host
+      try {
+        const staged = await this.downloadAndVerify(signal)
+        if (staged) {
+          host.status = 'downloaded'
+          host.phase = undefined
+          host.speedBps = undefined
+          host.etaSeconds = undefined
+          host.error = undefined
+        }
+        return this.snapshot()
+      } catch (error) {
+        if (error instanceof DownloadCancelled && !signal.aborted) {
+          host.status = 'idle'
+          host.phase = undefined
+          host.speedBps = undefined
+          host.etaSeconds = undefined
+          host.error = undefined
+          return this.snapshot()
+        }
+        const message = errorText(signal.aborted ? signal.reason : error)
+        if (!signal.aborted) {
+          host.status = 'error'
+          host.phase = undefined
+          host.speedBps = undefined
+          host.etaSeconds = undefined
+          host.error = message
+        }
+        throw new Error(message)
+      } finally {
+        if (!signal.aborted) this.changed()
+      }
+    })
+  }
+
+  launchDownloadedUpdate(): Promise<void> {
+    return this.enqueue(async signal => {
       const host = this.state.host
       if (host.status === 'ready') return
-      if (!host.isNewer) throw new Error(host.error ?? '没有可安装的宿主更新')
-      let temp: string | undefined
+      const staged = this.staged
+      if (!staged || host.status !== 'downloaded' || staged.version !== host.latestVersion) {
+        throw new Error('安装程序尚未就绪，请重新下载')
+      }
       try {
-        if (!host.assetUrl || !host.manifestUrl || !host.latestVersion) {
-          await this.options.openRelease(trustedUrl(host.releaseUrl!, new Set(['github.com'])).href)
-          host.status = 'idle'
-          host.error = undefined
-          return
-        }
-        const url = trustedUrl(host.assetUrl)
-        const controller = this.downloadController = new AbortController()
-        host.phase = undefined
-        host.received = 0
-        host.total = undefined
         host.status = 'downloading'
+        host.phase = 'verify'
         host.error = undefined
         this.changed()
-        await mkdir(this.options.tempDir, { recursive: true, mode: 0o700 })
-        const entries = await readdir(this.options.tempDir, { withFileTypes: true }).catch(() => [])
-        await Promise.all(entries.filter(entry => entry.isDirectory() && entry.name.startsWith(tempPrefix))
-          .map(entry => rm(join(this.options.tempDir, entry.name), { recursive: true, force: true }).catch(() => {})))
+        await this.checkDigest(staged.path, staged.digest, signal)
         signal.throwIfAborted()
-        temp = await mkdtemp(join(this.options.tempDir, tempPrefix))
-        const path = join(temp, setupName)
-        const timeout = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(5 * 60_000)])
-        const response = await this.download(url, timeout)
-        host.total = Number(response.headers.get('content-length')) || undefined
-        async function* progress() {
-          for await (const chunk of boundedBytes(response, installerLimit)) {
-            host.received = (host.received ?? 0) + chunk.byteLength
-            yield chunk
-          }
-        }
-        await pipeline(progress(), createWriteStream(path, { flags: 'wx', mode: 0o600 }), { signal: timeout })
-        timeout.throwIfAborted()
-        host.phase = 'verify'
-        const digest = await this.verifyInstaller(path, host.latestVersion, host.manifestUrl, signal)
-        signal.throwIfAborted()
-        if (this.options.beforeInstall) {
-          host.phase = 'backup'
-          await this.options.beforeInstall()
-          // The backup can take minutes. Never trust the pre-backup bytes at handoff.
-          await this.checkDigest(path, digest, signal)
-        }
-        signal.throwIfAborted()
-        host.phase = 'launch'
-        await this.options.launchInstaller(path)
-        host.status = 'ready'
-        this.options.quit()
+        await this.handoffStaged(staged, signal)
       } catch (error) {
-        if (this.downloadController?.signal.aborted && !signal.aborted) {
+        await this.clearStaged()
+        const message = errorText(signal.aborted ? signal.reason : error)
+        if (!signal.aborted) {
+          host.status = 'error'
+          host.phase = undefined
+          host.error = message
+        }
+        throw new Error(message)
+      } finally {
+        if (!signal.aborted) this.changed()
+      }
+    })
+  }
+
+  installHostUpdate(): Promise<void> {
+    return this.enqueue(async signal => {
+      if (!await this.prepareTarget(signal)) return
+      const host = this.state.host
+      try {
+        const staged = await this.downloadAndVerify(signal)
+        if (!staged) return
+        await this.handoffStaged(staged, signal)
+      } catch (error) {
+        if (error instanceof DownloadCancelled && !signal.aborted) {
+          await this.clearStaged()
           host.status = 'idle'
+          host.phase = undefined
+          host.speedBps = undefined
+          host.etaSeconds = undefined
           host.error = undefined
           return
         }
-        host.status = 'error'
-        host.error = errorText(signal.aborted ? signal.reason : error)
-        throw new Error(host.error)
+        await this.clearStaged()
+        const message = errorText(signal.aborted ? signal.reason : error)
+        if (!signal.aborted) {
+          host.status = 'error'
+          host.phase = undefined
+          host.speedBps = undefined
+          host.etaSeconds = undefined
+          host.error = message
+        }
+        throw new Error(message)
       } finally {
-        this.downloadController = undefined
-        // Windows can keep the executable locked after a successful launch.
-        if (temp && host.status !== 'ready') await rm(temp, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 })
         if (!signal.aborted) this.changed()
       }
     })

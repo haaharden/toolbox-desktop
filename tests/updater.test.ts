@@ -273,3 +273,75 @@ it('removes partial artifacts if the installer fails to launch', async () => {
   expect(quit).not.toHaveBeenCalled()
   expect(await readdir(tempDir)).toEqual([])
 })
+
+it('downloads and verifies in background before explicit launch, re-checking digest before and after backup', async () => {
+  const bytes = 'staged installer bytes'
+  const fetch = mockFetch({
+    [api(repo)]: () => release(),
+    [setup.browser_download_url]: () => new Response(bytes, { headers: { 'content-length': String(bytes.length) } }),
+    [manifest.browser_download_url]: () => yamlFor(bytes),
+  })
+  const events: Array<{ status: string; phase?: string; received?: number }> = []
+  const beforeInstall = vi.fn(async () => {})
+  const { updater, tempDir, launchInstaller, quit } = await updaterFor(fetch, {
+    beforeInstall,
+    changed: () => {
+      const h = updater.snapshot().host
+      events.push({ status: h.status, phase: h.phase, received: h.received })
+    },
+  })
+  await updater.checkUpdates()
+  const downloaded = await updater.downloadHostUpdate()
+  expect(downloaded.host).toMatchObject({
+    status: 'downloaded',
+    isNewer: true,
+    latestVersion: '0.4.0',
+    received: bytes.length,
+    total: bytes.length,
+  })
+  expect(beforeInstall).not.toHaveBeenCalled()
+  expect(launchInstaller).not.toHaveBeenCalled()
+  expect(quit).not.toHaveBeenCalled()
+  expect(events.some(e => e.status === 'downloading' && e.phase === 'verify')).toBe(true)
+  expect(events.some(e => e.status === 'downloaded')).toBe(true)
+  expect((await readdir(tempDir)).length).toBe(1)
+
+  await updater.launchDownloadedUpdate()
+  expect(beforeInstall).toHaveBeenCalledOnce()
+  expect(launchInstaller).toHaveBeenCalledOnce()
+  expect(quit).toHaveBeenCalledOnce()
+  expect(updater.snapshot().host).toMatchObject({ status: 'ready', phase: 'launch' })
+})
+
+it('rejects a tampered staged installer on explicit launch and cleans up temp directory', async () => {
+  const fetch = mockFetch({
+    [api(repo)]: () => release(),
+    [setup.browser_download_url]: () => new Response('clean bytes'),
+    [manifest.browser_download_url]: () => yamlFor('clean bytes'),
+  })
+  const beforeInstall = vi.fn(async () => {})
+  const { updater, tempDir, launchInstaller, quit } = await updaterFor(fetch, { beforeInstall })
+  await updater.checkUpdates()
+  await updater.downloadHostUpdate()
+  const dir = (await readdir(tempDir))[0]!
+  await writeFile(join(tempDir, dir, setup.name), 'tampered')
+  await expect(updater.launchDownloadedUpdate()).rejects.toThrow('SHA-512')
+  expect(beforeInstall).not.toHaveBeenCalled()
+  expect(launchInstaller).not.toHaveBeenCalled()
+  expect(quit).not.toHaveBeenCalled()
+  expect(await readdir(tempDir)).toEqual([])
+})
+
+it('cleans up staged background download when cancelled or stopped', async () => {
+  const fetch = mockFetch({
+    [api(repo)]: () => release(),
+    [setup.browser_download_url]: () => new Response('staged bytes'),
+    [manifest.browser_download_url]: () => yamlFor('staged bytes'),
+  })
+  const { updater, tempDir } = await updaterFor(fetch)
+  await updater.checkUpdates()
+  await updater.downloadHostUpdate()
+  expect((await readdir(tempDir)).length).toBe(1)
+  await updater.stop()
+  expect(await readdir(tempDir)).toEqual([])
+})

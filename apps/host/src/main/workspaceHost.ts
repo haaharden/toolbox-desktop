@@ -60,9 +60,26 @@ export async function launch(dist = import.meta.dirname) {
     if (!win.window.isDestroyed()) win.window.webContents.send('workspace:window')
   })
   const page = win.window.webContents
-  const updater = new Updater({
+  let updater!: Updater
+  const pushUpdate = () => {
+    const snap = updater.snapshot()
+    if (!win.window.isDestroyed()) {
+      if (!page.isDestroyed() && !page.isCrashed()) page.send('workspace:update', snap)
+      if (!silent) {
+        const h = snap.host
+        if (h.status === 'downloading') {
+          if (h.phase) win.window.setProgressBar(2, { mode: 'indeterminate' })
+          else if (h.total && h.total > 0) win.window.setProgressBar(Math.min(1, (h.received ?? 0) / h.total), { mode: 'normal' })
+          else win.window.setProgressBar(2, { mode: 'indeterminate' })
+        } else {
+          win.window.setProgressBar(-1)
+        }
+      }
+    }
+  }
+  updater = new Updater({
     version:app.getVersion(), repo:() => validUpdateRepo(settings.updateRepo) ? settings.updateRepo : DEFAULT_UPDATE_REPO,
-    tempDir:join(root,'update-staging'), openRelease:open, beforeInstall:() => store.checkpoint(),
+    tempDir:join(root,'update-staging'), changed:pushUpdate, openRelease:open, beforeInstall:() => store.checkpoint(),
     launchInstaller:async file => {
       if (isolated) throw Error('离线测试')
       const error = await shell.openPath(file)
@@ -227,7 +244,7 @@ export async function launch(dist = import.meta.dirname) {
   async function invoke(event:IpcMainInvokeEvent,method:unknown,payload:unknown) {
     if (finished || event.sender !== page || event.senderFrame !== page.mainFrame ||
         event.senderFrame.url !== HOST_PAGE || !isRecord(payload)) throw Error('无效的页面请求')
-    if (silent && ['login','logout','export','restore','backup','installUpdate','openData'].includes(String(method)))
+    if (silent && ['login','logout','export','restore','backup','installUpdate','downloadUpdate','launchUpdate','openData'].includes(String(method)))
       throw Error('离线测试不允许系统对话框')
     switch (method) {
       case 'load': {
@@ -269,6 +286,19 @@ export async function launch(dist = import.meta.dirname) {
       case 'checkUpdate': return updater.checkUpdates()
       case 'updateState': return updater.snapshot()
       case 'cancelDownload': return updater.cancelDownload()
+      case 'downloadUpdate': {
+        const {host,checking}=updater.snapshot()
+        if(checking || !host.isNewer || host.latestVersion!==payload.version || host.status==='downloading')
+          throw Error('请重新检查更新')
+        return updater.downloadHostUpdate()
+      }
+      case 'launchUpdate': {
+        const {host,checking}=updater.snapshot()
+        if(checking || !host.isNewer || host.latestVersion!==payload.version || host.status!=='downloaded')
+          throw Error('安装程序尚未就绪，请重新下载')
+        await updater.launchDownloadedUpdate()
+        return updater.snapshot()
+      }
       case 'installUpdate': {
         const {host,checking}=updater.snapshot()
         if(checking || !host.isNewer || host.latestVersion!==payload.version || host.status==='downloading')

@@ -21,6 +21,8 @@ export interface HostUpdateInfo {
   currentVersion: string
   received?: number
   total?: number
+  speedBps?: number
+  etaSeconds?: number
   phase?: 'verify' | 'backup' | 'launch'
   latestVersion?: string
   isNewer: boolean
@@ -29,7 +31,7 @@ export interface HostUpdateInfo {
   assetUrl?: string
   assetName?: string
   manifestUrl?: string
-  status: 'idle' | 'downloading' | 'ready' | 'error'
+  status: 'idle' | 'downloading' | 'downloaded' | 'ready' | 'error'
   error?: string
 }
 
