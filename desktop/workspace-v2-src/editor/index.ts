@@ -233,6 +233,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
 
   let composing = false
   let alertTimer: number | undefined
+  let changeTimer: number | undefined
   let scheduled = 0
   let suppressChange = false
   let last = clean(html)
@@ -324,6 +325,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       unlink.onclick = () => {
         popup.close()
         remove()
+        flushChange()
       }
       actions.append(unlink)
     }
@@ -345,6 +347,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       }
       popup.close()
       submit()
+      flushChange()
     }
     popup.onkeydown = event => event.stopPropagation()
     popup.showModal()
@@ -425,6 +428,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
         const dataUri = await readFileAsDataUri(file)
         if (!active()) return
         editor.commands.insertFigureImage({ src: dataUri, alt: file.name || '图片' })
+        flushChange()
       } catch (err) {
         announce(err instanceof Error ? err.message : '图片插入失败。')
       }
@@ -603,7 +607,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     },
     onUpdate() {
       scheduleUpdate()
-      flushChange()
+      scheduleChange()
     },
   })
 
@@ -657,6 +661,8 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
   }
 
   function flushChange() {
+    clearTimeout(changeTimer)
+    changeTimer = undefined
     if (!active() || composing || suppressChange) return
     const value = getHTML()
     if (last !== value) {
@@ -664,6 +670,12 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       onChange(value)
       emitHeadings()
     }
+  }
+
+  function scheduleChange() {
+    if (!active() || composing || suppressChange) return
+    clearTimeout(changeTimer)
+    changeTimer = window.setTimeout(flushChange, 180)
   }
 
   function updateToolbar() {
@@ -774,6 +786,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       return
     }
     expand(false)
+    ;(editor.view as unknown as { domObserver?: { flush?: () => void } }).domObserver?.flush?.()
     syncDomSelection()
     switch (id) {
       case 'bold':
@@ -837,6 +850,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     }
     body.focus({ preventScroll: true })
     scheduleUpdate()
+    flushChange()
   }
 
   listen(format, 'change', () => {
@@ -849,6 +863,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     else if (val === 'pre') editor.chain().toggleCodeBlock().run()
     body.focus({ preventScroll: true })
     scheduleUpdate()
+    flushChange()
   })
 
   listen(picker, 'change', () => {
@@ -883,14 +898,14 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     flushChange()
   })
 
-  // Synthetic innerHTML + input event bridge (keeps existing smoke tests working cleanly)
-  listen(body, 'input', () => {
+  // Synthetic innerHTML + new Event('input') bridge (real typing InputEvents are handled natively by ProseMirror)
+  listen(body, 'input', event => {
     if (composing) return
     ;(editor.view as unknown as { domObserver?: { flush?: () => void } }).domObserver?.flush?.()
+    if (event instanceof InputEvent) return
     const pmHtml = getHTML()
     const domHtml = clean(dehydrateHtml(serialize(body)))
     if (domHtml !== pmHtml && !editor.view.composing) {
-      // Only adopt direct DOM mutation when it actually replaced content outside ProseMirror
       const pmText = text(pmHtml)
       const domText = text(domHtml)
       if (domText !== pmText) {
@@ -1024,12 +1039,16 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     },
     blur: () => body.blur(),
     getHTML,
+    flush: flushChange,
     setHTML,
     setEditable,
     setShowToolbar,
     bookmark,
     resume,
-    getState: () => editor.state,
+    getState: () => {
+      flushChange()
+      return editor.state
+    },
     restoreState: (state: EditorState) => {
       suppressChange = true
       try {
@@ -1049,10 +1068,12 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     execute,
     openLightbox: openGlobalLightbox,
     destroy() {
+      flushChange()
       owner.abort()
       attrObserver.disconnect()
       resize.disconnect()
       clearTimeout(alertTimer)
+      clearTimeout(changeTimer)
       cancelAnimationFrame(scheduled)
       wikiCtrl?.destroy()
       slashCtrl?.destroy()

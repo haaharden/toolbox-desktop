@@ -4,24 +4,20 @@
   "private": true,
   "type": "module",
   "workspaces": [
-    "packages/*",
-    "apps/*",
-    "plugins/*"
+    "apps/*"
   ],
   "scripts": {
     "check:layers": "node tools/check-layers.mjs",
     "typecheck": "node tools/check-layers.mjs && tsc --noEmit",
     "test": "vitest run",
-    "build": "tsc -p packages/sdk && tsc -p packages/ui && node tools/build-host.mjs",
+    "build": "node tools/build-host.mjs",
     "start": "electron apps/host",
     "test:electron": "node tools/test-workspace.mjs",
-    "test:electron:legacy": "node tools/test-electron.mjs --todo-only",
     "test:electron:native": "node tools/test-workspace.mjs --native-windows",
     "dist:win": "node tools/build-release.mjs",
     "dist:zip": "node tools/build-release.mjs --portable"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.2.0",
     "@tiptap/core": "^2.27.3",
     "@tiptap/extension-code-block-lowlight": "^2.27.3",
     "@tiptap/extension-highlight": "^2.27.3",
@@ -37,17 +33,12 @@
     "@tiptap/pm": "^2.27.3",
     "@tiptap/starter-kit": "^2.27.3",
     "@types/node": "^24.0.0",
-    "@types/react": "^19.2.0",
-    "@types/react-dom": "^19.2.0",
-    "@types/semver": "^7.7.0",
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "highlight.js": "^11.13.0",
     "lowlight": "^3.3.0",
-    "tailwindcss": "^4.2.0",
     "typescript": "~5.9.3",
-    "vite": "^7.3.0",
     "vitest": "^4.1.0"
   }
 }

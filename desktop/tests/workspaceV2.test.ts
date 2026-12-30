@@ -46,12 +46,27 @@ it('dehydrates large inline images to content-addressed local blobs and transpar
   const blobKey = onDisk.match(/toolbox-local-blob:\/\/(b-[a-f0-9]{64})/)![1]!
   expect(await readFile(join(store.blobsDir, blobKey), 'utf8')).toBe(bigImg)
 
-  // Transparent full rehydration on load
+  // Compact renderer load keeps toolbox-local-blob:// references small while verifying presence
+  const compact = await store.loadCompact()
+  expect(JSON.stringify(compact)).toContain('toolbox-local-blob://' + blobKey)
+  expect(JSON.stringify(compact)).not.toContain('A'.repeat(2000))
+
+  // Binary protocol blob reader returns verified raw PNG bytes
+  const binary = await store.readBlobBinary(blobKey)
+  expect(binary?.mime).toBe('image/png')
+  expect(Buffer.from(binary!.bytes).toString('base64')).toBe('A'.repeat(24000))
+
+  // Export & push helpers transparently rehydrate toolbox-local-blob:// refs
+  expect(await store.rehydrateText(`<img src="toolbox-local-blob://${blobKey}">`)).toBe(`<img src="${bigImg}">`)
+  expect(await store.rehydrateValue(compact)).toEqual(doc)
+
+  // Transparent full rehydration on load (used for backups & checkpoints)
   const loaded = await store.load()
   expect(loaded).toEqual(doc)
 
   // Corrupting local blob fails integrity verification instead of silently returning bad bytes
   await writeFile(join(store.blobsDir, blobKey), 'tampered')
+  expect(await store.readBlobBinary(blobKey)).toBeNull()
   await expect(store.load()).rejects.toThrow()
 })
 

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { CloudFiles } from '@toolbox/sdk'
+import type { CloudFiles } from './types'
 
 export const hash = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex')
 export class NeedsLogin extends Error {}

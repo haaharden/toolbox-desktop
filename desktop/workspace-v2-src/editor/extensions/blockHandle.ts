@@ -30,8 +30,13 @@ export function attachBlockHandle(root: HTMLElement, editor: Editor): BlockHandl
   root.append(handle, menu, dropLine)
 
   let hoveredBlockIndex = -1
+  let hoveredDom: HTMLElement | null = null
   let draggingIndex = -1
   let dropTargetIndex = -1
+  let rafId = 0
+  let lastMouseX = 0
+  let lastMouseY = 0
+  let lastTarget: EventTarget | null = null
 
   function topLevelBlocks() {
     const blocks: Array<{ pos: number; end: number; node: ReturnType<typeof editor.state.doc.child>; dom: HTMLElement | null }> = []
@@ -48,11 +53,29 @@ export function attachBlockHandle(root: HTMLElement, editor: Editor): BlockHandl
     return blocks
   }
 
+  function directBodyChild(el: Element | null): HTMLElement | null {
+    const body = editor.view.dom
+    let cur: Element | null = el
+    while (cur && cur.parentElement !== body) cur = cur.parentElement
+    return cur instanceof HTMLElement && cur.parentElement === body ? cur : null
+  }
+
+  function resolveBlockIndex(dom: HTMLElement): number {
+    const body = editor.view.dom
+    let idx = 0
+    for (let child = body.firstElementChild; child; child = child.nextElementSibling) {
+      if (child === dom) return idx
+      idx++
+    }
+    return -1
+  }
+
   function hide() {
     handle.hidden = true
     menu.hidden = true
     dropLine.hidden = true
     hoveredBlockIndex = -1
+    hoveredDom = null
   }
 
   function openMenu() {
@@ -172,39 +195,57 @@ export function attachBlockHandle(root: HTMLElement, editor: Editor): BlockHandl
     dropLine.hidden = true
   })
 
-  const onMouseMove = (e: MouseEvent) => {
+  // O(1) per-frame block hit-testing via direct DOM ancestry (no full-doc getBoundingClientRect loop).
+  const flushHover = () => {
+    rafId = 0
     if (!editor.isEditable || !menu.hidden || draggingIndex >= 0) return
-    if (window.matchMedia('(hover: none)').matches) return
-    const target = e.target as HTMLElement | null
+    const target = lastTarget instanceof Element ? lastTarget : null
     if (target?.closest('.te-block-handle, .te-block-menu')) return
-    const blocks = topLevelBlocks()
-    const rootRect = root.getBoundingClientRect()
-    let found = -1
-    for (let i = 0; i < blocks.length; i++) {
-      const dom = blocks[i]!.dom
-      if (!dom) continue
-      const r = dom.getBoundingClientRect()
-      if (e.clientY >= r.top - 4 && e.clientY <= r.bottom + 4) {
-        found = i
-        break
+    let dom = directBodyChild(target)
+    if (!dom) {
+      const bodyRect = editor.view.dom.getBoundingClientRect()
+      if (lastMouseY >= bodyRect.top && lastMouseY <= bodyRect.bottom) {
+        const probe = document.elementFromPoint(Math.min(bodyRect.right - 8, bodyRect.left + 16), lastMouseY)
+        dom = directBodyChild(probe)
       }
     }
-    if (found < 0) {
-      handle.hidden = true
-      hoveredBlockIndex = -1
+    if (!dom) {
+      if (hoveredDom) {
+        handle.hidden = true
+        hoveredDom = null
+        hoveredBlockIndex = -1
+      }
       return
     }
-    hoveredBlockIndex = found
-    const dom = blocks[found]!.dom!
+    if (dom === hoveredDom && !handle.hidden) return
+    const idx = resolveBlockIndex(dom)
+    if (idx < 0) return
+    hoveredDom = dom
+    hoveredBlockIndex = idx
     const r = dom.getBoundingClientRect()
+    const rootRect = root.getBoundingClientRect()
     handle.hidden = false
     handle.style.top = `${r.top - rootRect.top + 2}px`
   }
 
+  const onMouseMove = (e: MouseEvent) => {
+    if (!editor.isEditable || !menu.hidden || draggingIndex >= 0) return
+    if (window.matchMedia('(hover: none)').matches) return
+    lastMouseX = e.clientX
+    lastMouseY = e.clientY
+    lastTarget = e.target
+    if (!rafId) rafId = requestAnimationFrame(flushHover)
+  }
+
   const onMouseLeave = () => {
+    if (rafId) {
+      cancelAnimationFrame(rafId)
+      rafId = 0
+    }
     if (menu.hidden && draggingIndex < 0) {
       handle.hidden = true
       hoveredBlockIndex = -1
+      hoveredDom = null
     }
   }
 
@@ -266,7 +307,7 @@ export function attachBlockHandle(root: HTMLElement, editor: Editor): BlockHandl
     }
   }
 
-  root.addEventListener('mousemove', onMouseMove)
+  root.addEventListener('mousemove', onMouseMove, { passive: true })
   root.addEventListener('mouseleave', onMouseLeave)
   root.addEventListener('dragover', onDragOver)
   root.addEventListener('drop', onDrop)
@@ -275,6 +316,7 @@ export function attachBlockHandle(root: HTMLElement, editor: Editor): BlockHandl
   return {
     hide,
     destroy() {
+      if (rafId) cancelAnimationFrame(rafId)
       root.removeEventListener('mousemove', onMouseMove)
       root.removeEventListener('mouseleave', onMouseLeave)
       root.removeEventListener('dragover', onDragOver)
