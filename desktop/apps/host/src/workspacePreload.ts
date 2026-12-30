@@ -10,6 +10,9 @@ contextBridge.exposeInMainWorld('toolbox', {
   },
 })
 ipcRenderer.on('workspace:window', () => window.dispatchEvent(new Event('toolbox-window')))
+ipcRenderer.on('workspace:update', (_event, snapshot) => {
+  window.dispatchEvent(new CustomEvent('toolbox-update', { detail: snapshot }))
+})
 ipcRenderer.on('workspace:closing', () => {
   window.dispatchEvent(new Event('toolbox-closing'))
 })
