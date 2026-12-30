@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import type { SecretAccess } from '@toolbox/sdk'
+import type { SecretAccess } from './types'
 
 export function validPluginId(id: unknown): id is string {
   return typeof id === 'string' && /^[a-z][a-z0-9-]{0,62}$/.test(id)
@@ -17,7 +17,16 @@ export async function writeAtomic(file: string, data: string | Buffer) {
   const temporary = file + '.' + randomUUID() + '.tmp'
   try {
     await writeFile(temporary, data, { flag: 'wx', mode: 0o600, flush: true })
-    await rename(temporary, file)
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await rename(temporary, file)
+        break
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException)?.code
+        if (attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(code ?? '')) throw error
+        await new Promise(resolve => setTimeout(resolve, 15 * (attempt + 1)))
+      }
+    }
   } finally {
     await rm(temporary, { force: true })
   }

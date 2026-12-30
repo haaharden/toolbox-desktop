@@ -3,9 +3,88 @@ import { createReadStream, createWriteStream } from 'node:fs'
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import { FAILSAFE_SCHEMA, load } from 'js-yaml'
-import { gt, valid } from 'semver'
-import type { UpdateSnapshot } from '../bridge'
+import type { UpdateSnapshot } from './types'
+
+interface ParsedSemver { major: number; minor: number; patch: number; pre: string[] }
+
+function parseSemver(raw: string): ParsedSemver | null {
+  const m = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(raw.trim())
+  if (!m) return null
+  const major = Number(m[1]), minor = Number(m[2]), patch = Number(m[3])
+  if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor) || !Number.isSafeInteger(patch)) return null
+  const pre = m[4] ? m[4].split('.') : []
+  if (pre.some(id => !id || (/^0\d+$/.test(id)))) return null
+  return { major, minor, patch, pre }
+}
+
+function gtSemver(aRaw: string, bRaw: string): boolean {
+  const a = parseSemver(aRaw), b = parseSemver(bRaw)
+  if (!a || !b) return false
+  if (a.major !== b.major) return a.major > b.major
+  if (a.minor !== b.minor) return a.minor > b.minor
+  if (a.patch !== b.patch) return a.patch > b.patch
+  if (!a.pre.length && !b.pre.length) return false
+  if (!a.pre.length) return true
+  if (!b.pre.length) return false
+  const len = Math.max(a.pre.length, b.pre.length)
+  for (let i = 0; i < len; i++) {
+    const ai = a.pre[i], bi = b.pre[i]
+    if (ai === undefined) return false
+    if (bi === undefined) return true
+    if (ai === bi) continue
+    const aNum = /^\d+$/.test(ai), bNum = /^\d+$/.test(bi)
+    if (aNum && bNum) return Number(ai) > Number(bi)
+    if (aNum !== bNum) return !aNum
+    return ai > bi
+  }
+  return false
+}
+
+function unquoteYaml(raw: string): string {
+  const s = raw.trim()
+  if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) return s.slice(1, -1).replaceAll("''", "'")
+  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) return s.slice(1, -1).replace(/\\(["\\])/g, '$1')
+  return s
+}
+
+function parseLatestYml(source: string): { version?: string; path?: string; sha512?: string; files?: Array<{ url?: string; sha512?: string }> } {
+  const out: { version?: string; path?: string; sha512?: string; files?: Array<{ url?: string; sha512?: string }> } = {}
+  let inFiles = false
+  let cur: { url?: string; sha512?: string } | null = null
+  for (const rawLine of source.split(/\r?\n/)) {
+    const line = rawLine.replace(/\s+$/, '')
+    if (!line.trim() || /^\s*#/.test(line)) continue
+    const top = /^([A-Za-z0-9_]+):(.*)$/.exec(line)
+    if (top) {
+      inFiles = false
+      cur = null
+      const [, key, rest] = top
+      if (key === 'files') {
+        out.files = []
+        inFiles = true
+      } else if (key === 'version' || key === 'path' || key === 'sha512') {
+        out[key] = unquoteYaml(rest!)
+      }
+      continue
+    }
+    if (inFiles && out.files) {
+      const itemStart = /^\s+-\s+([A-Za-z0-9_]+):(.*)$/.exec(line)
+      if (itemStart) {
+        cur = {}
+        out.files.push(cur)
+        const [, k, v] = itemStart
+        if (k === 'url' || k === 'sha512') cur[k] = unquoteYaml(v!)
+        continue
+      }
+      const itemProp = /^\s+([A-Za-z0-9_]+):(.*)$/.exec(line)
+      if (itemProp && cur) {
+        const [, k, v] = itemProp
+        if (k === 'url' || k === 'sha512') cur[k] = unquoteYaml(v!)
+      }
+    }
+  }
+  return out
+}
 
 export const DEFAULT_UPDATE_REPO = 'haaharden/toolbox-desktop'
 const setupName = 'ToolboxNext-Setup.exe'
@@ -34,7 +113,7 @@ function desktopRelease(releases: Release[]) {
   for (const release of releases) {
     if (!release || release.draft || release.prerelease || typeof release.tag_name !== 'string') continue
     const version = /^desktop-v(\d+\.\d+\.\d+)$/.exec(release.tag_name)?.[1]
-    if (version && valid(version) && (!best || gt(version, best.version))) best = { release, version }
+    if (version && parseSemver(version) && (!best || gtSemver(version, best.version))) best = { release, version }
   }
   return best
 }
@@ -76,15 +155,15 @@ async function* boundedBytes(response: Response, limit: number) {
 }
 
 function installerDigest(source: string, filename: string, version: string): string {
-  const manifest = load(source, { schema: FAILSAFE_SCHEMA }) as { version?: unknown; path?: unknown; sha512?: unknown; files?: unknown } | null
-  if (manifest?.version !== version) throw new Error('latest.yml 版本与发布标签不匹配')
+  const manifest = parseLatestYml(source)
+  if (manifest.version !== version) throw new Error('latest.yml 版本与发布标签不匹配')
   const matches = (name: unknown) => name === filename || name === encodeURIComponent(filename)
   const digests: unknown[] = []
-  if (manifest && matches(manifest.path)) digests.push(manifest.sha512)
-  if (manifest?.files !== undefined) {
-    const files = Array.isArray(manifest.files) ? manifest.files.filter((file: { url?: string } | null) => matches(file?.url)) : []
+  if (matches(manifest.path)) digests.push(manifest.sha512)
+  if (manifest.files !== undefined) {
+    const files = manifest.files.filter(file => matches(file?.url))
     if (files.length !== 1) throw new Error('latest.yml 缺少唯一匹配的安装程序')
-    digests.push(files[0].sha512)
+    digests.push(files[0]!.sha512)
   }
   const digest = digests[0]
   if (typeof digest !== 'string' || !/^[A-Za-z0-9+/]{86}==$/.test(digest)
@@ -204,7 +283,7 @@ export class Updater {
         }
         const manifestUrl = assetUrl('latest.yml')
         const installer = manifestUrl && assetUrl(setupName)
-        Object.assign(host, { latestVersion: version, isNewer: gt(version, host.currentVersion), manifestUrl,
+        Object.assign(host, { latestVersion: version, isNewer: gtSemver(version, host.currentVersion), manifestUrl,
           notes: typeof release.body === 'string' ? release.body : undefined,
           releaseUrl: 'https://github.com/' + repo + '/releases/tag/' + release.tag_name,
           assetUrl: installer, assetName: installer ? setupName : undefined })

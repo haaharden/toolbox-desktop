@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { globSync, readFileSync } from 'node:fs'
 import { isBuiltin } from 'node:module'
-import { dirname, relative, resolve } from 'node:path'
+import { relative, resolve } from 'node:path'
 import ts from 'typescript'
 
 const root = resolve(process.argv[2] ?? resolve(import.meta.dirname, '..'))
@@ -9,67 +9,31 @@ const config = ts.readConfigFile(resolve(root, 'tsconfig.json'), ts.sys.readFile
 if (config.error) throw Error(config.error.messageText)
 const { options, errors } = ts.parseJsonConfigFileContent(config.config, ts.sys, root)
 if (errors.length) throw Error(ts.flattenDiagnosticMessageText(errors[0].messageText, '\n'))
-// Resolve workspace entry points to source even without a node_modules workspace link.
-options.paths = {
-  '@toolbox/plugin-todo/main': ['./plugins/todo/src/main/index.ts'],
-  '@toolbox/plugin-todo/ui': ['./plugins/todo/src/ui/index.tsx'],
-  '@toolbox/plugin-todo/manifest': ['./plugins/todo/plugin.json'],
-  ...options.paths,
-}
 const canonical = path => ts.sys.useCaseSensitiveFileNames ? path : path.toLowerCase()
 const cache = ts.createModuleResolutionCache(root, canonical, options)
 const violations = []
 
 function classify(path) {
   if (path === 'workspace-v2/model.js') return 'workspaceModel'
-  if (path.startsWith('packages/sdk/src/')) return 'sdk'
-  if (path.startsWith('packages/ui/src/')) return 'sharedUI'
+  if (path.startsWith('workspace-v2-src/editor/')) return 'editorSrc'
   if (path.startsWith('apps/host/src/')) {
     const file = path.slice('apps/host/src/'.length)
     if (file.startsWith('main/')) return 'hostMain'
-    if (file.startsWith('renderer/')) return 'renderer'
-    if (['bridge.ts', 'environment.d.ts'].includes(file)) return 'bridge'
-    if (/^(preload|workspacePreload|focusHudPreload|guardPromptPreload|healthPromptPreload)\.ts$/.test(file)) return 'preload'
+    if (file === 'workspacePreload.ts') return 'preload'
   }
-  if (!path.startsWith('plugins/todo/src/')) return
-  const file = path.slice('plugins/todo/src/'.length)
-  if (file === 'main/index.ts') return 'assembly'
-  if (['model.ts', 'dates.ts', 'points.ts', 'capture.ts'].includes(file)) return 'contracts'
-  if (/^(core|contracts|domain|coordinators|infrastructure)\//.test(file)) return file.split('/')[0]
-  const local = file.replace(/^(articles|diet|meals|symptoms)\//, '')
-  if (local !== file && local === 'shared.ts') return 'contracts'
-  if (local.startsWith('main/')) return 'service'
-  if (local.startsWith('ui/')) return 'ui'
 }
 
 const allowed = {
-  sdk: ['sdk'],
-  sharedUI: ['sdk', 'sharedUI'],
-  bridge: ['sdk', 'bridge'],
-  preload: ['sdk', 'bridge', 'preload'],
+  preload: ['preload'],
   workspaceModel: [],
-  hostMain: ['sdk', 'bridge', 'hostMain', 'workspaceModel'],
-  renderer: ['sdk', 'bridge', 'sharedUI', 'renderer'],
-  core: ['sdk', 'core'],
-  contracts: ['sdk', 'core', 'contracts'],
-  domain: ['sdk', 'core', 'contracts', 'domain'],
-  infrastructure: ['core', 'infrastructure'],
-  service: ['sdk', 'core', 'contracts', 'domain', 'infrastructure', 'service'],
-  coordinators: ['sdk', 'core', 'contracts', 'domain', 'service', 'coordinators'],
-  ui: ['sdk', 'core', 'contracts', 'domain', 'sharedUI', 'ui'],
-  assembly: ['sdk', 'core', 'contracts', 'domain', 'service', 'coordinators', 'assembly'],
+  editorSrc: ['editorSrc'],
+  hostMain: ['hostMain', 'workspaceModel'],
 }
-const registries = new Map([
-  ['apps/host/src/main/registry.ts', 'plugins/todo/src/main/index.ts'],
-  ['apps/host/src/renderer/registry.ts', 'plugins/todo/src/ui/index.tsx'],
-])
-const feature = path => path.match(/^plugins\/todo\/src\/(articles|diet|meals|symptoms)\//)?.[1] ?? 'todo'
 
 function banned(layer, spec) {
-  if (spec.startsWith('node:') || isBuiltin(spec)) return !['infrastructure', 'service', 'coordinators', 'assembly', 'hostMain', 'preload'].includes(layer)
+  if (spec.startsWith('node:') || isBuiltin(spec)) return !['hostMain', 'preload'].includes(layer)
   if (/^electron(\/|$)/.test(spec)) return !['hostMain', 'preload'].includes(layer)
-  if (/^@toolbox\/ui(\/|$)/.test(spec)) return !allowed[layer]?.includes('sharedUI')
-  if (/^(react|react-dom)(\/|$)/.test(spec)) return !['ui', 'sharedUI', 'renderer', 'sdk'].includes(layer)
+  if (/^(react|react-dom)(\/|$)/.test(spec)) return true
   return false
 }
 
@@ -118,7 +82,7 @@ function checkCycles(graph) {
   for (const file of graph.keys()) if (!index.has(file)) visit(file)
 }
 
-const files = globSync(['{plugins,apps,packages}/*/src/**/*.{ts,tsx,mts,cts,mjs,cjs,js,jsx}','workspace-v2/model.js'], { cwd: root })
+const files = globSync(['apps/*/src/**/*.{ts,tsx,mts,cts,mjs,cjs,js,jsx}', 'workspace-v2-src/**/*.ts', 'workspace-v2/model.js'], { cwd: root })
   .map(path => path.replaceAll('\\', '/')).sort()
 if (!files.length) throw Error('No production sources found')
 const paths = new Map(files.map(file => [canonical(file), file]))
@@ -128,12 +92,6 @@ for (const file of files) {
   if (!layer) violations.push(`[unclassified] ${file}`)
   const absolute = resolve(root, file)
   for (const spec of imports(file)) {
-    // Vite inlines skill instructions as plain text. Check the asset exists and stays inside the skill.
-    if (layer === 'ui' && spec.startsWith('.') && spec.endsWith('.txt?raw')) {
-      const asset = resolve(dirname(absolute), spec.slice(0, -4))
-      const path = relative(root, asset).replaceAll('\\', '/')
-      if (/^skills\/[^/]+\/assets\/.*\.txt$/.test(path) && ts.sys.fileExists(asset)) continue
-    }
     const { resolvedModule } = ts.resolveModuleName(spec, absolute, options, ts.sys, cache)
     const resolved = resolvedModule && relative(root, resolvedModule.resolvedFileName).replaceAll('\\', '/')
     const target = resolved && paths.get(canonical(resolved))
@@ -141,18 +99,15 @@ for (const file of files) {
       if (resolved && !resolvedModule.isExternalLibraryImport && /\.[mc]?[jt]sx?$/.test(resolved)) {
         violations.push(`[outside graph] ${file} -> ${resolved}`)
       } else if (banned(layer, spec)) violations.push(`[${layer}] ${file} 不允许引入外部依赖 "${spec}"`)
-      else if (!resolvedModule && (spec.startsWith('.') || spec.startsWith('@toolbox/')) && !/\.(css|json)$/.test(spec)) {
+      else if (!resolvedModule && spec.startsWith('.') && !/\.(css|json)$/.test(spec)) {
         violations.push(`[unresolved] ${file} -> ${spec}`)
       }
       continue
     }
     graph.get(file).add(target)
     const dest = classify(target)
-    if (!allowed[layer]?.includes(dest) && registries.get(file) !== target) {
+    if (!allowed[layer]?.includes(dest)) {
       violations.push(`[${layer} -> ${dest}] 违反单向分层: ${file} -> ${target}`)
-    }
-    if (layer === 'service' && dest === 'service' && feature(file) !== feature(target)) {
-      violations.push(`[cross-feature] ${file} -> ${target}`)
     }
   }
 }

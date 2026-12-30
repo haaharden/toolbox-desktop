@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { expect, test } from 'vitest'
 
-const todo = 'plugins/todo/src'
 function check(files: Record<string, string>) {
   const root = mkdtempSync(join(tmpdir(), 'toolbox-layers-'))
   try {
@@ -20,48 +19,37 @@ function check(files: Record<string, string>) {
   }
 }
 
-test('allows registries, assembly and acyclic shared imports; ignores comments and strings', () => {
+test('allows acyclic hostMain, preload, and editorSrc graphs; ignores comments and strings', () => {
   const result = check({
-    'apps/host/src/main/registry.ts': `import('@toolbox/plugin-todo/main')`,
-    'apps/host/src/renderer/registry.ts': `import('@toolbox/plugin-todo/ui')`,
-    [`${todo}/main/index.ts`]: `import '../meals/main'; import './service'`,
-    [`${todo}/meals/main/index.ts`]: `import 'node:fs'`,
-    [`${todo}/main/service.ts`]: `import '@toolbox/sdk'`,
-    [`${todo}/ui/index.tsx`]: `import '@toolbox/ui'; import '@toolbox/sdk'`,
-    'packages/ui/src/index.tsx': `export * from '@toolbox/sdk'`,
-    'packages/sdk/src/index.ts': `// import 'node:fs'\nconst text = "import('@toolbox/ui')"`,
+    'apps/host/src/main/a.ts': `import './b'; import 'node:fs'`,
+    'apps/host/src/main/b.ts': `// import 'react'\nexport const ok = "import('node:fs')"`,
+    'apps/host/src/workspacePreload.ts': `export const ready = true`,
+    'workspace-v2-src/editor/index.ts': `import './helper'`,
+    'workspace-v2-src/editor/helper.ts': `export const v = 1`,
   })
   expect(result.status, result.stderr).toBe(0)
 })
 
-test('reports independent SCCs including type imports, re-exports, lazy imports and self loops', () => {
+test('reports cyclic dependencies including self loops', () => {
   const { status, stderr } = check({
-    [`${todo}/ui/a.ts`]: `import type { B } from './b.js'`,
-    [`${todo}/ui/b.tsx`]: `export type { B } from './c'`,
-    [`${todo}/ui/c/index.ts`]: 'export type B = typeof import(`../a`)',
-    'packages/ui/src/index.tsx': `export * from './lazy'`,
-    'packages/ui/src/lazy.ts': `void import(/* lazy */ '@toolbox/ui')`,
+    'apps/host/src/main/a.ts': `import './b'`,
+    'apps/host/src/main/b.ts': `import './a'`,
     'apps/host/src/main/self.ts': `import './self'`,
   })
   expect(status).toBe(1)
-  expect(stderr).toMatch(/\[cycle\].*a\.ts.*b\.tsx.*c\/index\.ts/)
-  expect(stderr).toMatch(/\[cycle\].*index\.tsx.*lazy\.ts/)
+  expect(stderr).toMatch(/\[cycle\].*a\.ts.*b\.ts/)
   expect(stderr).toContain('[cycle] apps/host/src/main/self.ts')
 })
 
-test('rejects unclassified sources, forbidden builtins and reverse or cross-feature edges', () => {
+test('rejects unclassified sources, forbidden builtins, react imports, and reverse edges', () => {
   const { status, stderr } = check({
-    [`${todo}/new.ts`]: `import(name); import '../helper.js'`,
-    'plugins/todo/helper.ts': 'export {}',
-    [`${todo}/core/a.ts`]: `import 'node:fs'; export * from '../ui'`,
-    [`${todo}/ui/index.tsx`]: `import('node:fs/promises')`,
-    [`${todo}/meals/main/a.ts`]: `import '../../diet/main/b'`,
-    [`${todo}/diet/main/b.ts`]: '',
-    'packages/sdk/src/index.ts': `import '@toolbox/ui'`,
-    'packages/ui/src/index.tsx': '',
+    'apps/host/src/stray.ts': `import(name)`,
+    'apps/host/src/workspacePreload.ts': `import './main/a'`,
+    'apps/host/src/main/a.ts': `import 'react'`,
+    'workspace-v2-src/editor/index.ts': `import 'node:fs'; import 'electron'`,
   })
   expect(status).toBe(1)
-  for (const message of ['[outside graph]', '[unclassified]', '[nonliteral]', '"node:fs"', '"node:fs/promises"', '[core -> ui]', '[cross-feature]', '[sdk -> sharedUI]']) {
+  for (const message of ['[unclassified]', '[nonliteral]', '[preload -> hostMain]', '"react"', '"node:fs"', '"electron"']) {
     expect(stderr).toContain(message)
   }
 })

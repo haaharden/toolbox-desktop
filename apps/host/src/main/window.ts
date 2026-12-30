@@ -2,7 +2,7 @@ import { silent } from './runMode'
 import { BrowserWindow, nativeTheme, screen } from 'electron'
 import type { Rectangle } from 'electron'
 import { join } from 'node:path'
-import type { WindowState } from '../bridge'
+import type { WindowState } from './types'
 import { readJson, writeAtomic } from './storage'
 import { fitToWorkArea } from './workArea'
 import { HOST_PAGE } from './protocols'
@@ -13,7 +13,10 @@ const captionHeight = 34
 const resizeFrame = 16
 const minCaptionWidth = 120
 const defaultSize = { width: 1200, height: 780 }
-const backgroundColor = () => nativeTheme.shouldUseDarkColors ? '#151513' : '#F8F7F3'
+type ThemePreference = 'system' | 'light' | 'dark'
+const normalizeTheme = (mode: unknown): ThemePreference => mode === 'dark' || mode === 'light' ? mode : 'system'
+const backgroundColor = (mode: ThemePreference = 'system') =>
+  mode === 'dark' || (mode !== 'light' && nativeTheme.shouldUseDarkColors) ? '#151513' : '#F8F7F3'
 
 function isWorkAreaBounds(bounds: Rectangle, area: Rectangle) {
   // Windows can include the invisible resize frame in maximized bounds.
@@ -45,23 +48,27 @@ export function restoreBounds(saved: Partial<Rectangle>): Rectangle {
   return fitToWorkArea(bounds, size, 'center')
 }
 
-type SavedWindow = Partial<Rectangle & WindowState> | null
+type SavedWindow = Partial<Rectangle & WindowState & { theme?: ThemePreference }> | null
 export function readWindowBounds(root: string) {
   return readJson<SavedWindow>(join(root, 'window.json'), null).catch(() => null)
 }
 
-export function createWindow(dist: string, root: string, saved: SavedWindow, changed: () => void) {
+export function createWindow(dist: string, root: string, saved: SavedWindow, changed: () => void, initialTheme?: unknown) {
   const file = join(root, 'window.json')
   let bounds = restoreBounds(saved ?? {})
   let maximized = saved?.maximized === true
+  let themeMode: ThemePreference = normalizeTheme(saved?.theme ?? initialTheme)
   let fullscreenTransition = false
   let restoreMaximized = maximized
   let saveTimer: ReturnType<typeof setTimeout> | undefined
+  let launchTimer: ReturnType<typeof setTimeout> | undefined
+  let launchArmed = false
+  let revealed = false
   let writing = Promise.resolve()
   const window = new BrowserWindow({
     ...bounds, minWidth, minHeight, show: false, frame: false, thickFrame: true,
     alwaysOnTop: false, skipTaskbar: silent, focusable: !silent, resizable: true, maximizable: !silent, fullscreenable: !silent,
-    backgroundColor: backgroundColor(), title: 'Toolbox Next', icon: join(dist, 'icon.png'),
+    backgroundColor: backgroundColor(themeMode), title: 'Toolbox Next', icon: join(dist, 'icon.png'),
     webPreferences: {
       preload: join(dist, 'preload.cjs'),
       contextIsolation: true,
@@ -102,10 +109,13 @@ export function createWindow(dist: string, root: string, saved: SavedWindow, cha
     }, 10_000)
   }
 
-  const repaint = () => window.setBackgroundColor(backgroundColor())
+  const repaint = () => {
+    if (!window.isDestroyed()) window.setBackgroundColor(backgroundColor(themeMode))
+  }
   nativeTheme.on('updated', repaint)
   window.once('closed', () => {
     cancelIdleTrim()
+    clearTimeout(launchTimer)
     nativeTheme.off('updated', repaint)
   })
   window.on('minimize', scheduleIdleTrim)
@@ -128,7 +138,7 @@ export function createWindow(dist: string, root: string, saved: SavedWindow, cha
   })
 
   function save() {
-    const state = JSON.stringify({ ...bounds, maximized })
+    const state = JSON.stringify({ ...bounds, maximized, theme: themeMode })
     writing = writing.catch(() => {}).then(() => writeAtomic(file, state))
     return writing
   }
@@ -159,6 +169,17 @@ export function createWindow(dist: string, root: string, saved: SavedWindow, cha
     if (process.platform === 'win32' && !window.isVisible()) window.show()
     window.focus()
   }
+  function present() {
+    if (silent || revealed || window.isDestroyed()) return
+    revealed = true
+    clearTimeout(launchTimer)
+    if (!maximized) { show(); return }
+    // On Windows maximize already shows the hidden window. A separate show
+    // can paint its normal bounds before snapping to the maximized frame.
+    window.maximize()
+    if (process.platform !== 'win32' && !window.isVisible()) window.show()
+    window.focus()
+  }
   function minimize() { if (!silent && !window.isDestroyed()) window.minimize() }
   function toggle() {
     if (window.isDestroyed()) return
@@ -178,21 +199,30 @@ export function createWindow(dist: string, root: string, saved: SavedWindow, cha
     fullscreenTransition = true
     window.setFullScreen(!fullscreen)
   }
+  function setTheme(mode: unknown) {
+    const next = normalizeTheme(mode)
+    if (next === themeMode) return
+    themeMode = next
+    repaint()
+    scheduleSave()
+  }
 
   return {
-    window, show, minimize, toggle, toggleMaximize, toggleFullscreen,
+    window, show, minimize, toggle, toggleMaximize, toggleFullscreen, setTheme,
     close: () => { if (!window.isDestroyed()) window.close() },
     state: (): WindowState => ({ maximized, fullscreen: window.isFullScreen() }),
     load: () => window.loadURL(HOST_PAGE),
+    reveal() {
+      if (launchArmed) present()
+      else revealed = true
+    },
     launch() {
       if (silent) return
-      if (!maximized) { show(); return }
-      // On Windows maximize already shows the hidden window. A separate show
-      // can paint its normal bounds before snapping to the maximized frame.
-      window.maximize()
-      if (process.platform !== 'win32' && !window.isVisible()) window.show()
-      window.focus()
+      launchArmed = true
+      if (revealed) { revealed = false; present(); return }
+      // Never trap an error/migration view hidden if renderer takes unusually long.
+      launchTimer = setTimeout(present, 1500)
     },
-    async stop() { cancelIdleTrim(); clearTimeout(saveTimer); await save() },
+    async stop() { cancelIdleTrim(); clearTimeout(launchTimer); clearTimeout(saveTimer); await save() },
   }
 }

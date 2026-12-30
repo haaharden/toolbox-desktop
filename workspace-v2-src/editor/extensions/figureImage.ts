@@ -1,7 +1,7 @@
 import { Node, mergeAttributes } from '@tiptap/core'
 import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import type { Editor } from '@tiptap/core'
-import { isLocalImageDataUri, isManagedBlobUrl, toBlobUrl, toDataUri } from '../blobPool'
+import { isLocalBlobRef, isLocalImageDataUri, isManagedBlobUrl, toBlobUrl, toDataUri } from '../blobPool'
 
 export interface FigureImageOptions {
   onOpenLightbox?: (src: string, alt: string, caption: string) => void
@@ -25,7 +25,7 @@ declare module '@tiptap/core' {
 function validImageSrc(src: string | null | undefined): string {
   if (!src) return ''
   if (isManagedBlobUrl(src)) return src
-  if (isLocalImageDataUri(src)) return toBlobUrl(src)
+  if (isLocalBlobRef(src) || isLocalImageDataUri(src)) return toBlobUrl(src)
   return ''
 }
 

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import type { CloudFiles, SecretAccess } from '@toolbox/sdk'
+import type { CloudFiles, SecretAccess } from './types'
 import { Drive, DriveIssue, hash, NeedsLogin } from './drive'
 import { authorize, refreshToken } from './google'
 import type { Credentials } from './google'

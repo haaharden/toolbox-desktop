@@ -1,4 +1,4 @@
-import { isLocalImageDataUri, toDataUri } from './blobPool'
+import { isLocalBlobRef, isLocalImageDataUri, toDataUri } from './blobPool'
 
 const tags = new Set(
   'p div br hr h1 h2 h3 h4 h5 h6 strong em u s sub sup mark blockquote pre code ul ol li table caption thead tbody tfoot tr th td figure figcaption img a span'.split(' '),
@@ -44,7 +44,7 @@ export function urlOf(input: unknown): string {
 }
 
 export function localImage(src: unknown): boolean {
-  return typeof src === 'string' && isLocalImageDataUri(src)
+  return typeof src === 'string' && (isLocalImageDataUri(src) || isLocalBlobRef(src))
 }
 
 const verified = new WeakMap<Node, string>()

@@ -23,24 +23,16 @@ const current = lock.version
 assert.match(current, /^\d+\.\d+\.\d{1,3}$/)
 const [major, minor, patch] = current.split('.').map(Number)
 const next = patch === 999 ? `${major}.${minor + 1}.0` : `${major}.${minor}.${patch + 1}`
-const sdk = '@toolbox/sdk', ui = '@toolbox/ui', todo = '@toolbox/plugin-todo'
-function bump(pkg, id, field, deps = []) {
+
+function bump(pkg, id) {
   assert.equal(pkg.version, current, `Version mismatch: ${id}`)
   pkg.version = next
-  for (const dep of deps) {
-    assert.equal(pkg[field]?.[dep], current, `Version mismatch: ${id} → ${dep}`)
-    pkg[field][dep] = next
-  }
 }
-for (const [dir, field, deps] of [
-  ['', null, []], ['apps/host', 'devDependencies', [sdk, ui, todo]],
-  ['packages/sdk', null, []], ['packages/ui', null, []], ['plugins/todo', 'dependencies', [sdk, ui]],
-]) {
+for (const dir of ['', 'apps/host']) {
   const file = dir ? `${dir}/package.json` : 'package.json'
-  bump(open(file), file, field, deps)
-  bump(lock.packages[dir], `lock:${dir}`, field, deps)
+  bump(open(file), file)
+  bump(lock.packages[dir], `lock:${dir}`)
 }
-bump(open('plugins/todo/plugin.json'), 'plugin.json')
 lock.version = next
 console.log(`Desktop ${current} → ${next} (${files.size} files)${write ? '' : ' — preview; use --write after verification'}`)
 if (write) for (const [file, serialize] of files) writeFileSync(file, serialize())

@@ -6,9 +6,11 @@ import { provisionGoogleClient } from './provision-google.mjs'
 await buildEditor()
 const dist = 'apps/host/dist'
 const workspace = 'workspace-v2'
-for (const name of ['index.html','workspace.js','model.js','migration.js','editor.js','workspace.css','editor.css']) await stat(workspace + '/' + name)
+for (const name of ['index.html', 'boot.js', 'workspace.js', 'model.js', 'migration.js', 'editor.js', 'pickers.js', 'workspace.css', 'editor.css']) {
+  await stat(workspace + '/' + name)
+}
 await rm(dist, { recursive: true, force: true })
-await mkdir(dist + '/renderer', {recursive:true})
+await mkdir(dist + '/renderer', { recursive: true })
 const options = { bundle: true, platform: 'node', target: 'node24', external: ['electron'], minify: true, sourcemap: true }
 await Promise.all([
   build({ ...options, entryPoints: ['apps/host/src/main/index.ts'], outfile: dist + '/main.mjs', format: 'esm' }),
