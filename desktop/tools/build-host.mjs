@@ -13,8 +13,25 @@ await rm(dist, { recursive: true, force: true })
 await mkdir(dist + '/renderer', { recursive: true })
 const options = { bundle: true, platform: 'node', target: 'node24', external: ['electron'], minify: true, sourcemap: true }
 await Promise.all([
-  build({ ...options, entryPoints: ['apps/host/src/main/index.ts'], outfile: dist + '/main.mjs', format: 'esm' }),
-  build({ ...options, entryPoints: ['apps/host/src/workspacePreload.ts'], outfile: dist + '/preload.cjs', format: 'cjs' }),
+  build({
+    ...options,
+    entryPoints: ['apps/host/src/main/index.ts'],
+    outfile: dist + '/main.mjs',
+    format: 'esm',
+    external: ['electron', './app.mjs'],
+  }),
+  build({
+    ...options,
+    entryPoints: ['apps/host/src/main/workspaceHost.ts'],
+    outfile: dist + '/app.mjs',
+    format: 'esm',
+  }),
+  build({
+    ...options,
+    entryPoints: ['apps/host/src/workspacePreload.ts'],
+    outfile: dist + '/preload.cjs',
+    format: 'cjs',
+  }),
   ...(await readdir(workspace)).filter(name => /^(?:index\.html|[a-z0-9_-]+\.(?:css|js|woff2|svg))$/i.test(name))
     .map(name => copyFile(workspace + '/' + name, dist + '/renderer/' + name)),
 ])

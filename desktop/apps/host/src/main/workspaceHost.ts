@@ -2,12 +2,15 @@ import '../../../../workspace-v2/model.js'
 const calendar = (globalThis as unknown as { ToolboxModel: { nextAlarm: (row: unknown, now: number) => number | null } }).ToolboxModel
 import { readFile } from 'node:fs/promises'
 import { basename, extname, join, relative } from 'node:path'
-import { Hotkeys } from './hotkeys'
 import { app, globalShortcut, dialog, ipcMain, Menu, Notification, safeStorage, session, shell } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
+import { SHELL_ABI } from './bundle'
+import { configureGoogleClientDir } from './google'
+import { Hotkeys } from './hotkeys'
 import { HOST_PAGE, installProtocols, registerSchemes } from './protocols'
 import { isolated, silent } from './runMode'
 import { readJson, SecretStore, writeAtomic } from './storage'
+import type { LaunchRuntime } from './types'
 import { Updater, DEFAULT_UPDATE_REPO, validUpdateRepo } from './updater'
 import { createWindow, readWindowBounds } from './window'
 import { WorkspaceCloud } from './workspaceCloud'
@@ -34,14 +37,32 @@ function todoAlarmSignature(state: unknown): string {
   return sig
 }
 
-// Production entry point.
-export async function launch(dist = import.meta.dirname) {
-  if (!app.requestSingleInstanceLock()) { app.quit(); return }
-  if (!isolated) app.setAppUserModelId('com.self.toolbox.next')
-  // Use hardware GPU acceleration in interactive sessions; keep software rendering in offscreen tests.
-  if (silent || process.env.TOOLBOX_DISABLE_GPU === '1') app.disableHardwareAcceleration()
-  app.commandLine.appendSwitch('disable-background-networking')
-  registerSchemes()
+// Production entry point (invoked by bootstrap index.ts or directly in tests).
+export async function launch(input?: string | LaunchRuntime) {
+  const runtime: LaunchRuntime = typeof input === 'string' || !input
+    ? {
+        dist: typeof input === 'string' ? input : import.meta.dirname,
+        shellDist: typeof input === 'string' ? input : import.meta.dirname,
+        appVersion: app.getVersion(),
+        shellVersion: app.getVersion(),
+        shellAbi: SHELL_ABI,
+        bundleRoot: join(app.getPath('userData'), 'bundles'),
+        bundleSource: 'builtin',
+        bootstrapped: false,
+      }
+    : input
+  const dist = runtime.dist
+  const shellDist = runtime.shellDist
+  configureGoogleClientDir(shellDist)
+
+  if (!runtime.bootstrapped) {
+    if (!app.requestSingleInstanceLock()) { app.quit(); return }
+    if (!isolated) app.setAppUserModelId('com.self.toolbox.next')
+    if (silent || process.env.TOOLBOX_DISABLE_GPU === '1') app.disableHardwareAcceleration()
+    app.commandLine.appendSwitch('disable-background-networking')
+    registerSchemes()
+  }
+
   await app.whenReady()
   Menu.setApplicationMenu(null)
   const profile = session.defaultSession
@@ -69,7 +90,7 @@ export async function launch(dist = import.meta.dirname) {
     await shell.openExternal(url)
   }
   const cloud = createWorkspaceCloud(root, open)
-  installProtocols(join(dist, 'renderer'), key => store.readBlobBinary(key))
+  installProtocols(join(dist, 'renderer'), key => store.readBlobBinary(key), runtime.allowedRendererFiles)
 
   // Preload local workspace data while BrowserWindow initializes and parses JS.
   let preloaded: Promise<Record<string, unknown> | null> | null = store.loadCompact()
@@ -77,8 +98,16 @@ export async function launch(dist = import.meta.dirname) {
 
   const win = createWindow(dist, root, savedBounds, () => {
     if (!win.window.isDestroyed()) win.window.webContents.send('workspace:window')
-  }, stored.theme)
+  }, stored.theme, shellDist)
   const page = win.window.webContents
+  let relaunchOnExit = false
+  let healthyMarked = false
+  const markHealthy = () => {
+    if (healthyMarked) return
+    healthyMarked = true
+    runtime.onHealthy?.()
+  }
+
   let updater!: Updater
   const pushUpdate = () => {
     const snap = updater.snapshot()
@@ -97,12 +126,25 @@ export async function launch(dist = import.meta.dirname) {
     }
   }
   updater = new Updater({
-    version: app.getVersion(), repo: () => validUpdateRepo(settings.updateRepo) ? settings.updateRepo : DEFAULT_UPDATE_REPO,
-    tempDir: join(root, 'update-staging'), changed: pushUpdate, openRelease: open, beforeInstall: () => store.checkpoint(),
-    launchInstaller: async file => {
+    version: runtime.appVersion,
+    shellVersion: runtime.shellVersion,
+    shellAbi: runtime.shellAbi,
+    bundleSource: runtime.bundleSource,
+    bundleRoot: runtime.bundleRoot,
+    repo: () => validUpdateRepo(settings.updateRepo) ? settings.updateRepo : DEFAULT_UPDATE_REPO,
+    tempDir: join(root, 'update-staging'),
+    changed: pushUpdate,
+    openRelease: open,
+    beforeInstall: () => store.checkpoint(),
+    launchInstaller: async installerPath => {
       if (isolated) throw Error('离线测试')
-      const error = await shell.openPath(file)
+      const error = await shell.openPath(installerPath)
       if (error) throw Error('无法打开安装程序')
+    },
+    relaunch: () => {
+      if (isolated) throw Error('离线测试')
+      relaunchOnExit = true
+      win.close()
     },
     quit: () => win.close(),
   })
@@ -250,6 +292,10 @@ export async function launch(dist = import.meta.dirname) {
     cloud.stop()
     await Promise.allSettled([win.stop(), updater.stop()])
     if (!win.window.isDestroyed()) win.window.destroy()
+    if (relaunchOnExit) {
+      if (runtime.requestRelaunch) runtime.requestRelaunch()
+      else app.relaunch()
+    }
     app.quit()
   }
   win.window.on('close', event => {
@@ -288,6 +334,9 @@ export async function launch(dist = import.meta.dirname) {
       }
       case 'theme': win.setTheme(payload.mode); return true
       case 'ready':
+        markHealthy()
+        win.reveal()
+        return true
       case 'startupError': win.reveal(); return true
       case 'beforeShare': await store.checkpoint(); return true
       case 'legacy': return store.legacy()
@@ -327,7 +376,7 @@ export async function launch(dist = import.meta.dirname) {
       case 'launchUpdate': {
         const { host, checking } = updater.snapshot()
         if (checking || !host.isNewer || host.latestVersion !== payload.version || host.status !== 'downloaded')
-          throw Error('安装程序尚未就绪，请重新下载')
+          throw Error('更新包尚未就绪，请重新下载')
         await updater.launchDownloadedUpdate()
         return updater.snapshot()
       }
@@ -345,7 +394,13 @@ export async function launch(dist = import.meta.dirname) {
           throw error
         })
         if (!isRecord(status)) throw Error('账号状态异常')
-        return { ...status, version: app.getVersion(), platform: 'windows' }
+        return {
+          ...status,
+          version: runtime.appVersion,
+          shellVersion: runtime.shellVersion,
+          bundleSource: runtime.bundleSource,
+          platform: 'windows',
+        }
       }
       case 'pull': case 'push': {
         const consent = (await store.loadCompact())?.cloud
@@ -369,6 +424,7 @@ export async function launch(dist = import.meta.dirname) {
     }
     throw Error('不支持的操作')
   }
+  ipcMain.removeHandler('workspace:v2')
   ipcMain.handle('workspace:v2', async (event, method: unknown, payload: unknown) => {
     try { return { value: await invoke(event, method, payload) } }
     catch (error) {

@@ -53,6 +53,14 @@ export function attachSlashCommand(
       run: ed => ed.chain().focus().setHeading({ level: 3 }).run(),
     },
     {
+      id: 'h4',
+      label: '标题 4',
+      desc: '四级小标题 (####)',
+      keywords: 'h4 heading title bt biaoti 四级标题',
+      icon: 'H4',
+      run: ed => ed.chain().focus().setHeading({ level: 4 }).run(),
+    },
+    {
       id: 'bulletList',
       label: '项目列表',
       desc: '无序圆点列表 (-)',
@@ -131,6 +139,30 @@ export function attachSlashCommand(
       keywords: 'link wikilink sl shuanglian 链接 笔记',
       icon: '[[',
       run: () => actions.triggerWikiLink(),
+    },
+    {
+      id: 'date',
+      label: '今日日期',
+      desc: '插入今天日期 (YYYY-MM-DD)',
+      keywords: 'date today rq riqi 日期 今天',
+      icon: '📅',
+      run: ed => {
+        const d = new Date()
+        const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+        ed.chain().focus().insertContent(stamp).run()
+      },
+    },
+    {
+      id: 'time',
+      label: '当前时间',
+      desc: '插入此刻时间 (HH:mm)',
+      keywords: 'time now sj shijian 时间',
+      icon: '⏱',
+      run: ed => {
+        const d = new Date()
+        const stamp = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+        ed.chain().focus().insertContent(stamp).run()
+      },
     },
   ]
 

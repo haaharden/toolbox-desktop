@@ -191,6 +191,12 @@ async function verify() {
     emit({ currentVersion: '0.1.77', latestVersion: '0.1.78', isNewer: true, assetUrl: 'https://github.com/a/b/releases/download/desktop-v0.1.78/ToolboxNext-Setup.exe', status: 'downloaded', received: 41943040, total: 41943040 })
     if (!document.querySelector('#updates').classList.contains('up-pill-ready')) throw Error('topbar pill did not enter ready state')
     if (!document.querySelector('#update-pop [data-act=launchUpdate]')) throw Error('missing launchUpdate button')
+    // Lightweight bundle update UI displays KB size, badge, and relaunch wording.
+    emit({ currentVersion: '0.1.81', latestVersion: '0.1.82', isNewer: true, updateMode: 'bundle', assetUrl: 'https://github.com/a/b/releases/download/desktop-v0.1.82/ToolboxNext-Bundle.tbb', status: 'idle', total: 281903 })
+    if (!document.querySelector('#update-pop .up-badge')?.textContent.includes('轻量更新')) throw Error('missing bundle badge')
+    if (!document.querySelector('#update-pop .up-ver')?.textContent.includes('275 KB')) throw Error('missing KB bundle size')
+    emit({ currentVersion: '0.1.81', latestVersion: '0.1.82', isNewer: true, updateMode: 'bundle', assetUrl: 'https://github.com/a/b/releases/download/desktop-v0.1.82/ToolboxNext-Bundle.tbb', status: 'downloaded', received: 281903, total: 281903 })
+    if (!document.querySelector('#updates').textContent.includes('重启生效')) throw Error('missing bundle relaunch pill text')
   }`)
   await js('document.querySelector("#update-pop [data-act=closeUpdatePop]").click()')
   await until('document.querySelector("#update-pop").hidden')

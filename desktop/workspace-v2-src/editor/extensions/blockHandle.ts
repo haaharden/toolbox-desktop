@@ -1,5 +1,6 @@
 import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import type { Editor } from '@tiptap/core'
+import { moveCurrentBlock } from './richFormat'
 
 export interface BlockHandleController {
   hide: () => void
@@ -109,9 +110,29 @@ export function attachBlockHandle(root: HTMLElement, editor: Editor): BlockHandl
         selectBlockText()
         editor.chain().focus().setParagraph().run()
       })
+      addAction('转为标题 1', () => {
+        selectBlockText()
+        editor.chain().focus().setHeading({ level: 1 }).run()
+      })
       addAction('转为标题 2', () => {
         selectBlockText()
         editor.chain().focus().setHeading({ level: 2 }).run()
+      })
+      addAction('转为标题 3', () => {
+        selectBlockText()
+        editor.chain().focus().setHeading({ level: 3 }).run()
+      })
+      addAction('转为无序列表', () => {
+        selectBlockText()
+        editor.chain().focus().toggleBulletList().run()
+      })
+      addAction('转为有序列表', () => {
+        selectBlockText()
+        editor.chain().focus().toggleOrderedList().run()
+      })
+      addAction('转为任务清单', () => {
+        selectBlockText()
+        editor.chain().focus().toggleTaskList().run()
       })
       addAction('转为引用', () => {
         selectBlockText()
@@ -120,6 +141,23 @@ export function attachBlockHandle(root: HTMLElement, editor: Editor): BlockHandl
       addAction('转为提示块', () => {
         selectBlockText()
         editor.chain().focus().setCallout({ kind: 'tip' }).run()
+      })
+      addAction('转为代码块', () => {
+        selectBlockText()
+        editor.chain().focus().toggleCodeBlock().run()
+      })
+    }
+
+    if (hoveredBlockIndex > 0) {
+      addAction('上移此块 (Alt+↑)', () => {
+        selectBlockText()
+        moveCurrentBlock(editor, -1)
+      })
+    }
+    if (hoveredBlockIndex < blocks.length - 1) {
+      addAction('下移此块 (Alt+↓)', () => {
+        selectBlockText()
+        moveCurrentBlock(editor, 1)
       })
     }
 

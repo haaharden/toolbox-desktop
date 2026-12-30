@@ -1,89 +1,52 @@
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
+import {
+  BUNDLE_ASSET_NAME,
+  BUNDLE_PUBLIC_KEY_PEM,
+  extractVerifiedBundle,
+  gtSemver,
+  isFailedBundleVersion,
+  isShellCompatible,
+  isValidSha512Base64,
+  MAX_BUNDLE_ARCHIVE_BYTES,
+  parseLatestYml,
+  parseSemver,
+  SHELL_ABI,
+  stageBundleForNextBoot,
+  unpackAndVerifyBundleArchive,
+  verifyArchiveSignature,
+  verifyInstalledBundleSync,
+} from './bundle'
+import type { BundleArchiveDescriptor, ParsedLatestYml } from './bundle'
 import type { UpdateSnapshot } from './types'
 
-interface ParsedSemver { major: number; minor: number; patch: number; pre: string[] }
+export { parseLatestYml }
+export type { ParsedLatestYml }
 
-function parseSemver(raw: string): ParsedSemver | null {
-  const m = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(raw.trim())
-  if (!m) return null
-  const major = Number(m[1]), minor = Number(m[2]), patch = Number(m[3])
-  if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor) || !Number.isSafeInteger(patch)) return null
-  const pre = m[4] ? m[4].split('.') : []
-  if (pre.some(id => !id || (/^0\d+$/.test(id)))) return null
-  return { major, minor, patch, pre }
-}
-
-function gtSemver(aRaw: string, bRaw: string): boolean {
-  const a = parseSemver(aRaw), b = parseSemver(bRaw)
-  if (!a || !b) return false
-  if (a.major !== b.major) return a.major > b.major
-  if (a.minor !== b.minor) return a.minor > b.minor
-  if (a.patch !== b.patch) return a.patch > b.patch
-  if (!a.pre.length && !b.pre.length) return false
-  if (!a.pre.length) return true
-  if (!b.pre.length) return false
-  const len = Math.max(a.pre.length, b.pre.length)
-  for (let i = 0; i < len; i++) {
-    const ai = a.pre[i], bi = b.pre[i]
-    if (ai === undefined) return false
-    if (bi === undefined) return true
-    if (ai === bi) continue
-    const aNum = /^\d+$/.test(ai), bNum = /^\d+$/.test(bi)
-    if (aNum && bNum) return Number(ai) > Number(bi)
-    if (aNum !== bNum) return !aNum
-    return ai > bi
+function parseBundleDescriptor(manifest: ParsedLatestYml): BundleArchiveDescriptor | null {
+  const b = manifest.bundle
+  if (!b) return null
+  if (
+    typeof b.url !== 'string' ||
+    !isValidSha512Base64(b.sha512) ||
+    typeof b.size !== 'number' || !Number.isSafeInteger(b.size) || b.size <= 0 ||
+    typeof b.shellAbi !== 'number' || !Number.isSafeInteger(b.shellAbi) || b.shellAbi <= 0 ||
+    typeof b.minShellVersion !== 'string' || !parseSemver(b.minShellVersion) ||
+    typeof b.signature !== 'string' || !b.signature
+  ) {
+    return null
   }
-  return false
-}
-
-function unquoteYaml(raw: string): string {
-  const s = raw.trim()
-  if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) return s.slice(1, -1).replaceAll("''", "'")
-  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) return s.slice(1, -1).replace(/\\(["\\])/g, '$1')
-  return s
-}
-
-function parseLatestYml(source: string): { version?: string; path?: string; sha512?: string; files?: Array<{ url?: string; sha512?: string }> } {
-  const out: { version?: string; path?: string; sha512?: string; files?: Array<{ url?: string; sha512?: string }> } = {}
-  let inFiles = false
-  let cur: { url?: string; sha512?: string } | null = null
-  for (const rawLine of source.split(/\r?\n/)) {
-    const line = rawLine.replace(/\s+$/, '')
-    if (!line.trim() || /^\s*#/.test(line)) continue
-    const top = /^([A-Za-z0-9_]+):(.*)$/.exec(line)
-    if (top) {
-      inFiles = false
-      cur = null
-      const [, key, rest] = top
-      if (key === 'files') {
-        out.files = []
-        inFiles = true
-      } else if (key === 'version' || key === 'path' || key === 'sha512') {
-        out[key] = unquoteYaml(rest!)
-      }
-      continue
-    }
-    if (inFiles && out.files) {
-      const itemStart = /^\s+-\s+([A-Za-z0-9_]+):(.*)$/.exec(line)
-      if (itemStart) {
-        cur = {}
-        out.files.push(cur)
-        const [, k, v] = itemStart
-        if (k === 'url' || k === 'sha512') cur[k] = unquoteYaml(v!)
-        continue
-      }
-      const itemProp = /^\s+([A-Za-z0-9_]+):(.*)$/.exec(line)
-      if (itemProp && cur) {
-        const [, k, v] = itemProp
-        if (k === 'url' || k === 'sha512') cur[k] = unquoteYaml(v!)
-      }
-    }
+  return {
+    url: b.url,
+    sha512: b.sha512,
+    size: b.size,
+    shellAbi: b.shellAbi,
+    minShellVersion: b.minShellVersion,
+    signature: b.signature,
   }
-  return out
 }
 
 export const DEFAULT_UPDATE_REPO = 'haaharden/toolbox-desktop'
@@ -95,17 +58,27 @@ const downloadHosts = new Set(['github.com', 'objects.githubusercontent.com', 'r
 
 interface Options {
   version: string
+  shellVersion?: string
+  shellAbi?: number
+  bundleSource?: 'builtin' | 'hot'
+  bundleRoot?: string
+  publicKeyPem?: string
   repo: () => string
   tempDir: string
   fetch?: typeof fetch
   changed?: () => void
   beforeInstall?: () => Promise<void>
   launchInstaller: (path: string) => Promise<void>
+  relaunch?: () => Promise<void> | void
   openRelease: (url: string) => Promise<void>
   quit: () => void
 }
-interface Asset { name: string; browser_download_url: string }
+interface Asset { name: string; browser_download_url: string; size?: number }
 interface Release { tag_name: string; draft?: boolean; prerelease?: boolean; body?: string; assets: Asset[] }
+
+type StagedUpdate =
+  | { mode: 'installer'; version: string; tempDir: string; path: string; digest: string }
+  | { mode: 'bundle'; version: string; tempDir: string; path: string; digest: string; size: number }
 
 // The original app and Toolbox Next can publish to the same repository.
 function desktopRelease(releases: Release[]) {
@@ -166,8 +139,7 @@ function installerDigest(source: string, filename: string, version: string): str
     digests.push(files[0]!.sha512)
   }
   const digest = digests[0]
-  if (typeof digest !== 'string' || !/^[A-Za-z0-9+/]{86}==$/.test(digest)
-    || Buffer.from(digest, 'base64').toString('base64') !== digest || digests.some(value => value !== digest)) {
+  if (!isValidSha512Base64(digest) || digests.some(value => value !== digest)) {
     throw new Error('latest.yml 缺少有效的安装程序 SHA-512')
   }
   return digest
@@ -180,22 +152,39 @@ class DownloadCancelled extends Error {
 export class Updater {
   private readonly fetch: typeof fetch
   private readonly headers: Record<string, string>
+  private readonly shellVersion: string
+  private readonly shellAbi: number
+  private readonly publicKeyPem: string
+  private readonly canUseBundle: boolean
   private state: UpdateSnapshot
   private repoSignal = new AbortController()
   private checking?: { signal: AbortSignal; pending: Promise<UpdateSnapshot> }
   private work = Promise.resolve()
   private stopped = false
   private downloadController?: AbortController
-  private staged?: { version: string; tempDir: string; path: string; digest: string }
+  private staged?: StagedUpdate
 
   constructor(private readonly options: Options) {
     this.fetch = options.fetch ?? globalThis.fetch
     this.headers = { 'User-Agent': 'ToolboxNext/' + options.version }
+    this.shellVersion = options.shellVersion ?? options.version
+    this.shellAbi = options.shellAbi ?? SHELL_ABI
+    this.publicKeyPem = options.publicKeyPem ?? BUNDLE_PUBLIC_KEY_PEM
+    this.canUseBundle = Boolean(options.bundleRoot && options.relaunch)
     this.state = this.initialState()
   }
 
   private initialState(): UpdateSnapshot {
-    return { checking: false, host: { currentVersion: this.options.version, isNewer: false, status: 'idle' } }
+    return {
+      checking: false,
+      host: {
+        currentVersion: this.options.version,
+        shellVersion: this.shellVersion,
+        bundleSource: this.options.bundleSource,
+        isNewer: false,
+        status: 'idle',
+      },
+    }
   }
   snapshot(): UpdateSnapshot { return { ...this.state, host: { ...this.state.host } } }
   private changed() { this.options.changed?.() }
@@ -243,6 +232,13 @@ export class Updater {
     return pending
   }
 
+  private async fetchManifestText(manifestUrl: string, signal: AbortSignal): Promise<string> {
+    const response = await this.download(trustedUrl(manifestUrl), AbortSignal.any([signal, AbortSignal.timeout(10_000)]))
+    const chunks: Uint8Array[] = []
+    for await (const chunk of boundedBytes(response, 256 * 1024)) chunks.push(chunk)
+    return Buffer.concat(chunks).toString('utf8')
+  }
+
   private async check(signal: AbortSignal) {
     const repo = this.options.repo()
     const prior = this.state.host
@@ -253,7 +249,7 @@ export class Updater {
       host: keepStaged && prior.status === 'downloaded' ? { ...prior, error: undefined } : this.initialState().host,
     }
     this.changed()
-    const host: UpdateSnapshot['host'] = { currentVersion: this.options.version, isNewer: false, status: 'idle' }
+    const host: UpdateSnapshot['host'] = this.initialState().host
     try {
       if (!validUpdateRepo(repo)) throw new Error('更新仓库格式应为 owner/repo')
       const response = await this.fetch(`https://api.github.com/repos/${repo}/releases?per_page=100`, {
@@ -272,25 +268,71 @@ export class Updater {
       if (latest) {
         const { release, version } = latest
         if (!Array.isArray(release.assets)) throw new Error('Release 数据无效')
-        const assetUrl = (name: string) => {
+        const findAsset = (name: string) => {
           const assets = release.assets.filter(asset => asset?.name === name)
-          if (assets.length !== 1) return
-          const url = trustedUrl(assets[0]!.browser_download_url, new Set(['github.com']))
+          if (assets.length !== 1) return undefined
+          const item = assets[0]!
+          const url = trustedUrl(item.browser_download_url, new Set(['github.com']))
           const suffix = '/releases/download/' + release.tag_name + '/' + name
           if (!url.pathname.endsWith(suffix) || url.pathname.slice(0, -suffix.length).toLowerCase() !== '/' + repo.toLowerCase())
             throw new Error('下载链接与发布仓库或标签不匹配')
-          return url.href
+          const size = typeof item.size === 'number' && Number.isSafeInteger(item.size) && item.size > 0 ? item.size : undefined
+          return { url: url.href, size }
         }
-        const manifestUrl = assetUrl('latest.yml')
-        const installer = manifestUrl && assetUrl(setupName)
-        Object.assign(host, { latestVersion: version, isNewer: gtSemver(version, host.currentVersion), manifestUrl,
+        const manifestAsset = findAsset('latest.yml')
+        const manifestUrl = manifestAsset?.url
+        const installerAsset = manifestUrl ? findAsset(setupName) : undefined
+        const bundleAsset = manifestUrl ? findAsset(BUNDLE_ASSET_NAME) : undefined
+        const isNewer = gtSemver(version, host.currentVersion)
+
+        let updateMode: 'bundle' | 'installer' | undefined = installerAsset ? 'installer' : undefined
+        let chosenUrl = installerAsset?.url
+        let chosenName = installerAsset ? setupName : undefined
+        let chosenSize = installerAsset?.size
+        let fallbackReason: string | undefined
+
+        if (isNewer && this.canUseBundle && manifestUrl && bundleAsset) {
+          if (isFailedBundleVersion(this.options.bundleRoot!, version)) {
+            fallbackReason = '上次轻量更新启动异常，已自动切换为完整安装包'
+          } else {
+            const manifest = parseLatestYml(await this.fetchManifestText(manifestUrl, signal))
+            if (manifest.version !== version) throw new Error('latest.yml 版本与发布标签不匹配')
+            const bundle = parseBundleDescriptor(manifest)
+            if (bundle) {
+              const sigOk = verifyArchiveSignature(bundle, version, this.publicKeyPem)
+              if (!sigOk) {
+                if (repo.toLowerCase() === DEFAULT_UPDATE_REPO.toLowerCase()) {
+                  throw new Error('轻量更新包签名校验失败')
+                }
+                fallbackReason = '自定义更新源未通过官方签名，将使用完整安装包'
+              } else if (isShellCompatible(bundle, this.shellVersion, this.shellAbi)) {
+                updateMode = 'bundle'
+                chosenUrl = bundleAsset.url
+                chosenName = BUNDLE_ASSET_NAME
+                chosenSize = bundle.size
+              } else {
+                fallbackReason = '此版本需要更新运行环境，将下载完整安装包'
+              }
+            }
+          }
+        }
+
+        Object.assign(host, {
+          latestVersion: version,
+          isNewer,
+          manifestUrl,
+          updateMode,
+          fallbackReason,
           notes: typeof release.body === 'string' ? release.body : undefined,
           releaseUrl: 'https://github.com/' + repo + '/releases/tag/' + release.tag_name,
-          assetUrl: installer, assetName: installer ? setupName : undefined })
-        if (keepStaged && host.isNewer && keepStaged.version === version && installer) {
+          assetUrl: chosenUrl,
+          assetName: chosenName,
+          total: chosenSize,
+        })
+        if (keepStaged && host.isNewer && keepStaged.version === version && keepStaged.mode === updateMode && chosenUrl) {
           host.status = 'downloaded'
           host.received = prior.received
-          host.total = prior.total
+          host.total = prior.total ?? chosenSize
         } else if (this.staged) {
           await this.clearStaged()
         }
@@ -318,12 +360,40 @@ export class Updater {
   }
 
   private async verifyInstaller(path: string, version: string, manifestUrl: string, signal: AbortSignal) {
-    const response = await this.download(trustedUrl(manifestUrl), AbortSignal.any([signal, AbortSignal.timeout(10_000)]))
-    const chunks: Uint8Array[] = []
-    for await (const chunk of boundedBytes(response, 256 * 1024)) chunks.push(chunk)
-    const expected = installerDigest(Buffer.concat(chunks).toString('utf8'), setupName, version)
+    const source = await this.fetchManifestText(manifestUrl, signal)
+    const expected = installerDigest(source, setupName, version)
     await this.checkDigest(path, expected, signal)
     return expected
+  }
+
+  private async verifyBundleArchive(path: string, version: string, manifestUrl: string, signal: AbortSignal) {
+    const source = await this.fetchManifestText(manifestUrl, signal)
+    const manifest = parseLatestYml(source)
+    if (manifest.version !== version) throw new Error('latest.yml 版本与发布标签不匹配')
+    const bundle = parseBundleDescriptor(manifest)
+    if (!bundle) throw new Error('latest.yml 缺少有效的轻量更新包元数据')
+    if (!verifyArchiveSignature(bundle, version, this.publicKeyPem)) {
+      throw new Error('轻量更新包签名校验失败')
+    }
+    if (!isShellCompatible(bundle, this.shellVersion, this.shellAbi)) {
+      throw new Error('当前运行环境不兼容此轻量更新，请重新检查并下载完整安装包')
+    }
+    await this.checkDigest(path, bundle.sha512, signal)
+    const bytes = await readFile(path)
+    if (bytes.byteLength !== bundle.size) {
+      throw new Error('轻量更新包大小与签名清单不匹配')
+    }
+    const host = this.state.host
+    host.phase = 'extract'
+    this.changed()
+    // Full Ed25519 inner-manifest + per-file SHA-256 verification before marking downloaded.
+    unpackAndVerifyBundleArchive(bytes, {
+      expectedVersion: version,
+      shellVersion: this.shellVersion,
+      shellAbi: this.shellAbi,
+      publicKeyPem: this.publicKeyPem,
+    })
+    return bundle
   }
 
   private async checkDigest(path: string, expected: string, signal: AbortSignal) {
@@ -348,7 +418,7 @@ export class Updater {
     return true
   }
 
-  private async downloadAndVerify(signal: AbortSignal): Promise<{ tempDir: string; path: string; digest: string } | null> {
+  private async downloadAndVerify(signal: AbortSignal): Promise<StagedUpdate | null> {
     const host = this.state.host
     if (!host.assetUrl || !host.manifestUrl || !host.latestVersion) {
       await this.options.openRelease(trustedUrl(host.releaseUrl!, new Set(['github.com'])).href)
@@ -356,7 +426,9 @@ export class Updater {
       host.error = undefined
       return null
     }
-    if (this.staged && this.staged.version === host.latestVersion) {
+    const isBundle = host.updateMode === 'bundle' && this.canUseBundle
+    const targetMode: 'bundle' | 'installer' = isBundle ? 'bundle' : 'installer'
+    if (this.staged && this.staged.version === host.latestVersion && this.staged.mode === targetMode) {
       try {
         await this.checkDigest(this.staged.path, this.staged.digest, signal)
         return this.staged
@@ -367,10 +439,12 @@ export class Updater {
       await this.clearStaged()
     }
     const url = trustedUrl(host.assetUrl)
+    const fileName = isBundle ? BUNDLE_ASSET_NAME : setupName
+    const sizeLimit = isBundle ? MAX_BUNDLE_ARCHIVE_BYTES : installerLimit
     const controller = this.downloadController = new AbortController()
     host.phase = undefined
     host.received = 0
-    host.total = undefined
+    host.total = isBundle ? host.total : undefined
     host.speedBps = undefined
     host.etaSeconds = undefined
     host.status = 'downloading'
@@ -384,10 +458,10 @@ export class Updater {
         .map(entry => rm(join(this.options.tempDir, entry.name), { recursive: true, force: true }).catch(() => {})))
       signal.throwIfAborted()
       temp = await mkdtemp(join(this.options.tempDir, tempPrefix))
-      const path = join(temp, setupName)
+      const path = join(temp, fileName)
       const timeout = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(5 * 60_000)])
       const response = await this.download(url, timeout)
-      host.total = Number(response.headers.get('content-length')) || undefined
+      host.total = Number(response.headers.get('content-length')) || host.total || undefined
       let lastEmit = 0
       let sampleAt = Date.now()
       let sampleBytes = 0
@@ -395,7 +469,7 @@ export class Updater {
       const notify = () => { if (!signal.aborted && !controller.signal.aborted) this.changed() }
       notify()
       async function* progress() {
-        for await (const chunk of boundedBytes(response, installerLimit)) {
+        for await (const chunk of boundedBytes(response, sizeLimit)) {
           host.received = (host.received ?? 0) + chunk.byteLength
           const now = Date.now()
           const elapsed = now - sampleAt
@@ -422,9 +496,16 @@ export class Updater {
       host.etaSeconds = undefined
       host.phase = 'verify'
       this.changed()
+      if (isBundle) {
+        const bundle = await this.verifyBundleArchive(path, host.latestVersion, host.manifestUrl, signal)
+        signal.throwIfAborted()
+        const staged: StagedUpdate = { mode: 'bundle', version: host.latestVersion, tempDir: temp, path, digest: bundle.sha512, size: bundle.size }
+        this.staged = staged
+        return staged
+      }
       const digest = await this.verifyInstaller(path, host.latestVersion, host.manifestUrl, signal)
       signal.throwIfAborted()
-      const staged = { version: host.latestVersion, tempDir: temp, path, digest }
+      const staged: StagedUpdate = { mode: 'installer', version: host.latestVersion, tempDir: temp, path, digest }
       this.staged = staged
       return staged
     } catch (error) {
@@ -436,7 +517,7 @@ export class Updater {
     }
   }
 
-  private async handoffStaged(staged: { tempDir: string; path: string; digest: string }, signal: AbortSignal) {
+  private async handoffStaged(staged: StagedUpdate, signal: AbortSignal) {
     const host = this.state.host
     host.status = 'downloading'
     host.error = undefined
@@ -454,6 +535,41 @@ export class Updater {
       await this.checkDigest(staged.path, staged.digest, signal)
     }
     signal.throwIfAborted()
+    if (staged.mode === 'bundle') {
+      const bundleRoot = this.options.bundleRoot!
+      host.phase = 'extract'
+      this.changed()
+      const bytes = await readFile(staged.path)
+      if (bytes.byteLength !== staged.size) throw new Error('轻量更新包大小校验失败')
+      const unpacked = unpackAndVerifyBundleArchive(bytes, {
+        expectedVersion: staged.version,
+        shellVersion: this.shellVersion,
+        shellAbi: this.shellAbi,
+        publicKeyPem: this.publicKeyPem,
+      })
+      const targetDir = join(bundleRoot, staged.version)
+      await extractVerifiedBundle(unpacked, targetDir)
+      const verified = verifyInstalledBundleSync(targetDir, {
+        shellVersion: this.shellVersion,
+        shellAbi: this.shellAbi,
+        expectedVersion: staged.version,
+        publicKeyPem: this.publicKeyPem,
+      })
+      if (!verified.ok) {
+        await rm(targetDir, { recursive: true, force: true }).catch(() => {})
+        throw new Error('轻量更新包落盘核验失败: ' + verified.reason)
+      }
+      stageBundleForNextBoot(bundleRoot, staged.version)
+      signal.throwIfAborted()
+      host.phase = 'launch'
+      this.changed()
+      await rm(staged.tempDir, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }).catch(() => {})
+      this.staged = undefined
+      host.status = 'ready'
+      this.changed()
+      await this.options.relaunch!()
+      return
+    }
     host.phase = 'launch'
     this.changed()
     await this.options.launchInstaller(staged.path)

@@ -18,8 +18,10 @@ const single = new Set(['br', 'hr', 'img'])
 const blocks = new Set('p div h1 h2 h3 h4 h5 h6 hr pre blockquote li ul ol table tr figure figcaption'.split(' '))
 const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
 const highlightColors = new Set(['yellow', 'green', 'blue', 'pink', 'purple'])
+const textColors = new Set(['gray', 'red', 'orange', 'green', 'blue', 'purple', 'pink'])
 const calloutKinds = new Set(['note', 'tip', 'warning', 'danger', 'quote'])
 const aligns = new Set(['left', 'center', 'right', 'full'])
+const textAligns = new Set(['left', 'center', 'right'])
 
 export function escapeHtml(value: unknown): string {
   return String(value ?? '').replace(/[&<>"']/g, c => entities[c] || c)
@@ -93,6 +95,11 @@ export function serialize(parent: Node, depth = 0): string {
       const tagAttr = safeTagName(el.getAttribute('data-tag'))
       if (tagAttr) {
         output += `<span data-tag="${escapeHtml(tagAttr)}" class="te-tag">${body || '#' + escapeHtml(tagAttr)}</span>`
+        continue
+      }
+      const colorAttr = el.getAttribute('data-color')
+      if (colorAttr && textColors.has(colorAttr)) {
+        output += `<span data-color="${colorAttr}">${body}</span>`
         continue
       }
       const style = el.style
@@ -181,6 +188,9 @@ export function serialize(parent: Node, depth = 0): string {
       if (align && ['left', 'center', 'right'].includes(align)) attrs += ' data-align="' + align + '"'
     } else if (tag === 'ol' && /^-?\d{1,8}$/.test(el.getAttribute('start') || '')) {
       attrs += ' start="' + el.getAttribute('start') + '"'
+    } else if (tag === 'p' || /^h[1-6]$/.test(tag)) {
+      const align = el.getAttribute('data-align')
+      if (align && textAligns.has(align) && align !== 'left') attrs += ' data-align="' + align + '"'
     }
 
     output += '<' + tag + attrs + '>' + (single.has(tag) ? '' : body + '</' + tag + '>')
@@ -222,6 +232,8 @@ export function exportHTML(title: string, html: string): string {
     'figure{margin:1.3em auto;text-align:center;border:1px solid #e4e1d8;border-radius:10px;padding:8px;background:#fff}figure img{max-width:100%;height:auto;border-radius:6px;display:block;margin:0 auto}' +
     'img{max-width:100%;height:auto;border-radius:6px}figcaption{font-size:.86em;color:#6e6a62;margin-top:.55em;text-align:center}' +
     'mark{background:#f9e6a9;color:#2c2410;padding:.05em .2em;border-radius:3px}mark[data-color="green"]{background:#cdecd8}mark[data-color="blue"]{background:#cfe5f8}mark[data-color="pink"]{background:#fad4d8}mark[data-color="purple"]{background:#e4d7f7}' +
+    'span[data-color="gray"]{color:#76726a}span[data-color="red"]{color:#c43c3c}span[data-color="orange"]{color:#c46d1f}span[data-color="green"]{color:#257a52}span[data-color="blue"]{color:#2b6cb0}span[data-color="purple"]{color:#7349b8}span[data-color="pink"]{color:#c03f7a}' +
+    '[data-align="center"]{text-align:center}[data-align="right"]{text-align:right}' +
     '</style></head><body><h1>' + label + '</h1>' + clean(html) + '</body></html>'
   )
 }

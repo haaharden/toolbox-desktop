@@ -53,7 +53,7 @@ export function readWindowBounds(root: string) {
   return readJson<SavedWindow>(join(root, 'window.json'), null).catch(() => null)
 }
 
-export function createWindow(dist: string, root: string, saved: SavedWindow, changed: () => void, initialTheme?: unknown) {
+export function createWindow(dist: string, root: string, saved: SavedWindow, changed: () => void, initialTheme?: unknown, shellDist = dist) {
   const file = join(root, 'window.json')
   let bounds = restoreBounds(saved ?? {})
   let maximized = saved?.maximized === true
@@ -68,7 +68,7 @@ export function createWindow(dist: string, root: string, saved: SavedWindow, cha
   const window = new BrowserWindow({
     ...bounds, minWidth, minHeight, show: false, frame: false, thickFrame: true,
     alwaysOnTop: false, skipTaskbar: silent, focusable: !silent, resizable: true, maximizable: !silent, fullscreenable: !silent,
-    backgroundColor: backgroundColor(themeMode), title: 'Toolbox Next', icon: join(dist, 'icon.png'),
+    backgroundColor: backgroundColor(themeMode), title: 'Toolbox Next', icon: join(shellDist, 'icon.png'),
     webPreferences: {
       preload: join(dist, 'preload.cjs'),
       contextIsolation: true,
