@@ -267,10 +267,18 @@ export function attachBubbleAndLinkUI(
     const rootRect = root.getBoundingClientRect()
     const midX = (start.left + end.right) / 2 - rootRect.left
     const bw = bubble.offsetWidth || 360
-    const left = Math.max(0, Math.min(midX - bw / 2, rootRect.width - bw))
-    const top = Math.max(4, Math.min(start.top, end.top) - rootRect.top - (bubble.offsetHeight || 36) - 8)
+    const bh = bubble.offsetHeight || 36
+    const left = Math.max(0, Math.min(midX - bw / 2, Math.max(0, rootRect.width - bw)))
+    const scrollHost = root.closest('.wb-paper')
+    const visibleTop = scrollHost ? scrollHost.getBoundingClientRect().top : 0
+    const selTopVp = Math.min(start.top, end.top)
+    const selBottomVp = Math.max(start.bottom, end.bottom)
+    const showAbove = selTopVp - bh - 10 >= visibleTop + 4
+    const top = showAbove
+      ? selTopVp - rootRect.top - bh - 8
+      : selBottomVp - rootRect.top + 8
     bubble.style.left = `${left}px`
-    bubble.style.top = `${top}px`
+    bubble.style.top = `${Math.max(4, top)}px`
   }
 
   function showLinkPopover(anchor: HTMLAnchorElement) {

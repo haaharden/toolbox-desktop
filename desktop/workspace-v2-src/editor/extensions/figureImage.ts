@@ -1,11 +1,36 @@
 import { Node, mergeAttributes } from '@tiptap/core'
-import { NodeSelection, TextSelection } from '@tiptap/pm/state'
+import { NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import type { Editor } from '@tiptap/core'
+import type { EditorView } from '@tiptap/pm/view'
 import { isLocalBlobRef, isLocalImageDataUri, isManagedBlobUrl, toBlobUrl, toDataUri } from '../blobPool'
 
 export interface FigureImageOptions {
   onOpenLightbox?: (src: string, alt: string, caption: string) => void
   onToast?: (message: string) => void
+}
+
+export type FigureCaretSide = 'none' | 'left' | 'right'
+
+interface FigureCaretState {
+  pos: number | null
+  side: FigureCaretSide
+}
+
+export const figureCaretKey = new PluginKey<FigureCaretState>('toolboxFigureCaret')
+
+export function setFigureCaret(view: EditorView, pos: number, side: FigureCaretSide) {
+  let tr = view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos))
+  tr = tr.setMeta(figureCaretKey, { pos, side })
+  view.dispatch(tr.scrollIntoView())
+  view.focus()
+}
+
+export function getFigureCaret(view: EditorView): FigureCaretState {
+  const st = figureCaretKey.getState(view.state)
+  if (!st || st.pos === null) return { pos: null, side: 'none' }
+  const sel = view.state.selection
+  if (!(sel instanceof NodeSelection) || sel.from !== st.pos) return { pos: null, side: 'none' }
+  return st
 }
 
 declare module '@tiptap/core' {
@@ -37,6 +62,89 @@ function validWidth(width: string | null | undefined): string | null {
   if (!width) return null
   const m = /^(100|[2-9]\d)%$/.exec(width.trim())
   return m ? `${m[1]}%` : null
+}
+
+function findEnclosingListItem($pos: ReturnType<Editor['state']['doc']['resolve']>) {
+  for (let d = $pos.depth; d > 0; d--) {
+    const name = $pos.node(d).type.name
+    if (name === 'listItem' || name === 'taskItem') return { depth: d, node: $pos.node(d) }
+  }
+  return null
+}
+
+function insertEditableBlockAfterFigure(editor: Editor, figPos: number, figSize: number, preferParagraphInList = false) {
+  const { state, view } = editor
+  const { schema, doc } = state
+  const paragraphType = schema.nodes.paragraph
+  if (!paragraphType) return false
+
+  const $fig = doc.resolve(figPos)
+  const itemInfo = findEnclosingListItem($fig)
+  const after = figPos + figSize
+
+  // Inside a list item: Enter naturally continues with the next sibling list item (Feishu/Notion behavior);
+  // Shift+Enter (preferParagraphInList) inserts a continuation paragraph inside the same list item.
+  if (itemInfo && !preferParagraphInList) {
+    const itemType = itemInfo.node.type
+    const itemAfter = $fig.after(itemInfo.depth)
+    const attrs = itemType.name === 'taskItem' ? { checked: false } : null
+    const newItem = itemType.create(attrs, paragraphType.create())
+    const tr = state.tr.insert(itemAfter, newItem)
+    // Inside listItem -> paragraph -> text offset is +2
+    tr.setSelection(TextSelection.create(tr.doc, itemAfter + 2))
+    view.dispatch(tr.scrollIntoView())
+    view.focus()
+    return true
+  }
+
+  const nextNode = after < doc.content.size ? doc.nodeAt(after) : null
+  if (preferParagraphInList && itemInfo) {
+    const tr = state.tr.insert(after, paragraphType.create())
+    tr.setSelection(TextSelection.create(tr.doc, after + 1))
+    view.dispatch(tr.scrollIntoView())
+    view.focus()
+    return true
+  }
+
+  // At top level or when followed by another figure/block: insert a fresh editable paragraph right below.
+  if (nextNode && nextNode.type === paragraphType && nextNode.content.size === 0) {
+    const tr = state.tr.setSelection(TextSelection.create(doc, after + 1))
+    view.dispatch(tr.scrollIntoView())
+    view.focus()
+    return true
+  }
+  const tr = state.tr.insert(after, paragraphType.create())
+  tr.setSelection(TextSelection.create(tr.doc, after + 1))
+  view.dispatch(tr.scrollIntoView())
+  view.focus()
+  return true
+}
+
+function insertEditableBlockBeforeFigure(editor: Editor, figPos: number) {
+  const { state, view } = editor
+  const { schema, doc } = state
+  const paragraphType = schema.nodes.paragraph
+  if (!paragraphType) return false
+
+  const $fig = doc.resolve(figPos)
+  const itemInfo = findEnclosingListItem($fig)
+  if (itemInfo) {
+    const itemBefore = $fig.before(itemInfo.depth)
+    const itemType = itemInfo.node.type
+    const attrs = itemType.name === 'taskItem' ? { checked: false } : null
+    const newItem = itemType.create(attrs, paragraphType.create())
+    const tr = state.tr.insert(itemBefore, newItem)
+    tr.setSelection(TextSelection.create(tr.doc, itemBefore + 2))
+    view.dispatch(tr.scrollIntoView())
+    view.focus()
+    return true
+  }
+
+  const tr = state.tr.insert(figPos, paragraphType.create())
+  tr.setSelection(TextSelection.create(tr.doc, figPos + 1))
+  view.dispatch(tr.scrollIntoView())
+  view.focus()
+  return true
 }
 
 export function openGlobalLightbox(src: string, alt: string, caption: string) {
@@ -271,7 +379,7 @@ export const FigureImage = Node.create<FigureImageOptions>({
             src,
             alt: dom.getAttribute('alt') || '',
             width: validWidth(dom.getAttribute('data-width')),
-            align: 'center',
+            align: dom.closest('li') ? 'left' : 'center',
             caption: '',
           }
         },
@@ -305,60 +413,98 @@ export const FigureImage = Node.create<FigureImageOptions>({
           const paragraphType = state.schema.nodes.paragraph
           if (!figureType || !paragraphType) return false
 
+          let { tr } = state
+          const { selection } = state
+          const { $from } = selection
+
+          // If another figure is currently selected (e.g. right/left caret on an image), insert right next to it!
+          if (selection instanceof NodeSelection && selection.node.type === figureType) {
+            const caretState = figureCaretKey.getState(state)
+            const inList = Boolean(findEnclosingListItem($from))
+            const node = figureType.create({
+              src,
+              alt: attrs.alt || '图片',
+              width: validWidth(attrs.width ?? null),
+              align: validAlign(attrs.align ?? (inList ? 'left' : 'center')),
+              caption: attrs.caption || '',
+            })
+            const insertAt = caretState?.side === 'left' ? selection.from : selection.to
+            tr = tr.insert(insertAt, node)
+            tr = tr.setSelection(NodeSelection.create(tr.doc, insertAt))
+            tr = tr.setMeta(figureCaretKey, { pos: insertAt, side: 'right' })
+            if (dispatch) dispatch(tr.scrollIntoView())
+            return true
+          }
+
+          // First-class attached images inside lists (Feishu / Notion behavior):
+          // Keep the image indented inside the current list item with NO extra bullet and NO list truncation!
+          const itemInfo = findEnclosingListItem($from)
+          if (itemInfo) {
+            const node = figureType.create({
+              src,
+              alt: attrs.alt || '图片',
+              width: validWidth(attrs.width ?? null),
+              align: validAlign(attrs.align ?? 'left'),
+              caption: attrs.caption || '',
+            })
+            const listDepth = itemInfo.depth - 1
+            const itemIndex = $from.index(listDepth)
+            const isEmptyItem = itemInfo.node.textContent.trim().length === 0 && itemInfo.node.childCount === 1
+
+            if (isEmptyItem && itemIndex > 0) {
+              // Empty bullet created right after "• Zephyr" -> attach image cleanly to previous bullet ("• Zephyr")!
+              const itemStart = $from.before(itemInfo.depth)
+              const itemEnd = $from.after(itemInfo.depth)
+              const prevItemEnd = itemStart - 1 // end inside previous listItem
+              tr = tr.delete(itemStart, itemEnd)
+              tr = tr.insert(prevItemEnd, node)
+              tr = tr.setSelection(NodeSelection.create(tr.doc, prevItemEnd))
+              tr = tr.setMeta(figureCaretKey, { pos: prevItemEnd, side: 'right' })
+            } else if (isEmptyItem && itemIndex === 0 && $from.node(listDepth).childCount === 1) {
+              // Sole empty item in a 1-item list -> replace empty list with clean top-level figure + paragraph
+              const listStart = $from.before(listDepth)
+              const listEnd = $from.after(listDepth)
+              const topNode = figureType.create({
+                src,
+                alt: attrs.alt || '图片',
+                width: validWidth(attrs.width ?? null),
+                align: validAlign(attrs.align ?? 'center'),
+                caption: attrs.caption || '',
+              })
+              tr = tr.replaceWith(listStart, listEnd, [topNode, paragraphType.create()])
+              tr = tr.setSelection(NodeSelection.create(tr.doc, listStart))
+              tr = tr.setMeta(figureCaretKey, { pos: listStart, side: 'right' })
+            } else {
+              // Current list item has text -> attach figure cleanly right below the current paragraph inside this <li>!
+              const insertAt = $from.depth > itemInfo.depth ? $from.after($from.depth) : $from.after(itemInfo.depth) - 1
+              tr = tr.insert(insertAt, node)
+              tr = tr.setSelection(NodeSelection.create(tr.doc, insertAt))
+              tr = tr.setMeta(figureCaretKey, { pos: insertAt, side: 'right' })
+            }
+            if (dispatch) dispatch(tr.scrollIntoView())
+            return true
+          }
+
+          // Standard top-level / container insertion: place figure + trailing paragraph if needed, land right-side caret!
           const node = figureType.create({
             src,
             alt: attrs.alt || '图片',
             width: validWidth(attrs.width ?? null),
-            align: validAlign(attrs.align),
+            align: validAlign(attrs.align ?? 'center'),
             caption: attrs.caption || '',
           })
-
-          let { tr } = state
-          const { $from } = state.selection
-
-          // Anti-screenshot-bug: if cursor is inside a listItem or taskItem, insert the block figure
-          // cleanly right after the enclosing list (or split out) so the orange bullet marker NEVER floats
-          // beside the middle of a tall image, AND always ensure an editable paragraph follows.
-          let listDepth = -1
-          for (let d = $from.depth; d > 0; d--) {
-            const name = $from.node(d).type.name
-            if (name === 'bulletList' || name === 'orderedList' || name === 'taskList') {
-              listDepth = d
-            }
-          }
-
-          if (listDepth > 0 && $from.parent.textContent.trim().length === 0 && $from.node(listDepth).childCount > 1) {
-            // Empty list item after hitting Enter on "• Zephyr" -> remove empty item, place figure after list!
-            const itemDepth = listDepth + 1
-            const listEnd = $from.after(listDepth)
-            const itemStart = $from.before(itemDepth)
-            const itemEnd = $from.after(itemDepth)
-            tr = tr.delete(itemStart, itemEnd)
-            const insertAt = tr.mapping.map(listEnd)
-            const nextPara = paragraphType.create()
-            tr = tr.insert(insertAt, [node, nextPara])
-            tr = tr.setSelection(TextSelection.create(tr.doc, insertAt + node.nodeSize + 1))
-          } else if (listDepth > 0) {
-            // Cursor has text in the list item -> place the figure cleanly after the list, followed by a paragraph
-            const insertAt = $from.after(listDepth)
-            const nextPara = paragraphType.create()
-            tr = tr.insert(insertAt, [node, nextPara])
-            tr = tr.setSelection(TextSelection.create(tr.doc, insertAt + node.nodeSize + 1))
+          const endOfBlock = $from.depth > 0 ? $from.after($from.depth) : $from.pos
+          const emptyPara = $from.parent.type === paragraphType && $from.parent.content.size === 0
+          if (emptyPara && $from.depth === 1) {
+            const from = $from.before(1)
+            const to = $from.after(1)
+            tr = tr.replaceWith(from, to, [node, paragraphType.create()])
+            tr = tr.setSelection(NodeSelection.create(tr.doc, from))
+            tr = tr.setMeta(figureCaretKey, { pos: from, side: 'right' })
           } else {
-            // Standard top-level / container insertion: insert figure + guaranteed paragraph after
-            const endOfBlock = $from.depth > 0 ? $from.after($from.depth) : $from.pos
-            const emptyPara = $from.parent.type === paragraphType && $from.parent.content.size === 0
-            if (emptyPara && $from.depth === 1) {
-              const from = $from.before(1)
-              const to = $from.after(1)
-              const nextPara = paragraphType.create()
-              tr = tr.replaceWith(from, to, [node, nextPara])
-              tr = tr.setSelection(TextSelection.create(tr.doc, from + node.nodeSize + 1))
-            } else {
-              const nextPara = paragraphType.create()
-              tr = tr.insert(endOfBlock, [node, nextPara])
-              tr = tr.setSelection(TextSelection.create(tr.doc, endOfBlock + node.nodeSize + 1))
-            }
+            tr = tr.insert(endOfBlock, [node, paragraphType.create()])
+            tr = tr.setSelection(NodeSelection.create(tr.doc, endOfBlock))
+            tr = tr.setMeta(figureCaretKey, { pos: endOfBlock, side: 'right' })
           }
 
           if (dispatch) dispatch(tr.scrollIntoView())
@@ -367,33 +513,211 @@ export const FigureImage = Node.create<FigureImageOptions>({
     }
   },
 
+  addProseMirrorPlugins() {
+    const extName = this.name
+    const editorRef = this.editor
+    return [
+      new Plugin<FigureCaretState>({
+        key: figureCaretKey,
+        state: {
+          init: () => ({ pos: null, side: 'none' }),
+          apply(tr, prev, _oldState, newState) {
+            const meta = tr.getMeta(figureCaretKey) as FigureCaretState | undefined
+            if (meta) return meta
+            const sel = newState.selection
+            if (sel instanceof NodeSelection && sel.node.type.name === extName) {
+              if (prev.pos !== null) {
+                const mapped = tr.mapping.map(prev.pos)
+                if (mapped === sel.from) return { pos: mapped, side: prev.side }
+              }
+              return { pos: sel.from, side: 'none' }
+            }
+            return { pos: null, side: 'none' }
+          },
+        },
+        props: {
+          handleKeyDown(view, event) {
+            const sel = view.state.selection
+            if (!(sel instanceof NodeSelection) || sel.node.type.name !== extName) return false
+            if (!editorRef.isEditable) return false
+
+            const caret = getFigureCaret(view)
+            const side = caret.side
+            const isMod = event.ctrlKey || event.metaKey || event.altKey
+
+            // Printable character or IME composition start ("Process" / keyCode 229) on an image:
+            // NEVER destroy/overwrite the image! Seamlessly create/focus the adjacent line so typing & Chinese IME flow naturally!
+            if (!isMod && (event.key.length === 1 || event.key === 'Process' || event.keyCode === 229)) {
+              if (side === 'left') {
+                insertEditableBlockBeforeFigure(editorRef, sel.from)
+              } else {
+                const inList = Boolean(findEnclosingListItem(view.state.doc.resolve(sel.from)))
+                insertEditableBlockAfterFigure(editorRef, sel.from, sel.node.nodeSize, inList)
+              }
+              // Let the browser's keystroke / IME composition land naturally in the newly focused text block!
+              return false
+            }
+            return false
+          },
+        },
+      }),
+    ]
+  },
+
   addKeyboardShortcuts() {
     return {
       Enter: ({ editor }) => {
-        const { selection, schema } = editor.state
+        const { selection, doc } = editor.state
         if (selection instanceof NodeSelection && selection.node.type.name === this.name) {
-          const after = selection.to
-          const tr = editor.state.tr.insert(after, schema.nodes.paragraph!.create())
-          tr.setSelection(TextSelection.create(tr.doc, after + 1))
-          editor.view.dispatch(tr.scrollIntoView())
-          return true
+          const caret = getFigureCaret(editor.view)
+          if (caret.side === 'left') return insertEditableBlockBeforeFigure(editor, selection.from)
+          return insertEditableBlockAfterFigure(editor, selection.from, selection.node.nodeSize, false)
+        }
+        // Inside a listItem: if cursor is at the end of a text paragraph immediately followed by an attached figureImage,
+        // keep the figure attached to this bullet and open a clean sibling bullet below the figure (or let empty-p exit cleanly).
+        if (selection.empty) {
+          const { $from } = selection
+          const itemInfo = findEnclosingListItem($from)
+          if (itemInfo && $from.depth === itemInfo.depth + 1 && $from.parent.type.name === 'paragraph') {
+            const idx = $from.index(itemInfo.depth)
+            const nextChild = idx + 1 < itemInfo.node.childCount ? itemInfo.node.child(idx + 1) : null
+            if (nextChild && nextChild.type.name === this.name && $from.parentOffset === $from.parent.content.size) {
+              const paraType = editor.state.schema.nodes.paragraph!
+              const afterPara = $from.after($from.depth)
+              const tr = editor.state.tr.insert(afterPara, paraType.create())
+              tr.setSelection(TextSelection.create(tr.doc, afterPara + 1))
+              editor.view.dispatch(tr.scrollIntoView())
+              return true
+            }
+          }
+        }
+        void doc
+        return false
+      },
+      'Shift-Enter': ({ editor }) => {
+        const { selection } = editor.state
+        if (selection instanceof NodeSelection && selection.node.type.name === this.name) {
+          return insertEditableBlockAfterFigure(editor, selection.from, selection.node.nodeSize, true)
         }
         return false
       },
       'Mod-Enter': ({ editor }) => {
-        const { selection, schema } = editor.state
+        const { selection } = editor.state
+        if (selection instanceof NodeSelection && selection.node.type.name === this.name) {
+          return insertEditableBlockAfterFigure(editor, selection.from, selection.node.nodeSize, false)
+        }
+        return false
+      },
+      ArrowRight: ({ editor }) => {
+        const { selection, doc } = editor.state
+        if (selection instanceof NodeSelection && selection.node.type.name === this.name) {
+          const caret = getFigureCaret(editor.view)
+          if (caret.side === 'left' || caret.side === 'none') {
+            setFigureCaret(editor.view, selection.from, 'right')
+            return true
+          }
+          // Already on right caret -> move into next block cleanly
+          const after = selection.to
+          if (after < doc.content.size) {
+            const tr = editor.state.tr.setSelection(TextSelection.near(doc.resolve(after), 1))
+            editor.view.dispatch(tr.scrollIntoView())
+            return true
+          }
+          return insertEditableBlockAfterFigure(editor, selection.from, selection.node.nodeSize, false)
+        }
+        // Moving right from the very end of a paragraph immediately before a figure -> land on figure's left caret!
+        if (selection.empty) {
+          const { $from } = selection
+          if ($from.parentOffset === $from.parent.content.size && $from.depth >= 1) {
+            const after = $from.after($from.depth)
+            const nextNode = after < doc.content.size ? doc.nodeAt(after) : null
+            if (nextNode && nextNode.type.name === this.name) {
+              setFigureCaret(editor.view, after, 'left')
+              return true
+            }
+          }
+        }
+        return false
+      },
+      ArrowLeft: ({ editor }) => {
+        const { selection, doc } = editor.state
+        if (selection instanceof NodeSelection && selection.node.type.name === this.name) {
+          const caret = getFigureCaret(editor.view)
+          if (caret.side === 'right' || caret.side === 'none') {
+            setFigureCaret(editor.view, selection.from, 'left')
+            return true
+          }
+          // Already on left caret -> move into previous block cleanly
+          if (selection.from > 0) {
+            const tr = editor.state.tr.setSelection(TextSelection.near(doc.resolve(selection.from), -1))
+            editor.view.dispatch(tr.scrollIntoView())
+            return true
+          }
+          return true
+        }
+        // Moving left from the very start of a paragraph immediately after a figure -> land on figure's right caret!
+        if (selection.empty) {
+          const { $from } = selection
+          if ($from.parentOffset === 0 && $from.depth >= 1) {
+            const before = $from.before($from.depth)
+            if (before > 0) {
+              const prevNode = doc.resolve(before).nodeBefore
+              if (prevNode && prevNode.type.name === this.name) {
+                setFigureCaret(editor.view, before - prevNode.nodeSize, 'right')
+                return true
+              }
+            }
+          }
+        }
+        return false
+      },
+      ArrowDown: ({ editor }) => {
+        const { selection, doc } = editor.state
         if (selection instanceof NodeSelection && selection.node.type.name === this.name) {
           const after = selection.to
-          const tr = editor.state.tr.insert(after, schema.nodes.paragraph!.create())
-          tr.setSelection(TextSelection.create(tr.doc, after + 1))
-          editor.view.dispatch(tr.scrollIntoView())
-          return true
+          if (after < doc.content.size) {
+            const nextNode = doc.nodeAt(after)
+            if (nextNode && nextNode.type.name === this.name) {
+              setFigureCaret(editor.view, after, 'right')
+              return true
+            }
+            const tr = editor.state.tr.setSelection(TextSelection.near(doc.resolve(after), 1))
+            editor.view.dispatch(tr.scrollIntoView())
+            return true
+          }
+          return insertEditableBlockAfterFigure(editor, selection.from, selection.node.nodeSize, false)
+        }
+        return false
+      },
+      ArrowUp: ({ editor }) => {
+        const { selection, doc } = editor.state
+        if (selection instanceof NodeSelection && selection.node.type.name === this.name) {
+          if (selection.from > 0) {
+            const prevNode = doc.resolve(selection.from).nodeBefore
+            if (prevNode && prevNode.type.name === this.name) {
+              setFigureCaret(editor.view, selection.from - prevNode.nodeSize, 'right')
+              return true
+            }
+            const tr = editor.state.tr.setSelection(TextSelection.near(doc.resolve(selection.from), -1))
+            editor.view.dispatch(tr.scrollIntoView())
+            return true
+          }
         }
         return false
       },
       Backspace: ({ editor }) => {
         const { selection, doc } = editor.state
         if (selection instanceof NodeSelection && selection.node.type.name === this.name) {
+          const caret = getFigureCaret(editor.view)
+          if (caret.side === 'left') {
+            // Left-side Backspace moves to the line above rather than deleting the image ahead
+            if (selection.from > 0) {
+              const tr = editor.state.tr.setSelection(TextSelection.near(doc.resolve(selection.from), -1))
+              editor.view.dispatch(tr.scrollIntoView())
+            }
+            return true
+          }
+          // Selected or right-side caret -> delete the image immediately and place cursor right before it!
           const pos = selection.from
           const tr = editor.state.tr.delete(selection.from, selection.to)
           tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(pos, tr.doc.content.size)), -1))
@@ -402,64 +726,22 @@ export const FigureImage = Node.create<FigureImageOptions>({
         }
         if (!selection.empty) return false
         const { $from } = selection
-        // If at the start of an empty paragraph inside a listItem that ALSO contains a figureImage,
-        // lift the figureImage out cleanly instead of deadlocking Backspace!
-        if ($from.parentOffset === 0 && $from.parent.content.size === 0 && $from.depth >= 2) {
-          const parent = $from.node(-1)
-          if (parent.type.name === 'listItem' && parent.childCount > 1) {
-            const idx = $from.index(-1)
-            const nextSib = idx + 1 < parent.childCount ? parent.child(idx + 1) : null
-            if (nextSib && nextSib.type.name === this.name) {
-              // Lift the whole listItem out of its list or remove the orphan empty paragraph
-              if (editor.commands.liftListItem('listItem')) return true
-              const figPos = $from.after($from.depth)
-              let listDepth = -1
-              for (let d = $from.depth; d > 0; d--) {
-                const name = $from.node(d).type.name
-                if (name === 'bulletList' || name === 'orderedList') listDepth = d
-              }
-              if (listDepth > 0) {
-                const listEnd = $from.after(listDepth)
-                const itemStart = $from.before($from.depth - 1)
-                const itemEnd = $from.after($from.depth - 1)
-                const figCopy = nextSib.copy(nextSib.content)
-                let tr = editor.state.tr.delete(figPos, figPos + nextSib.nodeSize)
-                const mItemStart = tr.mapping.map(itemStart)
-                const mItemEnd = tr.mapping.map(itemEnd)
-                if (parent.childCount === 2) {
-                  const listNode = tr.doc.nodeAt(tr.mapping.map($from.before(listDepth)))
-                  if (listNode && listNode.childCount === 1) {
-                    const lStart = tr.mapping.map($from.before(listDepth))
-                    const lEnd = tr.mapping.map($from.after(listDepth))
-                    tr = tr.replaceWith(lStart, lEnd, [figCopy, editor.state.schema.nodes.paragraph!.create()])
-                  } else {
-                    tr = tr.delete(mItemStart, mItemEnd)
-                    const insertAt = tr.mapping.map(listEnd)
-                    tr = tr.insert(insertAt, [figCopy, editor.state.schema.nodes.paragraph!.create()])
-                  }
-                } else {
-                  const insertAt = tr.mapping.map(listEnd)
-                  tr = tr.insert(insertAt, [figCopy, editor.state.schema.nodes.paragraph!.create()])
-                }
-                tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(mItemStart, tr.doc.content.size)), -1))
-                editor.view.dispatch(tr.scrollIntoView())
-                return true
-              }
-            }
-          }
-        }
-        // If cursor is at start of a textblock immediately after a figureImage, select the figure cleanly
+        // Cursor at start of a block immediately after a figureImage -> land on figure's right-side caret!
         if ($from.parentOffset === 0 && $from.depth >= 1) {
           const beforePos = $from.before($from.depth)
           if (beforePos > 0) {
-            const $before = doc.resolve(beforePos)
-            const prevNode = $before.nodeBefore
+            const prevNode = doc.resolve(beforePos).nodeBefore
             if (prevNode && prevNode.type.name === this.name) {
               const figPos = beforePos - prevNode.nodeSize
-              // If current paragraph is empty and not the only block, remove empty paragraph and select figure;
-              // otherwise select figure so a second Backspace deletes it.
-              const tr = editor.state.tr.setSelection(NodeSelection.create(doc, figPos))
-              editor.view.dispatch(tr.scrollIntoView())
+              // If current block is an empty paragraph and not the sole block, clean it up while landing right-side caret on image!
+              if ($from.parent.type.name === 'paragraph' && $from.parent.content.size === 0 && $from.depth === 1 && doc.childCount > 2) {
+                let tr = editor.state.tr.delete(beforePos, $from.after($from.depth))
+                tr = tr.setSelection(NodeSelection.create(tr.doc, figPos))
+                tr = tr.setMeta(figureCaretKey, { pos: figPos, side: 'right' })
+                editor.view.dispatch(tr.scrollIntoView())
+                return true
+              }
+              setFigureCaret(editor.view, figPos, 'right')
               return true
             }
           }
@@ -469,6 +751,16 @@ export const FigureImage = Node.create<FigureImageOptions>({
       Delete: ({ editor }) => {
         const { selection, doc } = editor.state
         if (selection instanceof NodeSelection && selection.node.type.name === this.name) {
+          const caret = getFigureCaret(editor.view)
+          if (caret.side === 'right') {
+            // Right-side Delete moves forward into the next block
+            if (selection.to < doc.content.size) {
+              const tr = editor.state.tr.setSelection(TextSelection.near(doc.resolve(selection.to), 1))
+              editor.view.dispatch(tr.scrollIntoView())
+            }
+            return true
+          }
+          // Selected or left-side caret -> delete the image immediately!
           const pos = selection.from
           const tr = editor.state.tr.delete(selection.from, selection.to)
           tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(pos, tr.doc.content.size)), 1))
@@ -482,8 +774,7 @@ export const FigureImage = Node.create<FigureImageOptions>({
           if (afterPos < doc.content.size) {
             const nextNode = doc.nodeAt(afterPos)
             if (nextNode && nextNode.type.name === this.name) {
-              const tr = editor.state.tr.setSelection(NodeSelection.create(doc, afterPos))
-              editor.view.dispatch(tr.scrollIntoView())
+              setFigureCaret(editor.view, afterPos, 'left')
               return true
             }
           }
@@ -501,6 +792,27 @@ export const FigureImage = Node.create<FigureImageOptions>({
       const dom = document.createElement('div')
       dom.className = 'te-fig-block'
       dom.setAttribute('data-figure-block', '1')
+
+      const row = document.createElement('div')
+      row.className = 'te-fig-row'
+
+      const leftGutter = document.createElement('div')
+      leftGutter.className = 'te-fig-side te-fig-side-l te-ui-chrome'
+      leftGutter.setAttribute('data-te-ui', '1')
+      leftGutter.title = '点击将光标放在图片左侧'
+
+      const leftCaret = document.createElement('span')
+      leftCaret.className = 'te-fig-caret te-fig-caret-l te-ui-chrome'
+      leftCaret.setAttribute('data-te-ui', '1')
+
+      const rightGutter = document.createElement('div')
+      rightGutter.className = 'te-fig-side te-fig-side-r te-ui-chrome'
+      rightGutter.setAttribute('data-te-ui', '1')
+      rightGutter.title = '点击将光标放在图片右侧（回车换行 / 退格删图）'
+
+      const rightCaret = document.createElement('span')
+      rightCaret.className = 'te-fig-caret te-fig-caret-r te-ui-chrome'
+      rightCaret.setAttribute('data-te-ui', '1')
 
       const figure = document.createElement('figure')
       figure.className = 'te-fig-card'
@@ -535,15 +847,16 @@ export const FigureImage = Node.create<FigureImageOptions>({
       caption.className = 'te-fig-caption'
       caption.setAttribute('data-placeholder', '添加图片说明…')
 
-      // Clickable after-image strip so clicking immediately below any image ALWAYS places cursor below!
+      // Clickable after-image strip so clicking immediately below an image ALWAYS focuses below
       const afterStrip = document.createElement('div')
       afterStrip.className = 'te-fig-after-hit te-ui-chrome'
       afterStrip.setAttribute('data-te-ui', '1')
-      afterStrip.title = '点击在图片后继续输入'
+      afterStrip.title = '点击在图片下方继续输入'
 
-      imgWrap.append(img, leftHandle, rightHandle, badge)
-      figure.append(toolbar, imgWrap, caption)
-      dom.append(figure, afterStrip)
+      imgWrap.append(toolbar, img, leftHandle, rightHandle, badge)
+      figure.append(imgWrap, caption)
+      row.append(leftGutter, leftCaret, figure, rightCaret, rightGutter)
+      dom.append(row, afterStrip)
 
       const posOf = () => (typeof getPos === 'function' ? getPos() : undefined)
 
@@ -557,43 +870,58 @@ export const FigureImage = Node.create<FigureImageOptions>({
       const focusAfterImage = () => {
         const pos = posOf()
         if (typeof pos !== 'number' || !editor.isEditable) return
-        const after = pos + node.nodeSize
-        const doc = view.state.doc
-        const nextNode = doc.nodeAt(after)
-        if (nextNode && nextNode.type.name === 'paragraph') {
-          const tr = view.state.tr.setSelection(TextSelection.create(doc, after + 1))
-          view.dispatch(tr)
-          view.focus()
-        } else {
-          const para = view.state.schema.nodes.paragraph!.create()
-          const tr = view.state.tr.insert(after, para)
-          tr.setSelection(TextSelection.create(tr.doc, after + 1))
-          view.dispatch(tr.scrollIntoView())
-          view.focus()
-        }
+        insertEditableBlockAfterFigure(editor, pos, node.nodeSize, false)
       }
 
+      const syncCaretClasses = () => {
+        const pos = posOf()
+        const st = getFigureCaret(view)
+        const activeSide = typeof pos === 'number' && st.pos === pos ? st.side : 'none'
+        if (dom.dataset.caret !== activeSide) dom.dataset.caret = activeSide
+      }
+
+      // Listen to editor transactions (not only selectionUpdate!) because toggling left <-> right
+      // caret keeps NodeSelection at the same pos while changing figureCaretKey plugin state.
+      const onSelUpdate = () => syncCaretClasses()
+      const onBlur = () => {
+        dom.dataset.caret = 'none'
+      }
+      editor.on('transaction', onSelUpdate)
+      editor.on('focus', onSelUpdate)
+      editor.on('blur', onBlur)
+
+      leftGutter.addEventListener('mousedown', e => {
+        if (!editor.isEditable) return
+        e.preventDefault()
+        e.stopPropagation()
+        const pos = posOf()
+        if (typeof pos === 'number') setFigureCaret(view, pos, 'left')
+      })
+
+      rightGutter.addEventListener('mousedown', e => {
+        if (!editor.isEditable) return
+        e.preventDefault()
+        e.stopPropagation()
+        const pos = posOf()
+        if (typeof pos === 'number') setFigureCaret(view, pos, 'right')
+      })
+
       afterStrip.addEventListener('mousedown', e => {
+        if (!editor.isEditable) return
         e.preventDefault()
         e.stopPropagation()
         focusAfterImage()
       })
 
-      // Clicking empty side gutters next to centered/left image focuses before/after cleanly
-      dom.addEventListener('mousedown', e => {
-        if (e.target !== dom || !editor.isEditable) return
+      // Clicking row outside the card also places left/right caret accurately
+      row.addEventListener('mousedown', e => {
+        if (e.target !== row || !editor.isEditable) return
         e.preventDefault()
+        e.stopPropagation()
+        const pos = posOf()
+        if (typeof pos !== 'number') return
         const rect = figure.getBoundingClientRect()
-        if (e.clientX > rect.right || e.clientY > rect.bottom - 10) {
-          focusAfterImage()
-        } else {
-          const pos = posOf()
-          if (typeof pos === 'number') {
-            const tr = view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(pos), -1))
-            view.dispatch(tr)
-            view.focus()
-          }
-        }
+        setFigureCaret(view, pos, e.clientX >= rect.left + rect.width / 2 ? 'right' : 'left')
       })
 
       const selectFigure = (e: Event) => {
@@ -601,9 +929,7 @@ export const FigureImage = Node.create<FigureImageOptions>({
         const pos = posOf()
         if (typeof pos !== 'number') return
         e.stopPropagation()
-        const tr = view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos))
-        view.dispatch(tr)
-        view.focus()
+        setFigureCaret(view, pos, 'none')
       }
 
       img.addEventListener('click', e => {
@@ -640,12 +966,13 @@ export const FigureImage = Node.create<FigureImageOptions>({
           const onMove = (ev: PointerEvent) => {
             const dx = (ev.clientX - startX) * side * factor
             let next = Math.round(((startW + dx) / containerW) * 100)
-            next = Math.max(25, Math.min(100, next))
+            next = Math.max(20, Math.min(100, next))
             for (const snap of [50, 75, 100]) {
               if (Math.abs(next - snap) <= 2) next = snap
             }
             pct = next
             figure.style.width = pct + '%'
+            figure.dataset.sized = '1'
             badge.textContent = pct + '%'
           }
 
@@ -707,7 +1034,6 @@ export const FigureImage = Node.create<FigureImageOptions>({
             extOptions.onToast?.('已复制图片到剪贴板')
             return
           }
-          // Convert non-PNG to PNG via offscreen canvas for universal Windows clipboard support
           const canvas = document.createElement('canvas')
           canvas.width = img.naturalWidth || img.width
           canvas.height = img.naturalHeight || img.height
@@ -749,11 +1075,12 @@ export const FigureImage = Node.create<FigureImageOptions>({
         const width = validWidth(node.attrs.width)
 
         toolbar.append(
-          mk('左', '左对齐', align === 'left', () => updateAttrs({ align: 'left', width: width || '75%' })),
-          mk('中', '居中对齐', align === 'center', () => updateAttrs({ align: 'center', width: width || '85%' })),
+          mk('左', '左对齐', align === 'left', () => updateAttrs({ align: 'left' })),
+          mk('中', '居中对齐', align === 'center', () => updateAttrs({ align: 'center' })),
           mk('满', '铺满宽度', align === 'full', () => updateAttrs({ align: 'full', width: null })),
           mk('50%', '宽 50%', width === '50%', () => updateAttrs({ align: align === 'full' ? 'center' : align, width: '50%' })),
           mk('75%', '宽 75%', width === '75%', () => updateAttrs({ align: align === 'full' ? 'center' : align, width: '75%' })),
+          mk('原宽', '恢复自然尺寸', !width && align !== 'full', () => updateAttrs({ align: align === 'full' ? 'center' : align, width: null })),
           mk('图注', '添加或编辑图片说明', Boolean(node.attrs.caption), () => {
             editingCaption = true
             caption.hidden = false
@@ -782,7 +1109,16 @@ export const FigureImage = Node.create<FigureImageOptions>({
         const captionText = node.attrs.caption || ''
         dom.dataset.align = align
         figure.dataset.align = align
-        figure.style.width = align === 'full' ? '100%' : width || ''
+        if (align === 'full') {
+          figure.style.width = '100%'
+          figure.dataset.sized = '1'
+        } else if (width) {
+          figure.style.width = width
+          figure.dataset.sized = '1'
+        } else {
+          figure.style.width = ''
+          delete figure.dataset.sized
+        }
         const nextSrc = validImageSrc(node.attrs.src) || node.attrs.src || ''
         if (nextSrc !== lastImgSrc) {
           lastImgSrc = nextSrc
@@ -793,6 +1129,7 @@ export const FigureImage = Node.create<FigureImageOptions>({
           caption.textContent = captionText
         }
         syncCaptionVisibility()
+        syncCaretClasses()
         const sig = `${align}|${width || ''}|${captionText ? 1 : 0}|${editor.isEditable ? 1 : 0}`
         if (sig !== lastToolbarSig) {
           lastToolbarSig = sig
@@ -806,9 +1143,11 @@ export const FigureImage = Node.create<FigureImageOptions>({
         dom,
         selectNode() {
           dom.classList.add('ProseMirror-selectednode')
+          syncCaretClasses()
         },
         deselectNode() {
           dom.classList.remove('ProseMirror-selectednode')
+          dom.dataset.caret = 'none'
           editingCaption = false
           syncCaptionVisibility()
         },
@@ -821,11 +1160,16 @@ export const FigureImage = Node.create<FigureImageOptions>({
         stopEvent(event) {
           const target = event.target as HTMLElement | null
           if (!target) return false
-          if (target.closest('.te-fig-toolbar, .te-fig-caption, .te-fig-handle, .te-fig-after-hit')) return true
+          if (target.closest('.te-fig-toolbar, .te-fig-caption, .te-fig-handle, .te-fig-after-hit, .te-fig-side')) return true
           return false
         },
         ignoreMutation() {
           return true
+        },
+        destroy() {
+          editor.off('transaction', onSelUpdate)
+          editor.off('focus', onSelUpdate)
+          editor.off('blur', onBlur)
         },
       }
     }

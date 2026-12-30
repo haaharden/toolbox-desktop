@@ -22,6 +22,7 @@ import { CodeBlockEnhanced } from './extensions/codeBlock'
 import { HeadingFold, setFoldAll, unfoldForPos } from './extensions/headingFold'
 import { TrailingNode } from './extensions/trailingNode'
 import {
+  ChineseMarkdownRules,
   HIGHLIGHT_COLORS,
   indentCurrent,
   looksLikeMarkdown,
@@ -46,6 +47,7 @@ import { attachSlashCommand, type SlashController } from './extensions/slashComm
 import { attachBlockHandle } from './extensions/blockHandle'
 import { attachTableControls } from './extensions/tableControls'
 import { attachBubbleAndLinkUI } from './extensions/bubbleAndLink'
+import { attachContextMenu } from './extensions/contextMenu'
 
 const CustomHighlight = Highlight.extend({
   addAttributes() {
@@ -221,6 +223,7 @@ export interface MountOptions {
   onCreateTodo?: (text: string) => void
   onHeadingsChange?: (headings: HeadingInfo[]) => void
   onFocus?: () => void
+  onFocusTitle?: () => void
   onToast?: (message: string) => void
 }
 
@@ -258,6 +261,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     onCreateTodo,
     onHeadingsChange,
     onFocus,
+    onFocusTitle,
     onToast,
   } = options
 
@@ -663,6 +667,39 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
               }
               if (slashCtrl?.handleKeyDown(event)) return true
 
+              // Seamless body start -> title navigation via ArrowUp / ArrowLeft
+              if (
+                onFocusTitle &&
+                (event.key === 'ArrowUp' || event.key === 'ArrowLeft') &&
+                !event.shiftKey &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.altKey
+              ) {
+                const { selection } = editor.state
+                if (selection.empty && !(selection instanceof NodeSelection)) {
+                  const { $from } = selection
+                  let atFirstBranch = true
+                  for (let d = 0; d < $from.depth; d++) {
+                    if ($from.index(d) !== 0) {
+                      atFirstBranch = false
+                      break
+                    }
+                  }
+                  if (atFirstBranch) {
+                    const hit =
+                      event.key === 'ArrowLeft'
+                        ? $from.parentOffset === 0
+                        : editor.view.endOfTextblock('up')
+                    if (hit) {
+                      event.preventDefault()
+                      onFocusTitle()
+                      return true
+                    }
+                  }
+                }
+              }
+
               // Tab / Shift+Tab list indentation (keep Tab in tables for cell navigation)
               if (event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey && !editor.isActive('table')) {
                 if (editor.isActive('listItem') || editor.isActive('taskItem')) {
@@ -857,6 +894,8 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       StarterKit.configure({
         codeBlock: false,
         heading: { levels: [1, 2, 3, 4, 5, 6] },
+        bulletList: { keepMarks: true, keepAttributes: false },
+        orderedList: { keepMarks: true, keepAttributes: false },
         dropcursor: { width: 2, color: 'var(--te-accent, #e18767)' },
       }),
       Underline,
@@ -865,6 +904,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       SubscriptMark,
       SuperscriptMark,
       TextAlign,
+      ChineseMarkdownRules,
       Link.configure({
         openOnClick: false,
         autolink: true,
@@ -940,12 +980,25 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       wikiCtrl?.update()
     },
   })
-  const blockHandle = attachBlockHandle(root, editor)
+  const blockHandle = attachBlockHandle(root, editor, {
+    onQuickInsert: () => slashCtrl?.openAtSelection(),
+  })
   const tableControls = attachTableControls(root, editor)
   const bubbleAndLink = attachBubbleAndLinkUI(root, editor, {
     onReadLink,
     onCreateTodo,
     onOpenLinkDialog: openLinkDialog,
+  })
+  const contextMenu = attachContextMenu(root, editor, {
+    onReadLink,
+    onOpenNote,
+    onOpenLinkDialog: openLinkDialog,
+    onOpenImagePicker: () => picker.click(),
+    onOpenTableDialog: openTableDialog,
+    onOpenSlash: () => slashCtrl?.openAtSelection(),
+    onCreateTodo,
+    onToast: announce,
+    onAfterMutate: flushChange,
   })
 
   function getHTML(): string {
@@ -1349,6 +1402,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
         closeToolPopovers()
         bubbleAndLink.hideAll()
         blockHandle.hide()
+        contextMenu.hide()
         slashCtrl?.hide()
         wikiCtrl?.hide()
         tableControls.update()
@@ -1437,6 +1491,31 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     })
   }
 
+  function focusStart() {
+    if (!active()) return
+    const { state, view } = editor
+    const tr = state.tr.setSelection(TextSelection.near(state.doc.resolve(0), 1))
+    view.dispatch(tr.scrollIntoView())
+    view.focus()
+  }
+
+  function focusEnd() {
+    if (!active()) return
+    const { state, view } = editor
+    const lastChild = state.doc.lastChild
+    const endPos = state.doc.content.size
+    if (lastChild && ['figureImage', 'table', 'horizontalRule'].includes(lastChild.type.name) && state.schema.nodes.paragraph) {
+      const tr = state.tr.insert(endPos, state.schema.nodes.paragraph.create())
+      tr.setSelection(TextSelection.create(tr.doc, endPos + 1))
+      view.dispatch(tr.scrollIntoView())
+      view.focus()
+      return
+    }
+    const tr = state.tr.setSelection(TextSelection.near(state.doc.resolve(endPos), -1))
+    view.dispatch(tr.scrollIntoView())
+    view.focus()
+  }
+
   emitHeadings()
   updateToolbar()
 
@@ -1446,6 +1525,8 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     focus: () => {
       if (active()) body.focus({ preventScroll: true })
     },
+    focusStart,
+    focusEnd,
     blur: () => body.blur(),
     getHTML,
     getWordCount: () => editor.state.doc.textContent.replace(/\s/g, '').length,
@@ -1490,6 +1571,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       blockHandle.destroy()
       tableControls.destroy()
       bubbleAndLink.destroy()
+      contextMenu.destroy()
       editor.destroy()
       if (toolbarContainer) {
         toolbar.remove()

@@ -11,12 +11,23 @@ export interface SlashItem {
 
 export interface SlashController {
   handleKeyDown: (e: KeyboardEvent) => boolean
+  openAtSelection: () => void
   update: () => void
   hide: () => void
   destroy: () => void
 }
 
-const SLASH_RE = /(?:^|\s)\/([a-zA-Z0-9\u4e00-\u9fa5_-]{0,24})$/
+const SLASH_RE = /(?:^|\s)[/／]([a-zA-Z0-9\u4e00-\u9fa5_-]{0,24})$/
+
+function setHeadingSmart(editor: Editor, level: 1 | 2 | 3 | 4) {
+  if (editor.isActive('taskItem')) {
+    editor.chain().focus().liftListItem('taskItem').setHeading({ level }).run()
+  } else if (editor.isActive('listItem')) {
+    editor.chain().focus().liftListItem('listItem').setHeading({ level }).run()
+  } else {
+    editor.chain().focus().setHeading({ level }).run()
+  }
+}
 
 export function attachSlashCommand(
   root: HTMLElement,
@@ -34,7 +45,7 @@ export function attachSlashCommand(
       desc: '大章节标题 (#)',
       keywords: 'h1 heading title bt biaoti 一级标题',
       icon: 'H1',
-      run: ed => ed.chain().focus().setHeading({ level: 1 }).run(),
+      run: ed => setHeadingSmart(ed, 1),
     },
     {
       id: 'h2',
@@ -42,7 +53,7 @@ export function attachSlashCommand(
       desc: '二级小节标题 (##)',
       keywords: 'h2 heading title bt biaoti 二级标题',
       icon: 'H2',
-      run: ed => ed.chain().focus().setHeading({ level: 2 }).run(),
+      run: ed => setHeadingSmart(ed, 2),
     },
     {
       id: 'h3',
@@ -50,7 +61,7 @@ export function attachSlashCommand(
       desc: '三级子标题 (###)',
       keywords: 'h3 heading title bt biaoti 三级标题',
       icon: 'H3',
-      run: ed => ed.chain().focus().setHeading({ level: 3 }).run(),
+      run: ed => setHeadingSmart(ed, 3),
     },
     {
       id: 'h4',
@@ -58,7 +69,7 @@ export function attachSlashCommand(
       desc: '四级小标题 (####)',
       keywords: 'h4 heading title bt biaoti 四级标题',
       icon: 'H4',
-      run: ed => ed.chain().focus().setHeading({ level: 4 }).run(),
+      run: ed => setHeadingSmart(ed, 4),
     },
     {
       id: 'bulletList',
@@ -71,7 +82,7 @@ export function attachSlashCommand(
     {
       id: 'orderedList',
       label: '编号列表',
-      desc: '有序数字列表 (1.)',
+      desc: '有序数字列表 (1. / 1、)',
       keywords: 'ol list number bh bianhao 有序列表',
       icon: '1.',
       run: ed => ed.chain().focus().toggleOrderedList().run(),
@@ -79,7 +90,7 @@ export function attachSlashCommand(
     {
       id: 'taskList',
       label: '任务清单',
-      desc: '可勾选复选框 (- [ ])',
+      desc: '可勾选复选框 (- [ ] / 【】)',
       keywords: 'todo task check checkbox rw qingdan 待办 清单',
       icon: '☑',
       run: ed => ed.chain().focus().toggleTaskList().run(),
@@ -119,7 +130,7 @@ export function attachSlashCommand(
     {
       id: 'blockquote',
       label: '引用',
-      desc: '段落引述 (>)',
+      desc: '段落引述 (> / 》)',
       keywords: 'quote blockquote yy yinyong 引用',
       icon: '❝',
       run: ed => ed.chain().focus().toggleBlockquote().run(),
@@ -127,7 +138,7 @@ export function attachSlashCommand(
     {
       id: 'divider',
       label: '分隔线',
-      desc: '水平分隔线 (---)',
+      desc: '水平分隔线 (--- / ———)',
       keywords: 'hr divider line fg fengexian 分割线',
       icon: '―',
       run: ed => ed.chain().focus().setHorizontalRule().run(),
@@ -176,11 +187,13 @@ export function attachSlashCommand(
   let filtered: SlashItem[] = []
   let activeIdx = 0
   let triggerRange: { from: number; to: number } | null = null
+  let syntheticSlash = false
 
   function hide() {
     popup.hidden = true
     triggerRange = null
     filtered = []
+    syntheticSlash = false
   }
 
   function apply(idx: number) {
@@ -188,7 +201,9 @@ export function attachSlashCommand(
     if (!item || !triggerRange) return
     const range = triggerRange
     hide()
-    editor.chain().focus().deleteRange(range).run()
+    if (range.to > range.from) {
+      editor.chain().focus().deleteRange(range).run()
+    }
     item.run(editor)
   }
 
@@ -233,7 +248,7 @@ export function attachSlashCommand(
     popup.hidden = false
     const coords = editor.view.coordsAtPos(triggerRange.to)
     const rootRect = root.getBoundingClientRect()
-    const left = Math.max(0, Math.min(coords.left - rootRect.left, rootRect.width - 250))
+    const left = Math.max(0, Math.min(coords.left - rootRect.left, Math.max(0, rootRect.width - 256)))
     const below = coords.bottom - rootRect.top + 6
     const maxH = 290
     const spaceBelow = window.innerHeight - coords.bottom
@@ -252,7 +267,7 @@ export function attachSlashCommand(
       return
     }
     const { $from } = selection
-    if ($from.parent.type.name !== 'paragraph') {
+    if ($from.parent.type.name !== 'paragraph' && $from.parent.type.name !== 'heading') {
       hide()
       return
     }
@@ -263,7 +278,7 @@ export function attachSlashCommand(
       return
     }
     const q = (match[1] || '').toLowerCase()
-    const slashOffset = match[0].lastIndexOf('/')
+    const slashOffset = Math.max(match[0].lastIndexOf('/'), match[0].lastIndexOf('／'))
     const from = $from.pos - (match[0].length - slashOffset)
     triggerRange = { from, to: $from.pos }
     filtered = q
@@ -271,6 +286,13 @@ export function attachSlashCommand(
       : catalog
     activeIdx = Math.min(activeIdx, Math.max(0, filtered.length - 1))
     render()
+  }
+
+  function openAtSelection() {
+    if (!editor.isEditable || editor.isActive('codeBlock')) return
+    editor.chain().focus().insertContent('/').run()
+    syntheticSlash = true
+    update()
   }
 
   function handleKeyDown(e: KeyboardEvent): boolean {
@@ -294,7 +316,9 @@ export function attachSlashCommand(
     }
     if (e.key === 'Escape') {
       e.preventDefault()
+      const removeRange = syntheticSlash && triggerRange && triggerRange.to - triggerRange.from === 1 ? triggerRange : null
       hide()
+      if (removeRange) editor.chain().focus().deleteRange(removeRange).run()
       return true
     }
     return false
@@ -302,6 +326,7 @@ export function attachSlashCommand(
 
   return {
     handleKeyDown,
+    openAtSelection,
     update,
     hide,
     destroy() {
