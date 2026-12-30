@@ -1,0 +1,1084 @@
+import { Editor, Extension, InputRule } from '@tiptap/core'
+import StarterKit from '@tiptap/starter-kit'
+import Underline from '@tiptap/extension-underline'
+import Highlight from '@tiptap/extension-highlight'
+import Link from '@tiptap/extension-link'
+import Table from '@tiptap/extension-table'
+import TableRow from '@tiptap/extension-table-row'
+import TableHeader from '@tiptap/extension-table-header'
+import TableCell from '@tiptap/extension-table-cell'
+import TaskList from '@tiptap/extension-task-list'
+import TaskItem from '@tiptap/extension-task-item'
+import Placeholder from '@tiptap/extension-placeholder'
+import { EditorState, NodeSelection, TextSelection } from '@tiptap/pm/state'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
+import type { Node as PMNode } from '@tiptap/pm/model'
+
+import { blobPoolStats, dehydrateHtml, hydrateHtml, readFileAsDataUri, toBlobUrl, toDataUri } from './blobPool'
+import { clean, escapeHtml, exportHTML, fromMarkdown, markdown, matches, serialize, text, urlOf } from './sanitize'
+import { FigureImage, openGlobalLightbox } from './extensions/figureImage'
+import { Callout } from './extensions/callout'
+import { CodeBlockEnhanced } from './extensions/codeBlock'
+import { HeadingFold, setFoldAll, unfoldForPos } from './extensions/headingFold'
+import { TrailingNode } from './extensions/trailingNode'
+import {
+  TagNode,
+  WikiLink,
+  attachWikiLinkUI,
+  createWikiEscPlugin,
+  type NotePreviewData,
+  type NoteSearchItem,
+  type WikiLinkController,
+} from './extensions/wikiLinkAndTag'
+import { attachSlashCommand, type SlashController } from './extensions/slashCommand'
+import { attachBlockHandle } from './extensions/blockHandle'
+import { attachTableControls } from './extensions/tableControls'
+import { attachBubbleAndLinkUI } from './extensions/bubbleAndLink'
+
+const CustomHighlight = Highlight.extend({
+  addAttributes() {
+    return {
+      color: {
+        default: 'yellow',
+        parseHTML: element => {
+          const explicit = element.getAttribute('data-color')
+          if (explicit && ['yellow', 'green', 'blue', 'pink', 'purple'].includes(explicit)) return explicit
+          return 'yellow'
+        },
+        renderHTML: attributes => {
+          const c = attributes.color
+          if (!c || c === 'yellow') return {}
+          return { 'data-color': c }
+        },
+      },
+    }
+  },
+  addInputRules() {
+    return [
+      new InputRule({
+        find: /(?:^|\s)==([^=\n]+)==$/,
+        handler: ({ state, range, match }) => {
+          const content = match[1]
+          if (!content) return null
+          const full = match[0] || ''
+          const lead = full.startsWith(' ') || full.startsWith('\t') ? 1 : 0
+          const from = range.from + lead
+          const mark = this.type.create({ color: 'yellow' })
+          state.tr.replaceWith(from, range.to, state.schema.text(content, [mark]))
+        },
+      }),
+    ]
+  },
+}).configure({ multicolor: true })
+
+const CustomTableCell = TableCell.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      align: {
+        default: null,
+        parseHTML: el => el.getAttribute('data-align'),
+        renderHTML: attrs => (attrs.align ? { 'data-align': attrs.align } : {}),
+      },
+    }
+  },
+})
+
+const CustomTableHeader = TableHeader.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      align: {
+        default: null,
+        parseHTML: el => el.getAttribute('data-align'),
+        renderHTML: attrs => (attrs.align ? { 'data-align': attrs.align } : {}),
+      },
+    }
+  },
+})
+
+const icons: Record<string, string> = {
+  bold: 'M6 4h8a4 4 0 0 1 0 8H6z M6 12h9a4 4 0 0 1 0 8H6z',
+  italic: 'M10 4h9M5 20h9M14.5 4l-5 16',
+  underline: 'M6 4v7a6 6 0 0 0 12 0V4M4 21h16',
+  strikeThrough: 'M17 6c-.8-2-3-3-5-3C5 3 5 9 10 10M15 13c5 1 4 7-3 7-3 0-5-1-6-3M3 12h18',
+  highlight: 'm10 15-5-5 8-8 7 7-8 8zM6 11l-3 5h6l2-2M3 21h18',
+  insertUnorderedList: 'M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1',
+  insertOrderedList: 'M10 7h11M10 17h11M3 5l2-1v6M3 10h4M3 15c0-3 5-3 4 0L3 20h4',
+  taskList: 'M9 6h12M9 12h12M9 18h12M3 5l1.5 1.5L7 4M3 11l1.5 1.5L7 10M3 17h3v3H3z',
+  blockquote: 'M4 10h6v6H4v-6c0-3 1-5 4-6M14 10h6v6h-6v-6c0-3 1-5 4-6',
+  callout: 'M12 3 4 7v6c0 5 3.5 7.5 8 9 4.5-1.5 8-4 8-9V7l-8-4zM12 8v5M12 16h.01',
+  pre: 'm7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16',
+  link: 'M13 5l1-1a4.5 4.5 0 0 1 6 6l-4 4a4.5 4.5 0 0 1-6 0M11 19l-1 1a4.5 4.5 0 0 1-6-6l4-4a4.5 4.5 0 0 1 6 0',
+  image: 'M3 5q0-2 2-2h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2zM3 17l6-6 5 5 3-3 4 4M15 7a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3',
+  table: 'M3 4h18v16H3zM3 10h18M3 15h18M9 10v10M15 10v10',
+  divider: 'M3 12h18',
+  removeFormat: 'M6 4h13M13 4l-5 16H4m4 0h3M15 15l6 6M15 21l6-6',
+  undo: 'M3 11h11a6 6 0 0 1 0 12M9 5l-6 6 6 6',
+  redo: 'M21 11H10a6 6 0 0 0 0 12M15 5l6 6-6 6',
+  more: 'M4 12h1m6 0h1m6 0h1',
+}
+
+const commands: Array<[string, string, string?]> = [
+  ['bold', '加粗', 'Ctrl+B'],
+  ['italic', '斜体', 'Ctrl+I'],
+  ['underline', '下划线', 'Ctrl+U'],
+  ['highlight', '高亮'],
+  ['insertUnorderedList', '项目列表', 'Ctrl+Shift+8'],
+  ['insertOrderedList', '编号列表', 'Ctrl+Shift+7'],
+  ['taskList', '任务清单'],
+  ['blockquote', '引用'],
+  ['callout', '提示块'],
+  ['pre', '代码块'],
+  ['link', '链接', 'Ctrl+K'],
+  ['image', '图片'],
+  ['table', '表格'],
+  ['divider', '分隔线'],
+  ['strikeThrough', '删除线'],
+  ['removeFormat', '清除格式'],
+  ['undo', '撤销', 'Ctrl+Z'],
+  ['redo', '重做', 'Ctrl+Y'],
+]
+
+const styleNames: Record<string, string> = {
+  p: '正文',
+  h1: '标题 1',
+  h2: '标题 2',
+  h3: '标题 3',
+  blockquote: '引用',
+  pre: '代码块',
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', label = ''): HTMLElementTagNameMap[K] {
+  const elem = document.createElement(tag)
+  if (cls) elem.className = cls
+  if (label) elem.textContent = label
+  return elem
+}
+
+export interface HeadingInfo {
+  level: number
+  text: string
+  pos: number
+  index: number
+}
+
+export interface MountOptions {
+  html?: string
+  editable?: boolean
+  showToolbar?: boolean
+  useLinkPopover?: boolean
+  placeholder?: string
+  initialState?: EditorState | null
+  onChange?: (html: string) => void
+  onReadLink?: (href: string) => void
+  onOpenNote?: (noteId: string, opts: { split?: boolean; newTab?: boolean }) => void
+  onCreateNote?: (title: string) => NoteSearchItem | null
+  onSearchNotes?: (query: string) => NoteSearchItem[]
+  onGetNotePreview?: (noteId: string) => NotePreviewData | null
+  onClickTag?: (tag: string) => void
+  onCreateTodo?: (text: string) => void
+  onHeadingsChange?: (headings: HeadingInfo[]) => void
+  onFocus?: () => void
+  onToast?: (message: string) => void
+}
+
+function extractHeadings(doc: PMNode): HeadingInfo[] {
+  const list: HeadingInfo[] = []
+  doc.descendants((node, pos) => {
+    if (node.type.name === 'heading') {
+      list.push({
+        level: Number(node.attrs.level || 1),
+        text: (node.textContent || '').trim() || '无标题',
+        pos,
+        index: list.length,
+      })
+    }
+  })
+  return list
+}
+
+function mount(container: HTMLElement, options: MountOptions = {}) {
+  const {
+    html = '',
+    editable = true,
+    showToolbar = true,
+    useLinkPopover = false,
+    placeholder = '开始书写，输入 / 插入块，输入 [[ 链接笔记…',
+    initialState = null,
+    onChange = () => {},
+    onReadLink = () => {},
+    onOpenNote,
+    onCreateNote,
+    onSearchNotes,
+    onGetNotePreview,
+    onClickTag,
+    onCreateTodo,
+    onHeadingsChange,
+    onFocus,
+    onToast,
+  } = options
+
+  const root = el('div', 'te-root')
+  const toolbar = el('div', 'te-tools')
+  const moreTools = el('div', 'te-extra')
+  const surface = el('div', 'te-surface')
+  const picker = el('input')
+  const hint = el('div', 'te-hint')
+  const buttons = new Map<string, HTMLButtonElement>()
+  const format = el('select', 'te-format')
+  const owner = new AbortController()
+  const listen = (node: EventTarget, type: string, fn: EventListenerOrEventListenerObject) =>
+    node.addEventListener(type, fn, { signal: owner.signal })
+
+  let composing = false
+  let alertTimer: number | undefined
+  let scheduled = 0
+  let suppressChange = false
+  let last = clean(html)
+  let slashCtrl: SlashController | null = null
+  let wikiCtrl: WikiLinkController | null = null
+
+  const active = () => !owner.signal.aborted && root.isConnected
+
+  picker.hidden = true
+  picker.type = 'file'
+  picker.multiple = true
+  picker.accept = 'image/png,image/jpeg,image/webp,image/gif'
+  hint.setAttribute('role', 'status')
+  hint.hidden = true
+  toolbar.setAttribute('role', 'group')
+  toolbar.setAttribute('aria-label', '正文排版')
+  format.setAttribute('aria-label', '段落样式')
+  for (const [value, title] of Object.entries(styleNames)) format.add(new Option(title, value))
+  toolbar.append(format)
+
+  function makeButton(id: string, label: string, shortcut?: string) {
+    const button = el('button', 'te-btn')
+    button.type = 'button'
+    button.title = shortcut ? label + ' (' + shortcut + ')' : label
+    button.dataset.tool = id
+    button.setAttribute('aria-label', label)
+    button.innerHTML =
+      '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="' +
+      (id === 'bold' ? '2.8' : id === 'more' ? '3.5' : '1.85') +
+      '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' +
+      icons[id] +
+      '"/></svg>'
+    listen(button, 'mousedown', event => event.preventDefault())
+    listen(button, 'click', () => execute(id))
+    buttons.set(id, button)
+    return button
+  }
+
+  for (const info of commands) toolbar.append(makeButton(...info))
+  const more = makeButton('more', '更多格式')
+  more.setAttribute('aria-expanded', 'false')
+  toolbar.append(more, moreTools)
+  root.classList.toggle('te-toolbar-hidden', !showToolbar)
+  root.append(toolbar, hint, surface, picker)
+  container.replaceChildren(root)
+
+  function announce(message: string) {
+    onToast?.(message)
+    clearTimeout(alertTimer)
+    hint.hidden = false
+    hint.textContent = message
+    alertTimer = window.setTimeout(() => {
+      hint.hidden = true
+    }, 4200)
+  }
+
+  function dialog(
+    heading: string,
+    inputs: Array<{ label: string; value: string; type?: string; max?: number; required?: boolean }>,
+    apply: (...values: string[]) => string | (() => void),
+    remove?: (() => void) | null,
+  ) {
+    const popup = el('dialog', 'te-dialog')
+    const form = el('form')
+    const error = el('div', 'te-error')
+    error.setAttribute('role', 'alert')
+    form.append(el('h3', '', heading))
+    const fields = inputs.map(({ label, value, type = 'text', max, required }) => {
+      const wrapper = el('label', '', label)
+      const input = el('input')
+      input.type = type
+      input.required = !!required
+      input.value = value
+      if (type === 'number') {
+        input.min = '1'
+        input.max = String(max)
+      }
+      wrapper.append(input)
+      form.append(wrapper)
+      return input
+    })
+    const actions = el('div', 'te-actions')
+    const cancel = el('button', '', '取消')
+    cancel.type = 'button'
+    cancel.onclick = () => popup.close()
+    if (remove) {
+      const unlink = el('button', '', '移除链接')
+      unlink.type = 'button'
+      unlink.onclick = () => {
+        popup.close()
+        remove()
+      }
+      actions.append(unlink)
+    }
+    actions.append(cancel, el('button', 'te-apply', '确定'))
+    form.append(error, actions)
+    popup.append(form)
+    root.append(popup)
+    popup.setAttribute('aria-label', heading)
+    popup.onclose = () => {
+      popup.remove()
+      if (active()) body.focus({ preventScroll: true })
+    }
+    form.onsubmit = event => {
+      event.preventDefault()
+      const submit = apply(...fields.map(input => input.value.trim()))
+      if (typeof submit === 'string') {
+        error.textContent = submit
+        return
+      }
+      popup.close()
+      submit()
+    }
+    popup.onkeydown = event => event.stopPropagation()
+    popup.showModal()
+    fields[0]!.focus()
+    fields[0]!.select()
+  }
+
+  function openLinkDialog() {
+    const isLink = editor.isActive('link')
+    const existingHref = isLink ? String(editor.getAttributes('link').href || '') : ''
+    const { from, to } = editor.state.selection
+    let selectedText = editor.state.doc.textBetween(from, to, '')
+    if (isLink && !selectedText) {
+      editor.chain().extendMarkRange('link').run()
+      const sel = editor.state.selection
+      selectedText = editor.state.doc.textBetween(sel.from, sel.to, '')
+    }
+    const initialHref = existingHref || urlOf(selectedText)
+    dialog(
+      '链接',
+      [
+        { label: '网址或邮件地址', value: initialHref, required: true },
+        { label: '显示文字', value: selectedText },
+      ],
+      (address, label) => {
+        const url = urlOf(address)
+        if (!url) return '请输入以 https://、http:// 或 mailto: 开头的地址。'
+        return () => {
+          const textLabel = label || url
+          if (isLink) {
+            editor
+              .chain()
+              .focus()
+              .extendMarkRange('link')
+              .insertContent({
+                type: 'text',
+                text: textLabel,
+                marks: [{ type: 'link', attrs: { href: url } }],
+              })
+              .run()
+          } else {
+            editor
+              .chain()
+              .focus()
+              .insertContent({
+                type: 'text',
+                text: textLabel,
+                marks: [{ type: 'link', attrs: { href: url } }],
+              })
+              .run()
+          }
+        }
+      },
+      isLink ? () => editor.chain().focus().extendMarkRange('link').unsetLink().run() : null,
+    )
+  }
+
+  function openTableDialog() {
+    dialog(
+      '插入表格',
+      [
+        { label: '行数（含表头）', type: 'number', value: '3', max: 60, required: true },
+        { label: '列数', type: 'number', value: '3', max: 10, required: true },
+      ],
+      (height, width) => () => {
+        const rows = Math.max(1, Math.min(60, Number(height) || 3))
+        const cols = Math.max(1, Math.min(10, Number(width) || 3))
+        editor.chain().focus().insertTable({ rows, cols, withHeaderRow: true }).run()
+      },
+    )
+  }
+
+  async function insertImageFiles(files: File[]) {
+    const imgs = files.filter(f => /^image\//i.test(f.type))
+    if (!imgs.length || !active()) return
+    for (const file of imgs) {
+      try {
+        const dataUri = await readFileAsDataUri(file)
+        if (!active()) return
+        editor.commands.insertFigureImage({ src: dataUri, alt: file.name || '图片' })
+      } catch (err) {
+        announce(err instanceof Error ? err.message : '图片插入失败。')
+      }
+    }
+  }
+
+  const KeyboardBridge = Extension.create({
+    name: 'toolboxKeyboard',
+    addProseMirrorPlugins() {
+      return [
+        createWikiEscPlugin(() => wikiCtrl),
+        new Plugin({
+          key: new PluginKey('toolboxSlashAndPaste'),
+          props: {
+            handleKeyDown: (_view, event) => {
+              if (slashCtrl?.handleKeyDown(event)) return true
+              if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+                const k = event.key.toLowerCase()
+                if (k === 'k') {
+                  event.preventDefault()
+                  openLinkDialog()
+                  return true
+                }
+                if (event.shiftKey && event.code === 'Digit7') {
+                  event.preventDefault()
+                  editor.chain().focus().toggleOrderedList().run()
+                  return true
+                }
+                if (event.shiftKey && event.code === 'Digit8') {
+                  event.preventDefault()
+                  editor.chain().focus().toggleBulletList().run()
+                  return true
+                }
+                if (/^Digit[0-3]$/.test(event.code)) {
+                  event.preventDefault()
+                  const lv = Number(event.code.slice(-1))
+                  if (lv === 0) editor.chain().focus().setParagraph().run()
+                  else editor.chain().focus().setHeading({ level: lv as 1 | 2 | 3 }).run()
+                  return true
+                }
+                if (event.key === 'Enter' && (editor.isActive('table') || editor.isActive('blockquote'))) {
+                  event.preventDefault()
+                  const { $from } = editor.state.selection
+                  for (let d = $from.depth; d > 0; d--) {
+                    const name = $from.node(d).type.name
+                    if (name === 'table' || name === 'blockquote') {
+                      const after = $from.after(d)
+                      const tr = editor.state.tr.insert(after, editor.state.schema.nodes.paragraph!.create())
+                      tr.setSelection(TextSelection.create(tr.doc, after + 1))
+                      editor.view.dispatch(tr.scrollIntoView())
+                      return true
+                    }
+                  }
+                }
+              }
+              return false
+            },
+            handlePaste: (_view, event) => {
+              if (!editor.isEditable) return true
+              const data = event.clipboardData
+              if (!data) return false
+              const files = Array.from(data.files || []).filter(f => /^image\//i.test(f.type))
+              const htmlData = data.getData('text/html')
+              const plain = data.getData('text/plain')
+
+              if (editor.isActive('codeBlock') && plain) {
+                event.preventDefault()
+                editor.commands.insertContent(plain)
+                return true
+              }
+              if (files.length) {
+                event.preventDefault()
+                void insertImageFiles(files)
+                return true
+              }
+              if (htmlData) {
+                event.preventDefault()
+                const sanitized = clean(htmlData)
+                if (sanitized) editor.commands.insertContent(hydrateHtml(sanitized))
+                else if (plain) editor.commands.insertContent(plain)
+                return true
+              }
+              return false
+            },
+            handleDrop: (view, event) => {
+              const dt = event.dataTransfer
+              if (!dt) return false
+              // Let workbench drag-to-split & block handle handle internal drags
+              if (
+                dt.types.includes('application/x-toolbox-row') ||
+                dt.types.includes('application/x-toolbox-tab') ||
+                dt.types.includes('application/x-toolbox-block')
+              ) {
+                return false
+              }
+              const files = Array.from(dt.files || []).filter(f => /^image\//i.test(f.type))
+              if (files.length) {
+                event.preventDefault()
+                event.stopPropagation()
+                if (!editor.isEditable) return true
+                const coords = view.posAtCoords({ left: event.clientX, top: event.clientY })
+                if (coords) {
+                  view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(coords.pos))))
+                }
+                void insertImageFiles(files)
+                return true
+              }
+              return false
+            },
+          },
+        }),
+      ]
+    },
+  })
+
+  const editor = new Editor({
+    element: surface,
+    editable,
+    content: hydrateHtml(last),
+    editorProps: {
+      attributes: {
+        class: 'te-body',
+        role: 'textbox',
+        'aria-label': '笔记正文',
+        'aria-multiline': 'true',
+      },
+    },
+    extensions: [
+      StarterKit.configure({
+        codeBlock: false,
+        heading: { levels: [1, 2, 3, 4, 5, 6] },
+        dropcursor: { width: 2, color: 'var(--te-accent, #e18767)' },
+      }),
+      Underline,
+      CustomHighlight,
+      Link.configure({
+        openOnClick: false,
+        autolink: true,
+        HTMLAttributes: { rel: 'noopener noreferrer' },
+        validate: href => Boolean(urlOf(href)),
+      }),
+      Table.configure({ resizable: true }),
+      TableRow,
+      CustomTableHeader,
+      CustomTableCell,
+      TaskList,
+      TaskItem.configure({ nested: true }),
+      Placeholder.configure({ placeholder }),
+      CodeBlockEnhanced,
+      FigureImage.configure({
+        onOpenLightbox: openGlobalLightbox,
+        onToast: announce,
+      }),
+      Callout,
+      HeadingFold,
+      TrailingNode,
+      WikiLink.configure({
+        onOpenNote,
+        onCreateNote,
+        onSearchNotes,
+        onGetNotePreview,
+      }),
+      TagNode.configure({ onClickTag }),
+      KeyboardBridge,
+    ],
+    onFocus() {
+      onFocus?.()
+      scheduleUpdate()
+    },
+    onBlur() {
+      composing = false
+      flushChange()
+    },
+    onSelectionUpdate() {
+      scheduleUpdate()
+    },
+    onUpdate() {
+      scheduleUpdate()
+      flushChange()
+    },
+  })
+
+  if (initialState) {
+    try {
+      suppressChange = true
+      editor.view.updateState(initialState)
+      last = getHTML()
+    } finally {
+      suppressChange = false
+    }
+  }
+
+  const body = editor.view.dom as HTMLElement
+
+  // Attach floating interactive overlays
+  wikiCtrl = attachWikiLinkUI(root, editor, {
+    onOpenNote,
+    onCreateNote,
+    onSearchNotes,
+    onGetNotePreview,
+    onClickTag,
+  })
+  slashCtrl = attachSlashCommand(root, editor, {
+    openImagePicker: () => picker.click(),
+    openTableDialog,
+    triggerWikiLink: () => {
+      editor.chain().focus().insertContent('[[').run()
+      wikiCtrl?.update()
+    },
+  })
+  const blockHandle = attachBlockHandle(root, editor)
+  const tableControls = attachTableControls(root, editor)
+  const bubbleAndLink = attachBubbleAndLinkUI(root, editor, {
+    onReadLink,
+    onCreateTodo,
+    onOpenLinkDialog: openLinkDialog,
+  })
+
+  function getHTML(): string {
+    const raw = editor.getHTML()
+    const restored = dehydrateHtml(raw)
+    // Trim redundant trailing empty <p></p> appended by TrailingNode when preceded by content
+    const cleaned = clean(restored).replace(/(?:<p><\/p>)+$/, '')
+    return cleaned
+  }
+
+  function emitHeadings() {
+    if (!onHeadingsChange) return
+    onHeadingsChange(extractHeadings(editor.state.doc))
+  }
+
+  function flushChange() {
+    if (!active() || composing || suppressChange) return
+    const value = getHTML()
+    if (last !== value) {
+      last = value
+      onChange(value)
+      emitHeadings()
+    }
+  }
+
+  function updateToolbar() {
+    scheduled = 0
+    if (!active()) return
+    const blockVal = editor.isActive('heading', { level: 1 })
+      ? 'h1'
+      : editor.isActive('heading', { level: 2 })
+        ? 'h2'
+        : editor.isActive('heading', { level: 3 })
+          ? 'h3'
+          : editor.isActive('blockquote')
+            ? 'blockquote'
+            : editor.isActive('codeBlock')
+              ? 'pre'
+              : 'p'
+    format.value = blockVal
+
+    const states: Record<string, boolean> = {
+      bold: editor.isActive('bold'),
+      italic: editor.isActive('italic'),
+      underline: editor.isActive('underline'),
+      strikeThrough: editor.isActive('strike'),
+      highlight: editor.isActive('highlight'),
+      insertUnorderedList: editor.isActive('bulletList'),
+      insertOrderedList: editor.isActive('orderedList'),
+      taskList: editor.isActive('taskList'),
+      blockquote: editor.isActive('blockquote'),
+      callout: editor.isActive('callout'),
+      pre: editor.isActive('codeBlock'),
+      link: editor.isActive('link'),
+      table: editor.isActive('table'),
+    }
+    for (const [id, pressed] of Object.entries(states)) {
+      buttons.get(id)?.setAttribute('aria-pressed', String(pressed))
+    }
+
+    wikiCtrl?.update()
+    slashCtrl?.update()
+    tableControls.update()
+    bubbleAndLink.update()
+  }
+
+  function scheduleUpdate() {
+    if (!scheduled) scheduled = requestAnimationFrame(updateToolbar)
+  }
+
+  function arrange() {
+    if (!active() || root.classList.contains('te-toolbar-hidden')) return
+    const width = toolbar.clientWidth
+    const boldBtn = buttons.get('bold')
+    const itemWidth = (boldBtn?.getBoundingClientRect().width || 31) + 2
+    if (width <= 0 || itemWidth < 3) return
+    const space = Math.floor((width - format.offsetWidth - 4) / itemWidth)
+    const count = space < commands.length ? Math.max(0, space - 1) : commands.length
+    if (toolbar.dataset.count === String(count)) return
+    toolbar.dataset.count = String(count)
+    for (const [i, [id]] of commands.entries()) {
+      const button = buttons.get(id)!
+      if (i < count) toolbar.insertBefore(button, more)
+      else moreTools.append(button)
+    }
+    more.hidden = count === commands.length
+    expand(false)
+  }
+
+  function expand(show: boolean) {
+    moreTools.hidden = !show
+    more.setAttribute('aria-expanded', String(show))
+  }
+
+  const resize = new ResizeObserver(arrange)
+  resize.observe(toolbar)
+  arrange()
+
+  function syncDomSelection() {
+    if (editor.state.selection instanceof NodeSelection) return
+    const sel = document.getSelection()
+    if (!sel || !sel.rangeCount || !sel.anchorNode || !sel.focusNode) return
+    if (!body.contains(sel.anchorNode) || !body.contains(sel.focusNode)) return
+    if (sel.anchorNode instanceof HTMLElement && sel.anchorNode.closest('[data-figure-block]')) return
+    try {
+      let anchor: number
+      let head: number
+      if (sel.anchorNode === body && sel.focusNode === body && sel.anchorOffset === 0 && sel.focusOffset === body.childNodes.length) {
+        anchor = 0
+        head = editor.state.doc.content.size
+      } else {
+        anchor = editor.view.posAtDOM(sel.anchorNode, sel.anchorOffset)
+        head = editor.view.posAtDOM(sel.focusNode, sel.focusOffset)
+      }
+      if (typeof anchor === 'number' && typeof head === 'number') {
+        const $a = editor.state.doc.resolve(Math.max(0, Math.min(anchor, editor.state.doc.content.size)))
+        const $h = editor.state.doc.resolve(Math.max(0, Math.min(head, editor.state.doc.content.size)))
+        const nextSel = TextSelection.between($a, $h)
+        if (nextSel.anchor !== editor.state.selection.anchor || nextSel.head !== editor.state.selection.head) {
+          editor.view.dispatch(editor.state.tr.setSelection(nextSel))
+        }
+      }
+    } catch {
+      // Ignore unmapped DOM selection positions
+    }
+  }
+
+  function execute(id: string) {
+    if (id === 'more') {
+      expand(moreTools.hidden)
+      return
+    }
+    expand(false)
+    syncDomSelection()
+    switch (id) {
+      case 'bold':
+        editor.chain().toggleBold().run()
+        break
+      case 'italic':
+        editor.chain().toggleItalic().run()
+        break
+      case 'underline':
+        editor.chain().toggleUnderline().run()
+        break
+      case 'strikeThrough':
+        editor.chain().toggleStrike().run()
+        break
+      case 'highlight':
+        if (editor.state.selection.empty && !editor.isActive('highlight')) {
+          announce('请先选中要标记的文字。')
+          return
+        }
+        editor.chain().toggleHighlight({ color: 'yellow' }).run()
+        break
+      case 'insertUnorderedList':
+        editor.chain().toggleBulletList().run()
+        break
+      case 'insertOrderedList':
+        editor.chain().toggleOrderedList().run()
+        break
+      case 'taskList':
+        editor.chain().toggleTaskList().run()
+        break
+      case 'blockquote':
+        editor.chain().toggleBlockquote().run()
+        break
+      case 'callout':
+        editor.chain().toggleCallout({ kind: 'tip' }).run()
+        break
+      case 'pre':
+        editor.chain().toggleCodeBlock().run()
+        break
+      case 'link':
+        openLinkDialog()
+        return
+      case 'image':
+        picker.click()
+        return
+      case 'table':
+        openTableDialog()
+        return
+      case 'divider':
+        editor.chain().setHorizontalRule().run()
+        break
+      case 'removeFormat':
+        editor.chain().unsetAllMarks().clearNodes().run()
+        break
+      case 'undo':
+        editor.chain().undo().run()
+        break
+      case 'redo':
+        editor.chain().redo().run()
+        break
+    }
+    body.focus({ preventScroll: true })
+    scheduleUpdate()
+  }
+
+  listen(format, 'change', () => {
+    syncDomSelection()
+    const val = format.value
+    if (val === 'p') editor.chain().setParagraph().run()
+    else if (val === 'h1' || val === 'h2' || val === 'h3') {
+      editor.chain().setHeading({ level: Number(val[1]) as 1 | 2 | 3 }).run()
+    } else if (val === 'blockquote') editor.chain().toggleBlockquote().run()
+    else if (val === 'pre') editor.chain().toggleCodeBlock().run()
+    body.focus({ preventScroll: true })
+    scheduleUpdate()
+  })
+
+  listen(picker, 'change', () => {
+    const files = Array.from(picker.files || [])
+    picker.value = ''
+    void insertImageFiles(files)
+  })
+
+  listen(document, 'selectionchange', () => {
+    if (!composing && active()) syncDomSelection()
+  })
+
+  listen(document, 'pointerdown', event => {
+    if (!toolbar.contains(event.target as Node)) expand(false)
+    if (!root.contains(event.target as Node)) {
+      slashCtrl?.hide()
+      wikiCtrl?.hide()
+    }
+  })
+
+  // IME composition deferral (matches editor-electron.cjs & CJK IME safety)
+  listen(body, 'compositionstart', () => {
+    composing = true
+  })
+  listen(body, 'compositionend', () => {
+    composing = false
+    if (!active()) return
+    const domCleaned = clean(dehydrateHtml(serialize(body)))
+    if (domCleaned && text(domCleaned) !== text(getHTML())) {
+      editor.commands.setContent(hydrateHtml(domCleaned), false)
+    }
+    flushChange()
+  })
+
+  // Synthetic innerHTML + input event bridge (keeps existing smoke tests working cleanly)
+  listen(body, 'input', () => {
+    if (composing) return
+    ;(editor.view as unknown as { domObserver?: { flush?: () => void } }).domObserver?.flush?.()
+    const pmHtml = getHTML()
+    const domHtml = clean(dehydrateHtml(serialize(body)))
+    if (domHtml !== pmHtml && !editor.view.composing) {
+      // Only adopt direct DOM mutation when it actually replaced content outside ProseMirror
+      const pmText = text(pmHtml)
+      const domText = text(domHtml)
+      if (domText !== pmText) {
+        editor.commands.setContent(hydrateHtml(domHtml), false)
+      }
+    }
+    flushChange()
+  })
+
+  // External link click behavior: Ctrl/Cmd+Click always opens, read mode opens,
+  // edit mode opens LinkPopover (workspace) or LinkDialog (standalone tests)
+  listen(body, 'click', event => {
+    const mouse = event as MouseEvent
+    const anchor = (mouse.target as HTMLElement | null)?.closest('a[href]') as HTMLAnchorElement | null
+    if (!anchor || anchor.hasAttribute('data-note-id')) return
+    mouse.preventDefault()
+    const href = urlOf(anchor.getAttribute('href'))
+    if (!href) return
+    if (!editor.isEditable || mouse.ctrlKey || mouse.metaKey) {
+      onReadLink(href)
+      return
+    }
+    // Select link range so editing/unlinking operates on this anchor
+    const pos = editor.view.posAtDOM(anchor, 0)
+    if (typeof pos === 'number' && pos >= 0) {
+      editor.chain().setTextSelection(pos + 1).extendMarkRange('link').run()
+    }
+    if (useLinkPopover) bubbleAndLink.showLinkPopover(anchor)
+    else openLinkDialog()
+  })
+
+  listen(body, 'auxclick', event => event.preventDefault())
+
+  // Keep editor.setEditable synced even if caller toggles body.contentEditable directly
+  const attrObserver = new MutationObserver(() => {
+    if (!active()) return
+    const want = body.contentEditable !== 'false'
+    if (want !== editor.isEditable) {
+      editor.setEditable(want, false)
+      if (!want) {
+        bubbleAndLink.hideAll()
+        blockHandle.hide()
+        slashCtrl?.hide()
+        wikiCtrl?.hide()
+        tableControls.update()
+      }
+    }
+  })
+  attrObserver.observe(body, { attributes: true, attributeFilter: ['contenteditable'] })
+
+  function bookmark() {
+    const { from, to } = editor.state.selection
+    return { from, to }
+  }
+
+  function resume(cursor: { from?: number; to?: number } | null | undefined, activate = false) {
+    if (!cursor || !Number.isInteger(cursor.from)) return
+    const max = editor.state.doc.content.size
+    const from = Math.max(0, Math.min(cursor.from!, max))
+    const to = Number.isInteger(cursor.to) ? Math.max(0, Math.min(cursor.to!, max)) : from
+    try {
+      const tr = editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from, to))
+      editor.view.dispatch(tr)
+      if (activate && editor.isEditable) editor.commands.focus()
+    } catch {
+      // Ignore stale cursor offsets after remote merge
+    }
+  }
+
+  function setHTML(nextHtml: string) {
+    const cleaned = clean(nextHtml)
+    if (cleaned === last && cleaned === getHTML()) return
+    const prevSel = bookmark()
+    suppressChange = true
+    try {
+      last = cleaned
+      editor.commands.setContent(hydrateHtml(cleaned), false)
+      resume(prevSel, false)
+      emitHeadings()
+    } finally {
+      suppressChange = false
+    }
+  }
+
+  function setEditable(canEdit: boolean) {
+    editor.setEditable(canEdit, false)
+    body.contentEditable = String(canEdit)
+    if (!canEdit) {
+      bubbleAndLink.hideAll()
+      blockHandle.hide()
+      slashCtrl?.hide()
+      wikiCtrl?.hide()
+      tableControls.update()
+    }
+  }
+
+  function setShowToolbar(show: boolean) {
+    root.classList.toggle('te-toolbar-hidden', !show)
+    if (show) arrange()
+  }
+
+  function getHeadings(): HeadingInfo[] {
+    return extractHeadings(editor.state.doc)
+  }
+
+  function scrollToHeading(indexOrPos: number, byPos = false) {
+    const headings = getHeadings()
+    const target = byPos ? headings.find(h => h.pos === indexOrPos) : headings[indexOrPos]
+    if (!target) return
+    unfoldForPos(editor.view, target.pos)
+    requestAnimationFrame(() => {
+      try {
+        const dom = editor.view.nodeDOM(target.pos)
+        if (dom instanceof HTMLElement) {
+          dom.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }
+      } catch {
+        // Fallback ignored
+      }
+    })
+  }
+
+  emitHeadings()
+  updateToolbar()
+
+  return {
+    element: body,
+    root,
+    focus: () => {
+      if (active()) body.focus({ preventScroll: true })
+    },
+    blur: () => body.blur(),
+    getHTML,
+    setHTML,
+    setEditable,
+    setShowToolbar,
+    bookmark,
+    resume,
+    getState: () => editor.state,
+    restoreState: (state: EditorState) => {
+      suppressChange = true
+      try {
+        editor.view.updateState(state)
+        last = getHTML()
+        emitHeadings()
+        scheduleUpdate()
+      } finally {
+        suppressChange = false
+      }
+    },
+    getHeadings,
+    scrollToHeading,
+    foldAll: () => setFoldAll(editor.view, true),
+    unfoldAll: () => setFoldAll(editor.view, false),
+    insertImageFiles,
+    execute,
+    openLightbox: openGlobalLightbox,
+    destroy() {
+      owner.abort()
+      attrObserver.disconnect()
+      resize.disconnect()
+      clearTimeout(alertTimer)
+      cancelAnimationFrame(scheduled)
+      wikiCtrl?.destroy()
+      slashCtrl?.destroy()
+      blockHandle.destroy()
+      tableControls.destroy()
+      bubbleAndLink.destroy()
+      editor.destroy()
+      root.remove()
+    },
+  }
+}
+
+;(globalThis as Record<string, unknown>).ToolboxEditor = Object.freeze({
+  mount,
+  clean,
+  text,
+  markdown,
+  fromMarkdown,
+  exportHTML,
+  matches,
+  openLightbox: openGlobalLightbox,
+  blobPool: Object.freeze({
+    toBlobUrl,
+    toDataUri,
+    hydrateHtml,
+    dehydrateHtml,
+    stats: blobPoolStats,
+  }),
+})

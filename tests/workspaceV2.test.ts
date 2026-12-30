@@ -26,6 +26,35 @@ it('serializes atomic saves, rejects damaged data and preserves the previous lib
   expect(await readFile(join(store.base,'recovery','interrupted-' + hash('truncated') + '.json'),'utf8')).toBe('truncated')
 })
 
+it('dehydrates large inline images to content-addressed local blobs and transparently rehydrates on load and checkpoint', async () => {
+  const store = new WorkspaceStore(await scratch())
+  const bigImg = 'data:image/png;base64,' + 'A'.repeat(24000)
+  const doc = {
+    schema: 2,
+    todos: [],
+    folders: [],
+    notes: [
+      { id: 'n1', html: `<figure data-align="center"><img src="${bigImg}" alt="shot"></figure><figure><img src="${bigImg}" alt="dup"></figure>` },
+    ],
+  }
+  await store.save(doc)
+  const onDisk = await readFile(store.file, 'utf8')
+  expect(onDisk).toContain('toolbox-local-blob://b-')
+  expect(onDisk).not.toContain('A'.repeat(2000))
+  expect(onDisk.length).toBeLessThan(1024)
+
+  const blobKey = onDisk.match(/toolbox-local-blob:\/\/(b-[a-f0-9]{64})/)![1]!
+  expect(await readFile(join(store.blobsDir, blobKey), 'utf8')).toBe(bigImg)
+
+  // Transparent full rehydration on load
+  const loaded = await store.load()
+  expect(loaded).toEqual(doc)
+
+  // Corrupting local blob fails integrity verification instead of silently returning bad bytes
+  await writeFile(join(store.blobsDir, blobKey), 'tampered')
+  await expect(store.load()).rejects.toThrow()
+})
+
 it('reads v1 in isolation, honors committed transactions and snapshots the original bytes', async () => {
   const root = await scratch()
   const store = new WorkspaceStore(root)
