@@ -15,7 +15,7 @@ import { Plugin, PluginKey } from '@tiptap/pm/state'
 import type { Node as PMNode } from '@tiptap/pm/model'
 
 import { blobPoolStats, dehydrateHtml, hydrateHtml, readFileAsDataUri, toBlobUrl, toDataUri } from './blobPool'
-import { clean, escapeHtml, exportHTML, fromMarkdown, markdown, matches, serialize, text, urlOf } from './sanitize'
+import { clean, escapeHtml, exportHTML, fromMarkdown, liftOrphanListFigures, markdown, matches, serialize, text, urlOf } from './sanitize'
 import { FigureImage, openGlobalLightbox } from './extensions/figureImage'
 import { Callout } from './extensions/callout'
 import { CodeBlockEnhanced } from './extensions/codeBlock'
@@ -207,6 +207,7 @@ export interface MountOptions {
   html?: string
   editable?: boolean
   showToolbar?: boolean
+  toolbarContainer?: HTMLElement | null
   useLinkPopover?: boolean
   placeholder?: string
   initialState?: EditorState | null
@@ -243,6 +244,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     html = '',
     editable = true,
     showToolbar = true,
+    toolbarContainer = null,
     useLinkPopover = false,
     placeholder = '开始书写，输入 / 插入块，输入 [[ 链接笔记…',
     initialState = null,
@@ -275,15 +277,17 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
 
   let composing = false
   let pastePlainNext = false
+  let wantShowToolbar = Boolean(showToolbar)
   let alertTimer: number | undefined
   let changeTimer: number | undefined
   let scheduled = 0
   let suppressChange = false
-  let last = clean(html)
+  let last = liftOrphanListFigures(clean(html))
   let slashCtrl: SlashController | null = null
   let wikiCtrl: WikiLinkController | null = null
 
   const active = () => !owner.signal.aborted && root.isConnected
+  const externalToolbar = Boolean(toolbarContainer)
 
   picker.hidden = true
   picker.type = 'file'
@@ -295,11 +299,23 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
   colorPop.hidden = true
   alignPop.setAttribute('data-te-ui', '1')
   alignPop.hidden = true
+  if (externalToolbar) {
+    colorPop.classList.add('te-tool-pop-fixed')
+    alignPop.classList.add('te-tool-pop-fixed')
+  }
   toolbar.setAttribute('role', 'group')
   toolbar.setAttribute('aria-label', '正文排版')
   format.setAttribute('aria-label', '段落样式')
   for (const [value, title] of Object.entries(styleNames)) format.add(new Option(title, value))
   toolbar.append(format)
+
+  function syncToolbarHostVisibility(canEdit: boolean) {
+    root.classList.toggle('te-toolbar-hidden', !wantShowToolbar)
+    root.classList.toggle('te-readonly', !canEdit)
+    if (toolbarContainer) {
+      toolbarContainer.hidden = !wantShowToolbar || !canEdit
+    }
+  }
 
   function closeToolPopovers() {
     colorPop.hidden = true
@@ -315,11 +331,18 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     pop.hidden = false
     anchor.setAttribute('aria-expanded', 'true')
     const btnRect = anchor.getBoundingClientRect()
-    const rootRect = root.getBoundingClientRect()
-    const popW = pop.offsetWidth || 210
-    const left = Math.max(0, Math.min(btnRect.left - rootRect.left, Math.max(0, rootRect.width - popW)))
-    pop.style.left = `${left}px`
-    pop.style.top = `${btnRect.bottom - rootRect.top + 5}px`
+    const popW = pop.offsetWidth || 220
+    if (externalToolbar) {
+      const left = Math.max(8, Math.min(btnRect.left, window.innerWidth - popW - 8))
+      const top = Math.min(btnRect.bottom + 5, window.innerHeight - (pop.offsetHeight || 120) - 8)
+      pop.style.left = `${left}px`
+      pop.style.top = `${Math.max(8, top)}px`
+    } else {
+      const rootRect = root.getBoundingClientRect()
+      const left = Math.max(0, Math.min(btnRect.left - rootRect.left, Math.max(0, rootRect.width - popW)))
+      pop.style.left = `${left}px`
+      pop.style.top = `${btnRect.bottom - rootRect.top + 5}px`
+    }
   }
 
   function makeButton(id: string, label: string, shortcut?: string, groupStart?: boolean) {
@@ -340,9 +363,14 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
   const more = makeButton('more', '更多格式')
   more.setAttribute('aria-expanded', 'false')
   toolbar.append(more, moreTools)
-  root.classList.toggle('te-toolbar-hidden', !showToolbar)
-  root.classList.toggle('te-readonly', !editable)
-  root.append(toolbar, colorPop, alignPop, hint, surface, picker)
+  syncToolbarHostVisibility(editable)
+  if (toolbarContainer) {
+    toolbarContainer.replaceChildren(toolbar)
+    document.body.append(colorPop, alignPop)
+    root.append(hint, surface, picker)
+  } else {
+    root.append(toolbar, colorPop, alignPop, hint, surface, picker)
+  }
   container.replaceChildren(root)
 
   // Build toolbar Color & Highlight popover
@@ -948,7 +976,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
   function scheduleChange() {
     if (!active() || composing || suppressChange) return
     clearTimeout(changeTimer)
-    changeTimer = window.setTimeout(flushChange, 180)
+    changeTimer = window.setTimeout(flushChange, 260)
   }
 
   function currentAlign(): 'left' | 'center' | 'right' {
@@ -1246,10 +1274,6 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     void insertImageFiles(files)
   })
 
-  listen(document, 'selectionchange', () => {
-    if (!composing && active()) syncDomSelection()
-  })
-
   listen(document, 'pointerdown', event => {
     const target = event.target as Node
     if (!toolbar.contains(target) && !colorPop.contains(target) && !alignPop.contains(target)) {
@@ -1262,17 +1286,14 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     }
   })
 
-  // IME composition deferral (matches editor-electron.cjs & CJK IME safety)
+  // IME composition deferral: flush ProseMirror's native DOMObserver incrementally (O(1), no full setContent rebuild!).
   listen(body, 'compositionstart', () => {
     composing = true
   })
   listen(body, 'compositionend', () => {
     composing = false
     if (!active()) return
-    const domCleaned = clean(dehydrateHtml(serialize(body)))
-    if (domCleaned && text(domCleaned) !== text(getHTML())) {
-      editor.commands.setContent(hydrateHtml(domCleaned), false)
-    }
+    ;(editor.view as unknown as { domObserver?: { flush?: () => void } }).domObserver?.flush?.()
     flushChange()
   })
 
@@ -1323,7 +1344,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     const want = body.contentEditable !== 'false'
     if (want !== editor.isEditable) {
       editor.setEditable(want, false)
-      root.classList.toggle('te-readonly', !want)
+      syncToolbarHostVisibility(want)
       if (!want) {
         closeToolPopovers()
         bubbleAndLink.hideAll()
@@ -1375,7 +1396,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
   function setEditable(canEdit: boolean) {
     editor.setEditable(canEdit, false)
     body.contentEditable = String(canEdit)
-    root.classList.toggle('te-readonly', !canEdit)
+    syncToolbarHostVisibility(canEdit)
     if (!canEdit) {
       closeToolPopovers()
       bubbleAndLink.hideAll()
@@ -1389,8 +1410,9 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
   }
 
   function setShowToolbar(show: boolean) {
-    root.classList.toggle('te-toolbar-hidden', !show)
-    if (show) arrange()
+    wantShowToolbar = Boolean(show)
+    syncToolbarHostVisibility(editor.isEditable)
+    if (wantShowToolbar && editor.isEditable) arrange()
     else closeToolPopovers()
   }
 
@@ -1426,6 +1448,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     },
     blur: () => body.blur(),
     getHTML,
+    getWordCount: () => editor.state.doc.textContent.replace(/\s/g, '').length,
     flush: flushChange,
     setHTML,
     setEditable,
@@ -1468,6 +1491,12 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       tableControls.destroy()
       bubbleAndLink.destroy()
       editor.destroy()
+      if (toolbarContainer) {
+        toolbar.remove()
+        toolbarContainer.hidden = true
+        colorPop.remove()
+        alignPop.remove()
+      }
       root.remove()
     },
   }

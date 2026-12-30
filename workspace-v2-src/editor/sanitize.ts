@@ -202,6 +202,131 @@ export function clean(html: string): string {
   return serialize(inert(html))
 }
 
+/**
+ * Normalize legacy notes where images/figures were wrapped inside empty list items
+ * (e.g. `<ul><li>Zephyr<ul><li><img ...></li></ul></li></ul>`), which caused ProseMirror
+ * to synthesize an orphan empty bullet right above the image and trap Enter/Backspace.
+ * Preserves all real list items before/after while lifting orphan image blocks cleanly out.
+ */
+export function liftOrphanListFigures(html: string): string {
+  if (!/<(?:ul|ol)\b/i.test(html) || !/<(?:img|figure)\b/i.test(html)) return html
+  const frag = inert(html)
+  const isWhitespaceOnly = (node: Node): boolean => {
+    if (node.nodeType === 3) return !(node.textContent || '').trim()
+    if (node.nodeType !== 1) return true
+    const el = node as HTMLElement
+    if (el.localName === 'br') return true
+    if (el.localName === 'p' || el.localName === 'div' || el.localName === 'span') {
+      return Array.from(el.childNodes).every(isWhitespaceOnly)
+    }
+    return false
+  }
+  const hasRealText = (el: HTMLElement): boolean => {
+    for (const child of el.childNodes) {
+      if (child.nodeType === 3 && (child.textContent || '').trim()) return true
+      if (child.nodeType === 1) {
+        const sub = child as HTMLElement
+        const t = sub.localName
+        if (t === 'figure' || t === 'img' || t === 'ul' || t === 'ol') continue
+        if (hasRealText(sub)) return true
+      }
+    }
+    return false
+  }
+  const extractFiguresFromList = (list: HTMLElement): Node[] | null => {
+    // First recursively normalize any nested lists inside list items
+    let changed = false
+    for (const li of Array.from(list.children)) {
+      if (li.localName !== 'li') continue
+      for (const child of Array.from(li.children)) {
+        if (child.localName === 'ul' || child.localName === 'ol') {
+          const lifted = extractFiguresFromList(child as HTMLElement)
+          if (lifted) {
+            changed = true
+            child.replaceWith(...lifted)
+          }
+        }
+      }
+      // If a list item has real text AND direct child figures/nested-lifted figures, move figures out after the list item split
+    }
+
+    // Check if any direct <li> contains an image/figure with no real text, OR has lifted figures at its end
+    let needsSplit = false
+    for (const li of Array.from(list.children)) {
+      if (li.localName !== 'li') continue
+      const liEl = li as HTMLElement
+      if (liEl.querySelector(':scope > figure, :scope > img, :scope > p > img')) {
+        needsSplit = true
+        break
+      }
+    }
+    if (!needsSplit) return changed ? [list] : null
+
+    const out: Node[] = []
+    let currentList: HTMLElement | null = null
+    const pushItem = (li: HTMLElement) => {
+      if (!currentList) {
+        currentList = document.createElement(list.localName)
+        for (const attr of Array.from(list.attributes)) currentList.setAttribute(attr.name, attr.value)
+        out.push(currentList)
+      }
+      currentList.append(li)
+    }
+
+    for (const child of Array.from(list.children)) {
+      if (child.localName !== 'li') continue
+      const li = child as HTMLElement
+      // Unwrap `<p><img ...></p>` inside `<li>` if the paragraph has only image + whitespace
+      for (const p of Array.from(li.querySelectorAll(':scope > p'))) {
+        const imgs = Array.from(p.children).filter(c => c.localName === 'img')
+        if (imgs.length && Array.from(p.childNodes).every(n => imgs.includes(n as Element) || isWhitespaceOnly(n))) {
+          p.replaceWith(...imgs)
+        }
+      }
+      const directFigures = Array.from(li.children).filter(c => c.localName === 'figure' || c.localName === 'img')
+      if (!directFigures.length) {
+        if (!Array.from(li.childNodes).every(isWhitespaceOnly)) pushItem(li)
+        continue
+      }
+      // Remove direct figures from this <li>
+      for (const fig of directFigures) fig.remove()
+      // Remove empty trailing <p></p> or empty nested lists left behind in this <li>
+      for (const sub of Array.from(li.children)) {
+        if ((sub.localName === 'ul' || sub.localName === 'ol') && !sub.children.length) sub.remove()
+        else if (isWhitespaceOnly(sub)) sub.remove()
+      }
+      if (hasRealText(li) || li.querySelector('ul, ol')) {
+        pushItem(li)
+      }
+      // Flush current list before inserting lifted figures as clean block nodes!
+      currentList = null
+      for (const fig of directFigures) {
+        if (fig.localName === 'img') {
+          const wrap = document.createElement('figure')
+          wrap.setAttribute('data-align', 'center')
+          wrap.append(fig)
+          out.push(wrap)
+        } else {
+          out.push(fig)
+        }
+      }
+    }
+    return out
+  }
+
+  let mutated = false
+  for (const child of Array.from(frag.children)) {
+    if (child.localName === 'ul' || child.localName === 'ol') {
+      const replaced = extractFiguresFromList(child as HTMLElement)
+      if (replaced) {
+        mutated = true
+        child.replaceWith(...replaced)
+      }
+    }
+  }
+  return mutated ? serialize(frag) : html
+}
+
 export function text(html: string): string {
   const singleMatch = /^<p>([^<&\0]*)<\/p>$/.exec(html)
   if (singleMatch) return singleMatch[1]!.replace(/\s+/g, ' ').trim()
