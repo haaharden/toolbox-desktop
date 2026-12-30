@@ -259,8 +259,23 @@ test('preserves exact task fields, manual order, grouping, category and inactive
   const audit=model.open(first).migration.manifest.filter(e=>e.file==='todos.json' && e.kind==='todos')
   assert.deepEqual(audit.map(e=>e.original),rows)
   const payload=model.project(first,'todos')
-  assert.doesNotMatch(JSON.stringify(payload),/reminder|repeat|强提醒|planId|hideable|strongAlert|pinned|migration|original/)
+  assert.equal(payload.todos.find(t=>t.id==='root').strongAlert,true)
+  assert.doesNotMatch(JSON.stringify(payload),/reminder|repeat|强提醒|planId|hideable|pinned|migration|original/)
   assert.equal(model.merge(model.blank(),'todos',[payload]).todos.find(r=>r.id==='dot:cloud-task%3Aone').parentId,'root')
+})
+
+test('only untouched private alarms recover their legacy strong setting, never an explicit downgrade',async()=>{
+  const alarm={id:'alarm',text:'a',createdAt:1,strongAlert:true,reminder:{date:'2027-01-01',time:'08:00'}}
+  const data=assertIsolated(await convert({'data.json':{todos:[alarm]}}))
+  const row=data.todos[0]
+  assert.equal(row.strongAlert,true)
+  delete row.strongAlert
+  assert.equal(model.open(data).todos[0].strongAlert,true)
+  for(const override of [{local:false},{time:null},{done:true},{deleted:true},{clock:{['a'.repeat(32)]:1}},{strongAlert:false}]) {
+    const copy=structuredClone(data)
+    Object.assign(copy.todos[0],override)
+    assert.notEqual(model.open(copy).todos[0].strongAlert,true)
+  }
 })
 
 test('mixes manual and unranked rows by legacy schedule and handles orphan and cyclic references',async()=>{
