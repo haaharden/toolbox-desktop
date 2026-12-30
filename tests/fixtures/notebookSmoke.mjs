@@ -151,8 +151,14 @@ async function exercise() {
   await until(()=>row('新名字'),'undo hotkey removal')
 
   // Phase 2 & 3 live UI checks: split panes, right dock (outline/backlinks/todos/info),
-  // tag sidebar browser, quick switcher & command palette, 3-way measure & classic toolbar toggle.
-  await click('[data-act=read]') // ensure edit mode on 随笔二
+  // tag sidebar browser, quick switcher & command palette, 3-way measure & classic toolbar default ON.
+  if ($('[data-act=read] .wb-read-lbl')?.textContent === '编辑') await click('[data-act=read]')
+  check(!$('.te-root').classList.contains('te-toolbar-hidden') && !$('.te-root').classList.contains('te-readonly'), 'classic toolbar visible by default in edit mode')
+  check($('.te-tools [data-tool="insertUnorderedList"]') && $('.te-tools [data-tool="insertOrderedList"]'), 'list tools visible on toolbar')
+  await click('[data-act=read]')
+  check($('.te-root').classList.contains('te-readonly'), 'toolbar hidden in reading mode')
+  await click('[data-act=read]')
+  check(!$('.te-root').classList.contains('te-readonly'), 'toolbar restored in edit mode')
   await click('[data-wb=splitRight]')
   await until(()=>all('.wb-pane').length===2,'horizontal split created')
   await click('[data-dock-tab=todos]')

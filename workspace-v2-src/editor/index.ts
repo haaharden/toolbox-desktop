@@ -22,6 +22,18 @@ import { CodeBlockEnhanced } from './extensions/codeBlock'
 import { HeadingFold, setFoldAll, unfoldForPos } from './extensions/headingFold'
 import { TrailingNode } from './extensions/trailingNode'
 import {
+  HIGHLIGHT_COLORS,
+  indentCurrent,
+  looksLikeMarkdown,
+  moveCurrentBlock,
+  outdentCurrent,
+  SubscriptMark,
+  SuperscriptMark,
+  TEXT_COLORS,
+  TextAlign,
+  TextColor,
+} from './extensions/richFormat'
+import {
   TagNode,
   WikiLink,
   attachWikiLinkUI,
@@ -102,41 +114,57 @@ const icons: Record<string, string> = {
   italic: 'M10 4h9M5 20h9M14.5 4l-5 16',
   underline: 'M6 4v7a6 6 0 0 0 12 0V4M4 21h16',
   strikeThrough: 'M17 6c-.8-2-3-3-5-3C5 3 5 9 10 10M15 13c5 1 4 7-3 7-3 0-5-1-6-3M3 12h18',
+  code: 'm8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14',
+  colorPalette: 'M6 17l6-13 6 13M8.5 12h7M4 20h16',
   highlight: 'm10 15-5-5 8-8 7 7-8 8zM6 11l-3 5h6l2-2M3 21h18',
   insertUnorderedList: 'M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1',
   insertOrderedList: 'M10 7h11M10 17h11M3 5l2-1v6M3 10h4M3 15c0-3 5-3 4 0L3 20h4',
   taskList: 'M9 6h12M9 12h12M9 18h12M3 5l1.5 1.5L7 4M3 11l1.5 1.5L7 10M3 17h3v3H3z',
+  outdent: 'M11 6h10M11 12h10M11 18h10M7 8l-4 4 4 4',
+  indent: 'M11 6h10M11 12h10M11 18h10M3 8l4 4-4 4',
+  align: 'M4 6h16M4 11h11M4 16h16M4 20h9',
+  alignCenter: 'M4 6h16M6.5 11h11M4 16h16M7.5 20h9',
+  alignRight: 'M4 6h16M9 11h11M4 16h16M11 20h9',
   blockquote: 'M4 10h6v6H4v-6c0-3 1-5 4-6M14 10h6v6h-6v-6c0-3 1-5 4-6',
   callout: 'M12 3 4 7v6c0 5 3.5 7.5 8 9 4.5-1.5 8-4 8-9V7l-8-4zM12 8v5M12 16h.01',
-  pre: 'm7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16',
+  pre: 'M4 5h16v14H4zM8.5 10l-2 2 2 2M15.5 10l2 2-2 2M13 9l-2 6',
   link: 'M13 5l1-1a4.5 4.5 0 0 1 6 6l-4 4a4.5 4.5 0 0 1-6 0M11 19l-1 1a4.5 4.5 0 0 1-6-6l4-4a4.5 4.5 0 0 1 6 0',
   image: 'M3 5q0-2 2-2h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2zM3 17l6-6 5 5 3-3 4 4M15 7a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3',
   table: 'M3 4h18v16H3zM3 10h18M3 15h18M9 10v10M15 10v10',
   divider: 'M3 12h18',
+  superscript: 'M4 19l7-10M11 19L4 9M15 7c0-1.5 3-2 3 0s-3 3-3 4h3.5',
+  subscript: 'M4 15l7-10M11 15L4 5M15 16c0-1.5 3-2 3 0s-3 3-3 4h3.5',
   removeFormat: 'M6 4h13M13 4l-5 16H4m4 0h3M15 15l6 6M15 21l6-6',
   undo: 'M3 11h11a6 6 0 0 1 0 12M9 5l-6 6 6 6',
   redo: 'M21 11H10a6 6 0 0 0 0 12M15 5l6 6-6 6',
   more: 'M4 12h1m6 0h1m6 0h1',
 }
 
-const commands: Array<[string, string, string?]> = [
-  ['bold', '加粗', 'Ctrl+B'],
+const commands: Array<[string, string, string?, boolean?]> = [
+  ['bold', '加粗', 'Ctrl+B', true],
   ['italic', '斜体', 'Ctrl+I'],
   ['underline', '下划线', 'Ctrl+U'],
-  ['highlight', '高亮'],
-  ['insertUnorderedList', '项目列表', 'Ctrl+Shift+8'],
-  ['insertOrderedList', '编号列表', 'Ctrl+Shift+7'],
-  ['taskList', '任务清单'],
-  ['blockquote', '引用'],
+  ['strikeThrough', '删除线', 'Ctrl+Shift+X'],
+  ['code', '行内代码', 'Ctrl+E'],
+  ['colorPalette', '文字颜色与高亮'],
+  ['highlight', '快速高亮', 'Ctrl+Shift+H'],
+  ['insertUnorderedList', '无序列表', 'Ctrl+Shift+8', true],
+  ['insertOrderedList', '有序列表', 'Ctrl+Shift+7'],
+  ['taskList', '任务清单', 'Ctrl+Shift+9'],
+  ['outdent', '减少缩进', 'Shift+Tab'],
+  ['indent', '增加缩进', 'Tab'],
+  ['align', '对齐方式', 'Ctrl+Shift+L/E/R', true],
+  ['blockquote', '引用', 'Ctrl+Shift+Q', true],
   ['callout', '提示块'],
-  ['pre', '代码块'],
-  ['link', '链接', 'Ctrl+K'],
+  ['pre', '代码块', 'Ctrl+Alt+C'],
+  ['link', '链接', 'Ctrl+K', true],
   ['image', '图片'],
   ['table', '表格'],
   ['divider', '分隔线'],
-  ['strikeThrough', '删除线'],
-  ['removeFormat', '清除格式'],
-  ['undo', '撤销', 'Ctrl+Z'],
+  ['superscript', '上标', 'Ctrl+.', true],
+  ['subscript', '下标', 'Ctrl+,'],
+  ['removeFormat', '清除格式', 'Ctrl+\\'],
+  ['undo', '撤销', 'Ctrl+Z', true],
   ['redo', '重做', 'Ctrl+Y'],
 ]
 
@@ -145,6 +173,7 @@ const styleNames: Record<string, string> = {
   h1: '标题 1',
   h2: '标题 2',
   h3: '标题 3',
+  h4: '标题 4',
   blockquote: '引用',
   pre: '代码块',
 }
@@ -154,6 +183,17 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', label = '')
   if (cls) elem.className = cls
   if (label) elem.textContent = label
   return elem
+}
+
+function iconSvg(id: string, strokeWidth?: string) {
+  const sw = strokeWidth ?? (id === 'bold' ? '2.6' : id === 'more' ? '3.5' : '1.85')
+  return (
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="' +
+    sw +
+    '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' +
+    icons[id] +
+    '"/></svg>'
+  )
 }
 
 export interface HeadingInfo {
@@ -222,6 +262,8 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
   const root = el('div', 'te-root')
   const toolbar = el('div', 'te-tools')
   const moreTools = el('div', 'te-extra')
+  const colorPop = el('div', 'te-tool-pop te-color-tray te-ui-chrome')
+  const alignPop = el('div', 'te-tool-pop te-align-pop te-ui-chrome')
   const surface = el('div', 'te-surface')
   const picker = el('input')
   const hint = el('div', 'te-hint')
@@ -232,6 +274,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     node.addEventListener(type, fn, { signal: owner.signal })
 
   let composing = false
+  let pastePlainNext = false
   let alertTimer: number | undefined
   let changeTimer: number | undefined
   let scheduled = 0
@@ -248,24 +291,45 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
   picker.accept = 'image/png,image/jpeg,image/webp,image/gif'
   hint.setAttribute('role', 'status')
   hint.hidden = true
+  colorPop.setAttribute('data-te-ui', '1')
+  colorPop.hidden = true
+  alignPop.setAttribute('data-te-ui', '1')
+  alignPop.hidden = true
   toolbar.setAttribute('role', 'group')
   toolbar.setAttribute('aria-label', '正文排版')
   format.setAttribute('aria-label', '段落样式')
   for (const [value, title] of Object.entries(styleNames)) format.add(new Option(title, value))
   toolbar.append(format)
 
-  function makeButton(id: string, label: string, shortcut?: string) {
-    const button = el('button', 'te-btn')
+  function closeToolPopovers() {
+    colorPop.hidden = true
+    alignPop.hidden = true
+    buttons.get('colorPalette')?.setAttribute('aria-expanded', 'false')
+    buttons.get('align')?.setAttribute('aria-expanded', 'false')
+  }
+
+  function openAnchoredPopover(anchor: HTMLElement, pop: HTMLElement) {
+    const wasHidden = pop.hidden
+    closeToolPopovers()
+    if (!wasHidden) return
+    pop.hidden = false
+    anchor.setAttribute('aria-expanded', 'true')
+    const btnRect = anchor.getBoundingClientRect()
+    const rootRect = root.getBoundingClientRect()
+    const popW = pop.offsetWidth || 210
+    const left = Math.max(0, Math.min(btnRect.left - rootRect.left, Math.max(0, rootRect.width - popW)))
+    pop.style.left = `${left}px`
+    pop.style.top = `${btnRect.bottom - rootRect.top + 5}px`
+  }
+
+  function makeButton(id: string, label: string, shortcut?: string, groupStart?: boolean) {
+    const button = el('button', 'te-btn' + (groupStart ? ' te-group-start' : ''))
     button.type = 'button'
     button.title = shortcut ? label + ' (' + shortcut + ')' : label
     button.dataset.tool = id
     button.setAttribute('aria-label', label)
-    button.innerHTML =
-      '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="' +
-      (id === 'bold' ? '2.8' : id === 'more' ? '3.5' : '1.85') +
-      '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' +
-      icons[id] +
-      '"/></svg>'
+    if (id === 'colorPalette' || id === 'align') button.setAttribute('aria-expanded', 'false')
+    button.innerHTML = iconSvg(id)
     listen(button, 'mousedown', event => event.preventDefault())
     listen(button, 'click', () => execute(id))
     buttons.set(id, button)
@@ -277,8 +341,87 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
   more.setAttribute('aria-expanded', 'false')
   toolbar.append(more, moreTools)
   root.classList.toggle('te-toolbar-hidden', !showToolbar)
-  root.append(toolbar, hint, surface, picker)
+  root.classList.toggle('te-readonly', !editable)
+  root.append(toolbar, colorPop, alignPop, hint, surface, picker)
   container.replaceChildren(root)
+
+  // Build toolbar Color & Highlight popover
+  {
+    const textLbl = el('div', 'te-tray-label', '文字颜色')
+    const textRow = el('div', 'te-tray-row')
+    const defaultText = el('button', 'te-text-swatch te-swatch-clear', 'A')
+    defaultText.type = 'button'
+    defaultText.title = '默认文字颜色'
+    defaultText.onmousedown = e => e.preventDefault()
+    defaultText.onclick = () => {
+      editor.chain().focus().unsetTextColor().run()
+      closeToolPopovers()
+      flushChange()
+    }
+    textRow.append(defaultText)
+    for (const tc of TEXT_COLORS) {
+      const b = el('button', 'te-text-swatch', 'A')
+      b.type = 'button'
+      b.dataset.textSwatch = tc.id
+      b.title = '文字：' + tc.label
+      b.onmousedown = e => e.preventDefault()
+      b.onclick = () => {
+        editor.chain().focus().setTextColor(tc.id).run()
+        closeToolPopovers()
+        flushChange()
+      }
+      textRow.append(b)
+    }
+    const hlLbl = el('div', 'te-tray-label', '背景高亮')
+    const hlRow = el('div', 'te-tray-row')
+    for (const sw of HIGHLIGHT_COLORS) {
+      const b = el('button', 'te-swatch')
+      b.type = 'button'
+      b.dataset.swatch = sw.id
+      b.title = '高亮：' + sw.label
+      b.onmousedown = e => e.preventDefault()
+      b.onclick = () => {
+        editor.chain().focus().setHighlight({ color: sw.id }).run()
+        closeToolPopovers()
+        flushChange()
+      }
+      hlRow.append(b)
+    }
+    const clearHl = el('button', 'te-swatch te-swatch-clear', '×')
+    clearHl.type = 'button'
+    clearHl.title = '取消高亮'
+    clearHl.onmousedown = e => e.preventDefault()
+    clearHl.onclick = () => {
+      editor.chain().focus().unsetHighlight().run()
+      closeToolPopovers()
+      flushChange()
+    }
+    hlRow.append(clearHl)
+    colorPop.append(textLbl, textRow, hlLbl, hlRow)
+  }
+
+  // Build toolbar Alignment popover
+  {
+    const alignItems: Array<{ value: 'left' | 'center' | 'right'; label: string; iconId: string }> = [
+      { value: 'left', label: '左对齐', iconId: 'align' },
+      { value: 'center', label: '居中对齐', iconId: 'alignCenter' },
+      { value: 'right', label: '右对齐', iconId: 'alignRight' },
+    ]
+    for (const item of alignItems) {
+      const b = el('button', 'te-pop-btn te-align-item')
+      b.type = 'button'
+      b.dataset.alignChoice = item.value
+      b.innerHTML = iconSvg(item.iconId) + '<span>' + item.label + '</span>'
+      b.onmousedown = e => e.preventDefault()
+      b.onclick = () => {
+        editor.chain().focus().setTextAlign(item.value).run()
+        closeToolPopovers()
+        scheduleUpdate()
+        flushChange()
+      }
+      alignPop.append(b)
+    }
+  }
 
   function announce(message: string) {
     onToast?.(message)
@@ -295,12 +438,17 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     inputs: Array<{ label: string; value: string; type?: string; max?: number; required?: boolean }>,
     apply: (...values: string[]) => string | (() => void),
     remove?: (() => void) | null,
+    extraTop?: (close: () => void) => HTMLElement | null,
   ) {
     const popup = el('dialog', 'te-dialog')
     const form = el('form')
     const error = el('div', 'te-error')
     error.setAttribute('role', 'alert')
     form.append(el('h3', '', heading))
+    if (extraTop) {
+      const extra = extraTop(() => popup.close())
+      if (extra) form.append(extra)
+    }
     const fields = inputs.map(({ label, value, type = 'text', max, required }) => {
       const wrapper = el('label', '', label)
       const input = el('input')
@@ -417,6 +565,42 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
         const cols = Math.max(1, Math.min(10, Number(width) || 3))
         editor.chain().focus().insertTable({ rows, cols, withHeaderRow: true }).run()
       },
+      null,
+      close => {
+        const wrap = el('div', 'te-table-grid-wrap')
+        const cap = el('div', 'te-table-grid-cap', '快捷点选：3 × 3 表格')
+        const grid = el('div', 'te-table-grid')
+        const cells: HTMLButtonElement[] = []
+        const maxR = 6, maxC = 6
+        const highlight = (r: number, c: number) => {
+          cap.textContent = `快捷点选：${r} × ${c} 表格`
+          for (const cell of cells) {
+            const cr = Number(cell.dataset.r), cc = Number(cell.dataset.c)
+            cell.classList.toggle('on', cr <= r && cc <= c)
+          }
+        }
+        for (let r = 1; r <= maxR; r++) {
+          for (let c = 1; c <= maxC; c++) {
+            const cell = el('button', 'te-table-cell')
+            cell.type = 'button'
+            cell.dataset.r = String(r)
+            cell.dataset.c = String(c)
+            cell.setAttribute('aria-label', `${r} 行 ${c} 列`)
+            cell.onmouseenter = () => highlight(r, c)
+            cell.onfocus = () => highlight(r, c)
+            cell.onclick = () => {
+              close()
+              editor.chain().focus().insertTable({ rows: r, cols: c, withHeaderRow: true }).run()
+              flushChange()
+            }
+            cells.push(cell)
+            grid.append(cell)
+          }
+        }
+        highlight(3, 3)
+        wrap.append(cap, grid)
+        return wrap
+      },
     )
   }
 
@@ -444,12 +628,72 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
           key: new PluginKey('toolboxSlashAndPaste'),
           props: {
             handleKeyDown: (_view, event) => {
+              if (event.key === 'Escape' && (!colorPop.hidden || !alignPop.hidden)) {
+                event.preventDefault()
+                closeToolPopovers()
+                return true
+              }
               if (slashCtrl?.handleKeyDown(event)) return true
+
+              // Tab / Shift+Tab list indentation (keep Tab in tables for cell navigation)
+              if (event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey && !editor.isActive('table')) {
+                if (editor.isActive('listItem') || editor.isActive('taskItem')) {
+                  event.preventDefault()
+                  if (event.shiftKey) outdentCurrent(editor)
+                  else indentCurrent(editor)
+                  return true
+                }
+              }
+
+              // Alt+ArrowUp / Alt+ArrowDown to move top-level block up/down
+              if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+                if (event.key === 'ArrowUp') {
+                  event.preventDefault()
+                  if (moveCurrentBlock(editor, -1)) flushChange()
+                  return true
+                }
+                if (event.key === 'ArrowDown') {
+                  event.preventDefault()
+                  if (moveCurrentBlock(editor, 1)) flushChange()
+                  return true
+                }
+              }
+
               if ((event.ctrlKey || event.metaKey) && !event.altKey) {
                 const k = event.key.toLowerCase()
+                if (event.shiftKey && k === 'v') {
+                  pastePlainNext = true
+                  setTimeout(() => { pastePlainNext = false }, 200)
+                  return false
+                }
                 if (k === 'k') {
                   event.preventDefault()
                   openLinkDialog()
+                  return true
+                }
+                if (!event.shiftKey && k === 'e') {
+                  event.preventDefault()
+                  editor.chain().focus().toggleCode().run()
+                  return true
+                }
+                if (!event.shiftKey && k === '\\') {
+                  event.preventDefault()
+                  editor.chain().focus().unsetAllMarks().clearNodes().run()
+                  return true
+                }
+                if (event.shiftKey && k === 'x') {
+                  event.preventDefault()
+                  editor.chain().focus().toggleStrike().run()
+                  return true
+                }
+                if (event.shiftKey && k === 'h') {
+                  event.preventDefault()
+                  editor.chain().focus().toggleHighlight({ color: 'yellow' }).run()
+                  return true
+                }
+                if (event.shiftKey && k === 'q') {
+                  event.preventDefault()
+                  editor.chain().focus().toggleBlockquote().run()
                   return true
                 }
                 if (event.shiftKey && event.code === 'Digit7') {
@@ -462,19 +706,24 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
                   editor.chain().focus().toggleBulletList().run()
                   return true
                 }
-                if (/^Digit[0-3]$/.test(event.code)) {
+                if (event.shiftKey && event.code === 'Digit9') {
+                  event.preventDefault()
+                  editor.chain().focus().toggleTaskList().run()
+                  return true
+                }
+                if (!event.shiftKey && /^Digit[0-4]$/.test(event.code)) {
                   event.preventDefault()
                   const lv = Number(event.code.slice(-1))
                   if (lv === 0) editor.chain().focus().setParagraph().run()
-                  else editor.chain().focus().setHeading({ level: lv as 1 | 2 | 3 }).run()
+                  else editor.chain().focus().setHeading({ level: lv as 1 | 2 | 3 | 4 }).run()
                   return true
                 }
-                if (event.key === 'Enter' && (editor.isActive('table') || editor.isActive('blockquote'))) {
+                if (event.key === 'Enter' && (editor.isActive('table') || editor.isActive('blockquote') || editor.isActive('callout'))) {
                   event.preventDefault()
                   const { $from } = editor.state.selection
                   for (let d = $from.depth; d > 0; d--) {
                     const name = $from.node(d).type.name
-                    if (name === 'table' || name === 'blockquote') {
+                    if (name === 'table' || name === 'blockquote' || name === 'callout') {
                       const after = $from.after(d)
                       const tr = editor.state.tr.insert(after, editor.state.schema.nodes.paragraph!.create())
                       tr.setSelection(TextSelection.create(tr.doc, after + 1))
@@ -483,6 +732,11 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
                     }
                   }
                 }
+              }
+              if ((event.ctrlKey || event.metaKey) && event.altKey && event.key.toLowerCase() === 'c') {
+                event.preventDefault()
+                editor.chain().focus().toggleCodeBlock().run()
+                return true
               }
               return false
             },
@@ -493,8 +747,15 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
               const files = Array.from(data.files || []).filter(f => /^image\//i.test(f.type))
               const htmlData = data.getData('text/html')
               const plain = data.getData('text/plain')
+              const forcePlain = pastePlainNext
+              pastePlainNext = false
 
               if (editor.isActive('codeBlock') && plain) {
+                event.preventDefault()
+                editor.commands.insertContent(plain)
+                return true
+              }
+              if (forcePlain && plain) {
                 event.preventDefault()
                 editor.commands.insertContent(plain)
                 return true
@@ -509,6 +770,14 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
                 const sanitized = clean(htmlData)
                 if (sanitized) editor.commands.insertContent(hydrateHtml(sanitized))
                 else if (plain) editor.commands.insertContent(plain)
+                return true
+              }
+              // Smart Markdown paste when copying plain Markdown text (headings, lists, code fences, tables)
+              if (plain && looksLikeMarkdown(plain)) {
+                event.preventDefault()
+                const converted = clean(fromMarkdown(plain))
+                if (converted) editor.commands.insertContent(hydrateHtml(converted))
+                else editor.commands.insertContent(plain)
                 return true
               }
               return false
@@ -564,6 +833,10 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       }),
       Underline,
       CustomHighlight,
+      TextColor,
+      SubscriptMark,
+      SuperscriptMark,
+      TextAlign,
       Link.configure({
         openOnClick: false,
         autolink: true,
@@ -678,6 +951,11 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     changeTimer = window.setTimeout(flushChange, 180)
   }
 
+  function currentAlign(): 'left' | 'center' | 'right' {
+    const attrs = editor.isActive('heading') ? editor.getAttributes('heading') : editor.getAttributes('paragraph')
+    return attrs?.align === 'center' ? 'center' : attrs?.align === 'right' ? 'right' : 'left'
+  }
+
   function updateToolbar() {
     scheduled = 0
     if (!active()) return
@@ -687,31 +965,63 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
         ? 'h2'
         : editor.isActive('heading', { level: 3 })
           ? 'h3'
-          : editor.isActive('blockquote')
-            ? 'blockquote'
-            : editor.isActive('codeBlock')
-              ? 'pre'
-              : 'p'
+          : editor.isActive('heading', { level: 4 })
+            ? 'h4'
+            : editor.isActive('blockquote')
+              ? 'blockquote'
+              : editor.isActive('codeBlock')
+                ? 'pre'
+                : 'p'
     format.value = blockVal
+
+    const activeColor = String(editor.getAttributes('textColor')?.color || '')
+    const activeAlign = currentAlign()
+    const colorBtn = buttons.get('colorPalette')
+    if (colorBtn) {
+      if (activeColor) colorBtn.dataset.activeColor = activeColor
+      else delete colorBtn.dataset.activeColor
+    }
+    const alignBtn = buttons.get('align')
+    if (alignBtn) {
+      const wantIcon = activeAlign === 'center' ? 'alignCenter' : activeAlign === 'right' ? 'alignRight' : 'align'
+      if (alignBtn.dataset.alignIcon !== wantIcon) {
+        alignBtn.dataset.alignIcon = wantIcon
+        alignBtn.innerHTML = iconSvg(wantIcon)
+      }
+      for (const item of alignPop.querySelectorAll<HTMLButtonElement>('[data-align-choice]')) {
+        item.classList.toggle('on', item.dataset.alignChoice === activeAlign)
+      }
+    }
 
     const states: Record<string, boolean> = {
       bold: editor.isActive('bold'),
       italic: editor.isActive('italic'),
       underline: editor.isActive('underline'),
       strikeThrough: editor.isActive('strike'),
+      code: editor.isActive('code'),
+      colorPalette: Boolean(activeColor) || editor.isActive('highlight'),
       highlight: editor.isActive('highlight'),
       insertUnorderedList: editor.isActive('bulletList'),
       insertOrderedList: editor.isActive('orderedList'),
       taskList: editor.isActive('taskList'),
+      align: activeAlign !== 'left',
       blockquote: editor.isActive('blockquote'),
       callout: editor.isActive('callout'),
       pre: editor.isActive('codeBlock'),
       link: editor.isActive('link'),
       table: editor.isActive('table'),
+      superscript: editor.isActive('superscript'),
+      subscript: editor.isActive('subscript'),
     }
     for (const [id, pressed] of Object.entries(states)) {
       buttons.get(id)?.setAttribute('aria-pressed', String(pressed))
     }
+
+    const inList = editor.isActive('listItem') || editor.isActive('taskItem')
+    const indentBtn = buttons.get('indent')
+    const outdentBtn = buttons.get('outdent')
+    if (indentBtn) indentBtn.disabled = !inList && !editor.isActive('codeBlock')
+    if (outdentBtn) outdentBtn.disabled = !inList
 
     wikiCtrl?.update()
     slashCtrl?.update()
@@ -724,19 +1034,55 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
   }
 
   function arrange() {
-    if (!active() || root.classList.contains('te-toolbar-hidden')) return
+    if (!active() || root.classList.contains('te-toolbar-hidden') || root.classList.contains('te-readonly')) return
     const width = toolbar.clientWidth
-    const boldBtn = buttons.get('bold')
-    const itemWidth = (boldBtn?.getBoundingClientRect().width || 31) + 2
-    if (width <= 0 || itemWidth < 3) return
-    const space = Math.floor((width - format.offsetWidth - 4) / itemWidth)
-    const count = space < commands.length ? Math.max(0, space - 1) : commands.length
+    if (width <= 0) return
+    const sampleBtn = buttons.get('bold')
+    const btnW = Math.ceil(sampleBtn?.getBoundingClientRect().width || 29)
+    const gap = 2
+    const formatW = Math.ceil(format.getBoundingClientRect().width || 76)
+    const moreW = btnW + gap
+    const available = width - formatW - 10
+
+    let used = 0
+    let fitAll = 0
+    const widths: number[] = []
+    for (let i = 0; i < commands.length; i++) {
+      const w = btnW + gap + (commands[i]![3] ? 9 : 0)
+      widths.push(w)
+      if (used + w <= available) {
+        used += w
+        fitAll = i + 1
+      } else {
+        break
+      }
+    }
+    let count = fitAll
+    if (count < commands.length) {
+      used = 0
+      count = 0
+      for (let i = 0; i < commands.length; i++) {
+        const w = widths[i] ?? (btnW + gap + (commands[i]![3] ? 9 : 0))
+        if (used + w + moreW <= available) {
+          used += w
+          count = i + 1
+        } else {
+          break
+        }
+      }
+    }
+
     if (toolbar.dataset.count === String(count)) return
     toolbar.dataset.count = String(count)
     for (const [i, [id]] of commands.entries()) {
       const button = buttons.get(id)!
-      if (i < count) toolbar.insertBefore(button, more)
-      else moreTools.append(button)
+      if (i < count) {
+        button.classList.remove('te-in-extra')
+        toolbar.insertBefore(button, more)
+      } else {
+        button.classList.add('te-in-extra')
+        moreTools.append(button)
+      }
     }
     more.hidden = count === commands.length
     expand(false)
@@ -745,6 +1091,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
   function expand(show: boolean) {
     moreTools.hidden = !show
     more.setAttribute('aria-expanded', String(show))
+    if (!show) closeToolPopovers()
   }
 
   const resize = new ResizeObserver(arrange)
@@ -785,6 +1132,17 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       expand(moreTools.hidden)
       return
     }
+    if (id === 'colorPalette') {
+      const btn = buttons.get('colorPalette')
+      if (btn) openAnchoredPopover(btn, colorPop)
+      return
+    }
+    if (id === 'align') {
+      const btn = buttons.get('align')
+      if (btn) openAnchoredPopover(btn, alignPop)
+      return
+    }
+    closeToolPopovers()
     expand(false)
     ;(editor.view as unknown as { domObserver?: { flush?: () => void } }).domObserver?.flush?.()
     syncDomSelection()
@@ -801,9 +1159,12 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       case 'strikeThrough':
         editor.chain().toggleStrike().run()
         break
+      case 'code':
+        editor.chain().toggleCode().run()
+        break
       case 'highlight':
         if (editor.state.selection.empty && !editor.isActive('highlight')) {
-          announce('请先选中要标记的文字。')
+          announce('请先选中文字，或点击左侧「文字颜色与高亮」选择预设色。')
           return
         }
         editor.chain().toggleHighlight({ color: 'yellow' }).run()
@@ -816,6 +1177,12 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
         break
       case 'taskList':
         editor.chain().toggleTaskList().run()
+        break
+      case 'indent':
+        indentCurrent(editor)
+        break
+      case 'outdent':
+        outdentCurrent(editor)
         break
       case 'blockquote':
         editor.chain().toggleBlockquote().run()
@@ -838,8 +1205,14 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       case 'divider':
         editor.chain().setHorizontalRule().run()
         break
+      case 'superscript':
+        editor.chain().toggleSuperscript().run()
+        break
+      case 'subscript':
+        editor.chain().toggleSubscript().run()
+        break
       case 'removeFormat':
-        editor.chain().unsetAllMarks().clearNodes().run()
+        editor.chain().unsetAllMarks().clearNodes().unsetTextAlign().run()
         break
       case 'undo':
         editor.chain().undo().run()
@@ -854,11 +1227,12 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
   }
 
   listen(format, 'change', () => {
+    closeToolPopovers()
     syncDomSelection()
     const val = format.value
     if (val === 'p') editor.chain().setParagraph().run()
-    else if (val === 'h1' || val === 'h2' || val === 'h3') {
-      editor.chain().setHeading({ level: Number(val[1]) as 1 | 2 | 3 }).run()
+    else if (val === 'h1' || val === 'h2' || val === 'h3' || val === 'h4') {
+      editor.chain().setHeading({ level: Number(val[1]) as 1 | 2 | 3 | 4 }).run()
     } else if (val === 'blockquote') editor.chain().toggleBlockquote().run()
     else if (val === 'pre') editor.chain().toggleCodeBlock().run()
     body.focus({ preventScroll: true })
@@ -877,8 +1251,12 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
   })
 
   listen(document, 'pointerdown', event => {
-    if (!toolbar.contains(event.target as Node)) expand(false)
-    if (!root.contains(event.target as Node)) {
+    const target = event.target as Node
+    if (!toolbar.contains(target) && !colorPop.contains(target) && !alignPop.contains(target)) {
+      expand(false)
+      closeToolPopovers()
+    }
+    if (!root.contains(target)) {
       slashCtrl?.hide()
       wikiCtrl?.hide()
     }
@@ -945,12 +1323,16 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     const want = body.contentEditable !== 'false'
     if (want !== editor.isEditable) {
       editor.setEditable(want, false)
+      root.classList.toggle('te-readonly', !want)
       if (!want) {
+        closeToolPopovers()
         bubbleAndLink.hideAll()
         blockHandle.hide()
         slashCtrl?.hide()
         wikiCtrl?.hide()
         tableControls.update()
+      } else {
+        arrange()
       }
     }
   })
@@ -993,18 +1375,23 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
   function setEditable(canEdit: boolean) {
     editor.setEditable(canEdit, false)
     body.contentEditable = String(canEdit)
+    root.classList.toggle('te-readonly', !canEdit)
     if (!canEdit) {
+      closeToolPopovers()
       bubbleAndLink.hideAll()
       blockHandle.hide()
       slashCtrl?.hide()
       wikiCtrl?.hide()
       tableControls.update()
+    } else {
+      arrange()
     }
   }
 
   function setShowToolbar(show: boolean) {
     root.classList.toggle('te-toolbar-hidden', !show)
     if (show) arrange()
+    else closeToolPopovers()
   }
 
   function getHeadings(): HeadingInfo[] {

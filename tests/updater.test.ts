@@ -1,7 +1,16 @@
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
+import {
+  BUNDLE_ASSET_NAME,
+  failBootAttempt,
+  packBundleArchive,
+  readBundleStateSync,
+  SHELL_ABI,
+  stageBundleForNextBoot,
+  verifyInstalledBundleSync,
+} from '../apps/host/src/main/bundle'
 import { DEFAULT_UPDATE_REPO as repo, Updater } from '../apps/host/src/main/updater'
 import { deferred, scratch } from './support'
 
@@ -343,5 +352,193 @@ it('cleans up staged background download when cancelled or stopped', async () =>
   await updater.downloadHostUpdate()
   expect((await readdir(tempDir)).length).toBe(1)
   await updater.stop()
+  expect(await readdir(tempDir)).toEqual([])
+})
+
+function makeSignedBundleFixture(version = '0.4.0', opts: { shellAbi?: number; minShellVersion?: string; tamperSig?: boolean } = {}) {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+  const publicKeyPem = publicKey.export({ type: 'spki', format: 'pem' }).toString()
+  const privateKeyPem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+  const packed = packBundleArchive({
+    version,
+    shellAbi: opts.shellAbi ?? SHELL_ABI,
+    minShellVersion: opts.minShellVersion ?? '0.3.0',
+    files: new Map<string, Uint8Array>([
+      ['app.mjs', Buffer.from(`export async function launch() { return "${version}" }\n`)],
+      ['preload.cjs', Buffer.from('// preload\n')],
+      ['renderer/index.html', Buffer.from('<!doctype html><title>ok</title>')],
+    ]),
+    privateKeyPem,
+  })
+  const installerBytes = 'full installer bytes'
+  const sig = opts.tamperSig ? 'A'.repeat(86) + '==' : packed.signature
+  const yml = [
+    `version: ${version}`,
+    'files:',
+    `  - url: ${setup.name}`,
+    `    sha512: ${digestOf(installerBytes)}`,
+    `    size: ${installerBytes.length}`,
+    `path: ${setup.name}`,
+    `sha512: ${digestOf(installerBytes)}`,
+    'bundle:',
+    `  url: ${BUNDLE_ASSET_NAME}`,
+    `  sha512: ${packed.sha512}`,
+    `  size: ${packed.size}`,
+    `  shellAbi: ${opts.shellAbi ?? SHELL_ABI}`,
+    `  minShellVersion: ${opts.minShellVersion ?? '0.3.0'}`,
+    `  signature: ${sig}`,
+  ].join('\n')
+  return { publicKeyPem, packed, yml, installerBytes }
+}
+
+it('selects, downloads, verifies, extracts, stages, and relaunches a signed lightweight bundle update', async () => {
+  const { publicKeyPem, packed, yml } = makeSignedBundleFixture('0.4.0')
+  const bundleAsset = { ...asset(BUNDLE_ASSET_NAME), size: packed.size }
+  const setupAsset = { ...setup, size: 120_000_000 }
+  const bundleRoot = await scratch()
+  const relaunch = vi.fn()
+  const beforeInstall = vi.fn(async () => {})
+  const fetch = mockFetch({
+    [api(repo)]: () => release([setupAsset, bundleAsset, manifest]),
+    [manifest.browser_download_url]: () => new Response(yml),
+    [bundleAsset.browser_download_url]: () => new Response(new Uint8Array(packed.archive), {
+      headers: { 'content-length': String(packed.size) },
+    }),
+  })
+  const { updater, tempDir, launchInstaller, quit } = await updaterFor(fetch, {
+    version: '0.3.0',
+    shellVersion: '0.3.0',
+    bundleRoot,
+    publicKeyPem,
+    beforeInstall,
+    relaunch,
+  })
+
+  const checked = await updater.checkUpdates()
+  expect(checked.host).toMatchObject({
+    isNewer: true,
+    latestVersion: '0.4.0',
+    updateMode: 'bundle',
+    assetName: BUNDLE_ASSET_NAME,
+    total: packed.size,
+  })
+
+  const downloaded = await updater.downloadHostUpdate()
+  expect(downloaded.host).toMatchObject({ status: 'downloaded', updateMode: 'bundle', received: packed.size })
+  expect(beforeInstall).not.toHaveBeenCalled()
+  expect(relaunch).not.toHaveBeenCalled()
+
+  await updater.launchDownloadedUpdate()
+  expect(beforeInstall).toHaveBeenCalledOnce()
+  expect(relaunch).toHaveBeenCalledOnce()
+  expect(launchInstaller).not.toHaveBeenCalled()
+  expect(quit).not.toHaveBeenCalled()
+  expect(updater.snapshot().host).toMatchObject({ status: 'ready', phase: 'launch', updateMode: 'bundle' })
+  expect(readBundleStateSync(bundleRoot)).toEqual({ pending: '0.4.0', pendingAttempts: 0 })
+  expect(verifyInstalledBundleSync(join(bundleRoot, '0.4.0'), {
+    shellVersion: '0.3.0',
+    expectedVersion: '0.4.0',
+    publicKeyPem,
+  }).ok).toBe(true)
+  expect(await readdir(tempDir)).toEqual([])
+})
+
+it('automatically falls back to full installer when shellAbi or minShellVersion is incompatible', async () => {
+  const { publicKeyPem, packed, yml, installerBytes } = makeSignedBundleFixture('0.4.0', { minShellVersion: '0.3.5' })
+  const bundleAsset = { ...asset(BUNDLE_ASSET_NAME), size: packed.size }
+  const setupAsset = { ...setup, size: installerBytes.length }
+  const bundleRoot = await scratch()
+  const relaunch = vi.fn()
+  const fetch = mockFetch({
+    [api(repo)]: () => release([setupAsset, bundleAsset, manifest]),
+    [manifest.browser_download_url]: () => new Response(yml),
+    [setup.browser_download_url]: () => new Response(installerBytes),
+  })
+  const { updater, launchInstaller, quit } = await updaterFor(fetch, {
+    version: '0.3.0',
+    shellVersion: '0.3.0',
+    bundleRoot,
+    publicKeyPem,
+    relaunch,
+  })
+  const checked = await updater.checkUpdates()
+  expect(checked.host).toMatchObject({
+    isNewer: true,
+    updateMode: 'installer',
+    assetName: setup.name,
+  })
+  expect(checked.host.fallbackReason).toContain('运行环境')
+  await updater.installHostUpdate()
+  expect(launchInstaller).toHaveBeenCalledOnce()
+  expect(quit).toHaveBeenCalledOnce()
+  expect(relaunch).not.toHaveBeenCalled()
+})
+
+it('falls back to full installer if a bundle version previously failed to boot', async () => {
+  const { publicKeyPem, packed, yml } = makeSignedBundleFixture('0.4.0')
+  const bundleAsset = { ...asset(BUNDLE_ASSET_NAME), size: packed.size }
+  const bundleRoot = await scratch()
+  stageBundleForNextBoot(bundleRoot, '0.4.0')
+  failBootAttempt(bundleRoot, '0.4.0', 'pending')
+  const fetch = mockFetch({
+    [api(repo)]: () => release([setup, bundleAsset, manifest]),
+    [manifest.browser_download_url]: () => new Response(yml),
+  })
+  const { updater } = await updaterFor(fetch, {
+    version: '0.3.0',
+    shellVersion: '0.3.0',
+    bundleRoot,
+    publicKeyPem,
+    relaunch: vi.fn(),
+  })
+  const checked = await updater.checkUpdates()
+  expect(checked.host).toMatchObject({ updateMode: 'installer', assetName: setup.name })
+  expect(checked.host.fallbackReason).toContain('启动异常')
+})
+
+it('rejects a tampered Ed25519 bundle signature on the official update repository', async () => {
+  const { publicKeyPem, packed, yml } = makeSignedBundleFixture('0.4.0', { tamperSig: true })
+  const bundleAsset = { ...asset(BUNDLE_ASSET_NAME), size: packed.size }
+  const bundleRoot = await scratch()
+  const fetch = mockFetch({
+    [api(repo)]: () => release([setup, bundleAsset, manifest]),
+    [manifest.browser_download_url]: () => new Response(yml),
+  })
+  const { updater } = await updaterFor(fetch, {
+    version: '0.3.0',
+    shellVersion: '0.3.0',
+    bundleRoot,
+    publicKeyPem,
+    relaunch: vi.fn(),
+  })
+  const checked = await updater.checkUpdates()
+  expect(checked.host.status).toBe('error')
+  expect(checked.host.error).toContain('签名校验失败')
+})
+
+it('blocks relaunch if staged bundle bytes are tampered with during backup', async () => {
+  const { publicKeyPem, packed, yml } = makeSignedBundleFixture('0.4.0')
+  const bundleAsset = { ...asset(BUNDLE_ASSET_NAME), size: packed.size }
+  const bundleRoot = await scratch()
+  const relaunch = vi.fn()
+  const fetch = mockFetch({
+    [api(repo)]: () => release([setup, bundleAsset, manifest]),
+    [manifest.browser_download_url]: () => new Response(yml),
+    [bundleAsset.browser_download_url]: () => new Response(new Uint8Array(packed.archive)),
+  })
+  const { updater, tempDir } = await updaterFor(fetch, {
+    version: '0.3.0',
+    shellVersion: '0.3.0',
+    bundleRoot,
+    publicKeyPem,
+    relaunch,
+    beforeInstall: async () => {
+      const sub = (await readdir(tempDir))[0]!
+      await writeFile(join(tempDir, sub, BUNDLE_ASSET_NAME), 'tampered')
+    },
+  })
+  await expect(updater.installHostUpdate()).rejects.toThrow('SHA-512')
+  expect(relaunch).not.toHaveBeenCalled()
+  expect(readBundleStateSync(bundleRoot)).toEqual({})
   expect(await readdir(tempDir)).toEqual([])
 })

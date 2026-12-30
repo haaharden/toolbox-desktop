@@ -11,13 +11,31 @@ export interface CloudFiles {
   check(): void
 }
 
+export interface LaunchRuntime {
+  dist: string
+  shellDist: string
+  appVersion: string
+  shellVersion: string
+  shellAbi: number
+  bundleRoot: string
+  bundleSource: 'builtin' | 'hot'
+  allowedRendererFiles?: ReadonlySet<string>
+  bootstrapped?: boolean
+  onHealthy?: () => void
+  requestRelaunch?: () => void
+}
+
 export interface HostUpdateInfo {
   currentVersion: string
+  shellVersion?: string
+  bundleSource?: 'builtin' | 'hot'
+  updateMode?: 'bundle' | 'installer'
+  fallbackReason?: string
   received?: number
   total?: number
   speedBps?: number
   etaSeconds?: number
-  phase?: 'verify' | 'backup' | 'launch'
+  phase?: 'verify' | 'extract' | 'backup' | 'launch'
   latestVersion?: string
   isNewer: boolean
   notes?: string

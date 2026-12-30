@@ -20,12 +20,13 @@ const blobPathRe = /^blobs\/(b-[a-f0-9]{64})$/
 
 export type BlobReader = (key: string) => Promise<{ mime: string; bytes: Uint8Array } | null>
 
-export function installProtocols(renderer: string, readBlob?: BlobReader) {
+export function installProtocols(renderer: string, readBlob?: BlobReader, allowedRendererFiles?: ReadonlySet<string>) {
   protocol.handle('toolbox', async request => {
     const url = new URL(request.url)
     const name = url.pathname.slice(1)
     if (request.method === 'GET' && url.host === 'host' && !url.username && !url.password) {
-      if (/^(?:index\.html|[a-z0-9_-]+\.(?:js|css|woff2|svg))$/i.test(name)) {
+      if (/^(?:index\.html|[a-z0-9_-]+\.(?:js|css|woff2|svg))$/i.test(name) &&
+          (!allowedRendererFiles || allowedRendererFiles.has(name))) {
         try {
           const bytes = await readFile(join(renderer, name))
           const ext = name.split('.').at(-1)!.toLowerCase()

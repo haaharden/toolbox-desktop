@@ -18,12 +18,14 @@ function classify(path) {
   if (path.startsWith('workspace-v2-src/editor/')) return 'editorSrc'
   if (path.startsWith('apps/host/src/')) {
     const file = path.slice('apps/host/src/'.length)
+    if (file === 'main/index.ts') return 'bootstrap'
     if (file.startsWith('main/')) return 'hostMain'
     if (file === 'workspacePreload.ts') return 'preload'
   }
 }
 
 const allowed = {
+  bootstrap: ['bootstrap', 'hostMain'],
   preload: ['preload'],
   workspaceModel: [],
   editorSrc: ['editorSrc'],
@@ -31,13 +33,13 @@ const allowed = {
 }
 
 function banned(layer, spec) {
-  if (spec.startsWith('node:') || isBuiltin(spec)) return !['hostMain', 'preload'].includes(layer)
-  if (/^electron(\/|$)/.test(spec)) return !['hostMain', 'preload'].includes(layer)
+  if (spec.startsWith('node:') || isBuiltin(spec)) return !['bootstrap', 'hostMain', 'preload'].includes(layer)
+  if (/^electron(\/|$)/.test(spec)) return !['bootstrap', 'hostMain', 'preload'].includes(layer)
   if (/^(react|react-dom)(\/|$)/.test(spec)) return true
   return false
 }
 
-function imports(file) {
+function imports(file, layer) {
   const source = ts.createSourceFile(file, readFileSync(resolve(root, file), 'utf8'), ts.ScriptTarget.Latest)
   const specs = new Set()
   function visit(node) {
@@ -48,7 +50,9 @@ function imports(file) {
     else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
       (ts.isIdentifier(node.expression) && node.expression.text === 'require'))) arg = node.arguments[0]
     if (arg && ts.isStringLiteralLike(arg)) specs.add(arg.text)
-    else if (arg) violations.push(`[nonliteral] ${file} -> ${arg.getText(source)}`)
+    else if (arg && !(layer === 'bootstrap' && node.expression?.kind === ts.SyntaxKind.ImportKeyword)) {
+      violations.push(`[nonliteral] ${file} -> ${arg.getText(source)}`)
+    }
     ts.forEachChild(node, visit)
   }
   visit(source)
@@ -91,7 +95,7 @@ for (const file of files) {
   const layer = classify(file)
   if (!layer) violations.push(`[unclassified] ${file}`)
   const absolute = resolve(root, file)
-  for (const spec of imports(file)) {
+  for (const spec of imports(file, layer)) {
     const { resolvedModule } = ts.resolveModuleName(spec, absolute, options, ts.sys, cache)
     const resolved = resolvedModule && relative(root, resolvedModule.resolvedFileName).replaceAll('\\', '/')
     const target = resolved && paths.get(canonical(resolved))

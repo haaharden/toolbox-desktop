@@ -1,6 +1,7 @@
 import { NodeSelection } from '@tiptap/pm/state'
 import type { Editor } from '@tiptap/core'
 import { urlOf } from '../sanitize'
+import { HIGHLIGHT_COLORS, TEXT_COLORS } from './richFormat'
 
 export interface BubbleAndLinkOptions {
   onReadLink?: (url: string) => void
@@ -15,12 +16,16 @@ export interface BubbleAndLinkHandle {
   destroy: () => void
 }
 
-const HIGHLIGHT_SWATCHES: Array<{ id: string; label: string }> = [
-  { id: 'yellow', label: '暖黄' },
-  { id: 'green', label: '苔绿' },
-  { id: 'blue', label: '雾蓝' },
-  { id: 'pink', label: '珊瑚' },
-  { id: 'purple', label: '柔紫' },
+const TURN_INTO_ITEMS: Array<{ value: string; label: string }> = [
+  { value: 'p', label: '正文' },
+  { value: 'h1', label: '标题 1' },
+  { value: 'h2', label: '标题 2' },
+  { value: 'h3', label: '标题 3' },
+  { value: 'bullet', label: '无序列表' },
+  { value: 'ordered', label: '有序列表' },
+  { value: 'task', label: '任务清单' },
+  { value: 'quote', label: '引用' },
+  { value: 'code', label: '代码块' },
 ]
 
 export function attachBubbleAndLinkUI(
@@ -45,6 +50,27 @@ export function attachBubbleAndLinkUI(
 
   root.append(bubble, colorTray, linkPop)
 
+  const turnSelect = document.createElement('select')
+  turnSelect.className = 'te-bubble-select'
+  turnSelect.setAttribute('aria-label', '转换段落类型')
+  turnSelect.title = '转换段落类型'
+  for (const item of TURN_INTO_ITEMS) turnSelect.add(new Option(item.label, item.value))
+  turnSelect.onmousedown = e => e.stopPropagation()
+  turnSelect.onchange = () => {
+    const val = turnSelect.value
+    const chain = editor.chain().focus()
+    if (val === 'p') chain.setParagraph().run()
+    else if (val === 'h1') chain.setHeading({ level: 1 }).run()
+    else if (val === 'h2') chain.setHeading({ level: 2 }).run()
+    else if (val === 'h3') chain.setHeading({ level: 3 }).run()
+    else if (val === 'bullet') chain.toggleBulletList().run()
+    else if (val === 'ordered') chain.toggleOrderedList().run()
+    else if (val === 'task') chain.toggleTaskList().run()
+    else if (val === 'quote') chain.toggleBlockquote().run()
+    else if (val === 'code') chain.toggleCodeBlock().run()
+    update()
+  }
+
   const mkBtn = (label: string, title: string, cmd: () => void, id?: string) => {
     const b = document.createElement('button')
     b.type = 'button'
@@ -65,8 +91,48 @@ export function attachBubbleAndLinkUI(
     return b
   }
 
-  // Build color swatch popover
-  for (const sw of HIGHLIGHT_SWATCHES) {
+  // Dual-row color tray: Text color + Background highlight
+  const textLabel = document.createElement('div')
+  textLabel.className = 'te-tray-label'
+  textLabel.textContent = '文字颜色'
+  const textRow = document.createElement('div')
+  textRow.className = 'te-tray-row'
+  const clearText = document.createElement('button')
+  clearText.type = 'button'
+  clearText.className = 'te-text-swatch te-swatch-clear'
+  clearText.textContent = 'A'
+  clearText.title = '默认文字颜色'
+  clearText.onmousedown = e => e.preventDefault()
+  clearText.onclick = e => {
+    e.stopPropagation()
+    editor.chain().focus().unsetTextColor().run()
+    colorTray.hidden = true
+    update()
+  }
+  textRow.append(clearText)
+  for (const tc of TEXT_COLORS) {
+    const dot = document.createElement('button')
+    dot.type = 'button'
+    dot.className = 'te-text-swatch'
+    dot.dataset.textSwatch = tc.id
+    dot.textContent = 'A'
+    dot.title = '文字：' + tc.label
+    dot.onmousedown = e => e.preventDefault()
+    dot.onclick = e => {
+      e.stopPropagation()
+      editor.chain().focus().setTextColor(tc.id).run()
+      colorTray.hidden = true
+      update()
+    }
+    textRow.append(dot)
+  }
+
+  const hlLabel = document.createElement('div')
+  hlLabel.className = 'te-tray-label'
+  hlLabel.textContent = '背景高亮'
+  const hlRow = document.createElement('div')
+  hlRow.className = 'te-tray-row'
+  for (const sw of HIGHLIGHT_COLORS) {
     const dot = document.createElement('button')
     dot.type = 'button'
     dot.className = 'te-swatch'
@@ -79,7 +145,7 @@ export function attachBubbleAndLinkUI(
       colorTray.hidden = true
       update()
     }
-    colorTray.append(dot)
+    hlRow.append(dot)
   }
   const clearHl = document.createElement('button')
   clearHl.type = 'button'
@@ -93,20 +159,31 @@ export function attachBubbleAndLinkUI(
     colorTray.hidden = true
     update()
   }
-  colorTray.append(clearHl)
+  hlRow.append(clearHl)
+  colorTray.append(textLabel, textRow, hlLabel, hlRow)
+
+  const sep = () => {
+    const el = document.createElement('i')
+    el.className = 'te-bubble-sep'
+    return el
+  }
 
   bubble.append(
+    turnSelect,
+    sep(),
     mkBtn('B', '加粗 (Ctrl+B)', () => editor.chain().focus().toggleBold().run(), 'bold'),
     mkBtn('I', '斜体 (Ctrl+I)', () => editor.chain().focus().toggleItalic().run(), 'italic'),
     mkBtn('U', '下划线 (Ctrl+U)', () => editor.chain().focus().toggleUnderline().run(), 'underline'),
-    mkBtn('S', '删除线', () => editor.chain().focus().toggleStrike().run(), 'strike'),
-    mkBtn('</>', '行内代码', () => editor.chain().focus().toggleCode().run(), 'code'),
-    mkBtn('高亮', '选择高亮颜色', () => {
+    mkBtn('S', '删除线 (Ctrl+Shift+X)', () => editor.chain().focus().toggleStrike().run(), 'strike'),
+    mkBtn('</>', '行内代码 (Ctrl+E)', () => editor.chain().focus().toggleCode().run(), 'code'),
+    mkBtn('A', '文字颜色与高亮', () => {
       colorTray.hidden = !colorTray.hidden
       if (!colorTray.hidden) {
         const bRect = bubble.getBoundingClientRect()
         const rRect = root.getBoundingClientRect()
-        colorTray.style.left = `${Math.max(0, bRect.left - rRect.left + 80)}px`
+        const trayW = colorTray.offsetWidth || 220
+        const left = Math.max(0, Math.min(bRect.left - rRect.left + 120, root.clientWidth - trayW))
+        colorTray.style.left = `${left}px`
         colorTray.style.top = `${bRect.bottom - rRect.top + 5}px`
       }
     }, 'highlight'),
@@ -118,6 +195,7 @@ export function attachBubbleAndLinkUI(
 
   if (opts.onCreateTodo) {
     bubble.append(
+      sep(),
       mkBtn('＋待办', '把选中文字转为 Toolbox 待办', () => {
         const { from, to } = editor.state.selection
         const selected = editor.state.doc.textBetween(from, to, ' ').trim()
@@ -128,7 +206,7 @@ export function attachBubbleAndLinkUI(
   }
 
   bubble.append(
-    mkBtn('清除', '清除行内格式', () => {
+    mkBtn('清除', '清除行内格式 (Ctrl+\\)', () => {
       colorTray.hidden = true
       editor.chain().focus().unsetAllMarks().run()
     }, 'clear'),
@@ -159,12 +237,28 @@ export function attachBubbleAndLinkUI(
       return
     }
 
+    turnSelect.value = editor.isActive('heading', { level: 1 })
+      ? 'h1'
+      : editor.isActive('heading', { level: 2 })
+        ? 'h2'
+        : editor.isActive('heading', { level: 3 })
+          ? 'h3'
+          : editor.isActive('taskList')
+            ? 'task'
+            : editor.isActive('bulletList')
+              ? 'bullet'
+              : editor.isActive('orderedList')
+                ? 'ordered'
+                : editor.isActive('blockquote')
+                  ? 'quote'
+                  : 'p'
+
     bubble.querySelector('[data-bubble="bold"]')?.classList.toggle('on', editor.isActive('bold'))
     bubble.querySelector('[data-bubble="italic"]')?.classList.toggle('on', editor.isActive('italic'))
     bubble.querySelector('[data-bubble="underline"]')?.classList.toggle('on', editor.isActive('underline'))
     bubble.querySelector('[data-bubble="strike"]')?.classList.toggle('on', editor.isActive('strike'))
     bubble.querySelector('[data-bubble="code"]')?.classList.toggle('on', editor.isActive('code'))
-    bubble.querySelector('[data-bubble="highlight"]')?.classList.toggle('on', editor.isActive('highlight'))
+    bubble.querySelector('[data-bubble="highlight"]')?.classList.toggle('on', editor.isActive('highlight') || editor.isActive('textColor'))
     bubble.querySelector('[data-bubble="link"]')?.classList.toggle('on', editor.isActive('link'))
 
     bubble.hidden = false
@@ -172,7 +266,7 @@ export function attachBubbleAndLinkUI(
     const end = editor.view.coordsAtPos(selection.to)
     const rootRect = root.getBoundingClientRect()
     const midX = (start.left + end.right) / 2 - rootRect.left
-    const bw = bubble.offsetWidth || 300
+    const bw = bubble.offsetWidth || 360
     const left = Math.max(0, Math.min(midX - bw / 2, rootRect.width - bw))
     const top = Math.max(4, Math.min(start.top, end.top) - rootRect.top - (bubble.offsetHeight || 36) - 8)
     bubble.style.left = `${left}px`

@@ -1,18 +1,28 @@
 import { createServer } from 'node:http'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import project from './google-project.json'
 import { NeedsLogin } from './drive'
 
+let googleClientDir: string | undefined
+export function configureGoogleClientDir(dir: string) {
+  googleClientDir = dir
+}
+
 async function clientParameter(): Promise<string> {
-  try {
-    const file = new URL('./google-client.json', import.meta.url)
-    const client = JSON.parse(await readFile(file, 'utf8'))
-    if (client.id === project.desktop && typeof client.parameter === 'string' && client.parameter) {
-      return client.parameter
+  const candidates: Array<string | URL> = []
+  if (googleClientDir) candidates.push(join(googleClientDir, 'google-client.json'))
+  candidates.push(new URL('./google-client.json', import.meta.url))
+  for (const file of candidates) {
+    try {
+      const client = JSON.parse(await readFile(file, 'utf8'))
+      if (client.id === project.desktop && typeof client.parameter === 'string' && client.parameter) {
+        return client.parameter
+      }
+    } catch {
+      // Try next candidate; offline use remains available without a publisher client.
     }
-  } catch {
-    // Offline use remains available without a publisher client.
   }
   throw Error('此构建缺少 Google 客户端配置，请使用正式安装包')
 }
