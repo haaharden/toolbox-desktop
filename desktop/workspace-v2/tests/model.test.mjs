@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 import '../model.js'
 const M=globalThis.ToolboxModel
 const base={created:1,updated:1,deleted:false,order:1}
@@ -24,6 +25,23 @@ test('isolates scopes, migration details and local-only data',()=>{
   assert.deepEqual(M.project(db,'notes'),{schema:2,scope:'notes',folders:[],notes:[]})
   assert.deepEqual(M.project(db,'todos').todos.map(t=>t.text),['打样'])
   assert.throws(()=>receive(db,sample()),/同源/)
+})
+test('saved Android photos compare equal to compact cloud revisions without spurious history',async()=>{
+  const a=sample(),b=sample()
+  const data='data:image/png;base64,'+'QUJD'.repeat(5000)
+  const ref='toolbox-local-blob://b-'+createHash('sha256').update(data).digest('hex')
+  for(const [db,image] of [[a,data],[b,ref]]) {
+    db.notes[0].html='<img src="'+image+'"><img src="data:image/png;base64,AQID">'
+    db.notes[0].attachments=[{name:'image',data:image}]
+  }
+  const saved={...a,notes:await M.compactSavedNotes(a.notes)}
+  const merged=receive(saved,b)
+  assert.equal(a.notes[0].attachments[0].data,data)
+  assert.equal(merged.notes[0].history.length,0)
+  assert.deepEqual(merged.notes[0].attachments,[{name:'image',data:ref}])
+  assert.ok(M.matchesRemote(M.project(merged,'notes'),[M.project(b,'notes')]))
+  b.notes[0].attachments[0].data=ref+'/extra'
+  assert.throws(()=>M.project(b,'notes'))
 })
 test('out-of-order offline forks keep both texts and converge after another sync',()=>{
   const a=sample(),b=sample()
