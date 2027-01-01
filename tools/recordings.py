@@ -56,6 +56,10 @@ def classify(entry, lines):
         if not text or not 0 <= offset < entry['durationMs']:
             continue
         tags = [tag for tag, pattern in RULES.items() if re.search(pattern, text)]
+        # A refusal is worth reviewing but must not be tagged as a promise.
+        if '承诺' in tags and re.search(r'(?:[没沒]有?|未|不|拒绝)(?:明确|正式|予以|得到|被|敢|能)?'
+                                     r'(?:答应|保证|同意|确认|批准|承诺)', text):
+            tags[tags.index('承诺')] = '待核实'
         if any(abs(t-offset) < 20000 for t in marks):
             tags.insert(0, '标记')
         results.append({'offsetMs': offset, 'text': text, 'tags': tags})

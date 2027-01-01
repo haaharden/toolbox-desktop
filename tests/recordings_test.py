@@ -23,6 +23,13 @@ class RecordingTest(unittest.TestCase):
         self.assertEqual(matches[0]['tags'],['标记','任务','日期','承诺','变更','金额'])
         self.assertFalse(matches[1]['tags'])
 
+    def test_negated_commitment_stays_a_candidate(self):
+        e = dict(startMs=0, durationMs=10000, events=[])
+        for text in ['没有同意承担延期责任', '付款尚未批准', '負款還沒有批准', '不同意']:
+            tags = recordings.classify(e, [dict(offsetMs=1, text=text)])[0]['tags']
+            self.assertIn('待核实', tags)
+            self.assertNotIn('承诺', tags)
+
     def test_signed_package_and_incremental_handoff(self):
         pair = ec.generate_private_key(ec.SECP256R1())
         pub = pair.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)
