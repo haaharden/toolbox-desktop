@@ -19,7 +19,7 @@
 ## Windows 与 Dot
 
 1. 下载或手动导出 ZIP。点 Windows 的 Toolbox 旁声波，直接多选 ZIP，不必解压。逐段核验音频与签名再播放。不在工作区复制录音。可按日期和时间筛选。
-2. 可选：使用 `tools/recordings.py`（Python 3.11+，`cryptography`），读取本地 ZIP 或仅存放该类 ZIP 的目录。设置 `--model` 才转写，需要另行安装 `faster-whisper` 并提供本地 CTranslate2 模型目录，不自动下载。示例：
+2. 可选：使用 `tools/recordings.py`（Python 3.11+，`cryptography`），读取本地 ZIP 或仅存放该类 ZIP 的目录。设置 `--model` 才转写，需要另行安装 `faster-whisper` 并提供本地 CTranslate2 模型目录，不自动下载。建议在独立的 Python 3.12 环境运行 `python -m pip install -r tools/requirements-recordings.txt`。已验证的组合固定了 PyAV 版本；PyAV 19.2 与 faster-whisper 1.2.1 的 `metadata_errors` 参数不兼容。标签仅供筛选，不代表事实或承诺，需核对原声。示例：
 
    ```powershell
    python tools/recordings.py D:\Archive --out D:\PrivateReview --model D:\Models\whisper --incremental --limit 20

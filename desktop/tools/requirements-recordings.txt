@@ -1,0 +1,5 @@
+# Optional offline transcription for tools/recordings.py (Python 3.12).
+cryptography>=42
+faster-whisper==1.2.1
+# Newer PyAV versions may reject the metadata_errors option used by 1.2.1.
+av==16.1.0
