@@ -183,6 +183,34 @@ async function exercise() {
   check($('.te-ctx-menu').hidden, 'Escape closes editor context menu')
   await click('[data-wb=splitRight]')
   await until(()=>all('.wb-pane').length===2,'horizontal split created')
+  // Verify split-pane chrome and typography stay perfectly aligned across focus & file switches
+  const measureSplit=()=>{
+    const [p0,p1]=all('.wb-pane')
+    const t0=p0.querySelector('.wb-trail').getBoundingClientRect()
+    const t1=p1.querySelector('.wb-trail').getBoundingClientRect()
+    const b0=p0.querySelector('.wb-toolbar-slot').getBoundingClientRect()
+    const b1=p1.querySelector('.wb-toolbar-slot').getBoundingClientRect()
+    const h0=getComputedStyle(p0.querySelector('.wb-title')).fontSize
+    const h1=getComputedStyle(p1.querySelector('.wb-title')).fontSize
+    const m0=getComputedStyle(p0.querySelector('.wb-meta')).marginBottom
+    const m1=getComputedStyle(p1.querySelector('.wb-meta')).marginBottom
+    return {t0,t1,b0,b1,h0,h1,m0,m1}
+  }
+  const splitBefore=measureSplit()
+  check(Math.abs(splitBefore.t0.height-splitBefore.t1.height)<0.5,'split trail heights match before focus switch')
+  check(Math.abs(splitBefore.b0.top-splitBefore.b1.top)<0.5,'split toolbar tops match before focus switch')
+  check(splitBefore.h0===splitBefore.h1 && splitBefore.m0===splitBefore.m1,'split title & meta styles match before focus switch')
+  // Focus left pane and switch file inside it, then refocus right pane
+  all('.wb-pane')[0].dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))
+  await sleep(25)
+  await click(open('新名字'))
+  await sleep(30)
+  const splitAfterLeft=measureSplit()
+  check(Math.abs(splitAfterLeft.t0.height-splitAfterLeft.t1.height)<0.5 && Math.abs(splitAfterLeft.t0.height-splitBefore.t0.height)<0.5,'split trail heights stay identical after switching file in left pane')
+  check(Math.abs(splitAfterLeft.b0.top-splitAfterLeft.b1.top)<0.5 && Math.abs(splitAfterLeft.b0.top-splitBefore.b0.top)<0.5,'split toolbar tops stay identical after switching file in left pane')
+  check(splitAfterLeft.h0===splitAfterLeft.h1 && splitAfterLeft.m0===splitAfterLeft.m1,'split title & meta styles stay identical after focus switch')
+  all('.wb-pane')[1].dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))
+  await sleep(25)
   await click('[data-dock-tab=todos]')
   await until(()=>!$('#right-dock').classList.contains('collapsed') && !!$('#rd-todos-wrap'),'todos dock active')
   input('#rd-todos-wrap input','从笔记侧栏新建待办')
