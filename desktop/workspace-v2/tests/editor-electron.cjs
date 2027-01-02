@@ -253,9 +253,27 @@ async function exercise() {
   // Verify idempotent HTML roundtrip across remount (no drift, no orphan bullets, no data-id leakage)
   const persistedHtml = legacyListImg.getHTML()
   assert(!persistedHtml.includes('data-id=') && !persistedHtml.includes('bn-block'), 'persisted HTML stays clean without BlockNote internals: ' + persistedHtml)
-  // Right-click on image opens image context menu with lightbox preview & delete
   const legImg = legacyListImg.element.querySelector('[data-content-type="image"] img')
-  legImg.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }))
+  // Verify nested indent guide vertical line is disabled & empty bullet has no '列表' placeholder
+  const nestedOuter = legacyListImg.element.querySelector('.bn-block-group .bn-block-group .bn-block-outer')
+  assert(Boolean(nestedOuter), 'nested block outer exists')
+  const nestedGuideStyle = getComputedStyle(nestedOuter, '::before')
+  assert(nestedGuideStyle.display === 'none' || nestedGuideStyle.borderInlineStartWidth === '0px', 'no vertical indent guide line on nested blocks: display=' + nestedGuideStyle.display + ' border=' + nestedGuideStyle.borderInlineStartWidth)
+  // Verify image is directly draggable in edit mode, populates blocknote/html drag payload, and is non-draggable in read-only mode
+  assert(legImg.draggable === true, 'image is directly draggable in edit mode')
+  const imgDragDt = new DataTransfer()
+  legImg.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: imgDragDt }))
+  assert(imgDragDt.getData('blocknote/html').includes('image'), 'dragging image directly populates BlockNote block drag payload')
+  legImg.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true }))
+  legacyListImg.setEditable(false)
+  await next()
+  assert(legacyListImg.element.querySelector('[data-content-type="image"] img').draggable === false, 'image is not draggable in read-only mode')
+  legacyListImg.setEditable(true)
+  await next()
+  const liveLegImg = legacyListImg.element.querySelector('[data-content-type="image"] img')
+  assert(liveLegImg.draggable === true, 'image draggability restored in edit mode')
+  // Right-click on image opens image context menu with lightbox preview & delete
+  liveLegImg.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }))
   await next()
   const imgCtx = document.querySelector('.te-ctx-menu')
   assert(imgCtx && !imgCtx.hidden && imgCtx.textContent.includes('放大预览') && imgCtx.textContent.includes('删除图片'), 'image right-click context menu')
@@ -263,7 +281,7 @@ async function exercise() {
   await next()
   assert(imgCtx.hidden, 'Escape closes context menu')
   // Double-click image opens fullscreen lightbox
-  legImg.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
+  liveLegImg.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
   await next()
   assert(Boolean(document.querySelector('.te-lightbox')), 'double-click opens image lightbox')
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))

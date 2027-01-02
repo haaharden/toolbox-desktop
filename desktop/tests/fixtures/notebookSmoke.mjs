@@ -200,15 +200,30 @@ async function exercise() {
   check(Math.abs(splitBefore.t0.height-splitBefore.t1.height)<0.5,'split trail heights match before focus switch')
   check(Math.abs(splitBefore.b0.top-splitBefore.b1.top)<0.5,'split toolbar tops match before focus switch')
   check(splitBefore.h0===splitBefore.h1 && splitBefore.m0===splitBefore.m1,'split title & meta styles match before focus switch')
-  // Focus left pane and switch file inside it, then refocus right pane
+  // Focus left pane and switch file inside it to a different edit-mode note, then verify alignment & persistence
+  const initialSplitTitle = all('.wb-pane')[1].querySelector('.wb-title')?.value
+  const otherTitle = initialSplitTitle === '旧稿' ? '新名字' : '旧稿'
   all('.wb-pane')[0].dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))
   await sleep(25)
-  await click(open('新名字'))
+  await click(open(otherTitle))
   await sleep(30)
   const splitAfterLeft=measureSplit()
   check(Math.abs(splitAfterLeft.t0.height-splitAfterLeft.t1.height)<0.5 && Math.abs(splitAfterLeft.t0.height-splitBefore.t0.height)<0.5,'split trail heights stay identical after switching file in left pane')
   check(Math.abs(splitAfterLeft.b0.top-splitAfterLeft.b1.top)<0.5 && Math.abs(splitAfterLeft.b0.top-splitBefore.b0.top)<0.5,'split toolbar tops stay identical after switching file in left pane')
   check(splitAfterLeft.h0===splitAfterLeft.h1 && splitAfterLeft.m0===splitAfterLeft.m1,'split title & meta styles stay identical after focus switch')
+  // Verify focus change persists activeGroupId and distinct split files stay intact in library.json
+  all('.wb-pane')[1].dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))
+  await sleep(25)
+  all('.wb-pane')[0].dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))
+  await sleep(350)
+  await until(async()=>{
+    const db=await load()
+    const wb=db.prefs?.workbench
+    if(!wb?.layout || wb.layout.type!=='split' || wb.layout.children.length!==2) return false
+    const leftId=wb.layout.children[0].tabs[0]?.noteId
+    const rightId=wb.layout.children[1].tabs[0]?.noteId
+    return leftId && rightId && leftId!==rightId && wb.activeGroupId===wb.layout.children[0].id
+  },'split focus activeGroupId and distinct files persisted')
   all('.wb-pane')[1].dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))
   await sleep(25)
   await click('[data-dock-tab=todos]')

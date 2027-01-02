@@ -1,6 +1,7 @@
 import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { BlockNoteEditor } from '@blocknote/core'
+import { SideMenuExtension } from '@blocknote/core/extensions'
 import { zh } from '@blocknote/core/locales'
 import { Extension } from '@tiptap/core'
 import { Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state'
@@ -195,8 +196,8 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
   const buttons = new Map<string, HTMLButtonElement>()
   const format = el('select', 'te-format')
   const owner = new AbortController()
-  const listen = (node: EventTarget, type: string, fn: EventListenerOrEventListenerObject) =>
-    node.addEventListener(type, fn, { signal: owner.signal })
+  const listen = (node: EventTarget, type: string, fn: EventListenerOrEventListenerObject, capture = false) =>
+    node.addEventListener(type, fn, { signal: owner.signal, capture })
 
   let composing = false
   let pastePlainNext = false
@@ -624,6 +625,8 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     }
   }
 
+  let directImageDragging = false
+
   const KeyboardBridge = Extension.create({
     name: 'toolboxKeyboardBridge',
     addProseMirrorPlugins() {
@@ -631,6 +634,16 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
         new Plugin({
           key: new PluginKey('toolboxKeyboardPlugin'),
           props: {
+            handleDOMEvents: {
+              dragstart: (_view, event) => {
+                // Keep ProseMirror's default dragstart from overwriting BlockNote's
+                // blocknote/html drag payload when dragging an image directly.
+                if (directImageDragging || event.dataTransfer?.types.includes('blocknote/html')) {
+                  return true
+                }
+                return false
+              },
+            },
             handleKeyDown: (view, event) => {
               if (event.key === 'Escape' && (!colorPop.hidden || !alignPop.hidden)) {
                 event.preventDefault()
@@ -739,6 +752,9 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       ...zh.placeholders,
       default: placeholder,
       emptyDocument: placeholder,
+      bulletListItem: '',
+      numberedListItem: '',
+      checkListItem: '',
     },
   }
 
@@ -750,6 +766,10 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     dictionary,
     tabBehavior: 'prefer-indent',
     trailingBlock: true,
+    sideMenu: {
+      hoverMargin: 64,
+      dropMargin: 250,
+    },
     tables: {
       splitCells: true,
       cellBackgroundColor: true,
@@ -857,6 +877,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
           editor={bnEditor}
           editable={currentEditable}
           onChange={() => {
+            syncImageDraggability()
             scheduleUpdate()
             scheduleChange()
           }}
@@ -888,6 +909,15 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
   }
 
   const body = (bnEditor.domElement || surface.querySelector('.te-body') || surface) as HTMLElement
+
+  function syncImageDraggability() {
+    const canDrag = currentEditable
+    body.querySelectorAll<HTMLImageElement>('[data-content-type="image"] img.bn-visual-media').forEach(img => {
+      if (img.draggable !== canDrag) img.draggable = canDrag
+    })
+  }
+
+  syncImageDraggability()
 
   const contextMenu = attachBlockNoteContextMenu(root, () => bnEditor, {
     onReadLink,
@@ -1358,6 +1388,51 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
 
   listen(body, 'auxclick', event => event.preventDefault())
 
+  // Enable direct dragging on image elements via BlockNote's native block drag pipeline.
+  listen(
+    body,
+    'pointerdown',
+    event => {
+      if (!currentEditable) return
+      const target = event.target as HTMLElement | null
+      if (!target || target.closest('.bn-resize-handle')) return
+      const img = target.closest<HTMLImageElement>('[data-content-type="image"] img.bn-visual-media')
+      if (img && !img.draggable) img.draggable = true
+    },
+    true,
+  )
+
+  listen(
+    body,
+    'dragstart',
+    event => {
+      const drag = event as DragEvent
+      if (!bnEditor.isEditable) return
+      const target = drag.target as HTMLElement | null
+      if (!target || target.closest('.bn-resize-handle') || target.closest('.bn-file-caption')) return
+      const img = target.closest<HTMLImageElement>('[data-content-type="image"] img.bn-visual-media')
+      if (!img) return
+      const blockEl = img.closest<HTMLElement>('.bn-block[data-id], .bn-block-outer[data-id]')
+      const blockId = blockEl?.getAttribute('data-id')
+      if (!blockId) return
+      const sideMenuExt = bnEditor.getExtension(SideMenuExtension)
+      if (!sideMenuExt) return
+      directImageDragging = true
+      sideMenuExt.blockDragStart(drag, blockId)
+    },
+    true,
+  )
+
+  const finishDirectImageDrag = () => {
+    if (!directImageDragging) return
+    directImageDragging = false
+    bnEditor.getExtension(SideMenuExtension)?.blockDragEnd()
+    syncImageDraggability()
+    scheduleChange()
+  }
+  listen(body, 'dragend', finishDirectImageDrag)
+  listen(window, 'dragend', finishDirectImageDrag)
+
   // Drag-drop local image files from OS directly onto editor
   listen(body, 'drop', event => {
     const drag = event as DragEvent
@@ -1422,6 +1497,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     try {
       last = cleaned
       bnEditor.replaceBlocks(bnEditor.document, htmlToBlocks(cleaned) as any)
+      syncImageDraggability()
       resume(prevSel, false)
       emitHeadings()
     } finally {
@@ -1434,6 +1510,10 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     bnEditor.isEditable = currentEditable
     syncToolbarHostVisibility(currentEditable)
     renderReactView()
+    syncImageDraggability()
+    queueMicrotask(() => {
+      if (active()) syncImageDraggability()
+    })
     if (!currentEditable) {
       closeToolPopovers()
       contextMenu.hide()
@@ -1543,6 +1623,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       suppressChange = true
       try {
         bnEditor.prosemirrorView.updateState(state)
+        syncImageDraggability()
         last = getHTML()
         emitHeadings()
         scheduleUpdate()
