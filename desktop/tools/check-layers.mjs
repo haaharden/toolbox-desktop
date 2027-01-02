@@ -35,7 +35,7 @@ const allowed = {
 function banned(layer, spec) {
   if (spec.startsWith('node:') || isBuiltin(spec)) return !['bootstrap', 'hostMain', 'preload'].includes(layer)
   if (/^electron(\/|$)/.test(spec)) return !['bootstrap', 'hostMain', 'preload'].includes(layer)
-  if (/^(react|react-dom)(\/|$)/.test(spec)) return true
+  if (/^(react|react-dom)(\/|$)/.test(spec)) return layer !== 'editorSrc'
   return false
 }
 
@@ -86,7 +86,7 @@ function checkCycles(graph) {
   for (const file of graph.keys()) if (!index.has(file)) visit(file)
 }
 
-const files = globSync(['apps/*/src/**/*.{ts,tsx,mts,cts,mjs,cjs,js,jsx}', 'workspace-v2-src/**/*.ts', 'workspace-v2/model.js'], { cwd: root })
+const files = globSync(['apps/*/src/**/*.{ts,tsx,mts,cts,mjs,cjs,js,jsx}', 'workspace-v2-src/**/*.{ts,tsx}', 'workspace-v2/model.js'], { cwd: root })
   .map(path => path.replaceAll('\\', '/')).sort()
 if (!files.length) throw Error('No production sources found')
 const paths = new Map(files.map(file => [canonical(file), file]))

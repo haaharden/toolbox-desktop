@@ -1,115 +1,18 @@
-import { Editor, Extension, InputRule } from '@tiptap/core'
-import StarterKit from '@tiptap/starter-kit'
-import Underline from '@tiptap/extension-underline'
-import Highlight from '@tiptap/extension-highlight'
-import Link from '@tiptap/extension-link'
-import Table from '@tiptap/extension-table'
-import TableRow from '@tiptap/extension-table-row'
-import TableHeader from '@tiptap/extension-table-header'
-import TableCell from '@tiptap/extension-table-cell'
-import TaskList from '@tiptap/extension-task-list'
-import TaskItem from '@tiptap/extension-task-item'
-import Placeholder from '@tiptap/extension-placeholder'
-import { EditorState, NodeSelection, TextSelection } from '@tiptap/pm/state'
-import { Plugin, PluginKey } from '@tiptap/pm/state'
-import type { Node as PMNode } from '@tiptap/pm/model'
+import { flushSync } from 'react-dom'
+import { createRoot, type Root } from 'react-dom/client'
+import { BlockNoteEditor } from '@blocknote/core'
+import { zh } from '@blocknote/core/locales'
+import { Extension } from '@tiptap/core'
+import { Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state'
 
 import { blobPoolStats, dehydrateHtml, hydrateHtml, readFileAsDataUri, toBlobUrl, toDataUri } from './blobPool'
-import { clean, escapeHtml, exportHTML, fromMarkdown, liftOrphanListFigures, markdown, matches, serialize, text, urlOf } from './sanitize'
-import { FigureImage, openGlobalLightbox } from './extensions/figureImage'
-import { Callout } from './extensions/callout'
-import { CodeBlockEnhanced } from './extensions/codeBlock'
-import { HeadingFold, setFoldAll, unfoldForPos } from './extensions/headingFold'
-import { TrailingNode } from './extensions/trailingNode'
-import {
-  ChineseMarkdownRules,
-  HIGHLIGHT_COLORS,
-  indentCurrent,
-  looksLikeMarkdown,
-  moveCurrentBlock,
-  outdentCurrent,
-  SubscriptMark,
-  SuperscriptMark,
-  TEXT_COLORS,
-  TextAlign,
-  TextColor,
-} from './extensions/richFormat'
-import {
-  TagNode,
-  WikiLink,
-  attachWikiLinkUI,
-  createWikiEscPlugin,
-  type NotePreviewData,
-  type NoteSearchItem,
-  type WikiLinkController,
-} from './extensions/wikiLinkAndTag'
-import { attachSlashCommand, type SlashController } from './extensions/slashCommand'
-import { attachBlockHandle } from './extensions/blockHandle'
-import { attachTableControls } from './extensions/tableControls'
-import { attachBubbleAndLinkUI } from './extensions/bubbleAndLink'
-import { attachContextMenu } from './extensions/contextMenu'
-
-const CustomHighlight = Highlight.extend({
-  addAttributes() {
-    return {
-      color: {
-        default: 'yellow',
-        parseHTML: element => {
-          const explicit = element.getAttribute('data-color')
-          if (explicit && ['yellow', 'green', 'blue', 'pink', 'purple'].includes(explicit)) return explicit
-          return 'yellow'
-        },
-        renderHTML: attributes => {
-          const c = attributes.color
-          if (!c || c === 'yellow') return {}
-          return { 'data-color': c }
-        },
-      },
-    }
-  },
-  addInputRules() {
-    return [
-      new InputRule({
-        find: /(?:^|\s)==([^=\n]+)==$/,
-        handler: ({ state, range, match }) => {
-          const content = match[1]
-          if (!content) return null
-          const full = match[0] || ''
-          const lead = full.startsWith(' ') || full.startsWith('\t') ? 1 : 0
-          const from = range.from + lead
-          const mark = this.type.create({ color: 'yellow' })
-          state.tr.replaceWith(from, range.to, state.schema.text(content, [mark]))
-        },
-      }),
-    ]
-  },
-}).configure({ multicolor: true })
-
-const CustomTableCell = TableCell.extend({
-  addAttributes() {
-    return {
-      ...this.parent?.(),
-      align: {
-        default: null,
-        parseHTML: el => el.getAttribute('data-align'),
-        renderHTML: attrs => (attrs.align ? { 'data-align': attrs.align } : {}),
-      },
-    }
-  },
-})
-
-const CustomTableHeader = TableHeader.extend({
-  addAttributes() {
-    return {
-      ...this.parent?.(),
-      align: {
-        default: null,
-        parseHTML: el => el.getAttribute('data-align'),
-        renderHTML: attrs => (attrs.align ? { 'data-align': attrs.align } : {}),
-      },
-    }
-  },
-})
+import { createToolboxInputRules, HIGHLIGHT_COLORS, looksLikeMarkdown, TEXT_COLORS } from './chineseRules'
+import { attachBlockNoteContextMenu } from './contextMenu'
+import { ToolboxBlockNoteView, type NotePreviewData, type NoteSearchItem } from './editorView'
+import { blocksToCleanHtml, htmlToBlocks, type CodecBlock } from './htmlCodec'
+import { openGlobalLightbox } from './lightbox'
+import { clean, escapeHtml, exportHTML, fromMarkdown, markdown, matches, serialize, text, urlOf } from './sanitize'
+import { toolboxSchema } from './schema'
 
 const icons: Record<string, string> = {
   bold: 'M6 4h8a4 4 0 0 1 0 8H6z M6 12h9a4 4 0 0 1 0 8H6z',
@@ -201,7 +104,7 @@ function iconSvg(id: string, strokeWidth?: string) {
 export interface HeadingInfo {
   level: number
   text: string
-  pos: number
+  id: string
   index: number
 }
 
@@ -227,17 +130,33 @@ export interface MountOptions {
   onToast?: (message: string) => void
 }
 
-function extractHeadings(doc: PMNode): HeadingInfo[] {
+function extractInlineText(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .map((item: any) => {
+      if (!item) return ''
+      if (item.type === 'text') return String(item.text || '')
+      if (item.type === 'link') return extractInlineText(item.content)
+      if (item.type === 'wikiLink') return String(item.props?.title || '')
+      if (item.type === 'tag') return '#' + String(item.props?.tag || '')
+      return ''
+    })
+    .join('')
+}
+
+function collectHeadings(editor: BlockNoteEditor<any, any, any>): HeadingInfo[] {
   const list: HeadingInfo[] = []
-  doc.descendants((node, pos) => {
-    if (node.type.name === 'heading') {
+  editor.forEachBlock(block => {
+    if (block.type === 'heading') {
       list.push({
-        level: Number(node.attrs.level || 1),
-        text: (node.textContent || '').trim() || '无标题',
-        pos,
+        level: Number((block.props as any)?.level || 1),
+        text: extractInlineText(block.content).trim() || '无标题',
+        id: block.id,
         index: list.length,
       })
     }
+    return true
   })
   return list
 }
@@ -245,7 +164,7 @@ function extractHeadings(doc: PMNode): HeadingInfo[] {
 function mount(container: HTMLElement, options: MountOptions = {}) {
   const {
     html = '',
-    editable = true,
+    editable: initialEditable = true,
     showToolbar = true,
     toolbarContainer = null,
     useLinkPopover = false,
@@ -281,14 +200,14 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
 
   let composing = false
   let pastePlainNext = false
+  let currentEditable = Boolean(initialEditable)
   let wantShowToolbar = Boolean(showToolbar)
   let alertTimer: number | undefined
   let changeTimer: number | undefined
   let scheduled = 0
   let suppressChange = false
-  let last = liftOrphanListFigures(clean(html))
-  let slashCtrl: SlashController | null = null
-  let wikiCtrl: WikiLinkController | null = null
+  let last = clean(html)
+  let bnEditor!: BlockNoteEditor<any, any, any>
 
   const active = () => !owner.signal.aborted && root.isConnected
   const externalToolbar = Boolean(toolbarContainer)
@@ -367,7 +286,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
   const more = makeButton('more', '更多格式')
   more.setAttribute('aria-expanded', 'false')
   toolbar.append(more, moreTools)
-  syncToolbarHostVisibility(editable)
+  syncToolbarHostVisibility(currentEditable)
   if (toolbarContainer) {
     toolbarContainer.replaceChildren(toolbar)
     document.body.append(colorPop, alignPop)
@@ -386,7 +305,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     defaultText.title = '默认文字颜色'
     defaultText.onmousedown = e => e.preventDefault()
     defaultText.onclick = () => {
-      editor.chain().focus().unsetTextColor().run()
+      bnEditor.removeStyles({ textColor: 'default' })
       closeToolPopovers()
       flushChange()
     }
@@ -398,7 +317,8 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       b.title = '文字：' + tc.label
       b.onmousedown = e => e.preventDefault()
       b.onclick = () => {
-        editor.chain().focus().setTextColor(tc.id).run()
+        syncDomSelection()
+        bnEditor.addStyles({ textColor: tc.id })
         closeToolPopovers()
         flushChange()
       }
@@ -413,7 +333,8 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       b.title = '高亮：' + sw.label
       b.onmousedown = e => e.preventDefault()
       b.onclick = () => {
-        editor.chain().focus().setHighlight({ color: sw.id }).run()
+        syncDomSelection()
+        bnEditor.addStyles({ backgroundColor: sw.id })
         closeToolPopovers()
         flushChange()
       }
@@ -424,7 +345,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     clearHl.title = '取消高亮'
     clearHl.onmousedown = e => e.preventDefault()
     clearHl.onclick = () => {
-      editor.chain().focus().unsetHighlight().run()
+      bnEditor.removeStyles({ backgroundColor: 'default' })
       closeToolPopovers()
       flushChange()
     }
@@ -446,7 +367,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       b.innerHTML = iconSvg(item.iconId) + '<span>' + item.label + '</span>'
       b.onmousedown = e => e.preventDefault()
       b.onclick = () => {
-        editor.chain().focus().setTextAlign(item.value).run()
+        setBlockAlignment(item.value)
         closeToolPopovers()
         scheduleUpdate()
         flushChange()
@@ -516,7 +437,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     popup.setAttribute('aria-label', heading)
     popup.onclose = () => {
       popup.remove()
-      if (active()) body.focus({ preventScroll: true })
+      if (active()) bnEditor.focus()
     }
     form.onsubmit = event => {
       event.preventDefault()
@@ -536,15 +457,8 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
   }
 
   function openLinkDialog() {
-    const isLink = editor.isActive('link')
-    const existingHref = isLink ? String(editor.getAttributes('link').href || '') : ''
-    const { from, to } = editor.state.selection
-    let selectedText = editor.state.doc.textBetween(from, to, '')
-    if (isLink && !selectedText) {
-      editor.chain().extendMarkRange('link').run()
-      const sel = editor.state.selection
-      selectedText = editor.state.doc.textBetween(sel.from, sel.to, '')
-    }
+    const existingHref = bnEditor.getSelectedLinkUrl() || ''
+    const selectedText = bnEditor.getSelectedText()
     const initialHref = existingHref || urlOf(selectedText)
     dialog(
       '链接',
@@ -557,32 +471,43 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
         if (!url) return '请输入以 https://、http:// 或 mailto: 开头的地址。'
         return () => {
           const textLabel = label || url
-          if (isLink) {
-            editor
-              .chain()
-              .focus()
-              .extendMarkRange('link')
-              .insertContent({
-                type: 'text',
-                text: textLabel,
-                marks: [{ type: 'link', attrs: { href: url } }],
-              })
-              .run()
-          } else {
-            editor
-              .chain()
-              .focus()
-              .insertContent({
-                type: 'text',
-                text: textLabel,
-                marks: [{ type: 'link', attrs: { href: url } }],
-              })
-              .run()
-          }
+          if (existingHref) bnEditor.editLink(url, textLabel)
+          else bnEditor.createLink(url, textLabel)
         }
       },
-      isLink ? () => editor.chain().focus().extendMarkRange('link').unsetLink().run() : null,
+      existingHref ? () => bnEditor.deleteLink() : null,
     )
+  }
+
+  function insertTableWithSize(rows: number, cols: number) {
+    const makeCell = () => ({
+      type: 'tableCell' as const,
+      content: [],
+      props: {
+        colspan: 1,
+        rowspan: 1,
+        textAlignment: 'left' as const,
+        backgroundColor: 'default',
+        textColor: 'default',
+      },
+    })
+    const tableBlock = {
+      type: 'table' as const,
+      content: {
+        type: 'tableContent' as const,
+        columnWidths: Array(cols).fill(undefined),
+        headerRows: 1,
+        rows: Array.from({ length: rows }, () => ({ cells: Array.from({ length: cols }, makeCell) })),
+      },
+    }
+    const cur = bnEditor.getTextCursorPosition().block
+    const isEmptyPara = cur.type === 'paragraph' && extractInlineText(cur.content).trim().length === 0
+    if (isEmptyPara) {
+      bnEditor.updateBlock(cur, tableBlock as any)
+    } else {
+      bnEditor.insertBlocks([tableBlock as any], cur, 'after')
+    }
+    bnEditor.focus()
   }
 
   function openTableDialog() {
@@ -595,7 +520,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       (height, width) => () => {
         const rows = Math.max(1, Math.min(60, Number(height) || 3))
         const cols = Math.max(1, Math.min(10, Number(width) || 3))
-        editor.chain().focus().insertTable({ rows, cols, withHeaderRow: true }).run()
+        insertTableWithSize(rows, cols)
       },
       null,
       close => {
@@ -603,11 +528,13 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
         const cap = el('div', 'te-table-grid-cap', '快捷点选：3 × 3 表格')
         const grid = el('div', 'te-table-grid')
         const cells: HTMLButtonElement[] = []
-        const maxR = 6, maxC = 6
+        const maxR = 6
+        const maxC = 6
         const highlight = (r: number, c: number) => {
           cap.textContent = `快捷点选：${r} × ${c} 表格`
           for (const cell of cells) {
-            const cr = Number(cell.dataset.r), cc = Number(cell.dataset.c)
+            const cr = Number(cell.dataset.r)
+            const cc = Number(cell.dataset.c)
             cell.classList.toggle('on', cr <= r && cc <= c)
           }
         }
@@ -622,7 +549,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
             cell.onfocus = () => highlight(r, c)
             cell.onclick = () => {
               close()
-              editor.chain().focus().insertTable({ rows: r, cols: c, withHeaderRow: true }).run()
+              insertTableWithSize(r, c)
               flushChange()
             }
             cells.push(cell)
@@ -643,7 +570,40 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       try {
         const dataUri = await readFileAsDataUri(file)
         if (!active()) return
-        editor.commands.insertFigureImage({ src: dataUri, alt: file.name || '图片' })
+        const url = toBlobUrl(dataUri)
+        let cur: any
+        try {
+          cur = bnEditor.getTextCursorPosition().block
+        } catch {
+          cur = bnEditor.document[bnEditor.document.length - 1]
+        }
+        if (!cur) continue
+        const isList = cur.type === 'bulletListItem' || cur.type === 'numberedListItem' || cur.type === 'checkListItem'
+        const isEmptyText = extractInlineText(cur.content).trim().length === 0
+        const imgBlock = {
+          type: 'image',
+          props: {
+            url,
+            name: file.name || '图片',
+            caption: '',
+            textAlignment: isList ? 'left' : 'center',
+          },
+        }
+        if (cur.type === 'paragraph' && isEmptyText && (!cur.children || !cur.children.length)) {
+          const updated = bnEditor.updateBlock(cur, imgBlock as any)
+          bnEditor.setTextCursorPosition(updated, 'end')
+        } else if (isList && !isEmptyText) {
+          // Attach cleanly as nested child of this list item (no extra bullet, no list break!)
+          const inserted = bnEditor.insertBlocks([imgBlock as any], cur, 'first-child')
+          if (inserted[0]) bnEditor.setTextCursorPosition(inserted[0], 'end')
+        } else if (isList && isEmptyText) {
+          // Empty list item -> replace directly with image block at the same indentation level!
+          const updated = bnEditor.updateBlock(cur, imgBlock as any)
+          bnEditor.setTextCursorPosition(updated, 'end')
+        } else {
+          const inserted = bnEditor.insertBlocks([imgBlock as any], cur, 'after')
+          if (inserted[0]) bnEditor.setTextCursorPosition(inserted[0], 'end')
+        }
         flushChange()
       } catch (err) {
         announce(err instanceof Error ? err.message : '图片插入失败。')
@@ -651,21 +611,32 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     }
   }
 
+  function insertBlocksAtCursor(blocks: CodecBlock[]) {
+    if (!blocks.length) return
+    const cur = bnEditor.getTextCursorPosition().block
+    const isEmptyPara = cur.type === 'paragraph' && extractInlineText(cur.content).trim().length === 0
+    if (isEmptyPara && blocks.length === 1 && (!cur.children || !cur.children.length)) {
+      bnEditor.updateBlock(cur, blocks[0] as any)
+    } else if (isEmptyPara && (!cur.children || !cur.children.length)) {
+      bnEditor.replaceBlocks([cur], blocks as any)
+    } else {
+      bnEditor.insertBlocks(blocks as any, cur, 'after')
+    }
+  }
+
   const KeyboardBridge = Extension.create({
-    name: 'toolboxKeyboard',
+    name: 'toolboxKeyboardBridge',
     addProseMirrorPlugins() {
       return [
-        createWikiEscPlugin(() => wikiCtrl),
         new Plugin({
-          key: new PluginKey('toolboxSlashAndPaste'),
+          key: new PluginKey('toolboxKeyboardPlugin'),
           props: {
-            handleKeyDown: (_view, event) => {
+            handleKeyDown: (view, event) => {
               if (event.key === 'Escape' && (!colorPop.hidden || !alignPop.hidden)) {
                 event.preventDefault()
                 closeToolPopovers()
                 return true
               }
-              if (slashCtrl?.handleKeyDown(event)) return true
 
               // Seamless body start -> title navigation via ArrowUp / ArrowLeft
               if (
@@ -676,50 +647,40 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
                 !event.metaKey &&
                 !event.altKey
               ) {
-                const { selection } = editor.state
-                if (selection.empty && !(selection instanceof NodeSelection)) {
-                  const { $from } = selection
-                  let atFirstBranch = true
-                  for (let d = 0; d < $from.depth; d++) {
-                    if ($from.index(d) !== 0) {
-                      atFirstBranch = false
-                      break
+                const { selection } = view.state
+                if (selection.empty) {
+                  try {
+                    const firstBlock = bnEditor.document[0]
+                    const curBlock = bnEditor.getTextCursorPosition().block
+                    if (firstBlock && curBlock && curBlock.id === firstBlock.id) {
+                      const hit =
+                        event.key === 'ArrowLeft'
+                          ? selection.$from.parentOffset === 0
+                          : view.endOfTextblock('up')
+                      if (hit) {
+                        event.preventDefault()
+                        onFocusTitle()
+                        return true
+                      }
                     }
-                  }
-                  if (atFirstBranch) {
-                    const hit =
-                      event.key === 'ArrowLeft'
-                        ? $from.parentOffset === 0
-                        : editor.view.endOfTextblock('up')
-                    if (hit) {
-                      event.preventDefault()
-                      onFocusTitle()
-                      return true
-                    }
+                  } catch {
+                    // ignore
                   }
                 }
               }
 
-              // Tab / Shift+Tab list indentation (keep Tab in tables for cell navigation)
-              if (event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey && !editor.isActive('table')) {
-                if (editor.isActive('listItem') || editor.isActive('taskItem')) {
-                  event.preventDefault()
-                  if (event.shiftKey) outdentCurrent(editor)
-                  else indentCurrent(editor)
-                  return true
-                }
-              }
-
-              // Alt+ArrowUp / Alt+ArrowDown to move top-level block up/down
+              // Alt+ArrowUp / Alt+ArrowDown to move block up/down
               if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
                 if (event.key === 'ArrowUp') {
                   event.preventDefault()
-                  if (moveCurrentBlock(editor, -1)) flushChange()
+                  bnEditor.moveBlocksUp()
+                  flushChange()
                   return true
                 }
                 if (event.key === 'ArrowDown') {
                   event.preventDefault()
-                  if (moveCurrentBlock(editor, 1)) flushChange()
+                  bnEditor.moveBlocksDown()
+                  flushChange()
                   return true
                 }
               }
@@ -728,7 +689,9 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
                 const k = event.key.toLowerCase()
                 if (event.shiftKey && k === 'v') {
                   pastePlainNext = true
-                  setTimeout(() => { pastePlainNext = false }, 200)
+                  setTimeout(() => {
+                    pastePlainNext = false
+                  }, 200)
                   return false
                 }
                 if (k === 'k') {
@@ -736,139 +699,31 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
                   openLinkDialog()
                   return true
                 }
-                if (!event.shiftKey && k === 'e') {
-                  event.preventDefault()
-                  editor.chain().focus().toggleCode().run()
-                  return true
-                }
                 if (!event.shiftKey && k === '\\') {
                   event.preventDefault()
-                  editor.chain().focus().unsetAllMarks().clearNodes().run()
-                  return true
-                }
-                if (event.shiftKey && k === 'x') {
-                  event.preventDefault()
-                  editor.chain().focus().toggleStrike().run()
+                  execute('removeFormat')
                   return true
                 }
                 if (event.shiftKey && k === 'h') {
                   event.preventDefault()
-                  editor.chain().focus().toggleHighlight({ color: 'yellow' }).run()
+                  execute('highlight')
                   return true
                 }
                 if (event.shiftKey && k === 'q') {
                   event.preventDefault()
-                  editor.chain().focus().toggleBlockquote().run()
+                  execute('blockquote')
                   return true
                 }
-                if (event.shiftKey && event.code === 'Digit7') {
+                if (!event.shiftKey && k === '.') {
                   event.preventDefault()
-                  editor.chain().focus().toggleOrderedList().run()
+                  execute('superscript')
                   return true
                 }
-                if (event.shiftKey && event.code === 'Digit8') {
+                if (!event.shiftKey && k === ',') {
                   event.preventDefault()
-                  editor.chain().focus().toggleBulletList().run()
+                  execute('subscript')
                   return true
                 }
-                if (event.shiftKey && event.code === 'Digit9') {
-                  event.preventDefault()
-                  editor.chain().focus().toggleTaskList().run()
-                  return true
-                }
-                if (!event.shiftKey && /^Digit[0-4]$/.test(event.code)) {
-                  event.preventDefault()
-                  const lv = Number(event.code.slice(-1))
-                  if (lv === 0) editor.chain().focus().setParagraph().run()
-                  else editor.chain().focus().setHeading({ level: lv as 1 | 2 | 3 | 4 }).run()
-                  return true
-                }
-                if (event.key === 'Enter' && (editor.isActive('table') || editor.isActive('blockquote') || editor.isActive('callout'))) {
-                  event.preventDefault()
-                  const { $from } = editor.state.selection
-                  for (let d = $from.depth; d > 0; d--) {
-                    const name = $from.node(d).type.name
-                    if (name === 'table' || name === 'blockquote' || name === 'callout') {
-                      const after = $from.after(d)
-                      const tr = editor.state.tr.insert(after, editor.state.schema.nodes.paragraph!.create())
-                      tr.setSelection(TextSelection.create(tr.doc, after + 1))
-                      editor.view.dispatch(tr.scrollIntoView())
-                      return true
-                    }
-                  }
-                }
-              }
-              if ((event.ctrlKey || event.metaKey) && event.altKey && event.key.toLowerCase() === 'c') {
-                event.preventDefault()
-                editor.chain().focus().toggleCodeBlock().run()
-                return true
-              }
-              return false
-            },
-            handlePaste: (_view, event) => {
-              if (!editor.isEditable) return true
-              const data = event.clipboardData
-              if (!data) return false
-              const files = Array.from(data.files || []).filter(f => /^image\//i.test(f.type))
-              const htmlData = data.getData('text/html')
-              const plain = data.getData('text/plain')
-              const forcePlain = pastePlainNext
-              pastePlainNext = false
-
-              if (editor.isActive('codeBlock') && plain) {
-                event.preventDefault()
-                editor.commands.insertContent(plain)
-                return true
-              }
-              if (forcePlain && plain) {
-                event.preventDefault()
-                editor.commands.insertContent(plain)
-                return true
-              }
-              if (files.length) {
-                event.preventDefault()
-                void insertImageFiles(files)
-                return true
-              }
-              if (htmlData) {
-                event.preventDefault()
-                const sanitized = clean(htmlData)
-                if (sanitized) editor.commands.insertContent(hydrateHtml(sanitized))
-                else if (plain) editor.commands.insertContent(plain)
-                return true
-              }
-              // Smart Markdown paste when copying plain Markdown text (headings, lists, code fences, tables)
-              if (plain && looksLikeMarkdown(plain)) {
-                event.preventDefault()
-                const converted = clean(fromMarkdown(plain))
-                if (converted) editor.commands.insertContent(hydrateHtml(converted))
-                else editor.commands.insertContent(plain)
-                return true
-              }
-              return false
-            },
-            handleDrop: (view, event) => {
-              const dt = event.dataTransfer
-              if (!dt) return false
-              // Let workbench drag-to-split & block handle handle internal drags
-              if (
-                dt.types.includes('application/x-toolbox-row') ||
-                dt.types.includes('application/x-toolbox-tab') ||
-                dt.types.includes('application/x-toolbox-block')
-              ) {
-                return false
-              }
-              const files = Array.from(dt.files || []).filter(f => /^image\//i.test(f.type))
-              if (files.length) {
-                event.preventDefault()
-                event.stopPropagation()
-                if (!editor.isEditable) return true
-                const coords = view.posAtCoords({ left: event.clientX, top: event.clientY })
-                if (coords) {
-                  view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(coords.pos))))
-                }
-                void insertImageFiles(files)
-                return true
               }
               return false
             },
@@ -878,140 +733,190 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     },
   })
 
-  const editor = new Editor({
-    element: surface,
-    editable,
-    content: hydrateHtml(last),
-    editorProps: {
-      attributes: {
+  const dictionary = {
+    ...zh,
+    placeholders: {
+      ...zh.placeholders,
+      default: placeholder,
+      emptyDocument: placeholder,
+    },
+  }
+
+  const initialBlocks = htmlToBlocks(last)
+
+  bnEditor = BlockNoteEditor.create({
+    schema: toolboxSchema,
+    initialContent: initialBlocks as any,
+    dictionary,
+    tabBehavior: 'prefer-indent',
+    trailingBlock: true,
+    tables: {
+      splitCells: true,
+      cellBackgroundColor: true,
+      cellTextColor: true,
+      headers: true,
+    },
+    domAttributes: {
+      editor: {
         class: 'te-body',
         role: 'textbox',
         'aria-label': '笔记正文',
         'aria-multiline': 'true',
       },
     },
-    extensions: [
-      StarterKit.configure({
-        codeBlock: false,
-        heading: { levels: [1, 2, 3, 4, 5, 6] },
-        bulletList: { keepMarks: true, keepAttributes: false },
-        orderedList: { keepMarks: true, keepAttributes: false },
-        dropcursor: { width: 2, color: 'var(--te-accent, #e18767)' },
-      }),
-      Underline,
-      CustomHighlight,
-      TextColor,
-      SubscriptMark,
-      SuperscriptMark,
-      TextAlign,
-      ChineseMarkdownRules,
-      Link.configure({
-        openOnClick: false,
-        autolink: true,
-        HTMLAttributes: { rel: 'noopener noreferrer' },
-        validate: href => Boolean(urlOf(href)),
-      }),
-      Table.configure({ resizable: true }),
-      TableRow,
-      CustomTableHeader,
-      CustomTableCell,
-      TaskList,
-      TaskItem.configure({ nested: true }),
-      Placeholder.configure({ placeholder }),
-      CodeBlockEnhanced,
-      FigureImage.configure({
-        onOpenLightbox: openGlobalLightbox,
-        onToast: announce,
-      }),
-      Callout,
-      HeadingFold,
-      TrailingNode,
-      WikiLink.configure({
-        onOpenNote,
-        onCreateNote,
-        onSearchNotes,
-        onGetNotePreview,
-      }),
-      TagNode.configure({ onClickTag }),
-      KeyboardBridge,
-    ],
-    onFocus() {
-      onFocus?.()
-      scheduleUpdate()
+    uploadFile: async (file: File) => {
+      const dataUri = await readFileAsDataUri(file)
+      return toBlobUrl(dataUri)
     },
-    onBlur() {
-      composing = false
-      flushChange()
+    links: {
+      HTMLAttributes: { rel: 'noopener noreferrer' },
+      isValidLink: (href: string) => Boolean(urlOf(href)),
+      onClick: (event: MouseEvent) => {
+        const anchor = (event.target as HTMLElement | null)?.closest<HTMLAnchorElement>('a[href]')
+        if (!anchor || anchor.hasAttribute('data-note-id')) return false
+        const href = urlOf(anchor.getAttribute('href'))
+        if (!href) return true
+        event.preventDefault()
+        if (!bnEditor.isEditable || event.ctrlKey || event.metaKey) {
+          onReadLink(href)
+          return true
+        }
+        return false
+      },
     },
-    onSelectionUpdate() {
-      scheduleUpdate()
+    pasteHandler: ({ event, defaultPasteHandler }) => {
+      if (!bnEditor.isEditable) return true
+      const data = event.clipboardData
+      if (!data) return false
+      const files = Array.from(data.files || []).filter(f => /^image\//i.test(f.type))
+      const htmlData = data.getData('text/html')
+      const plain = data.getData('text/plain')
+      const forcePlain = pastePlainNext
+      pastePlainNext = false
+
+      let curType = ''
+      try {
+        curType = bnEditor.getTextCursorPosition().block.type
+      } catch {
+        curType = ''
+      }
+
+      if ((curType === 'codeBlock' || forcePlain) && plain) {
+        event.preventDefault()
+        bnEditor.insertInlineContent(plain)
+        flushChange()
+        return true
+      }
+      if (files.length) {
+        event.preventDefault()
+        void insertImageFiles(files)
+        return true
+      }
+      if (htmlData) {
+        event.preventDefault()
+        const sanitized = clean(htmlData)
+        if (sanitized) {
+          const parsed = htmlToBlocks(hydrateHtml(sanitized))
+          // If pasting single inline paragraph inside an existing non-empty block, insert inline content naturally!
+          if (parsed.length === 1 && parsed[0]!.type === 'paragraph' && (!parsed[0]!.children || !parsed[0]!.children.length)) {
+            bnEditor.insertInlineContent((parsed[0]!.content as any) || [])
+          } else {
+            insertBlocksAtCursor(parsed)
+          }
+          flushChange()
+        } else if (plain) {
+          bnEditor.insertInlineContent(plain)
+          flushChange()
+        }
+        return true
+      }
+      if (plain && looksLikeMarkdown(plain)) {
+        event.preventDefault()
+        const converted = clean(fromMarkdown(plain))
+        if (converted) {
+          insertBlocksAtCursor(htmlToBlocks(hydrateHtml(converted)))
+          flushChange()
+          return true
+        }
+      }
+      return defaultPasteHandler({ prioritizeMarkdownOverHTML: false, plainTextAsMarkdown: false })
     },
-    onUpdate() {
-      scheduleUpdate()
-      scheduleChange()
+    _tiptapOptions: {
+      extensions: [createToolboxInputRules(() => bnEditor), KeyboardBridge],
     },
   })
+
+  // Mount React BlockNoteView synchronously so `element`, `getWordCount`, `getHeadings` are ready immediately!
+  let reactRoot: Root | null = createRoot(surface)
+
+  function renderReactView() {
+    if (!reactRoot) return
+    flushSync(() => {
+      reactRoot!.render(
+        <ToolboxBlockNoteView
+          editor={bnEditor}
+          editable={currentEditable}
+          onChange={() => {
+            scheduleUpdate()
+            scheduleChange()
+          }}
+          onSelectionChange={() => scheduleUpdate()}
+          onOpenNote={onOpenNote}
+          onCreateNote={onCreateNote}
+          onSearchNotes={onSearchNotes}
+          onGetNotePreview={onGetNotePreview}
+          onClickTag={onClickTag}
+          onOpenImagePicker={() => picker.click()}
+          portalRoot={root}
+        />,
+      )
+    })
+  }
+
+  renderReactView()
 
   if (initialState) {
     try {
       suppressChange = true
-      editor.view.updateState(initialState)
+      bnEditor.prosemirrorView.updateState(initialState)
       last = getHTML()
+    } catch {
+      // Ignore incompatible state across schema changes
     } finally {
       suppressChange = false
     }
   }
 
-  const body = editor.view.dom as HTMLElement
+  const body = (bnEditor.domElement || surface.querySelector('.te-body') || surface) as HTMLElement
 
-  // Attach floating interactive overlays
-  wikiCtrl = attachWikiLinkUI(root, editor, {
-    onOpenNote,
-    onCreateNote,
-    onSearchNotes,
-    onGetNotePreview,
-    onClickTag,
-  })
-  slashCtrl = attachSlashCommand(root, editor, {
-    openImagePicker: () => picker.click(),
-    openTableDialog,
-    triggerWikiLink: () => {
-      editor.chain().focus().insertContent('[[').run()
-      wikiCtrl?.update()
-    },
-  })
-  const blockHandle = attachBlockHandle(root, editor, {
-    onQuickInsert: () => slashCtrl?.openAtSelection(),
-  })
-  const tableControls = attachTableControls(root, editor)
-  const bubbleAndLink = attachBubbleAndLinkUI(root, editor, {
-    onReadLink,
-    onCreateTodo,
-    onOpenLinkDialog: openLinkDialog,
-  })
-  const contextMenu = attachContextMenu(root, editor, {
+  const contextMenu = attachBlockNoteContextMenu(root, () => bnEditor, {
     onReadLink,
     onOpenNote,
     onOpenLinkDialog: openLinkDialog,
     onOpenImagePicker: () => picker.click(),
     onOpenTableDialog: openTableDialog,
-    onOpenSlash: () => slashCtrl?.openAtSelection(),
     onCreateTodo,
     onToast: announce,
     onAfterMutate: flushChange,
   })
 
+  bnEditor.onFocusChange((_ed, ctx) => {
+    if (ctx.focused) {
+      onFocus?.()
+      scheduleUpdate()
+    } else {
+      composing = false
+      flushChange()
+    }
+  })
+
   function getHTML(): string {
-    const raw = editor.getHTML()
-    const restored = dehydrateHtml(raw)
-    // Trim redundant trailing empty <p></p> appended by TrailingNode when preceded by content
-    const cleaned = clean(restored).replace(/(?:<p><\/p>)+$/, '')
-    return cleaned
+    return dehydrateHtml(blocksToCleanHtml(bnEditor.document as unknown as CodecBlock[]))
   }
 
   function emitHeadings() {
     if (!onHeadingsChange) return
-    onHeadingsChange(extractHeadings(editor.state.doc))
+    onHeadingsChange(collectHeadings(bnEditor))
   }
 
   function flushChange() {
@@ -1032,31 +937,55 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     changeTimer = window.setTimeout(flushChange, 260)
   }
 
+  function currentBlock(): any {
+    try {
+      return bnEditor.getTextCursorPosition().block
+    } catch {
+      return null
+    }
+  }
+
+  function selectedBlocks(): any[] {
+    const sel = bnEditor.getSelection()
+    if (sel?.blocks?.length) return sel.blocks
+    const cur = currentBlock()
+    return cur ? [cur] : []
+  }
+
+  function setBlockAlignment(align: 'left' | 'center' | 'right') {
+    for (const b of selectedBlocks()) {
+      if (b.props && 'textAlignment' in b.props) {
+        bnEditor.updateBlock(b, { props: { textAlignment: align } } as any)
+      }
+    }
+  }
+
   function currentAlign(): 'left' | 'center' | 'right' {
-    const attrs = editor.isActive('heading') ? editor.getAttributes('heading') : editor.getAttributes('paragraph')
-    return attrs?.align === 'center' ? 'center' : attrs?.align === 'right' ? 'right' : 'left'
+    const b = currentBlock()
+    const a = String(b?.props?.textAlignment || 'left')
+    return a === 'center' ? 'center' : a === 'right' ? 'right' : 'left'
   }
 
   function updateToolbar() {
     scheduled = 0
     if (!active()) return
-    const blockVal = editor.isActive('heading', { level: 1 })
-      ? 'h1'
-      : editor.isActive('heading', { level: 2 })
-        ? 'h2'
-        : editor.isActive('heading', { level: 3 })
-          ? 'h3'
-          : editor.isActive('heading', { level: 4 })
-            ? 'h4'
-            : editor.isActive('blockquote')
-              ? 'blockquote'
-              : editor.isActive('codeBlock')
-                ? 'pre'
-                : 'p'
+    const b = currentBlock()
+    let blockVal = 'p'
+    if (b?.type === 'heading') {
+      const lv = Math.min(4, Math.max(1, Number(b.props?.level || 1)))
+      blockVal = 'h' + lv
+    } else if (b?.type === 'quote') {
+      blockVal = 'blockquote'
+    } else if (b?.type === 'codeBlock') {
+      blockVal = 'pre'
+    }
     format.value = blockVal
 
-    const activeColor = String(editor.getAttributes('textColor')?.color || '')
+    const styles = bnEditor.getActiveStyles() as Record<string, unknown>
+    const activeColor = styles.textColor && styles.textColor !== 'default' ? String(styles.textColor) : ''
+    const activeBg = styles.backgroundColor && styles.backgroundColor !== 'default' ? String(styles.backgroundColor) : ''
     const activeAlign = currentAlign()
+
     const colorBtn = buttons.get('colorPalette')
     if (colorBtn) {
       if (activeColor) colorBtn.dataset.activeColor = activeColor
@@ -1075,39 +1004,33 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     }
 
     const states: Record<string, boolean> = {
-      bold: editor.isActive('bold'),
-      italic: editor.isActive('italic'),
-      underline: editor.isActive('underline'),
-      strikeThrough: editor.isActive('strike'),
-      code: editor.isActive('code'),
-      colorPalette: Boolean(activeColor) || editor.isActive('highlight'),
-      highlight: editor.isActive('highlight'),
-      insertUnorderedList: editor.isActive('bulletList'),
-      insertOrderedList: editor.isActive('orderedList'),
-      taskList: editor.isActive('taskList'),
+      bold: Boolean(styles.bold),
+      italic: Boolean(styles.italic),
+      underline: Boolean(styles.underline),
+      strikeThrough: Boolean(styles.strike),
+      code: Boolean(styles.code),
+      colorPalette: Boolean(activeColor || activeBg),
+      highlight: Boolean(activeBg),
+      insertUnorderedList: b?.type === 'bulletListItem',
+      insertOrderedList: b?.type === 'numberedListItem',
+      taskList: b?.type === 'checkListItem',
       align: activeAlign !== 'left',
-      blockquote: editor.isActive('blockquote'),
-      callout: editor.isActive('callout'),
-      pre: editor.isActive('codeBlock'),
-      link: editor.isActive('link'),
-      table: editor.isActive('table'),
-      superscript: editor.isActive('superscript'),
-      subscript: editor.isActive('subscript'),
+      blockquote: b?.type === 'quote',
+      callout: b?.type === 'callout',
+      pre: b?.type === 'codeBlock',
+      link: Boolean(bnEditor.getSelectedLinkUrl()),
+      table: b?.type === 'table',
+      superscript: Boolean(styles.superscript),
+      subscript: Boolean(styles.subscript),
     }
     for (const [id, pressed] of Object.entries(states)) {
       buttons.get(id)?.setAttribute('aria-pressed', String(pressed))
     }
 
-    const inList = editor.isActive('listItem') || editor.isActive('taskItem')
     const indentBtn = buttons.get('indent')
     const outdentBtn = buttons.get('outdent')
-    if (indentBtn) indentBtn.disabled = !inList && !editor.isActive('codeBlock')
-    if (outdentBtn) outdentBtn.disabled = !inList
-
-    wikiCtrl?.update()
-    slashCtrl?.update()
-    tableControls.update()
-    bubbleAndLink.update()
+    if (indentBtn) indentBtn.disabled = !bnEditor.canNestBlock() && b?.type !== 'codeBlock'
+    if (outdentBtn) outdentBtn.disabled = !bnEditor.canUnnestBlock()
   }
 
   function scheduleUpdate() {
@@ -1179,32 +1102,47 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
   resize.observe(toolbar)
   arrange()
 
+  function toggleBlockType(targetType: string, props?: Record<string, unknown>) {
+    const blocks = selectedBlocks()
+    if (!blocks.length) return
+    const allMatch = blocks.every(
+      b =>
+        b.type === targetType &&
+        (!props || Object.entries(props).every(([k, v]) => b.props?.[k] === v)),
+    )
+    for (const b of blocks) {
+      if (allMatch) bnEditor.updateBlock(b, { type: 'paragraph' } as any)
+      else bnEditor.updateBlock(b, { type: targetType, ...(props ? { props } : {}) } as any)
+    }
+  }
+
   function syncDomSelection() {
-    if (editor.state.selection instanceof NodeSelection) return
     const sel = document.getSelection()
     if (!sel || !sel.rangeCount || !sel.anchorNode || !sel.focusNode) return
     if (!body.contains(sel.anchorNode) || !body.contains(sel.focusNode)) return
-    if (sel.anchorNode instanceof HTMLElement && sel.anchorNode.closest('[data-figure-block]')) return
+    const doc = bnEditor.prosemirrorState.doc
+    if (sel.anchorNode === body && sel.focusNode === body && sel.anchorOffset === 0 && sel.focusOffset > 0) {
+      bnEditor._tiptapEditor.commands.selectAll()
+      return
+    }
     try {
-      let anchor: number
-      let head: number
-      if (sel.anchorNode === body && sel.focusNode === body && sel.anchorOffset === 0 && sel.focusOffset === body.childNodes.length) {
-        anchor = 0
-        head = editor.state.doc.content.size
-      } else {
-        anchor = editor.view.posAtDOM(sel.anchorNode, sel.anchorOffset)
-        head = editor.view.posAtDOM(sel.focusNode, sel.focusOffset)
-      }
+      const anchor = bnEditor.prosemirrorView.posAtDOM(sel.anchorNode, sel.anchorOffset)
+      const head = bnEditor.prosemirrorView.posAtDOM(sel.focusNode, sel.focusOffset)
       if (typeof anchor === 'number' && typeof head === 'number') {
-        const $a = editor.state.doc.resolve(Math.max(0, Math.min(anchor, editor.state.doc.content.size)))
-        const $h = editor.state.doc.resolve(Math.max(0, Math.min(head, editor.state.doc.content.size)))
+        const $a = doc.resolve(Math.max(0, Math.min(anchor, doc.content.size)))
+        const $h = doc.resolve(Math.max(0, Math.min(head, doc.content.size)))
         const nextSel = TextSelection.between($a, $h)
-        if (nextSel.anchor !== editor.state.selection.anchor || nextSel.head !== editor.state.selection.head) {
-          editor.view.dispatch(editor.state.tr.setSelection(nextSel))
+        if (
+          nextSel.anchor !== bnEditor.prosemirrorState.selection.anchor ||
+          nextSel.head !== bnEditor.prosemirrorState.selection.head
+        ) {
+          bnEditor.prosemirrorView.dispatch(bnEditor.prosemirrorState.tr.setSelection(nextSel))
         }
       }
     } catch {
-      // Ignore unmapped DOM selection positions
+      if (sel.toString().length > 0 && bnEditor.prosemirrorState.selection.empty) {
+        bnEditor._tiptapEditor.commands.selectAll()
+      }
     }
   }
 
@@ -1225,54 +1163,60 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     }
     closeToolPopovers()
     expand(false)
-    ;(editor.view as unknown as { domObserver?: { flush?: () => void } }).domObserver?.flush?.()
+    ;(bnEditor.prosemirrorView as unknown as { domObserver?: { flush?: () => void } }).domObserver?.flush?.()
     syncDomSelection()
+
     switch (id) {
       case 'bold':
-        editor.chain().toggleBold().run()
+        bnEditor.toggleStyles({ bold: true })
         break
       case 'italic':
-        editor.chain().toggleItalic().run()
+        bnEditor.toggleStyles({ italic: true })
         break
       case 'underline':
-        editor.chain().toggleUnderline().run()
+        bnEditor.toggleStyles({ underline: true })
         break
       case 'strikeThrough':
-        editor.chain().toggleStrike().run()
+        bnEditor.toggleStyles({ strike: true })
         break
       case 'code':
-        editor.chain().toggleCode().run()
+        bnEditor.toggleStyles({ code: true })
         break
-      case 'highlight':
-        if (editor.state.selection.empty && !editor.isActive('highlight')) {
+      case 'highlight': {
+        const styles = bnEditor.getActiveStyles() as Record<string, unknown>
+        const hasBg = Boolean(styles.backgroundColor && styles.backgroundColor !== 'default')
+        if (!hasBg && !bnEditor.getSelectedText()) {
           announce('请先选中文字，或点击左侧「文字颜色与高亮」选择预设色。')
           return
         }
-        editor.chain().toggleHighlight({ color: 'yellow' }).run()
+        if (hasBg) bnEditor.removeStyles({ backgroundColor: String(styles.backgroundColor) })
+        else bnEditor.addStyles({ backgroundColor: 'yellow' })
         break
+      }
       case 'insertUnorderedList':
-        editor.chain().toggleBulletList().run()
+        toggleBlockType('bulletListItem')
         break
       case 'insertOrderedList':
-        editor.chain().toggleOrderedList().run()
+        toggleBlockType('numberedListItem')
         break
       case 'taskList':
-        editor.chain().toggleTaskList().run()
+        toggleBlockType('checkListItem', { checked: false })
         break
       case 'indent':
-        indentCurrent(editor)
+        if (bnEditor.canNestBlock()) bnEditor.nestBlock()
+        else if (currentBlock()?.type === 'codeBlock') bnEditor.insertInlineContent('  ')
         break
       case 'outdent':
-        outdentCurrent(editor)
+        if (bnEditor.canUnnestBlock()) bnEditor.unnestBlock()
         break
       case 'blockquote':
-        editor.chain().toggleBlockquote().run()
+        toggleBlockType('quote')
         break
       case 'callout':
-        editor.chain().toggleCallout({ kind: 'tip' }).run()
+        toggleBlockType('callout', { kind: 'tip', title: '' })
         break
       case 'pre':
-        editor.chain().toggleCodeBlock().run()
+        toggleBlockType('codeBlock', { language: 'text' })
         break
       case 'link':
         openLinkDialog()
@@ -1283,26 +1227,40 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       case 'table':
         openTableDialog()
         return
-      case 'divider':
-        editor.chain().setHorizontalRule().run()
+      case 'divider': {
+        const cur = currentBlock()
+        if (cur) {
+          const inserted = bnEditor.insertBlocks([{ type: 'divider' } as any, { type: 'paragraph' } as any], cur, 'after')
+          if (inserted[1]) bnEditor.setTextCursorPosition(inserted[1], 'start')
+        }
         break
+      }
       case 'superscript':
-        editor.chain().toggleSuperscript().run()
+        bnEditor.removeStyles({ subscript: true })
+        bnEditor.toggleStyles({ superscript: true })
         break
       case 'subscript':
-        editor.chain().toggleSubscript().run()
+        bnEditor.removeStyles({ superscript: true })
+        bnEditor.toggleStyles({ subscript: true })
         break
       case 'removeFormat':
-        editor.chain().unsetAllMarks().clearNodes().unsetTextAlign().run()
+        bnEditor._tiptapEditor.chain().focus().unsetAllMarks().run()
+        for (const b of selectedBlocks()) {
+          if (b.type !== 'paragraph' && b.type !== 'image' && b.type !== 'table' && b.type !== 'divider') {
+            bnEditor.updateBlock(b, { type: 'paragraph', props: { textAlignment: 'left' } } as any)
+          } else if (b.props && 'textAlignment' in b.props) {
+            bnEditor.updateBlock(b, { props: { textAlignment: 'left' } } as any)
+          }
+        }
         break
       case 'undo':
-        editor.chain().undo().run()
+        bnEditor.undo()
         break
       case 'redo':
-        editor.chain().redo().run()
+        bnEditor.redo()
         break
     }
-    body.focus({ preventScroll: true })
+    bnEditor.focus()
     scheduleUpdate()
     flushChange()
   }
@@ -1311,12 +1269,17 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     closeToolPopovers()
     syncDomSelection()
     const val = format.value
-    if (val === 'p') editor.chain().setParagraph().run()
-    else if (val === 'h1' || val === 'h2' || val === 'h3' || val === 'h4') {
-      editor.chain().setHeading({ level: Number(val[1]) as 1 | 2 | 3 | 4 }).run()
-    } else if (val === 'blockquote') editor.chain().toggleBlockquote().run()
-    else if (val === 'pre') editor.chain().toggleCodeBlock().run()
-    body.focus({ preventScroll: true })
+    if (val === 'p') {
+      for (const b of selectedBlocks()) bnEditor.updateBlock(b, { type: 'paragraph' } as any)
+    } else if (val === 'h1' || val === 'h2' || val === 'h3' || val === 'h4') {
+      const level = Number(val[1]) as 1 | 2 | 3 | 4
+      for (const b of selectedBlocks()) bnEditor.updateBlock(b, { type: 'heading', props: { level } } as any)
+    } else if (val === 'blockquote') {
+      toggleBlockType('quote')
+    } else if (val === 'pre') {
+      toggleBlockType('codeBlock', { language: 'text' })
+    }
+    bnEditor.focus()
     scheduleUpdate()
     flushChange()
   })
@@ -1333,102 +1296,121 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       expand(false)
       closeToolPopovers()
     }
-    if (!root.contains(target)) {
-      slashCtrl?.hide()
-      wikiCtrl?.hide()
-    }
   })
 
-  // IME composition deferral: flush ProseMirror's native DOMObserver incrementally (O(1), no full setContent rebuild!).
   listen(body, 'compositionstart', () => {
     composing = true
   })
   listen(body, 'compositionend', () => {
     composing = false
     if (!active()) return
-    ;(editor.view as unknown as { domObserver?: { flush?: () => void } }).domObserver?.flush?.()
+    ;(bnEditor.prosemirrorView as unknown as { domObserver?: { flush?: () => void } }).domObserver?.flush?.()
     flushChange()
   })
 
-  // Synthetic innerHTML + new Event('input') bridge (real typing InputEvents are handled natively by ProseMirror)
+  // Synthetic innerHTML + new Event('input') compatibility bridge (used by smoke tests).
   listen(body, 'input', event => {
     if (composing) return
-    ;(editor.view as unknown as { domObserver?: { flush?: () => void } }).domObserver?.flush?.()
     if (event instanceof InputEvent) return
     const pmHtml = getHTML()
     const domHtml = clean(dehydrateHtml(serialize(body)))
-    if (domHtml !== pmHtml && !editor.view.composing) {
+    if (domHtml !== pmHtml && !bnEditor.prosemirrorView.composing) {
       const pmText = text(pmHtml)
       const domText = text(domHtml)
       if (domText !== pmText) {
-        editor.commands.setContent(hydrateHtml(domHtml), false)
+        suppressChange = true
+        try {
+          bnEditor.replaceBlocks(bnEditor.document, htmlToBlocks(domHtml) as any)
+        } finally {
+          suppressChange = false
+        }
       }
     }
     flushChange()
   })
 
-  // External link click behavior: Ctrl/Cmd+Click always opens, read mode opens,
-  // edit mode opens LinkPopover (workspace) or LinkDialog (standalone tests)
+  // External link click handling across read mode, Ctrl+Click, and standalone dialog mode.
   listen(body, 'click', event => {
     const mouse = event as MouseEvent
-    const anchor = (mouse.target as HTMLElement | null)?.closest('a[href]') as HTMLAnchorElement | null
+    const anchor = (mouse.target as HTMLElement | null)?.closest<HTMLAnchorElement>('a[href]')
     if (!anchor || anchor.hasAttribute('data-note-id')) return
     mouse.preventDefault()
     const href = urlOf(anchor.getAttribute('href'))
     if (!href) return
-    if (!editor.isEditable || mouse.ctrlKey || mouse.metaKey) {
+    if (!bnEditor.isEditable || mouse.ctrlKey || mouse.metaKey) {
       onReadLink(href)
       return
     }
-    // Select link range so editing/unlinking operates on this anchor
-    const pos = editor.view.posAtDOM(anchor, 0)
-    if (typeof pos === 'number' && pos >= 0) {
-      editor.chain().setTextSelection(pos + 1).extendMarkRange('link').run()
+    if (!useLinkPopover) {
+      try {
+        const pos = bnEditor.prosemirrorView.posAtDOM(anchor, 0)
+        if (typeof pos === 'number' && pos >= 0) {
+          const doc = bnEditor.prosemirrorState.doc
+          const tr = bnEditor.prosemirrorState.tr.setSelection(TextSelection.near(doc.resolve(Math.min(pos + 1, doc.content.size))))
+          bnEditor.prosemirrorView.dispatch(tr)
+        }
+      } catch {
+        // ignore
+      }
+      openLinkDialog()
     }
-    if (useLinkPopover) bubbleAndLink.showLinkPopover(anchor)
-    else openLinkDialog()
   })
 
   listen(body, 'auxclick', event => event.preventDefault())
 
-  // Keep editor.setEditable synced even if caller toggles body.contentEditable directly
+  // Drag-drop local image files from OS directly onto editor
+  listen(body, 'drop', event => {
+    const drag = event as DragEvent
+    const dt = drag.dataTransfer
+    if (!dt) return
+    if (
+      dt.types.includes('application/x-toolbox-row') ||
+      dt.types.includes('application/x-toolbox-tab')
+    ) {
+      return
+    }
+    const files = Array.from(dt.files || []).filter(f => /^image\//i.test(f.type))
+    if (!files.length) return
+    drag.preventDefault()
+    drag.stopPropagation()
+    if (!bnEditor.isEditable) return
+    const coords = bnEditor.prosemirrorView.posAtCoords({ left: drag.clientX, top: drag.clientY })
+    if (coords) {
+      const tr = bnEditor.prosemirrorState.tr.setSelection(
+        TextSelection.near(bnEditor.prosemirrorState.doc.resolve(coords.pos)),
+      )
+      bnEditor.prosemirrorView.dispatch(tr)
+    }
+    void insertImageFiles(files)
+  })
+
+  // Sync editability if caller mutates contentEditable attribute directly
   const attrObserver = new MutationObserver(() => {
     if (!active()) return
     const want = body.contentEditable !== 'false'
-    if (want !== editor.isEditable) {
-      editor.setEditable(want, false)
-      syncToolbarHostVisibility(want)
-      if (!want) {
-        closeToolPopovers()
-        bubbleAndLink.hideAll()
-        blockHandle.hide()
-        contextMenu.hide()
-        slashCtrl?.hide()
-        wikiCtrl?.hide()
-        tableControls.update()
-      } else {
-        arrange()
-      }
+    if (want !== currentEditable) {
+      setEditable(want)
     }
   })
   attrObserver.observe(body, { attributes: true, attributeFilter: ['contenteditable'] })
 
   function bookmark() {
-    const { from, to } = editor.state.selection
+    const { from, to } = bnEditor.prosemirrorState.selection
     return { from, to }
   }
 
   function resume(cursor: { from?: number; to?: number } | null | undefined, activate = false) {
     if (!cursor || !Number.isInteger(cursor.from)) return
-    const max = editor.state.doc.content.size
+    const doc = bnEditor.prosemirrorState.doc
+    const max = doc.content.size
     const from = Math.max(0, Math.min(cursor.from!, max))
     const to = Number.isInteger(cursor.to) ? Math.max(0, Math.min(cursor.to!, max)) : from
     try {
-      const tr = editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from, to))
-      editor.view.dispatch(tr)
-      if (activate && editor.isEditable) editor.commands.focus()
+      const tr = bnEditor.prosemirrorState.tr.setSelection(TextSelection.create(doc, from, to))
+      bnEditor.prosemirrorView.dispatch(tr)
+      if (activate && bnEditor.isEditable) bnEditor.focus()
     } catch {
-      // Ignore stale cursor offsets after remote merge
+      // Ignore stale cursor offsets
     }
   }
 
@@ -1439,7 +1421,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     suppressChange = true
     try {
       last = cleaned
-      editor.commands.setContent(hydrateHtml(cleaned), false)
+      bnEditor.replaceBlocks(bnEditor.document, htmlToBlocks(cleaned) as any)
       resume(prevSel, false)
       emitHeadings()
     } finally {
@@ -1448,16 +1430,13 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
   }
 
   function setEditable(canEdit: boolean) {
-    editor.setEditable(canEdit, false)
-    body.contentEditable = String(canEdit)
-    syncToolbarHostVisibility(canEdit)
-    if (!canEdit) {
+    currentEditable = Boolean(canEdit)
+    bnEditor.isEditable = currentEditable
+    syncToolbarHostVisibility(currentEditable)
+    renderReactView()
+    if (!currentEditable) {
       closeToolPopovers()
-      bubbleAndLink.hideAll()
-      blockHandle.hide()
-      slashCtrl?.hide()
-      wikiCtrl?.hide()
-      tableControls.update()
+      contextMenu.hide()
     } else {
       arrange()
     }
@@ -1465,55 +1444,75 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
 
   function setShowToolbar(show: boolean) {
     wantShowToolbar = Boolean(show)
-    syncToolbarHostVisibility(editor.isEditable)
-    if (wantShowToolbar && editor.isEditable) arrange()
+    syncToolbarHostVisibility(currentEditable)
+    if (wantShowToolbar && currentEditable) arrange()
     else closeToolPopovers()
   }
 
   function getHeadings(): HeadingInfo[] {
-    return extractHeadings(editor.state.doc)
+    return collectHeadings(bnEditor)
   }
 
-  function scrollToHeading(indexOrPos: number, byPos = false) {
+  function scrollToHeading(indexOrId: number | string) {
     const headings = getHeadings()
-    const target = byPos ? headings.find(h => h.pos === indexOrPos) : headings[indexOrPos]
+    const target =
+      typeof indexOrId === 'string'
+        ? headings.find(h => h.id === indexOrId)
+        : headings[indexOrId]
     if (!target) return
-    unfoldForPos(editor.view, target.pos)
-    requestAnimationFrame(() => {
-      try {
-        const dom = editor.view.nodeDOM(target.pos)
-        if (dom instanceof HTMLElement) {
-          dom.scrollIntoView({ behavior: 'smooth', block: 'start' })
-        }
-      } catch {
-        // Fallback ignored
+    // Reveal if folded
+    const blockEl = body.querySelector<HTMLElement>(`.bn-block-outer[data-id="${CSS.escape(target.id)}"]`)
+    if (blockEl) {
+      blockEl.classList.remove('te-folded-block')
+      blockEl.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }
+
+  // Simple, reliable heading section fold/unfold for outline controls
+  function setAllFolded(fold: boolean) {
+    const topBlocks = Array.from(body.querySelectorAll<HTMLElement>(':scope > .bn-block-group > .bn-block-outer'))
+    let inSection = false
+    for (const blockEl of topBlocks) {
+      const isHeading = Boolean(blockEl.querySelector(':scope > .bn-block > .bn-block-content[data-content-type="heading"]'))
+      if (isHeading) {
+        inSection = true
+        blockEl.classList.remove('te-folded-block')
+      } else if (inSection) {
+        blockEl.classList.toggle('te-folded-block', fold)
       }
-    })
+    }
   }
 
   function focusStart() {
     if (!active()) return
-    const { state, view } = editor
-    const tr = state.tr.setSelection(TextSelection.near(state.doc.resolve(0), 1))
-    view.dispatch(tr.scrollIntoView())
-    view.focus()
+    const first = bnEditor.document[0]
+    if (first) {
+      try {
+        bnEditor.setTextCursorPosition(first, 'start')
+      } catch {
+        // ignore
+      }
+    }
+    bnEditor.focus()
   }
 
   function focusEnd() {
     if (!active()) return
-    const { state, view } = editor
-    const lastChild = state.doc.lastChild
-    const endPos = state.doc.content.size
-    if (lastChild && ['figureImage', 'table', 'horizontalRule'].includes(lastChild.type.name) && state.schema.nodes.paragraph) {
-      const tr = state.tr.insert(endPos, state.schema.nodes.paragraph.create())
-      tr.setSelection(TextSelection.create(tr.doc, endPos + 1))
-      view.dispatch(tr.scrollIntoView())
-      view.focus()
-      return
+    const docs = bnEditor.document
+    const lastBlock = docs[docs.length - 1]
+    if (lastBlock) {
+      if (lastBlock.type === 'image' || lastBlock.type === 'table' || lastBlock.type === 'divider') {
+        const inserted = bnEditor.insertBlocks([{ type: 'paragraph' } as any], lastBlock, 'after')
+        if (inserted[0]) bnEditor.setTextCursorPosition(inserted[0], 'start')
+      } else {
+        try {
+          bnEditor.setTextCursorPosition(lastBlock, 'end')
+        } catch {
+          // ignore
+        }
+      }
     }
-    const tr = state.tr.setSelection(TextSelection.near(state.doc.resolve(endPos), -1))
-    view.dispatch(tr.scrollIntoView())
-    view.focus()
+    bnEditor.focus()
   }
 
   emitHeadings()
@@ -1523,13 +1522,13 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     element: body,
     root,
     focus: () => {
-      if (active()) body.focus({ preventScroll: true })
+      if (active()) bnEditor.focus()
     },
     focusStart,
     focusEnd,
-    blur: () => body.blur(),
+    blur: () => bnEditor.blur(),
     getHTML,
-    getWordCount: () => editor.state.doc.textContent.replace(/\s/g, '').length,
+    getWordCount: () => bnEditor.prosemirrorState.doc.textContent.replace(/\s/g, '').length,
     flush: flushChange,
     setHTML,
     setEditable,
@@ -1538,23 +1537,25 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     resume,
     getState: () => {
       flushChange()
-      return editor.state
+      return bnEditor.prosemirrorState
     },
     restoreState: (state: EditorState) => {
       suppressChange = true
       try {
-        editor.view.updateState(state)
+        bnEditor.prosemirrorView.updateState(state)
         last = getHTML()
         emitHeadings()
         scheduleUpdate()
+      } catch {
+        // ignore
       } finally {
         suppressChange = false
       }
     },
     getHeadings,
     scrollToHeading,
-    foldAll: () => setFoldAll(editor.view, true),
-    unfoldAll: () => setFoldAll(editor.view, false),
+    foldAll: () => setAllFolded(true),
+    unfoldAll: () => setAllFolded(false),
     insertImageFiles,
     execute,
     openLightbox: openGlobalLightbox,
@@ -1565,14 +1566,13 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
       resize.disconnect()
       clearTimeout(alertTimer)
       clearTimeout(changeTimer)
-      cancelAnimationFrame(scheduled)
-      wikiCtrl?.destroy()
-      slashCtrl?.destroy()
-      blockHandle.destroy()
-      tableControls.destroy()
-      bubbleAndLink.destroy()
+      if (scheduled) cancelAnimationFrame(scheduled)
       contextMenu.destroy()
-      editor.destroy()
+      if (reactRoot) {
+        const r = reactRoot
+        reactRoot = null
+        r.unmount()
+      }
       if (toolbarContainer) {
         toolbar.remove()
         toolbarContainer.hidden = true
@@ -1598,6 +1598,7 @@ function mount(container: HTMLElement, options: MountOptions = {}) {
     toDataUri,
     hydrateHtml,
     dehydrateHtml,
+    readFileAsDataUri,
     stats: blobPoolStats,
   }),
 })

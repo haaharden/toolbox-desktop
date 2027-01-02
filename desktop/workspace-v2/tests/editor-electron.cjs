@@ -111,16 +111,18 @@ async function exercise() {
       click('more')
     }
   }
+  host.style.width = ''
   editor.destroy()
   assert(!host.children.length, 'release editor')
   const cleanEditor = mount(host,{html:''})
   cleanEditor.focus()
   document.execCommand('insertText',false,'新文档')
+  await next()
   click('undo')
   click('undo')
   assert(!cleanEditor.element.textContent.includes('手记'),'do not undo into previous note')
   document.execCommand('insertText',false,'短句')
-  const pickAll = async () => { getSelection().selectAllChildren(cleanEditor.element); await next() }
+  const pickAll = async () => { await next(); getSelection().selectAllChildren(cleanEditor.element); await next() }
   await pickAll()
   click('highlight')
   await next()
@@ -145,32 +147,26 @@ async function exercise() {
   await pickAll()
   click('insertUnorderedList')
   assert(cleanEditor.getHTML().includes('<ul>') && cleanEditor.getHTML().includes('<li>'),'list ' + cleanEditor.getHTML())
-  // Pasting an image while inside a bullet list attaches cleanly inside that <li>
-  // (left-aligned, no extra bullet, right-side caret active immediately!).
-  const liBeforePaste = cleanEditor.element.querySelectorAll('li').length
+  // Pasting an image while inside a bullet list attaches cleanly as a nested child block
+  // (left-aligned, NO orphan empty bullet created!).
+  const bulletsBeforePaste = cleanEditor.element.querySelectorAll('[data-content-type="bulletListItem"]').length
   const imageData = new DataTransfer()
   const png = Uint8Array.from(atob(picture.split(',')[1]), c => c.charCodeAt(0))
   imageData.items.add(new File([png],'图.png',{type:'image/png'}))
   cleanEditor.element.dispatchEvent(new ClipboardEvent('paste',{cancelable:true,clipboardData:imageData}))
-  for (let i = 0; i < 15 && !cleanEditor.getHTML().includes(picture); i++) await next()
+  for (let i = 0; i < 20 && !cleanEditor.getHTML().includes(picture); i++) await next()
   const afterImgHtml = cleanEditor.getHTML()
   assert(afterImgHtml.includes('<figure') && afterImgHtml.includes(picture),'image figure from clipboard ' + afterImgHtml)
-  const attachedFig = cleanEditor.element.querySelector('li [data-figure-block]')
-  assert(Boolean(attachedFig), 'image attached cleanly inside list item ' + afterImgHtml)
-  assert(cleanEditor.element.querySelectorAll('li').length === liBeforePaste, 'no orphan extra bullet created ' + afterImgHtml)
-  assert(attachedFig.dataset.caret === 'right', 'right-side image caret active after paste: ' + attachedFig.dataset.caret)
-  assert(Boolean(cleanEditor.element.querySelector('.te-fig-after-hit')), 'post-image clickable hit strip present')
-  // Pressing Enter on image right-caret creates a clean next sibling bullet item
-  cleanEditor.element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }))
+  assert(cleanEditor.element.querySelectorAll('[data-content-type="bulletListItem"]').length === bulletsBeforePaste, 'no orphan extra bullet created ' + afterImgHtml)
+  assert(Boolean(cleanEditor.element.querySelector('[data-content-type="image"] img')), 'BlockNote image block rendered')
+  // Delete the attached image via context menu so following formatting checks stay on text
+  cleanEditor.element.querySelector('[data-content-type="image"] img').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }))
   await next()
-  assert(cleanEditor.element.querySelectorAll('li').length === liBeforePaste + 1, 'Enter on right-caret creates sibling list item ' + cleanEditor.getHTML())
-  // Delete the attached image cleanly via right-caret Backspace before formatting checks below
-  attachedFig.querySelector('.te-fig-side-r').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  const delBtn = Array.from(document.querySelectorAll('.te-ctx-menu button')).find(b => b.textContent.includes('删除图片'))
+  assert(Boolean(delBtn), 'image context menu has delete action')
+  delBtn.click()
   await next()
-  assert(attachedFig.dataset.caret === 'right', 'clicking right side of image activates right caret')
-  cleanEditor.element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', bubbles: true, cancelable: true }))
-  await next()
-  assert(!cleanEditor.getHTML().includes('<figure'), 'Backspace on image right-caret deletes image ' + cleanEditor.getHTML())
+  assert(!cleanEditor.getHTML().includes('<figure'), 'context menu deletes image cleanly ' + cleanEditor.getHTML())
   // Test Callout & TaskList & multi-color highlight & WikiLink & Tag sanitization roundtrip
   const richMd = '> [!tip] 诊断\n> 检查栈水位\n\n- [x] 已完成\n- [ ] 待完成'
   const richHtml = fromMarkdown(richMd)
@@ -185,6 +181,7 @@ async function exercise() {
   click('taskList')
   assert(cleanEditor.getHTML().includes('data-type="taskList"'), 'task list ' + cleanEditor.getHTML())
   click('taskList')
+  await pickAll()
   click('colorPalette')
   host.querySelector('.te-tool-pop [data-text-swatch="red"]').click()
   await next()
@@ -193,8 +190,10 @@ async function exercise() {
   host.querySelector('.te-align-pop [data-align-choice="center"]').click()
   await next()
   assert(cleanEditor.getHTML().includes('data-align="center"'), 'text alignment ' + cleanEditor.getHTML())
+  await pickAll()
   click('superscript')
   assert(cleanEditor.getHTML().includes('<sup>'), 'superscript ' + cleanEditor.getHTML())
+  await pickAll()
   click('subscript')
   assert(cleanEditor.getHTML().includes('<sub>') && !cleanEditor.getHTML().includes('<sup>'), 'subscript ' + cleanEditor.getHTML())
   // Smart Markdown paste
@@ -207,80 +206,86 @@ async function exercise() {
   cleanEditor.destroy()
   const restored = mount(host,{html:'<p><mark>旧标记</mark></p>'})
   restored.focus()
-  getSelection().selectAllChildren(restored.element.querySelector('span,mark'))
+  getSelection().selectAllChildren(restored.element)
   await next()
   click('highlight')
   await next()
   assert(!restored.getHTML().includes('<mark>'), 'remove restored highlight ' + restored.getHTML())
   restored.destroy()
 
-  // Legacy nested list+image normalization: orphan nested bullet attaches cleanly to parent <li>,
-  // left/right image carets work, and Enter / Backspace never deadlock.
+  // Legacy nested list+image normalization: orphan nested bullets holding only images are
+  // cleanly nested under the parent list item with ZERO empty bullets, and Tab/Shift+Tab
+  // indents/outdents BOTH list items after images AND images themselves!
   const legacyListImg = mount(host, {
-    html: '<ul><li>防止启动</li><li>Zephyr<ul><li><img src="' + picture + '" alt="diag"></li></ul></li></ul>',
+    html: '<ul><li><p>防止启动</p></li><li><p>Zephyr</p><ul><li><p></p><figure><img src="' + picture + '" alt="diag1"></figure></li></ul></li><li><p></p><figure><img src="' + picture + '" alt="diag2"></figure></li><li><p>后续项</p></li></ul>',
   })
-  assert(!legacyListImg.element.querySelector('ul ul'), 'legacy orphan nested bullet removed ' + legacyListImg.getHTML())
-  assert(legacyListImg.element.querySelectorAll('li').length === 2, 'legacy list keeps 2 clean items ' + legacyListImg.getHTML())
-  const legFig = legacyListImg.element.querySelector('li [data-figure-block]')
-  assert(Boolean(legFig) && legacyListImg.getHTML().includes('Zephyr'), 'legacy image attached to Zephyr item ' + legacyListImg.getHTML())
-  // Test left/right caret toggle + Enter continuation from right caret
-  legFig.querySelector('.te-fig-side-r').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
   await next()
-  assert(legFig.dataset.caret === 'right', 'right caret active on click')
-  legacyListImg.element.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', code: 'ArrowLeft', bubbles: true, cancelable: true }))
+  const bullets = Array.from(legacyListImg.element.querySelectorAll('[data-content-type="bulletListItem"]'))
+  assert(bullets.length === 3, 'legacy orphan empty bullets eliminated (expected 3 real bullets, got ' + bullets.length + '): ' + legacyListImg.getHTML())
+  assert(legacyListImg.element.querySelectorAll('[data-content-type="image"]').length === 2, 'both images preserved cleanly under Zephyr')
+  // Indent the trailing bullet item ("后续项") under Zephyr via Tab!
+  const trailingBullet = bullets[2].querySelector('.bn-inline-content')
+  legacyListImg.focus()
+  getSelection().collapse(trailingBullet.firstChild, 1)
   await next()
-  assert(legFig.dataset.caret === 'left', 'ArrowLeft toggles to left caret')
-  legacyListImg.element.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true, cancelable: true }))
+  click('indent')
   await next()
-  assert(legFig.dataset.caret === 'right', 'ArrowRight toggles back to right caret')
-  legacyListImg.element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }))
+  assert(legacyListImg.getHTML().includes('<ul><li><p>后续项</p></li></ul>'), 'trailing bullet after images indents cleanly: ' + legacyListImg.getHTML())
+  click('outdent')
   await next()
-  assert(legacyListImg.element.querySelectorAll('li').length === 3, 'Enter on right caret creates 3rd sibling list item')
-  legacyListImg.element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', bubbles: true, cancelable: true }))
+  // Outdent & re-indent an image block directly via Shift+Tab / Tab (outdent / indent)
+  const secondImgBlock = legacyListImg.element.querySelectorAll('[data-content-type="image"]')[1]
+  secondImgBlock.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }))
   await next()
-  assert(legacyListImg.element.querySelectorAll('li').length === 2, 'Backspace exits empty list item cleanly')
-  // Right-click on image opens image context menu
-  legFig.querySelector('img').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }))
+  const outdentImgBtn = Array.from(document.querySelectorAll('.te-ctx-menu button')).find(b => b.textContent.includes('取消缩进'))
+  assert(Boolean(outdentImgBtn) && !outdentImgBtn.disabled, 'nested image can be outdented')
+  outdentImgBtn.click()
+  await next()
+  assert(legacyListImg.element.querySelectorAll('[data-content-type="image"]').length === 2, 'image preserved after outdent')
+  // Re-open context menu on that image and indent it back
+  const movedImgBlock = legacyListImg.element.querySelectorAll('[data-content-type="image"]')[1]
+  movedImgBlock.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }))
+  await next()
+  const indentImgBtn = Array.from(document.querySelectorAll('.te-ctx-menu button')).find(b => b.textContent.includes('缩进到上一项'))
+  assert(Boolean(indentImgBtn) && !indentImgBtn.disabled, 'top-level image below list item can be indented back')
+  indentImgBtn.click()
+  await next()
+  // Verify idempotent HTML roundtrip across remount (no drift, no orphan bullets, no data-id leakage)
+  const persistedHtml = legacyListImg.getHTML()
+  assert(!persistedHtml.includes('data-id=') && !persistedHtml.includes('bn-block'), 'persisted HTML stays clean without BlockNote internals: ' + persistedHtml)
+  // Right-click on image opens image context menu with lightbox preview & delete
+  const legImg = legacyListImg.element.querySelector('[data-content-type="image"] img')
+  legImg.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }))
   await next()
   const imgCtx = document.querySelector('.te-ctx-menu')
   assert(imgCtx && !imgCtx.hidden && imgCtx.textContent.includes('放大预览') && imgCtx.textContent.includes('删除图片'), 'image right-click context menu')
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
   await next()
   assert(imgCtx.hidden, 'Escape closes context menu')
+  // Double-click image opens fullscreen lightbox
+  legImg.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
+  await next()
+  assert(Boolean(document.querySelector('.te-lightbox')), 'double-click opens image lightbox')
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  await next()
+  assert(!document.querySelector('.te-lightbox'), 'Escape closes image lightbox')
   legacyListImg.destroy()
 
-  // Phase 1+2 UX checks: per-row <li> handle (+ & ⋮⋮), single list-item Alt+Up move,
-  // text context menu, Chinese InputRules, and Title <-> Body focus callback.
+  // Block movement (Alt+ArrowUp), Title <-> Body focus callback, and text context menu.
   let focusedTitle = 0
   const uxEd = mount(host, {
     html: '<ul><li><p>第一项</p></li><li><p>第二项</p></li><li><p>第三项</p></li></ul>',
     onFocusTitle: () => { focusedTitle++ },
   })
-  const items = uxEd.element.querySelectorAll('li')
-  const firstRect = items[0].getBoundingClientRect()
-  const thirdRect = items[2].getBoundingClientRect()
-  items[2].dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: thirdRect.left + 12, clientY: thirdRect.top + 8 }))
   await next()
-  const gutter = host.querySelector('.te-gutter-controls')
-  assert(gutter && !gutter.hidden && gutter.querySelector('.te-block-add') && gutter.querySelector('.te-block-handle'), 'per-row gutter controls visible with + and ⋮⋮')
-  assert(gutter.getBoundingClientRect().top > firstRect.bottom, 'gutter aligns with hovered 3rd list item, not 1st item')
-  // Alt+ArrowUp moves ONLY the 3rd list item up to position 2
+  const items = Array.from(uxEd.element.querySelectorAll('[data-content-type="bulletListItem"] .bn-inline-content'))
   uxEd.focus()
-  getSelection().collapse(items[2].querySelector('p').firstChild, 1)
+  getSelection().collapse(items[2].firstChild, 1)
   await next()
   uxEd.element.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true, cancelable: true }))
   await next()
-  const reordered = Array.from(uxEd.element.querySelectorAll('li')).map(li => li.textContent.trim())
+  const reordered = Array.from(uxEd.element.querySelectorAll('[data-content-type="bulletListItem"] .bn-inline-content')).map(el => el.textContent.trim())
   assert(reordered.join(',') === '第一项,第三项,第二项', 'Alt+ArrowUp moves single list item: ' + reordered.join(','))
-  // Clicking + inserts a sibling item and opens slash menu immediately
-  gutter.querySelector('.te-block-add').click()
-  await next()
-  assert(uxEd.element.querySelectorAll('li').length === 4, 'clicking + inserts new list item')
-  const slashMenu = host.querySelector('.te-slash')
-  assert(slashMenu && !slashMenu.hidden, 'clicking + opens slash block picker')
-  uxEd.element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
-  await next()
-  assert(slashMenu.hidden, 'Escape closes + slash picker cleanly')
   // ArrowUp at document start triggers onFocusTitle
   uxEd.focusStart()
   await next()
@@ -288,10 +293,10 @@ async function exercise() {
   await next()
   assert(focusedTitle === 1, 'ArrowUp at body start triggers onFocusTitle')
   // Right-click on paragraph opens text context menu
-  uxEd.element.querySelector('li p').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 160, clientY: 160 }))
+  uxEd.element.querySelector('[data-content-type="bulletListItem"] .bn-inline-content').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 160, clientY: 160 }))
   await next()
   const txtCtx = document.querySelector('.te-ctx-menu')
-  assert(txtCtx && !txtCtx.hidden && txtCtx.textContent.includes('插入块'), 'text right-click context menu opens')
+  assert(txtCtx && !txtCtx.hidden && txtCtx.textContent.includes('无序列表'), 'text right-click context menu opens')
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
   uxEd.destroy()
 

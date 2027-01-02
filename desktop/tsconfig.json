@@ -3,6 +3,7 @@
     "target": "ES2023",
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "strict": true,
     "rewriteRelativeImportExtensions": true,
@@ -12,6 +13,6 @@
     "skipLibCheck": true,
     "resolveJsonModule": true
   },
-  "include": ["apps/**/*.ts", "tests/**/*.ts", "workspace-v2-src/**/*.ts", "vitest.config.ts"],
+  "include": ["apps/**/*.ts", "tests/**/*.ts", "workspace-v2-src/**/*.ts", "workspace-v2-src/**/*.tsx", "vitest.config.ts"],
   "exclude": ["**/dist", "**/build", "node_modules"]
 }
