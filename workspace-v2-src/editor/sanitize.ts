@@ -64,8 +64,14 @@ function safeTagName(raw: string | null): string {
 function safeWidth(raw: string | null): string {
   if (!raw) return ''
   const trimmed = raw.trim()
-  const match = /^(100|[2-9]\d)%$/.exec(trimmed)
-  return match ? `${match[1]}%` : ''
+  const pct = /^(100|[2-9]\d)%$/.exec(trimmed)
+  if (pct) return `${pct[1]}%`
+  const px = /^(\d{2,4})px$/.exec(trimmed)
+  if (px) {
+    const n = Number(px[1])
+    if (n >= 60 && n <= 2400) return `${n}px`
+  }
+  return ''
 }
 
 function safeLang(raw: string | null): string {
@@ -151,7 +157,7 @@ export function serialize(parent: Node, depth = 0): string {
       if (w) attrs += ' data-width="' + w + '"'
     } else if (tag === 'figure') {
       const align = el.getAttribute('data-align')
-      if (align && aligns.has(align) && align !== 'right') attrs += ' data-align="' + align + '"'
+      if (align && aligns.has(align)) attrs += ' data-align="' + align + '"'
       const w = safeWidth(el.getAttribute('data-width'))
       if (w) attrs += ' data-width="' + w + '"'
     } else if (tag === 'mark') {
@@ -618,7 +624,14 @@ export function matches(root: HTMLElement | null, term: string): Range[] {
   }
   for (let node: Node | null; (node = walker.nextNode()) && hits.length < 5000; ) {
     const parentEl = node.parentElement
-    if (!parentEl || parentEl.closest('[data-te-ui], .te-ui-chrome')) continue
+    if (
+      !parentEl ||
+      parentEl.closest(
+        '[data-te-ui], .te-ui-chrome, .bn-side-menu, .bn-toolbar, .bn-suggestion-menu, .bn-file-panel, .bn-table-handles, .bn-add-file-button',
+      )
+    ) {
+      continue
+    }
     const parent = parentEl.closest('p,div,li,td,th,h1,h2,h3,h4,h5,h6,pre,blockquote,figcaption')
     if (block !== parent || node.previousSibling?.nodeName === 'BR') scan()
     block = parent
