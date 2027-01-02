@@ -5,14 +5,16 @@ import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { expect, it, vi } from 'vitest'
 import { Drive, DriveIssue, hash, NeedsLogin } from '../apps/host/src/main/drive'
-import { WorkspaceReplica } from '../apps/host/src/main/workspaceCloud'
+import { WorkspaceCloud, WorkspaceReplica } from '../apps/host/src/main/workspaceCloud'
 import { readLegacyCloud } from '../apps/host/src/main/workspaceLegacy'
 import { privateDrive } from './fixtures/privateDrive'
 import { scratch } from './support'
 
+let refreshTokenImpl: (grant: unknown, signal?: AbortSignal) => Promise<{ access_token: string }> = async () => ({ access_token: 'synthetic' })
+
 vi.mock('../apps/host/src/main/google', () => ({
   authorize: async () => ({ refreshToken: 'synthetic-new' }),
-  refreshToken: async () => ({ access_token: 'synthetic' }),
+  refreshToken: (grant: unknown, signal?: AbortSignal) => refreshTokenImpl(grant, signal),
 }))
 
 async function mockDrive() {
@@ -64,8 +66,51 @@ it('surfaces actionable Drive HTTP errors and login expiration', async () => {
     cloud.status.push(403)
     await expect(cloud.drive.identify()).rejects.toThrow(DriveIssue)
     cloud.status.push(404)
-    await expect(cloud.drive.identify()).rejects.toThrow(DriveIssue)
+  await expect(cloud.drive.identify()).rejects.toThrow(DriveIssue)
   } finally { cloud.close() }
+})
+
+it('aborts in-flight cloud sync for updates without disabling future syncs', async () => {
+  const root = await scratch()
+  const account = 'a'.repeat(64)
+  const secrets = new Map<string, string>([
+    ['account', JSON.stringify({ account, grant: { refreshToken: 'synthetic' }, email: 'user@example.com' })],
+  ])
+  const vault = {
+    get: async (key: string) => secrets.get(key),
+    set: async (key: string, value: string) => { secrets.set(key, value) },
+    delete: async (key: string) => { secrets.delete(key) },
+  }
+  const cloud = new WorkspaceCloud(root, vault, vault, async () => {})
+  let started!: () => void
+  const startedPromise = new Promise<void>(resolve => { started = resolve })
+  let aborted = false
+  const prev = refreshTokenImpl
+  refreshTokenImpl = async (_grant, signal) => new Promise((_resolve, reject) => {
+    started()
+    signal?.addEventListener('abort', () => {
+      aborted = true
+      reject(signal.reason ?? new Error('aborted'))
+    }, { once: true })
+  })
+  try {
+    const inflight = cloud.invoke('pull', { scope: 'notes', account })
+    await startedPromise
+    cloud.abortPending()
+    await expect(inflight).rejects.toThrow()
+    expect(aborted).toBe(true)
+
+    // Subsequent requests still succeed after abortPending() (e.g., if update launch fails).
+    refreshTokenImpl = prev
+    await expect(cloud.invoke('status', {})).resolves.toEqual({ account, email: 'user@example.com' })
+
+    // Permanent stop() rejects subsequent requests.
+    cloud.stop()
+    await expect(cloud.invoke('status', {})).rejects.toThrow()
+  } finally {
+    refreshTokenImpl = prev
+    cloud.stop()
+  }
 })
 
 it('round trips desktop and Android v2 workspaces and legacy cloud import through local mock Drive', async () => {

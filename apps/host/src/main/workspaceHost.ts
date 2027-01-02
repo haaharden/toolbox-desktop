@@ -135,7 +135,10 @@ export async function launch(input?: string | LaunchRuntime) {
     tempDir: join(root, 'update-staging'),
     changed: pushUpdate,
     openRelease: open,
-    beforeInstall: () => store.checkpoint(),
+    beforeInstall: async () => {
+      cloud.abortPending()
+      await store.checkpoint()
+    },
     launchInstaller: async installerPath => {
       if (isolated) throw Error('离线测试')
       const error = await shell.openPath(installerPath)
@@ -377,6 +380,7 @@ export async function launch(input?: string | LaunchRuntime) {
         const { host, checking } = updater.snapshot()
         if (checking || !host.isNewer || host.latestVersion !== payload.version || host.status !== 'downloaded')
           throw Error('更新包尚未就绪，请重新下载')
+        cloud.abortPending()
         await updater.launchDownloadedUpdate()
         return updater.snapshot()
       }
