@@ -188,6 +188,7 @@ export class WorkspaceReplica {
 export class WorkspaceCloud {
   private work: Promise<unknown> = Promise.resolve()
   private active = new AbortController()
+  private stopped = false
   private readonly replicas = new Map<Scope, WorkspaceReplica>()
   private connected?: Account | null
 
@@ -223,6 +224,7 @@ export class WorkspaceCloud {
   }
 
   private async run(method: string, payload: JsonRecord) {
+    if (this.stopped) throw Error('云端同步已停止')
     if (method === 'login' || method === 'logout') {
       let next: Account | null = null
       if (method === 'login') {
@@ -264,5 +266,13 @@ export class WorkspaceCloud {
     return result
   }
 
-  stop() { this.active.abort() }
+  abortPending() {
+    this.active.abort(new Error('已暂停云端同步以完成更新'))
+    if (!this.stopped) this.active = new AbortController()
+  }
+
+  stop() {
+    this.stopped = true
+    this.active.abort()
+  }
 }
