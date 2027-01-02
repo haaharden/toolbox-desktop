@@ -223,6 +223,27 @@ async function verify() {
   await js('document.querySelector("#control [data-act=leaveSettings]").click()')
   await until('document.querySelector("#preferences").hidden && !document.querySelector("#notes").hidden')
   await verifyNotebook(js)
+  // Full reload regression check: split panes with two different notes must survive reload intact!
+  const baseTitle = await js('document.querySelector(".wb-pane .wb-title")?.value')
+  const altTitle = baseTitle === '旧稿' ? '新名字' : '旧稿'
+  await js('document.querySelector("[data-wb=splitRight]").click()')
+  await until('document.querySelectorAll(".wb-pane").length === 2')
+  await js(`(() => {
+    const p0 = document.querySelectorAll('.wb-pane')[0]
+    p0.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    const row = Array.from(document.querySelectorAll('[data-key]')).find(el => el.querySelector('b')?.textContent === ${JSON.stringify(altTitle)})
+    row?.querySelector('.doc,.nav')?.click()
+  })()`)
+  await until(`document.querySelectorAll(".wb-pane")[0].querySelector(".wb-title")?.value === ${JSON.stringify(altTitle)} && document.querySelectorAll(".wb-pane")[1].querySelector(".wb-title")?.value === ${JSON.stringify(baseTitle)}`)
+  await until('window.toolbox.invoke("load").then(db => { const wb = db.prefs?.workbench; return wb?.layout?.type === "split" && wb.layout.children[0]?.tabs?.[0]?.noteId !== wb.layout.children[1]?.tabs?.[0]?.noteId && wb.activeGroupId === wb.layout.children[0].id })')
+  const reloaded = new Promise(resolve => window.webContents.once('did-finish-load', resolve))
+  window.webContents.reload()
+  await reloaded
+  await until('!document.querySelector("#notes").hidden && document.querySelectorAll(".wb-pane").length === 2')
+  await until(`document.querySelectorAll(".wb-pane")[0].querySelector(".wb-title")?.value === ${JSON.stringify(altTitle)} && document.querySelectorAll(".wb-pane")[1].querySelector(".wb-title")?.value === ${JSON.stringify(baseTitle)}`)
+  assert.equal(await js('document.querySelectorAll(".wb-pane")[0].classList.contains("focused")'), true)
+  await js('document.querySelector("[data-wb=closePane]").click()')
+  await until('document.querySelectorAll(".wb-pane").length === 1')
   assert.deepEqual(errors,[])
   console.log('Toolbox workspace verified | two isolated surfaces, IPC, local persistence')
   window.close() // must complete the renderer's final-save handshake
